@@ -115,7 +115,7 @@ From the `docker/` directory, move to the microservice root, package the built-i
 plugin, and upload it:
 
 ```bash
-cd ..
+cd edge-ai-libraries/microservices/time-series-analytics/
 rm -f temperature_classifier.tar
 tar --exclude='__pycache__' --exclude='*.pyc' -cf temperature_classifier.tar plugin/
 curl -X POST http://localhost:5000/plugin/package \
@@ -127,6 +127,8 @@ curl -X POST http://localhost:5000/plugin/package \
 Post the shipped `config.json` to configure the Core trigger:
 
 ```bash
+cd edge-ai-libraries/microservices/time-series-analytics/
+
 curl -s -X POST http://localhost:5000/config \
   -H 'accept: application/json' \
   -H 'Content-Type: application/json' \
