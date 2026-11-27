@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import yaml
 from fastapi import FastAPI
@@ -17,11 +18,15 @@ from audio_assets import AudioAssetsManager
 from internal_types import InternalAppStatus
 from managers import audio_pipeline_manager
 from managers.app_state_manager import AppStateManager
+from managers.audio_pipeline_job_manager import AudioPipelineJobManager
 from managers.pipeline_manager import PipelineManager
 
 
 class VoiceInitializationTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.job_manager_type = self.enterContext(
+            patch.object(main, "AudioPipelineJobManager", wraps=AudioPipelineJobManager)
+        )
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.pipeline_dir = root / "pipelines"
         self.pipeline_dir.mkdir()
@@ -71,8 +76,9 @@ class VoiceInitializationTests(unittest.TestCase):
             patch("managers.pipeline_manager.is_variant_supported", return_value=True)
         )
         self.enterContext(
-            patch.object(audio_pipeline_manager, "_default_manager", None)
+            patch.object(audio_pipeline_manager.AudioPipelineManager, "_instance", None)
         )
+        self.enterContext(patch.object(AudioPipelineJobManager, "_instance", None))
         self.enterContext(patch("audio_assets.AUTO_AUDIO_DIR", str(root / "input")))
         self.enterContext(patch("audio_assets.OUTPUT_AUDIO_DIR", str(root / "output")))
         self.enterContext(
@@ -89,9 +95,7 @@ class VoiceInitializationTests(unittest.TestCase):
         )
         self.enterContext(
             patch.object(
-                main,
-                "get_audio_pipeline_manager",
-                side_effect=lambda: self._load_audio_manager(),
+                audio_pipeline_manager, "AUDIO_PIPELINES_DIR", self.pipeline_dir
             )
         )
         self.app = FastAPI()
@@ -99,11 +103,13 @@ class VoiceInitializationTests(unittest.TestCase):
         self.app.include_router(health.router)
         self.client = TestClient(self.app)
         self.addCleanup(self.client.close)
+        self.addCleanup(self._shutdown_audio_jobs)
 
-    def _load_audio_manager(self) -> audio_pipeline_manager.AudioPipelineManager:
-        manager = audio_pipeline_manager.AudioPipelineManager(self.pipeline_dir)
-        audio_pipeline_manager._default_manager = manager
-        return manager
+    @staticmethod
+    def _shutdown_audio_jobs() -> None:
+        manager = AudioPipelineJobManager._instance
+        if manager is not None and getattr(manager, "_initialized", False):
+            asyncio.run(manager.shutdown())
 
     def assert_backend_ready(self) -> None:
         self.assertEqual(AppStateManager().status, InternalAppStatus.READY)
@@ -125,7 +131,10 @@ class VoiceInitializationTests(unittest.TestCase):
 
     def assert_voice_unavailable(self) -> None:
         self.assertFalse(self.app.state.voice_available)
-        with patch("api.dependencies.audio_jobs._factory") as factory:
+        with (
+            patch("api.routes.jobs.AudioPipelineJobManager") as jobs_manager,
+            patch("api.routes.voice.AudioPipelineJobManager") as voice_manager,
+        ):
             for method, path in (
                 ("GET", "/voice/pipelines"),
                 ("GET", "/voice/recordings"),
@@ -140,12 +149,63 @@ class VoiceInitializationTests(unittest.TestCase):
                     response = self.client.request(method, path)
                     self.assertEqual(response.status_code, 503)
                     self.assertIn("Voice is unavailable", response.json()["detail"])
-            factory.assert_not_called()
+            jobs_manager.assert_not_called()
+            voice_manager.assert_not_called()
 
     def assert_failed_voice_startup(self) -> None:
         with self.assertLogs(level="ERROR") as logs:
             main._initialize_in_background(self.app)
         self.assertIn("Voice initialization failed", "\n".join(logs.output))
+        self.job_manager_type.assert_not_called()
+        self.assert_backend_ready()
+        self.assert_voice_unavailable()
+
+    def test_successful_initialization_creates_shared_job_manager(self) -> None:
+        main._initialize_in_background(self.app)
+
+        self.assertTrue(self.app.state.voice_available)
+        self.job_manager_type.assert_called_once_with()
+        manager = AudioPipelineJobManager()
+        self.assertIs(manager.pipelines, audio_pipeline_manager.AudioPipelineManager())
+        self.assertIs(manager.assets, AudioAssetsManager())
+        self.assertEqual(self.client.get("/jobs/audio/status").status_code, 200)
+
+    def test_invalid_audio_job_limit_disables_only_voice(self) -> None:
+        for value in ("0", "-1", "invalid"):
+            with (
+                self.subTest(value=value),
+                patch.dict("os.environ", {"AUDIO_MAX_CONCURRENT_JOBS": value}),
+            ):
+                self.job_manager_type.reset_mock()
+                self.assert_failed_voice_startup()
+
+    def test_startup_prunes_outputs_before_voice_becomes_available(self) -> None:
+        assets = AudioAssetsManager()
+        orphan = (
+            Path(assets.get_output_directory())
+            / "00000000-0000-0000-0000-000000000001.wav"
+        )
+        orphan.write_bytes(b"old audio")
+
+        main._initialize_in_background(self.app)
+
+        self.assertTrue(self.app.state.voice_available)
+        self.assertFalse(orphan.exists())
+
+    def test_pruning_failure_disables_only_voice(self) -> None:
+        with patch.object(
+            AudioAssetsManager,
+            "prune_orphaned_outputs",
+            side_effect=OSError("cleanup failed"),
+        ):
+            self.assert_failed_voice_startup()
+
+    def test_job_manager_initialization_failure_disables_only_voice(self) -> None:
+        self.job_manager_type.side_effect = RuntimeError("initialization failed")
+
+        with self.assertLogs(level="ERROR"):
+            main._initialize_in_background(self.app)
+
         self.assert_backend_ready()
         self.assert_voice_unavailable()
 
@@ -198,3 +258,31 @@ class VoiceInitializationTests(unittest.TestCase):
             main._initialize_in_background(self.app)
 
         self.assertEqual(AppStateManager().status, InternalAppStatus.SHUTDOWN)
+
+
+class VoiceShutdownTests(unittest.IsolatedAsyncioTestCase):
+    async def test_shutdown_only_stops_initialized_voice_manager(self) -> None:
+        for voice_available in (False, True):
+            with (
+                self.subTest(voice_available=voice_available),
+                patch.object(main, "init_db", new_callable=AsyncMock),
+                patch.object(main, "close_db", new_callable=AsyncMock),
+                patch.object(main, "SupportedModelsManager") as models,
+                patch.object(main, "threading"),
+                patch.object(main, "_release_pipeline_execution"),
+                patch.object(main, "AppStateManager"),
+                patch.object(main, "AudioPipelineJobManager") as jobs,
+            ):
+                models.return_value.reload_async = AsyncMock()
+                jobs.return_value.shutdown = AsyncMock()
+                app = FastAPI()
+                app.state.voice_available = voice_available
+
+                async with main.lifespan(app):
+                    pass
+
+                if voice_available:
+                    jobs.assert_called_once_with()
+                    jobs.return_value.shutdown.assert_awaited_once_with()
+                else:
+                    jobs.assert_not_called()

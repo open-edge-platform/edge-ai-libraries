@@ -108,7 +108,8 @@ stages each upload to a private temporary file, and the background job then
 streams that file to Audio Analyzer, which owns input validation. Upload limits
 are described in [Flow: Managed Speech to Text](#flow-managed-speech-to-text).
 The backend retains response-size and deadline limits. Upstream failures end the
-job as `FAILED` with a fixed error text; upstream details are only logged.
+job as `FAILED` with a sanitized message and stable failure category. Arbitrary
+upstream bodies are not exposed or logged.
 Environment HTTP proxy settings are not used for these calls.
 
 ### Deployment and Storage Boundaries
@@ -209,7 +210,7 @@ conversion uses a managed job polled through
 after completion.
 
 The Audio tab on the shared Jobs page polls oldest-first operational summaries.
-Its detail view polls until `COMPLETED` or `FAILED`, then displays
+Its detail view polls until `COMPLETED`, `FAILED`, or `CANCELLED`, then displays
 the transcript or managed WAV link when available. `VoiceConversion` publishes
 lifecycle notifications through the application-level Sonner toaster. These
 notifications complement, rather than replace, inline errors and result panels.
@@ -276,12 +277,14 @@ flowchart TB
   classDef external fill:#666,color:#fff,stroke:#444
 ```
 
-The Voice routes, conversion execution and upstream adapter reside in the Voice
-router module. The Jobs router lists, reads and stops jobs through the same
-`AudioPipelineJobManager` provided by dependency injection; neither router
-imports the other.
-`AudioPipelineJobManager`, `AudioPipelineManager` and `AudioAssetsManager` are
-separate Python components in the same backend process.
+The Voice router validates requests, the job manager owns background execution,
+and `audio_service_client.py` handles upstream communication. The Jobs router lists,
+reads and stops jobs through the same `AudioPipelineJobManager()` singleton;
+neither router imports the other or passes manager instances between layers.
+`AudioPipelineJobManager` and `AudioPipelineManager` use thread locks for
+singleton construction and initialization. Voice startup initializes them before
+enabling the API, and shutdown stops the job manager only when Voice initialized
+successfully. `AudioAssetsManager()` provides the shared input and output storage.
 
 The job manager guards its job and task maps with an `asyncio.Lock`. It returns
 list snapshots oldest first by creation time and retains every active job plus
@@ -291,6 +294,15 @@ manager-owned temporary directory and deleted on every exit path, then opened
 for the validated conversion path. Predefined-recording STT opens the
 registered WAV; TTS atomically publishes a UUID-named artifact.
 Jobs expose service timing in `service_round_trip_ms`.
+Admission reservations are acquired before parsing request bodies and transferred
+to execution tasks. `AUDIO_MAX_CONCURRENT_JOBS` (default `2`) bounds combined STT
+and TTS uploads, staging, execution and cleanup; capacity exhaustion returns
+`429` without queuing. Slots are released only after task cleanup, or immediately
+when an unaccepted request fails. One backend process and exclusive output
+ownership are required. Invalid limit configuration disables Voice.
+Before enabling Voice at startup, orphaned UUID-named WAVs and manager temporary
+files in output are pruned without recursion or following symlinks. Failure
+disables Voice rather than silently skipping retention.
 Model routes and `ModelManager` remain separate from the Voice router but run
 in the same backend container.
 
@@ -386,9 +398,9 @@ sequenceDiagram
     Jobs->>Jobs: Store transcript and timing#59; set COMPLETED#59; delete staged input
   else Upstream rejection, unavailability, timeout or invalid response
     ASR-->>Jobs: Error or no usable response
-    Jobs->>Jobs: Log reason, set FAILED with fixed error, delete staged input
+    Jobs->>Jobs: Log category, set FAILED with sanitized error, delete staged input
   end
-  loop Until COMPLETED or FAILED
+  loop Until COMPLETED, FAILED or CANCELLED
     Client->>Web: GET /api/v1/jobs/audio/{job_id}/status
     Web->>API: Forward status request
     API->>Jobs: Read process-local job
@@ -407,8 +419,7 @@ Uploads are limited to 200 MiB in both places: Nginx applies
 an oversized upload first with its own HTML `413`; the backend applies
 `MAX_STT_UPLOAD_BYTES` to the file content while staging and returns a JSON
 `413`. Upstream errors occur after the `202` response, so the client sees them
-only as a `FAILED` job with the fixed error text
-`Audio pipeline execution failed.`.
+only as a `FAILED` job with a sanitized `error` and `error_code`.
 The completed transcript and job metadata are process-local and disappear when
 the backend restarts; no STT artifact is created.
 
@@ -438,9 +449,9 @@ sequenceDiagram
     Jobs->>Jobs: Store artifact path and timing#59; set COMPLETED
   else Upstream rejection, unavailability, timeout or invalid response
     TTS-->>Jobs: Error or no usable response
-    Jobs->>Jobs: Log reason, set FAILED with fixed error
+    Jobs->>Jobs: Log category, set FAILED with sanitized error
   end
-  loop Until COMPLETED or FAILED
+  loop Until COMPLETED, FAILED or CANCELLED
     Client->>Web: GET /api/v1/jobs/audio/{job_id}/status
     Web->>API: Forward status request
     API-->>Web: Job JSON with artifact_url when complete
@@ -516,19 +527,20 @@ flowchart TB
 ```mermaid
 flowchart TD
     Start[Start independent conversion; clear its previous result and timings] --> Active{Outcome}
-    Active -->|Start request rejected by backend| StartError["HTTP 400, 404, 409, 415 or 422"]
+    Active -->|Start request rejected by backend| StartError["HTTP 400, 404, 408, 409, 415, 422 or 429"]
     Active -->|Upload above 200 MiB| TooLarge["HTTP 413 from Nginx as HTML, or from backend as JSON"]
     StartError --> UIError
     TooLarge --> UIError
     Active -->|202 with valid job_id| Accepted[Own accepted job and show run started]
     Accepted --> Poll[Poll Audio job status]
-    Poll -->|COMPLETED without transcript or artifact| Cancelled[Show run cancelled notification]
+    Poll -->|CANCELLED| Cancelled[Show run cancelled notification]
     Poll -->|COMPLETED and still current| Apply[Apply transcript or download and apply TTS artifact]
     Apply --> Complete[Show run completed notification]
-    Poll -->|FAILED| JobFailed["Job error: Audio pipeline execution failed."]
-    Poll -->|Status or artifact request failure| UIError
+    Poll -->|FAILED| JobFailed["Sanitized job error and error_code"]
+    Poll -->|Status or artifact request failure| Resume[Retain job ID and offer Resume status checks or Stop job]
+    Resume --> Poll
     JobFailed --> UIError[Display safe inline error and persistent failure notification]
-    Upstream["Background job: upstream rejection, busy or unavailable service, 20-minute deadline or httpx timeout, invalid or oversized response"] -->|Reason logged in backend only| JobFailed
+    Upstream["Background job: upstream rejection, busy or unavailable service, 20-minute deadline or httpx timeout, invalid or oversized response"] -->|Sanitized category| JobFailed
     Active -->|Local recording or capture error| LocalError[Display safe inline error; no job notification]
     Active -->|Stop button| StopJob{Job already accepted?}
     StopJob -->|Yes| StopApi[DELETE /api/v1/jobs/audio/job_id cancels the backend task]
@@ -537,23 +549,24 @@ flowchart TD
     Active -->|Microphone Cancel| Abort[AbortController stops local recording]
     Active -->|Start replacement| Supersede[Abort and silently discard superseded response]
     Active -->|Navigate away| Unmount[Abort and silently discard on unmount]
-    Active -->|1210-second browser timer, including polling| Deadline["Stop polling with Conversion timed out."]
-    Deadline --> UIError
-    Deadline -.->|No DELETE is sent| Orphan[Backend job keeps running and can still complete]
 ```
 
 Run requests return `202` as soon as the job is accepted. Only request
 validation, unknown pipelines, variants or recordings, an unavailable
-pipeline, and oversized uploads produce HTTP errors. Everything that happens
+pipeline, oversized uploads, request deadlines and admission exhaustion produce
+HTTP errors. Everything that happens
 while calling Audio Analyzer or Text to Speech happens inside the background
-job: the job manager logs the exception type and sanitized reason and sets the
-job to `FAILED` with the fixed error text `Audio pipeline execution failed.`.
-The adapter's internal status mapping (`400`, `502`, `503`, `504`) is not
-returned to clients.
+job: the job manager logs the job ID, exception type, category and upstream
+status, and sets `FAILED` with a sanitized message and `error_code`.
+Upstream HTTP `429` maps to `SERVICE_BUSY`; timeout exceptions and HTTP
+`408`/`504` to `TIMEOUT`; HTTP `400`/`413`/`415`/`422` to `INPUT_REJECTED`;
+connection failures, other non-success statuses and invalid/oversized responses
+to `SERVICE_UNAVAILABLE`. Local failures use `INTERNAL_ERROR` and the generic
+`Audio pipeline execution failed.`. Classification is typed, not message-based.
 
 Stop on an accepted job cancels the managed backend task through
-`AudioPipelineJobManager.cancel_job`: the job moves to `COMPLETED` without a
-result (or to `FAILED` when cancelling raises an error), the in-flight
+`AudioPipelineJobManager.cancel_job`: the job moves to `CANCELLED` without a
+result, even if upstream cleanup subsequently raises an error. The in-flight
 request to the upstream service is cancelled, and staged input and any
 uncommitted artifact are removed. It cannot guarantee that an already-started
 upstream inference stops. Navigating away does not cancel a managed job, which
@@ -561,12 +574,15 @@ can still finish and persist its WAV. Backend contexts
 close resources on return or exceptions; their total upstream deadline is 20
 minutes, with a 5-second connection timeout.
 
-The browser keeps a 1210-second timer for the whole run, including polling.
-When it fires, the UI stops polling and shows `Conversion timed out.`, but it
-does not send `DELETE`, so the backend job keeps running and can still
-complete. The Nginx Voice read and send timeouts are also 1210 seconds; they
-apply only to the individual start, status and artifact requests, none of which
-wait for the conversion. Proxy-generated failures, such as the Nginx `413`
+The browser has no global conversion timer. Start and artifact requests have
+120-second deadlines and individual status requests have 15-second deadlines.
+The backend bounds upload parsing and staging with a 120-second deadline;
+cancellation waits for an in-progress staging copy to finish cleanup before
+releasing its slot. A polling/download failure retains the job ID for explicit
+resumption or cancellation. The UI never automatically retries a POST.
+If its response is lost, the accepted job remains discoverable on Jobs > Audio.
+Nginx Voice read and send inactivity timeouts are 120 seconds.
+Proxy-generated failures, such as the Nginx `413`
 described in [Flow: Managed Speech to Text](#flow-managed-speech-to-text), use
 Nginx's own response format.
 

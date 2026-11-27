@@ -3,29 +3,49 @@
 
 import asyncio
 import io
+import importlib
 import json
 import tempfile
 import unittest
 import wave
+from collections.abc import AsyncIterator, Awaitable
 from pathlib import Path
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from starlette.types import Message
 
-from api.dependencies.audio_jobs import (
-    _reset_audio_pipeline_job_manager_for_tests,
-    configure_audio_pipeline_job_manager_factory,
-    get_audio_pipeline_job_manager,
-    shutdown_audio_pipeline_job_manager,
-)
+from api import api_schemas as schemas
 from api.routes import voice
-from managers.audio_pipeline_job_manager import (
-    AudioPipelineJobStatus,
-    AudioPipelineRecordingInput,
+import audio_service_client as speech_client
+from audio_errors import (
+    AudioInputTooLargeError,
+    AudioPipelineError,
+    AudioPipelineNotFoundError,
+    AudioPipelineVariantNotFoundError,
+    AudioRecordingInputNotAcceptedError,
+    AudioRecordingNotFoundError,
+    AudioSTTInputNotAcceptedError,
+    AudioTTSInputNotAcceptedError,
+    SpeechServiceError,
 )
+from internal_types import (
+    InternalAudioJobErrorCode,
+    InternalAudioJobState,
+    InternalAudioPipelineRecordingInput,
+    InternalAudioPipelineSTTInput,
+    InternalSpeechVoice,
+)
+from managers.audio_pipeline_job_manager import (
+    AudioJobReservation,
+    AudioPipelineJobManager,
+)
+from managers import audio_pipeline_job_manager
 
 
 def wav_bytes(seconds: int = 1, channels: int = 1) -> bytes:
@@ -38,34 +58,71 @@ def wav_bytes(seconds: int = 1, channels: int = 1) -> bytes:
     return buffer.getvalue()
 
 
-class AudioJobManagerDependencyTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self) -> None:
-        _reset_audio_pipeline_job_manager_for_tests()
-
-    def tearDown(self) -> None:
-        _reset_audio_pipeline_job_manager_for_tests()
-        configure_audio_pipeline_job_manager_factory(
-            voice._create_audio_pipeline_job_manager
+class AudioSchemaTests(unittest.TestCase):
+    def test_api_and_internal_speech_voices_match(self) -> None:
+        self.assertEqual(
+            {voice.value for voice in schemas.SpeechVoice},
+            {voice.value for voice in InternalSpeechVoice},
+        )
+        self.assertEqual(
+            {voice.value for voice in schemas.SpeechVoice},
+            {"Ryan", "Miles", "Aaron", "Nora", "Elena", "Kabir", "Angus"},
         )
 
-    async def test_audio_job_manager_dependency_is_shared(self) -> None:
-        manager = MagicMock()
-        factory = MagicMock(return_value=manager)
-        configure_audio_pipeline_job_manager_factory(factory)
+    def test_speech_voice_preserves_api_payload(self) -> None:
+        for speech_voice in schemas.SpeechVoice:
+            with self.subTest(voice=speech_voice.value):
+                request = schemas.AudioPipelineRunRequest.model_validate(
+                    {"input": "Hello world", "voice": speech_voice.value}
+                )
+                self.assertIs(request.voice, speech_voice)
+                self.assertEqual(
+                    request.model_dump(mode="json"),
+                    {"input": "Hello world", "voice": speech_voice.value},
+                )
 
-        self.assertIs(get_audio_pipeline_job_manager(), manager)
-        self.assertIs(get_audio_pipeline_job_manager(), manager)
-        factory.assert_called_once_with()
+    def test_speech_voice_rejects_invalid_values(self) -> None:
+        for invalid_voice in (
+            None,
+            "",
+            "Unknown",
+            "ryan",
+            1,
+            ["Ryan"],
+            {"name": "Ryan"},
+        ):
+            with self.subTest(voice=invalid_voice), self.assertRaises(ValidationError):
+                schemas.AudioPipelineRunRequest.model_validate(
+                    {"input": "Hello world", "voice": invalid_voice}
+                )
 
-    async def test_audio_job_manager_dependency_shutdown(self) -> None:
-        manager = MagicMock()
-        manager.shutdown = AsyncMock()
-        configure_audio_pipeline_job_manager_factory(lambda: manager)
-        get_audio_pipeline_job_manager()
+    def test_openapi_embeds_speech_voice_without_dangling_reference(self) -> None:
+        app = FastAPI()
+        app.include_router(voice.router, prefix="/voice", tags=["voice"])
+        operation = app.openapi()["paths"][
+            "/voice/pipelines/{pipeline_id}/variants/{variant_id}/runs"
+        ]["post"]
+        request_schema = operation["requestBody"]["content"]["application/json"][
+            "schema"
+        ]["oneOf"][0]
+        voice_schema = request_schema["properties"]["voice"]
 
-        await shutdown_audio_pipeline_job_manager()
+        self.assertNotIn("$ref", voice_schema)
+        self.assertNotIn("$defs", request_schema)
+        self.assertEqual(
+            voice_schema["enum"],
+            [voice.value for voice in schemas.SpeechVoice],
+        )
 
-        manager.shutdown.assert_awaited_once_with()
+
+class AudioJobManagerImportTests(unittest.TestCase):
+    def test_router_import_does_not_initialize_job_manager(self) -> None:
+        with patch.object(
+            AudioPipelineJobManager, "__init__", return_value=None
+        ) as init:
+            importlib.reload(voice)
+
+        init.assert_not_called()
 
 
 class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -76,7 +133,7 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.upstream: httpx.Response | None = None
         self.failure: type[httpx.RequestError] | None = None
         client_patch = patch.object(
-            voice,
+            speech_client,
             "create_client",
             lambda: httpx.AsyncClient(transport=httpx.MockTransport(self.respond)),
         )
@@ -102,7 +159,7 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
         filename: str = "sentence.wav",
         content_type: str = "audio/wav",
     ) -> tuple[str, float]:
-        return await voice.execute_transcription(
+        return await speech_client.execute_transcription(
             io.BytesIO(wav_bytes() if content is None else content),
             filename,
             content_type,
@@ -110,11 +167,15 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
             device,
         )
 
-    async def assert_http_error(self, coroutine, status_code: int) -> HTTPException:
-        with self.assertRaises(HTTPException) as context:
+    async def assert_service_error(
+        self,
+        coroutine: Awaitable[tuple[str, float] | tuple[bytes, float]],
+        detail: str,
+    ) -> SpeechServiceError:
+        with self.assertRaises(SpeechServiceError) as context:
             await coroutine
-        self.assertEqual(context.exception.status_code, status_code)
-        self.assertNotIn("private", str(context.exception.detail))
+        self.assertEqual(str(context.exception), detail)
+        self.assertNotIn("private", str(context.exception))
         return context.exception
 
     async def test_transcription_is_independent(self) -> None:
@@ -128,7 +189,7 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_forwards_selected_devices(self) -> None:
         await self.transcribe(device="GPU")
-        await voice.execute_synthesis("Hello world", "Angus", "NPU")
+        await speech_client.execute_synthesis("Hello world", "Angus", "NPU")
 
         self.assertIn(b'name="device"', self.requests[0].content)
         self.assertIn(b"GPU", self.requests[0].content)
@@ -157,20 +218,24 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(content, self.requests[0].content)
 
     async def test_speech_returns_wav(self) -> None:
-        content, _ = await voice.execute_synthesis("Hello world", "Angus", "CPU")
+        content, _ = await speech_client.execute_synthesis(
+            "Hello world", "Angus", "CPU"
+        )
 
         self.assertEqual(content, wav_bytes())
 
     async def test_timings_belong_to_each_conversion(self) -> None:
-        with patch.object(voice, "perf_counter", side_effect=[10, 10.25, 20, 20.75]):
+        with patch.object(
+            speech_client, "perf_counter", side_effect=[10, 10.25, 20, 20.75]
+        ):
             _, transcription_ms = await self.transcribe()
-            _, speech_ms = await voice.execute_synthesis("Hello", "Ryan", "CPU")
+            _, speech_ms = await speech_client.execute_synthesis("Hello", "Ryan", "CPU")
 
         self.assertEqual(transcription_ms, 250.0)
         self.assertEqual(speech_ms, 750.0)
 
     async def test_forwards_safe_audio_validation_errors(self) -> None:
-        for detail in sorted(voice.SAFE_AUDIO_VALIDATION_DETAILS):
+        for detail in sorted(speech_client.SAFE_AUDIO_VALIDATION_DETAILS):
             with self.subTest(detail=detail):
                 self.upstream = httpx.Response(
                     400,
@@ -184,9 +249,7 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
                     },
                 )
 
-                error = await self.assert_http_error(self.transcribe(), 400)
-
-                self.assertEqual(error.detail, detail)
+                await self.assert_service_error(self.transcribe(), detail)
 
     async def test_sanitizes_unknown_audio_validation_errors(self) -> None:
         self.upstream = httpx.Response(
@@ -201,65 +264,102 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-        error = await self.assert_http_error(self.transcribe(), 400)
-
-        self.assertEqual(
-            error.detail, "The selected speech-to-text device is unavailable."
+        await self.assert_service_error(
+            self.transcribe(), "The selected speech-to-text device is unavailable."
         )
 
     async def test_bounds_audio_validation_error_responses(self) -> None:
         self.upstream = httpx.Response(
             400,
-            content=b"x" * (voice.MAX_ERROR_RESPONSE_BYTES + 1),
+            content=b"x" * (speech_client.MAX_ERROR_RESPONSE_BYTES + 1),
         )
 
-        error = await self.assert_http_error(self.transcribe(), 400)
-
-        self.assertEqual(
-            error.detail, "The selected speech-to-text device is unavailable."
+        await self.assert_service_error(
+            self.transcribe(), "The selected speech-to-text device is unavailable."
         )
 
     async def test_upstream_errors_are_sanitized(self) -> None:
-        for upstream_status, expected_status in [
-            (400, 400),
-            (422, 400),
-            (429, 503),
-            (500, 502),
-            (302, 502),
+        for upstream_status, expected_detail in [
+            (400, "The selected text-to-speech device is unavailable."),
+            (413, "The selected text-to-speech device is unavailable."),
+            (422, "The selected text-to-speech device is unavailable."),
+            (429, "The speech service is busy. Try again later."),
+            (500, "The speech service is unavailable."),
+            (302, "The speech service is unavailable."),
         ]:
             with self.subTest(upstream_status=upstream_status):
                 self.upstream = httpx.Response(
                     upstream_status, text="private service detail"
                 )
-                await self.assert_http_error(
-                    voice.execute_synthesis("Hello", "Ryan", "CPU"),
-                    expected_status,
+                await self.assert_service_error(
+                    speech_client.execute_synthesis("Hello", "Ryan", "CPU"),
+                    expected_detail,
                 )
 
     async def test_unavailable_service(self) -> None:
-        for error, expected_status in [
-            (httpx.ConnectError, 503),
-            (httpx.ReadTimeout, 504),
+        for error, expected_detail in [
+            (httpx.ConnectError, "The speech service is unavailable."),
+            (httpx.ReadTimeout, "Speech conversion timed out. Try a shorter input."),
         ]:
             with self.subTest(error=error):
                 self.failure = error
-                await self.assert_http_error(
-                    voice.execute_synthesis("Hello", "Ryan", "CPU"),
-                    expected_status,
+                await self.assert_service_error(
+                    speech_client.execute_synthesis("Hello", "Ryan", "CPU"),
+                    expected_detail,
                 )
+
+    async def test_total_upstream_deadline_is_reported_as_timeout(self) -> None:
+        async def respond(_request: httpx.Request) -> httpx.Response:
+            await asyncio.Event().wait()
+            return httpx.Response(200)
+
+        with (
+            patch.object(speech_client, "TIMEOUT_SECONDS", 0.01),
+            patch.object(
+                speech_client,
+                "create_client",
+                lambda: httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+            ),
+        ):
+            error = await self.assert_service_error(
+                self.transcribe(), "Speech conversion timed out. Try a shorter input."
+            )
+        self.assertEqual(error.code, InternalAudioJobErrorCode.TIMEOUT)
+
+    async def test_failure_categories_do_not_depend_on_upstream_body(self) -> None:
+        for status, code in (
+            (429, InternalAudioJobErrorCode.SERVICE_BUSY),
+            (408, InternalAudioJobErrorCode.TIMEOUT),
+            (504, InternalAudioJobErrorCode.TIMEOUT),
+            (415, InternalAudioJobErrorCode.INPUT_REJECTED),
+            (422, InternalAudioJobErrorCode.INPUT_REJECTED),
+            (503, InternalAudioJobErrorCode.SERVICE_UNAVAILABLE),
+        ):
+            with self.subTest(status=status):
+                self.upstream = httpx.Response(status, text="private body")
+                with self.assertRaises(SpeechServiceError) as caught:
+                    await self.transcribe()
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(caught.exception.upstream_status, status)
+                self.assertNotIn("private", str(caught.exception))
 
     async def test_rejects_invalid_upstream_payload(self) -> None:
         self.upstream = httpx.Response(200, json={"text": 123})
 
-        await self.assert_http_error(self.transcribe(), 502)
-        await self.assert_http_error(
-            voice.execute_synthesis("Hello", "Ryan", "CPU"), 502
+        await self.assert_service_error(
+            self.transcribe(), "The speech service returned an invalid transcription."
+        )
+        await self.assert_service_error(
+            speech_client.execute_synthesis("Hello", "Ryan", "CPU"),
+            "The speech service returned invalid audio.",
         )
 
     async def test_rejects_oversized_upstream_response(self) -> None:
         self.upstream = httpx.Response(200, content=b"x" * (128 * 1024 + 1))
 
-        await self.assert_http_error(self.transcribe(), 502)
+        await self.assert_service_error(
+            self.transcribe(), "The speech service response exceeded the size limit."
+        )
 
     async def test_timing_includes_body_and_is_isolated_between_requests(
         self,
@@ -268,7 +368,7 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
 
         class TranscriptionStream(httpx.AsyncByteStream):
-            async def __aiter__(self):
+            async def __aiter__(self) -> AsyncIterator[bytes]:
                 started.set()
                 yield b'{"text":'
                 await release.wait()
@@ -282,9 +382,11 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
             )
 
         with (
-            patch.object(voice, "perf_counter", side_effect=[10, 20, 20.25, 21]),
             patch.object(
-                voice,
+                speech_client, "perf_counter", side_effect=[10, 20, 20.25, 21]
+            ),
+            patch.object(
+                speech_client,
                 "create_client",
                 lambda: httpx.AsyncClient(transport=httpx.MockTransport(respond)),
             ),
@@ -293,7 +395,9 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
                 pending = asyncio.create_task(self.transcribe())
                 try:
                     await started.wait()
-                    _, speech_ms = await voice.execute_synthesis("Hello", "Ryan", "CPU")
+                    _, speech_ms = await speech_client.execute_synthesis(
+                        "Hello", "Ryan", "CPU"
+                    )
                 finally:
                     release.set()
                     text, transcription_ms = await pending
@@ -301,6 +405,64 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(speech_ms, 250.0)
         self.assertEqual(transcription_ms, 11000.0)
         self.assertEqual(text, "Hello world")
+
+
+class AudioAdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.enterContext(patch.object(AudioPipelineJobManager, "_instance", None))
+        self.enterContext(
+            patch.object(audio_pipeline_job_manager, "AudioPipelineManager")
+        )
+        self.enterContext(
+            patch.object(audio_pipeline_job_manager, "AudioAssetsManager")
+        )
+        self.enterContext(patch.dict("os.environ", {"AUDIO_MAX_CONCURRENT_JOBS": "2"}))
+        self.manager = AudioPipelineJobManager()
+        self.addAsyncCleanup(self.manager.shutdown)
+
+    async def test_full_capacity_returns_429_without_reading_request_body(self) -> None:
+        receive = AsyncMock(side_effect=AssertionError("body must not be read"))
+        request = Request(
+            {
+                "type": "http",
+                "headers": [(b"content-type", b"multipart/form-data; boundary=test")],
+            },
+            receive,
+        )
+        async with self.manager.reserve_job():
+            async with self.manager.reserve_job():
+                with self.assertRaises(HTTPException) as caught:
+                    await voice.run_audio_pipeline_variant("stt", "cpu", request)
+        self.assertEqual(caught.exception.status_code, 429)
+        receive.assert_not_awaited()
+        self.assertEqual(await self.manager.list_jobs(), [])
+
+    async def test_request_deadline_releases_slot_without_creating_job(self) -> None:
+        async def receive() -> Message:
+            await asyncio.Event().wait()
+            return {"type": "http.request", "body": b""}
+
+        request = Request(
+            {"type": "http", "headers": [(b"content-type", b"application/json")]},
+            receive,
+        )
+        with patch.object(voice, "AUDIO_REQUEST_TIMEOUT_SECONDS", 0.01):
+            with self.assertRaises(HTTPException) as caught:
+                await voice.run_audio_pipeline_variant("tts", "cpu", request)
+        self.assertEqual(caught.exception.status_code, 408)
+        self.assertEqual(self.manager._reservations, set())
+        self.assertEqual(await self.manager.list_jobs(), [])
+
+    async def test_disconnect_releases_upload_slot(self) -> None:
+        request = Request(
+            {"type": "http", "headers": [(b"content-type", b"application/json")]},
+            AsyncMock(return_value={"type": "http.disconnect"}),
+        )
+        from starlette.requests import ClientDisconnect
+
+        with self.assertRaises(ClientDisconnect):
+            await voice.run_audio_pipeline_variant("tts", "cpu", request)
+        self.assertEqual(self.manager._reservations, set())
 
 
 class VoiceRoutesTests(unittest.TestCase):
@@ -313,8 +475,17 @@ class VoiceRoutesTests(unittest.TestCase):
         self.addCleanup(self.client.close)
         self.addCleanup(app.dependency_overrides.clear)
 
-    def use_audio_jobs(self, jobs) -> None:
-        self.app.dependency_overrides[get_audio_pipeline_job_manager] = lambda: jobs
+    def use_audio_jobs(self, jobs: SimpleNamespace) -> None:
+        self.reservation = AudioJobReservation()
+
+        @asynccontextmanager
+        async def reserve_job() -> AsyncIterator[AudioJobReservation]:
+            yield self.reservation
+
+        jobs.reserve_job = reserve_job
+        self.enterContext(
+            patch.object(voice, "AudioPipelineJobManager", return_value=jobs)
+        )
 
     def test_lists_audio_pipeline_catalog(self) -> None:
         catalog = SimpleNamespace(
@@ -344,7 +515,7 @@ class VoiceRoutesTests(unittest.TestCase):
         )
         with patch.object(
             voice,
-            "get_audio_pipeline_manager",
+            "AudioPipelineManager",
             return_value=catalog,
             create=True,
         ):
@@ -370,7 +541,7 @@ class VoiceRoutesTests(unittest.TestCase):
         catalog = SimpleNamespace(list_pipelines=lambda: [])
         with patch.object(
             voice,
-            "get_audio_pipeline_manager",
+            "AudioPipelineManager",
             return_value=catalog,
             create=True,
         ):
@@ -380,7 +551,7 @@ class VoiceRoutesTests(unittest.TestCase):
         self.assertEqual(response.json(), [])
 
     def test_starts_custom_tts_pipeline_job(self) -> None:
-        job = SimpleNamespace(id="job-1", status=AudioPipelineJobStatus.RUNNING)
+        job = SimpleNamespace(id="job-1", status=InternalAudioJobState.RUNNING)
         jobs = SimpleNamespace(start_job=AsyncMock(return_value=job))
         self.use_audio_jobs(jobs)
         response = self.client.post(
@@ -395,13 +566,20 @@ class VoiceRoutesTests(unittest.TestCase):
             "gpu",
             input_text="Custom sentence",
             voice="Angus",
+            reservation=self.reservation,
         )
 
     def test_starts_managed_stt_upload(self) -> None:
-        job = SimpleNamespace(id="job-1", status=AudioPipelineJobStatus.RUNNING)
+        job = SimpleNamespace(id="job-1", status=InternalAudioJobState.RUNNING)
         observed: dict[str, object] = {}
 
-        async def start_job(pipeline_id, variant_id, *, stt_input):
+        async def start_job(
+            pipeline_id: str,
+            variant_id: str,
+            *,
+            stt_input: InternalAudioPipelineSTTInput,
+            reservation: AudioJobReservation,
+        ) -> SimpleNamespace:
             observed["pipeline"] = (pipeline_id, variant_id)
             observed["content"] = stt_input.file.read()
             observed["metadata"] = (
@@ -436,10 +614,16 @@ class VoiceRoutesTests(unittest.TestCase):
         )
 
     def test_normalizes_managed_stt_upload_media_type(self) -> None:
-        job = SimpleNamespace(id="job-1", status=AudioPipelineJobStatus.RUNNING)
+        job = SimpleNamespace(id="job-1", status=InternalAudioJobState.RUNNING)
         observed: dict[str, object] = {}
 
-        async def start_job(_pipeline_id, _variant_id, *, stt_input):
+        async def start_job(
+            _pipeline_id: str,
+            _variant_id: str,
+            *,
+            stt_input: InternalAudioPipelineSTTInput,
+            reservation: AudioJobReservation,
+        ) -> SimpleNamespace:
             observed["content_type"] = stt_input.content_type
             return job
 
@@ -504,7 +688,7 @@ class VoiceRoutesTests(unittest.TestCase):
     def test_rejects_stt_upload_for_tts_pipeline(self) -> None:
         jobs = SimpleNamespace(
             start_job=AsyncMock(
-                side_effect=ValueError(
+                side_effect=AudioSTTInputNotAcceptedError(
                     "Text-to-speech pipelines do not accept STT input."
                 )
             )
@@ -545,7 +729,7 @@ class VoiceRoutesTests(unittest.TestCase):
     def test_rejects_tts_input_for_stt_pipeline(self) -> None:
         jobs = SimpleNamespace(
             start_job=AsyncMock(
-                side_effect=ValueError(
+                side_effect=AudioTTSInputNotAcceptedError(
                     "Speech-to-text pipelines do not accept TTS overrides."
                 )
             )
@@ -565,9 +749,7 @@ class VoiceRoutesTests(unittest.TestCase):
     def test_rejects_unknown_audio_pipeline_variant_run(self) -> None:
         jobs = SimpleNamespace(
             start_job=AsyncMock(
-                side_effect=ValueError(
-                    "Audio pipeline 'speech-to-text' variant 'missing' not found."
-                )
+                side_effect=AudioPipelineVariantNotFoundError("variant unavailable")
             )
         )
         self.use_audio_jobs(jobs)
@@ -584,7 +766,7 @@ class VoiceRoutesTests(unittest.TestCase):
     def test_rejects_unknown_audio_pipeline_run(self) -> None:
         jobs = SimpleNamespace(
             start_job=AsyncMock(
-                side_effect=ValueError("Audio pipeline 'missing' not found.")
+                side_effect=AudioPipelineNotFoundError("pipeline unavailable")
             )
         )
         self.use_audio_jobs(jobs)
@@ -790,7 +972,7 @@ class VoiceRoutesTests(unittest.TestCase):
         assets.get_asset.assert_called_once_with("missing.wav")
 
     def test_starts_stt_job_with_registered_recording(self) -> None:
-        job = SimpleNamespace(id="job-1", status=AudioPipelineJobStatus.RUNNING)
+        job = SimpleNamespace(id="job-1", status=InternalAudioJobState.RUNNING)
         jobs = SimpleNamespace(start_job=AsyncMock(return_value=job))
         self.use_audio_jobs(jobs)
 
@@ -804,9 +986,10 @@ class VoiceRoutesTests(unittest.TestCase):
         jobs.start_job.assert_awaited_once_with(
             "speech-to-text",
             "npu",
-            recording_input=AudioPipelineRecordingInput(
+            recording_input=InternalAudioPipelineRecordingInput(
                 filename="sample.wav", language="pl"
             ),
+            reservation=self.reservation,
         )
 
     def test_rejects_invalid_recording_run_request(self) -> None:
@@ -831,7 +1014,7 @@ class VoiceRoutesTests(unittest.TestCase):
     def test_rejects_unknown_recording_run(self) -> None:
         jobs = SimpleNamespace(
             start_job=AsyncMock(
-                side_effect=ValueError("Audio recording 'missing.wav' not found.")
+                side_effect=AudioRecordingNotFoundError("recording unavailable")
             )
         )
         self.use_audio_jobs(jobs)
@@ -847,7 +1030,7 @@ class VoiceRoutesTests(unittest.TestCase):
     def test_rejects_recording_for_tts_pipeline(self) -> None:
         jobs = SimpleNamespace(
             start_job=AsyncMock(
-                side_effect=ValueError(
+                side_effect=AudioRecordingInputNotAcceptedError(
                     "Text-to-speech pipelines do not accept recording input."
                 )
             )
@@ -865,12 +1048,65 @@ class VoiceRoutesTests(unittest.TestCase):
             {"detail": "This Audio pipeline does not accept recording input."},
         )
 
+    def test_start_job_errors_are_mapped_by_type(self) -> None:
+        for error_type, status_code, detail in (
+            (AudioInputTooLargeError, 413, "The input exceeds the upload limit."),
+            (AudioRecordingNotFoundError, 404, "Audio recording not found."),
+            (
+                AudioPipelineVariantNotFoundError,
+                404,
+                "Audio pipeline variant not found.",
+            ),
+            (AudioPipelineNotFoundError, 404, "Audio pipeline not found."),
+            (
+                AudioRecordingInputNotAcceptedError,
+                400,
+                "This Audio pipeline does not accept recording input.",
+            ),
+            (
+                AudioTTSInputNotAcceptedError,
+                400,
+                "This Audio pipeline does not accept TTS input.",
+            ),
+            (
+                AudioSTTInputNotAcceptedError,
+                400,
+                "This Audio pipeline does not accept STT input.",
+            ),
+            (AudioPipelineError, 409, "Audio pipeline is unavailable."),
+        ):
+            with self.subTest(error_type=error_type.__name__):
+                self.use_audio_jobs(
+                    SimpleNamespace(
+                        start_job=AsyncMock(side_effect=error_type("changed message"))
+                    )
+                )
+
+                response = self.client.post(
+                    "/voice/pipelines/speech-to-text/variants/cpu/runs",
+                    json={"recording": "sample.wav", "language": "en"},
+                )
+
+                self.assertEqual(response.status_code, status_code)
+                self.assertEqual(response.json(), {"detail": detail})
+
+    def test_unexpected_value_error_is_not_mapped_to_conflict(self) -> None:
+        self.use_audio_jobs(
+            SimpleNamespace(start_job=AsyncMock(side_effect=ValueError("unexpected")))
+        )
+
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            self.client.post(
+                "/voice/pipelines/speech-to-text/variants/cpu/runs",
+                json={"recording": "sample.wav", "language": "en"},
+            )
+
     def test_downloads_completed_tts_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             artifact = Path(directory) / "job-1.wav"
             artifact.write_bytes(wav_bytes())
             job = SimpleNamespace(
-                status="COMPLETED",
+                status=InternalAudioJobState.COMPLETED,
                 artifact_path=str(artifact),
                 artifact_filename="job-1.wav",
             )

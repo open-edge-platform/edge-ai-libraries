@@ -87,6 +87,26 @@ class AudioAssetsManager:
         except OSError as exc:
             raise RuntimeError("Audio output directory is not writable") from exc
 
+    def prune_orphaned_outputs(self) -> None:
+        """Remove only job-owned output files before this process accepts Voice jobs."""
+        owned_name = re.compile(
+            r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+            r"|\.audio-job-[a-z0-9_]{8})\.wav"
+        )
+        removed = 0
+        try:
+            for path in Path(OUTPUT_AUDIO_DIR).iterdir():
+                if (
+                    owned_name.fullmatch(path.name)
+                    and not path.is_symlink()
+                    and path.is_file()
+                ):
+                    path.unlink()
+                    removed += 1
+        except OSError as exc:
+            raise RuntimeError("Unable to prune orphaned Audio outputs.") from exc
+        logger.info("Pruned %s orphaned Audio output files", removed)
+
     @staticmethod
     def _is_safe_filename(filename: str) -> bool:
         return (

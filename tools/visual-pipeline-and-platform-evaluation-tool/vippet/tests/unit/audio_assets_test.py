@@ -128,6 +128,38 @@ class AudioAssetsManagerTests(unittest.TestCase):
         self.assertIsNone(manager.get_path("../" + FIRST))
         self.assertIsNone(manager.get_path(os.path.abspath(FIRST)))
 
+    def test_prunes_only_orphaned_job_outputs_without_following_symlinks(self) -> None:
+        manager = self.create_manager()
+        owned = self.output_dir / "00000000-0000-0000-0000-000000000001.wav"
+        temporary = self.output_dir / ".audio-job-abcd1234.wav"
+        unrelated = self.output_dir / "keep.wav"
+        external = Path(self.temp_dir.name) / "external.wav"
+        external.write_bytes(b"external")
+        link = self.output_dir / "00000000-0000-0000-0000-000000000002.wav"
+        link.symlink_to(external)
+        nested = self.output_dir / "nested"
+        nested.mkdir()
+        nested_owned = nested / owned.name
+        for path in (owned, temporary, unrelated, nested_owned, self.auto_dir / FIRST):
+            path.write_bytes(b"audio")
+
+        manager.prune_orphaned_outputs()
+        manager.prune_orphaned_outputs()
+
+        self.assertFalse(owned.exists())
+        self.assertFalse(temporary.exists())
+        for path in (unrelated, nested_owned, self.auto_dir / FIRST, link, external):
+            self.assertTrue(path.exists())
+        self.assertTrue(link.is_symlink())
+
+    def test_pruning_failure_is_explicit(self) -> None:
+        manager = self.create_manager()
+        owned = self.output_dir / ".audio-job-abcd1234.wav"
+        owned.write_bytes(b"audio")
+        with patch.object(Path, "unlink", side_effect=PermissionError):
+            with self.assertRaisesRegex(RuntimeError, "Unable to prune"):
+                manager.prune_orphaned_outputs()
+
 
 if __name__ == "__main__":
     unittest.main()

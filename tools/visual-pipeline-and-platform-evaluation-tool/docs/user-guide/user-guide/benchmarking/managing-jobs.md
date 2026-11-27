@@ -19,6 +19,7 @@ Each job transitions through the following states:
 | **RUNNING**   | The job is currently executing.                                              |
 | **COMPLETED** | The job finished successfully. Results are available in the job detail view. |
 | **FAILED**    | The job terminated with an error.                                            |
+| **CANCELLED** | An Audio job was stopped without a result.                                   |
 
 ## Job information
 
@@ -56,6 +57,7 @@ jobs. The list remains ordered from oldest to newest among retained jobs. When
 an older terminal Text to Speech job is evicted, ViPPET removes its managed WAV
 artifact. Other Audio Analyzer storage and deployment cleanup remain governed
 by the retention guidance in the [Audio Pipelines guide](../voice-conversion.md).
+Voice initialization also prunes orphaned generated WAVs after a backend restart.
 
 ## Stopping a running test job
 
@@ -79,8 +81,9 @@ To stop a performance or density job that is currently running:
 
 Audio jobs can be stopped while they are RUNNING. Click **Stop** in the
 Audio job row, or **Stop** in the Audio pipeline workflow. The job ends as
-COMPLETED without a transcript or WAV artifact, or as FAILED if stopping it
-raised an error.
+CANCELLED without a transcript or WAV artifact. Failed Audio jobs expose a
+sanitized reason, distinguishing service busy, timeout, input rejection and
+service unavailability from unexpected backend failures.
 
 ## API endpoints
 

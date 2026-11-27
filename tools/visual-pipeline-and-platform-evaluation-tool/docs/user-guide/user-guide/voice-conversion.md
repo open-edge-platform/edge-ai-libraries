@@ -326,8 +326,7 @@ For GPU/NPU/WSL, use the same profile and override files as at startup.
 - While a managed run is in progress, **Transcribe** and **Generate speech**
   become a **Stop** button, like the Vision pipeline Run/Stop button. Stop
   cancels the backend job (`DELETE /api/v1/jobs/audio/{job_id}`) and the UI shows
-  **Audio pipeline run cancelled** once the job reports `COMPLETED` without a
-  transcript or artifact. If the job
+  **Audio pipeline run cancelled** once the job reports `CANCELLED`. If the job
   has not been accepted yet, Stop aborts the pending request. The microphone
   **Cancel** button only stops local recording. Replaced requests and unmount
   cleanup discard stale terminal responses without showing lifecycle
@@ -369,8 +368,8 @@ The TTS body rejects unknown fields, unsupported voices, blank input, and input
 longer than 200 characters. Sending this body to an STT pipeline returns 400.
 A request without a body returns 415. YAML `defaults` only prefill the UI form.
 Job state is process-local and is lost when the ViPPET backend restarts. TTS
-artifacts remain on the mounted Audio output directory until deployment cleanup
-removes them.
+artifacts are pruned when their terminal job record is evicted or when Voice
+initializes after a backend restart.
 
 ### Audio job status and artifacts
 
@@ -378,9 +377,10 @@ removes them.
   transcript content, Text to Speech input text, uploaded filenames, or local
   paths. Jobs are ordered oldest first, matching the Vision job list.
 - `GET /api/v1/jobs/audio/{job_id}/status` returns `state` (`RUNNING`,
-  `COMPLETED`, or `FAILED`), selected variant metadata,
+  `COMPLETED`, `FAILED`, or `CANCELLED`), selected variant metadata,
   and, when available, the transcript or the public WAV `artifact_url`. A job
-  stopped before it produced a result is `COMPLETED` without either.
+  stopped before it produced a result is `CANCELLED` without either.
+  Failed jobs expose a sanitized `error` and stable `error_code`.
 - `GET /api/v1/voice/jobs/{job_id}/artifact` returns a completed TTS WAV.
 - `DELETE /api/v1/jobs/audio/{job_id}` stops a `RUNNING` job: `200`
   when cancellation was requested, `404` for an unknown job, and `409` when the
@@ -428,7 +428,7 @@ curl --noproxy '*' -sS -X POST \
 ```
 
 Each start returns HTTP 202 with a `job_id`. Poll the job until its `state` is
-`COMPLETED` or `FAILED`. The run also appears under
+`COMPLETED`, `FAILED`, or `CANCELLED`. The run also appears under
 **Jobs > Audio**:
 
 ```bash
@@ -458,7 +458,16 @@ not wait for the speech service. Errors detected before the job starts are
 returned as HTTP status codes: `400` when the body does not match the pipeline
 operation, `404` for an unknown pipeline, variant, or recording, `409` when the
 pipeline is unavailable, `413` for oversized uploads, `415` for an unsupported
-content type, and `422` for invalid request fields.
+content type, and `422` for invalid request fields. `408` indicates that upload
+or staging exceeded the 120-second request deadline.
+
+`AUDIO_MAX_CONCURRENT_JOBS` controls the combined STT/TTS admission limit
+(default: `2`, positive integers only). Set it in the Compose environment and
+recreate the backend container. Invalid values disable Voice initialization.
+The limit includes uploads, staging, execution and cleanup. Excess requests
+receive `429` before their body is parsed; there is no waiting queue or new job.
+This process-local limit assumes one backend worker and one backend instance
+owning the Audio output directory.
 
 Uploads are limited to 200 MiB. Nginx enforces `client_max_body_size 200m` on
 the whole multipart request and usually rejects an oversized upload first, with
@@ -468,18 +477,23 @@ content while staging it to disk (`MAX_STT_UPLOAD_BYTES`) and returns a JSON
 
 Speech service calls run inside the background job. The adapter uses a
 5-second connection timeout and a 20-minute total upstream deadline, and limits
-responses to 128 KiB for STT and 64 MiB for TTS. Any upstream failure, including
-a rejected input, a busy or unavailable service, a timeout, or an invalid
-response, ends the job as `FAILED` with the fixed error text
-`Audio pipeline execution failed.`. The upstream reason is written only to the
-ViPPET backend log; it is not returned to the client.
+responses to 128 KiB for STT and 64 MiB for TTS. Upstream failures end the job as
+`FAILED` with a sanitized message and one of these `error_code` values:
+`SERVICE_BUSY`, `TIMEOUT`, `INPUT_REJECTED`, or `SERVICE_UNAVAILABLE`.
+Unexpected local backend failures use `INTERNAL_ERROR` and
+`Audio pipeline execution failed.`. Arbitrary upstream response bodies, internal
+addresses and exception details are not exposed.
 
-The browser stops waiting for a run 1210 seconds after it starts, including
-polling, and shows `Conversion timed out.`. This does not cancel the backend
-job, which keeps running and can still complete; use **Stop** to cancel it.
-The Nginx Voice read and send timeouts are also 1210 seconds, but they apply
-only to the individual start, status, and artifact requests, which do not wait
-for the conversion. Nginx disables response caching for Voice routes.
+The browser allows 120 seconds for starting a job or downloading its WAV, and
+15 seconds for each status request. There is no global browser conversion
+timer: the backend owns the 20-minute execution deadline. If status retrieval
+or artifact download fails, the UI retains the job ID and offers **Resume
+status checks** and **Stop job** without creating a duplicate job. Resuming
+also retries artifact retrieval. A timeout does not cancel an accepted job.
+If the initial POST times out before a job ID is received, check **Jobs > Audio**
+before submitting again; the backend may already have accepted the job.
+The Nginx Voice read and send timeouts are 120 seconds and measure inactivity,
+not total job duration. Nginx disables response caching for Voice routes.
 
 ## Metrics
 
@@ -529,14 +543,20 @@ structure, and atomically publishes it.
 Audio presets cannot select arbitrary
 paths or URLs. Completed preset TTS files are atomically written under
 `shared/audio/output` with UUID filenames and served only for known completed
-jobs. Define deployment cleanup for these files.
+jobs. The backend retains at most 500 terminal job records and removes a TTS
+artifact when its job is evicted. At Voice startup it removes orphaned
+UUID-named WAVs and `.audio-job-*.wav` temporary files directly in the output
+directory, without traversing subdirectories or following symlinks. Other
+filenames and sample inputs are untouched. Cleanup failure disables Voice
+initialization and is logged. This requires exclusive ownership of output by
+one backend instance; there is no multi-replica coordination or time-based TTL.
 
 `make clean-output-audio` removes generated files under `shared/audio/output`.
 `make clean` also removes those files and the whole `shared/audio/input` tree,
 including downloaded sample recordings; see [Deployment](#deployment) for
 everything else it removes. Job metadata
-and STT transcripts are process-local. A backend restart leaves completed WAV
-files on disk but removes the job lookup required by the artifact endpoint.
+and STT transcripts are process-local. A backend restart removes the job lookup;
+startup pruning then removes the corresponding orphaned WAV files.
 
 Both direct adapter responses use `Cache-Control: no-store`. The upstream TTS
 service has output persistence disabled. Audio-analyzer still writes recordings/transcripts into its

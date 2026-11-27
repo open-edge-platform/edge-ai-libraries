@@ -935,17 +935,17 @@ export type ListHubModelsApiResponse =
 export type ListHubModelsApiArg = {
   modelHubListRequest: ModelHubListRequest;
 };
-export type UploadModelApiResponse = /** status 200 Successful Response */
-  | any
-  | /** status 201 Model uploaded successfully */ ModelUploadResponse;
+export type UploadModelApiResponse =
+  /** status 200 Successful Response */
+  any | /** status 201 Model uploaded successfully */ ModelUploadResponse;
 export type UploadModelApiArg = {
   bodyUploadModel: BodyUploadModel;
 };
 export type StartModelDownloadApiResponse =
   /** status 200 Successful Response */
-    | any
-    | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
-    | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
+  | any
+  | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
+  | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
 export type StartModelDownloadApiArg = {
   modelDownloadRequest: ModelDownloadRequest;
 };
@@ -1060,15 +1060,15 @@ export type GetDefaultVideoRecordingsApiResponse =
 export type GetDefaultVideoRecordingsApiArg = void;
 export type StartDefaultVideoDownloadApiResponse =
   /** status 200 The video is already downloaded or a download is in progress. */
-    | DefaultVideoDownloadResponse
-    | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
+  | DefaultVideoDownloadResponse
+  | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
 export type StartDefaultVideoDownloadApiArg = {
   defaultVideoDownloadRequest: DefaultVideoDownloadRequest;
 };
 export type StartDefaultVideoHevcConversionApiResponse =
-  /** status 200 The video is already converted or a conversion is running. */
-    | DefaultVideoConversionResponse
-    | /** status 202 Successful Response */ DefaultVideoConversionResponse;
+  /** status 200 The video is already converted, a conversion is running, or no HEVC encoder is available. */
+  | DefaultVideoConversionResponse
+  | /** status 202 Successful Response */ DefaultVideoConversionResponse;
 export type StartDefaultVideoHevcConversionApiArg = {
   defaultVideoConversionRequest: DefaultVideoConversionRequest;
 };
@@ -1149,6 +1149,16 @@ export type RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRuns
     body:
       | {
           input: string;
+          /** **Supported voice for speech synthesis.**
+
+        ## Values
+        - `Ryan`
+        - `Miles`
+        - `Aaron`
+        - `Nora`
+        - `Elena`
+        - `Kabir`
+        - `Angus` */
           voice:
             | "Ryan"
             | "Miles"
@@ -1395,7 +1405,13 @@ export type Device = {
   gpu_id: number | null;
   cpu_topology?: CpuTopology | null;
 };
-export type AudioJobState = "RUNNING" | "COMPLETED" | "FAILED";
+export type AudioJobState = "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
+export type AudioJobErrorCode =
+  | "SERVICE_BUSY"
+  | "TIMEOUT"
+  | "INPUT_REJECTED"
+  | "SERVICE_UNAVAILABLE"
+  | "INTERNAL_ERROR";
 export type AudioJobSummary = {
   id: string;
   pipeline_id: string;
@@ -1410,6 +1426,7 @@ export type AudioJobSummary = {
   service_round_trip_ms?: number | null;
   artifact_available: boolean;
   error?: string | null;
+  error_code?: AudioJobErrorCode | null;
 };
 export type AudioJobStatus = {
   id: string;
@@ -1425,6 +1442,7 @@ export type AudioJobStatus = {
   service_round_trip_ms?: number | null;
   artifact_available: boolean;
   error?: string | null;
+  error_code?: AudioJobErrorCode | null;
   transcript?: string | null;
   artifact_url?: string | null;
 };
@@ -2135,7 +2153,7 @@ export type SampleAudioRecordingResponse = {
 };
 export type AudioPipelineJobStartResponse = {
   job_id: string;
-  status: "RUNNING" | "COMPLETED" | "FAILED";
+  status: AudioJobState;
 };
 export const {
   useGetHealthQuery,
