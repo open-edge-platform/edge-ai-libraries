@@ -7,7 +7,110 @@ import path from "node:path";
 import test from "node:test";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {buildSummary, candidatePins, retryAcceptanceCleanup, runStage, stages} from "./hosted-openshell-report.mjs";
+import {buildSummary, candidatePins, discoverOpenShellRelease, githubHeaders, githubRequest, publishOpenShellUpgrade, retryAcceptanceCleanup, runStage, stages, writeDiscoveryOutput} from "./hosted-openshell-report.mjs";
+
+test("GitHub public-read headers omit Authorization without a token", () => {
+  assert.equal(Object.hasOwn(githubHeaders(undefined), "Authorization"), false);
+  assert.equal(githubHeaders("test-token").Authorization, "Bearer test-token");
+});
+
+test("GitHub discovery supports tokenless reads and reports HTTP and write-token errors clearly", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousToken = process.env.GH_TOKEN;
+  const requests = [];
+  delete process.env.GH_TOKEN;
+  globalThis.fetch = async (url, options) => {
+    requests.push({url, options});
+    return {ok: true, status: 200, json: async () => ({tag_name: "v0.1.10"})};
+  };
+  try {
+    assert.deepEqual(await githubRequest("GET", "/repos/ai-openshell/openshell/releases/latest"), {tag_name: "v0.1.10"});
+    assert.equal(Object.hasOwn(requests[0].options.headers, "Authorization"), false);
+    await assert.rejects(githubRequest("POST", "/repos/example/repo/pulls", {}), /GH_TOKEN is required/);
+    globalThis.fetch = async () => ({ok: false, status: 403});
+    await assert.rejects(githubRequest("GET", "/repos/ai-openshell/openshell/releases/latest"), /GitHub API GET .* failed: 403/);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousToken === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = previousToken;
+  }
+});
+
+test("release discovery selects a newer stable version and hashes its immutable installer", async () => {
+  const source = 'HARNESS_OPENSHELL_VERSION="0.1.5"\nHARNESS_OPENSHELL_INSTALL_SHA256="old"\n';
+  const calls = [];
+  const result = await discoverOpenShellRelease(source, {
+    getJson: async url => {
+      calls.push(url);
+      return url.endsWith("/latest") ? {tag_name: "v0.1.10", draft: false, prerelease: false} : {sha: "a".repeat(40)};
+    },
+    getBytes: async url => { calls.push(url); return Buffer.from("installer"); }
+  });
+  assert.equal(result.available, true);
+  assert.equal(result.version, "0.1.10");
+  assert.equal(result.releaseCommit, "a".repeat(40));
+  assert.match(result.checksum, /^[a-f0-9]{64}$/);
+  assert.equal(calls[2], `https://raw.githubusercontent.com/ai-openshell/openshell/${"a".repeat(40)}/install.sh`);
+  const installer = fs.readFileSync(new URL("../scripts/lib/openshell.sh", import.meta.url), "utf8");
+  assert.match(installer, /https:\/\/raw\.githubusercontent\.com\/ai-openshell\/openshell\/v\$\{HARNESS_OPENSHELL_VERSION\}\/install\.sh/);
+});
+
+test("release discovery skips current and older versions and rejects unsafe releases", async () => {
+  const source = 'HARNESS_OPENSHELL_VERSION="0.1.5"\nHARNESS_OPENSHELL_INSTALL_SHA256="old"\n';
+  const run = release => discoverOpenShellRelease(source, {
+    getJson: async () => release,
+    getBytes: async () => assert.fail("Installer must not be fetched")
+  });
+  for (const tag_name of ["v0.1.5", "v0.1.4"]) assert.equal((await run({tag_name, draft: false, prerelease: false})).available, false);
+  for (const release of [
+    {tag_name: "v0.2.0-rc.1", draft: false, prerelease: false},
+    {tag_name: "v0.2.0", draft: false, prerelease: true},
+    {tag_name: "v0.2.0\nINJECTED=1", draft: false, prerelease: false}
+  ]) await assert.rejects(run(release));
+});
+
+function upgradeFixture() {
+  return {repository: "example/repo", baseCommit: "a".repeat(40), releaseCommit: "b".repeat(40),
+    source: 'HARNESS_OPENSHELL_VERSION="0.1.5"\nHARNESS_OPENSHELL_INSTALL_SHA256="old"\n',
+    version: "0.1.10", checksum: "c".repeat(64), runId: "123"};
+}
+
+test("upgrade publisher creates a pin commit and PR with acceptance evidence", async () => {
+  const input = upgradeFixture();
+  const calls = [];
+  const result = await publishOpenShellUpgrade(input, async (method, resource, body) => {
+    calls.push({method, resource, body});
+    if (resource.includes("/pulls?")) return [];
+    if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: input.baseCommit}};
+    if (resource.includes("/git/ref/heads/automation/")) return null;
+    if (resource.endsWith("/pulls")) return {html_url: "https://github.com/example/repo/pull/1"};
+    return {};
+  });
+  assert.equal(result.existing, false);
+  const commit = calls.find(call => call.method === "PUT");
+  assert.equal(Buffer.from(commit.body.content, "base64").toString(), candidatePins(input.source, input.version, input.checksum));
+  const pr = calls.find(call => call.method === "POST" && call.resource.endsWith("/pulls"));
+  assert.match(pr.body.body, /actions\/runs\/123/);
+  assert.match(pr.body.body, /not independently authenticated/);
+  assert.equal(pr.body.head, "automation/openshell-0.1.10");
+});
+
+test("upgrade publisher does not overwrite existing PRs or stale branches", async () => {
+  const input = upgradeFixture();
+  let calls = 0;
+  const existing = await publishOpenShellUpgrade(input, async () => { calls++; return [{html_url: "https://example.test/pr"}]; });
+  assert.equal(existing.existing, true);
+  assert.equal(calls, 1);
+  await assert.rejects(publishOpenShellUpgrade(input, async (method, resource) => {
+    if (resource.includes("/pulls?")) return [];
+    return {object: {sha: "d".repeat(40)}};
+  }), /Main changed/);
+  await assert.rejects(publishOpenShellUpgrade(input, async (method, resource) => {
+    if (resource.includes("/pulls?")) return [];
+    if (resource.endsWith("/main")) return {object: {sha: input.baseCommit}};
+    return {object: {sha: input.baseCommit}};
+  }), /branch already exists/);
+});
 
 test("candidate pins replace only the exact version and checksum assignments", () => {
   const source = 'HARNESS_OPENSHELL_VERSION="0.1.5"\r\nHARNESS_OPENSHELL_INSTALL_SHA256="old"\r\nother=value\r\n';
@@ -258,4 +361,17 @@ test("dcode diagnostics select newest regular logs and bound their output", {ski
   assert.ok(result.stdout.indexOf("log-4") < result.stdout.indexOf("log-3"));
   assert.ok(result.stdout.indexOf("log-3") < result.stdout.indexOf("log-2"));
   assert.ok(Buffer.byteLength(result.stdout) < 3 * 8192 + 300);
+});
+
+test("discovery output works both inside and outside GitHub Actions", context => {
+  const {directory} = fixture(context);
+  const output = path.join(directory, "github-output");
+  writeDiscoveryOutput({available: true, version: "0.1.10", checksum: "abc"}, output);
+  assert.equal(fs.readFileSync(output, "utf8"), "available=true\nversion=0.1.10\nchecksum=abc\n");
+  const logged = [];
+  const originalLog = console.log;
+  console.log = value => logged.push(value);
+  try { writeDiscoveryOutput({available: false, version: "0.1.5"}, ""); }
+  finally { console.log = originalLog; }
+  assert.deepEqual(logged, ['{"available":false,"version":"0.1.5"}']);
 });

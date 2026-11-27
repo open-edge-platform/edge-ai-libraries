@@ -32,6 +32,14 @@ fresh hosted VM. The separate prepared-runner job requires explicit manual
 dispatch and a protected runner. Use only reviewed code on a prepared machine
 with Docker/gateway privileges.
 
+Run the live suite only on a disposable VM or a prepared host dedicated and
+isolated for this run. It rebuilds the `agent-harness-<agent>-openshell:local`
+images and creates real sandboxes/providers on the configured gateway. A
+random ownership state directory protects installer state, but does not isolate
+the gateway, image tags, containers, network, ports or inference services from
+other users. Do not run it against an active shared deployment without
+isolating those resources.
+
 This document describes implemented cases, not an execution report. Record the
 commit, environment, date, pass/fail/skips and TAP evidence for each actual run.
 Manual PTL checks are not proof that this automated suite passed.
@@ -201,7 +209,7 @@ case, except that final cleanup is registered by the exit handler.
 | LIVE-06 | OpenClaw static installer policy filesystem and network boundaries (`sandbox_boundaries openclaw`) | Check non-root execution, host-resource absence, exact workspace read/write, successful IR access and failed direct OVMS-port connection for the installer-supplied policy. |
 | LIVE-07 | OpenClaw dynamic policy update (`dynamic_policy_change openclaw`) | Add a temporary live deny rule, verify OpenShell returns `policy_denied` for IR while filesystem read/write still works, remove the rule, and verify IR access is restored. |
 | LIVE-08 | OpenClaw stop/start retains config, workspace and inference (`restart_persistence openclaw`) | Stop/start the sandbox, compare config/workspace hashes and rerun native onboarding inference. |
-| LIVE-09 | Deep Agents Code installation and native inference (`install_agent deepagents-code`) | Install a real Dcode sandbox, reach Ready and verify the provider contains its pinned Python path. |
+| LIVE-09 | Deep Agents Code installation and native inference (`install_agent deepagents-code`) | Install a real Dcode sandbox with its OpenShell 0.1.5 gRPC compatibility settings, reach Ready, verify the pinned Python path, and complete native inference to prove those settings work at runtime. |
 | LIVE-10 | Deep Agents Code status dispatch (`status_agent deepagents-code`) | Confirm status succeeds for the real Dcode deployment. |
 | LIVE-11 | Deep Agents Code repeated install preserves identity (`idempotent_install deepagents-code`) | Confirm installation reruns do not replace the sandbox identity. |
 | LIVE-12 | Deep Agents Code implicit model change rejected (`model_change_rejected deepagents-code`) | Reject the unserved environment-model override. |

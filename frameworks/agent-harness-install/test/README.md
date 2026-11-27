@@ -48,6 +48,13 @@ Existing required checks must not be removed automatically.
 The final job also runs the required-gate decision tests, independently of
 component selection. Workflow cancellation may prevent a final job from
 finishing; a cancelled or missing required check is not successful evidence.
+`required-gate-test.mjs` imports `.github/scripts/agent-harness-required-gate.mjs`,
+so run it from a full monorepo checkout, from the repository root:
+
+```bash
+node --test frameworks/agent-harness-install/test/required-gate-test.mjs
+```
+
 Live prepared-runner validation remains a separate manual opt-in, not part of
 this automatic merge gate.
 
@@ -384,7 +391,7 @@ describe the checks for each agent, including inference, policy boundaries,
 restart persistence and cleanup. The hosted preflight, provisioning and full
 runtime uninstall above are workflow stages outside those top-level TAP cases.
 
-Runs are serialized per ref and the live job has a 120-minute timeout. A run
+Runs are serialized per ref and candidate version; the live job has a 120-minute timeout. A run
 must not weaken sandbox policies or disable kernel security controls to pass.
 Kernel/runtime incompatibilities or insufficient disk/RAM are failures to
 investigate, not successful skipped validation. The hosted runner's ability to
@@ -424,10 +431,11 @@ a version mismatch cannot pass. Preserve the workflow URL and uploaded
 upgrade PR. Passing acceptance is not a security review or a guarantee for
 other models, hardware or deployments.
 
-Automatic release discovery, committed version-pin updates and upgrade PR
-creation are follow-up work; this workflow has no write token and performs none
-of them. Normal PR, scheduled and manual runs without candidate inputs continue
-to use the production pin.
+The separate upgrade workflow discovers only the latest stable release. PR
+validation runs that latest candidate without write permissions. A push to
+`main`, the weekly schedule, or manual dispatch runs the same acceptance; only
+a successful latest-candidate run on `main` can commit the version/checksum pin
+and create an upgrade PR. The workflow does not replay historical releases.
 
 The schedule then runs without manual intervention. GitHub scheduling can be
 delayed; public-repository schedules can also be disabled after prolonged
@@ -441,7 +449,8 @@ restrictive permission policy.
 Retain evidence of repeated unattended passing runs, including a cold run (this
 workflow currently restores no caches), and confirm a deliberate acceptance
 failure prevents success. The separate candidate-version runs in #4219
-provide additional evidence across versions, but used a different PR revision.
+from the initial implementation remain historical evidence; the current
+workflow validates the latest stable release only.
 The reporter's offline tests exercise failure, missing/truncated TAP, skipped
 cases, missing receipts and failed executable launch. They do not replace a
 negative live run. Add merge requirements only after this qualification;
@@ -449,9 +458,10 @@ the existing static-only merge policy and prepared-runner workflow are unchanged
 
 ### Usage and cost evidence
 
-The job summary and seven-day `openshell-hosted-results` artifact record the
-tested commit and, for pull requests, the PR head commit, available OpenShell
-version, runner image/kernel, model revision,
+The job summary and seven-day `openshell-hosted-results` artifact (with a
+version suffix for candidate runs) record the tested commit and, for pull
+requests, the PR head commit, available OpenShell version, runner image/kernel,
+model revision,
 per-stage durations and sampled whole-VM RAM/filesystem usage. Resource samples
 are taken every five seconds and at stage boundaries; short spikes can be
 missed. Whole-VM usage includes preinstalled software and unrelated services.
@@ -467,7 +477,8 @@ There is no external inference API cost. CPU validation with this small fixture
 does not qualify the default 9B model, Intel GPU acceleration, browser interaction,
 MCP or multi-step agent tool use. The existing live-suite coverage limits still
 apply. This milestone validates the currently integrated version; selecting a
-candidate version and creating upgrade PRs remain separate work.
+candidate release and opening an upgrade PR are handled by the separate
+OpenShell upgrade workflow described above.
 
 ## GitHub Actions setup
 
