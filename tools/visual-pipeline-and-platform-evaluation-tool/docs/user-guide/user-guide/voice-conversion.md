@@ -42,7 +42,9 @@ time-series pipelines remain available. All Voice endpoints under
 `/api/v1/voice/` and audio job endpoints under `/api/v1/jobs/audio/` return HTTP
 503 with a Voice-unavailable message. Check the backend logs, correct invalid
 Audio YAML definitions or permissions for `OUTPUT_AUDIO_DIR`, and restart the
-backend to initialize Voice again. Unknown pipeline types are ignored by both
+backend to initialize Voice again. An invalid `AUDIO_MAX_CONCURRENT_JOBS` value
+or a failure to prune orphaned outputs also disables Voice. Unknown pipeline
+types are ignored by both
 pipeline catalogs. Empty or syntactically invalid YAML files disable Voice but
 are skipped by the Vision and time-series catalog.
 
@@ -288,7 +290,7 @@ For GPU/NPU/WSL, use the same profile and override files as at startup.
 - Recording stops automatically after 60 seconds and is converted in the
   browser to mono PCM 16-bit WAV at 16 kHz. Audio Analyzer validates uploaded
   files according to its runtime format and size configuration; a file it
-  rejects ends the job as `FAILED` with the generic error text.
+  rejects ends the job as `FAILED` with a sanitized reason and `INPUT_REJECTED`.
 - Select a recognition language for STT. Default: English.
 - TTS input must contain 1-200 characters after trimming whitespace.
 - Playback is explicit using the audio controls. Generated WAV can be downloaded.
@@ -347,7 +349,12 @@ The preset API follows the asynchronous ViPPET job pattern:
 - `GET /api/v1/voice/sample-recordings` lists the sample catalog with a
   `downloaded` flag for each recording.
 - `POST /api/v1/voice/sample-recordings/{filename}/download` downloads one
-  catalog sample into `shared/audio/input/auto`. Unknown names return `404`.
+  catalog sample into `shared/audio/input/auto`, or reuses an existing valid
+  recording, and returns `200` with sample metadata. Unknown names return `404`,
+  invalid or unavailable upstream responses return `502`, a download timeout
+  returns `504`, and local storage failure returns `500`. Downloads have a
+  30-second deadline and a 2 MiB response limit, validate WAV structure, and
+  do not follow redirects. They do not create Audio jobs or consume conversion slots.
 - `GET /api/v1/voice/recordings/{filename}/audio` returns one registered
   recording as `audio/wav` for preview. Unregistered names return `404`.
 - `POST /api/v1/voice/pipelines/{pipeline_id}/variants/{variant_id}/runs`
@@ -383,8 +390,9 @@ initializes after a backend restart.
   Failed jobs expose a sanitized `error` and stable `error_code`.
 - `GET /api/v1/voice/jobs/{job_id}/artifact` returns a completed TTS WAV.
 - `DELETE /api/v1/jobs/audio/{job_id}` stops a `RUNNING` job: `200`
-  when cancellation was requested, `404` for an unknown job, and `409` when the
-  job has already finished.
+  after cancellation and task cleanup, `404` for an unknown job, and `409` when
+  the job has already finished. Cancellation cannot guarantee that an upstream
+  inference already in progress stops.
 
 ### Headless managed pipeline examples
 
@@ -453,8 +461,8 @@ Backend service locations are configured with `AUDIO_ANALYZER_URL` (default
 `http://text-to-speech:8011`). They must be deployment-controlled URLs, never
 user-provided targets. Internal service calls bypass environment HTTP proxies.
 
-The run endpoint validates the request and returns `202` immediately; it does
-not wait for the speech service. Errors detected before the job starts are
+The run endpoint returns `202` after request validation and any input staging;
+it does not wait for the speech service. Errors detected before the job starts are
 returned as HTTP status codes: `400` when the body does not match the pipeline
 operation, `404` for an unknown pipeline, variant, or recording, `409` when the
 pipeline is unavailable, `413` for oversized uploads, `415` for an unsupported
@@ -468,6 +476,8 @@ The limit includes uploads, staging, execution and cleanup. Excess requests
 receive `429` before their body is parsed; there is no waiting queue or new job.
 This process-local limit assumes one backend worker and one backend instance
 owning the Audio output directory.
+The slot remains occupied until both request and background-task cleanup finish,
+even if the terminal job state is already visible.
 
 Uploads are limited to 200 MiB. Nginx enforces `client_max_body_size 200m` on
 the whole multipart request and usually rejects an oversized upload first, with
@@ -504,20 +514,25 @@ there are no operation tabs.
 | Metric             | Unit | Measurement interval                                                                                   |
 | ------------------ | ---- | ------------------------------------------------------------------------------------------------------ |
 | Request duration   | ms   | Browser first-fetch start through a completed managed job status.                                      |
-| Service round trip | ms   | ViPPET upstream POST start through receipt and validation of the complete service response body.       |
+| Service round trip | ms   | ViPPET upstream POST start through receipt and local buffering of the complete service response body.  |
 
 Both intervals use monotonic clocks. Managed request duration includes the
 initial POST and job polling, but excludes the later TTS artifact download.
 Both exclude microphone recording, WAV
 preparation and playback. Service round trip includes connection setup,
 transport, service queueing and processing. Neither is a pure model inference
-measurement or time to first byte/token. Startup/model loading can increase the
+measurement or time to first byte/token. Payload validation follows the measured
+service interval; invalid responses still fail the job without publishing timings.
+Startup/model loading can increase the
 observed duration. The values are not aggregated benchmarks.
 
 Completed managed jobs expose the service round trip in
 `service_round_trip_ms`. Failures do not include this success metric. No
 `/v1/performance` polling is used: the services' global `last_ms` cannot reliably
 identify a particular request.
+
+If status checks are resumed after an interruption, request duration is measured
+from the original start, including the interruption.
 
 The previous result and its timings are cleared when the input or recognition
 language changes, a new recording starts, or a replacement conversion starts.
@@ -545,8 +560,9 @@ paths or URLs. Completed preset TTS files are atomically written under
 `shared/audio/output` with UUID filenames and served only for known completed
 jobs. The backend retains at most 500 terminal job records and removes a TTS
 artifact when its job is evicted. At Voice startup it removes orphaned
-UUID-named WAVs and `.audio-job-*.wav` temporary files directly in the output
-directory, without traversing subdirectories or following symlinks. Other
+UUID-named WAVs and temporary WAVs matching the manager's generated
+`.audio-job-` name pattern directly in the output directory, without traversing
+subdirectories or following symlinks. Other
 filenames and sample inputs are untouched. Cleanup failure disables Voice
 initialization and is logged. This requires exclusive ownership of output by
 one backend instance; there is no multi-replica coordination or time-based TTL.
@@ -558,7 +574,7 @@ everything else it removes. Job metadata
 and STT transcripts are process-local. A backend restart removes the job lookup;
 startup pruning then removes the corresponding orphaned WAV files.
 
-Both direct adapter responses use `Cache-Control: no-store`. The upstream TTS
+Recording and TTS artifact responses use `Cache-Control: no-store`. The upstream TTS
 service has output persistence disabled. Audio-analyzer still writes recordings/transcripts into its
 dedicated `voice_asr_storage` volume, clears storage on service startup, and
 deletes chunks after successful processing. Its exit-time chunks sweep is
