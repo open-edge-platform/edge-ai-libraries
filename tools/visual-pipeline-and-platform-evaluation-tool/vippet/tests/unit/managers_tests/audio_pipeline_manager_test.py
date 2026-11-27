@@ -44,6 +44,19 @@ class AudioPipelineManagerTests(unittest.TestCase):
         images_dir.mkdir()
         (images_dir / "audio.png").write_bytes(b"\x89PNG\r\n\x1a\n")
 
+    def test_retries_initialization_after_failure(self) -> None:
+        with patch.object(
+            AudioPipelineManager,
+            "_load_pipelines",
+            side_effect=[RuntimeError("invalid catalog"), {}],
+        ) as initialize:
+            with self.assertRaises(RuntimeError):
+                AudioPipelineManager()
+            manager = AudioPipelineManager()
+            self.assertIs(manager, AudioPipelineManager())
+
+        self.assertEqual(initialize.call_count, 2)
+
     def write_pipeline(self, filename: str, config: dict[str, Any]) -> None:
         (self.pipeline_dir / filename).write_text(
             yaml.safe_dump(config), encoding="utf-8"
@@ -169,6 +182,7 @@ class AudioPipelineManagerTests(unittest.TestCase):
     def test_loads_each_supported_speech_voice(self) -> None:
         for voice in InternalSpeechVoice:
             with self.subTest(voice=voice.value):
+                AudioPipelineManager._instance = None
                 config = self.tts_config()
                 config["defaults"]["voice"] = voice.value
                 self.write_pipeline("text-to-speech.yaml", config)

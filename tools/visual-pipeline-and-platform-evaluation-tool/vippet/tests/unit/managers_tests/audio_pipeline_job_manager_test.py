@@ -167,6 +167,19 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
                                 "Concurrent callers must share admission capacity"
                             )
 
+    async def test_retries_initialization_after_failure(self) -> None:
+        await self.manager.shutdown()
+        AudioPipelineJobManager._instance = None
+        with patch(
+            "managers.audio_pipeline_job_manager.tempfile.TemporaryDirectory",
+            side_effect=OSError("staging unavailable"),
+        ):
+            with self.assertRaises(OSError):
+                AudioPipelineJobManager()
+        manager = AudioPipelineJobManager()
+        self.addAsyncCleanup(manager.shutdown)
+        self.assertIs(AudioPipelineJobManager(), manager)
+
     async def test_completes_stt_job_with_transcript(self) -> None:
         self.pipeline_manager.get_pipeline.return_value = pipeline(
             InternalAudioPipelineOperation.SPEECH_TO_TEXT
