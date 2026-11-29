@@ -30,8 +30,8 @@ installed harness.
   never directly to a model server. By default, the Router sits in front of a
   local OpenVINO™ Model Server (OVMS) on Intel® Core™ Ultra iGPU and Intel®
   Arc™ GPUs. Set `HARNESS_LLM_ROUTER_ENDPOINT` to point it at any existing
-  OpenAI-compatible endpoint instead. The Router integrates with KV
-  Quantization and Token compression for KV-cache and prompt optimization.
+  OpenAI-compatible endpoint instead. With the managed OVMS, KV-cache prefix
+  caching is enabled by default, and its precision and size are configurable.
 - **Model Sources**: models are exported or downloaded from Hugging Face,
   Ollama, remote URLs, and the other Model Download hubs. `./install.sh models`
   lists and removes them.

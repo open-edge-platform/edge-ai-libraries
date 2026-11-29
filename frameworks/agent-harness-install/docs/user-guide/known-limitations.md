@@ -315,6 +315,13 @@ For sandbox setup, architecture and lifecycle guidance, see
   routed externally, so that earlier OVMS container (and its image) must be
   removed manually: `docker rm -f agent-harness-install-ovms`, or re-run
   `./install.sh` without the router endpoint and then `./uninstall.sh`.
+- The KV-cache settings (`HARNESS_OVMS_KV_CACHE_PRECISION`,
+  `HARNESS_OVMS_CACHE_SIZE`) apply to the managed OVMS only and are ignored
+  with `HARNESS_LLM_ROUTER_ENDPOINT`. With `--runtime openshell` they take
+  effect when shared inference is provisioned: on a fresh install or a run
+  with `--model`. The cache is held in memory, so it is empty after OVMS
+  restarts. OVMS 2026.4.1 does not report reused prompt tokens in the response
+  `usage`; the OVMS log shows the cache usage instead.
 - `HARNESS_OVMS_IMAGE` (the serving image, default `2026.4.1-gpu`) and
   `HARNESS_OVMS_EXPORT_IMAGE` (the "-py" image the default `docker-pull`
   exporter converts models with, default `2026.1-py`) are pinned separately

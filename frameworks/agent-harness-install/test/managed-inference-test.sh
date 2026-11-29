@@ -25,6 +25,8 @@ fixture() {
   HARNESS_MODEL_HUB_WAS_SET=""
   HARNESS_MODEL_OPTS_GIVEN=""
   HARNESS_MODEL_CONFIG_JSON=""
+  HARNESS_OVMS_KV_CACHE_PRECISION=""
+  HARNESS_OVMS_CACHE_SIZE=""
   OPENSHELL_MODEL_REQUESTED=""
   HARNESS_BIND_HOST=127.0.0.1
   CONTAINERS=""
@@ -402,6 +404,70 @@ snapshot_download() {
     fi
   fi
 }
+kv_cache_graphs() {
+  mkdir -p "$HARNESS_MODELS_DIR/tuned" "$HARNESS_MODELS_DIR/plain" "$HARNESS_MODELS_DIR/embed"
+  printf '{"model_config_list":[%s,%s,%s]}' \
+    '{"config":{"name":"tuned","base_path":"tuned"}}' \
+    '{"config":{"name":"plain","base_path":"plain"}}' \
+    '{"config":{"name":"embed","base_path":"embed"}}' >"$HARNESS_MODELS_DIR/config.json"
+  cat >"$HARNESS_MODELS_DIR/tuned/graph.pbtxt" <<'EOF'
+node: {
+  node_options: {
+    [type.googleapis.com / mediapipe.LLMCalculatorOptions]: {
+      device: "GPU",
+      models_path: "./",
+      plugin_config: '{"PERFORMANCE_HINT":"LATENCY"}',
+      tool_parser: "hermes3",
+      enable_prefix_caching: true,
+      cache_size: 0,
+    }
+  }
+}
+EOF
+  cat >"$HARNESS_MODELS_DIR/plain/graph.pbtxt" <<'EOF'
+node: {
+  node_options: {
+    [type.googleapis.com / mediapipe.LLMCalculatorOptions]: {
+      models_path: "./",
+      enable_prefix_caching: true,
+    }
+  }
+}
+EOF
+  printf 'node: { calculator: "EmbeddingsCalculatorOV" }\n' >"$HARNESS_MODELS_DIR/embed/graph.pbtxt"
+  cp -r "$HARNESS_MODELS_DIR" "$HOME/original"
+}
+kv_cache_settings() {
+  fixture
+  kv_cache_graphs
+  apply_ovms_kv_cache_settings
+  diff -r "$HARNESS_MODELS_DIR" "$HOME/original"
+  HARNESS_OVMS_KV_CACHE_PRECISION=u8
+  HARNESS_OVMS_CACHE_SIZE=4
+  apply_ovms_kv_cache_settings
+  grep -Fxq "      plugin_config: '{\"PERFORMANCE_HINT\":\"LATENCY\",\"KV_CACHE_PRECISION\":\"u8\"}'," \
+    "$HARNESS_MODELS_DIR/tuned/graph.pbtxt"
+  grep -Fxq '      cache_size: 4,' "$HARNESS_MODELS_DIR/tuned/graph.pbtxt"
+  grep -Fxq '      tool_parser: "hermes3",' "$HARNESS_MODELS_DIR/tuned/graph.pbtxt"
+  grep -Fxq "      plugin_config: '{\"KV_CACHE_PRECISION\":\"u8\"}'," "$HARNESS_MODELS_DIR/plain/graph.pbtxt"
+  grep -Fxq '      cache_size: 4,' "$HARNESS_MODELS_DIR/plain/graph.pbtxt"
+  cmp -s "$HARNESS_MODELS_DIR/embed/graph.pbtxt" "$HOME/original/embed/graph.pbtxt"
+  HARNESS_OVMS_KV_CACHE_PRECISION=default
+  HARNESS_OVMS_CACHE_SIZE=0
+  apply_ovms_kv_cache_settings
+  cmp -s "$HARNESS_MODELS_DIR/tuned/graph.pbtxt" "$HOME/original/tuned/graph.pbtxt"
+  refute grep -q plugin_config "$HARNESS_MODELS_DIR/plain/graph.pbtxt"
+}
+kv_cache_invalid() {
+  fixture
+  kv_cache_graphs
+  HARNESS_OVMS_KV_CACHE_PRECISION=u4
+  expect_failure "must be 'u8' or 'default'" apply_ovms_kv_cache_settings
+  HARNESS_OVMS_KV_CACHE_PRECISION=""
+  HARNESS_OVMS_CACHE_SIZE=4GB
+  expect_failure 'whole number of GB' apply_ovms_kv_cache_settings
+  diff -r "$HARNESS_MODELS_DIR" "$HOME/original"
+}
 printf 'TAP version 13\n'
 run_case 'OpenShell defaults to Qwen3.5 snapshot download without creating state' default_model
 run_case 'host mode still requires explicit model selection' host_model
@@ -436,4 +502,6 @@ run_case 'full CLI provisions inference before sandbox and preserves it on rerun
 run_case 'inference CLI uses Qwen default without installing an agent' cli_inference
 run_case 'full CLI retains pending transition when selected model fails readiness validation' cli_mismatch
 run_case 'host CLI retains existing installation flow and exporter' cli_host
+run_case 'KV-cache settings update registered LLM graphs and keep other fields' kv_cache_settings
+run_case 'invalid KV-cache settings fail without changing a graph' kv_cache_invalid
 finish_tests

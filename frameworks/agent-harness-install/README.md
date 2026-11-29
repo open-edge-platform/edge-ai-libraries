@@ -36,7 +36,7 @@ externally"). Host mode has no fresh-install default model: name it with
 previously exported model; otherwise it prompts on a terminal and fails
 non-interactively without a selection.
 
-The Inference Router provides integration with [KV Quantization](../../libraries/kv-quant-offload) and [Token compression](../../libraries/adaptive-token-compressor) to offer KV-cache and Prompt optimization capabilities.
+With the managed OVMS, KV-cache prefix caching is enabled by default and can be tuned; see [KV cache](./docs/user-guide/get-started.md#kv-cache). The Inference Router also supports optional [Token compression](../../libraries/adaptive-token-compressor) plugins and can front a vLLM backend that uses [KV Quantization](../../libraries/kv-quant-offload); this installer does not configure either.
 
 ## Agentic AI Security
 
