@@ -1,7 +1,7 @@
 "schema-version": "1"
-"cli-version": "bb21e3ee25c2bc4c36eb816164323ecaf9a9b27a"
-"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/bb21e3ee25c2bc4c36eb816164323ecaf9a9b27a/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
-"cli-sha256": "c5698c0b5cc5b117f8e4370e9f89e885e39edf0bcf61b516920887a9c6801841"
+"cli-version": "20de59fa1463417ab444e637a9863fa5ee0ea269"
+"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/20de59fa1463417ab444e637a9863fa5ee0ea269/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
+"cli-sha256": "5f434848cb735a51d93276876296ce2c9fc9d2c0216da8319ffe7e8d95b9fa17"
 "install-cmdline": ["openedge-cli","install","mission_sensing_service_blueprint","--edgepack","--docker"]
 "module-list": ["mission_sensing_service_blueprint"]
 ---
@@ -22,6 +22,8 @@
 ---
 "pkg-list": ["linux-image-7.0.0-42-generic","linux-headers-7.0.0-42-generic"]
 "kernel-cmdline": ["xe.max_vfs=7","xe.force_probe=*","modprobe.blacklist=i915","udmabuf.list_limit=8192"]
+---
+"pkg-list": ["ubuntu-server","-ubuntu-desktop","-ubuntu-desktop-minimal","-gdm3"]
 ---
 "pkg-list": ["autoconf"]
 ---
@@ -131,8 +133,6 @@
 "apt-pref": ["Package: *","Pin: origin apt.repos.intel.com","Pin-Priority: 1001"]
 "apt-pref-file": "/etc/apt/preferences.d/intel-edge-pack.pref"
 "pkg-list": ["intel-edge-tsn=1.0*"]
----
-"pkg-list": ["ubuntu-server","-ubuntu-desktop","-ubuntu-desktop-minimal","-gdm3"]
 ---
 "repo-name": "librealsense.realsenseai.com"
 "gpg-key": "https://librealsense.realsenseai.com/Debian/librealsenseai.asc"
