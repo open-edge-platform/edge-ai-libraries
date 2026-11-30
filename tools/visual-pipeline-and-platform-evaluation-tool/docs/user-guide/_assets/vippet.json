@@ -2261,6 +2261,89 @@
         }
       }
     },
+    "/models/{model_name}": {
+      "delete": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Uninstall a custom model",
+        "description": "# Uninstall Model\n\nRemove a custom model uploaded with `POST /models/upload`: its\ndatabase entry and its files under `custom_uploaded_models/`.\nCatalog models cannot be uninstalled.\n\n## Path parameters\n\n- **`model_name`** *(required)* - Canonical `name` of the model\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 200  | Model uninstalled |\n| 400  | The model is a catalog model, not a custom one |\n| 404  | No model with this name |\n| 409  | The model is used by at least one pipeline |\n| 500  | Unexpected error |",
+        "operationId": "uninstall_model",
+        "parameters": [
+          {
+            "name": "model_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Model uninstalled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a custom model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Model not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Model is used by a pipeline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/models/download": {
       "post": {
         "tags": [

@@ -51,6 +51,9 @@ The upload form also requires you to provide additional information about the mo
 To upload the model, click the *Upload* button.
 After a successful upload, the model appears in the model list and can be used in your pipelines.
 
+To remove an uploaded model, open its actions menu in the model list and select *Uninstall*.
+Only uploaded models can be uninstalled, and only when no pipeline uses them.
+
 <!--hide_directive
 :::{toctree}
 :hidden:

@@ -631,6 +631,54 @@ class TestModelsUploadAPI(unittest.TestCase):
             # Tempfile must still be cleaned up via the ``finally`` block.
             mock_manager_cls.cleanup_tempfile.assert_called_once_with("/tmp/upload.zip")
 
+    def test_uninstall_model_passes_manager_status_through(self):
+        """DELETE returns the manager's status code and message."""
+        for status, message in (
+            (200, "Model 'my det' uninstalled"),
+            (400, "not a custom model"),
+            (404, "not found"),
+            (409, "used by pipeline(s): p1"),
+        ):
+            with (
+                self.subTest(status=status),
+                patch("api.routes.models.ModelManager") as mock_manager_cls,
+            ):
+                mock_manager_cls.return_value.uninstall_custom_model = AsyncMock(
+                    return_value=(status, message)
+                )
+
+                response = self.client.delete("/models/my%20det")
+
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json()["message"], message)
+                mock_manager_cls.return_value.uninstall_custom_model.assert_awaited_once_with(
+                    "my det"
+                )
+
+    def test_uninstall_model_accepts_names_with_slashes(self):
+        with patch("api.routes.models.ModelManager") as mock_manager_cls:
+            mock_manager_cls.return_value.uninstall_custom_model = AsyncMock(
+                return_value=(200, "ok")
+            )
+
+            response = self.client.delete("/models/org%2Fmy-det")
+
+            self.assertEqual(response.status_code, 200)
+            mock_manager_cls.return_value.uninstall_custom_model.assert_awaited_once_with(
+                "org/my-det"
+            )
+
+    def test_uninstall_model_returns_500_on_unexpected_error(self):
+        with patch("api.routes.models.ModelManager") as mock_manager_cls:
+            mock_manager_cls.return_value.uninstall_custom_model = AsyncMock(
+                side_effect=RuntimeError("nope")
+            )
+
+            response = self.client.delete("/models/my-det")
+
+            self.assertEqual(response.status_code, 500)
+            self.assertIn("Unexpected error", response.json()["message"])
+
     def test_upload_model_forwards_original_filename(self):
         """The ``InternalModelUploadSpec`` carries the client-provided filename."""
         model = self._make_uploaded_model()

@@ -28,7 +28,7 @@ import time
 import unittest
 from datetime import datetime, timezone
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import database
 import managers.model_manager as mm_module
@@ -571,6 +571,111 @@ class TestStartDownload(_AsyncDBTestCase):
             thread_args["args"],
             (job_id, "age-gender-recognition-retail-0013", download_request),
         )
+
+
+class TestUninstallCustomModel(_AsyncDBTestCase):
+    """``uninstall_custom_model`` removes custom models from the DB and disk."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self._pipeline_patcher = patch("managers.model_manager.PipelineManager")
+        self._pipeline_cls = self._pipeline_patcher.start()
+        self._used_by = (
+            self._pipeline_cls.return_value.get_model_display_names_used_by_pipelines
+        )
+        self._used_by.return_value = {}
+        self._smm_patcher = patch("managers.model_manager.SupportedModelsManager")
+        self._smm_cls = self._smm_patcher.start()
+        self._smm_cls.return_value.reload_async = AsyncMock()
+        self.mgr = ModelManager.__new__(ModelManager)
+
+        self._rel_dir = os.path.join(
+            "custom_uploaded_models", "geti", "openvino", "my_det", "FP16"
+        )
+        self._abs_dir = os.path.join(self._models_path, self._rel_dir)
+        os.makedirs(self._abs_dir)
+        for name in ("model.xml", "model.bin"):
+            with open(os.path.join(self._abs_dir, name), "w") as fh:
+                fh.write("x")
+
+    async def asyncTearDown(self) -> None:
+        self._smm_patcher.stop()
+        self._pipeline_patcher.stop()
+        await super().asyncTearDown()
+
+    async def _add_custom(self, model_path: str | None = None) -> None:
+        await self._add_model(
+            name="my det",
+            display_name="my det",
+            source="custom",
+            hub="custom",
+            is_custom=True,
+            install_status="installed",
+            variants=[
+                {
+                    "precision": "",
+                    "display_name": "my det",
+                    "model_path": model_path
+                    or os.path.join(self._rel_dir, "model.xml"),
+                    "installed": True,
+                }
+            ],
+        )
+
+    async def _model_rows(self) -> int:
+        from sqlalchemy import func, select
+
+        async with database.async_session_maker() as session:
+            return await session.scalar(
+                select(func.count()).select_from(Model).where(Model.name == "my det")
+            ) + await session.scalar(
+                select(func.count())
+                .select_from(ModelVariant)
+                .where(ModelVariant.name == "my det")
+            )
+
+    async def test_removes_db_rows_and_files(self) -> None:
+        await self._add_custom()
+
+        status, msg = await self.mgr.uninstall_custom_model("my det")
+
+        self.assertEqual(status, 200, msg)
+        self.assertEqual(await self._model_rows(), 0)
+        self.assertFalse(os.path.exists(self._abs_dir))
+        # Empty parents are pruned, the custom_uploaded_models root is kept.
+        custom_root = os.path.join(self._models_path, "custom_uploaded_models")
+        self.assertTrue(os.path.isdir(custom_root))
+        self.assertEqual(os.listdir(custom_root), [])
+
+    async def test_returns_404_for_unknown_model(self) -> None:
+        status, _msg = await self.mgr.uninstall_custom_model("nope")
+        self.assertEqual(status, 404)
+
+    async def test_returns_400_for_catalog_model(self) -> None:
+        await self._add_model(name="yolo11n", install_status="installed")
+        status, _msg = await self.mgr.uninstall_custom_model("yolo11n")
+        self.assertEqual(status, 400)
+
+    async def test_returns_409_when_used_by_a_pipeline(self) -> None:
+        await self._add_custom()
+        self._used_by.return_value = {"my det": ["my-pipeline"]}
+
+        status, msg = await self.mgr.uninstall_custom_model("my det")
+
+        self.assertEqual(status, 409)
+        self.assertIn("my-pipeline", msg)
+        self.assertEqual(await self._model_rows(), 2)
+        self.assertTrue(os.path.isdir(self._abs_dir))
+
+    async def test_never_deletes_outside_custom_models_root(self) -> None:
+        outside = os.path.join(self._models_path, "omz", "keep", "FP16")
+        os.makedirs(outside)
+        await self._add_custom(model_path="omz/keep/FP16/model.xml")
+
+        status, _msg = await self.mgr.uninstall_custom_model("my det")
+
+        self.assertEqual(status, 200)
+        self.assertTrue(os.path.isdir(outside))
 
 
 class TestUltralyticsCategory(unittest.TestCase):

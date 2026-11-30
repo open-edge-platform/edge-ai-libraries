@@ -250,6 +250,60 @@ async def upload_model(
 
 
 # ----------------------------------------------------------------------
+# DELETE /models/{model_name}
+# ----------------------------------------------------------------------
+
+
+# `:path` matches every DELETE under /models, so declare other DELETE routes above it.
+@router.delete(
+    "/{model_name:path}",
+    operation_id="uninstall_model",
+    summary="Uninstall a custom model",
+    responses={
+        200: {"description": "Model uninstalled", "model": schemas.MessageResponse},
+        400: {"description": "Not a custom model", "model": schemas.MessageResponse},
+        404: {"description": "Model not found", "model": schemas.MessageResponse},
+        409: {
+            "description": "Model is used by a pipeline",
+            "model": schemas.MessageResponse,
+        },
+        500: {"description": "Unexpected error", "model": schemas.MessageResponse},
+    },
+)
+async def uninstall_model(model_name: str):
+    """
+    # Uninstall Model
+
+    Remove a custom model uploaded with `POST /models/upload`: its
+    database entry and its files under `custom_uploaded_models/`.
+    Catalog models cannot be uninstalled.
+
+    ## Path parameters
+
+    - **`model_name`** *(required)* - Canonical `name` of the model
+
+    ## Response Codes
+
+    | Code | Description |
+    |------|-------------|
+    | 200  | Model uninstalled |
+    | 400  | The model is a catalog model, not a custom one |
+    | 404  | No model with this name |
+    | 409  | The model is used by at least one pipeline |
+    | 500  | Unexpected error |
+    """
+    try:
+        status, message = await ModelManager().uninstall_custom_model(model_name)
+    except Exception:
+        logger.error("Unexpected error while uninstalling model", exc_info=True)
+        status, message = 500, "Unexpected error while uninstalling model"
+    return JSONResponse(
+        content=schemas.MessageResponse(message=message).model_dump(),
+        status_code=status,
+    )
+
+
+# ----------------------------------------------------------------------
 # POST /models/download
 # ----------------------------------------------------------------------
 

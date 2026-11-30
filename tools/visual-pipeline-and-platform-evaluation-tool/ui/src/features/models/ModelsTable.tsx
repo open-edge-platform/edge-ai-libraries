@@ -18,8 +18,9 @@ import {
 } from "@/components/ui/dropdown-menu.tsx";
 import { ModelInstallStatusIndicator } from "@/features/models/ModelInstallStatusIndicator";
 import { LicenseAcknowledgementDialog } from "@/features/models/LicenseAcknowledgementDialog";
+import { UninstallModelDialog } from "@/features/models/UninstallModelDialog";
 import { isGatedModel } from "@/features/models/modelNames";
-import type { ModelCategory } from "@/api/api.generated.ts";
+import type { Model, ModelCategory } from "@/api/api.generated.ts";
 
 type ModelsTableProps = {
   category: ModelCategory | null;
@@ -41,6 +42,7 @@ export const ModelsTable = ({
     name: string;
     link: string | null;
   } | null>(null);
+  const [modelToUninstall, setModelToUninstall] = useState<Model | null>(null);
   return (
     <>
       <Table>
@@ -124,7 +126,14 @@ export const ModelsTable = ({
                         <Download className="size-4" />
                         Install
                       </DropdownMenuItem>
-                      <DropdownMenuItem disabled>
+                      <DropdownMenuItem
+                        disabled={
+                          model.source !== "custom" ||
+                          model.install_status !== "installed" ||
+                          (model.used_by_pipelines?.length ?? 0) > 0
+                        }
+                        onClick={() => setModelToUninstall(model)}
+                      >
                         <Trash2 className="size-4" />
                         Uninstall
                       </DropdownMenuItem>
@@ -150,6 +159,12 @@ export const ModelsTable = ({
           const { name } = gatedPrompt;
           setGatedPrompt(null);
           onInstallOne(name);
+        }}
+      />
+      <UninstallModelDialog
+        model={modelToUninstall}
+        onOpenChange={(open) => {
+          if (!open) setModelToUninstall(null);
         }}
       />
     </>

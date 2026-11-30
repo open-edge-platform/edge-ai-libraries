@@ -1409,6 +1409,110 @@ class ModelManager:
         return None
 
     # ------------------------------------------------------------------
+    # Public: uninstall custom models
+    # ------------------------------------------------------------------
+
+    async def uninstall_custom_model(self, model_name: str) -> tuple[int, str]:
+        """Remove a custom uploaded model from the DB and from disk.
+
+        Only models registered through ``upload_model`` (``is_custom``) can
+        be removed; catalog models are seeded from YAML and would come back.
+        A model referenced by any pipeline is kept so the pipeline does not
+        break.
+
+        Args:
+            model_name: Canonical ``name`` of the model.
+
+        Returns:
+            ``(http_status, message)``.
+        """
+        from sqlalchemy import delete, select
+
+        from database import async_session_maker
+        from orm_models import Model, ModelVariant
+
+        if async_session_maker is None:
+            return 500, "Database not initialized yet"
+
+        used_by_display = PipelineManager().get_model_display_names_used_by_pipelines()
+
+        async with async_session_maker() as session:
+            db_model = await session.scalar(
+                select(Model).where(Model.name == model_name)
+            )
+            if db_model is None:
+                return 404, f"Model '{model_name}' not found"
+            if not db_model.is_custom:
+                return 400, (
+                    f"Model '{model_name}' is not a custom model; only uploaded "
+                    "models can be uninstalled"
+                )
+
+            db_variants = (
+                (
+                    await session.execute(
+                        select(ModelVariant).where(ModelVariant.model_id == db_model.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            used_by = sorted(
+                {
+                    pipeline_id
+                    for v in db_variants
+                    for pipeline_id in used_by_display.get(v.display_name, [])
+                }
+            )
+            if used_by:
+                return 409, (
+                    f"Model '{model_name}' is used by pipeline(s): {', '.join(used_by)}"
+                )
+
+            model_paths = [v.model_path for v in db_variants if v.model_path]
+            await session.execute(
+                delete(ModelVariant).where(ModelVariant.model_id == db_model.id)
+            )
+            await session.delete(db_model)
+            await session.commit()
+
+        for model_path in model_paths:
+            await asyncio.to_thread(self._remove_custom_model_files, model_path)
+
+        await SupportedModelsManager().reload_async()
+        logger.info("Uninstalled custom model '%s'", model_name)
+        return 200, f"Model '{model_name}' uninstalled"
+
+    @staticmethod
+    def _remove_custom_model_files(model_path: str) -> None:
+        """Delete the directory holding a custom model's IR files.
+
+        Only paths inside ``<MODELS_PATH>/custom_uploaded_models`` are
+        touched; empty parent directories are pruned up to that root.
+
+        Args:
+            model_path: Variant path relative to ``MODELS_PATH``.
+        """
+        root = Path(MODELS_PATH, "custom_uploaded_models").resolve()
+        target = Path(MODELS_PATH, model_path).resolve()
+        if not target.is_dir():
+            target = target.parent
+
+        if target == root or root not in target.parents:
+            logger.warning(
+                "Not removing custom model files outside %s: %s", root, target
+            )
+            return
+
+        shutil.rmtree(target, ignore_errors=True)
+        # The DB row is already gone; a concurrent upload must not turn this into an error.
+        with contextlib.suppress(OSError):
+            parent = target.parent
+            while parent != root and parent.is_dir() and not any(parent.iterdir()):
+                parent.rmdir()
+                parent = parent.parent
+
+    # ------------------------------------------------------------------
     # Public: helper for streaming uploads to a temp file
     # ------------------------------------------------------------------
 

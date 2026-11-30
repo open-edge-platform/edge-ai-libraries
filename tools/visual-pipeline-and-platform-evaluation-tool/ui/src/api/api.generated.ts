@@ -365,6 +365,16 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ["models"],
       }),
+      uninstallModel: build.mutation<
+        UninstallModelApiResponse,
+        UninstallModelApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/models/${queryArg.modelName}`,
+          method: "DELETE",
+        }),
+        invalidatesTags: ["models"],
+      }),
       startModelDownload: build.mutation<
         StartModelDownloadApiResponse,
         StartModelDownloadApiArg
@@ -940,6 +950,11 @@ export type UploadModelApiResponse = /** status 200 Successful Response */
   | /** status 201 Model uploaded successfully */ ModelUploadResponse;
 export type UploadModelApiArg = {
   bodyUploadModel: BodyUploadModel;
+};
+export type UninstallModelApiResponse =
+  /** status 200 Model uninstalled */ MessageResponse;
+export type UninstallModelApiArg = {
+  modelName: string;
 };
 export type StartModelDownloadApiResponse =
   /** status 200 Successful Response */
@@ -2214,6 +2229,7 @@ export const {
   useLazyGetModelsQuery,
   useListHubModelsMutation,
   useUploadModelMutation,
+  useUninstallModelMutation,
   useStartModelDownloadMutation,
   useCheckModelsStatusMutation,
   useGetPipelineTemplatesQuery,
