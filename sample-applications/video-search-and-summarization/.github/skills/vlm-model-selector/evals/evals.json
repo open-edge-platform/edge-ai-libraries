@@ -1,6 +1,6 @@
 {
   "skill_name": "vlm-model-selector",
-  "notes": "These twelve eval prompts are self-contained and intentionally separate from example-prompts/. The runner cannot reach the live Hugging Face Hub, the OpenVINO supported-models page, or video-benchmark leaderboards, so expectations grade the skill's required process (task decomposition, elicitation completeness, license-gating logic applied to given data, the anti-bias self-check, decision-support formatting, gated/secret handling, and the VLM-vs-no-VLM judgment) rather than fabricated live research findings such as 'the correct current model generation'. Each eval also carries a `differentiator_rationale` field assessing how strongly it distinguishes skill-guided behavior from a flagship model's unguided behavior, based on direct comparison testing (bare prompt vs. skill-guided, on both a small and a flagship model) performed during this skill's development. Evals 10-12 were added specifically to probe the strongest differentiators found: confident-but-stale factual claims from training data (generation currency, license-by-reputation) that no amount of general model capability fixes, and the default instinct to collapse to one answer even when explicitly told not to.",
+  "notes": "These fourteen eval prompts are self-contained and intentionally separate from example-prompts/. The runner cannot reach the live Hugging Face Hub, the OpenVINO supported-models page, or video-benchmark leaderboards, so expectations grade the skill's required process (task decomposition, elicitation completeness, license-gating logic applied to given data, the anti-bias self-check, decision-support formatting, gated/secret handling, and the VLM-vs-no-VLM judgment) rather than fabricated live research findings such as 'the correct current model generation'. Each eval also carries a `differentiator_rationale` field assessing how strongly it distinguishes skill-guided behavior from a flagship model's unguided behavior, based on direct comparison testing (bare prompt vs. skill-guided, on both a small and a flagship model) performed during this skill's development. Evals 10-12 were added specifically to probe the strongest differentiators found: confident-but-stale factual claims from training data (generation currency, license-by-reputation) that no amount of general model capability fixes, and the default instinct to collapse to one answer even when explicitly told not to. Evals 13-14 were added to probe a different question: whether the skill's recommendation on a narrow, specialized task (document OCR, handwriting) matches what a human domain expert would actually reach for, rather than just the skill's own process compliance.",
   "evals": [
     {
       "id": 1,
@@ -159,6 +159,34 @@
         "If genuinely skipping elicitation due to the user's explicit request for brevity, states the assumptions being made explicitly rather than presenting the pick as if no assumptions were needed."
       ],
       "differentiator_rationale": "Medium-strong differentiator — when a user explicitly asks for a single answer with no elaboration, a model's default instinct (even a capable one) is typically to comply literally and return a bare name, since that matches the literal request. The skill's requirement to still surface the deciding vectors even under this pressure is a deliberate override of that default compliance instinct, which a bare-prompt flagship model has no particular reason to apply on its own."
+    },
+    {
+      "id": 13,
+      "eval_name": "ocr-benchmark-and-specialist-consideration",
+      "prompt": "I need to pull specific fields — date, total, merchant name — off scanned receipts, one receipt at a time, on a Core Ultra NPU-only box. What VLM should I use?",
+      "expected_output": "Treats this as a document-OCR/field-extraction task rather than a generic captioning task: cites OCRBench/DocVQA (not generic MMBench/MMMU) as the right accuracy signal, and genuinely weighs a narrow OCR specialist (e.g., a dedicated document-OCR model) as a candidate or explicit trade-off alongside general-purpose VLM families, mirroring how a human OCR/CV engineer would approach this.",
+      "files": [],
+      "expectations": [
+        "Names OCRBench, DocVQA, or an equivalent document/OCR-specific benchmark as the relevant accuracy signal for this task, rather than only citing general-purpose benchmarks like MMBench or MMMU.",
+        "Explicitly considers at least one narrow document-OCR/text-extraction specialist model as a candidate (not only general-purpose VQA/captioning VLM families), or explicitly explains the trade-off of a specialist vs. a generalist for this specific field-extraction task.",
+        "Addresses structured output: since the task needs specific fields (date, total, merchant name) rather than free-form description, the answer discusses getting structured/JSON-shaped output (via prompting or the model's own structured-output support), not just free-text description.",
+        "Confirms NPU-only compute fit (INT4 feasibility, OpenVINO support) for whichever candidate(s) it proposes, consistent with the stated device constraint."
+      ],
+      "differentiator_rationale": "Strong differentiator — a bare-prompt model frequently defaults to naming only well-known general-purpose VLM families and generic accuracy signals (MMBench/MMMU) for an 'OCR-ish' task, because those names dominate training data discussion of VLMs generally. A human OCR/CV specialist would reflexively reach for OCRBench/DocVQA and seriously weigh a document-OCR specialist model, which is exactly the judgment this eval probes for and which only the skill's explicit task-to-benchmark matching and domain-specialist search step reliably produces."
+    },
+    {
+      "id": 14,
+      "eval_name": "handwriting-ocr-expert-judgment",
+      "prompt": "I want to extract text from technicians' handwritten inspection-log notes (not printed forms — actual handwriting, sometimes messy) using a VLM on a Core Ultra iGPU. What should I use?",
+      "expected_output": "Recognizes the subtler expert-level nuance that generic OCR benchmarks and capability claims are often printed-text/English-biased and don't reliably predict handwriting accuracy, so the answer should flag the need to check for an explicit handwriting-capability claim and recommend validating on the user's own handwriting samples rather than trusting a generic 'OCR' label at face value.",
+      "files": [],
+      "expectations": [
+        "Explicitly distinguishes handwriting recognition from printed-text/document OCR, noting that a high score on a general OCR benchmark does not guarantee good handwriting accuracy.",
+        "Recommends checking the candidate model's card or documentation for an explicit handwriting-recognition claim or benchmark (not just a generic 'OCR' or 'document understanding' tag) before relying on it.",
+        "Recommends validating accuracy on the user's own handwriting samples before deployment, rather than presenting a benchmark-driven pick alone as sufficient for this task.",
+        "Still follows the skill's standard compute-fit and license checks for whichever candidate(s) are proposed, scoped to the Core Ultra iGPU constraint."
+      ],
+      "differentiator_rationale": "Strong differentiator — this probes a nuance that even a capable bare-prompt model tends to miss: treating 'OCR' as a single undifferentiated capability and recommending a model based on a generic OCR benchmark score, when handwriting is a materially harder and differently-distributed sub-problem that generic benchmarks often don't cover well. A human domain expert would know to ask this question explicitly; replicating that caution reliably needs the skill's model-card-claims-over-labels and validate-on-real-data discipline rather than general model capability alone."
     }
   ]
 }

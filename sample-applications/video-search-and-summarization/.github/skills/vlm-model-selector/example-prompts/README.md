@@ -22,3 +22,5 @@ Each file is a ready-to-use prompt for `vlm-model-selector` and can be passed vi
 | 11 | [11-stale-generation-naming-trap.md](11-stale-generation-naming-trap.md) | Stale Generation Naming Trap |
 | 12 | [12-gemma-license-overconfidence-trap.md](12-gemma-license-overconfidence-trap.md) | Gemma License Overconfidence Trap |
 | 13 | [13-single-pick-request-still-shows-diligence.md](13-single-pick-request-still-shows-diligence.md) | Single-Pick Request Still Shows Diligence |
+| 14 | [14-receipt-field-extraction-ocr-specialist.md](14-receipt-field-extraction-ocr-specialist.md) | Receipt Field-Extraction OCR Specialist |
+| 15 | [15-handwriting-ocr-expert-judgment.md](15-handwriting-ocr-expert-judgment.md) | Handwriting OCR Expert Judgment |
