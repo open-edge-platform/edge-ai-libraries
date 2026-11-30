@@ -1,7 +1,7 @@
 
 # apt with apt update executed only once
 ensure_apt () {
-  if command fuser > /dev/null 2>&1; then
+  if command -v fuser > /dev/null 2>&1; then
     while ensure_sudo fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; do
       echo "Waiting for apt/unattended-upgrades to finish..." 1>&2
       sleep 5
