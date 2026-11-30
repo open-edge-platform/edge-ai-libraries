@@ -43,7 +43,7 @@ counts must not be added to the outer count as independent top-level results.
 | Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 77, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
-| Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 54 |
+| Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
 The Bash runners execute their registered cases in order; they do not currently
@@ -219,9 +219,9 @@ are fixture-driven, not live OVMS or GPU tests.
 | `backend_response network` | Backend-network mismatch | Reject incompatible IR/OVMS networking. |
 | `backend_response unready` | Model not ready | Reject an unready managed model. |
 | `router_proxy` | Proxy bypass lists | Preserve both bypass lists and add the managed backend hostname. |
-| `cached_snapshot` | Cached snapshot registration | Register Qwen idempotently and write the managed IR route. |
-| `snapshot_download cpu` | CPU graph-generation path | Invoke native OVMS graph generation before registration. |
-| `snapshot_download gpu` | GPU graph-generation path | Invoke the GPU graph-generation path before registration. |
+| `cached_snapshot` | Cached snapshot registration | Repair missing tokenizer EOS while preserving existing stop IDs and unrelated configuration; remain idempotent and write the managed IR route. |
+| `snapshot_download cpu` | CPU graph-generation path | Invoke native OVMS graph generation and repair tokenizer EOS before registration. |
+| `snapshot_download gpu` | GPU graph-generation path | Invoke the GPU graph-generation path and repair tokenizer EOS before registration. |
 | `snapshot_download failure` | Graph generation fails | Retain downloaded weights and report failure. |
 | `snapshot_download no-graph` | Success without graph output | Reject incomplete graph generation despite a successful command exit. |
 | `cli_install` | Full installation CLI | Provision inference before the sandbox and reuse it on rerun. |
@@ -324,7 +324,7 @@ codes and resulting state, not real containers.
 | `all_target_rolls_the_router_back_when_the_harness_fails` | Combined-target failure handling | Validate harness options before the Router changes, and revert a Router change made by the command when the harness fails. |
 | `all_target_disable_reaches_the_router_after_a_harness_failure` | Combined-target disable | Still disable the Router when the harness cannot be disabled, and exit non-zero with the harness left enabled for a retry. |
 | `plugin_source_is_validated` | Plugin reference | Accept a catalog name or `owner/repo[/plugin]`; reject anything else. |
-| `plugin_ref_pins_the_install` | Exact-commit pin | Accept only a full lowercase 40-character SHA and pass it to the plugin install as `--ref`. |
+| `plugin_ref_pins_the_install` | Exact-commit pin | Accept only a full lowercase 40-character SHA and pass it to the plugin install as `--ref`; an empty ref installs the catalog's own pin. |
 | `router_file_is_not_world_writable` | Telemetry file mode | Use group-writable 664 (666 only when requested), refuse 664 when the primary group is root, and reject other modes. |
 | `router_enable_rejects_a_container_without_the_group` | Router created by an older installer | Fail before changing state when the container lacks the group needed to write the file. |
 | `all_target_fails_before_touching_the_harness` | Combined-target ordering | Check the Router first so a failure leaves the harness unchanged. |
