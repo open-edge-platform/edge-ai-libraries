@@ -52,8 +52,23 @@ Hugging Face Hub.
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/open-edge-platform/edge-ai-libraries.git -b release-2026.3.0
-   cd edge-ai-libraries/tools/visual-pipeline-and-platform-evaluation-tool
+   git clone -b release-2026.3.0 --sparse --filter=blob:none https://github.com/open-edge-platform/edge-ai-libraries.git
+   cd edge-ai-libraries
+   git sparse-checkout set tools/visual-pipeline-and-platform-evaluation-tool \
+     microservices/dlstreamer-pipeline-server/dlsps2 \
+     microservices/sensor-manager
+   cd tools/visual-pipeline-and-platform-evaluation-tool
+   ```
+
+   The sparse checkout fetches only the tool and the microservices that `make build` builds from source:
+   DL Streamer Pipeline Server 2.0 and `sensor-manager`. `make build-dev` also builds the `model-download`
+   and Voice images, so add their sources first. Sparse checkout paths are relative to the current directory,
+   so `git -C ../..` runs the command from the repository root:
+
+   ```bash
+   git -C ../.. sparse-checkout add microservices/model-download \
+     microservices/audio-analyzer \
+     microservices/text-to-speech
    ```
 
 1. Build and start the application:
