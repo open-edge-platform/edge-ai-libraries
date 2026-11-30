@@ -71,11 +71,13 @@ externally"). Host mode has no fresh-install default model: name it with
 previously exported model; otherwise it prompts on a terminal and fails
 non-interactively without a selection.
 
-The Inference Router provides integration with
-[KV Quantization](https://github.com/open-edge-platform/edge-ai-libraries/tree/main/libraries/kv-quant-offload)
-and
+With the managed OVMS, KV-cache prefix caching is enabled by default and can
+be tuned; see [KV cache](./get-started.md#kv-cache). The Inference Router also
+supports optional
 [Token compression](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/adaptive-token-compressor/index.html)
-to offer KV-cache and Prompt optimization capabilities.
+plugins and can front a vLLM backend that uses
+[KV Quantization](https://github.com/open-edge-platform/edge-ai-libraries/tree/main/libraries/kv-quant-offload);
+this installer does not configure either.
 
 ## Agentic AI Security
 

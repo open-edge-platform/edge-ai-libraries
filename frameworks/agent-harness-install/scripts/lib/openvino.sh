@@ -32,6 +32,9 @@ HARNESS_BACKEND_NETWORK="${HARNESS_BACKEND_NETWORK:-agent-harness-install-backen
 # belong here: OVMS rejects them when started from --config_path, so the
 # container crash-loops. OVMS picks the tool parser from the chat template itself.
 HARNESS_OVMS_EXTRA_ARGS="${HARNESS_OVMS_EXTRA_ARGS:-}"
+# KV-cache options written into each registered model's graph.pbtxt; empty leaves it unchanged.
+HARNESS_OVMS_KV_CACHE_PRECISION="${HARNESS_OVMS_KV_CACHE_PRECISION:-}"
+HARNESS_OVMS_CACHE_SIZE="${HARNESS_OVMS_CACHE_SIZE:-}"
 
 # Set HARNESS_LLM_ROUTER_ENDPOINT to point this installer's Inference Router
 # (IR) at an existing OpenAI-compatible server instead of its own OVMS
@@ -1045,6 +1048,79 @@ ensure_backend_network() {
     || error "Could not create backend network '${HARNESS_BACKEND_NETWORK}'."
 }
 
+# apply_ovms_kv_cache_settings — sets the requested KV-cache options in the
+# graph.pbtxt of every registered LLM; all other graph fields are kept.
+apply_ovms_kv_cache_settings() {
+  [[ -n "${HARNESS_OVMS_KV_CACHE_PRECISION}${HARNESS_OVMS_CACHE_SIZE}" ]] || return 0
+  case "$HARNESS_OVMS_KV_CACHE_PRECISION" in
+    "" | u8 | default) ;;
+    *) error "HARNESS_OVMS_KV_CACHE_PRECISION must be 'u8' or 'default' (got '${HARNESS_OVMS_KV_CACHE_PRECISION}')." ;;
+  esac
+  [[ -z "$HARNESS_OVMS_CACHE_SIZE" || "$HARNESS_OVMS_CACHE_SIZE" =~ ^(0|[1-9][0-9]{0,3})$ ]] \
+    || error "HARNESS_OVMS_CACHE_SIZE must be a whole number of GB, or 0 for dynamic sizing (got '${HARNESS_OVMS_CACHE_SIZE}')."
+  with_state_lock ovms-config _apply_ovms_kv_cache_settings_locked
+}
+
+_apply_ovms_kv_cache_settings_locked() {
+  local updated
+  updated="$(node - "$HARNESS_MODELS_DIR" "$HARNESS_OVMS_KV_CACHE_PRECISION" "$HARNESS_OVMS_CACHE_SIZE" <<'JS'
+const fs = require("node:fs");
+const path = require("node:path");
+const [modelsDir, precision, cacheSize] = process.argv.slice(2);
+const root = path.resolve(modelsDir) + path.sep;
+const config = JSON.parse(fs.readFileSync(path.join(modelsDir, "config.json"), "utf8"));
+const field = key => new RegExp(`^\\s*${key}\\s*:`);
+for (const entry of config.model_config_list ?? []) {
+  const { name, base_path: base } = entry?.config ?? {};
+  if (typeof base !== "string") continue;
+  const file = path.resolve(modelsDir, base, "graph.pbtxt");
+  if (!file.startsWith(root) || !fs.existsSync(file)) continue;
+  const before = fs.readFileSync(file, "utf8");
+  if (!before.includes("LLMCalculatorOptions")) continue;
+  const lines = before.split("\n");
+  if (lines.filter(l => field("models_path").test(l)).length !== 1)
+    throw Error(`${file}: expected exactly one models_path entry`);
+  const anchor = () => lines.findIndex(l => field("models_path").test(l));
+  const [, indent, comma] = lines[anchor()].match(/^(\s*).*?(,?)\s*$/);
+  const set = (key, value) => {
+    const at = lines.findIndex(l => field(key).test(l));
+    if (value === undefined) {
+      if (at >= 0) lines.splice(at, 1);
+      return;
+    }
+    const line = `${indent}${key}: ${value}${comma}`;
+    if (at >= 0) lines[at] = line;
+    else lines.splice(anchor() + 1, 0, line);
+  };
+  if (cacheSize) set("cache_size", cacheSize);
+  if (precision) {
+    const at = lines.findIndex(l => field("plugin_config").test(l));
+    let plugin = {};
+    if (at >= 0) {
+      const m = lines[at].match(/^\s*plugin_config\s*:\s*(['"])(.*)\1\s*,?\s*$/);
+      if (!m) throw Error(`${file}: unsupported plugin_config line`);
+      plugin = JSON.parse(m[1] === '"' ? m[2].replace(/\\(["\\])/g, "$1") : m[2]);
+    }
+    if (precision === "default") delete plugin.KV_CACHE_PRECISION;
+    else plugin.KV_CACHE_PRECISION = precision;
+    const json = JSON.stringify(plugin);
+    if (json.includes("'")) throw Error(`${file}: plugin_config contains a single quote`);
+    set("plugin_config", json === "{}" ? undefined : `'${json}'`);
+  }
+  const after = lines.join("\n");
+  if (after === before) continue;
+  // Written beside the graph and renamed, so a symlink at that path is replaced, not followed.
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, after);
+  fs.chmodSync(tmp, 0o644);
+  fs.renameSync(tmp, file);
+  console.log(name ?? base);
+}
+JS
+  )" || error "Could not apply the KV-cache settings to the OVMS model graphs."
+  [[ -z "$updated" ]] || info "Applied KV-cache settings to: ${updated//$'\n'/, }"
+}
+
 ensure_openvino_model_server() {
   local gpu_args group_add_args bind_host
   local -a proxy_args=()
@@ -1057,6 +1133,7 @@ that OVMS rejects when started from --config_path. OVMS 2026.3 and later pick th
 parser from the model's chat template by themselves." ;;
   esac
   ensure_ovms_config
+  apply_ovms_kv_cache_settings
   ensure_ovms_models_readable
   ensure_backend_network
   if docker inspect "$HARNESS_OVMS_CONTAINER" >/dev/null 2>&1; then
@@ -1135,6 +1212,8 @@ ensure_inference_backend() {
     record_ovms_managed 0
     info "Routing through the Inference Router to external endpoint: ${HARNESS_LLM_ROUTER_ENDPOINT}"
     info "This installer will not start, stop, or health-check that endpoint itself."
+    [[ -z "${HARNESS_OVMS_KV_CACHE_PRECISION}${HARNESS_OVMS_CACHE_SIZE}" ]] \
+      || warn "HARNESS_OVMS_KV_CACHE_PRECISION and HARNESS_OVMS_CACHE_SIZE are ignored: OVMS is not managed with HARNESS_LLM_ROUTER_ENDPOINT."
     # Same precedence as run_agent_onboard's model_hint, so the model the
     # agent asks IR for matches IR's provider `model` literally.
     local external_ir_model

@@ -41,7 +41,7 @@ counts must not be added to the outer count as independent top-level results.
 |---|---|---|
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
 | Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 77, including three nested-suite wrappers |
-| Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
+| Model selection and managed inference | `bash test/managed-inference-test.sh` | 35 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
@@ -228,6 +228,8 @@ are fixture-driven, not live OVMS or GPU tests.
 | `cli_inference` | Inference-only CLI | Apply the Qwen default without installing an agent. |
 | `cli_mismatch` | Selected-model readiness failure | Retain pending-transition information when validation fails. |
 | `cli_host` | Host CLI compatibility | Preserve the original host installation flow and exporter. |
+| `kv_cache_settings` | KV-cache settings | Set and reset the options in registered LLM graphs, keep other graph fields, and leave graphs unchanged when unset. |
+| `kv_cache_invalid` | Invalid KV-cache settings | Fail explicitly without changing a graph. |
 
 ## Model lifecycle, cleanup and CLI locking
 
