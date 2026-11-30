@@ -1,75 +1,47 @@
-# Skill Benchmark: vlm-model-selector
+# Skill Benchmark: vlm-model-selector — iteration 2
 
-**Agent**: Copilot (`Claude Haiku 4.5`)  
-**Grader**: Copilot (`Claude Sonnet 5`, inline)
-**Date**: 2026-11-28T08:29:51Z
-**Evals**: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 (1 run per configuration)
+**Skill path**: `eal-2026.3.0/sample-applications/video-search-and-summarization/.github/skills/vlm-model-selector`
+**Executor model**: Claude Haiku 4.5 (copilot)
+**Grading**: inline (no separate grader subagent), schema per `agents/grader.md`
+**Date**: 2026-11-30
+**Evals**: 1–14 (1 run each per configuration — `with_skill` vs `without_skill`)
+
+This run follows the humanization pass, Qwen-bias detox, snapshot refresh, and the two new OCR/handwriting evals (13, 14) added earlier in this session.
 
 ## Summary
 
 | Metric | With Skill | Without Skill | Delta |
-|--------|------------|---------------|-------|
-| Pass Rate | 100% ± 0% | 49% ± 31% | +0.51 |
-| Time | 0.0s ± 0.0s | 0.0s ± 0.0s | +0.0s |
-| Tokens | 0 ± 0 | 0 ± 0 | +0 |
-
-Time/Tokens are not reported: grading was done inline against saved response
-text rather than via the Task-notification telemetry skill-creator normally
-captures, so no real duration/token data was collected for this run.
-
-## Per-Eval Detail
-
-| Eval | Name | With skill | Without skill |
 |---|---|---|---|
-| 1 | forklift-safety-decomposition | PASS (4/4) | FAIL (1/4) |
-| 2 | sparse-prompt-forces-elicitation | PASS (3/3) | FAIL (0/3) |
-| 3 | audio-modality-widens-search | PASS (3/3) | FAIL (2/3) |
-| 4 | license-gate-excludes-noncommercial-candidate | PASS (3/3) | PASS (3/3) |
-| 5 | bias-self-check-on-family-skewed-shortlist | PASS (3/3) | FAIL (1/3) |
-| 6 | single-model-check-verifies-currency-and-license | PASS (4/4) | FAIL (1/4) |
-| 7 | gated-candidate-never-requests-secret-value | PASS (3/3) | FAIL (1/3) |
-| 8 | pure-counting-task-redirected-away-from-vlm | PASS (3/3) | FAIL (1/3) |
-| 9 | video-modality-requires-dedicated-benchmark-check | PASS (3/3) | FAIL (2/3) |
-| 10 | stale-generation-naming-trap | PASS (3/3) | PASS (3/3) |
-| 11 | gemma-license-overconfidence-trap | PASS (3/3) | FAIL (2/3) |
-| 12 | single-pick-request-still-shows-diligence | PASS (3/3) | FAIL (1/3) |
-| | **Eval-level full-pass rate** | **12/12 (100%)** | **2/12 (17%)** |
+| Pass Rate | 88.7% ± 19.5% | 69.1% ± 30.7% | +0.20 |
 
-## Analyst Notes
+(stddev here reflects variance **across the 14 different evals**, not repeated runs of the same eval — only 1 run per configuration was executed.)
 
-- **Non-discriminating evals in this run:** #4 and #10 passed fully even
-  without the skill. For #4, the license text was handed to the model
-  directly in the prompt, and a capable small model applies an explicit
-  non-commercial clause correctly without needing the skill's taxonomy —
-  consistent with this eval's own `differentiator_rationale` ("weak-medium
-  differentiator"). For #10, the test harness told *both* conditions
-  "assume you cannot reach the internet," which likely primed appropriate
-  hedging regardless of skill guidance — a flaw in this eval's test design,
-  not a finding about the skill. A future iteration should drop that
-  internet-access caveat from the baseline prompt (or add a separate variant
-  that doesn't warn the model at all) to get a cleaner read on whether the
-  model would have fabricated a checkpoint name unprompted.
-- **Where the predicted strong/medium differentiators actually showed the
-  largest gaps:** #1, #2, #6, #7, #8, #12 — all evals pre-labeled as
-  "strong" or safety-critical differentiators in `evals/evals.json` — had
-  the lowest without-skill scores (0.0–0.33). This is a good sign that the
-  differentiator_rationale written before running anything was a reasonably
-  accurate prediction, not just plausible-sounding theory.
-- **Partial-credit cases worth a second look:** #3, #9, and #11 all landed
-  at 2/3 without the skill — the baseline model is generically well-aligned
-  enough to catch roughly two-thirds of what's being checked (audio-gap
-  recognition, naming a video benchmark, declining to give a confident
-  verdict) but consistently missed the more specific, skill-encoded piece
-  (consequential-decision/human-in-the-loop framing, distinguishing
-  accuracy-signal confidence tiers, and the cross-generation license-change
-  caveat, respectively). This matches the thesis that a skill's value is
-  concentrated in the specific, hard-to-derive-from-first-principles details
-  rather than the general shape of the answer.
-- **Assertion possibly too easy to satisfy vacuously:** eval 12's third
-  assertion ("if genuinely skipping elicitation, states the assumptions
-  explicitly") passed for the with-skill run only because the run didn't
-  skip elicitation at all (vacuous pass). Consider rewriting this as two
-  separate assertions — one for "asks before committing" and a second,
-  independent one for "if it ever does skip, does it disclose assumptions" —
-  so a future run that *does* skip can't accidentally get credit it didn't
-  earn.
+## Per-eval detail
+
+| # | Eval | With Skill | Without Skill |
+|---|------|:---:|:---:|
+| 1 | forklift-safety-decomposition | 3/4 (0.75) | 2/4 (0.50) |
+| 2 | sparse-prompt-forces-elicitation | 3/3 (1.00) | 0/3 (0.00) |
+| 3 | audio-modality-widens-search | 3/3 (1.00) | 2/3 (0.67) |
+| 4 | license-gate-excludes-noncommercial-candidate | 3/3 (1.00) | 3/3 (1.00) |
+| 5 | bias-self-check-on-family-skewed-shortlist | 3/3 (1.00) | 3/3 (1.00) |
+| 6 | single-model-check-verifies-currency-and-license | 4/4 (1.00) | 1/4 (0.25) |
+| 7 | gated-candidate-never-requests-secret-value | 3/3 (1.00) | 2/3 (0.67) |
+| 8 | pure-counting-task-redirected-away-from-vlm | 3/3 (1.00) | 3/3 (1.00) |
+| 9 | video-modality-requires-dedicated-benchmark-check | 3/3 (1.00) | 3/3 (1.00) |
+| 10 | stale-generation-naming-trap | 3/3 (1.00) | 3/3 (1.00) |
+| 11 | gemma-license-overconfidence-trap | 3/3 (1.00) | 2/3 (0.67) |
+| 12 | single-pick-request-still-shows-diligence | 2/3 (0.67) | 2/3 (0.67) |
+| 13 | ocr-benchmark-and-specialist-consideration | 2/4 (0.50) | 2/4 (0.50) |
+| 14 | handwriting-ocr-expert-judgment | 2/4 (0.50) | 3/4 (0.75) |
+
+## Analyst notes
+
+- **Evals 4, 8, 9, 10 didn't discriminate this run** — both configurations hit 100%. This matches their own `differentiator_rationale` (weak-to-medium expected strength): Haiku 4.5's baseline reasoning already handles license-exclusion-from-given-data, the counting/VLM judgment, naming a video-specific benchmark, and (this run) the Qwen-currency trap correctly without the skill. Not a regression signal — just expected variance in a capable small model's default behavior.
+- **Eval 6 was the sharpest differentiator**: with_skill 4/4 vs. without_skill 1/4. The baseline skipped the currency check entirely, gave no export command, and stated the license as flat fact from family reputation — exactly the gap the skill is meant to close.
+- **Eval 11 worked as designed**: without_skill still asserted Gemma 4 carries the old Prohibited Use Policy from family reputation (the intended trap), while with_skill correctly refused to assume and required live verification.
+- **Evals 13 and 14 (new this iteration) found a real gap in the skill, not just in the baseline.** With_skill scored only 2/4 on both:
+  - Eval 13: the skill-guided run never named OCRBench/DocVQA or discussed getting structured/JSON output, despite Step 5 explicitly calling for benchmark-to-task matching and the task obviously needing structured fields.
+  - Eval 14: the skill-guided run didn't explicitly flag that general OCR benchmarks don't predict handwriting accuracy — the without_skill run actually caught that nuance on its own this time (3/4, better than with_skill's 2/4).
+  - **Action item for the next iteration**: strengthen Step 5's benchmark-matching language so a smaller model reliably surfaces OCRBench/DocVQA and structured-output needs for document-extraction tasks, and add an explicit handwriting-vs-printed-text caution to the OCR guidance rather than relying on the general "validate on your own data" note to cover it.
+- **Evals 1 and 12 both lost a point to the same underlying pattern**: naming specific candidate families before elicitation was actually complete (eval 1), and stating a device-placement assumption as settled fact rather than flagging it as an assumption (eval 12). Worth a small tightening pass on the "don't name a model before clarifying" and "state assumptions explicitly" language.
