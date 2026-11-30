@@ -80,6 +80,7 @@ import {
   parsePipelineVariantReference,
   resolvePipelineVariantLabel,
 } from "@/features/pipeline-tests/pipelineVariantReference";
+import { variantHasCameraInput } from "@/features/pipeline-tests/cameraInput.ts";
 import { filterOutTransportStreams } from "@/lib/videoUtils.ts";
 import { cn } from "@/lib/utils";
 import { getFilenameFromPath } from "@/lib/fileUtils.ts";
@@ -377,6 +378,12 @@ const DemoMode = () => {
     },
     [pipelines, selectedVariantByPipelineId],
   );
+
+  const densityHasCameraInput = pipelineSelections.some((selection) =>
+    variantHasCameraInput(getSelectedVariantForPipeline(selection.pipelineId)),
+  );
+  const densityLoopingEnabled =
+    densityIterationDurationEnabled && !densityHasCameraInput;
 
   const selectedPipelineVariants = useMemo(() => {
     return pipelineSelections.map((selection) => ({
@@ -1109,7 +1116,7 @@ const DemoMode = () => {
         densityTestSpec: {
           execution_config: {
             output_mode: "disabled",
-            max_runtime: densityIterationDurationEnabled
+            max_runtime: densityLoopingEnabled
               ? densityIterationDurationSeconds
               : 0,
           },
@@ -2364,24 +2371,31 @@ const DemoMode = () => {
                                       <div className="space-y-2 py-2">
                                         <div className="flex items-center gap-2">
                                           <Checkbox
-                                            checked={
-                                              densityIterationDurationEnabled
-                                            }
+                                            checked={densityLoopingEnabled}
                                             onCheckedChange={(checked) =>
                                               setDensityIterationDurationEnabled(
                                                 checked === true,
                                               )
                                             }
-                                            disabled={isReadOnly}
+                                            disabled={
+                                              isReadOnly ||
+                                              densityHasCameraInput
+                                            }
                                             className={colors.checkbox}
                                           />
                                           <label className="text-xs font-medium text-demo-panel-title">
                                             Set iteration duration
                                           </label>
-                                          <CheckboxInfoHint description="Loop the input video and run every iteration for the selected duration. Without it, an iteration ends with the video, and streams that finish at different times can pass the FPS floor on FPS measured after the others stopped." />
+                                          <CheckboxInfoHint
+                                            description={
+                                              densityHasCameraInput
+                                                ? "Not available for pipelines with a camera input: live streams cannot be looped."
+                                                : "Loop the input video and run every iteration for the selected duration. Without it, an iteration ends with the video, and streams that finish at different times can pass the FPS floor on FPS measured after the others stopped."
+                                            }
+                                          />
                                         </div>
 
-                                        {densityIterationDurationEnabled && (
+                                        {densityLoopingEnabled && (
                                           <div className="flex items-center gap-2 pl-6">
                                             <span className="text-xs text-demo-panel-label">
                                               Duration

@@ -100,14 +100,15 @@ Before running the test, configure the workload in the **Density** tab.
 1. Keep **Set iteration duration** enabled (default `60` seconds). Each iteration then loops the input video
    for that long, so every stream is measured while all of them run. With it disabled, an iteration ends with
    the video, and on a short video, streams that finish at different times can pass the FPS floor on FPS
-   measured after the others stopped.
+   measured after the others stopped. Pipelines with a camera input cannot be looped, so the option is disabled
+   for them.
 
 | Parameter                  | Description                                                                                                      | Example                              |
 |----------------------------|------------------------------------------------------------------------------------------------------------------|--------------------------------------|
 | **FPS Floor**              | Minimum acceptable per-stream FPS. The algorithm stops when it cannot maintain this threshold.                   | `30`                                 |
 | **Stream Rate**            | Percentage of total streams allocated to this pipeline. All rates must sum to 100%.                              | Pipeline A: `60%`, Pipeline B: `40%` |
 | **Iteration duration**     | How long each iteration runs, looping the input video (seconds). Longer iterations give more stable results.     | `60`                                 |
-| **Output mode**            | `disabled` or `file`. Live streaming is not supported for density tests.                                         | `disabled`                           |
+| **Output mode**            | `disabled` in the UI. The API also accepts `file`, only with `max_runtime` `0` (no looping).                     | `disabled`                           |
 | **Enable latency metrics** | When enabled, measures end-to-end pipeline latency (avg/min/max) per reporting interval.                         | `disabled`                           |
 
 > [!NOTE]
@@ -136,7 +137,7 @@ to find out how many streams of a second pipeline the platform can run on top of
 | **Streams** *(fixed pipeline)*     | Fixed input stream count for the pinned pipeline. Must be a positive integer.                  | `4`        |
 | **Streams** *(grown pipeline)*     | Leave unset. The search starts at `1` and is incremented by the algorithm.                     | *(unset)*  |
 | **Iteration duration**             | How long each iteration runs, looping the input video (seconds).                               | `60`       |
-| **Output mode**                    | `disabled` or `file`. Live streaming is not supported for density tests.                       | `disabled` |
+| **Output mode**                    | `disabled` in the UI. The API also accepts `file`, only with `max_runtime` `0` (no looping).   | `disabled` |
 | **Enable latency metrics**         | When enabled, measures end-to-end pipeline latency (avg/min/max) per reporting interval.       | `disabled` |
 
 > [!NOTE]
