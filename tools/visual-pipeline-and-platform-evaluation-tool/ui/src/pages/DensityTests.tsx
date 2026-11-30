@@ -48,7 +48,7 @@ import { CONTENT_CONTAINER_CLASS, formatErrorMessage } from "@/lib/utils.ts";
 import { NavigationGuard } from "@/components/shared/NavigationGuard";
 
 export const DensityTests = () => {
-  const DEFAULT_LOOPING_RUNTIME_SECONDS = 10;
+  const DEFAULT_LOOPING_RUNTIME_SECONDS = 60;
   const pipelines = useAppSelector(selectPipelines);
   const [stopDensityTest, { isLoading: isStopping }] =
     useStopDensityTestJobMutation();
@@ -68,7 +68,7 @@ export const DensityTests = () => {
     streams_per_pipeline: PipelineStreamSpec[] | null;
     video_output_paths: { [key: string]: string[] } | null;
   } | null>(null);
-  const [loopingEnabled, setLoopingEnabled] = useState(false);
+  const [loopingEnabled, setLoopingEnabled] = useState(true);
   const [loopingRuntimeSeconds, setLoopingRuntimeSeconds] = useState(
     DEFAULT_LOOPING_RUNTIME_SECONDS,
   );
@@ -293,7 +293,12 @@ export const DensityTests = () => {
                 </label>
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                <p>Run test iteration for a selected duration</p>
+                <p>
+                  Loop the input video and run every iteration for the selected
+                  duration. Without it, an iteration ends with the video, and
+                  streams that finish at different times can pass the FPS floor
+                  on FPS measured after the others stopped.
+                </p>
               </TooltipContent>
             </Tooltip>
           </div>

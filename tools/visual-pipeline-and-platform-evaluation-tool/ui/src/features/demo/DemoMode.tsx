@@ -259,7 +259,7 @@ const CheckboxInfoHint = ({
 );
 
 const DemoMode = () => {
-  const DEFAULT_DENSITY_ITERATION_DURATION_SECONDS = 10;
+  const DEFAULT_DENSITY_ITERATION_DURATION_SECONDS = 60;
   const navigate = useNavigate();
   usePipelinesLoader();
   useModelsLoader();
@@ -278,7 +278,7 @@ const DemoMode = () => {
   >([]);
   const [fpsFloor, setFpsFloor] = useState<number>(30);
   const [densityIterationDurationEnabled, setDensityIterationDurationEnabled] =
-    useState(false);
+    useState(true);
   const [densityIterationDurationSeconds, setDensityIterationDurationSeconds] =
     useState(DEFAULT_DENSITY_ITERATION_DURATION_SECONDS);
   const [densityIterationDurationInput, setDensityIterationDurationInput] =
@@ -2378,7 +2378,7 @@ const DemoMode = () => {
                                           <label className="text-xs font-medium text-demo-panel-title">
                                             Set iteration duration
                                           </label>
-                                          <CheckboxInfoHint description="Run test iteration for a selected duration." />
+                                          <CheckboxInfoHint description="Loop the input video and run every iteration for the selected duration. Without it, an iteration ends with the video, and streams that finish at different times can pass the FPS floor on FPS measured after the others stopped." />
                                         </div>
 
                                         {densityIterationDurationEnabled && (

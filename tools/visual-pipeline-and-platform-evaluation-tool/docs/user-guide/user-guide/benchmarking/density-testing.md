@@ -97,13 +97,16 @@ Before running the test, configure the workload in the **Density** tab.
 1. Add one or more pipelines.
 1. For each pipeline, set **Stream Rate** so all pipelines sum to `100%`.
 1. Leave **Streams** unset on every pipeline (this keeps the request in classic mode).
-1. Set **Max runtime** — duration of each iteration in seconds (for example, `10`).
+1. Keep **Set iteration duration** enabled (default `60` seconds). Each iteration then loops the input video
+   for that long, so every stream is measured while all of them run. With it disabled, an iteration ends with
+   the video, and on a short video, streams that finish at different times can pass the FPS floor on FPS
+   measured after the others stopped.
 
 | Parameter                  | Description                                                                                                      | Example                              |
 |----------------------------|------------------------------------------------------------------------------------------------------------------|--------------------------------------|
 | **FPS Floor**              | Minimum acceptable per-stream FPS. The algorithm stops when it cannot maintain this threshold.                   | `30`                                 |
 | **Stream Rate**            | Percentage of total streams allocated to this pipeline. All rates must sum to 100%.                              | Pipeline A: `60%`, Pipeline B: `40%` |
-| **Max runtime**            | How long each iteration runs before measuring FPS (seconds). Longer iterations provide more stable measurements. | `10`                                 |
+| **Iteration duration**     | How long each iteration runs, looping the input video (seconds). Longer iterations give more stable results.     | `60`                                 |
 | **Output mode**            | `disabled` or `file`. Live streaming is not supported for density tests.                                         | `disabled`                           |
 | **Enable latency metrics** | When enabled, measures end-to-end pipeline latency (avg/min/max) per reporting interval.                         | `disabled`                           |
 
@@ -125,14 +128,14 @@ to find out how many streams of a second pipeline the platform can run on top of
    stream count). Leave **Streams** unset on the other pipeline — that one will be
    incremented by the search.
 1. **Stream Rate** is ignored in mixed mode and can be left at any value.
-1. Set **Max runtime** as in classic mode.
+1. Keep **Set iteration duration** enabled, as in classic mode.
 
 | Parameter                          | Description                                                                                    | Example    |
 |------------------------------------|------------------------------------------------------------------------------------------------|------------|
 | **FPS Floor**                      | Minimum acceptable per-stream FPS. The algorithm stops when it cannot maintain this threshold. | `30`       |
 | **Streams** *(fixed pipeline)*     | Fixed input stream count for the pinned pipeline. Must be a positive integer.                  | `4`        |
 | **Streams** *(grown pipeline)*     | Leave unset. The search starts at `1` and is incremented by the algorithm.                     | *(unset)*  |
-| **Max runtime**                    | How long each iteration runs before measuring FPS (seconds).                                   | `10`       |
+| **Iteration duration**             | How long each iteration runs, looping the input video (seconds).                               | `60`       |
 | **Output mode**                    | `disabled` or `file`. Live streaming is not supported for density tests.                       | `disabled` |
 | **Enable latency metrics**         | When enabled, measures end-to-end pipeline latency (avg/min/max) per reporting interval.       | `disabled` |
 
@@ -149,7 +152,7 @@ After configuration, click **Run density test**.
 
 What happens during execution:
 
-- ViPPET starts the search variable at `1` and runs the pipelines for `max_runtime` seconds.
+- ViPPET starts the search variable at `1` and runs the pipelines for the iteration duration.
 - In **classic mode** the search variable is the total stream count; in **mixed mode** it
   is the stream count of the incremented pipeline (the fixed pipeline keeps its `streams`
   value).
