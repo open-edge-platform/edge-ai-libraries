@@ -58,6 +58,13 @@ sandbox defaults do not change host-mode model selection. See the
 [sandbox setup and policy boundaries](./docs/user-guide/agentic-ai-security/agent-sandboxing.md#getting-started)
 for prerequisites and limitations.
 
+For fresh and reused `hf-snapshot` models, the installer adds the tokenizer's
+EOS token to `generation_config.json` when missing, preserving existing stop
+IDs. For Qwen3.5 this prevents generation from continuing past `<|im_end|>` into
+invented conversation turns. If repairing an already running deployment, restart
+its managed OVMS container after provisioning the model so it loads the updated
+configuration; reconnecting the TUI alone does not reload model settings.
+
 ## Observability
 
 `./install.sh observability enable|disable|show` manages telemetry for the
@@ -71,14 +78,14 @@ Each agent records per-turn traces through its own OpenTelemetry exporter (the
 SQLite store, and optionally exports them to a
 managed or external Jaeger. For OpenClaw a small loopback OTLP
 receiver fills the local store.
-Harness telemetry is unavailable in OpenShell sandboxes.
+Harness telemetry also works in OpenShell sandboxes for OpenClaw and Hermes (`--runtime openshell`).
 Settings are kept in `~/.agent-harness-install/metrics.json`, so Router config
 regeneration preserves them. See [Observability](./docs/user-guide/get-started.md#observability)
 for details.
 
 ## Documentation
 
-- [Agent Harness Installer, Explained Simply](./docs/user-guide/overview-for-everyone.md):
+- [Agent Harness Installer, Explained Simply](./docs/user-guide/overview.md):
   a plain-language overview of what AHI does and why it matters, for
   non-technical readers.
 - [Get Started](./docs/user-guide/get-started.md): install flow, usage and
@@ -145,3 +152,12 @@ Uninstall is a plain bash script.
 - `scripts/lib/gpu-intel.sh` only detects GPU/compute-runtime readiness; it
   assumes drivers are already provisioned (e.g., via Edge Pack:
   github.com/open-edge-platform/edge-pack) rather than installing them.
+
+## Intended Use
+
+Unless stated otherwise, software maintained under the Edge AI Libraries repository is intended
+for demonstration and reference purposes only.
+Certain features, such as authentication, TLS termination, and external access controls are
+assumed to be covered at the infrastructure level.
+For more information, refer to
+[Notes on Usage](https://docs.openedgeplatform.intel.com/dev/OEP-articles/notes-on-usage.html).
