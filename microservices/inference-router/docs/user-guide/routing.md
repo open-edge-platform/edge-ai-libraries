@@ -422,6 +422,7 @@ strategies:
 2. Label your providers `local` and `cloud`, and activate the policy.
 
 3. Send requests and see where they go. For example:
+
    ```bash
    curl http://localhost:8000/v1/chat/completions \
      -H "Content-Type: application/json" \
