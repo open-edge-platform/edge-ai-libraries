@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - Built Kapacitor 1.8.7 from source with a pinned Go toolchain and simplified GPU driver installation to reduce image size. ([#3386], [#3281], [#3426])
-- Moved the base image to Python 3.14 and updated the Docker Compose image tag to `2026.3.0` on the release branch. ([#3207], [#3228], [#4080])
+- Moved the base image to Python 3.14 and updated the Docker Compose image tag to `2026.3.0-rc2` on the release branch. ([#3207], [#3228], [#4080])
 - Updated Python runtime, test, and simulator dependencies. ([#3161], [#3277], [#3332], [#3399], [#3462], [#3600], [#3708])
 - Added shell linting to CI and corrected ShellCheck findings in startup scripts. ([#3226], [#3310])
 
