@@ -15,7 +15,7 @@ fastapi = ">=0.121.3,<1.0.0"   # for 0.x.y, all minor versions > x are considere
 uvicorn = ">=0.38.0,<1.0.0"
 gunicorn = "^26.0.0"
 pydantic-settings = "^2.10.1"
-opencv-python-headless = "==4.14.0.94"  # pinned: 5.0.0.93's bundled IPP segfaults on some new Intel CPUs (NVL); unpin once a fixed 5.x wheel ships
+opencv-python-headless = "==4.14.0.94"
 einops = ">=0.8.1,<1.0.0"
 av = "^18.0.0"
 # openvino must be >= 2026.5.0
