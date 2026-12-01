@@ -18,9 +18,7 @@ pydantic-settings = "^2.10.1"
 opencv-python-headless = "==4.14.0.94"  # pinned: 5.0.0.93's bundled IPP segfaults on some new Intel CPUs (NVL); unpin once a fixed 5.x wheel ships
 einops = ">=0.8.1,<1.0.0"
 av = "^18.0.0"
-# openvino must be >= 2026.5.0: releases up to 2026.4.1 SIGSEGV or return NaN on the first
-# CPU inference of INT8 models (QwenText, SigLIP2) on Nova Lake CPUs.
-# openvino/nncf are held below the next minor pending inference validation.
+# openvino must be >= 2026.5.0
 # Raising these changes model conversion and runtime behaviour, so they must be
 # upgraded deliberately with a full accuracy/perf test pass, not by a routine
 # dependency refresh.
