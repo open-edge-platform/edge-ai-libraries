@@ -27,7 +27,7 @@ authors = []
 packages = [{ include = "*" }]
 description = "Document Summarization using llama index"
 exclude = ["app/simple_summary_pack/llama_index/packs/simple_summary/BUILD"]
-license = "MIT"
+license = "Apache-2.0"
 readme = "README.md"
 
 [tool.poetry.dependencies]
