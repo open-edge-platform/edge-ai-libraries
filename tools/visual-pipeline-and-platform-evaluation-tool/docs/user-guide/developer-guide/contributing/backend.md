@@ -84,8 +84,13 @@ A few invariants worth knowing:
 - Audio manager construction and initialization are synchronized;
   initialization is marked complete only after success, so failures can be retried.
   Application startup registers the lazy Audio job-manager factory and speech
-  callbacks. The job manager obtains its catalog and assets through their
-  singleton constructors. Jobs and async locks belong to the serving event loop.
+  callbacks. The factory obtains `AudioPipelineJobManager()` without arguments,
+  then calls `configure(transcribe, synthesize)` before use. Identical configuration
+  is a no-op; different callbacks or retention settings are rejected. The class
+  owns the only instance cache; the dependency provider does not cache managers.
+  Its test-reset helper clears both the singleton and factory registration after
+  shutdown. The job manager obtains its catalog and assets through their singleton
+  constructors. Jobs and async locks belong to the serving event loop.
 - Audio sample downloads are coordinated by `AudioAssetsManager`. The HTTP client
   enforces the deadline, size limit, and WAV validation; the manager selects an
   allowlisted URL and installs the file atomically. Routes only serialize results

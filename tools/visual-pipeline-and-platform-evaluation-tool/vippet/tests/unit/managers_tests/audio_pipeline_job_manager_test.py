@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Barrier, Event
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from api.dependencies.audio_jobs import _reset_audio_pipeline_job_manager_for_tests
 from audio_errors import (
     AudioJobNotFoundError,
     AudioJobNotRunningError,
@@ -80,9 +81,52 @@ def pipeline(
 
 
 class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rejects_reconfiguration_without_replacing_callbacks(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "already configured"):
+            self.manager.configure(AsyncMock(), AsyncMock())
+        self.assertIs(self.manager.transcribe, self.transcribe)
+        self.assertIs(self.manager.synthesize, self.synthesize)
+
+    async def test_identical_configuration_preserves_job_state(self) -> None:
+        jobs = self.manager._jobs
+        staging = self.manager._input_directory
+        manager = AudioPipelineJobManager()
+        manager.configure(self.transcribe, self.synthesize)
+
+        self.assertIs(manager, self.manager)
+        self.assertIs(manager._jobs, jobs)
+        self.assertEqual(manager._input_directory, staging)
+
+    async def test_rejects_different_retention_after_configuration(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "already configured"):
+            self.manager.configure(
+                self.transcribe, self.synthesize, max_terminal_jobs=1
+            )
+
+    async def test_retries_configuration_after_invalid_retention(self) -> None:
+        await self.manager.shutdown()
+        _reset_audio_pipeline_job_manager_for_tests()
+        manager = AudioPipelineJobManager()
+        self.addAsyncCleanup(manager.shutdown)
+
+        with self.assertRaisesRegex(ValueError, "must not be negative"):
+            manager.configure(self.transcribe, self.synthesize, max_terminal_jobs=-1)
+        manager.configure(self.transcribe, self.synthesize)
+        self.assertIs(manager.transcribe, self.transcribe)
+
+    async def test_unconfigured_manager_rejects_jobs(self) -> None:
+        await self.manager.shutdown()
+        _reset_audio_pipeline_job_manager_for_tests()
+        manager = AudioPipelineJobManager()
+        self.addAsyncCleanup(manager.shutdown)
+
+        with self.assertRaisesRegex(RuntimeError, "not configured"):
+            await manager.start_job("speech-to-text", "cpu", recording_input=RECORDING)
+        self.pipeline_manager.get_pipeline.assert_not_called()
+
     async def asyncSetUp(self) -> None:
-        AudioPipelineJobManager._instance = None
-        self.addCleanup(setattr, AudioPipelineJobManager, "_instance", None)
+        _reset_audio_pipeline_job_manager_for_tests()
+        self.addCleanup(_reset_audio_pipeline_job_manager_for_tests)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         self.audio_file = Path(self.temp_dir.name) / "sample.wav"
@@ -107,15 +151,13 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
                 return_value=self.assets,
             )
         )
-        self.manager = AudioPipelineJobManager(
-            self.transcribe,
-            self.synthesize,
-        )
+        self.manager = AudioPipelineJobManager()
+        self.manager.configure(self.transcribe, self.synthesize)
         self.addAsyncCleanup(self.manager.shutdown)
 
     async def test_initializes_once_across_threads(self) -> None:
         await self.manager.shutdown()
-        AudioPipelineJobManager._instance = None
+        _reset_audio_pipeline_job_manager_for_tests()
         start = Barrier(8)
 
         def load_catalog() -> MagicMock:
@@ -124,7 +166,9 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
 
         def create() -> AudioPipelineJobManager:
             start.wait(timeout=5)
-            return AudioPipelineJobManager(self.transcribe, self.synthesize)
+            manager = AudioPipelineJobManager()
+            manager.configure(self.transcribe, self.synthesize)
+            return manager
 
         self.catalog_type.reset_mock()
         self.catalog_type.side_effect = load_catalog
@@ -138,14 +182,15 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_retries_initialization_after_failure(self) -> None:
         await self.manager.shutdown()
-        AudioPipelineJobManager._instance = None
+        _reset_audio_pipeline_job_manager_for_tests()
         with patch(
             "managers.audio_pipeline_job_manager.tempfile.TemporaryDirectory",
             side_effect=OSError("staging unavailable"),
         ):
             with self.assertRaises(OSError):
-                AudioPipelineJobManager(self.transcribe, self.synthesize)
-        manager = AudioPipelineJobManager(self.transcribe, self.synthesize)
+                AudioPipelineJobManager()
+        manager = AudioPipelineJobManager()
+        manager.configure(self.transcribe, self.synthesize)
         self.addAsyncCleanup(manager.shutdown)
         self.assertIs(AudioPipelineJobManager(), manager)
 
@@ -782,8 +827,10 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_prunes_oldest_terminal_job_and_its_artifact(self) -> None:
-        AudioPipelineJobManager._instance = None
-        self.manager = AudioPipelineJobManager(
+        await self.manager.shutdown()
+        _reset_audio_pipeline_job_manager_for_tests()
+        self.manager = AudioPipelineJobManager()
+        self.manager.configure(
             self.transcribe,
             self.synthesize,
             max_terminal_jobs=2,
@@ -820,8 +867,10 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return "Managed transcript", 12.5
 
-        AudioPipelineJobManager._instance = None
-        self.manager = AudioPipelineJobManager(
+        await self.manager.shutdown()
+        _reset_audio_pipeline_job_manager_for_tests()
+        self.manager = AudioPipelineJobManager()
+        self.manager.configure(
             blocked_transcription,
             self.synthesize,
             max_terminal_jobs=1,

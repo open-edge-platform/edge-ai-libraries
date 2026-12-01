@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Event
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import httpx
 from fastapi import FastAPI
@@ -27,6 +27,7 @@ from api.dependencies.audio_jobs import (
     shutdown_audio_pipeline_job_manager,
 )
 from api.routes import voice
+from managers.audio_pipeline_job_manager import AudioPipelineJobManager
 from audio_assets import SAMPLE_AUDIO_RECORDINGS
 import audio_service_client as speech_client
 from audio_errors import (
@@ -142,6 +143,14 @@ class AudioSchemaTests(unittest.TestCase):
 class AudioJobManagerDependencyTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         _reset_audio_pipeline_job_manager_for_tests()
+        self.catalog_type = self.enterContext(
+            patch("managers.audio_pipeline_job_manager.AudioPipelineManager")
+        )
+        self.enterContext(
+            patch("managers.audio_pipeline_job_manager.AudioAssetsManager")
+        )
+        self.transcribe = AsyncMock()
+        self.synthesize = AsyncMock()
 
     def tearDown(self) -> None:
         _reset_audio_pipeline_job_manager_for_tests()
@@ -153,33 +162,83 @@ class AudioJobManagerDependencyTests(unittest.IsolatedAsyncioTestCase):
             get_audio_pipeline_job_manager()
 
     async def test_audio_job_manager_dependency_is_shared(self) -> None:
-        manager = MagicMock()
-        factory = MagicMock(return_value=manager)
+        def create() -> AudioPipelineJobManager:
+            manager = AudioPipelineJobManager()
+            manager.configure(self.transcribe, self.synthesize)
+            return manager
+
+        factory = MagicMock(side_effect=create)
         configure_audio_pipeline_job_manager_factory(factory)
 
+        manager = get_audio_pipeline_job_manager()
+        self.addAsyncCleanup(manager.shutdown)
         self.assertIs(get_audio_pipeline_job_manager(), manager)
-        self.assertIs(get_audio_pipeline_job_manager(), manager)
-        factory.assert_called_once_with()
+        self.assertIs(AudioPipelineJobManager(), manager)
+        self.assertEqual(factory.call_args_list, [call(), call()])
+        self.catalog_type.assert_called_once_with()
+
+    async def test_reset_clears_factory_and_the_singleton(self) -> None:
+        def create() -> AudioPipelineJobManager:
+            manager = AudioPipelineJobManager()
+            manager.configure(self.transcribe, self.synthesize)
+            return manager
+
+        configure_audio_pipeline_job_manager_factory(create)
+        manager = get_audio_pipeline_job_manager()
+        await manager.shutdown()
+
+        _reset_audio_pipeline_job_manager_for_tests()
+
+        with self.assertRaisesRegex(RuntimeError, "not configured"):
+            get_audio_pipeline_job_manager()
+        configure_audio_pipeline_job_manager_factory(create)
+        replacement = get_audio_pipeline_job_manager()
+        self.addAsyncCleanup(replacement.shutdown)
+        self.assertIsNot(replacement, manager)
+        self.assertIs(replacement, AudioPipelineJobManager())
+
+    async def test_shutdown_without_manager_does_not_create_one(self) -> None:
+        factory = MagicMock()
+        configure_audio_pipeline_job_manager_factory(factory)
+        with patch.object(AudioPipelineJobManager, "__new__") as constructor:
+            await shutdown_audio_pipeline_job_manager()
+        constructor.assert_not_called()
+        factory.assert_not_called()
+
+    async def test_shutdown_after_failed_initialization_is_safe(self) -> None:
+        with patch(
+            "managers.audio_pipeline_job_manager.tempfile.TemporaryDirectory",
+            side_effect=OSError("staging unavailable"),
+        ):
+            with self.assertRaises(OSError):
+                AudioPipelineJobManager()
+        await shutdown_audio_pipeline_job_manager()
 
     async def test_audio_job_manager_dependency_shutdown(self) -> None:
-        manager = MagicMock()
-        manager.shutdown = AsyncMock()
+        with (
+            patch("managers.audio_pipeline_job_manager.AudioPipelineManager"),
+            patch("managers.audio_pipeline_job_manager.AudioAssetsManager"),
+        ):
+            manager = AudioPipelineJobManager()
+        self.addAsyncCleanup(manager.shutdown)
         configure_audio_pipeline_job_manager_factory(lambda: manager)
         get_audio_pipeline_job_manager()
 
-        await shutdown_audio_pipeline_job_manager()
+        with patch.object(manager, "shutdown", new_callable=AsyncMock) as shutdown:
+            await shutdown_audio_pipeline_job_manager()
 
-        manager.shutdown.assert_awaited_once_with()
+        shutdown.assert_awaited_once_with()
 
     async def test_audio_job_manager_dependency_is_shared_across_threads(self) -> None:
-        manager = MagicMock()
         start = Barrier(8)
 
-        def create() -> MagicMock:
+        def create() -> AudioPipelineJobManager:
             Event().wait(0.02)
+            manager = AudioPipelineJobManager()
+            manager.configure(self.transcribe, self.synthesize)
             return manager
 
-        def get() -> object:
+        def get() -> AudioPipelineJobManager:
             start.wait(timeout=5)
             return get_audio_pipeline_job_manager()
 
@@ -187,8 +246,12 @@ class AudioJobManagerDependencyTests(unittest.IsolatedAsyncioTestCase):
         configure_audio_pipeline_job_manager_factory(factory)
         with ThreadPoolExecutor(max_workers=8) as executor:
             managers = list(executor.map(lambda _: get(), range(8)))
+        manager = managers[0]
+        self.addAsyncCleanup(manager.shutdown)
         self.assertTrue(all(result is manager for result in managers))
-        factory.assert_called_once_with()
+        self.assertIs(AudioPipelineJobManager(), manager)
+        self.catalog_type.assert_called_once_with()
+        self.assertEqual(factory.call_count, 8)
 
     async def test_audio_job_manager_dependency_retries_failed_factory(self) -> None:
         manager = MagicMock()
@@ -486,7 +549,7 @@ class VoiceRoutesTests(unittest.TestCase):
         )
         with patch.object(
             voice,
-            "get_audio_pipeline_manager",
+            "AudioPipelineManager",
             return_value=catalog,
             create=True,
         ):
@@ -512,7 +575,7 @@ class VoiceRoutesTests(unittest.TestCase):
         catalog = SimpleNamespace(list_pipelines=lambda: [])
         with patch.object(
             voice,
-            "get_audio_pipeline_manager",
+            "AudioPipelineManager",
             return_value=catalog,
             create=True,
         ):

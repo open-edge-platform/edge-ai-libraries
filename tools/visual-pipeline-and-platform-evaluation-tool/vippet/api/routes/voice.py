@@ -41,7 +41,7 @@ from internal_types import (
     InternalAudioPipelineSTTInput,
 )
 from managers.audio_pipeline_job_manager import AudioPipelineJobManager
-from managers.audio_pipeline_manager import get_audio_pipeline_manager
+from managers.audio_pipeline_manager import AudioPipelineManager
 
 router = APIRouter(dependencies=[Depends(require_voice_available)])
 logger = logging.getLogger("api.routes.voice")
@@ -156,7 +156,7 @@ async def list_audio_pipelines() -> list[schemas.AudioPipelineResponse]:
     """
     return [
         schemas.AudioPipelineResponse.model_validate(pipeline)
-        for pipeline in get_audio_pipeline_manager().list_pipelines()
+        for pipeline in AudioPipelineManager().list_pipelines()
     ]
 
 

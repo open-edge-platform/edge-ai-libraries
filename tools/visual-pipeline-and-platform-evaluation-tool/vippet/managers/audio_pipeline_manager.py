@@ -283,7 +283,3 @@ class AudioPipelineManager:
 
     def get_pipeline(self, pipeline_id: str) -> InternalAudioPipeline | None:
         return self._pipelines.get(pipeline_id)
-
-
-def get_audio_pipeline_manager() -> AudioPipelineManager:
-    return AudioPipelineManager()

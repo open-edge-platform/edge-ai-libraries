@@ -29,7 +29,7 @@ from images import ImagesManager
 from internal_types import InternalAppStatus
 from managers.app_state_manager import AppStateManager
 from managers.audio_pipeline_job_manager import AudioPipelineJobManager
-from managers.audio_pipeline_manager import get_audio_pipeline_manager
+from managers.audio_pipeline_manager import AudioPipelineManager
 from managers.model_manager import ModelManager
 from managers.pipeline_manager import PipelineManager
 from managers.pipeline_template_manager import PipelineTemplateManager
@@ -85,10 +85,9 @@ def _create_audio_pipeline_job_manager() -> AudioPipelineJobManager:
     Registered during Voice initialization as a factory so the dependency layer
     creates the shared manager lazily, without router-import side effects.
     """
-    return AudioPipelineJobManager(
-        execute_transcription,
-        execute_synthesis,
-    )
+    manager = AudioPipelineJobManager()
+    manager.configure(execute_transcription, execute_synthesis)
+    return manager
 
 
 def _initialize_in_background(app: FastAPI) -> None:
@@ -119,7 +118,7 @@ def _initialize_in_background(app: FastAPI) -> None:
 
         try:
             AudioAssetsManager()
-            get_audio_pipeline_manager()
+            AudioPipelineManager()
             configure_audio_pipeline_job_manager_factory(
                 _create_audio_pipeline_job_manager
             )

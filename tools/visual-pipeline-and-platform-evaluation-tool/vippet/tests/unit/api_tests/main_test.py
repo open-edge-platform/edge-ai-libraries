@@ -4,7 +4,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import yaml
 from fastapi import FastAPI
@@ -103,7 +103,7 @@ class VoiceInitializationTests(unittest.TestCase):
         self.enterContext(
             patch.object(
                 main,
-                "get_audio_pipeline_manager",
+                "AudioPipelineManager",
                 side_effect=lambda: self._load_audio_manager(),
             )
         )
@@ -172,7 +172,8 @@ class VoiceInitializationTests(unittest.TestCase):
             manager_type.assert_not_called()
             manager = get_audio_pipeline_job_manager()
             self.assertIs(manager, get_audio_pipeline_job_manager())
-            manager_type.assert_called_once_with(
+            self.assertEqual(manager_type.call_args_list, [call(), call()])
+            manager_type.return_value.configure.assert_called_with(
                 main.execute_transcription,
                 main.execute_synthesis,
             )

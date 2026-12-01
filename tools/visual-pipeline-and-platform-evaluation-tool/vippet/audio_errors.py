@@ -18,7 +18,7 @@ class SampleAudioStorageError(RuntimeError):
     """A downloaded sample could not be installed locally."""
 
 
-class AudioPipelineError(ValueError):
+class AudioPipelineError(Exception):
     """An audio pipeline operation cannot be performed."""
 
 

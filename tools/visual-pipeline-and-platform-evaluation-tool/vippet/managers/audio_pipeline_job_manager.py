@@ -82,53 +82,67 @@ class AudioPipelineJobManager:
     _instance: "AudioPipelineJobManager | None" = None
     _instance_lock = threading.Lock()
 
-    def __new__(
-        cls,
-        transcribe: Transcribe | None = None,
-        synthesize: Synthesize | None = None,
-        max_terminal_jobs: int = DEFAULT_MAX_TERMINAL_JOBS,
-    ) -> "AudioPipelineJobManager":
+    def __new__(cls) -> "AudioPipelineJobManager":
         with cls._instance_lock:
             if cls._instance is None:
                 cls._instance = super().__new__(cls)
             return cls._instance
 
-    def __init__(
-        self,
-        transcribe: Transcribe | None = None,
-        synthesize: Synthesize | None = None,
-        max_terminal_jobs: int = DEFAULT_MAX_TERMINAL_JOBS,
-    ) -> None:
-        """Bind catalog, assets, and conversion callbacks and create staging storage.
-
-        ``max_terminal_jobs`` bounds retained completed and failed job records;
-        pruning those records also schedules removal of their audio artifacts.
-
-        Raises:
-            ValueError: The terminal-job retention limit is negative.
-        """
+    def __init__(self) -> None:
+        """Obtain shared managers and initialize job bookkeeping and staging once."""
         with self._instance_lock:
             if getattr(self, "_initialized", False):
                 return
-            if max_terminal_jobs < 0:
-                raise ValueError("max_terminal_jobs must not be negative")
-            if transcribe is None or synthesize is None:
-                raise RuntimeError("Audio pipeline job manager is not configured")
             self.pipelines = AudioPipelineManager()
             self.assets = AudioAssetsManager()
-            self.transcribe = transcribe
-            self.synthesize = synthesize
+            self.transcribe: Transcribe
+            self.synthesize: Synthesize
+            self._configured = False
             self._jobs: dict[str, InternalAudioPipelineJob] = {}
             self._tasks: dict[str, asyncio.Task[None]] = {}
             self._cleanup_tasks: set[asyncio.Task[None]] = set()
             self._started_job_ids: set[str] = set()
             self._lock = asyncio.Lock()
-            self._max_terminal_jobs = max_terminal_jobs
+            self._max_terminal_jobs = DEFAULT_MAX_TERMINAL_JOBS
             self._input_directory_owner = tempfile.TemporaryDirectory(
                 prefix="vippet-audio-job-inputs-"
             )
             self._input_directory = Path(self._input_directory_owner.name).resolve()
             self._initialized = True
+
+    def configure(
+        self,
+        transcribe: Transcribe,
+        synthesize: Synthesize,
+        *,
+        max_terminal_jobs: int = DEFAULT_MAX_TERMINAL_JOBS,
+    ) -> None:
+        """Bind speech callbacks and retention policy once before starting jobs.
+
+        Repeating the same configuration is a no-op. Retention bounds completed
+        and failed records; pruning also removes their audio artifacts.
+
+        Raises:
+            ValueError: The terminal-job retention limit is negative.
+            RuntimeError: Different callbacks or retention are already configured.
+        """
+        with self._instance_lock:
+            if max_terminal_jobs < 0:
+                raise ValueError("max_terminal_jobs must not be negative")
+            if self._configured:
+                if (
+                    self.transcribe is not transcribe
+                    or self.synthesize is not synthesize
+                    or self._max_terminal_jobs != max_terminal_jobs
+                ):
+                    raise RuntimeError(
+                        "Audio pipeline job manager is already configured"
+                    )
+                return
+            self.transcribe = transcribe
+            self.synthesize = synthesize
+            self._max_terminal_jobs = max_terminal_jobs
+            self._configured = True
 
     async def start_job(
         self,
@@ -154,6 +168,8 @@ class AudioPipelineJobManager:
                 invalid, including an upload exceeding the configured size cap.
             RuntimeError: An uploaded input cannot be staged.
         """
+        if not self._configured:
+            raise RuntimeError("Audio pipeline job manager is not configured")
         pipeline = self.pipelines.get_pipeline(pipeline_id)
         if pipeline is None:
             raise AudioPipelineNotFoundError(
