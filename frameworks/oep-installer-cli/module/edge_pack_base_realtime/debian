@@ -1,45 +1,46 @@
 
 configure_edge_pack_base_realtime () {
   configure_edge_pack "$@"
-  version="1.0"
+  case "$ID$VERSION_ID$(uname -r)" in
+  ubuntu26.04*realtime*) : ;;
+  *)
+    echo "Unsupported realtime platform $ID $VERSION_ID kernel $(uname -r)" >&2
+    echo "Fallback to edge_pack_base_standard" >&2
+    return 3;;
+  esac
 }
 
-debian_20_profile_edge_pack_base_realtime () {
-  echo "edge_pack"
+debian_41_profile_edge_pack_base_realtime () {
+  configure_edge_pack_base_realtime "$@" 2> /dev/null && 
+    echo "edge_pack" || echo "edge_pack_base_standard"
 }
 
-debian_20_group_edge_pack_base_realtime () {
-  echo "render:992 video:"
+debian_41_group_edge_pack_base_realtime () {
+  echo "render:992 video:44"
 }
 
-debian_20_install_edge_pack_base_realtime () {
-  configure_edge_pack_base_realtime "$@"
-  if ensure_apt_is_installed intel-edge-base-realtime=$version && [[ " $* " != *" --reinstall "* ]]; then
-    echo "intel-edge-base-realtime already installed. Skipping" 1>&2
+debian_41_install_edge_pack_base_realtime () {
+  configure_edge_pack_base_realtime "$@" || return 0
+  if ensure_apt_is_installed intel-edge-base-realtime && ! ensure_parse_reinstall "$@"; then
+    echo "intel-edge-base-realtime is installed." >&2
   else
-    debian_20_remove_edge_pack_base_realtime
-    ensure_group_add $(debian_20_group_edge_pack_base_realtime)
-    ensure_apt install "${edge_pack_install_options[@]}" "intel-edge-base-realtime=$version*"
+    ensure_prop set installed/edge_pack_base_realtime/owned true
+    ensure_apt remove -y onevpl-tools || true
+    install_edge_pack_meta "intel-edge-base-realtime=$version*" \
+      $(ensure_apt_policy_version "intel-edge-media-core=$version*" libigdgmm12) \
+      $(ensure_apt_policy_version "intel-edge-npu=$version*" libze1)
   fi
-  [ -c /dev/dri/renderD128 ]
+  ensure_group_add $(debian_40_group_edge_pack_base_realtime)
 }
 
-debian_20_remove_edge_pack_base_realtime () {
-  ensure_apt autoremove -y intel-edge-base-realtime || true
-  debian_15_remove_edge_pack "$@" || true
+debian_41_remove_edge_pack_base_realtime () {
+  configure_edge_pack_base_realtime "$@" || return 0
+  [ "$(ensure_prop get installed/edge_pack_base_realtime/owned)" = "true" ] || return 0
+  remove_edge_pack_meta intel-edge-base-realtime
 }
 
-debian_20_sbom_edge_pack_base_realtime () {
-  configure_edge_pack_base_realtime "$@"
-  cat <<EOF
-$(ensure_sbom_format name "$edge_pack_repo")
-$(ensure_sbom_format gpg-key "$edge_pack_key_url")
-$(ensure_sbom_format key-file "$edge_pack_key_file")
-$(ensure_sbom_format apt-source "$edge_pack_source")
-$(ensure_sbom_format apt-list-file "$edge_pack_list_file")
-$(ensure_sbom_format apt-pref "${edge_pack_pref[@]}")
-$(ensure_sbom_format apt-pref-file "$edge_pack_pref_file")
-$(ensure_sbom_format pkg-list "intel-edge-base-realtime=$version*")
-EOF
+debian_41_sbom_edge_pack_base_realtime () {
+  configure_edge_pack_base_realtime "$@" 2> /dev/null || return 0
+  sbom_edge_pack_repo_entries "$@"
+  ensure_sbom_format pkg-list "intel-edge-base-realtime=$version*"
 }
-

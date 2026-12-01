@@ -390,6 +390,34 @@ class TestListModels(_AsyncDBTestCase):
         self.assertEqual(len(models), 1)
         self.assertEqual([p.precision for p in models[0].precisions], ["FP16", "INT8"])
 
+    async def test_list_models_includes_speecht5_fp16_request(self) -> None:
+        request = {
+            "name": "microsoft/speecht5_tts",
+            "config": {"precision": "fp16"},
+        }
+        await self._add_model(
+            name="voice-speecht5",
+            display_name="SpeechT5",
+            category="text_to_speech",
+            source="huggingface",
+            hub="huggingface",
+            download_request=request,
+            variants=[
+                {
+                    "precision": "FP16",
+                    "model_path": "voice/speecht5-fp16/model.xml",
+                    "display_name": "SpeechT5 (FP16)",
+                },
+            ],
+        )
+
+        models = await self.mgr.list_models()
+
+        self.assertEqual(len(models), 1)
+        self.assertEqual(models[0].category, InternalModelCategory.TEXT_TO_SPEECH)
+        self.assertEqual(models[0].download_request, request)
+        self.assertEqual([p.precision for p in models[0].precisions], ["FP16"])
+
     async def test_list_models_includes_custom_models(self) -> None:
         """Custom uploaded models (is_custom=True) are listed just like catalog ones."""
         await self._add_model(
@@ -545,6 +573,398 @@ class TestStartDownload(_AsyncDBTestCase):
         )
 
 
+class TestUltralyticsCategory(unittest.TestCase):
+    def test_suffix_mapping(self) -> None:
+        cases = {
+            "yolo11n": InternalModelCategory.OBJECT_DETECTION,
+            "yolo11n-obb": InternalModelCategory.OBJECT_DETECTION,
+            "yolo11n-seg": InternalModelCategory.IMAGE_SEGMENTATION,
+            "yolo11n-cls": InternalModelCategory.IMAGE_CLASSIFICATION,
+            "yolo11n-pose": InternalModelCategory.POSE_ESTIMATION,
+        }
+        for name, expected in cases.items():
+            self.assertEqual(mm_module.ultralytics_category(name), expected, name)
+
+
+class TestGuessPrecisionFromName(unittest.TestCase):
+    def test_known_suffixes(self) -> None:
+        cases = {
+            "OpenVINO/gemma-4-E4B-it-int8-ov": "INT8",
+            "OpenVINO/gemma-4-E4B-it-int4-ov": "INT4",
+            "OpenVINO/model-fp16-ov": "FP16",
+            "OpenVINO/model-FP32-ov": "FP32",
+            "OpenVINO/model-ov": "",
+        }
+        for name, expected in cases.items():
+            self.assertEqual(mm_module._guess_precision_from_name(name), expected, name)
+
+
+class TestStripOrgPrefix(unittest.TestCase):
+    def test_strips_owner_segment(self) -> None:
+        self.assertEqual(
+            mm_module._strip_org_prefix("OpenVINO/gemma-4-E4B-it-int8-ov"),
+            "gemma-4-E4B-it-int8-ov",
+        )
+
+    def test_leaves_plain_name_unchanged(self) -> None:
+        self.assertEqual(mm_module._strip_org_prefix("yolo11n-seg"), "yolo11n-seg")
+
+
+class TestScanHuggingfaceVariant(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.mkdtemp(prefix="vippet-mm-hf-")
+        self._orig_models_path = mm_module.MODELS_PATH
+        mm_module.MODELS_PATH = self._tmpdir
+
+    def tearDown(self) -> None:
+        mm_module.MODELS_PATH = self._orig_models_path
+        shutil.rmtree(self._tmpdir, ignore_errors=True)
+
+    def _model_dir(self, name: str) -> str:
+        path = os.path.join(self._tmpdir, "huggingface", name.replace("/", "_"))
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def test_returns_none_when_not_downloaded(self) -> None:
+        result = mm_module.scan_huggingface_variant(
+            "OpenVINO/missing", InternalModelCategory.VISION_LANGUAGE_MODELS
+        )
+        self.assertIsNone(result)
+
+    def test_vlm_requires_sentinel_file(self) -> None:
+        name = "OpenVINO/gemma-4-E4B-it-int8-ov"
+        model_dir = self._model_dir(name)
+        # Directory exists but the sentinel file is missing (partial download).
+        open(os.path.join(model_dir, "config.json"), "w").close()
+        self.assertIsNone(
+            mm_module.scan_huggingface_variant(
+                name, InternalModelCategory.VISION_LANGUAGE_MODELS
+            )
+        )
+
+        open(os.path.join(model_dir, "openvino_language_model.xml"), "w").close()
+        scan_result = mm_module.scan_huggingface_variant(
+            name, InternalModelCategory.VISION_LANGUAGE_MODELS
+        )
+        assert scan_result is not None
+        precision, model_path = scan_result
+        self.assertEqual(precision, "INT8")
+        self.assertEqual(model_path, f"huggingface/{name.replace('/', '_')}")
+
+    def test_vlm_sentinel_file_in_nested_subdir(self) -> None:
+        name = "OpenVINO/nested-model"
+        model_dir = self._model_dir(name)
+        nested = os.path.join(model_dir, "openvino_model")
+        os.makedirs(nested, exist_ok=True)
+        open(os.path.join(nested, "openvino_language_model.xml"), "w").close()
+
+        scan_result = mm_module.scan_huggingface_variant(
+            name, InternalModelCategory.VISION_LANGUAGE_MODELS
+        )
+        assert scan_result is not None
+        precision, model_path = scan_result
+        self.assertEqual(precision, "")
+        self.assertEqual(
+            model_path, f"huggingface/{name.replace('/', '_')}/openvino_model"
+        )
+
+    def test_llm_accepts_any_non_empty_download(self) -> None:
+        name = "OpenVINO/some-llm-int4-ov"
+        model_dir = self._model_dir(name)
+        open(os.path.join(model_dir, "openvino_model.bin"), "w").close()
+
+        scan_result = mm_module.scan_huggingface_variant(
+            name, InternalModelCategory.LARGE_LANGUAGE_MODELS
+        )
+        assert scan_result is not None
+        precision, model_path = scan_result
+        self.assertEqual(precision, "INT4")
+        self.assertEqual(model_path, f"huggingface/{name.replace('/', '_')}")
+
+    def test_image_category_finds_first_non_tokenizer_xml(self) -> None:
+        name = "OpenVINO/detector-fp16-ov"
+        model_dir = self._model_dir(name)
+        open(os.path.join(model_dir, "tokenizer.xml"), "w").close()
+        open(os.path.join(model_dir, "openvino_model.xml"), "w").close()
+
+        scan_result = mm_module.scan_huggingface_variant(
+            name, InternalModelCategory.OBJECT_DETECTION
+        )
+        assert scan_result is not None
+        precision, model_path = scan_result
+        self.assertEqual(precision, "FP16")
+        self.assertEqual(
+            model_path,
+            f"huggingface/{name.replace('/', '_')}/openvino_model.xml",
+        )
+
+    def test_image_category_returns_none_without_xml(self) -> None:
+        name = "OpenVINO/no-xml"
+        self._model_dir(name)
+        self.assertIsNone(
+            mm_module.scan_huggingface_variant(
+                name, InternalModelCategory.OBJECT_DETECTION
+            )
+        )
+
+
+class _ModelsPathTestCase(unittest.TestCase):
+    """Redirect ``MODELS_PATH`` to a temp dir for filesystem scan helpers."""
+
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.mkdtemp(prefix="vippet-mm-scan-")
+        self._orig_models_path = mm_module.MODELS_PATH
+        mm_module.MODELS_PATH = self._tmpdir
+
+    def tearDown(self) -> None:
+        mm_module.MODELS_PATH = self._orig_models_path
+        shutil.rmtree(self._tmpdir, ignore_errors=True)
+
+    def _touch(self, *parts: str) -> str:
+        path = os.path.join(self._tmpdir, *parts)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+        return path
+
+
+class TestScanUltralyticsVariants(_ModelsPathTestCase):
+    def test_returns_empty_when_model_dir_missing(self) -> None:
+        self.assertEqual(mm_module.scan_ultralytics_variants("yolo11n"), [])
+
+    def test_returns_sorted_precisions_with_relative_paths(self) -> None:
+        self._touch("ultralytics", "public", "yolo11n", "INT8", "yolo11n.xml")
+        self._touch("ultralytics", "public", "yolo11n", "FP16", "yolo11n.xml")
+
+        self.assertEqual(
+            mm_module.scan_ultralytics_variants("yolo11n"),
+            [
+                ("FP16", "ultralytics/public/yolo11n/FP16/yolo11n.xml"),
+                ("INT8", "ultralytics/public/yolo11n/INT8/yolo11n.xml"),
+            ],
+        )
+
+    def test_ignores_non_precision_dirs_and_dirs_without_xml(self) -> None:
+        self._touch("ultralytics", "public", "yolo11n", "FP32", "yolo11n.xml")
+        self._touch("ultralytics", "public", "yolo11n", "notes", "yolo11n.xml")
+        self._touch("ultralytics", "public", "yolo11n", "INT8", "yolo11n.bin")
+        self._touch("ultralytics", "public", "yolo11n", "stray.txt")
+
+        self.assertEqual(
+            mm_module.scan_ultralytics_variants("yolo11n"),
+            [("FP32", "ultralytics/public/yolo11n/FP32/yolo11n.xml")],
+        )
+
+    def test_falls_back_to_first_xml_when_named_xml_missing(self) -> None:
+        self._touch("ultralytics", "public", "yolo11n", "FP16", "b.xml")
+        self._touch("ultralytics", "public", "yolo11n", "FP16", "a.xml")
+
+        self.assertEqual(
+            mm_module.scan_ultralytics_variants("yolo11n"),
+            [("FP16", "ultralytics/public/yolo11n/FP16/a.xml")],
+        )
+
+
+class TestScanGetiVariants(_ModelsPathTestCase):
+    def test_returns_empty_when_model_dir_missing(self) -> None:
+        self.assertEqual(mm_module.scan_geti_variants("Vehicle Detector"), [])
+
+    def test_lowercases_name_and_uppercases_precision(self) -> None:
+        self._touch("geti", "vehicle detector", "fp16", "model.xml")
+
+        self.assertEqual(
+            mm_module.scan_geti_variants("Vehicle Detector"),
+            [("FP16", "geti/vehicle detector/fp16/model.xml")],
+        )
+
+    def test_ignores_non_precision_dirs_and_dirs_without_xml(self) -> None:
+        self._touch("geti", "det", "int8", "nested", "model.xml")
+        self._touch("geti", "det", "fp32", "model.bin")
+        self._touch("geti", "det", "notes", "model.xml")
+
+        self.assertEqual(
+            mm_module.scan_geti_variants("det"),
+            [("INT8", "geti/det/int8/nested/model.xml")],
+        )
+
+
+class TestGenaiAndXmlLookup(_ModelsPathTestCase):
+    def test_find_genai_model_dir_in_root(self) -> None:
+        self._touch("m", mm_module.GENAI_SENTINEL_FILE)
+        root = os.path.join(self._tmpdir, "m")
+        self.assertEqual(mm_module._find_genai_model_dir(root), root)
+
+    def test_find_genai_model_dir_in_child(self) -> None:
+        self._touch("m", "child", mm_module.GENAI_SENTINEL_FILE)
+        root = os.path.join(self._tmpdir, "m")
+        self.assertEqual(
+            mm_module._find_genai_model_dir(root), os.path.join(root, "child")
+        )
+
+    def test_find_genai_model_dir_returns_none_when_absent(self) -> None:
+        self.assertIsNone(
+            mm_module._find_genai_model_dir(os.path.join(self._tmpdir, "missing"))
+        )
+        self._touch("m", "config.json")
+        self.assertIsNone(
+            mm_module._find_genai_model_dir(os.path.join(self._tmpdir, "m"))
+        )
+
+    def test_find_first_xml_skips_tokenizer_and_recurses(self) -> None:
+        self._touch("m", "openvino_tokenizer.xml")
+        nested = self._touch("m", "sub", "model.xml")
+        self.assertEqual(
+            mm_module._find_first_xml(os.path.join(self._tmpdir, "m")), nested
+        )
+
+    def test_find_first_xml_returns_none_without_xml(self) -> None:
+        self._touch("m", "model.bin")
+        self.assertIsNone(mm_module._find_first_xml(os.path.join(self._tmpdir, "m")))
+
+
+class TestPrecisionIsComplete(_ModelsPathTestCase):
+    def test_vlm_requires_sentinel_file(self) -> None:
+        model_dir = os.path.join(self._tmpdir, "vlm")
+        os.makedirs(model_dir)
+        self.assertFalse(
+            mm_module._precision_is_complete("vision_language_models", model_dir)
+        )
+        self._touch("vlm", mm_module.GENAI_SENTINEL_FILE)
+        self.assertTrue(
+            mm_module._precision_is_complete("vision_language_models", model_dir)
+        )
+
+    def test_other_categories_only_need_path_to_exist(self) -> None:
+        xml = self._touch("det", "model.xml")
+        self.assertTrue(mm_module._precision_is_complete("object_detection", xml))
+        self.assertTrue(mm_module._precision_is_complete(None, xml))
+        self.assertFalse(
+            mm_module._precision_is_complete(
+                "object_detection", os.path.join(self._tmpdir, "nope.xml")
+            )
+        )
+
+
+class TestStartDownloadFromHub(_AsyncDBTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.mgr = ModelManager.__new__(ModelManager)
+        self.mgr._jobs = {}
+        import threading
+
+        self.mgr._jobs_lock = threading.Lock()
+
+    async def test_rejects_unsupported_hub(self) -> None:
+        job_id, status, _ = await self.mgr.start_download("x", "omz")
+        self.assertIsNone(job_id)
+        self.assertEqual(status, 400)
+
+    async def test_geti_requires_category(self) -> None:
+        job_id, status, msg = await self.mgr.start_download("Vehicle Detector", "geti")
+        self.assertIsNone(job_id)
+        self.assertEqual(status, 400)
+        self.assertIn("category", msg)
+
+    @patch("managers.model_manager.threading.Thread")
+    async def test_geti_spawns_worker_with_category(self, mock_thread_cls) -> None:
+        job_id, status, _ = await self.mgr.start_download(
+            "Vehicle Detector", "geti", InternalModelCategory.OBJECT_DETECTION
+        )
+        self.assertEqual(status, 202)
+        assert job_id is not None
+        self.assertEqual(self.mgr._jobs[job_id].source.value, "geti")
+        args = mock_thread_cls.call_args.kwargs["args"]
+        self.assertEqual(
+            args[:3],
+            (
+                job_id,
+                "Vehicle Detector",
+                {
+                    "hub": "geti",
+                    "name": "Vehicle Detector",
+                    "config": {"model_format": "openvino"},
+                },
+            ),
+        )
+        self.assertTrue(callable(args[3]))
+
+    @patch("managers.model_manager.threading.Thread")
+    async def test_geti_stores_compact_request_without_precision(
+        self, mock_thread_cls
+    ) -> None:
+        await self.mgr.start_download(
+            "Vehicle Detector", "geti", InternalModelCategory.OBJECT_DETECTION
+        )
+        download_request = mock_thread_cls.call_args.kwargs["args"][2]
+        self.assertEqual(download_request["config"], {"model_format": "openvino"})
+
+    async def test_huggingface_requires_category(self) -> None:
+        job_id, status, msg = await self.mgr.start_download(
+            "OpenVINO/gemma-4-E4B-it-int8-ov", "huggingface"
+        )
+        self.assertIsNone(job_id)
+        self.assertEqual(status, 400)
+        self.assertIn("category", msg)
+
+    @patch("managers.model_manager.threading.Thread")
+    async def test_huggingface_spawns_worker_with_category(
+        self, mock_thread_cls
+    ) -> None:
+        job_id, status, _ = await self.mgr.start_download(
+            "OpenVINO/gemma-4-E4B-it-int8-ov",
+            "huggingface",
+            InternalModelCategory.VISION_LANGUAGE_MODELS,
+        )
+        self.assertEqual(status, 202)
+        self.assertIn(job_id, self.mgr._jobs)
+        args = mock_thread_cls.call_args.kwargs["args"]
+        self.assertEqual(
+            args[:3],
+            (
+                job_id,
+                "OpenVINO/gemma-4-E4B-it-int8-ov",
+                {"hub": "huggingface", "name": "OpenVINO/gemma-4-E4B-it-int8-ov"},
+            ),
+        )
+        self.assertTrue(callable(args[3]))
+
+    async def test_existing_catalog_model_uses_catalog_flow(self) -> None:
+        await self._add_model(name="yolo11n", install_status="installed")
+        job_id, status, msg = await self.mgr.start_download("yolo11n", "ultralytics")
+        self.assertIsNone(job_id)
+        self.assertEqual(status, 409)
+        self.assertIn("already installed", msg)
+
+    @patch("managers.model_manager.threading.Thread")
+    async def test_new_model_spawns_worker_with_hub_finalizer(
+        self, mock_thread_cls
+    ) -> None:
+        job_id, status, _ = await self.mgr.start_download("yolo11n-seg", "ultralytics")
+        self.assertEqual(status, 202)
+        self.assertIn(job_id, self.mgr._jobs)
+        args = mock_thread_cls.call_args.kwargs["args"]
+        self.assertEqual(
+            args[:3],
+            (job_id, "yolo11n-seg", {"hub": "ultralytics", "name": "yolo11n-seg"}),
+        )
+        self.assertTrue(callable(args[3]))
+
+    @patch("managers.model_manager.threading.Thread")
+    async def test_download_request_has_no_quantize_config(
+        self, mock_thread_cls
+    ) -> None:
+        await self.mgr.start_download("yolov8m", "ultralytics")
+        download_request = mock_thread_cls.call_args.kwargs["args"][2]
+        self.assertEqual(download_request, {"hub": "ultralytics", "name": "yolov8m"})
+
+    async def test_returns_409_when_job_running(self) -> None:
+        self.mgr._jobs["existing"] = _make_running_job(
+            job_id="existing", model_name="yolo11n-seg"
+        )
+        job_id, status, _ = await self.mgr.start_download("yolo11n-seg", "ultralytics")
+        self.assertIsNone(job_id)
+        self.assertEqual(status, 409)
+
+
 # ----------------------------------------------------------------------
 # Remote download worker — happy path / failures / timeout
 # ----------------------------------------------------------------------
@@ -578,8 +998,10 @@ class _FakeHttpxClient:
         post_response: _FakeResponse | None = None,
         get_responses: list[_FakeResponse] | None = None,
         raise_on: str | None = None,
+        post_responses: list[_FakeResponse] | None = None,
     ) -> None:
         self._post_response = post_response or _FakeResponse()
+        self._post_queue = list(post_responses or [])
         self._get_queue = list(get_responses or [])
         self._raise_on = raise_on
         self.posts: list[tuple[str, dict[str, Any]]] = []
@@ -597,6 +1019,8 @@ class _FakeHttpxClient:
         if self._raise_on == "post":
             raise httpx.HTTPError("simulated network error")
         self.posts.append((url, kwargs))
+        if self._post_queue:
+            return self._post_queue.pop(0)
         return self._post_response
 
     def get(self, url: str, **_kwargs: Any) -> _FakeResponse:
@@ -639,7 +1063,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
     def _seed_job(self, job_id: str = "job-1") -> None:
         self.mgr._jobs[job_id] = _make_running_job(job_id=job_id, model_name="yolo11n")
 
-    def test_completes_when_all_external_jobs_succeed(self) -> None:
+    def test_completes_when_external_job_succeeds(self) -> None:
         self._seed_job()
         client = _FakeHttpxClient(
             post_response=_FakeResponse(json_body={"job_ids": ["ext-1"]}),
@@ -652,7 +1076,36 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             self.mgr._execute_remote_download(
                 "job-1", "yolo11n", {"model_id": "yolo11n"}
             )
+        self.assertEqual(
+            client.posts[0][1]["json"], {"models": [{"model_id": "yolo11n"}]}
+        )
+        self.assertEqual(self.mgr._jobs["job-1"].external_job_id, "ext-1")
         fin.assert_called_once_with("job-1", "yolo11n")
+
+    def test_submits_speecht5_checkpoint_request_to_catalog_path(self) -> None:
+        self._seed_job()
+        request = {
+            "name": "microsoft/speecht5_tts",
+            "hub": "huggingface",
+            "type": "text2speech",
+        }
+        client = _FakeHttpxClient(
+            post_response=_FakeResponse(json_body={"job_ids": ["ext-1"]}),
+            get_responses=[_FakeResponse(json_body={"status": "completed"})],
+        )
+        with (
+            patch("managers.model_manager.httpx.Client", return_value=client),
+            patch.object(self.mgr, "_finalize_success") as fin,
+        ):
+            self.mgr._execute_remote_download("job-1", "voice-speecht5", request)
+
+        self.assertEqual(client.posts[0][1]["json"], {"models": [request]})
+        self.assertEqual(client.posts[0][1]["params"], {"download_path": "."})
+        self.assertEqual(
+            client.gets,
+            [f"{mm_module.MODEL_DOWNLOAD_URL}/api/v1/jobs/ext-1"],
+        )
+        fin.assert_called_once_with("job-1", "voice-speecht5")
 
     def test_fails_when_post_returns_no_job_ids(self) -> None:
         self._seed_job()
@@ -665,18 +1118,12 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             )
         job = self.mgr._jobs["job-1"]
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
-        self.assertIn("no job ids", job.details[0])
+        self.assertIn("job id", job.details[0])
 
-    def test_aggregates_errors_when_polling_reports_failed(self) -> None:
+    def test_fails_when_post_returns_multiple_job_ids(self) -> None:
         self._seed_job()
         client = _FakeHttpxClient(
-            post_response=_FakeResponse(
-                json_body={"job_ids": ["ext-1", "ext-2"], "status": "queued"}
-            ),
-            get_responses=[
-                _FakeResponse(json_body={"status": "failed", "error": "boom-1"}),
-                _FakeResponse(json_body={"status": "completed"}),
-            ],
+            post_response=_FakeResponse(json_body={"job_ids": ["ext-1", "ext-2"]})
         )
         with patch("managers.model_manager.httpx.Client", return_value=client):
             self.mgr._execute_remote_download(
@@ -684,7 +1131,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             )
         job = self.mgr._jobs["job-1"]
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
-        self.assertIn("boom-1", job.details[0])
+        self.assertIn("job id", job.details[0])
 
     def test_treats_404_from_external_job_as_failure(self) -> None:
         self._seed_job()
@@ -730,6 +1177,134 @@ class TestExecuteRemoteDownload(unittest.TestCase):
         job = self.mgr._jobs["job-1"]
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
         self.assertIn("timed out", job.details[0])
+
+    @staticmethod
+    def _geti_listing(*variants: tuple[str, str]) -> _FakeResponse:
+        return _FakeResponse(
+            json_body={
+                "items": [
+                    {
+                        "name": "YOLOX-Tiny (09e2b40d)",
+                        "metadata": {
+                            "variants": [
+                                {"model_format": fmt, "precision": precision}
+                                for fmt, precision in variants
+                            ]
+                        },
+                    }
+                ]
+            }
+        )
+
+    _GETI_REQUEST = {
+        "hub": "geti",
+        "name": "YOLOX-Tiny (09e2b40d)",
+        "config": {"model_format": "openvino"},
+    }
+
+    def test_geti_request_is_fanned_out_per_openvino_precision(self) -> None:
+        self._seed_job()
+        client = _FakeHttpxClient(
+            post_responses=[
+                self._geti_listing(
+                    ("openvino", "fp16"),
+                    ("onnx", "fp16"),
+                    ("openvino", "int8"),
+                    ("pytorch", "fp32"),
+                ),
+                _FakeResponse(json_body={"job_ids": ["ext-1", "ext-2"]}),
+            ],
+            get_responses=[
+                _FakeResponse(json_body={"status": "completed"}),
+                _FakeResponse(json_body={"status": "processing"}),
+                _FakeResponse(json_body={"status": "completed"}),
+            ],
+        )
+        on_success = MagicMock()
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, on_success
+            )
+
+        _, download_call = client.posts[1]
+        self.assertEqual(
+            download_call["json"]["models"],
+            [
+                {
+                    **self._GETI_REQUEST,
+                    "config": {"model_format": "openvino", "precision": p},
+                }
+                for p in ("fp16", "int8")
+            ],
+        )
+        self.assertEqual(self.mgr._jobs["job-1"].external_job_id, "ext-1,ext-2")
+        on_success.assert_called_once_with("job-1", "YOLOX-Tiny (09e2b40d)")
+
+    def test_geti_request_with_precision_is_not_expanded(self) -> None:
+        self._seed_job()
+        request = {
+            **self._GETI_REQUEST,
+            "config": {"model_format": "openvino", "precision": "int8"},
+        }
+        client = _FakeHttpxClient(
+            post_response=_FakeResponse(json_body={"job_ids": ["ext-1"]}),
+            get_responses=[_FakeResponse(json_body={"status": "completed"})],
+        )
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", request, MagicMock()
+            )
+        self.assertEqual(len(client.posts), 1)
+        self.assertEqual(client.posts[0][1]["json"], {"models": [request]})
+
+    def test_geti_without_openvino_precisions_fails_job(self) -> None:
+        self._seed_job()
+        client = _FakeHttpxClient(post_responses=[self._geti_listing(("onnx", "fp16"))])
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, MagicMock()
+            )
+        job = self.mgr._jobs["job-1"]
+        self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
+        self.assertIn("No OpenVINO precisions", job.details[0])
+
+    def test_geti_ignores_precisions_that_are_not_directory_safe(self) -> None:
+        self._seed_job()
+        client = _FakeHttpxClient(
+            post_responses=[
+                self._geti_listing(("openvino", "../x"), ("openvino", "fp32")),
+                _FakeResponse(json_body={"job_ids": ["ext-1"]}),
+            ],
+            get_responses=[_FakeResponse(json_body={"status": "completed"})],
+        )
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, MagicMock()
+            )
+        models = client.posts[1][1]["json"]["models"]
+        self.assertEqual([m["config"]["precision"] for m in models], ["fp32"])
+
+    def test_geti_failure_names_the_failed_precision(self) -> None:
+        self._seed_job()
+        client = _FakeHttpxClient(
+            post_responses=[
+                self._geti_listing(("openvino", "fp16"), ("openvino", "int8")),
+                _FakeResponse(json_body={"job_ids": ["ext-1", "ext-2"]}),
+            ],
+            get_responses=[
+                _FakeResponse(json_body={"status": "processing"}),
+                _FakeResponse(json_body={"status": "failed", "error": "boom"}),
+            ],
+        )
+        on_success = MagicMock()
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, on_success
+            )
+        job = self.mgr._jobs["job-1"]
+        self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
+        self.assertEqual(job.details, ["int8: boom"])
+        on_success.assert_not_called()
 
 
 # ----------------------------------------------------------------------
@@ -1051,6 +1626,130 @@ class TestJobLifecycle(unittest.TestCase):
                 return db_model.install_status
 
         self.assertEqual(asyncio.run(_check()), "not_installed")
+
+    def _create_ultralytics_files(self, name: str, precisions: list[str]) -> None:
+        for precision in precisions:
+            prec_dir = os.path.join(
+                self._models_path, "ultralytics", "public", name, precision
+            )
+            os.makedirs(prec_dir, exist_ok=True)
+            open(os.path.join(prec_dir, f"{name}.xml"), "w").close()
+        os.makedirs(
+            os.path.join(self._models_path, "ultralytics", "public", name, "datasets"),
+            exist_ok=True,
+        )
+
+    def test_finalize_hub_install_persists_model_and_variants(self) -> None:
+        self._create_ultralytics_files("yolo11n-pose", ["FP16", "FP32"])
+        job = _make_running_job(job_id="job-3", model_name="yolo11n-pose")
+        self.mgr._jobs["job-3"] = job
+
+        self.mgr._finalize_ultralytics_install(
+            "job-3",
+            "yolo11n-pose",
+            InternalModelCategory.POSE_ESTIMATION,
+            {"hub": "ultralytics", "name": "yolo11n-pose"},
+        )
+
+        self.assertEqual(job.state, InternalModelDownloadJobState.COMPLETED)
+
+        from sqlalchemy import select
+
+        async def _check() -> tuple[Model, list[ModelVariant]]:
+            async with database.async_session_maker() as session:
+                db_model = await session.scalar(
+                    select(Model).where(Model.name == "yolo11n-pose")
+                )
+                assert db_model is not None
+                variants = (
+                    await session.scalars(
+                        select(ModelVariant).where(ModelVariant.model_id == db_model.id)
+                    )
+                ).all()
+                return db_model, list(variants)
+
+        db_model, variants = asyncio.run(_check())
+        self.assertEqual(db_model.category, "pose_estimation")
+        self.assertEqual(db_model.hub, "ultralytics")
+        self.assertIsNone(db_model.gated)
+        self.assertEqual(db_model.install_status, "installed")
+        self.assertEqual(
+            sorted((v.precision, v.model_path, v.installed) for v in variants),
+            [
+                ("FP16", "ultralytics/public/yolo11n-pose/FP16/yolo11n-pose.xml", True),
+                ("FP32", "ultralytics/public/yolo11n-pose/FP32/yolo11n-pose.xml", True),
+            ],
+        )
+
+    def test_finalize_hub_install_fails_without_files(self) -> None:
+        job = _make_running_job(job_id="job-4", model_name="yolo11n-cls")
+        self.mgr._jobs["job-4"] = job
+        self.mgr._finalize_ultralytics_install(
+            "job-4",
+            "yolo11n-cls",
+            InternalModelCategory.IMAGE_CLASSIFICATION,
+            {"hub": "ultralytics", "name": "yolo11n-cls"},
+        )
+        self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
+
+    def test_finalize_huggingface_install_persists_genai_model(self) -> None:
+        name = "OpenVINO/gemma-4-E4B-it-int8-ov"
+        model_dir = os.path.join(
+            self._models_path, "huggingface", name.replace("/", "_")
+        )
+        os.makedirs(model_dir, exist_ok=True)
+        open(os.path.join(model_dir, "openvino_language_model.xml"), "w").close()
+
+        job = _make_running_job(job_id="job-5", model_name=name)
+        self.mgr._jobs["job-5"] = job
+
+        self.mgr._finalize_huggingface_install(
+            "job-5",
+            name,
+            InternalModelCategory.VISION_LANGUAGE_MODELS,
+            {"hub": "huggingface", "name": name},
+            "auto",
+        )
+
+        self.assertEqual(job.state, InternalModelDownloadJobState.COMPLETED)
+
+        from sqlalchemy import select
+
+        async def _check() -> tuple[Model, list[ModelVariant]]:
+            async with database.async_session_maker() as session:
+                db_model = await session.scalar(select(Model).where(Model.name == name))
+                assert db_model is not None
+                variants = (
+                    await session.scalars(
+                        select(ModelVariant).where(ModelVariant.model_id == db_model.id)
+                    )
+                ).all()
+                return db_model, list(variants)
+
+        db_model, variants = asyncio.run(_check())
+        self.assertEqual(db_model.category, "vision_language_models")
+        self.assertEqual(db_model.hub, "huggingface")
+        self.assertEqual(db_model.gated, "auto")
+        self.assertEqual(db_model.install_status, "installed")
+        self.assertEqual(db_model.display_name, "gemma-4-E4B-it-int8-ov")
+        self.assertEqual(len(variants), 1)
+        self.assertEqual(variants[0].precision, "INT8")
+        self.assertEqual(
+            variants[0].model_path, f"huggingface/{name.replace('/', '_')}"
+        )
+        self.assertEqual(variants[0].display_name, "gemma-4-E4B-it-int8-ov (INT8)")
+        self.assertTrue(variants[0].installed)
+
+    def test_finalize_huggingface_install_fails_without_artefacts(self) -> None:
+        job = _make_running_job(job_id="job-6", model_name="OpenVINO/missing")
+        self.mgr._jobs["job-6"] = job
+        self.mgr._finalize_huggingface_install(
+            "job-6",
+            "OpenVINO/missing",
+            InternalModelCategory.VISION_LANGUAGE_MODELS,
+            {"hub": "huggingface", "name": "OpenVINO/missing"},
+        )
+        self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
 
 
 # ----------------------------------------------------------------------

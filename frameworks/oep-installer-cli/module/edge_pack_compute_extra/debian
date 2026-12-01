@@ -1,0 +1,27 @@
+
+debian_40_profile_edge_pack_compute_extra () {
+  echo "edge_pack"
+}
+
+debian_40_install_edge_pack_compute_extra () {
+  configure_edge_pack "$@"
+  if ensure_apt_is_installed intel-edge-compute-extra && ! ensure_parse_reinstall "$@"; then
+    echo "intel-edge-compute-extra is installed." >&2
+  else
+    ensure_prop set installed/edge_pack_compute_extra/owned true
+    install_edge_pack_meta "intel-edge-compute-extra=$version*"
+  fi
+}
+
+debian_40_remove_edge_pack_compute_extra () {
+  configure_edge_pack "$@"
+  [ "$(ensure_prop get installed/edge_pack_compute_extra/owned)" = "true" ] || return 0
+  remove_edge_pack_meta intel-edge-compute-extra
+}
+
+debian_40_sbom_edge_pack_compute_extra () {
+  configure_edge_pack "$@"
+  sbom_edge_pack_repo_entries "$@"
+  ensure_sbom_format pkg-list "intel-edge-compute-extra=$version*"
+}
+

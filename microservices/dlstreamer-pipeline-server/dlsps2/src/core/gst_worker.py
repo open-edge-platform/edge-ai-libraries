@@ -15,17 +15,24 @@ Protocol
 --------
 Control commands are read from stdin, one JSON object per line::
 
-    {"cmd": "start", "instance_id": "<id>", "pipeline": "<gst-launch string>"}
+    {"cmd": "start", "instance_id": "<id>", "pipeline": "<gst-launch string>", "warmup_frames": 0}
     {"cmd": "stop", "instance_id": "<id>"}
     {"cmd": "shutdown"}
 
 Status events are written to stdout, one JSON object per line::
 
     {"instance_id": "<id>", "event": "started"}
-    {"instance_id": "<id>", "event": "fps", "avg_fps": 30.0, "last_fps": 29.4}
+    {"instance_id": "<id>", "event": "fps", "avg_fps": 30.0, "last_fps": 29.4, "frame_interval": 1.023, "frame_count": 912, "frame_count_time": 1767225601.5}
     {"instance_id": "<id>", "event": "eos"}
     {"instance_id": "<id>", "event": "error", "reason": "..."}
     {"instance_id": "<id>", "event": "stopped"}
+    {"instance_id": "<id>", "event": "metric", "kind": "latency-window", "element": "<name>", "fields": {...}}
+
+``metric`` events forward the ``dlstreamer/*`` element messages that DL Streamer
+posts on the pipeline bus; see :mod:`core.metrics` for the kinds and fields. Bus
+messages are forwarded in the order they were posted, so the last latency window,
+which ``latency_tracer`` posts when EOS reaches a sink, precedes ``eos``, and
+``stopped`` follows both.
 """
 
 import json
@@ -50,6 +57,8 @@ gi.require_version("Gst", "1.0")
 gi.require_version("GObject", "2.0")
 from gi.repository import Gst, GLib  # noqa: E402 # pyright: ignore[reportMissingImports]
 
+from core.metrics import METRIC_MESSAGE_PREFIX, metric_event  # noqa: E402
+
 logger = logging.getLogger("gst_worker")
 
 # How often (seconds) each hosted pipeline's own frame counter is turned
@@ -57,10 +66,46 @@ logger = logging.getLogger("gst_worker")
 _FPS_POLL_INTERVAL_SECONDS = 1
 
 
+def _plain_value(value):
+    """Turn a Gst.ValueArray or Gst.ValueList, which JSON would only stringify, into a list."""
+    for type_name in ("ValueArray", "ValueList"):
+        gst_type = getattr(Gst, type_name, None)
+        if isinstance(gst_type, type) and isinstance(value, gst_type):
+            return [_plain_value(item) for item in value]
+    return value
+
+
+def _metric_event(instance_id: str, message) -> Optional[dict]:
+    """Convert a ``dlstreamer/*`` element message into a ``metric`` event, else None."""
+    structure = message.get_structure()
+    if structure is None:
+        return None
+    name = structure.get_name()
+    if not name.startswith(METRIC_MESSAGE_PREFIX):
+        return None
+    fields = {}
+    for index in range(structure.n_fields()):
+        field_name = structure.nth_field_name(index)
+        try:
+            fields[field_name] = _plain_value(structure.get_value(field_name))
+        except TypeError:
+            # A GType gi cannot convert (e.g. GstValueArray without the gst-python overrides) loses one field only.
+            logger.debug("Skipping field %s of %s: unsupported type", field_name, name)
+    element = message.src.get_name() if message.src else None
+    return metric_event(instance_id, element, name, fields)
+
+
 def _emit(payload: dict) -> None:
     """Write one JSON status line to stdout and flush immediately."""
-    sys.stdout.write(json.dumps(payload) + "\n")
+    # default=str: a forwarded bus-message field of a type JSON cannot encode must not break the event stream.
+    sys.stdout.write(json.dumps(payload, default=str) + "\n")
     sys.stdout.flush()
+
+
+def _emit_start_failure(instance_id: str, reason: str) -> None:
+    """Report a start that failed before a pipeline was registered: an error, then the terminal stopped."""
+    _emit({"instance_id": instance_id, "event": "error", "reason": reason})
+    _emit({"instance_id": instance_id, "event": "stopped"})
 
 
 class _JsonLogFormatter(logging.Formatter):
@@ -87,18 +132,26 @@ class _Instance:
 
     instance_id: str
     pipeline: Gst.Pipeline
+    warmup_frames: int = 0
     bus: Optional[Gst.Bus] = field(default=None, repr=False)
     bus_handler_id: int = 0
     fps_source: Optional[GLib.Source] = field(default=None, repr=False)
+    # (pad, probe_id) pairs; removed on teardown so the pad stops referencing this instance.
+    probes: list = field(default_factory=list, repr=False)
     # Self-computed FPS state. frame_count is incremented from the
     # GStreamer streaming thread (inside the pad probe callback) and read
     # from the shared main loop thread (inside the poll timer), hence the
     # lock. frame_count resets every poll (drives the windowed "last_fps");
     # total_frame_count never resets (drives the cumulative "avg_fps").
+    # frames_after_warmup counts frames that have arrived after warmup_frames
+    # threshold, used for avg_fps calculation.
     frame_count: int = 0
     total_frame_count: int = 0
+    frames_after_warmup: int = 0
+    first_frame_sent: bool = False  # Flag to emit firstframe event only once
     frame_count_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     start_time: float = field(default_factory=time.monotonic)
+    warmup_frame_time: float = field(default_factory=time.monotonic)
     last_poll_time: float = field(default_factory=time.monotonic)
 
 
@@ -176,9 +229,24 @@ class GstWorker:
         logger.log(py_level, "%s", text)
 
     @staticmethod
-    def _attach_fps_probes(pipeline: Gst.Pipeline, inst: "_Instance") -> int:
+    def _fps_probe_pad(pipeline: Gst.Pipeline, element_name: str) -> Optional[Gst.Pad]:
+        """Return the named element's first sink pad, or its first src pad if it has none."""
+        elem = pipeline.get_by_name(element_name)
+        if elem is None:
+            return None
+        for iterate in (elem.iterate_sink_pads, elem.iterate_src_pads):
+            result, pad = iterate().next()
+            if result == Gst.IteratorResult.OK:
+                return pad
+        return None
+
+    @staticmethod
+    def _attach_fps_probes(pipeline: Gst.Pipeline, inst: "_Instance", fps_element: Optional[str] = None) -> int:
         """Attach a buffer-counting probe that counts exactly one frame per
         buffer flowing through the pipeline.
+
+        If ``fps_element`` is given, the probe goes on that element's pad
+        instead of the terminal sink.
 
         Uses ``iterate_sinks()`` (elements with no linked src pad, i.e. the
         actual terminal element(s) of the pipeline) but only attaches the
@@ -197,6 +265,12 @@ class GstWorker:
 
         Returns the number of probes attached (0 or 1).
         """
+        if fps_element:
+            pad = GstWorker._fps_probe_pad(pipeline, fps_element)
+            if pad is None:
+                return 0
+            inst.probes.append((pad, pad.add_probe(Gst.PadProbeType.BUFFER, GstWorker._on_buffer_probe, inst)))
+            return 1
         sinks_iter = pipeline.iterate_sinks()
         while True:
             result, elem = sinks_iter.next()
@@ -207,7 +281,7 @@ class GstWorker:
                 pad_result, pad = pads_iter.next()
                 if pad_result != Gst.IteratorResult.OK:
                     break
-                pad.add_probe(Gst.PadProbeType.BUFFER, GstWorker._on_buffer_probe, inst)
+                inst.probes.append((pad, pad.add_probe(Gst.PadProbeType.BUFFER, GstWorker._on_buffer_probe, inst)))
                 return 1
         return 0
 
@@ -215,40 +289,90 @@ class GstWorker:
     def _on_buffer_probe(pad, info, inst: "_Instance"):
         """Pad probe callback: count one frame. Runs on a streaming thread."""
         with inst.frame_count_lock:
+            if not inst.first_frame_sent:
+                # Emit firstframe event exactly once when first frame arrives (Unix epoch time)
+                _emit({
+                    "instance_id": inst.instance_id,
+                    "event": "firstframe",
+                    "first_frame_time": time.time(),
+                })
+                inst.first_frame_sent = True
+                # Start fps polling window from first frame (so fps is accurate from frame 1)
+                inst.last_poll_time = time.monotonic()
             inst.frame_count += 1
             inst.total_frame_count += 1
+            # Count frames after warmup threshold for avg_fps calculation
+            if inst.total_frame_count >= inst.warmup_frames:
+                if inst.frames_after_warmup == 0:
+                    inst.warmup_frame_time = time.monotonic()
+                inst.frames_after_warmup += 1
         return Gst.PadProbeReturn.OK
 
     def _poll_fps(self, inst: "_Instance") -> bool:
-        """GLib timeout callback: emit this instance's own avg/last FPS.
+        """GLib timeout callback: emit this instance's own last/avg FPS.
 
         ``last_fps`` covers just the window since the previous poll (about
-        _FPS_POLL_INTERVAL_SECONDS); ``avg_fps`` covers the pipeline's whole
-        lifetime so far. Returns GLib.SOURCE_CONTINUE to keep firing every
+        _FPS_POLL_INTERVAL_SECONDS) and is emitted during both warmup and
+        steady state. ``avg_fps`` covers the pipeline after warmup frames are
+        excluded (measured from first frame after warmup) and is only emitted
+        once warmup is complete.
+
+        ``frame_count`` is every frame counted since the first one, warmup
+        included, and ``frame_count_time`` the Unix epoch time it was read at.
+        Both are emitted on every poll after the first frame, also when the
+        window has no frames, so a client can compute the FPS between any
+        two polls, including the seconds in which a bursty pipeline passes
+        no frames.
+
+        Returns GLib.SOURCE_CONTINUE to keep firing every
         _FPS_POLL_INTERVAL_SECONDS until the pipeline's main loop exits.
+
+        Also called one last time from ``_teardown`` (on a different thread)
+        to flush a final fps event for pipelines stopped/aborted before this
+        timer ever got to fire on its own; ``last_poll_time`` is therefore
+        read and updated under ``frame_count_lock``.
         """
         now = time.monotonic()
         with inst.frame_count_lock:
+            read_at = time.time()
             window_count = inst.frame_count
             inst.frame_count = 0
             total_count = inst.total_frame_count
-        window_elapsed = now - inst.last_poll_time
-        inst.last_poll_time = now
-        total_elapsed = now - inst.start_time
-        if window_elapsed > 0 and total_elapsed > 0:
-            _emit({
-                "instance_id": inst.instance_id,
-                "event": "fps",
-                "avg_fps": total_count / total_elapsed,
-                "last_fps": window_count / window_elapsed,
-            })
+            counting = inst.first_frame_sent
+            frames_after = inst.frames_after_warmup
+            window_elapsed = now - inst.last_poll_time
+            inst.last_poll_time = now
+            # avg_fps is calculated only from frames after warmup period
+            total_elapsed = now - inst.warmup_frame_time if frames_after > 0 else 0
+
+        payload = {
+            "instance_id": inst.instance_id,
+            "event": "fps",
+        }
+
+        # Always emit last_fps when we have frames in the window (works during warmup)
+        if window_elapsed > 0 and window_count > 0:
+            payload["last_fps"] = window_count / window_elapsed
+            payload["frame_interval"] = window_elapsed
+
+        # Emit avg_fps only after warmup is complete
+        if total_elapsed > 0 and frames_after > 0:
+            payload["avg_fps"] = frames_after / total_elapsed
+
+        if counting:
+            payload["frame_count"] = total_count
+            payload["frame_count_time"] = read_at
+
+        if len(payload) > 2:  # More than just instance_id and event keys
+            _emit(payload)
+
         return GLib.SOURCE_CONTINUE
 
     # ------------------------------------------------------------------
     # Pipeline lifecycle
     # ------------------------------------------------------------------
 
-    def start(self, instance_id: str, pipeline_description: str) -> None:
+    def start(self, instance_id: str, pipeline_description: str, warmup_frames: int = 0, fps_element: Optional[str] = None) -> None:
         """Parse and start a new pipeline hosted by this worker.
 
         Bus watches and the FPS-poll timer are attached to the shared
@@ -256,6 +380,11 @@ class GstWorker:
         loop thread started in :meth:`initialize`) rather than a private
         context/loop pair, so starting a pipeline never spawns a new
         long-lived thread.
+
+        Args:
+            instance_id: Unique identifier for this pipeline instance.
+            pipeline_description: GStreamer launch string describing the pipeline.
+            warmup_frames: Number of frames to skip before starting avg_fps calculation.
         """
         with self._lock:
             if instance_id in self._instances:
@@ -265,24 +394,24 @@ class GstWorker:
         try:
             pipeline = Gst.parse_launch(pipeline_description)
         except Exception as exc:  # noqa: BLE001
-            _emit({"instance_id": instance_id, "event": "error", "reason": f"parse failed: {exc!r}"})
+            _emit_start_failure(instance_id, f"parse failed: {exc!r}")
             return
 
         if not isinstance(pipeline, Gst.Pipeline):
-            _emit({
-                "instance_id": instance_id,
-                "event": "error",
-                "reason": "pipeline description did not produce a Gst.Pipeline",
-            })
+            _emit_start_failure(instance_id, "pipeline description did not produce a Gst.Pipeline")
             return
 
         try:
             pipeline.set_property("name", instance_id)
         except Exception as exc:  # noqa: BLE001
-            _emit({"instance_id": instance_id, "event": "error", "reason": f"invalid instance_id as Gst name: {exc!r}"})
+            _emit_start_failure(instance_id, f"invalid instance_id as Gst name: {exc!r}")
             return
 
-        inst = _Instance(instance_id=instance_id, pipeline=pipeline)
+        if fps_element and GstWorker._fps_probe_pad(pipeline, fps_element) is None:
+            _emit_start_failure(instance_id, f"fps_element {fps_element!r} not found in pipeline")
+            return
+
+        inst = _Instance(instance_id=instance_id, pipeline=pipeline, warmup_frames=warmup_frames)
 
         with self._lock:
             self._instances[instance_id] = inst
@@ -294,12 +423,22 @@ class GstWorker:
         def _on_message(_bus, message):
             mtype = message.type
             if mtype == Gst.MessageType.ERROR:
-                err, _debug = message.parse_error()
-                _emit({"instance_id": instance_id, "event": "error", "reason": err.message})
+                err, debug = message.parse_error()
+                _emit({
+                    "instance_id": instance_id,
+                    "event": "error",
+                    "reason": err.message,
+                    "source": message.src.get_name() if message.src else None,
+                    "debug": debug,
+                })
                 self._teardown_async(instance_id)
             elif mtype == Gst.MessageType.EOS:
                 _emit({"instance_id": instance_id, "event": "eos"})
                 self._teardown_async(instance_id)
+            elif mtype == Gst.MessageType.ELEMENT:
+                event = _metric_event(instance_id, message)
+                if event is not None:
+                    _emit(event)
             return True
 
         inst.bus_handler_id = bus.connect("message", _on_message)
@@ -308,9 +447,8 @@ class GstWorker:
         # sink element(s), then turn that into avg/last FPS values on a
         # timer attached to the shared default context. Frame counting is
         # still fully isolated per instance — no shared/native aggregation.
-        self._attach_fps_probes(pipeline, inst)
+        self._attach_fps_probes(pipeline, inst, fps_element)
         inst.start_time = time.monotonic()
-        inst.last_poll_time = inst.start_time
         fps_source = GLib.timeout_source_new_seconds(_FPS_POLL_INTERVAL_SECONDS)
         fps_source.set_callback(self._poll_fps, inst)
         fps_source.attach(None)
@@ -324,7 +462,8 @@ class GstWorker:
         with self._lock:
             known = instance_id in self._instances
         if not known:
-            _emit({"instance_id": instance_id, "event": "error", "reason": "unknown instance_id"})
+            # A start that failed never registers a pipeline, so there is nothing to tear down.
+            _emit({"instance_id": instance_id, "event": "stopped"})
             return
         self._teardown_async(instance_id)
 
@@ -353,6 +492,12 @@ class GstWorker:
 
         if inst.fps_source is not None:
             inst.fps_source.destroy()
+        # Flush a final fps event now, covering whatever frames/time the
+        # periodic timer above hasn't reported yet. Without this, a pipeline
+        # stopped/aborted within the first _FPS_POLL_INTERVAL_SECONDS of
+        # running never gets a single "fps" event and reports 0 fps even
+        # though it was processing frames.
+        self._poll_fps(inst)
         if inst.bus is not None:
             try:
                 inst.bus.disconnect(inst.bus_handler_id)
@@ -361,6 +506,12 @@ class GstWorker:
             inst.bus.remove_signal_watch()
         inst.pipeline.set_state(Gst.State.NULL)
 
+        # Each GstBus owns a GstPoll socketpair (2 fds), and probe/timer callbacks hold the instance; drop all of them.
+        for pad, probe_id in inst.probes:
+            pad.remove_probe(probe_id)
+        inst.probes.clear()
+        inst.bus = None
+        inst.fps_source = None
         del inst.pipeline
         _emit({"instance_id": instance_id, "event": "stopped"})
 
@@ -402,7 +553,12 @@ class GstWorker:
 
             cmd = command.get("cmd")
             if cmd == "start":
-                self.start(command["instance_id"], command["pipeline"])
+                self.start(
+                    command["instance_id"],
+                    command["pipeline"],
+                    warmup_frames=command.get("warmup_frames", 0),
+                    fps_element=command.get("fps_element"),
+                )
             elif cmd == "stop":
                 self.stop(command["instance_id"])
             elif cmd == "shutdown":
@@ -415,9 +571,14 @@ class GstWorker:
 
 
 def main() -> int:
+    # Native code (e.g. gvafpscounter) writes to fd 1, so the event channel gets a private fd and fd 1 goes to stderr.
+    sys.stdout.flush()
+    sys.stdout = os.fdopen(os.dup(1), "w", buffering=1)
+    os.dup2(2, 1)
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(_JsonLogFormatter())
-    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    level = getattr(logging, os.environ.get("APP_LOG_LEVEL", "INFO").upper(), logging.INFO)
+    logging.basicConfig(level=level, handlers=[handler])
     worker = GstWorker()
     return worker.run()
 

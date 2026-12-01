@@ -4,11 +4,31 @@
 
 From the left-side menu, choose **Videos** to open the video management page.
 This page lists all available videos, along with their basic properties and previews. The application
-includes a set of sample videos that can be used as pipeline input.
+includes an optional catalog of sample videos that can be downloaded when needed.
 
 ![Video Uploader](../../_assets/ViPPET-UI-Videos-Uploader-light.png)
 
 You can also upload your own videos to use as pipeline input. The maximum allowed file size is **2 GB**.
+
+## Downloading sample videos
+
+The **Sample videos** table lists the sample clips and their source. The application no longer
+downloads sample videos automatically at startup. Download clips individually when needed, or click
+**Download all videos** to download every sample clip that is not ready yet, one after another.
+After each download, ViPPET converts the clip to HEVC in the background, so the conversion
+continues even if you leave the Videos page.
+The conversion uses the VA-API encoder (`vah265enc`), so it needs an Intel GPU available to the
+pipeline server, which means starting ViPPET with the `gpu` or `npu` profile. Otherwise, the clip is
+marked **HEVC unsupported** and only the original video is kept.
+If a pipeline's input video is not available, the pipeline editor opens a dialog listing the
+required videos with a **Download** button for each sample clip. Until the video is available, the
+Input node's video field stays empty and **Run** is disabled.
+If an uploaded video already uses a sample filename, ViPPET keeps the uploaded file and disables that
+sample download to avoid a filename collision.
+
+Some clips are provided by Pexels. Attribution is not required under the current Pexels License, but
+other restrictions apply. Review the [Pexels License](https://www.pexels.com/license/) and
+[Terms of Service](https://www.pexels.com/terms-of-service/) before using the clips.
 
 ## Uploading a video
 
@@ -23,7 +43,7 @@ Before the file is accepted, ViPPET runs two layers of validation:
       hyphen and space; no path separators);
     - the file extension is in the allow-list;
     - no video with the same basename already exists on the server.
-2. **Post-write checks** (after the upload finishes streaming to a temporary file):
+1. **Post-write checks** (after the upload finishes streaming to a temporary file):
     - the container format is in the allow-list;
     - the codec is in the allow-list;
     - the file can be opened by the video decoder.
@@ -51,21 +71,21 @@ or `.hevc` extension), which have no container wrapper.
 When all checks pass, ViPPET:
 
 1. Moves the temporary file into the `uploaded` directory under its original basename.
-2. Probes the video to extract metadata (width, height, frame rate, frame count, codec, duration)
+1. Probes the video to extract metadata (width, height, frame rate, frame count, codec, duration)
    and writes a JSON sidecar next to the video.
-3. Converts the video to MPEG-TS (kept alongside the original file) so that pipelines requiring a
+1. Converts the video to MPEG-TS (kept alongside the original file) so that pipelines requiring a
    seekable TS source can use it without re-encoding at run time.
-4. Registers the new entry in the in-memory video cache so it appears immediately in the Videos
+1. Registers the new entry in the in-memory video cache so it appears immediately in the Videos
    page and in the Pipeline Builder's input dropdown.
 
 ## Where uploaded videos live
 
 ViPPET stores input videos in two parallel locations inside the shared `videos/input/` folder:
 
-| Subdirectory             | Contents                                                                                                  |
-|--------------------------|-----------------------------------------------------------------------------------------------------------|
-| `videos/input/auto/`     | Videos auto-downloaded at startup from `default_recordings.yaml`. Managed by ViPPET; do not edit by hand. |
-| `videos/input/uploaded/` | Videos uploaded by the user through the **Upload** button or the `POST /videos/upload` API.               |
+| Subdirectory             | Contents                                                                                                   |
+|--------------------------|------------------------------------------------------------------------------------------------------------|
+| `videos/input/auto/`     | Sample videos downloaded on demand from `default_recordings.yaml`. Managed by ViPPET; do not edit by hand. |
+| `videos/input/uploaded/` | Videos uploaded by the user through the **Upload** button or the `POST /videos/upload` API.                |
 
 Filenames are **globally unique** across the two subdirectories: an upload that collides with an
 auto-downloaded recording is rejected with a `file_exists` error. The auto-generated MPEG-TS copy

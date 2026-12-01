@@ -6,30 +6,19 @@ import {
   type VlmMetricsPoint,
 } from "@/features/metrics/VlmMetricsCharts.tsx";
 import WebRTCVideoPlayer from "@/features/webrtc/WebRTCVideoPlayer.tsx";
+import { LivePipelineEvents } from "@/features/pipeline-editor/LivePipelineEvents.tsx";
 import {
   useFrozenMetrics,
   type FrozenSnapshotOverrides,
 } from "@/hooks/useFrozenMetrics";
 import { useMetricHistory } from "@/hooks/useMetricHistory";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useGetPerformanceStatusesQuery } from "@/api/api.generated";
+import type { PerformanceJobStatus, PipelineEvent } from "@/api/api.generated";
 import { ExternalLink } from "lucide-react";
 import "@/lib/hljs-theme.css";
 
 const MAX_JSON_LINES_PER_PIPELINE = 400;
-const METADATA_POLL_INTERVAL = 3000;
 type ConnectionState = "connecting" | "open" | "error" | "closed";
-
-type PerformanceJobStatusWithMetadata = {
-  metadata_stream_urls?: Record<string, string[]> | null;
-};
-
-/** Label shown in the pipeline tab: "job-short … pipeline-short" */
-const buildStreamLabel = (jobId: string, pipelineId: string): string => {
-  const shortJob = jobId.slice(0, 8);
-  const shortPipeline = pipelineId.replace(/^__graph-/, "").slice(0, 8);
-  return `${shortJob} / ${shortPipeline}`;
-};
 
 /** Shorten a stream URL to its last two meaningful path segments. */
 const shortenStreamUrl = (url: string): string => {
@@ -37,53 +26,50 @@ const shortenStreamUrl = (url: string): string => {
   return segments.length > 2 ? `…/${segments.slice(-2).join("/")}` : url;
 };
 
-const collectMetadataStreams = (
-  jobs: (Record<string, unknown> & PerformanceJobStatusWithMetadata)[],
-): Record<string, string> => {
-  const result: Record<string, string> = {};
-  for (const job of jobs) {
-    const jobId = job.id as string;
-    const urls = job.metadata_stream_urls;
-    if (!urls) continue;
-    for (const [pipelineId, streamUrls] of Object.entries(urls)) {
-      if (!Array.isArray(streamUrls) || streamUrls.length === 0) continue;
-      const raw = streamUrls[0];
-      const url = raw && !raw.startsWith("/api/") ? `/api/v1${raw}` : raw;
-      result[`${jobId}::${pipelineId}`] = url;
-    }
-  }
-  return result;
-};
+const collectMetadataStreamUrls = (
+  urls: PerformanceJobStatus["metadata_stream_urls"] | undefined,
+): string[] =>
+  Object.values(urls ?? {})
+    .flat()
+    .filter(Boolean)
+    .map((raw) => (raw.startsWith("/api/") ? raw : `/api/v1${raw}`));
 
 type PerformanceTestPanelProps = {
   isRunning: boolean;
   completedVideoPath: string | null;
+  metadataStreamUrls?: PerformanceJobStatus["metadata_stream_urls"];
   pipelineId?: string;
   livePreviewEnabled?: boolean;
   videoOutputEnabled?: boolean;
   enableLatencyMetrics?: boolean;
   enableMetadata?: boolean;
+  isVlmPipeline?: boolean;
+  isAlertingVlmPipeline?: boolean;
   liveStreamUrl?: string | null;
   resultOverrides?: FrozenSnapshotOverrides | null;
+  events?: PipelineEvent[];
 };
 
 const PerformanceTestPanel = ({
   isRunning,
   completedVideoPath,
+  metadataStreamUrls: jobMetadataStreamUrls,
   pipelineId,
   livePreviewEnabled = false,
   videoOutputEnabled = false,
   enableLatencyMetrics = false,
   enableMetadata = true,
+  isVlmPipeline = false,
+  isAlertingVlmPipeline = false,
   liveStreamUrl,
   resultOverrides,
+  events,
 }: PerformanceTestPanelProps) => {
   const { frozenHistory, frozenSummary, startRecording, freezeSnapshot } =
     useFrozenMetrics();
   const liveHistory = useMetricHistory();
   const prevIsRunningRef = useRef(false);
   const metadataSourcesRef = useRef<Record<string, EventSource>>({});
-  const metadataSourceUrlsRef = useRef<Record<string, string>>({});
   const [activeMainTab, setActiveMainTab] = useState("metadata");
   const [activeMetadataTab, setActiveMetadataTab] = useState<string | null>(
     null,
@@ -97,36 +83,32 @@ const PerformanceTestPanel = ({
   const [connectionErrors, setConnectionErrors] = useState<
     Record<string, string | null>
   >({});
+  // Last non-empty events list, kept visible after the job status stops polling.
+  const [displayedEvents, setDisplayedEvents] = useState<PipelineEvent[]>([]);
+
+  useEffect(() => {
+    if (events && events.length > 0) {
+      setDisplayedEvents(events);
+    }
+  }, [events]);
 
   // Frozen snapshot of metadata kept after the run finishes
   const [frozenMetadata, setFrozenMetadata] = useState<{
     lines: Record<string, string[]>;
-    entries: [string, string][];
+    urls: string[];
   } | null>(null);
 
-  // Poll all performance jobs to collect metadata stream URLs from ALL running jobs
-  const { data: allJobs } = useGetPerformanceStatusesQuery(undefined, {
-    pollingInterval: METADATA_POLL_INTERVAL,
-  });
-
-  const metadataStreamUrls = useMemo(() => {
-    if (!allJobs) return {};
-    const runningJobs = allJobs.filter((j) => j.state === "RUNNING");
-    return collectMetadataStreams(
-      runningJobs as (Record<string, unknown> &
-        PerformanceJobStatusWithMetadata)[],
-    );
-  }, [allJobs]);
-
-  const metadataEntries = useMemo(
-    () => Object.entries(metadataStreamUrls),
-    [metadataStreamUrls],
+  const metadataStreamUrls = useMemo(
+    () =>
+      isRunning && enableMetadata
+        ? collectMetadataStreamUrls(jobMetadataStreamUrls)
+        : [],
+    [isRunning, enableMetadata, jobMetadataStreamUrls],
   );
 
-  const closeMetadataSource = (pipelineKey: string) => {
-    metadataSourcesRef.current[pipelineKey]?.close();
-    delete metadataSourcesRef.current[pipelineKey];
-    delete metadataSourceUrlsRef.current[pipelineKey];
+  const closeMetadataSource = (streamUrl: string) => {
+    metadataSourcesRef.current[streamUrl]?.close();
+    delete metadataSourcesRef.current[streamUrl];
   };
 
   // Auto-switch to media tab when output video becomes available (only after pipeline finishes)
@@ -148,12 +130,14 @@ const PerformanceTestPanel = ({
     if (!wasRunning && isRunning) {
       startRecording();
       setFrozenMetadata(null);
+      setDisplayedEvents(events?.length ? events : []);
     } else if (wasRunning && !isRunning) {
       freezeSnapshot(resultOverrides);
+      const urls = Object.keys(metadataSourcesRef.current);
       setFrozenMetadata((prev) => {
         const hasLines = Object.values(metadataLines).some((l) => l.length > 0);
         if (!hasLines) return prev;
-        return { lines: { ...metadataLines }, entries: [...metadataEntries] };
+        return { lines: { ...metadataLines }, urls };
       });
     }
   }, [
@@ -161,60 +145,57 @@ const PerformanceTestPanel = ({
     startRecording,
     freezeSnapshot,
     resultOverrides,
+    events,
     metadataLines,
-    metadataEntries,
   ]);
 
   useEffect(() => {
-    if (metadataEntries.length === 0) {
-      setActiveMetadataTab(null);
+    if (metadataStreamUrls.length === 0) {
+      if (!frozenMetadata) {
+        setActiveMetadataTab(null);
+      }
       return;
     }
 
-    const availableKeys = new Set(
-      metadataEntries.map(([pipelineKey]) => pipelineKey),
-    );
+    const availableUrls = new Set(metadataStreamUrls);
 
-    Object.keys(metadataSourcesRef.current).forEach((pipelineKey) => {
-      if (!availableKeys.has(pipelineKey)) {
-        closeMetadataSource(pipelineKey);
+    Object.keys(metadataSourcesRef.current).forEach((streamUrl) => {
+      if (!availableUrls.has(streamUrl)) {
+        closeMetadataSource(streamUrl);
 
         setMetadataLines((prev) => {
           const next = { ...prev };
-          delete next[pipelineKey];
+          delete next[streamUrl];
           return next;
         });
         setConnectionStates((prev) => {
           const next = { ...prev };
-          delete next[pipelineKey];
+          delete next[streamUrl];
           return next;
         });
         setConnectionErrors((prev) => {
           const next = { ...prev };
-          delete next[pipelineKey];
+          delete next[streamUrl];
           return next;
         });
       }
     });
 
-    metadataEntries.forEach(([pipelineKey, streamUrl]) => {
-      const currentUrl = metadataSourceUrlsRef.current[pipelineKey];
-      if (currentUrl === streamUrl && metadataSourcesRef.current[pipelineKey]) {
+    metadataStreamUrls.forEach((streamUrl) => {
+      if (metadataSourcesRef.current[streamUrl]) {
         return;
       }
 
-      closeMetadataSource(pipelineKey);
-      setMetadataLines((prev) => ({ ...prev, [pipelineKey]: [] }));
-      setConnectionStates((prev) => ({ ...prev, [pipelineKey]: "connecting" }));
-      setConnectionErrors((prev) => ({ ...prev, [pipelineKey]: null }));
+      setMetadataLines((prev) => ({ ...prev, [streamUrl]: [] }));
+      setConnectionStates((prev) => ({ ...prev, [streamUrl]: "connecting" }));
+      setConnectionErrors((prev) => ({ ...prev, [streamUrl]: null }));
 
       const source = new EventSource(streamUrl);
-      metadataSourcesRef.current[pipelineKey] = source;
-      metadataSourceUrlsRef.current[pipelineKey] = streamUrl;
+      metadataSourcesRef.current[streamUrl] = source;
 
       source.onopen = () => {
-        setConnectionStates((prev) => ({ ...prev, [pipelineKey]: "open" }));
-        setConnectionErrors((prev) => ({ ...prev, [pipelineKey]: null }));
+        setConnectionStates((prev) => ({ ...prev, [streamUrl]: "open" }));
+        setConnectionErrors((prev) => ({ ...prev, [streamUrl]: null }));
       };
 
       source.onmessage = (event) => {
@@ -233,10 +214,10 @@ const PerformanceTestPanel = ({
         }
 
         setMetadataLines((prev) => {
-          const existing = prev[pipelineKey] ?? [];
+          const existing = prev[streamUrl] ?? [];
           return {
             ...prev,
-            [pipelineKey]: [...existing, ...incomingLines].slice(
+            [streamUrl]: [...existing, ...incomingLines].slice(
               -MAX_JSON_LINES_PER_PIPELINE,
             ),
           };
@@ -247,42 +228,40 @@ const PerformanceTestPanel = ({
         const isClosed = source.readyState === EventSource.CLOSED;
         setConnectionStates((prev) => ({
           ...prev,
-          [pipelineKey]: isClosed ? "closed" : "error",
+          [streamUrl]: isClosed ? "closed" : "error",
         }));
         setConnectionErrors((prev) => ({
           ...prev,
-          [pipelineKey]: isClosed
+          [streamUrl]: isClosed
             ? "Metadata stream closed"
             : "Metadata stream disconnected. Reconnecting...",
         }));
       };
     });
 
-    if (!activeMetadataTab || !availableKeys.has(activeMetadataTab)) {
-      setActiveMetadataTab(metadataEntries[0][0]);
+    if (!activeMetadataTab || !availableUrls.has(activeMetadataTab)) {
+      setActiveMetadataTab(metadataStreamUrls[0]);
     }
-  }, [activeMetadataTab, metadataEntries]);
+  }, [activeMetadataTab, frozenMetadata, metadataStreamUrls]);
 
   useEffect(() => {
     const metadataSources = metadataSourcesRef;
-    const metadataSourceUrls = metadataSourceUrlsRef;
 
     return () => {
-      Object.keys(metadataSources.current).forEach((pipelineKey) => {
-        metadataSources.current[pipelineKey]?.close();
-        delete metadataSources.current[pipelineKey];
-        delete metadataSourceUrls.current[pipelineKey];
+      Object.keys(metadataSources.current).forEach((streamUrl) => {
+        metadataSources.current[streamUrl]?.close();
+        delete metadataSources.current[streamUrl];
       });
     };
   }, []);
 
-  const hasMetadataStreams = metadataEntries.length > 0;
+  const hasMetadataStreams = metadataStreamUrls.length > 0;
   const hasStaleMetadata = !hasMetadataStreams && frozenMetadata !== null;
   const showMetadataTab = hasMetadataStreams || hasStaleMetadata;
 
-  const displayEntries = hasMetadataStreams
-    ? metadataEntries
-    : (frozenMetadata?.entries ?? []);
+  const displayUrls = hasMetadataStreams
+    ? metadataStreamUrls
+    : (frozenMetadata?.urls ?? []);
   const displayLines = useMemo(
     () => (hasMetadataStreams ? metadataLines : (frozenMetadata?.lines ?? {})),
     [frozenMetadata?.lines, hasMetadataStreams, metadataLines],
@@ -306,7 +285,7 @@ const PerformanceTestPanel = ({
     [frozenHistory, isRunning, liveHistory],
   );
 
-  const metadataTabValue = activeMetadataTab ?? displayEntries[0]?.[0] ?? "";
+  const metadataTabValue = activeMetadataTab ?? displayUrls[0] ?? "";
 
   const hasMediaTab = livePreviewEnabled || videoOutputEnabled;
   const mediaTabLabel = livePreviewEnabled ? "Live Preview" : "Output Video";
@@ -314,19 +293,17 @@ const PerformanceTestPanel = ({
   const hasOutputVideo =
     !livePreviewEnabled && !isRunning && !!completedVideoPath;
   const showMetadataSection = enableMetadata && showMetadataTab;
-  const showGenAIMetricsTab = genAIMetricsData.length > 0;
   const showSummaryStyles = !isRunning && frozenSummary !== null;
 
   const availableMainTabs = useMemo(() => {
     const tabs: string[] = [];
     if (hasMediaTab) tabs.push("media");
     if (showMetadataSection) tabs.push("metadata");
-    if (showGenAIMetricsTab) tabs.push("genai-metrics");
     return tabs;
-  }, [hasMediaTab, showMetadataSection, showGenAIMetricsTab]);
+  }, [hasMediaTab, showMetadataSection]);
 
   // Snap `activeMainTab` back to the first available tab whenever the current
-  // one disappears (e.g. metadata stream ends, VLM samples arrive/leave).
+  // one disappears (e.g. a metadata stream ends).
   useEffect(() => {
     if (
       availableMainTabs.length > 0 &&
@@ -346,17 +323,12 @@ const PerformanceTestPanel = ({
         className="flex flex-col min-w-0"
       >
         {availableMainTabs.length > 1 && (
-          <TabsList>
+          <TabsList className="grid w-full grid-flow-col auto-cols-fr">
             {hasMediaTab && (
               <TabsTrigger value="media">{mediaTabLabel}</TabsTrigger>
             )}
             {showMetadataSection && (
               <TabsTrigger value="metadata">Metadata JSON</TabsTrigger>
-            )}
-            {showGenAIMetricsTab && (
-              <TabsTrigger value="genai-metrics">
-                Experimental VLM Metrics
-              </TabsTrigger>
             )}
           </TabsList>
         )}
@@ -395,6 +367,16 @@ const PerformanceTestPanel = ({
                 ) : null}
               </div>
             )}
+
+            {displayedEvents.length > 0 && (
+              <LivePipelineEvents
+                events={displayedEvents}
+                isRunning={isRunning}
+                title="Video captions"
+                showTriggeredCount={!isVlmPipeline}
+                highlightAlerts={isAlertingVlmPipeline}
+              />
+            )}
           </TabsContent>
         )}
 
@@ -410,16 +392,16 @@ const PerformanceTestPanel = ({
             )}
 
             {showMetadataTab &&
-              displayEntries.length === 1 &&
+              displayUrls.length === 1 &&
               (() => {
-                const [compositeKey, streamUrl] = displayEntries[0];
-                const lines = displayLines[compositeKey] ?? [];
+                const streamUrl = displayUrls[0];
+                const lines = displayLines[streamUrl] ?? [];
                 const state = hasStaleMetadata
                   ? "closed"
-                  : (connectionStates[compositeKey] ?? "connecting");
+                  : (connectionStates[streamUrl] ?? "connecting");
                 const error = hasStaleMetadata
                   ? null
-                  : connectionErrors[compositeKey];
+                  : connectionErrors[streamUrl];
                 const isStreamActive =
                   !hasStaleMetadata && state !== "error" && state !== "closed";
                 return (
@@ -453,30 +435,33 @@ const PerformanceTestPanel = ({
                 );
               })()}
 
-            {showMetadataTab && displayEntries.length > 1 && (
+            {showMetadataTab && displayUrls.length > 1 && (
               <Tabs
                 value={metadataTabValue}
                 onValueChange={setActiveMetadataTab}
               >
-                <TabsList className="w-full h-auto flex-wrap justify-start">
-                  {displayEntries.map(([compositeKey]) => {
-                    const [jobId, pipelineId] = compositeKey.split("::");
+                <TabsList className="grid h-10 w-full grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] items-stretch gap-0 rounded-none border-b border-border bg-transparent p-0">
+                  {displayUrls.map((streamUrl, index) => {
                     return (
-                      <TabsTrigger key={compositeKey} value={compositeKey}>
-                        {buildStreamLabel(jobId, pipelineId)}
+                      <TabsTrigger
+                        key={streamUrl}
+                        value={streamUrl}
+                        className="h-full w-full min-w-0 flex-1 self-stretch rounded-none border-0 border-b-2 border-transparent px-3 text-sm after:hidden data-[state=active]:border-primary data-[state=active]:bg-primary/5 data-[state=active]:text-primary data-[state=active]:shadow-none"
+                      >
+                        Stream {index + 1}
                       </TabsTrigger>
                     );
                   })}
                 </TabsList>
 
-                {displayEntries.map(([compositeKey, streamUrl], index) => {
-                  const lines = displayLines[compositeKey] ?? [];
+                {displayUrls.map((streamUrl, index) => {
+                  const lines = displayLines[streamUrl] ?? [];
                   const state = hasStaleMetadata
                     ? "closed"
-                    : (connectionStates[compositeKey] ?? "connecting");
+                    : (connectionStates[streamUrl] ?? "connecting");
                   const error = hasStaleMetadata
                     ? null
-                    : connectionErrors[compositeKey];
+                    : connectionErrors[streamUrl];
                   const isStreamActive =
                     !hasStaleMetadata &&
                     state !== "error" &&
@@ -484,8 +469,8 @@ const PerformanceTestPanel = ({
 
                   return (
                     <TabsContent
-                      key={compositeKey}
-                      value={compositeKey}
+                      key={streamUrl}
+                      value={streamUrl}
                       className="space-y-3 mt-4"
                     >
                       {isStreamActive && (
@@ -526,26 +511,28 @@ const PerformanceTestPanel = ({
             )}
           </TabsContent>
         )}
-
-        {showGenAIMetricsTab && (
-          <TabsContent value="genai-metrics" className="space-y-4 mt-2">
-            <VlmMetricsCharts
-              data={genAIMetricsData}
-              isSummary={showSummaryStyles}
-            />
-          </TabsContent>
-        )}
       </Tabs>
 
       {isRunning && (
-        <MetricsDashboard enableLatencyMetrics={enableLatencyMetrics} />
+        <MetricsDashboard enableLatencyMetrics={enableLatencyMetrics}>
+          {genAIMetricsData.length > 0 && (
+            <VlmMetricsCharts data={genAIMetricsData} />
+          )}
+        </MetricsDashboard>
       )}
       {!isRunning && frozenSummary && (
         <MetricsDashboard
           enableLatencyMetrics={enableLatencyMetrics}
           historyOverride={frozenHistory}
           metricsOverride={frozenSummary}
-        />
+        >
+          {genAIMetricsData.length > 0 && (
+            <VlmMetricsCharts
+              data={genAIMetricsData}
+              isSummary={showSummaryStyles}
+            />
+          )}
+        </MetricsDashboard>
       )}
     </div>
   );

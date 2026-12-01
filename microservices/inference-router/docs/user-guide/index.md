@@ -2,8 +2,11 @@
 
 <!--hide_directive
 <div class="component_card_widget">
-  <a class="icon_github" href="https://github.com/open-edge-platform/edge-ai-libraries/tree/release-2026.1.0/microservices/inference-router">
+  <a class="icon_github" href="https://github.com/open-edge-platform/edge-ai-libraries/tree/main/microservices/inference-router">
      GitHub
+  </a>
+  <a class="icon_document" href="https://github.com/open-edge-platform/edge-ai-libraries/blob/main/microservices/inference-router/README.md">
+     Readme
   </a>
 </div>
 hide_directive-->
@@ -57,9 +60,9 @@ Key Features:
 1. Request Ingress:
 
    A client sends an OpenAI-format chat completion request to the router's
-   /v1/chat/completions endpoint. The router uses the `model` value to
+   `/v1/chat/completions` endpoint. The router uses the `model` value to
    route to a specific backend or configured provider target. If `model`
-   is "auto", the router triggers smart routing.
+   is `"auto"`, the router triggers smart routing.
 
 2. Routing Decision:
 
@@ -99,8 +102,9 @@ Key Features:
 :hidden:
 
 ./get-started.md
-./policy-based-router.md
+./routing.md
 ./plugin.md
+Backend probes - advanced setup <./probe.md>
 ./api-reference.md
 Release Notes <./release-notes.md>
 

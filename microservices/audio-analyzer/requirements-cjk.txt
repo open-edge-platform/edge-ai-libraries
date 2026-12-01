@@ -1,0 +1,13 @@
+# Optional dependencies for Chinese (and English) ASR via the FunASR Paraformer
+# provider — enabled with models.asr.provider: funasr (name: paraformer-zh |
+# paraformer-en | paraformer-online).
+#
+# These are included in the default image. ModelScope is used by FunASR at
+# runtime; model snapshots are provisioned at startup.
+# For a standalone Python environment, install with:
+#     pip install -r requirements-cjk.txt -c requirements-lock.txt
+# To omit these dependencies from an image, build with INSTALL_CJK=false.
+funasr==1.2.7
+modelscope==1.40.3
+# FunASR imports distutils.version; Python 3.12 needs setuptools' compatibility shim.
+setuptools==80.9.0

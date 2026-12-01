@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 import api.api_schemas as schemas
 from database import get_session
@@ -588,6 +589,12 @@ async def export_benchmark_suite_run_csv(
             "media",
             "memory",
             "power",
+            "latency_avg_ms",
+            "latency_avg_stddev_ms",
+            "latency_max_ms",
+            "latency_max_stddev_ms",
+            "latency_min_ms",
+            "latency_min_stddev_ms",
             "status",
         ]
 
@@ -638,6 +645,12 @@ async def export_benchmark_suite_run_csv(
                         test_row.media_usage,
                         test_row.memory_usage,
                         test_row.power_usage,
+                        test_row.latency_avg_ms,
+                        test_row.latency_avg_stddev_ms,
+                        test_row.latency_max_ms,
+                        test_row.latency_max_stddev_ms,
+                        test_row.latency_min_ms,
+                        test_row.latency_min_stddev_ms,
                         status.value,
                     ]
                 )
@@ -749,6 +762,7 @@ async def get_benchmark_suite_run_by_id(
         if workload_run_ids:
             test_case_runs_result = await session.execute(
                 select(BenchmarkTestCaseRun)
+                .options(defer(BenchmarkTestCaseRun.metrics, raiseload=True))
                 .where(BenchmarkTestCaseRun.workload_run_id.in_(workload_run_ids))
                 .order_by(BenchmarkTestCaseRun.id)
             )
@@ -809,10 +823,16 @@ async def get_benchmark_suite_run_by_id(
                     media_usage=row.media_usage,
                     memory_usage=row.memory_usage,
                     power_usage=row.power_usage,
+                    latency_avg_ms=row.latency_avg_ms,
+                    latency_avg_stddev_ms=row.latency_avg_stddev_ms,
+                    latency_max_ms=row.latency_max_ms,
+                    latency_max_stddev_ms=row.latency_max_stddev_ms,
+                    latency_min_ms=row.latency_min_ms,
+                    latency_min_stddev_ms=row.latency_min_stddev_ms,
                     score_total=row.score_total,
                     score_performance=row.score_performance,
                     score_efficiency=row.score_efficiency,
-                    metrics=row.metrics,
+                    metrics=None,
                     job_id=row.job_id,
                     status=status,
                 )
@@ -1053,6 +1073,12 @@ async def get_benchmark_test_run_by_id(
             media_usage=test_case_run.media_usage,
             memory_usage=test_case_run.memory_usage,
             power_usage=test_case_run.power_usage,
+            latency_avg_ms=test_case_run.latency_avg_ms,
+            latency_avg_stddev_ms=test_case_run.latency_avg_stddev_ms,
+            latency_max_ms=test_case_run.latency_max_ms,
+            latency_max_stddev_ms=test_case_run.latency_max_stddev_ms,
+            latency_min_ms=test_case_run.latency_min_ms,
+            latency_min_stddev_ms=test_case_run.latency_min_stddev_ms,
             score_total=test_case_run.score_total,
             score_performance=test_case_run.score_performance,
             score_efficiency=test_case_run.score_efficiency,

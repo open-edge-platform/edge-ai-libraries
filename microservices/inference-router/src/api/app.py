@@ -3,31 +3,29 @@
 
 """FastAPI application factory."""
 
-import json
 import asyncio
+import json
 import logging
 import time
 import traceback
 from pathlib import Path
 from typing import Optional
 
-from fastapi.encoders import jsonable_encoder
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from src.config import RouterConfig
-from src.router import RouterOrchestrator
-from src.router.logging_utils import log_to_gateway_file, sanitize_for_log
-from src.observability import Telemetry
-
+from src.api.body_limit import DEFAULT_MAX_REQUEST_BYTES, BodySizeLimitMiddleware
 from src.api.concurrency import (
     get_active_requests,
     get_max_concurrency,
     set_max_concurrency,
 )
-
+from src.config import RouterConfig
+from src.observability import Telemetry
+from src.router import RouterOrchestrator
+from src.router.logging_utils import log_to_gateway_file, sanitize_for_log
 
 logger = logging.getLogger("gateway")
 
@@ -44,6 +42,7 @@ def create_app(
     *,
     config_path: Optional[Path] = None,
     max_concurrency: int = 0,
+    max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
     verbose: bool = False,
     verbose_full: bool = False,
     log_dir: Optional[Path] = None,
@@ -57,6 +56,8 @@ def create_app(
         telemetry: Optional telemetry backend (InMemoryTelemetry, FileBasedTelemetry).
         max_concurrency: Max concurrent in-flight chat requests. ``0`` = unlimited.
             Enforced by ``concurrency_guard`` on the chat endpoint.
+        max_request_bytes: Max request body size; larger bodies get HTTP 413.
+            ``0`` = unlimited.
         verbose: When ``True``, endpoints print raw backend responses.
         verbose_full: When ``True``, endpoints additionally log raw request bodies.
         log_dir: When set, endpoints additionally append verbose dumps to
@@ -85,6 +86,9 @@ def create_app(
     # Apply concurrency limit. The guard reads this via module state, so it
     # must be set before any endpoint depends on it.
     set_max_concurrency(max_concurrency)
+
+    # Added before CORS so CORS stays outermost and its headers reach 413s too.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=max_request_bytes)
 
     # Add CORS middleware
     app.add_middleware(
@@ -177,15 +181,6 @@ def create_app(
                 "active_requests": get_active_requests(),
                 "max_concurrency": max_conc if max_conc > 0 else "unlimited",
             },
-        }
-
-    # Detailed health check with provider status.
-    @app.get("/health/detailed")
-    async def health_detailed():
-        provider_health = await router.health_check()
-        return {
-            "status": "healthy",
-            "providers": provider_health,
         }
 
     # Validation error handler — logs the offending request body so 422s are

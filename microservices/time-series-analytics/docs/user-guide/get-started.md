@@ -57,7 +57,7 @@ cd edge-ai-libraries/microservices/time-series-analytics/docker
 
 ## Build Docker Image
 
-Navigate to the application directory and build the Docker image:
+From the `edge-ai-libraries/microservices/time-series-analytics/docker` directory, build the Docker image:
 
 ```bash
 docker compose build
@@ -115,7 +115,7 @@ From the `docker/` directory, move to the microservice root, package the built-i
 plugin, and upload it:
 
 ```bash
-cd edge-ai-libraries/microservices/time-series-analytics/
+cd edge-ai-libraries/microservices/time-series-analytics/ # path relative to git clone folder
 rm -f temperature_classifier.tar
 tar --exclude='__pycache__' --exclude='*.pyc' -cf temperature_classifier.tar plugin/
 curl -X POST http://localhost:5000/plugin/package \
@@ -127,7 +127,7 @@ curl -X POST http://localhost:5000/plugin/package \
 Post the shipped `config.json` to configure the Core trigger:
 
 ```bash
-cd edge-ai-libraries/microservices/time-series-analytics/
+cd edge-ai-libraries/microservices/time-series-analytics/ # path relative to git clone folder
 
 curl -s -X POST http://localhost:5000/config \
   -H 'accept: application/json' \
@@ -141,6 +141,7 @@ The simulator sends points to `point_data`, which is the built-in plugin's
 input measurement:
 
 ```bash
+cd edge-ai-libraries/microservices/time-series-analytics/ # path relative to git clone folder
 python3 -m venv venv
 source venv/bin/activate
 pip3 install -r simulator/requirements.txt
@@ -161,6 +162,8 @@ The Time Series Analytics Microservice provides an interactive Swagger UI at `ht
 Please refer [API documentation](./how-to-access-api.md).
 
 ## Bring down the microservice
+
+From the `edge-ai-libraries/microservices/time-series-analytics/docker` directory, stop and remove the containers and volumes:
 
 ```sh
 cd docker && docker compose down

@@ -5,6 +5,11 @@ DL Streamer Pipeline Server microservice's configuration is defined via environm
 ### Enable and specify port for REST server 
 - **REST_SERVER_PORT (Integer)**  - Port on which REST Server is hosted
   - Example: `REST_SERVER_PORT=8080`
+  - > [!NOTE]
+    > The REST API has no built-in authentication by design — any network peer
+    > that can reach this port can call it. Restricting network access (firewall/
+    > network policy) or fronting it with an authenticating reverse proxy is the
+    > responsibility of the deploying infrastructure. See [Security Considerations](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/microservices/dlstreamer-pipeline-server/README.md#security-considerations).
 
 ### RTSP related config
 - **ENABLE_RTSP (Boolean)** - Set to `true` to enable RTSP. Set to `false` to disable RTSP
@@ -12,6 +17,12 @@ DL Streamer Pipeline Server microservice's configuration is defined via environm
   - Example: `ENABLE_RTSP=false`
 - **RTSP_CAMERA_IP (String)** - IP address of RTSP camera. 
   - Example: `RTSP_CAMERA_IP=<ip-addr>`
+- **RTSP_SERVER_MAX_THREADS (Integer)** - Number of threads of the RTSP server's thread pool (default `8`, `-1` = unlimited).
+  The server answers its clients and waits for every stream's media to be prepared on these threads. With a single
+  thread (GStreamer's default) one stream that is not feeding its media (a client then waits up to 20 s for a `503`
+  and logs "can't prepare media") blocks the requests of every other client, including the other streams, for as long
+  as clients keep retrying it. Values below `1` other than `-1` fall back to the default.
+  - Example: `RTSP_SERVER_MAX_THREADS=8`
 
 ### Username and ID 
 - **PIPELINE_SERVER_USER (String)** - Name of the user inside the dlstreamer pipeline server container
@@ -108,6 +119,10 @@ DL Streamer Pipeline Server microservice's configuration is defined via environm
 - **HTTPS (Boolean)** - Make it `true` to enable SSL/TLS secure mode, mount the generated certificates
   - Example: `HTTPS=true`
   - Example: `HTTPS=false`
+  - > [!NOTE]
+    > Defaults to `false`. TLS termination is expected to be provided by
+    > deployment infrastructure (e.g. an ingress/gateway) unless you explicitly
+    > set `HTTPS=true`. See [Security Considerations](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/microservices/dlstreamer-pipeline-server/README.md#security-considerations).
 - **LOG_LEVEL (String)** - Set the logging level for DL Streamer Pipeline Server
   - Example: `LOG_LEVEL=INFO`
   - Example: `LOG_LEVEL=DEBUG`

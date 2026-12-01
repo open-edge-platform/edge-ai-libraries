@@ -79,6 +79,8 @@ services:
     - "992"
     # group ID used for the read-only Core admin-token file
     - "1500"
+    # render group ID for ubuntu 26.04 host OS
+    - "990"
 
 networks:
   timeseries_network:

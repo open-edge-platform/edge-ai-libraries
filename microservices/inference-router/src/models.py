@@ -3,10 +3,20 @@
 
 """Pydantic models for OpenAI-compatible chat completion API."""
 
-from typing import Optional, List, Dict, Any, Union, Literal
+from typing import Annotated, Optional, List, Dict, Any, Union, Literal
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# Upper bounds on request collections. They are far above what real clients
+# send (OpenAI itself caps tools at 128 and stop at 4); they only stop a single
+# request from making the router validate millions of items. String sizes are
+# bounded by the request body limit (see ``src.api.body_limit``).
+MAX_MESSAGES = 100_000
+MAX_CONTENT_PARTS = 10_000
+MAX_TOOL_CALLS = 10_000
+MAX_TOOLS = 10_000
+MAX_STOP_SEQUENCES = 1_000
 
 
 class ChatCompletionRole(str, Enum):
@@ -30,7 +40,7 @@ class ChatCompletionMessage(BaseModel):
     # Some upstream models (e.g. Qwen3) emit ``reasoning_content`` natively
     # alongside ``content``. The gateway passes it through unchanged.
     reasoning_content: Optional[str] = None
-    tool_calls: Optional[List[Dict[str, Any]]] = None
+    tool_calls: Optional[List[Dict[str, Any]]] = Field(default=None, max_length=MAX_TOOL_CALLS)
     # Required on ``role: tool`` messages to bind the result to the assistant
     # tool_call that requested it.
     tool_call_id: Optional[str] = None
@@ -48,6 +58,8 @@ class ChatCompletionMessage(BaseModel):
             return value
 
         if isinstance(value, list):
+            if len(value) > MAX_CONTENT_PARTS:
+                raise ValueError(f"content may have at most {MAX_CONTENT_PARTS} parts")
             for item in value:
                 if not isinstance(item, dict):
                     raise ValueError("content parts must be objects")
@@ -74,7 +86,9 @@ class ChatCompletionRequest(BaseModel):
 
     # ``auto`` selects the configured routing policy; a backend model name
     model: str = Field(default="auto", description="Model identifier")
-    messages: List[ChatCompletionMessage] = Field(..., description="List of messages")
+    messages: List[ChatCompletionMessage] = Field(
+        ..., max_length=MAX_MESSAGES, description="List of messages"
+    )
 
     # === Standard OpenAI parameters ===
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
@@ -83,7 +97,7 @@ class ChatCompletionRequest(BaseModel):
     stream_options: Optional[Dict[str, Any]] = None
     top_p: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     n: Optional[int] = Field(default=None, ge=1)
-    stop: Optional[Union[str, List[str]]] = None
+    stop: Optional[Union[str, Annotated[List[str], Field(max_length=MAX_STOP_SEQUENCES)]]] = None
     presence_penalty: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
     frequency_penalty: Optional[float] = Field(default=None, ge=-2.0, le=2.0)
     logit_bias: Optional[Dict[str, float]] = None
@@ -93,7 +107,7 @@ class ChatCompletionRequest(BaseModel):
     top_logprobs: Optional[int] = Field(default=None, ge=0, le=20)
 
     # Tool calling
-    tools: Optional[List[Dict[str, Any]]] = None
+    tools: Optional[List[Dict[str, Any]]] = Field(default=None, max_length=MAX_TOOLS)
     tool_choice: Optional[Union[str, Dict[str, Any]]] = None
     parallel_tool_calls: Optional[bool] = None
 
@@ -189,7 +203,10 @@ class PluginResponse(BaseModel):
     enabled: bool = Field(default=True, description="Whether plugin is enabled")
     trigger: str = Field(
         default="prerouting",
-        description="Trigger phase: prerouting, postrouting, or postresponse",
+        description=(
+            "Plugin phase: prerouting, postrouting, postresponse, or standalone "
+            "(built and mounted but not run in any hook chain)"
+        ),
     )
     settings: PluginSettingsResponse = Field(default_factory=PluginSettingsResponse)
 
@@ -230,7 +247,9 @@ class PluginConfigUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: Optional[bool] = None
-    trigger: Optional[Literal["prerouting", "postrouting", "postresponse"]] = None
+    trigger: Optional[
+        Literal["prerouting", "postrouting", "postresponse", "standalone"]
+    ] = None
     settings: Optional[PluginSettingsResponse] = None
 
 
@@ -253,11 +272,19 @@ class ProviderResponse(BaseModel):
     type: str = Field(..., description="Provider type, e.g. 'hosted_vllm', 'openai'")
     model: str = Field(..., description="Backend model identifier")
     enabled: bool = Field(default=True, description="Whether provider is enabled")
+    fallback: bool = Field(
+        default=False,
+        description="Whether this provider is the routing fallback (used when the policy matches no provider)",
+    )
     metadata: ProviderMetadataResponse = Field(default_factory=ProviderMetadataResponse)
     settings: ProviderSettingsResponse = Field(default_factory=ProviderSettingsResponse)
+    plugins: List[str] = Field(
+        default_factory=list,
+        description="Postrouting/postresponse plugin instances attached to this provider",
+    )
     extra: Dict[str, Any] = Field(
         default_factory=dict,
-        description="Generic passthrough config (e.g. extra.management_endpoint)",
+        description="Generic passthrough config (e.g. extra.manager_url set by provider_management)",
     )
 
 
@@ -287,8 +314,11 @@ class ProviderConfigUpdateRequest(BaseModel):
     type: Optional[str] = None
     model: Optional[str] = None
     enabled: Optional[bool] = None
+    fallback: Optional[bool] = None
     metadata: Optional[ProviderMetadataResponse] = None
     settings: Optional[ProviderSettingsResponse] = None
+    # Replaced wholesale (like ``settings``/``metadata``) when present.
+    plugins: Optional[List[str]] = None
     # Replaced wholesale (like ``settings``/``metadata``) when present.
     extra: Optional[Dict[str, Any]] = None
 
@@ -311,6 +341,10 @@ class RoutingConfigResponse(BaseModel):
     """
 
     policy: Optional[str] = Field(default=None, description="Routing policy name (must exist in policy.yaml)")
+
+
+class RoutingConfigUpdateResponse(RoutingConfigResponse):
+    """Response for ``POST /routing``."""
 
 
 class RoutingConfigUpdateRequest(BaseModel):

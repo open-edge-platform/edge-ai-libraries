@@ -44,6 +44,10 @@ export class SearchEntity {
   @Column({ type: 'text', nullable: true })
   timeFilterEnd?: string | null;
 
+  // Minimum peak score this query searches with; null = deployment default.
+  @Column({ type: 'float', nullable: true })
+  minPeakScore?: number | null;
+
   @Column('jsonb', { nullable: true })
   results: SearchResult[];
 
@@ -55,4 +59,10 @@ export class SearchEntity {
 
   @Column({ type: 'text', nullable: true })
   errorMessage?: string;
+
+  @Column({ type: 'text', nullable: true })
+  lastRefreshedAt?: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  resultsFingerprint?: string | null;
 }

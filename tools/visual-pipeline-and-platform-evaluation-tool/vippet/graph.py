@@ -1,19 +1,29 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 import copy
 import logging
 import os
 import re
 from collections import defaultdict
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from cpu_topology import normalize_cpu_ids
 from models import SupportedModelsManager
 from resources import (
     get_labels_manager,
     get_public_model_proc_manager,
     get_scripts_manager,
+)
+from rtsp_utils import (
+    RTSP_URL_PREFIX,
+    probe_rtsp_codec,
+    redact_rtsp_url,
+    validate_rtsp_url,
 )
 from utils import slugify_text
 from video_decoder import VideoDecoder, split_device_target
@@ -22,13 +32,40 @@ from images import ImagesManager
 
 # Internal constant used as a placeholder type for the main output sink in the graph.
 OUTPUT_PLACEHOLDER: str = "{OUTPUT_PLACEHOLDER}"
-RTSP_URL_PREFIX = "rtsp://"
 USB_DEVICE_PREFIX = "/dev/video"
+# Followed by the Aravis camera name: IP address or full Aravis device ID (vendor-model-serial).
+GIGE_CAMERA_PREFIX = "gige://"
+
+CAMERA_SOURCE_TYPES = frozenset({"v4l2src", "rtspsrc", "aravissrc"})
 
 # Element types whose presence marks a pipeline as metadata-only (no video output).
 # Such pipelines are allowed to keep an unnamed fakesink as-is (used for metadata
 # delivery) instead of having it converted to OUTPUT_PLACEHOLDER.
 METADATA_ONLY_NODE_TYPES: frozenset[str] = frozenset({"gvagenai"})
+
+# Matches printf-style integer specifiers (e.g. %d, %05d, %-3d) as used by
+# GStreamer sinks like multifilesink for numbering the emitted files.
+_PRINTF_INT_SPEC_RE = re.compile(r"%[-+ #0]*\d*d")
+
+
+def _slugify_preserving_printf_int_spec(name: str) -> str:
+    """Slugify ``name`` while preserving printf-style integer specifiers.
+
+    The regular slugifier strips ``%`` (turning e.g. ``vlm_frame_%05d`` into
+    ``vlm_frame_-05d``), which breaks sinks that rely on the specifier to
+    number their output files.
+    """
+    if "%" not in name:
+        return slugify_text(name)
+    specs = _PRINTF_INT_SPEC_RE.findall(name)
+    chunks = _PRINTF_INT_SPEC_RE.split(name)
+    slugged = [slugify_text(chunk) if chunk else "" for chunk in chunks]
+    parts: list[str] = []
+    for i, chunk in enumerate(slugged):
+        parts.append(chunk)
+        if i < len(specs):
+            parts.append(specs[i])
+    return "".join(parts)
 
 
 def graph_is_metadata_only(nodes: list["Node"]) -> bool:
@@ -46,7 +83,7 @@ model_proc_manager = get_public_model_proc_manager()
 # All other elements (including caps nodes) will be hidden and their edges reconnected.
 SIMPLE_VIEW_VISIBLE_ELEMENTS = os.environ.get(
     "SIMPLE_VIEW_VISIBLE_ELEMENTS",
-    "*src,urisourcebin,gva*,*sink,source,videoscale,tsam-udf",
+    "*src,urisourcebin,gva*,*sink,source,videoscale,tsam-udf,sscape_*",
 )
 
 # Configuration for Simple View: comma-separated regex patterns for invisible elements.
@@ -302,6 +339,43 @@ class Edge:
 class Graph:
     nodes: list[Node]
     edges: list[Edge]
+    cpu_pinning: list[int] = field(default_factory=list)
+
+    def is_media_only(self) -> bool:
+        """Graph decodes media with decodebin3 and runs no inference elements."""
+        return self.has_decodebin3() and not any(
+            node.type.startswith("gva")
+            and node.type not in {"gvafpscounter", "gvametaconvert", "gvametapublish"}
+            for node in self.nodes
+        )
+
+    def uses_vdbox_decode(self) -> bool:
+        """Pinned media-only graphs with compressed input keep decodebin3 and decode on VDBox."""
+        if (
+            not self.cpu_pinning
+            or not self.is_media_only()
+            or self.has_image_set_source()
+        ):
+            return False
+        # Raw and Bayer inputs need the source adaptation done by apply_decodebin3_replacement.
+        codec = self.determine_input_codec()
+        decoder = VideoDecoder()
+        return not codec or not (
+            decoder.is_raw_format(codec) or decoder.is_bayer_format(codec)
+        )
+
+    def with_vdbox_decode(self) -> "Graph":
+        graph = copy.deepcopy(self)
+        for node in graph.nodes:
+            if node.type == "decodebin3":
+                node.data["caps"] = '"video/x-raw(memory:VAMemory)"'
+        return graph
+
+    def __post_init__(self) -> None:
+        self.set_cpu_pinning(self.cpu_pinning)
+
+    def set_cpu_pinning(self, cpus: object) -> None:
+        self.cpu_pinning = normalize_cpu_ids(cpus, "cpu_pinning")
 
     @staticmethod
     def from_dict(data: dict) -> "Graph":
@@ -334,9 +408,9 @@ class Graph:
             for edge in data["edges"]
         ]
 
-        return Graph(nodes=nodes, edges=edges)
+        return Graph(nodes=nodes, edges=edges, cpu_pinning=data.get("cpu_pinning", []))
 
-    def to_dict(self) -> dict[str, list[dict[str, str | dict[str, str]]]]:
+    def to_dict(self) -> dict:
         """
         Convert Graph into a plain dictionary (for example for JSON serialization).
 
@@ -346,7 +420,10 @@ class Graph:
         The resulting structure is compatible with the public API schema.
         Using asdict() here ensures all dataclass fields are serialized consistently.
         """
-        return asdict(self)
+        data = asdict(self)
+        if not self.cpu_pinning:
+            data.pop("cpu_pinning")
+        return data
 
     @staticmethod
     def from_pipeline_description(pipeline_description: str) -> "Graph":
@@ -569,7 +646,7 @@ class Graph:
             Modified Graph object with looping support
 
         Raises:
-            ValueError: If live sources (v4l2src, rtspsrc) are detected in the pipeline
+            ValueError: If live sources (v4l2src, rtspsrc, aravissrc) are detected in the pipeline
             ValueError: If TS file cannot be created for any video source
 
         Note:
@@ -580,7 +657,7 @@ class Graph:
         modified_graph = copy.deepcopy(self)
 
         for node in modified_graph.nodes:
-            if node.type in {"v4l2src", "rtspsrc"}:
+            if node.type in CAMERA_SOURCE_TYPES:
                 raise ValueError(
                     f"Looping playback is not supported for live sources like {node.type}. "
                     f"Please disable looping, remove, or replace the {node.type} element in your pipeline."
@@ -604,6 +681,8 @@ class Graph:
 
                 if "location" in node.data:
                     location = node.data["location"]
+                    if not location:
+                        raise ValueError(_missing_input_video_message(location))
 
                     # Ensure TS file exists before using it
                     ts_path = videos_manager.get_ts_path(location)
@@ -621,7 +700,7 @@ class Graph:
 
                         if source_path is None:
                             raise ValueError(
-                                f"Cannot find source video '{source_filename}' for TS conversion."
+                                _missing_input_video_message(source_filename)
                             )
 
                         ts_path = videos_manager.ensure_ts_file(source_path)
@@ -820,7 +899,7 @@ class Graph:
                 continue
 
             path = Path(location)
-            file_name = slugify_text(Path(path.name).stem)
+            file_name = _slugify_preserving_printf_int_spec(Path(path.name).stem)
             ext = path.suffix if path.suffix else ".mp4"
             ext = slugify_text(ext)
 
@@ -851,19 +930,27 @@ class Graph:
         """
         Unify all element names in the graph to ensure uniqueness across multiple pipelines.
 
+        Explicit ``mqtt-client-id`` values get the same suffix, because an MQTT
+        broker disconnects a client when another connects with the same ID.
+
         Args:
             pipeline_index: Index of the pipeline (used in new element name)
             stream_index: Index of the stream (used in new element name)
         """
         modified_graph = copy.deepcopy(self)
+        suffix = f"_{pipeline_index}_{stream_index}"
 
         for node in modified_graph.nodes:
             if "name" in node.data:
                 old_name = node.data["name"]
-                node.data["name"] = f"{old_name}_{pipeline_index}_{stream_index}"
+                node.data["name"] = f"{old_name}{suffix}"
                 logger.debug(
                     f"Unified element name in node {node.id}: {old_name} -> {node.data['name']}"
                 )
+
+            client_id = str(node.data.get("mqtt-client-id", "")).strip()
+            if node.type == "gvametapublish" and client_id:
+                node.data["mqtt-client-id"] = f"{client_id}{suffix}"
 
         return modified_graph
 
@@ -1218,30 +1305,41 @@ class Graph:
 
         return modified_graph
 
-    def inject_metadata_file_paths(self, metadata_dir: str) -> list[str]:
+    def inject_metadata_file_paths(
+        self, metadata_dir: str, stream_index: int = 0
+    ) -> list[str]:
         """
-        Assign output file paths to all gvametapublish nodes and configure them for file output.
+        Assign output file paths to all file-publishing gvametapublish nodes.
 
-        Sets method=file, file-format=json-lines, and file-path on every gvametapublish
-        node found in the graph, overwriting any existing values.
+        Sets method=file, file-format=json-lines, and a stream-unique file-path on
+        every gvametapublish node found in the graph, overwriting existing values.
+        Nodes explicitly configured to publish to a message broker (for example
+        ``method=mqtt``) are left untouched so that a user-configured broker
+        destination is not silently replaced by a file.
 
         Args:
             metadata_dir: Directory where metadata files will be written.
+            stream_index: Zero-based index of the pipeline stream.
 
         Returns:
-            list[str]: Paths of the metadata files that were injected (one per gvametapublish node).
+            list[str]: Paths of the metadata files that were injected (one per
+                file-publishing gvametapublish node).
         """
         metadata_file_paths: list[str] = []
         for node in self.nodes:
-            if node.type == "gvametapublish":
-                meta_path = os.path.join(
-                    metadata_dir,
-                    f"metadata_{node.id}.jsonl",
-                )
-                node.data["method"] = "file"
-                node.data["file-format"] = "json-lines"
-                node.data["file-path"] = meta_path
-                metadata_file_paths.append(meta_path)
+            if node.type != "gvametapublish":
+                continue
+            if node.data.get("method", "file") != "file":
+                continue
+            stream_suffix = f"_stream_{stream_index}" if stream_index > 0 else ""
+            meta_path = os.path.join(
+                metadata_dir,
+                f"metadata_{node.id}{stream_suffix}.jsonl",
+            )
+            node.data["method"] = "file"
+            node.data["file-format"] = "json-lines"
+            node.data["file-path"] = meta_path
+            metadata_file_paths.append(meta_path)
         return metadata_file_paths
 
     def unify_model_instance_ids(self) -> "Graph":
@@ -1287,8 +1385,11 @@ class Graph:
 
     def get_recommended_encoder_device(self) -> str:
         """
-        Iterate backwards through nodes to find the last video/x-raw node
-        and return the recommended encoder device based on memory type.
+        Find the video/x-raw caps feeding the main output sink (walking edges
+        backwards from it) and return the recommended encoder device based on
+        memory type. Falls back to the last video/x-raw node in the list when
+        the main output sink cannot be identified.
+        Raw caps set directly on decodebin3 are also considered.
 
         Note: NPU variants are not considered because NPUs do not provide dedicated
         memory accessible for GStreamer pipeline buffering; they operate exclusively
@@ -1302,14 +1403,67 @@ class Graph:
         from video_encoder import ENCODER_DEVICE_CPU, ENCODER_DEVICE_GPU
         # TODO: temporary, to avoid circular import. In the near future, this file will be refactored to not depend on managers at all.
 
-        for node in reversed(self.nodes):
-            if not node.type.startswith("video/x-raw"):
-                continue
-            if "memory:VAMemory" in node.type:
+        def _device_for_caps(caps_type: str) -> str:
+            if "memory:VAMemory" in caps_type:
                 return ENCODER_DEVICE_GPU
             return ENCODER_DEVICE_CPU
 
+        def _raw_caps(node: Node) -> str:
+            if node.type.startswith("video/x-raw"):
+                return node.type
+            if node.type == "decodebin3":
+                caps = node.data.get("caps", "").strip('"')
+                if caps.startswith("video/x-raw"):
+                    return caps
+            return ""
+
+        # Prefer caps on the path feeding the main output sink; caps on other
+        # tee branches (e.g. a sysmem VLM branch) must not decide the encoder.
+        main_sink = self._find_main_output_sink()
+        if main_sink is not None:
+            nodes_by_id = {node.id: node for node in self.nodes}
+            sources_by_target: dict[str, list[str]] = defaultdict(list)
+            for edge in self.edges:
+                sources_by_target[edge.target].append(edge.source)
+
+            visited: set[str] = set()
+            pending = list(sources_by_target.get(main_sink.id, []))
+            while pending:
+                node_id = pending.pop(0)
+                if node_id in visited:
+                    continue
+                visited.add(node_id)
+                node = nodes_by_id.get(node_id)
+                if node is None:
+                    continue
+                if caps := _raw_caps(node):
+                    return _device_for_caps(caps)
+                pending.extend(sources_by_target.get(node_id, []))
+            return ENCODER_DEVICE_CPU
+
+        for node in reversed(self.nodes):
+            if caps := _raw_caps(node):
+                return _device_for_caps(caps)
+
         return ENCODER_DEVICE_CPU
+
+    def _find_main_output_sink(self) -> Optional[Node]:
+        """Return the sink that ``prepare_main_output_placeholder`` would replace, if unambiguous."""
+        for node in self.nodes:
+            if node.type == OUTPUT_PLACEHOLDER:
+                return node
+        named = [
+            node
+            for node in self.nodes
+            if node.type == "fakesink"
+            and node.data.get("name") == "default_output_sink"
+        ]
+        if len(named) == 1:
+            return named[0]
+        fakesinks = [node for node in self.nodes if node.type == "fakesink"]
+        if len(fakesinks) == 1:
+            return fakesinks[0]
+        return None
 
     def to_simple_view(self) -> "Graph":
         """
@@ -1320,7 +1474,7 @@ class Graph:
 
         This function creates a new graph that shows only "meaningful" elements (sources,
         inference, outputs) while hiding technical plumbing elements (queues, converters, etc.).
-        Additionally, specific source elements (filesrc, v4l2src, rtspsrc) are converted to
+        Additionally, specific source elements (filesrc, v4l2src, rtspsrc, aravissrc) are converted to
         a generic "source" type for better UI presentation.
 
         Algorithm:
@@ -1397,7 +1551,11 @@ class Graph:
         logger.debug(
             f"Simple view graph created with {len(simple_nodes)} nodes and {len(simple_edges)} edges"
         )
-        return Graph(nodes=simple_nodes, edges=simple_edges)
+        return Graph(
+            nodes=simple_nodes,
+            edges=simple_edges,
+            cpu_pinning=list(self.cpu_pinning),
+        )
 
     @staticmethod
     def apply_simple_view_changes(
@@ -1557,6 +1715,7 @@ class Graph:
         # Step 4: Apply property changes to advanced view
         # Create a deep copy of the advanced graph to avoid modifying the original
         result_advanced = copy.deepcopy(original_advanced)
+        result_advanced.set_cpu_pinning(modified_simple.cpu_pinning)
 
         # Build a lookup dictionary for advanced nodes
         advanced_nodes_by_id = {node.id: node for node in result_advanced.nodes}
@@ -1607,7 +1766,13 @@ class Graph:
                     )
 
                 elif kind == InputKind.CAMERA:
-                    if source.startswith(RTSP_URL_PREFIX):
+                    if source.strip().startswith(RTSP_URL_PREFIX):
+                        try:
+                            source = validate_rtsp_url(source)
+                        except ValueError as e:
+                            raise ValueError(
+                                f"Invalid RTSP source for node {node_id}: {e}"
+                            ) from e
                         target_type = "rtspsrc"
                         target_properties = {"location": source}
                         logger.debug(
@@ -1619,10 +1784,23 @@ class Graph:
                         logger.debug(
                             f"Mapping source node {node_id} to v4l2src with device={source}"
                         )
+                    elif source.startswith(GIGE_CAMERA_PREFIX):
+                        camera_name = source[len(GIGE_CAMERA_PREFIX) :].strip()
+                        if not camera_name:
+                            raise ValueError(
+                                f"GigE camera source '{source}' for node {node_id} must include "
+                                "the camera IP address or Aravis device ID."
+                            )
+                        target_type = "aravissrc"
+                        target_properties = {"camera-name": camera_name}
+                        logger.debug(
+                            f"Mapping source node {node_id} to aravissrc with camera-name={camera_name}"
+                        )
                     else:
                         raise ValueError(
                             f"Unsupported camera source '{source}' for node {node_id}. "
-                            f"Camera sources must start with '{RTSP_URL_PREFIX}' for network cameras or '{USB_DEVICE_PREFIX}' for USB cameras."
+                            f"Camera sources must start with '{RTSP_URL_PREFIX}' for network cameras, "
+                            f"'{USB_DEVICE_PREFIX}' for USB cameras or '{GIGE_CAMERA_PREFIX}' for GigE cameras."
                         )
 
                 elif kind == InputKind.IMAGE_SET:
@@ -1805,6 +1983,20 @@ class Graph:
         """
         return any(node.type == "gvametapublish" for node in self.nodes)
 
+    def has_file_gvametapublish(self) -> bool:
+        """Check whether the graph publishes metadata to a file.
+
+        A gvametapublish node without an explicit ``method`` counts as a file
+        publisher, mirroring the element's own default.
+
+        Returns:
+            True if at least one file-publishing gvametapublish node is present.
+        """
+        return any(
+            node.type == "gvametapublish" and node.data.get("method", "file") == "file"
+            for node in self.nodes
+        )
+
     def has_decodebin3(self) -> bool:
         """Check whether the graph contains a decodebin3 element."""
         return any(node.type == "decodebin3" for node in self.nodes)
@@ -1831,7 +2023,10 @@ class Graph:
         of input is used, then retrieves the codec accordingly:
         - filesrc: reads Video.codec from VideosManager based on the location property.
         - v4l2src: reads best_capture.fourcc from CameraManager for the device path.
-        - rtspsrc: reads best_profile.encoding from CameraManager for the RTSP URL.
+        - rtspsrc: reads best_profile.encoding from CameraManager for the RTSP URL;
+          for streams not owned by a discovered camera (custom RTSP URLs) the
+          stream is probed with gst-discoverer.
+        - aravissrc: reads current_capture.pixel_format from CameraManager for the camera IP.
 
         Returns:
             Codec string (e.g., "h264", "MJPG"), or None if codec cannot be determined.
@@ -1900,8 +2095,10 @@ class Graph:
                             f"Determined codec '{encoding}' from rtspsrc URL '{location}' (encoding lookup)"
                         )
                         return encoding
-                    logger.debug(f"No camera found for RTSP URL '{location}'")
-                    return None
+                    logger.debug(
+                        f"No camera found for RTSP URL '{redact_rtsp_url(location)}', probing stream"
+                    )
+                    return probe_rtsp_codec(location)
                 best_profile = details.best_profile
                 if best_profile is not None and best_profile.encoding:
                     logger.debug(
@@ -1912,6 +2109,20 @@ class Graph:
                 encoding = CameraManager().get_encoding_for_rtsp_url(location)
                 if encoding:
                     return encoding
+                return None
+
+            elif node.type == "aravissrc":
+                camera_name = node.data.get("camera-name")
+                if not camera_name:
+                    continue
+                details = CameraManager().get_gige_camera_details_by_ip(camera_name)
+                capture = details.current_capture if details is not None else None
+                if capture is not None and capture.pixel_format:
+                    logger.debug(
+                        f"Determined codec '{capture.pixel_format}' from aravissrc camera '{camera_name}'"
+                    )
+                    return capture.pixel_format
+                logger.debug(f"No pixel format known for GigE camera '{camera_name}'")
                 return None
 
         logger.debug("No source node found in graph, cannot determine codec")
@@ -1998,19 +2209,21 @@ class Graph:
 
         # --- Phase 1: Determine replacements ---
 
-        decoder_element = video_decoder.select_decoder(codec, target_device)
-        is_raw = video_decoder.is_raw_format(codec)
-
-        if decoder_element is not None:
-            replacement_kind = "parsebin_decoder"
-        elif is_raw:
-            replacement_kind = "videoconvert"
+        if video_decoder.is_bayer_format(codec):
+            decoder_element = None
+            replacement_kind = "bayer"
         else:
-            replacement_kind = "keep"
-            logger.warning(
-                f"Cannot find decoder for codec '{codec}' on device '{target_device}', "
-                f"keeping decodebin3 as fallback"
-            )
+            decoder_element = video_decoder.select_decoder(codec, target_device)
+            if decoder_element is not None:
+                replacement_kind = "parsebin_decoder"
+            elif video_decoder.is_raw_format(codec):
+                replacement_kind = "videoconvert"
+            else:
+                replacement_kind = "keep"
+                logger.warning(
+                    f"Cannot find decoder for codec '{codec}' on device '{target_device}', "
+                    f"keeping decodebin3 as fallback"
+                )
 
         if replacement_kind == "keep":
             return modified_graph
@@ -2076,6 +2289,25 @@ class Graph:
                 else:
                     element_type = "videoconvert"
                 replacements.append((db_node_id, element_type, [], []))
+
+            elif replacement_kind == "bayer":
+                # decodebin3 is renamed to bayer2rgb, followed by a converter
+                converter_node_id = str(next_id)
+                next_id += 1
+                if device_family in {"GPU", "NPU"}:
+                    converter_element = video_decoder.select_postproc(target_device)
+                else:
+                    converter_element = "videoconvert"
+                converter_node = Node(
+                    id=converter_node_id, type=converter_element, data={}
+                )
+                edge_bayer_to_converter = Edge(
+                    id=str(next_id), source=db_node_id, target=converter_node_id
+                )
+                next_id += 1
+                replacements.append(
+                    (db_node_id, "bayer", [converter_node], [edge_bayer_to_converter])
+                )
 
             elif replacement_kind == "parsebin_decoder":
                 assert decoder_element is not None
@@ -2220,7 +2452,7 @@ class Graph:
             if db_node is None:
                 continue
 
-            if kind != "parsebin_decoder":
+            if kind not in {"parsebin_decoder", "bayer"}:
                 # ``kind`` is the replacement element itself: videoconvert,
                 # vapostproc or its render-node variant (varenderD129postproc).
                 db_node.type = kind
@@ -2230,15 +2462,13 @@ class Graph:
                 )
 
             else:
-                # Rename decodebin3 → parsebin
-                db_node.type = "parsebin"
+                db_node.type = "parsebin" if kind == "parsebin_decoder" else "bayer2rgb"
 
-                # Insert new nodes (decoder, caps) right after parsebin
+                # Insert new nodes right after the renamed decodebin3
                 for offset, new_node in enumerate(nodes_to_insert):
                     modified_graph.nodes.insert(db_index + 1 + offset, new_node)
 
-                # The last inserted node is the output caps node.
-                # Rewire the original outgoing edge: parsebin→X becomes caps→X
+                # Rewire the original outgoing edge to leave the last inserted node
                 last_inserted_id = nodes_to_insert[-1].id
 
                 for edge in modified_graph.edges:
@@ -2246,12 +2476,11 @@ class Graph:
                         edge.source = last_inserted_id
                         break
 
-                # Add internal edges (parsebin→decoder, decoder→caps)
                 modified_graph.edges.extend(edges_to_add)
 
                 logger.debug(
                     f"Replaced decodebin3 (node {db_node_id}) with "
-                    f"parsebin + {nodes_to_insert[0].type} + {nodes_to_insert[1].type}"
+                    + " + ".join([db_node.type] + [n.type for n in nodes_to_insert])
                 )
 
         return modified_graph
@@ -3379,14 +3608,40 @@ class Graph:
                 )
                 caps_target.type = new_type
 
+    def validate_rtsp_sources(self) -> None:
+        """
+        Validate the ``location`` of every rtspsrc node with ``validate_rtsp_url``.
+
+        Property values are written unquoted to the GStreamer pipeline
+        description, so user-provided RTSP URLs must not contain characters
+        that could alter the pipeline (whitespace, '!', quotes, ...).
+
+        Raises:
+            ValueError: If an rtspsrc node has a missing or invalid location.
+        """
+        for node in self.nodes:
+            if node.type != "rtspsrc":
+                continue
+            location = node.data.get("location")
+            if not location:
+                raise ValueError(
+                    f"rtspsrc element '{node.id}' requires a 'location' property"
+                )
+            try:
+                node.data["location"] = validate_rtsp_url(location)
+            except ValueError as e:
+                raise ValueError(
+                    f"Invalid RTSP location for rtspsrc element '{node.id}': {e}"
+                ) from e
+
     def validate_camera_sources_followed_by_decodebin3(self) -> None:
         """
-        Validate that all camera sources (rtspsrc or v4l2src) are followed by decodebin3.
+        Validate that all camera sources (rtspsrc, v4l2src or aravissrc) are followed by decodebin3.
 
         This validation ensures that camera pipelines have the required decoder element
         after the source element to properly handle the incoming stream.
 
-        This function only validates direct camera source nodes (v4l2src, rtspsrc) which
+        This function only validates direct camera source nodes (v4l2src, rtspsrc, aravissrc) which
         appear in advanced view.
 
         Args:
@@ -3411,7 +3666,7 @@ class Graph:
             edges_from.setdefault(edge.source, []).append(edge.target)
 
         for node in self.nodes:
-            if node.type not in {"v4l2src", "rtspsrc"}:
+            if node.type not in CAMERA_SOURCE_TYPES:
                 continue
 
             next_nodes = edges_from.get(node.id, [])
@@ -3429,6 +3684,38 @@ class Graph:
                 raise ValueError(
                     f"Camera source '{node.type}' requires a decodebin3 element to follow it, "
                     f"but found '{next_type}' instead"
+                )
+
+    def validate_broker_metadata_publishers(self) -> None:
+        """Validate that broker-publishing gvametapublish elements are configured.
+
+        ``gvametapublish`` accepts ``method=mqtt`` with an empty ``address`` or
+        ``topic`` and then silently fails to connect, so the pipeline runs with
+        no metadata output and no error. Catch the missing configuration before
+        the pipeline is started.
+
+        Raises:
+            ValueError: If a broker publisher is missing ``address`` or ``topic``.
+        """
+        broker_methods = {"mqtt", "kafka"}
+        for node in self.nodes:
+            if node.type != "gvametapublish":
+                continue
+            method = node.data.get("method", "file")
+            if method not in broker_methods:
+                continue
+            missing = [
+                prop
+                for prop in ("address", "topic")
+                if not str(node.data.get(prop, "")).strip()
+            ]
+            if missing:
+                raise ValueError(
+                    f"gvametapublish is set to method={method} but "
+                    f"{' and '.join(missing)} "
+                    f"{'is' if len(missing) == 1 else 'are'} empty. "
+                    f"Set the broker address (for example 'mqtt-broker:1883') and "
+                    f"topic, or switch the element back to method=file."
                 )
 
     def validate_inference_devices_share_va_display(self) -> None:
@@ -4006,6 +4293,18 @@ def _add_property_to_last_node(nodes: list[Node], token: _Token) -> None:
     logger.debug(f"Added property to node {nodes[-1].id}: {key}={value}")
 
 
+def _quote_if_spaced(value: object) -> str:
+    """Double-quote a property value that contains whitespace.
+
+    GStreamer launch syntax splits unquoted values at spaces; values that are
+    already quoted are left as they are.
+    """
+    text = str(value)
+    if text[:1] in ('"', "'") or not re.search(r"\s", text):
+        return text
+    return f'"{text}"'
+
+
 def _build_chain(
     start_id: str,
     node_by_id: dict[str, Node],
@@ -4081,7 +4380,7 @@ def _build_chain(
             props_items = [
                 (key, value)
                 for key, value in node.data.items()
-                if not key.startswith("__")
+                if not key.startswith("__") and value != ""
             ]
 
             if props_items:
@@ -4100,13 +4399,13 @@ def _build_chain(
             result_parts.append(node.type)
             spec = _model_spec(node.type)
             for key, value in node.data.items():
-                if key.startswith("__"):
+                if key.startswith("__") or value == "":
                     continue
                 # Remap the canonical in-memory key ``model`` back to the wire key
                 # declared in NODE_MODEL_SPECS for this node type (e.g. ``model-path``
                 # for ``gvagenai``). All other keys pass through unchanged.
                 output_key = spec.model_key if key == "model" else key
-                result_parts.append(f"{output_key}={value}")
+                result_parts.append(f"{output_key}={_quote_if_spaced(value)}")
 
         targets = edges_from.get(current_id, [])
         if not targets:
@@ -4184,6 +4483,10 @@ def _model_path_to_display_name(nodes: list[Node]) -> None:
             continue
 
         model_proc_path = node.data.get("model-proc", None)
+        # Paths with spaces are quoted in generated launch strings.
+        model_path = model_path.strip("\"'")
+        if model_proc_path is not None:
+            model_proc_path = model_proc_path.strip("\"'")
         # Match against every supported model (installed or not) so that
         # pipelines referencing a not-yet-installed model still get a
         # resolved display name. This lets ``used_by_pipelines`` in the
@@ -4373,7 +4676,8 @@ def _input_video_path_to_display_name(nodes: list[Node]) -> None:
     Side effects:
         - Modifies node.data["location"] or node.data["source"] for file source nodes
         - Converts absolute paths to filenames only
-        - Sets empty string if video path is not found
+        - Keeps the filename of a filesrc video that is not available yet,
+          so it can still be downloaded; sets empty string otherwise
         - Only processes filesrc, multifilesrc, and urisourcebin node types
         - Logs debug messages for each conversion
 
@@ -4401,9 +4705,24 @@ def _input_video_path_to_display_name(nodes: list[Node]) -> None:
             if filename := VideosManager().get_video_filename(path):
                 node.data[key] = filename
                 logger.debug(f"Converted video path to filename: {path} -> {filename}")
+            elif node.type == "filesrc":
+                node.data[key] = os.path.basename(os.path.normpath(path))
+                logger.debug(f"Video not available yet: {path}")
             else:
                 node.data[key] = ""
                 logger.debug(f"Video path not found: {path}")
+
+
+def _missing_input_video_message(name: str) -> str:
+    if not name:
+        return (
+            "No input video is selected. Download or upload a video on the "
+            "Videos page, then select it in the pipeline Input node."
+        )
+    return (
+        f"Input video '{name}' is not available. Download or upload it on the "
+        "Videos page, then select it in the pipeline Input node."
+    )
 
 
 def _input_video_name_to_path(nodes: list[Node]) -> None:
@@ -4452,9 +4771,7 @@ def _input_video_name_to_path(nodes: list[Node]) -> None:
 
             path = VideosManager().get_video_path(name)
             if not path:
-                raise ValueError(
-                    f"Node {node.id}. {node.type}: can't map '{key}={name}' to video path"
-                )
+                raise ValueError(_missing_input_video_message(name))
 
             node.data[key] = path
             logger.debug(f"Converted video filename to path: {name} -> {path}")
@@ -4464,7 +4781,7 @@ def _prepare_generic_input(nodes: list[Node]) -> None:
     """
     Replace source elements with a generic 'source' element.
 
-    This function finds source elements (filesrc, multifilesrc, v4l2src, rtspsrc)
+    This function finds source elements (filesrc, multifilesrc, v4l2src, rtspsrc, aravissrc)
     and replaces them with a generic "source" type, preserving source information
     in standardized data attributes.
 
@@ -4480,12 +4797,12 @@ def _prepare_generic_input(nodes: list[Node]) -> None:
     Side effects:
         - Modifies node.type and node.data for source elements
         - Converts filesrc/multifilesrc to source with kind=InputKind.FILE
-        - Converts v4l2src/rtspsrc to source with kind=InputKind.CAMERA
+        - Converts v4l2src/rtspsrc/aravissrc to source with kind=InputKind.CAMERA
         - Adds "source" attribute with original location/device identifier
 
     The function adds two data attributes:
         - "kind": Type of source (InputKind.FILE | InputKind.CAMERA)
-        - "source": Filename or camera identifier (video.mp4, /dev/video0, or rtsp://...)
+        - "source": Filename or camera identifier (video.mp4, /dev/video0, rtsp://... or gige://...)
 
     Example:
         Input:  node.type = "filesrc", node.data["location"] = "video.mp4"
@@ -4539,6 +4856,16 @@ def _prepare_generic_input(nodes: list[Node]) -> None:
             node.data["kind"] = InputKind.CAMERA
             node.data["source"] = source_name
             logger.debug(f"Converted rtspsrc to generic source (camera): {source_name}")
+
+        elif node.type == "aravissrc":
+            source_name = f"{GIGE_CAMERA_PREFIX}{node.data.get('camera-name', '')}"
+            node.data.clear()
+            node.type = "source"
+            node.data["kind"] = InputKind.CAMERA
+            node.data["source"] = source_name
+            logger.debug(
+                f"Converted aravissrc to generic source (camera): {source_name}"
+            )
 
 
 def _labels_path_to_display_name(nodes: list[Node]) -> None:

@@ -12,6 +12,7 @@ import pytest
 from unittest import mock
 from fastapi.testclient import TestClient
 import asyncio
+from common_utils import assert_condition
 
 import main
 
@@ -168,8 +169,8 @@ def test_post_config(monkeypatch):
         "alerts": {}
     }
     resp = client.post("/config", json=data)
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "success"
+    assert_condition(resp.status_code == 200)
+    assert_condition(resp.json()["status"] == "success")
 
 def test_json_to_line_protocol_tags():
     dp = main.DataPoint(
@@ -179,7 +180,7 @@ def test_json_to_line_protocol_tags():
         timestamp=1234567890
     )
     line = main.json_to_line_protocol(dp)
-    assert line.startswith("test,a=b,c=d x=1,y=2 1234567890")
+    assert_condition(line.startswith("test,a=b,c=d x=1,y=2 1234567890"))
 
 def test_json_to_line_protocol_no_tags():
     dp = main.DataPoint(
@@ -188,7 +189,7 @@ def test_json_to_line_protocol_no_tags():
         timestamp=123
     )
     line = main.json_to_line_protocol(dp)
-    assert line == "test x=1 123"
+    assert_condition(line == "test x=1 123")
 
 def test_health_check_status_running_204(monkeypatch):
     monkeypatch.setattr(main, "get_influxdb3_backend", lambda: mock.Mock())
@@ -230,9 +231,9 @@ def test_receive_alert_success(monkeypatch):
     main.OPCUA_SEND_ALERT = None
     alert_data = {"alert": "test message"}
     resp = client.post("/opcua_alerts", json=alert_data)
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "success"
-    assert resp.json()["message"] == "Alert received"
+    assert_condition(resp.status_code == 200)
+    assert_condition(resp.json()["status"] == "success")
+    assert_condition(resp.json()["message"] == "Alert received")
     mock_instance.initialize_opcua.assert_awaited()
     mock_instance.send_alert_to_opcua.assert_awaited()
 
@@ -252,7 +253,7 @@ def test_receive_alert_reinitialize_on_server_change(monkeypatch):
     main.OPCUA_SEND_ALERT = mock_instance
     alert_data = {"alert": "test message"}
     resp = client.post("/opcua_alerts", json=alert_data)
-    assert resp.status_code == 200
+    assert_condition(resp.status_code == 200)
     mock_instance.initialize_opcua.assert_awaited()
     mock_instance.send_alert_to_opcua.assert_awaited()
 
@@ -272,7 +273,7 @@ def test_receive_alert_reinitialize_on_not_connected(monkeypatch):
     main.OPCUA_SEND_ALERT = mock_instance
     alert_data = {"alert": "test message"}
     resp = client.post("/opcua_alerts", json=alert_data)
-    assert resp.status_code == 200
+    assert_condition(resp.status_code == 200)
     mock_instance.initialize_opcua.assert_awaited()
     mock_instance.send_alert_to_opcua.assert_awaited()
 
@@ -292,17 +293,17 @@ def test_receive_alert_update_node_id_and_namespace(monkeypatch):
     main.OPCUA_SEND_ALERT = mock_instance
     alert_data = {"alert": "test message"}
     resp = client.post("/opcua_alerts", json=alert_data)
-    assert resp.status_code == 200
-    assert mock_instance.node_id == main.config["alerts"]["opcua"]["node_id"]
-    assert mock_instance.namespace == main.config["alerts"]["opcua"]["namespace"]
+    assert_condition(resp.status_code == 200)
+    assert_condition(mock_instance.node_id == main.config["alerts"]["opcua"]["node_id"])
+    assert_condition(mock_instance.namespace == main.config["alerts"]["opcua"]["namespace"])
 
 def test_receive_alert_opcua_not_configured(monkeypatch):
     # Remove opcua from config
     main.config["alerts"] = {}
     alert_data = {"alert": "test message"}
     resp = client.post("/opcua_alerts", json=alert_data)
-    assert resp.status_code == 400
-    assert "OPC UA alerts are not configured" in resp.json()["detail"]
+    assert_condition(resp.status_code == 400)
+    assert_condition("OPC UA alerts are not configured" in resp.json()["detail"])
 
 def test_receive_alert_initialize_opcua_fails(monkeypatch):
     # Simulate exception during initialize_opcua
@@ -319,8 +320,8 @@ def test_receive_alert_initialize_opcua_fails(monkeypatch):
     main.config["alerts"] = {"opcua": {"opcua_server": "opc.tcp://localhost:4840", "node_id": "ns=2;i=2", "namespace": 2}}
     alert_data = {"alert": "test message"}
     resp = client.post("/opcua_alerts", json=alert_data)
-    assert resp.status_code == 500
-    assert "Failed to initialize OPC UA client" in resp.json()["detail"]
+    assert_condition(resp.status_code == 500)
+    assert_condition("Failed to initialize OPC UA client" in resp.json()["detail"])
 
 def test_receive_alert_send_alert_fails(monkeypatch):
     # Simulate exception during send_alert_to_opcua
@@ -338,8 +339,8 @@ def test_receive_alert_send_alert_fails(monkeypatch):
     main.OPCUA_SEND_ALERT = None
     alert_data = {"alert": "test message"}
     resp = client.post("/opcua_alerts", json=alert_data)
-    assert resp.status_code == 500
-    assert "Failed to send alert" in resp.json()["detail"]
+    assert_condition(resp.status_code == 500)
+    assert_condition("Failed to send alert" in resp.json()["detail"])
 
 @pytest.mark.asyncio
 async def test_get_config_returns_full_config(monkeypatch):
@@ -348,7 +349,7 @@ async def test_get_config_returns_full_config(monkeypatch):
         query_params = {}
     # Should return the whole config
     result = await main.get_config(DummyRequest())
-    assert result == main.config
+    assert_condition(result == main.config)
 
 @pytest.mark.asyncio
 async def test_get_config_filters_by_query(monkeypatch):
@@ -376,7 +377,7 @@ async def test_get_config_restart_triggers_background_task(monkeypatch):
     class DummyRequest:
         query_params = {}
     await main.get_config(DummyRequest(), restart=True, background_tasks=DummyBackgroundTasks())
-    assert called.get("restart") is True
+    assert_condition(called.get("restart") is True)
 
 @pytest.mark.asyncio
 async def test_get_config_restart_no_background_task(monkeypatch):
@@ -449,7 +450,7 @@ def test_post_config_triggers_background_task(monkeypatch):
         "alerts": {}
     }
     resp = client.post("/config", json=data)
-    assert resp.status_code == 200
+    assert_condition(resp.status_code == 200)
     # The background task is always added in the endpoint, so this is implicitly tested by no error
 
 

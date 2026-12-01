@@ -149,6 +149,12 @@ class BenchmarkTestCaseRun(Base):
     media_usage: Mapped[float | None] = mapped_column(Float, nullable=True)
     memory_usage: Mapped[float | None] = mapped_column(Float, nullable=True)
     power_usage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    latency_avg_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    latency_avg_stddev_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    latency_max_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    latency_max_stddev_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    latency_min_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    latency_min_stddev_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     score_total: Mapped[float | None] = mapped_column(Float, nullable=True)
     score_performance: Mapped[float | None] = mapped_column(Float, nullable=True)
     score_efficiency: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -176,6 +182,8 @@ class Model(Base):
     source: Mapped[str] = mapped_column(String(50), nullable=False)
     hub: Mapped[str] = mapped_column(String(50), nullable=False)
     unsupported_devices: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    link: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    gated: Mapped[str | None] = mapped_column(String(10), nullable=True)
     is_custom: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     install_status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="not_installed"

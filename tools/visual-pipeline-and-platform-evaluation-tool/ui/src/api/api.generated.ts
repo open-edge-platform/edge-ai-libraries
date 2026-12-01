@@ -13,6 +13,7 @@ export const addTagTypes = [
   "videos",
   "images",
   "cameras",
+  "voice",
 ] as const;
 const injectedRtkApi = api
   .enhanceEndpoints({
@@ -117,6 +118,29 @@ const injectedRtkApi = api
         query: () => ({ url: `/devices` }),
         providesTags: ["devices"],
       }),
+      getAudioStatuses: build.query<
+        GetAudioStatusesApiResponse,
+        GetAudioStatusesApiArg
+      >({
+        query: () => ({ url: `/jobs/audio/status` }),
+        providesTags: ["jobs"],
+      }),
+      getAudioJobStatus: build.query<
+        GetAudioJobStatusApiResponse,
+        GetAudioJobStatusApiArg
+      >({
+        query: (queryArg) => ({ url: `/jobs/audio/${queryArg.jobId}/status` }),
+        providesTags: ["jobs"],
+      }),
+      stopAudioJob: build.mutation<StopAudioJobApiResponse, StopAudioJobApiArg>(
+        {
+          query: (queryArg) => ({
+            url: `/jobs/audio/${queryArg.jobId}`,
+            method: "DELETE",
+          }),
+          invalidatesTags: ["jobs"],
+        },
+      ),
       getPerformanceStatuses: build.query<
         GetPerformanceStatusesApiResponse,
         GetPerformanceStatusesApiArg
@@ -255,6 +279,16 @@ const injectedRtkApi = api
         query: (queryArg) => ({ url: `/jobs/optimization/${queryArg.jobId}` }),
         providesTags: ["jobs"],
       }),
+      stopOptimizationJob: build.mutation<
+        StopOptimizationJobApiResponse,
+        StopOptimizationJobApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/jobs/optimization/${queryArg.jobId}`,
+          method: "DELETE",
+        }),
+        invalidatesTags: ["jobs"],
+      }),
       getOptimizationJobStatus: build.query<
         GetOptimizationJobStatusApiResponse,
         GetOptimizationJobStatusApiArg
@@ -311,6 +345,17 @@ const injectedRtkApi = api
       getModels: build.query<GetModelsApiResponse, GetModelsApiArg>({
         query: () => ({ url: `/models` }),
         providesTags: ["models"],
+      }),
+      listHubModels: build.mutation<
+        ListHubModelsApiResponse,
+        ListHubModelsApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/models/list`,
+          method: "POST",
+          body: queryArg.modelHubListRequest,
+        }),
+        invalidatesTags: ["models"],
       }),
       uploadModel: build.mutation<UploadModelApiResponse, UploadModelApiArg>({
         query: (queryArg) => ({
@@ -474,6 +519,16 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ["pipelines"],
       }),
+      exportVariantAsApp: build.mutation<
+        ExportVariantAsAppApiResponse,
+        ExportVariantAsAppApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/pipelines/${queryArg.pipelineId}/variants/${queryArg.variantId}/export-app`,
+          method: "POST",
+        }),
+        invalidatesTags: ["pipelines"],
+      }),
       runPerformanceTest: build.mutation<
         RunPerformanceTestApiResponse,
         RunPerformanceTestApiArg
@@ -514,6 +569,35 @@ const injectedRtkApi = api
       >({
         query: () => ({ url: `/timeseries/ingestion/stream` }),
         providesTags: ["timeseries"],
+      }),
+      getDefaultVideoRecordings: build.query<
+        GetDefaultVideoRecordingsApiResponse,
+        GetDefaultVideoRecordingsApiArg
+      >({
+        query: () => ({ url: `/videos/default-recordings` }),
+        providesTags: ["videos"],
+      }),
+      startDefaultVideoDownload: build.mutation<
+        StartDefaultVideoDownloadApiResponse,
+        StartDefaultVideoDownloadApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/videos/download-default`,
+          method: "POST",
+          body: queryArg.defaultVideoDownloadRequest,
+        }),
+        invalidatesTags: ["videos"],
+      }),
+      startDefaultVideoHevcConversion: build.mutation<
+        StartDefaultVideoHevcConversionApiResponse,
+        StartDefaultVideoHevcConversionApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/videos/convert-hevc`,
+          method: "POST",
+          body: queryArg.defaultVideoConversionRequest,
+        }),
+        invalidatesTags: ["videos"],
       }),
       getVideos: build.query<GetVideosApiResponse, GetVideosApiArg>({
         query: () => ({ url: `/videos` }),
@@ -592,6 +676,68 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ["cameras"],
       }),
+      listAudioPipelinesVoicePipelinesGet: build.query<
+        ListAudioPipelinesVoicePipelinesGetApiResponse,
+        ListAudioPipelinesVoicePipelinesGetApiArg
+      >({
+        query: () => ({ url: `/voice/pipelines` }),
+        providesTags: ["voice"],
+      }),
+      listAudioRecordingsVoiceRecordingsGet: build.query<
+        ListAudioRecordingsVoiceRecordingsGetApiResponse,
+        ListAudioRecordingsVoiceRecordingsGetApiArg
+      >({
+        query: () => ({ url: `/voice/recordings` }),
+        providesTags: ["voice"],
+      }),
+      getAudioRecordingVoiceRecordingsFilenameAudioGet: build.query<
+        GetAudioRecordingVoiceRecordingsFilenameAudioGetApiResponse,
+        GetAudioRecordingVoiceRecordingsFilenameAudioGetApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/voice/recordings/${queryArg.filename}/audio`,
+        }),
+        providesTags: ["voice"],
+      }),
+      listSampleAudioRecordingsVoiceSampleRecordingsGet: build.query<
+        ListSampleAudioRecordingsVoiceSampleRecordingsGetApiResponse,
+        ListSampleAudioRecordingsVoiceSampleRecordingsGetApiArg
+      >({
+        query: () => ({ url: `/voice/sample-recordings` }),
+        providesTags: ["voice"],
+      }),
+      downloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPost:
+        build.mutation<
+          DownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostApiResponse,
+          DownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostApiArg
+        >({
+          query: (queryArg) => ({
+            url: `/voice/sample-recordings/${queryArg.filename}/download`,
+            method: "POST",
+          }),
+          invalidatesTags: ["voice"],
+        }),
+      runAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPost:
+        build.mutation<
+          RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPostApiResponse,
+          RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPostApiArg
+        >({
+          query: (queryArg) => ({
+            url: `/voice/pipelines/${queryArg.pipelineId}/variants/${queryArg.variantId}/runs`,
+            method: "POST",
+            body: queryArg.body,
+          }),
+          invalidatesTags: ["voice"],
+        }),
+      getAudioPipelineArtifactVoiceJobsJobIdArtifactGet: build.query<
+        GetAudioPipelineArtifactVoiceJobsJobIdArtifactGetApiResponse,
+        GetAudioPipelineArtifactVoiceJobsJobIdArtifactGetApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/voice/jobs/${queryArg.jobId}/artifact`,
+        }),
+        providesTags: ["voice"],
+      }),
     }),
     overrideExisting: false,
   });
@@ -655,6 +801,19 @@ export type ToDescriptionApiArg = {
 export type GetDevicesApiResponse =
   /** status 200 List of devices successfully retrieved. */ Device[];
 export type GetDevicesApiArg = void;
+export type GetAudioStatusesApiResponse =
+  /** status 200 Successful Response */ AudioJobSummary[];
+export type GetAudioStatusesApiArg = void;
+export type GetAudioJobStatusApiResponse =
+  /** status 200 Successful Response */ AudioJobStatus;
+export type GetAudioJobStatusApiArg = {
+  jobId: string;
+};
+export type StopAudioJobApiResponse =
+  /** status 200 Successful Response */ MessageResponse;
+export type StopAudioJobApiArg = {
+  jobId: string;
+};
 export type GetPerformanceStatusesApiResponse =
   /** status 200 Successful Response */ PerformanceJobStatus[];
 export type GetPerformanceStatusesApiArg = void;
@@ -732,6 +891,11 @@ export type GetOptimizationJobSummaryApiResponse =
 export type GetOptimizationJobSummaryApiArg = {
   jobId: string;
 };
+export type StopOptimizationJobApiResponse =
+  /** status 200 Cancellation requested */ MessageResponse;
+export type StopOptimizationJobApiArg = {
+  jobId: string;
+};
 export type GetOptimizationJobStatusApiResponse =
   /** status 200 Successful Response */ OptimizationJobStatus;
 export type GetOptimizationJobStatusApiArg = {
@@ -766,16 +930,22 @@ export type GetModelDownloadJobStatusApiArg = {
 export type GetModelsApiResponse =
   /** status 200 List of all installed and available models */ Model[];
 export type GetModelsApiArg = void;
-export type UploadModelApiResponse =
-  | /** status 200 Successful Response */ any
+export type ListHubModelsApiResponse =
+  /** status 200 Successful Response */ ModelHubListResponse;
+export type ListHubModelsApiArg = {
+  modelHubListRequest: ModelHubListRequest;
+};
+export type UploadModelApiResponse = /** status 200 Successful Response */
+  | any
   | /** status 201 Model uploaded successfully */ ModelUploadResponse;
 export type UploadModelApiArg = {
   bodyUploadModel: BodyUploadModel;
 };
 export type StartModelDownloadApiResponse =
-  | /** status 200 Successful Response */ any
-  | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
-  | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
+  /** status 200 Successful Response */
+    | any
+    | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
+    | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
 export type StartModelDownloadApiArg = {
   modelDownloadRequest: ModelDownloadRequest;
 };
@@ -861,6 +1031,12 @@ export type ConvertSimpleToAdvancedApiArg = {
   variantId: string;
   pipelineGraph: PipelineGraph;
 };
+export type ExportVariantAsAppApiResponse =
+  /** status 200 Zip archive of the app */ Blob;
+export type ExportVariantAsAppApiArg = {
+  pipelineId: string;
+  variantId: string;
+};
 export type RunPerformanceTestApiResponse =
   /** status 202 Performance test job created */ TestJobResponse;
 export type RunPerformanceTestApiArg = {
@@ -879,6 +1055,23 @@ export type GetTimeseriesDataTimeseriesDataGetApiArg = {
 export type StreamIngestionTimeseriesIngestionStreamGetApiResponse =
   /** status 200 Successful Response */ any;
 export type StreamIngestionTimeseriesIngestionStreamGetApiArg = void;
+export type GetDefaultVideoRecordingsApiResponse =
+  /** status 200 Successful Response */ DefaultVideoRecording[];
+export type GetDefaultVideoRecordingsApiArg = void;
+export type StartDefaultVideoDownloadApiResponse =
+  /** status 200 The video is already downloaded or a download is in progress. */
+    | DefaultVideoDownloadResponse
+    | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
+export type StartDefaultVideoDownloadApiArg = {
+  defaultVideoDownloadRequest: DefaultVideoDownloadRequest;
+};
+export type StartDefaultVideoHevcConversionApiResponse =
+  /** status 200 The video is already converted or a conversion is running. */
+    | DefaultVideoConversionResponse
+    | /** status 202 Successful Response */ DefaultVideoConversionResponse;
+export type StartDefaultVideoHevcConversionApiArg = {
+  defaultVideoConversionRequest: DefaultVideoConversionRequest;
+};
 export type GetVideosApiResponse =
   /** status 200 Successful Response */ Video[];
 export type GetVideosApiArg = void;
@@ -927,6 +1120,54 @@ export type LoadCameraProfilesApiArg = {
   cameraId: string;
   cameraProfilesRequest: CameraProfilesRequest;
 };
+export type ListAudioPipelinesVoicePipelinesGetApiResponse =
+  /** status 200 Successful Response */ AudioPipelineResponse[];
+export type ListAudioPipelinesVoicePipelinesGetApiArg = void;
+export type ListAudioRecordingsVoiceRecordingsGetApiResponse =
+  /** status 200 Successful Response */ AudioRecordingResponse[];
+export type ListAudioRecordingsVoiceRecordingsGetApiArg = void;
+export type GetAudioRecordingVoiceRecordingsFilenameAudioGetApiResponse =
+  unknown;
+export type GetAudioRecordingVoiceRecordingsFilenameAudioGetApiArg = {
+  filename: string;
+};
+export type ListSampleAudioRecordingsVoiceSampleRecordingsGetApiResponse =
+  /** status 200 Successful Response */ SampleAudioRecordingResponse[];
+export type ListSampleAudioRecordingsVoiceSampleRecordingsGetApiArg = void;
+export type DownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostApiResponse =
+  /** status 200 Successful Response */ SampleAudioRecordingResponse;
+export type DownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostApiArg =
+  {
+    filename: string;
+  };
+export type RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPostApiResponse =
+  /** status 202 Successful Response */ AudioPipelineJobStartResponse;
+export type RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPostApiArg =
+  {
+    pipelineId: string;
+    variantId: string;
+    body:
+      | {
+          input: string;
+          voice:
+            | "Ryan"
+            | "Miles"
+            | "Aaron"
+            | "Nora"
+            | "Elena"
+            | "Kabir"
+            | "Angus";
+        }
+      | {
+          recording: string;
+          language: string;
+        };
+  };
+export type GetAudioPipelineArtifactVoiceJobsJobIdArtifactGetApiResponse =
+  unknown;
+export type GetAudioPipelineArtifactVoiceJobsJobIdArtifactGetApiArg = {
+  jobId: string;
+};
 export type HealthResponse = {
   healthy: boolean;
 };
@@ -935,6 +1176,8 @@ export type StatusResponse = {
   status: AppStatus;
   message: string | null;
   ready: boolean;
+  version: string;
+  revision: string;
 };
 export type BenchmarkTestCase = {
   id: number;
@@ -961,7 +1204,12 @@ export type MessageResponse = {
   message: string;
 };
 export type BenchmarkTestCaseRunStatus =
-  "created" | "running" | "completed" | "failed" | "cancelled" | "skipped";
+  | "created"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "skipped";
 export type BenchmarkSuiteRun = {
   id: number;
   suite_id: number;
@@ -1008,6 +1256,12 @@ export type BenchmarkTestCaseRun = {
   media_usage: number | null;
   memory_usage: number | null;
   power_usage: number | null;
+  latency_avg_ms: number | null;
+  latency_avg_stddev_ms: number | null;
+  latency_max_ms: number | null;
+  latency_max_stddev_ms: number | null;
+  latency_min_ms: number | null;
+  latency_min_stddev_ms: number | null;
   score_total: number | null;
   score_performance: number | null;
   score_efficiency: number | null;
@@ -1071,6 +1325,12 @@ export type BenchmarkTestCaseRunDetails = {
   media_usage: number | null;
   memory_usage: number | null;
   power_usage: number | null;
+  latency_avg_ms: number | null;
+  latency_avg_stddev_ms: number | null;
+  latency_max_ms: number | null;
+  latency_max_stddev_ms: number | null;
+  latency_min_ms: number | null;
+  latency_min_stddev_ms: number | null;
   score_total: number | null;
   score_performance: number | null;
   score_efficiency: number | null;
@@ -1096,6 +1356,8 @@ export type Edge = {
   target: string;
 };
 export type PipelineGraph = {
+  /** Logical CPU ids every stream of this graph is pinned to. Empty uses test-level pinning. */
+  cpu_pinning?: number[];
   /** List of pipeline nodes. */
   nodes: Node[];
   /** List of directed edges between nodes. */
@@ -1113,12 +1375,58 @@ export type PipelineDescription = {
 };
 export type DeviceType = "DISCRETE" | "INTEGRATED";
 export type DeviceFamily = "CPU" | "GPU" | "NPU";
+export type CpuTopologySource = "sysfs_pmu" | "sysfs_cache" | "uniform";
+export type CpuCoreType = "P" | "E" | "LPE" | "UNIFORM";
+export type CpuCore = {
+  cpu: number;
+  core_type: CpuCoreType;
+  core_id: number;
+};
+export type CpuTopology = {
+  is_hybrid: boolean;
+  source: CpuTopologySource;
+  cores: CpuCore[];
+};
 export type Device = {
   device_name: string;
   full_device_name: string;
   device_type: DeviceType;
   device_family: DeviceFamily;
   gpu_id: number | null;
+  cpu_topology?: CpuTopology | null;
+};
+export type AudioJobState = "RUNNING" | "COMPLETED" | "FAILED";
+export type AudioJobSummary = {
+  id: string;
+  pipeline_id: string;
+  pipeline_name: string;
+  operation: "speech_to_text" | "text_to_speech";
+  variant_id: string;
+  variant_name: string;
+  device: "CPU" | "GPU" | "NPU";
+  state: AudioJobState;
+  created_at: string;
+  modified_at: string;
+  service_round_trip_ms?: number | null;
+  artifact_available: boolean;
+  error?: string | null;
+};
+export type AudioJobStatus = {
+  id: string;
+  pipeline_id: string;
+  pipeline_name: string;
+  operation: "speech_to_text" | "text_to_speech";
+  variant_id: string;
+  variant_name: string;
+  device: "CPU" | "GPU" | "NPU";
+  state: AudioJobState;
+  created_at: string;
+  modified_at: string;
+  service_round_trip_ms?: number | null;
+  artifact_available: boolean;
+  error?: string | null;
+  transcript?: string | null;
+  artifact_url?: string | null;
 };
 export type TestJobState = "RUNNING" | "COMPLETED" | "FAILED";
 export type PipelineStreamSpec = {
@@ -1130,16 +1438,24 @@ export type PipelineStreamSpec = {
   streams_ids?: string[];
 };
 export type LatencyMetrics = {
-  /** Length of the measurement window reported by the tracer, in ms. */
+  /** Total length of the tracer windows merged into this sample, in ms (about one export period). */
   interval_ms: number;
-  /** Average frame latency over the window, in ms. */
+  /** Mean per-frame latency over the window, in ms: the time from the source element's output to the push into the sink (the sink's own work excluded). */
   avg_ms: number;
-  /** Minimum frame latency observed in the window, in ms. */
+  /** Minimum per-frame latency in the window, in ms: the time from the source element's output to the push into the sink (the sink's own work excluded). */
   min_ms: number;
-  /** Maximum frame latency observed in the window, in ms. */
+  /** Maximum per-frame latency in the window, in ms: the time from the source element's output to the push into the sink (the sink's own work excluded). */
   max_ms: number;
-  /** Current end-to-end latency reported by the tracer, in ms. */
+  /** Deprecated: mean time between output frames in the window, in ms (frame period, = 1000 / fps). It is NOT a frame latency - use `avg_ms` (mean) and `max_ms`. */
   latency_ms: number;
+};
+export type PipelineEvent = {
+  timestamp_ms: number;
+  source: string;
+  text: string;
+  element?: string | null;
+  pts_seconds?: number | null;
+  prompt?: string | null;
 };
 export type PerformanceJobStatus = {
   id: string;
@@ -1154,7 +1470,9 @@ export type PerformanceJobStatus = {
   video_output_paths: {
     [key: string]: string[];
   } | null;
-  /** Last observed DLStreamer `latency_tracer` sample per stream, keyed by `stream_id` (`{source_name}__{sink_name}`). `null` when the job was executed with `execution_config.enable_latency_metrics=false` (the tracer was not started at all). An empty object `{}` means the tracer was active but produced no samples — for example when the pipeline exited before the first 1000 ms interval closed. */
+  /** FPS of the slowest stream. A density test passes a stream count only if this reaches `fps_floor`. `null` when no per-stream FPS was measured; `per_stream_fps` is then the only measure. */
+  min_stream_fps?: number | null;
+  /** Last observed DLStreamer `latency_tracer` sample per stream, keyed by `stream_id` (`{source_name}__{sink_name}`). `null` when no latency samples were read: the job was executed with `execution_config.enable_latency_metrics=false`, or latency was requested but DL Streamer Pipeline Server runs without the latency tracer (the job's `details` then say so). An empty object `{}` means samples were read but none arrived — for example when the pipeline stopped before the server's first export. */
   latency_tracer_metrics?: {
     [key: string]: LatencyMetrics;
   } | null;
@@ -1164,6 +1482,8 @@ export type PerformanceJobStatus = {
   metadata_stream_urls: {
     [key: string]: string[];
   } | null;
+  /** Most recent live pipeline events (oldest first, bounded), e.g. a `gvaproximitytrigger_py` trigger firing or a `gvagenai` answer. */
+  events?: PipelineEvent[];
 };
 export type PerformanceJobSummary = {
   id: string;
@@ -1184,7 +1504,9 @@ export type DensityJobStatus = {
   video_output_paths: {
     [key: string]: string[];
   } | null;
-  /** Last observed DLStreamer `latency_tracer` sample per stream, keyed by `stream_id` (`{source_name}__{sink_name}`). `null` when the job was executed with `execution_config.enable_latency_metrics=false` (the tracer was not started at all). An empty object `{}` means the tracer was active but produced no samples — for example when the pipeline exited before the first 1000 ms interval closed. */
+  /** FPS of the slowest stream. A density test passes a stream count only if this reaches `fps_floor`. `null` when no per-stream FPS was measured; `per_stream_fps` is then the only measure. */
+  min_stream_fps?: number | null;
+  /** Last observed DLStreamer `latency_tracer` sample per stream, keyed by `stream_id` (`{source_name}__{sink_name}`). `null` when no latency samples were read: the job was executed with `execution_config.enable_latency_metrics=false`, or latency was requested but DL Streamer Pipeline Server runs without the latency tracer (the job's `details` then say so). An empty object `{}` means samples were read but none arrived — for example when the pipeline stopped before the server's first export. */
   latency_tracer_metrics?: {
     [key: string]: LatencyMetrics;
   } | null;
@@ -1260,7 +1582,12 @@ export type ValidationJobSummary = {
   request: PipelineValidation;
 };
 export type ModelSource =
-  "huggingface" | "ultralytics" | "pipeline-zoo-models" | "omz" | "custom";
+  | "huggingface"
+  | "ultralytics"
+  | "pipeline-zoo-models"
+  | "omz"
+  | "geti"
+  | "custom";
 export type ModelDownloadJobState = "RUNNING" | "COMPLETED" | "FAILED";
 export type ModelDownloadJobStatus = {
   id: string;
@@ -1288,7 +1615,10 @@ export type ModelCategory =
   | "automatic_speech_recognition"
   | "text_to_speech";
 export type ModelInstallStatus =
-  "installed" | "not_installed" | "installing" | "failed";
+  | "installed"
+  | "not_installed"
+  | "installing"
+  | "failed";
 export type ModelVariant = {
   /** Stable variant identifier. */
   name: string;
@@ -1299,6 +1629,7 @@ export type ModelVariant = {
   /** Whether the underlying artefacts for this exact variant are present on disk. */
   installed?: boolean;
 };
+export type ModelGated = "false" | "auto" | "manual";
 export type Model = {
   /** Internal model identifier. */
   name: string;
@@ -1320,6 +1651,40 @@ export type Model = {
   default?: boolean;
   /** Comma-separated list of devices on which the model cannot run (e.g. 'NPU'), or null when no restrictions exist. */
   unsupported_devices?: string | null;
+  /** URL of the model page on its upstream hub (currently only Hugging Face), or null when not available. */
+  link?: string | null;
+  /** Hugging Face gating mode, or null when unknown or not applicable (non-Hugging Face models). */
+  gated?: ModelGated | null;
+};
+export type ModelHubListResponse = {
+  hub: string;
+  items: {
+    [key: string]: any;
+  }[];
+  /** Number of items returned in this response. */
+  count?: number | null;
+  /** Total number of items available, when the hub reports it. */
+  total?: number | null;
+  limit: number;
+  offset: number;
+  /** Whether another page is available. */
+  has_more?: boolean | null;
+  /** Offset to request the next page, when available. */
+  next_offset?: number | null;
+};
+export type ModelHubListRequest = {
+  /** Model hub to search, such as huggingface. */
+  hub: string;
+  /** Hub-specific listing filters, such as author, search, or tags. */
+  filters?: {
+    [key: string]: any;
+  };
+  limit?: number;
+  offset?: number;
+  /** Optional Base64-encoded connection overrides for this request. */
+  override_credentials?: {
+    [key: string]: string;
+  } | null;
 };
 export type ModelUploadResponse = {
   /** Newly registered model entry. */
@@ -1350,6 +1715,12 @@ export type ModelDownloadJobResponse = {
 export type ModelDownloadRequest = {
   /** List of supported-model names to install. Must be non-empty and unique. */
   names: string[];
+  /** Upstream hub used for names not found in the model catalog. */
+  hub?: ModelSource | null;
+  /** Model category, required when `hub` is `huggingface` or `geti` (ignored for other hubs). */
+  category?: ModelCategory | null;
+  /** Gating mode of the hub model, stored on the registered model (null when unknown). */
+  gated?: ModelGated | null;
 };
 export type ModelStatusItem = {
   /** Internal model identifier. */
@@ -1380,6 +1751,8 @@ export type Variant = {
   pipeline_graph: PipelineGraph;
   /** Simplified graph view for this variant. */
   pipeline_graph_simple: PipelineGraph;
+  /** Whether the advanced graph only decodes media (decodebin3) without inference elements. Pinned media-only graphs decode on VDBox. Set by backend only. */
+  media_only?: boolean;
   /** Creation timestamp as UTC datetime. Set by backend only. */
   created_at: string;
   /** Last modification timestamp as UTC datetime. Set by backend only. */
@@ -1497,8 +1870,10 @@ export type ExecutionConfig = {
   max_runtime?: number;
   /** Metadata publishing mode. 'disabled' (default): no metadata produced. 'file': gvametapublish elements write JSON-Lines metadata, available via SSE endpoints. */
   metadata_mode?: MetadataMode;
-  /** When true, activates the DLStreamer `latency_tracer` in pipeline-only mode with a 1000 ms interval by setting `GST_DEBUG=GST_TRACER:7` (appended if already set) and `GST_TRACERS=latency_tracer(flags=pipeline,interval=1000)` on the GStreamer subprocess environment. When false (default), neither environment variable is modified. */
+  /** When true, the job reports DLStreamer `latency_tracer` samples per stream in `latency_tracer_metrics`. This flag does not start the tracer: DL Streamer Pipeline Server runs it for every pipeline when configured server-wide (`DLSPS2_GST_TRACERS` with `post-metrics=true`, and `DLSPS2_OTEL=true`), and ViPPET only reads the samples the server exports to metrics-manager. If the server is not configured that way, the test runs without latency metrics and the job's `details` say so. When false (default), no latency samples are read. */
   enable_latency_metrics?: boolean;
+  /** Logical CPU ids the pipeline is pinned to, as reported by `GET /devices` in `cpu_topology.cores[].cpu`. An empty list (default) disables pinning and lets the pipeline run on every CPU available to the service. Ids are de-duplicated and sorted; ids the service itself cannot run on are rejected. */
+  pinned_cpu_cores?: number[];
 };
 export type PerformanceTestSpec = {
   /** List of pipelines with number of streams for each. */
@@ -1530,6 +1905,43 @@ export type DensityTestSpec = {
   pipeline_density_specs: PipelineDensitySpec[];
   /** Execution configuration for output and runtime. */
   execution_config?: ExecutionConfig;
+};
+export type DefaultVideoDownloadState =
+  | "available"
+  | "queued"
+  | "downloading"
+  | "downloaded"
+  | "failed"
+  | "conflict";
+export type DefaultVideoConversionState =
+  | "not_converted"
+  | "queued"
+  | "converting"
+  | "converted"
+  | "failed"
+  | "conflict"
+  | "unsupported";
+export type DefaultVideoRecording = {
+  filename: string;
+  source: string;
+  status: DefaultVideoDownloadState;
+  hevc_filename: string;
+  conversion_status: DefaultVideoConversionState;
+};
+export type DefaultVideoDownloadResponse = {
+  filename: string;
+  status: DefaultVideoDownloadState;
+};
+export type DefaultVideoDownloadRequest = {
+  filename: string;
+};
+export type DefaultVideoConversionResponse = {
+  filename: string;
+  hevc_filename: string;
+  status: DefaultVideoConversionState;
+};
+export type DefaultVideoConversionRequest = {
+  filename: string;
 };
 export type VideoSource = "auto" | "uploaded";
 export type Video = {
@@ -1633,7 +2045,7 @@ export type ImageInfo = {
   /** Image height in pixels, or null if it could not be read. */
   height?: number | null;
 };
-export type CameraType = "USB" | "NETWORK";
+export type CameraType = "USB" | "NETWORK" | "GIGE";
 export type V4L2BestCapture = {
   fourcc: string;
   width: number;
@@ -1658,11 +2070,24 @@ export type NetworkCameraDetails = {
   profiles: CameraProfileInfo[];
   best_profile?: CameraProfileInfo | null;
 };
+export type GigECapture = {
+  pixel_format?: string | null;
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+};
+export type GigECameraDetails = {
+  ip: string;
+  vendor?: string | null;
+  model?: string | null;
+  serial?: string | null;
+  current_capture?: GigECapture | null;
+};
 export type Camera = {
   device_id: string;
   device_name: string;
   device_type: CameraType;
-  details: UsbCameraDetails | NetworkCameraDetails;
+  details: UsbCameraDetails | NetworkCameraDetails | GigECameraDetails;
 };
 export type CameraAuthResponse = {
   /** Camera object with populated ONVIF profiles after successful authentication. */
@@ -1671,6 +2096,46 @@ export type CameraAuthResponse = {
 export type CameraProfilesRequest = {
   username: string;
   password: string;
+};
+export type AudioPipelineVariantResponse = {
+  id: string;
+  name: string;
+  device: "CPU" | "GPU" | "NPU";
+};
+export type AudioPipelineDefaultsResponse = {
+  audio?: string | null;
+  language?: string | null;
+  text?: string | null;
+  voice?: string | null;
+};
+export type AudioPipelineResponse = {
+  id: string;
+  name: string;
+  description: string;
+  type: "audio";
+  operation: "speech_to_text" | "text_to_speech";
+  tags: string[];
+  thumbnail?: string | null;
+  required_models: string[];
+  variants: AudioPipelineVariantResponse[];
+  defaults: AudioPipelineDefaultsResponse;
+};
+export type AudioRecordingResponse = {
+  filename: string;
+  duration_seconds: number;
+  audio_url: string;
+};
+export type SampleAudioRecordingResponse = {
+  filename: string;
+  gender: "F" | "M";
+  format: string;
+  sample_rate: string;
+  description: string;
+  downloaded: boolean;
+};
+export type AudioPipelineJobStartResponse = {
+  job_id: string;
+  status: "RUNNING" | "COMPLETED" | "FAILED";
 };
 export const {
   useGetHealthQuery,
@@ -1696,6 +2161,11 @@ export const {
   useToDescriptionMutation,
   useGetDevicesQuery,
   useLazyGetDevicesQuery,
+  useGetAudioStatusesQuery,
+  useLazyGetAudioStatusesQuery,
+  useGetAudioJobStatusQuery,
+  useLazyGetAudioJobStatusQuery,
+  useStopAudioJobMutation,
   useGetPerformanceStatusesQuery,
   useLazyGetPerformanceStatusesQuery,
   useGetPerformanceJobStatusQuery,
@@ -1725,6 +2195,7 @@ export const {
   useLazyGetOptimizationStatusesQuery,
   useGetOptimizationJobSummaryQuery,
   useLazyGetOptimizationJobSummaryQuery,
+  useStopOptimizationJobMutation,
   useGetOptimizationJobStatusQuery,
   useLazyGetOptimizationJobStatusQuery,
   useGetValidationStatusesQuery,
@@ -1741,6 +2212,7 @@ export const {
   useLazyGetModelDownloadJobStatusQuery,
   useGetModelsQuery,
   useLazyGetModelsQuery,
+  useListHubModelsMutation,
   useUploadModelMutation,
   useStartModelDownloadMutation,
   useCheckModelsStatusMutation,
@@ -1762,12 +2234,17 @@ export const {
   useUpdateVariantMutation,
   useConvertAdvancedToSimpleMutation,
   useConvertSimpleToAdvancedMutation,
+  useExportVariantAsAppMutation,
   useRunPerformanceTestMutation,
   useRunDensityTestMutation,
   useGetTimeseriesDataTimeseriesDataGetQuery,
   useLazyGetTimeseriesDataTimeseriesDataGetQuery,
   useStreamIngestionTimeseriesIngestionStreamGetQuery,
   useLazyStreamIngestionTimeseriesIngestionStreamGetQuery,
+  useGetDefaultVideoRecordingsQuery,
+  useLazyGetDefaultVideoRecordingsQuery,
+  useStartDefaultVideoDownloadMutation,
+  useStartDefaultVideoHevcConversionMutation,
   useGetVideosQuery,
   useLazyGetVideosQuery,
   useCheckVideoInputExistsQuery,
@@ -1785,4 +2262,16 @@ export const {
   useGetCameraQuery,
   useLazyGetCameraQuery,
   useLoadCameraProfilesMutation,
+  useListAudioPipelinesVoicePipelinesGetQuery,
+  useLazyListAudioPipelinesVoicePipelinesGetQuery,
+  useListAudioRecordingsVoiceRecordingsGetQuery,
+  useLazyListAudioRecordingsVoiceRecordingsGetQuery,
+  useGetAudioRecordingVoiceRecordingsFilenameAudioGetQuery,
+  useLazyGetAudioRecordingVoiceRecordingsFilenameAudioGetQuery,
+  useListSampleAudioRecordingsVoiceSampleRecordingsGetQuery,
+  useLazyListSampleAudioRecordingsVoiceSampleRecordingsGetQuery,
+  useDownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostMutation,
+  useRunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPostMutation,
+  useGetAudioPipelineArtifactVoiceJobsJobIdArtifactGetQuery,
+  useLazyGetAudioPipelineArtifactVoiceJobsJobIdArtifactGetQuery,
 } = injectedRtkApi;

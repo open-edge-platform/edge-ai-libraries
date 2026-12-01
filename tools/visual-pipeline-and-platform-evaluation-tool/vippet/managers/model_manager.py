@@ -35,12 +35,13 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import shutil
 import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -90,6 +91,181 @@ HTTP_REQUEST_TIMEOUT_S: float = float(
 
 # Upload streaming chunk size.
 UPLOAD_CHUNK_SIZE: int = 8 * 1024 * 1024  # 8 MiB
+
+# Ultralytics hub installs: model-download writes artefacts to
+# ``<MODELS_PATH>/ultralytics/public/<name>/<PRECISION>/<name>.xml``.
+ULTRALYTICS_SOURCE_DIR: str = "public"
+_PRECISION_DIR_RE = re.compile(r"^(FP|INT)\d+$")
+_ULTRALYTICS_CATEGORY_SUFFIXES: dict[str, InternalModelCategory] = {
+    "-seg": InternalModelCategory.IMAGE_SEGMENTATION,
+    "-cls": InternalModelCategory.IMAGE_CLASSIFICATION,
+    "-pose": InternalModelCategory.POSE_ESTIMATION,
+    "-obb": InternalModelCategory.OBJECT_DETECTION,
+}
+
+
+def ultralytics_category(name: str) -> InternalModelCategory:
+    """Derive the model category from an Ultralytics model name suffix."""
+    for suffix, category in _ULTRALYTICS_CATEGORY_SUFFIXES.items():
+        if name.endswith(suffix):
+            return category
+    return InternalModelCategory.OBJECT_DETECTION
+
+
+def scan_ultralytics_variants(name: str) -> list[tuple[str, str]]:
+    """Find installed precisions of an Ultralytics model on disk.
+
+    Args:
+        name: Ultralytics model name (directory name under ``public/``).
+
+    Returns:
+        list[tuple[str, str]]: ``(precision, model_path)`` pairs sorted by
+        precision, where ``model_path`` is relative to ``MODELS_PATH``.
+    """
+    rel_root = os.path.join("ultralytics", ULTRALYTICS_SOURCE_DIR, name)
+    abs_root = os.path.join(MODELS_PATH, rel_root)
+    if not os.path.isdir(abs_root):
+        return []
+
+    variants: list[tuple[str, str]] = []
+    for precision in sorted(os.listdir(abs_root)):
+        prec_dir = os.path.join(abs_root, precision)
+        if not _PRECISION_DIR_RE.match(precision) or not os.path.isdir(prec_dir):
+            continue
+        xml_files = sorted(f for f in os.listdir(prec_dir) if f.endswith(".xml"))
+        if not xml_files:
+            continue
+        xml_file = f"{name}.xml" if f"{name}.xml" in xml_files else xml_files[0]
+        variants.append((precision, os.path.join(rel_root, precision, xml_file)))
+    return variants
+
+
+# HuggingFace hub installs: model-download writes a full repo snapshot to
+# ``<MODELS_PATH>/huggingface/<name with "/" -> "_">/`` (no precision
+# subfolders, unlike Ultralytics); only a single variant is derived.
+_HF_PRECISION_RE = re.compile(r"(?i)(int4|int8|fp16|fp32)")
+_GENAI_STYLE_CATEGORIES = {
+    InternalModelCategory.VISION_LANGUAGE_MODELS,
+    InternalModelCategory.LARGE_LANGUAGE_MODELS,
+    InternalModelCategory.AUTOMATIC_SPEECH_RECOGNITION,
+    InternalModelCategory.TEXT_TO_SPEECH,
+}
+
+
+def _guess_precision_from_name(name: str) -> str:
+    """Best-effort precision guess from naming conventions like `-int8-ov`."""
+    match = _HF_PRECISION_RE.search(name)
+    return match.group(1).upper() if match else ""
+
+
+def _strip_org_prefix(name: str) -> str:
+    """Drop a hub repo id's ``owner/`` prefix (e.g. ``OpenVINO/gemma-4`` -> ``gemma-4``)."""
+    return name.rsplit("/", 1)[-1]
+
+
+def _find_genai_model_dir(abs_root: str) -> str | None:
+    """Find the directory containing the GenAI sentinel file under *abs_root*.
+
+    HuggingFace snapshots sometimes nest the model under a subdirectory,
+    so both *abs_root* itself and its immediate children are checked.
+    """
+    if os.path.isfile(os.path.join(abs_root, GENAI_SENTINEL_FILE)):
+        return abs_root
+    if not os.path.isdir(abs_root):
+        return None
+    for entry in sorted(os.listdir(abs_root)):
+        candidate = os.path.join(abs_root, entry)
+        if os.path.isdir(candidate) and os.path.isfile(
+            os.path.join(candidate, GENAI_SENTINEL_FILE)
+        ):
+            return candidate
+    return None
+
+
+def _find_first_xml(abs_root: str) -> str | None:
+    """Recursively find the first non-tokenizer ``.xml`` file under *abs_root*."""
+    for dirpath, _dirnames, filenames in os.walk(abs_root):
+        for filename in sorted(filenames):
+            if filename.endswith(".xml") and "tokenizer" not in filename.lower():
+                return os.path.join(dirpath, filename)
+    return None
+
+
+def scan_huggingface_variant(
+    name: str, category: InternalModelCategory
+) -> tuple[str, str] | None:
+    """Find the installed artefact of a HuggingFace hub model on disk.
+
+    Returns a single ``(precision, model_path)`` pair (HuggingFace hub
+    downloads are not split into precision subfolders like Ultralytics),
+    where ``model_path`` is relative to ``MODELS_PATH``, or ``None`` when
+    nothing usable was found.
+    """
+    rel_root = os.path.join("huggingface", name.replace("/", "_"))
+    abs_root = os.path.join(MODELS_PATH, rel_root)
+    if not os.path.isdir(abs_root):
+        return None
+
+    precision = _guess_precision_from_name(name)
+
+    if category in _GENAI_STYLE_CATEGORIES:
+        if category == InternalModelCategory.VISION_LANGUAGE_MODELS:
+            genai_dir = _find_genai_model_dir(abs_root)
+            return (
+                None
+                if genai_dir is None
+                else (precision, os.path.relpath(genai_dir, MODELS_PATH))
+            )
+        # LLM/ASR/TTS have no established sentinel-file convention yet;
+        # accept any non-empty download as a pragmatic fallback.
+        return (precision, rel_root) if any(os.scandir(abs_root)) else None
+
+    xml_path = _find_first_xml(abs_root)
+    return (
+        None
+        if xml_path is None
+        else (precision, os.path.relpath(xml_path, MODELS_PATH))
+    )
+
+
+DownloadRequest = dict[str, Any]
+
+
+class _DownloadSetupError(Exception):
+    """A download cannot start for a reason that is not an HTTP failure."""
+
+
+# Geti hub installs: the model-download Geti plugin extracts the variant
+# archive into ``<MODELS_PATH>/geti/<lowercased name>/<lowercased precision>/``.
+GETI_SOURCE_DIR: str = "geti"
+_GETI_PRECISION_DIR_RE = re.compile(r"^(fp|int)\d+$", re.IGNORECASE)
+
+
+def scan_geti_variants(name: str) -> list[tuple[str, str]]:
+    """Find installed precisions of a Geti model on disk.
+
+    Args:
+        name: Geti model name as listed by the hub.
+
+    Returns:
+        list[tuple[str, str]]: ``(PRECISION, model_path)`` pairs sorted by
+        precision, where ``model_path`` is relative to ``MODELS_PATH``.
+    """
+    rel_root = os.path.join(GETI_SOURCE_DIR, name.lower())
+    abs_root = os.path.join(MODELS_PATH, rel_root)
+    if not os.path.isdir(abs_root):
+        return []
+
+    variants: list[tuple[str, str]] = []
+    for precision in sorted(os.listdir(abs_root)):
+        prec_dir = os.path.join(abs_root, precision)
+        if not _GETI_PRECISION_DIR_RE.match(precision) or not os.path.isdir(prec_dir):
+            continue
+        xml_path = _find_first_xml(prec_dir)
+        if xml_path is None:
+            continue
+        variants.append((precision.upper(), os.path.relpath(xml_path, MODELS_PATH)))
+    return variants
 
 
 def _precision_is_complete(category: str | None, model_path: str) -> bool:
@@ -171,6 +347,15 @@ class ModelManager:
     # Public: model listing
     # ------------------------------------------------------------------
 
+    @staticmethod
+    async def list_hub_models(request: dict[str, Any]) -> dict[str, Any]:
+        """Proxy a model-catalog listing request to model-download."""
+        url = f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/models/list"
+        async with httpx.AsyncClient(timeout=HTTP_REQUEST_TIMEOUT_S) as client:
+            response = await client.post(url, json=request)
+            response.raise_for_status()
+            return response.json()
+
     async def list_models(self) -> list[InternalSupportedModel]:
         """Return every model known to vippet-app as internal records.
 
@@ -238,6 +423,8 @@ class ModelManager:
                         unsupported_devices=db_model.unsupported_devices,
                         download_request=db_model.download_request,
                         description=db_model.description,
+                        link=db_model.link,
+                        gated=db_model.gated,
                     )
                 )
 
@@ -355,8 +542,21 @@ class ModelManager:
     # Public: download
     # ------------------------------------------------------------------
 
-    async def start_download(self, model_name: str) -> tuple[str | None, int, str]:
+    async def start_download(
+        self,
+        model_name: str,
+        hub: str | None = None,
+        category: InternalModelCategory | None = None,
+        gated: str | None = None,
+    ) -> tuple[str | None, int, str]:
         """Start a download job for the given supported model.
+
+        When ``hub`` is given and ``model_name`` is not in the catalog, the
+        model is downloaded from that hub and registered on success.
+        ``category`` is required for hubs that have no naming convention to
+        derive it from (currently: ``huggingface`` and ``geti``); it is
+        ignored for ``ultralytics`` (derived from the name suffix instead).
+        ``gated`` is stored on the registered hub model as-is.
 
         Returns a tuple ``(job_id, http_status, message)`` where
         ``job_id`` is ``None`` for error responses. ``http_status`` is
@@ -375,6 +575,8 @@ class ModelManager:
                 select(Model).where(Model.name == model_name)
             )
         if db_model is None:
+            if hub is not None:
+                return self._start_hub_download(hub, model_name, category, gated)
             return None, 404, f"Model '{model_name}' is not supported"
 
         source = self._to_internal_source(db_model.hub)
@@ -437,92 +639,448 @@ class ModelManager:
 
         return job_id, 202, f"Download started (job {job_id})"
 
+    def _start_hub_download(
+        self,
+        hub: str,
+        name: str,
+        category: InternalModelCategory | None,
+        gated: str | None = None,
+    ) -> tuple[str | None, int, str]:
+        """Start a download of a non-catalog model picked from a hub listing.
+
+        On success the model and its installed precisions are registered
+        in the DB.
+
+        Args:
+            hub: Upstream hub name (``ultralytics``, ``huggingface`` or ``geti``).
+            name: Model name as returned by the hub listing.
+            category: Required for ``huggingface`` and ``geti`` (no naming
+                convention to derive it from); ignored for ``ultralytics``.
+            gated: Gating mode reported by the hub listing, persisted on
+                the registered model. ``None`` when the hub has no such
+                notion.
+
+        Returns:
+            tuple[str | None, int, str]: ``(job_id, http_status, message)``.
+        """
+        if hub == InternalModelSource.ULTRALYTICS.value:
+            resolved_category = ultralytics_category(name)
+            source = InternalModelSource.ULTRALYTICS
+            finalize = self._finalize_ultralytics_install
+        elif hub in (
+            InternalModelSource.HUGGINGFACE.value,
+            InternalModelSource.GETI.value,
+        ):
+            if category is None:
+                return (
+                    None,
+                    400,
+                    f"A 'category' is required to install a model from hub '{hub}'",
+                )
+            resolved_category = category
+            source = InternalModelSource(hub)
+            finalize = (
+                self._finalize_huggingface_install
+                if source == InternalModelSource.HUGGINGFACE
+                else self._finalize_geti_install
+            )
+        else:
+            return None, 400, f"Installing models from hub '{hub}' is not supported"
+
+        with self._jobs_lock:
+            running = next(
+                (
+                    j
+                    for j in self._jobs.values()
+                    if j.model_name == name
+                    and j.state == InternalModelDownloadJobState.RUNNING
+                ),
+                None,
+            )
+        if running is not None:
+            return (
+                None,
+                409,
+                f"Download for model '{name}' is already running (job {running.id})",
+            )
+
+        download_request: dict[str, Any] = {"hub": hub, "name": name}
+        if source == InternalModelSource.GETI:
+            # Stored as-is for re-installs; the worker fans it out to one
+            # request per available precision (see ``_expand_download_request``).
+            download_request["config"] = {"model_format": "openvino"}
+
+        job_id = uuid.uuid1().hex
+        job = InternalModelDownloadJobStatus(
+            id=job_id,
+            model_name=name,
+            source=source,
+            state=InternalModelDownloadJobState.RUNNING,
+            start_time=int(time.time() * 1000),
+            details=[f"Starting download of '{name}'"],
+        )
+        with self._jobs_lock:
+            self._jobs[job_id] = job
+
+        def on_success(job_id: str, model_name: str) -> None:
+            finalize(job_id, model_name, resolved_category, download_request, gated)
+
+        threading.Thread(
+            target=self._execute_remote_download,
+            args=(job_id, name, download_request, on_success),
+            name=f"model-download-{job_id}",
+            daemon=True,
+        ).start()
+
+        return job_id, 202, f"Download started (job {job_id})"
+
+    def _finalize_ultralytics_install(
+        self,
+        job_id: str,
+        model_name: str,
+        category: InternalModelCategory,
+        download_request: dict[str, Any],
+        gated: str | None = None,
+    ) -> None:
+        """Register a freshly downloaded Ultralytics model in the DB."""
+        variants = scan_ultralytics_variants(model_name)
+        if not variants:
+            self._fail_job(
+                job_id,
+                f"No installed precisions found for '{model_name}' after download",
+            )
+            return
+
+        self._persist_and_complete_hub_job(
+            job_id,
+            model_name,
+            category,
+            download_request,
+            variants,
+            InternalModelSource.ULTRALYTICS,
+            ULTRALYTICS_SOURCE_DIR,
+            gated,
+        )
+
+    def _finalize_huggingface_install(
+        self,
+        job_id: str,
+        model_name: str,
+        category: InternalModelCategory,
+        download_request: dict[str, Any],
+        gated: str | None = None,
+    ) -> None:
+        """Register a freshly downloaded HuggingFace hub model in the DB."""
+        variant = scan_huggingface_variant(model_name, category)
+        if variant is None:
+            self._fail_job(
+                job_id,
+                f"No installed artefacts found for '{model_name}' after download",
+            )
+            return
+
+        self._persist_and_complete_hub_job(
+            job_id,
+            model_name,
+            category,
+            download_request,
+            [variant],
+            InternalModelSource.HUGGINGFACE,
+            "huggingface",
+            gated,
+        )
+
+    def _finalize_geti_install(
+        self,
+        job_id: str,
+        model_name: str,
+        category: InternalModelCategory,
+        download_request: dict[str, Any],
+        gated: str | None = None,
+    ) -> None:
+        """Register a freshly downloaded Geti model in the DB."""
+        variants = scan_geti_variants(model_name)
+        if not variants:
+            self._fail_job(
+                job_id,
+                f"No installed precisions found for '{model_name}' after download",
+            )
+            return
+
+        self._persist_and_complete_hub_job(
+            job_id,
+            model_name,
+            category,
+            download_request,
+            variants,
+            InternalModelSource.GETI,
+            GETI_SOURCE_DIR,
+            gated,
+        )
+
+    def _persist_and_complete_hub_job(
+        self,
+        job_id: str,
+        model_name: str,
+        category: InternalModelCategory,
+        download_request: dict[str, Any],
+        variants: list[tuple[str, str]],
+        hub: InternalModelSource,
+        source: str,
+        gated: str | None = None,
+    ) -> None:
+        """Persist a hub-installed model's variants and complete its job."""
+        try:
+            asyncio.run(
+                self._persist_hub_model(
+                    model_name, category, download_request, variants, hub, source, gated
+                )
+            )
+        except Exception as exc:
+            logger.error(
+                "Failed to register model %s in job %s",
+                model_name,
+                job_id,
+                exc_info=True,
+            )
+            self._fail_job(job_id, f"Failed to register model: {exc}")
+            return
+
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+            job.state = InternalModelDownloadJobState.COMPLETED
+            job.end_time = int(time.time() * 1000)
+            job.details = [
+                f"Model '{model_name}' installed successfully "
+                f"({', '.join(p for p, _ in variants if p)})"
+            ]
+            job.model_path = os.path.join(MODELS_PATH, variants[0][1])
+
+        logger.info("Model hub install job %s completed", job_id)
+
+    @staticmethod
+    async def _persist_hub_model(
+        model_name: str,
+        category: InternalModelCategory,
+        download_request: dict[str, Any],
+        variants: list[tuple[str, str]],
+        hub: InternalModelSource,
+        source: str,
+        gated: str | None = None,
+    ) -> None:
+        """Insert a hub-installed model and its precisions into the DB."""
+        from database import async_session_maker
+        from orm_models import Model, ModelVariant
+
+        if async_session_maker is None:
+            raise RuntimeError("Database not initialized yet")
+
+        now = datetime.now(timezone.utc)
+        display_base = _strip_org_prefix(model_name)
+        async with async_session_maker() as session:
+            db_model = Model(
+                name=model_name,
+                display_name=display_base,
+                description=None,
+                category=category.value,
+                source=source,
+                hub=hub.value,
+                unsupported_devices=None,
+                gated=gated,
+                is_custom=False,
+                install_status=InternalModelInstallStatus.INSTALLED.value,
+                installed_at=now,
+                download_request=download_request,
+                created_at=now,
+            )
+            session.add(db_model)
+            await session.flush()
+            for precision, model_path in variants:
+                display_name = (
+                    f"{display_base} ({precision})" if precision else display_base
+                )
+                session.add(
+                    ModelVariant(
+                        model_id=db_model.id,
+                        name=model_name,
+                        display_name=display_name,
+                        precision=precision,
+                        model_path=model_path,
+                        model_proc="",
+                        installed=True,
+                        installed_at=now,
+                    )
+                )
+            await session.commit()
+
+        await SupportedModelsManager().reload_async()
+
     # ------------------------------------------------------------------
     # Worker: remote download (model-download microservice)
     # ------------------------------------------------------------------
+
+    def _expand_download_request(
+        self, client: httpx.Client, download_request: DownloadRequest
+    ) -> list[DownloadRequest]:
+        """Turn a stored download request into the requests to submit.
+
+        Every request is submitted as its own model-download job and runs
+        in parallel. A Geti request without a precision is fanned out into
+        one request per OpenVINO precision the model offers.
+        """
+        config = download_request.get("config") or {}
+        if download_request.get("hub") != InternalModelSource.GETI.value or config.get(
+            "precision"
+        ):
+            return [download_request]
+
+        name = str(download_request.get("name", ""))
+        precisions = self._list_geti_openvino_precisions(client, name)
+        return [
+            {**download_request, "config": {**config, "precision": precision}}
+            for precision in precisions
+        ]
+
+    @staticmethod
+    def _list_geti_openvino_precisions(client: httpx.Client, name: str) -> list[str]:
+        """Ask model-download which OpenVINO precisions a Geti model offers."""
+        response = client.post(
+            f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/models/list",
+            json={
+                "hub": "geti",
+                "filters": {"model_name": name, "model_format": "openvino"},
+                "limit": 200,
+            },
+        )
+        response.raise_for_status()
+        for item in response.json().get("items", []):
+            if str(item.get("name", "")).lower() != name.lower():
+                continue
+            precisions: list[str] = []
+            for variant in (item.get("metadata") or {}).get("variants") or []:
+                if str(variant.get("model_format", "")).lower() != "openvino":
+                    continue
+                raw = variant.get("precision")
+                for precision in raw if isinstance(raw, list) else [raw]:
+                    # The value becomes a directory name, so only accept known shapes.
+                    if (
+                        isinstance(precision, str)
+                        and _GETI_PRECISION_DIR_RE.match(precision)
+                        and precision.lower() not in precisions
+                    ):
+                        precisions.append(precision.lower())
+            if precisions:
+                return precisions
+        raise _DownloadSetupError(f"No OpenVINO precisions available for '{name}'")
 
     def _execute_remote_download(
         self,
         job_id: str,
         model_name: str,
-        download_request: dict[str, Any],
+        download_request: DownloadRequest,
+        on_success: Callable[[str, str], None] | None = None,
     ) -> None:
-        """Run a download via the model-download microservice."""
-        try:
-            download_path = self._resolve_download_path()
-            url = f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/models/download"
-            body = {"models": [download_request]}
+        """Run a download via the model-download microservice.
 
-            self._append_detail(
-                job_id,
-                f"POST {url}?download_path={download_path} body={body}",
-            )
+        ``on_success`` replaces :meth:`_finalize_success` when given.
+        """
+        try:
+            download_path = "."
+            url = f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/models/download"
 
             with httpx.Client(timeout=HTTP_REQUEST_TIMEOUT_S) as client:
+                requests = self._expand_download_request(client, download_request)
+                body = {"models": requests}
+
+                self._append_detail(
+                    job_id,
+                    f"POST {url}?download_path={download_path} body={body}",
+                )
+
                 response = client.post(
                     url, params={"download_path": download_path}, json=body
                 )
                 response.raise_for_status()
                 payload = response.json()
 
-            external_ids: list[str] = list(payload.get("job_ids") or [])
-            if not external_ids:
-                self._fail_job(job_id, "model-download returned no job ids")
+            external_ids = payload.get("job_ids")
+            if (
+                not isinstance(external_ids, list)
+                or len(external_ids) != len(requests)
+                or not all(isinstance(i, str) and i for i in external_ids)
+            ):
+                self._fail_job(
+                    job_id,
+                    f"model-download did not return exactly {len(requests)} job id(s)",
+                )
                 return
 
             with self._jobs_lock:
                 job = self._jobs.get(job_id)
                 if job is not None:
-                    job.external_job_ids = list(external_ids)
+                    job.external_job_id = ",".join(external_ids)
                     job.progress_message = payload.get("status")
 
-            # Poll until every external job reports completed/failed.
+            # Job id -> precision label, used to attribute a failure.
+            pending = {
+                external_id: str((request.get("config") or {}).get("precision", ""))
+                for external_id, request in zip(external_ids, requests)
+            }
+            total = len(pending)
             deadline = time.monotonic() + DOWNLOAD_TIMEOUT_S
             with httpx.Client(timeout=HTTP_REQUEST_TIMEOUT_S) as client:
                 while time.monotonic() < deadline:
-                    statuses = []
-                    for ext_id in external_ids:
-                        r = client.get(
-                            f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/jobs/{ext_id}"
+                    status = "processing"
+                    for external_id in list(pending):
+                        response = client.get(
+                            f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/jobs/{external_id}"
                         )
-                        if r.status_code == 404:
-                            statuses.append(("failed", f"job {ext_id} not found"))
-                            continue
-                        r.raise_for_status()
-                        data = r.json()
-                        statuses.append(
-                            (
-                                data.get("status", "processing"),
-                                data.get("error"),
-                            )
-                        )
+                        if response.status_code == 404:
+                            self._fail_job(job_id, f"job {external_id} not found")
+                            return
+                        response.raise_for_status()
+                        data = response.json()
+                        status = data.get("status", "processing")
 
-                    progress = ", ".join(s for s, _ in statuses)
+                        if status == "failed":
+                            error = (
+                                data.get("error")
+                                or "model-download reported a failed job"
+                            )
+                            label = pending[external_id]
+                            self._fail_job(
+                                job_id, f"{label}: {error}" if label else error
+                            )
+                            return
+                        if status == "completed":
+                            del pending[external_id]
+
+                    if not pending:
+                        with self._jobs_lock:
+                            job = self._jobs.get(job_id)
+                            if job is not None:
+                                job.progress_message = "completed"
+                        (on_success or self._finalize_success)(job_id, model_name)
+                        return
+
                     with self._jobs_lock:
                         job = self._jobs.get(job_id)
                         if job is not None:
-                            job.progress_message = progress
-
-                    if all(s in ("completed", "failed") for s, _ in statuses):
-                        if all(s == "completed" for s, _ in statuses):
-                            self._finalize_success(job_id, model_name)
-                            return
-                        # At least one failed and none is still processing —
-                        # aggregate every failure reason into a single message
-                        # so callers see all root causes at once.
-                        errors = [
-                            err or "model-download reported a failed job"
-                            for s, err in statuses
-                            if s == "failed"
-                        ]
-                        self._fail_job(job_id, "; ".join(errors))
-                        return
+                            job.progress_message = (
+                                status
+                                if total == 1
+                                else f"downloading ({total - len(pending)}/{total} done)"
+                            )
 
                     time.sleep(DOWNLOAD_POLL_INTERVAL_S)
 
             self._fail_job(
                 job_id, f"Download timed out after {DOWNLOAD_TIMEOUT_S:.0f}s"
             )
+        except _DownloadSetupError as exc:
+            self._fail_job(job_id, str(exc))
         except httpx.HTTPError as exc:
             logger.error(
                 "HTTP error while downloading %s in job %s",
@@ -539,20 +1097,6 @@ class ModelManager:
                 exc_info=True,
             )
             self._fail_job(job_id, f"Unexpected error: {exc}")
-
-    @staticmethod
-    def _resolve_download_path() -> str:
-        """Pick the ``download_path`` query value passed to model-download.
-
-        We always pass ``.`` (i.e. the MODELS_PATH root). The model-download
-        plugins themselves prepend their own ``<hub>/`` subdirectory to
-        ``output_dir`` (e.g. ``ultralytics/``, ``huggingface/``), and the
-        download scripts they invoke further nest the files under
-        ``<source>/<model_name>/<precision>/...``. Model catalog entries'
-        ``model_path`` entries must therefore include the full
-        ``<hub>/<source>/<model_name>/<precision>/<file>`` prefix.
-        """
-        return "."
 
     # ------------------------------------------------------------------
     # Job state transitions
@@ -672,30 +1216,31 @@ class ModelManager:
             )
 
             now = datetime.now(timezone.utc)
-            any_installed = False
+            variant_results: list[bool] = []
             model_path: str | None = None
             for variant in variants:
                 full_path = os.path.join(MODELS_PATH, variant.model_path)
                 is_installed = _precision_is_complete(db_model.category, full_path)
                 variant.installed = is_installed
                 variant.installed_at = now if is_installed else None
+                variant_results.append(is_installed)
                 if is_installed:
-                    any_installed = True
                     if model_path is None:
                         model_path = full_path
 
+            installation_complete = any(variant_results)
             db_model.install_status = (
                 InternalModelInstallStatus.INSTALLED.value
-                if any_installed
+                if installation_complete
                 else InternalModelInstallStatus.NOT_INSTALLED.value
             )
-            db_model.installed_at = now if any_installed else None
+            db_model.installed_at = now if installation_complete else None
             await session.commit()
 
-        if any_installed:
+        if installation_complete:
             await SupportedModelsManager().reload_async()
 
-        return any_installed, model_path
+        return installation_complete, model_path if installation_complete else None
 
     # ------------------------------------------------------------------
     # Public: upload

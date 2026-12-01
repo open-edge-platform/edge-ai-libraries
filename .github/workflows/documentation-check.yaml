@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       plcopen-motion-control_changed: ${{ steps.filter.outputs.plcopen-motion-control }}
+      star_changed: ${{ steps.filter.outputs.star }}
       audio-analyzer_changed: ${{ steps.filter.outputs.audio-analyzer }}
       dlstreamer-pipeline-server_changed: ${{ steps.filter.outputs.dlstreamer-pipeline-server }}
       pgvector_changed: ${{ steps.filter.outputs.pgvector }}
@@ -32,6 +33,7 @@ jobs:
       document-summarization_changed: ${{ steps.filter.outputs.document-summarization }}
       video-summarization_changed: ${{ steps.filter.outputs.video-summarization }}
       visual-pipeline-platform-tool_changed: ${{ steps.filter.outputs.visual-pipeline-platform-tool }}
+      oep-sdk-manager_changed: ${{ steps.filter.outputs.oep-sdk-manager }}
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -44,6 +46,8 @@ jobs:
           filters: |
             plcopen-motion-control:
               - 'libraries/edge-control-libraries/plcopen-motion-control/docs/**'
+            star:
+              - 'libraries/star/docs/**'
             audio-analyzer:
               - 'microservices/audio-analyzer/docs/**'
             dlstreamer-pipeline-server:
@@ -68,6 +72,19 @@ jobs:
               - 'sample-applications/video-search-and-summarization/docs/**'
             visual-pipeline-platform-tool:
               - 'tools/visual-pipeline-and-platform-evaluation-tool/docs/**'
+            oep-sdk-manager:
+              - 'tools/oep-sdk-manager/docs/**'
+              - '.github/workflows/docs-reusable-workflow.yaml'
+              - '.github/workflows/documentation-check.yaml'
+
+  build_oep-sdk-manager:
+    permissions:
+      contents: read
+    needs: filter
+    if: ${{ needs.filter.outputs.oep-sdk-manager_changed == 'true' }}
+    uses: ./.github/workflows/docs-reusable-workflow.yaml
+    with:
+      docs_directory: tools/oep-sdk-manager
 
   build_plcopen-motion-control:
     permissions:
@@ -77,6 +94,15 @@ jobs:
     uses: ./.github/workflows/docs-reusable-workflow.yaml
     with:
       docs_directory: libraries/edge-control-libraries/plcopen-motion-control
+
+  build_star:
+    permissions:
+      contents: read # needed for actions/checkout
+    needs: filter
+    if: ${{ needs.filter.outputs.star_changed == 'true' }}
+    uses: ./.github/workflows/docs-reusable-workflow.yaml
+    with:
+      docs_directory: libraries/star
 
   build_audio-analyzer:
     permissions:

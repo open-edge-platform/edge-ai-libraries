@@ -7,10 +7,13 @@
 import pytest
 import requests
 import time
-import subprocess
 import json
 import os
 import copy
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+from common_utils import assert_condition, exec_command
 
 # Read the config.json file
 TS_DIR = os.path.join(os.getcwd(), "..")
@@ -19,8 +22,8 @@ with open(os.path.join(TS_DIR, "config.json")) as f:
 print(config_file)
 
 def run_command(command):
-    """Run a shell command and return the output."""
-    result = subprocess.run(command, capture_output=True, text=True)
+    """Run a shell-free command and return the output."""
+    result = exec_command(command, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"Command failed: {command}\n{result.stderr}")
     return result
@@ -49,8 +52,8 @@ def opcua_alerts(port):
     try:
         url = f"http://localhost:{port}/opcua_alerts"
         response = requests.post(url, json=alert_message, timeout=10)
-        assert response.status_code == 400
-        assert response.json() == {'detail': 'OPC UA alerts are not configured in the service'}
+        assert_condition(response.status_code == 400)
+        assert_condition(response.json() == {'detail': 'OPC UA alerts are not configured in the service'})
     except Exception as e:
         pytest.fail(f"Failed to post OPC UA alerts: {e}")
 
@@ -71,8 +74,8 @@ def input_endpoint(port):
     try:
         url = f"http://localhost:{port}/input"
         response = requests.post(url, json=input_data, timeout=10)
-        assert response.status_code == 200
-        assert response.json() == {"status": "success", "message": "Data sent to Time Series Analytics microservice"}
+        assert_condition(response.status_code == 200)
+        assert_condition(response.json() == {"status": "success", "message": "Data sent to Time Series Analytics microservice"})
     except Exception as e:
         pytest.fail(f"Failed to post valid input data: {e}")
 
@@ -93,16 +96,16 @@ def input_endpoint_invalid_data(port):
     try:
         url = f"http://localhost:{port}/input"
         response = requests.post(url, json=input_data, timeout=10)
-        assert response.status_code == 400
-        assert "unable to parse 'point_data temperature=invalid_value" in response.json().get("detail", "")
+        assert_condition(response.status_code == 400)
+        assert_condition("unable to parse 'point_data temperature=invalid_value" in response.json().get("detail", ""))
     except Exception as e:
         pytest.fail(f"Failed to post invalid input data: {e}")
     input_data["fields"]["temperature"] = ""
     try:
         url = f"http://localhost:{port}/input"
         response = requests.post(url, json=input_data, timeout=10)
-        assert response.status_code == 400
-        assert "missing field value" in response.json().get("detail", "")
+        assert_condition(response.status_code == 400)
+        assert_condition("missing field value" in response.json().get("detail", ""))
     except Exception as e:
         pytest.fail(f"Failed to post no input data: {e}")
 
@@ -123,8 +126,8 @@ def input_endpoint_no_data(port):
     try:
         url = f"http://localhost:{port}/input"
         response = requests.post(url, json=input_data, timeout=10)
-        assert response.status_code == 400
-        assert "missing field value" in response.json().get("detail", "")
+        assert_condition(response.status_code == 400)
+        assert_condition("missing field value" in response.json().get("detail", ""))
     except Exception as e:
         pytest.fail(f"Failed to post no input data: {e}")
 
@@ -136,9 +139,9 @@ def get_config_endpoint(port):
     url = f"http://localhost:{port}/config"
     try:
         response = requests.get(url, timeout=10)
-        assert response.status_code == 200
+        assert_condition(response.status_code == 200)
         print("get config =", response.json())
-        assert response.json() == config_file
+        assert_condition(response.json() == config_file)
     except Exception as e:
         pytest.fail(f"Failed to get config data: {e}")
 
@@ -164,8 +167,8 @@ def upload_tar_file(port):
     try:
         with open(tar_path, "rb") as tf:
             response = requests.post(url, files={"file": ("temperature_classifier.tar", tf, "application/x-tar")}, timeout=30)
-        assert response.status_code == 200
-        assert response.json().get("status") == "success"
+        assert_condition(response.status_code == 200)
+        assert_condition(response.json().get("status") == "success")
     except Exception as e:
         pytest.fail(f"Failed to upload tar file: {e}")
 
@@ -185,8 +188,8 @@ def update_config(port):
                                  headers={"accept": "application/json",
                                           "Content-Type": "application/json"},
                                  timeout=10)
-        assert response.status_code == 200
-        assert response.json() == {"status": "success", "message": "Configuration updated successfully"}
+        assert_condition(response.status_code == 200)
+        assert_condition(response.json() == {"status": "success", "message": "Configuration updated successfully"})
     except Exception as e:
         pytest.fail(f"Failed to update config: {e}")
 
@@ -286,7 +289,7 @@ def post_invalid_config_endpoint(port, command):
     invalid_config_data["plugin"]["name"] = "plugin_classifier"
     try:
         response = requests.post(url, json=invalid_config_data, timeout=10)
-        assert response.status_code == 422
+        assert_condition(response.status_code == 422)
         response_json = response.json()
         assert "Plugin package validation failed" in response_json.get("detail", "")
         applied_config = requests.get(url, timeout=10)
