@@ -536,18 +536,18 @@ On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (d
 3. Raise `MM_DATAPREP_PIPELINE_STALL_TIMEOUT_S` only if slow hardware legitimately needs longer between stages; `0` disables the watchdog. On Helm, set `multimodaldataprep.sdkPipeline.pipelineStallTimeoutS`.
 4. Retry with `POST /manager/videos/search-embeddings/{videoId}`.
 
-## QwenText Embedding Crashes on Nova Lake CPUs
+## QwenText Embedding Crashes on CPUs with Intel® APX
 
-**Problem**: On Intel® Core™ Ultra processors code-named Nova Lake, `multimodal-embedding-serving` (and `multimodal-dataprep`, which embeds in-process) crash as soon as a `QwenText/qwen3-embedding-*` model starts inference on CPU. The model downloads, converts and loads, then the worker dies; the service never becomes healthy. `CLIP/*` models are not affected.
+**Problem**: On affected CPUs with Intel® APX, `multimodal-embedding-serving` (and `multimodal-dataprep`, which embeds in-process) can crash when a `QwenText/qwen3-embedding-*` model starts inference on CPU with OpenVINO™ up to 2026.4.1. The model downloads, converts and loads, then the worker dies; the service never becomes healthy. `CLIP/*` models are not affected.
 
 **Symptoms**:
 
 - `multimodal-embedding-serving` logs show `Qwen model loaded successfully`, followed by `Worker (pid:<N>) was sent SIGSEGV!` and `Booting worker with pid: <N>`, repeating.
 - `--summary-and-search` (unified) mode never finishes indexing summaries, and search returns no results.
 
-**Cause**: A bug in the OpenVINO™ CPU plugin (releases up to 2026.4.1). Nova Lake processors support Intel® APX, and the CPU plugin's dynamic-quantization kernel for INT8-compressed weights, which the QwenText models use, has a register conflict when APX is enabled. It is fixed upstream in [openvinotoolkit/openvino#38042](https://github.com/openvinotoolkit/openvino/pull/38042), planned for OpenVINO™ 2026.5. Other processors are not affected.
+**Cause**: In OpenVINO™ CPU plugin releases up to 2026.4.1, the dynamic-quantization kernel for INT8-compressed weights, which the QwenText models use, has a register conflict when Intel® APX is enabled. The issue is fixed upstream in [openvinotoolkit/openvino#38042](https://github.com/openvinotoolkit/openvino/pull/38042) and included in OpenVINO™ 2026.5.0.
 
-**Solution**: Run embedding on CPU with PyTorch instead of OpenVINO™. This is slower than OpenVINO™, so use it only on affected systems until a release built on OpenVINO™ 2026.5 is available.
+**Solution**: Use service images built with OpenVINO™ 2026.5.0 or later. If upgrading is not possible, run embedding on CPU with PyTorch instead of OpenVINO™. This is slower than OpenVINO™, so use it only on affected systems.
 
 - **Docker Compose**: keep `DATAPREP_EMBEDDING_DEVICE`, `DATAPREP_DETECTION_DEVICE` and `MME_EMBEDDING_DEVICE` at their default `CPU` (`setup.sh` turns OpenVINO™ back on when any of them is `GPU` or `NPU`), then disable OpenVINO™ for embedding before starting the application:
 
