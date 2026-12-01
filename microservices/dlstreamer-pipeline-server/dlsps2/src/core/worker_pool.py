@@ -74,6 +74,25 @@ def _normalize_cpu_cores(cpu_cores: Optional[List[int]]) -> Optional[Tuple[int, 
     return tuple(sorted(set(cpu_cores)))
 
 
+def _pin_process_windows(pid: int, cores: Tuple[int, ...]) -> bool:
+    """Set the CPU affinity mask of a running Windows process. Returns False on failure."""
+    import ctypes
+
+    # 64-bit mask covers processors 0-63 in the default processor group.
+    if not cores or max(cores) >= 64:
+        return False
+    process_set_information = 0x0200
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel32.OpenProcess(process_set_information, False, pid)
+    if not handle:
+        return False
+    try:
+        mask = sum(1 << core for core in cores)
+        return bool(kernel32.SetProcessAffinityMask(handle, ctypes.c_size_t(mask)))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 class ManagedWorker:
     """Wraps a single gst_worker.py subprocess with stdin/stdout management."""
 
@@ -115,6 +134,10 @@ class ManagedWorker:
         """Internal: start the subprocess and attach reader threads."""
         cmd = [sys.executable, _GST_WORKER]
         logger.debug("Launching gst_worker subprocess (affinity: %s)", self.affinity_key)
+        pin = bool(self.affinity_key) and hasattr(os, "sched_setaffinity")
+        pin_windows = bool(self.affinity_key) and sys.platform == "win32"
+        if self.affinity_key and not pin and not pin_windows:
+            logger.warning("CPU pinning is not supported on this platform; cores %s ignored", self.affinity_key)
 
         try:
             process = subprocess.Popen(
@@ -124,7 +147,7 @@ class ManagedWorker:
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
-                preexec_fn=self._preexec_fn if self.affinity_key else None,
+                preexec_fn=self._preexec_fn if pin else None,
             )
         except Exception as exc:
             logger.error("Failed to launch gst_worker subprocess: %s", exc)
@@ -132,6 +155,9 @@ class ManagedWorker:
 
         self._process = process
         self._last_activity_time = time.time()
+
+        if pin_windows and not _pin_process_windows(process.pid, self.affinity_key):
+            logger.warning("Could not set CPU affinity %s on worker pid %s", self.affinity_key, process.pid)
 
         threading.Thread(
             target=self._read_stdout,
