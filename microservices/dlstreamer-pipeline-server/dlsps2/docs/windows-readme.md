@@ -64,6 +64,9 @@ curl.exe http://localhost:8080/elements/gvadetect
 curl.exe http://localhost:8080/devices
 ```
 
+The `/devices` endpoint needs the OpenVINO Python bindings (the `openvino` package) to be
+available in the venv. Without them, the device list is not returned.
+
 ## Allow access from another machine
 
 Open TCP port 8080 in an admin PowerShell:
