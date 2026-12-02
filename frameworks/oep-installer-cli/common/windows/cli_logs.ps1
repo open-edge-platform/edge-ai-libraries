@@ -4,6 +4,117 @@ Set-StrictMode -Version 2.0
 $script:ActLoggerConsoleState = $null
 $script:ActLoggerInterrupted = $false
 
+function InitializeDashboardHeartbeat {
+    if ($null -ne ('OepCliDashboardHeartbeat' -as [type])) { return }
+
+    $source = @'
+using System;
+using System.Threading;
+
+public static class OepCliDashboardHeartbeat
+{
+    private static readonly object Sync = new object();
+    private static Timer Heartbeat;
+    private static string[] Lines;
+    private static ConsoleColor[][] Colors;
+    private static int Top;
+    private static int Width;
+    private static bool Active;
+
+    public static void EnterRender() { Monitor.Enter(Sync); }
+    public static void ExitRender() { Monitor.Exit(Sync); }
+
+    public static void UpdateFrame(string[] lines, ConsoleColor[][] colors, int top, int width)
+    {
+        lock (Sync)
+        {
+            Lines = lines;
+            Colors = colors;
+            Top = top;
+            Width = width;
+            Active = true;
+            if (Heartbeat == null)
+                Heartbeat = new Timer(Tick, null, 1000, 1000);
+            else
+                Heartbeat.Change(1000, 1000);
+        }
+    }
+
+    public static void Pause()
+    {
+        lock (Sync)
+        {
+            Active = false;
+            if (Heartbeat != null) Heartbeat.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+    }
+
+    public static void Resume()
+    {
+        lock (Sync)
+        {
+            if (Lines == null || Heartbeat == null) return;
+            Active = true;
+            Heartbeat.Change(1000, 1000);
+        }
+    }
+
+    public static void Stop()
+    {
+        lock (Sync)
+        {
+            Active = false;
+            if (Heartbeat != null)
+            {
+                Heartbeat.Dispose();
+                Heartbeat = null;
+            }
+            Lines = null;
+            Colors = null;
+        }
+    }
+
+    private static void Tick(object state)
+    {
+        lock (Sync)
+        {
+            if (!Active || Lines == null || Colors == null || Console.IsOutputRedirected) return;
+            try
+            {
+                int height = Math.Min(Lines.Length, Console.WindowHeight - Top - 1);
+                int width = Math.Min(Width, Console.WindowWidth - 1);
+                if (height <= 0 || width <= 0) return;
+
+                ConsoleColor oldForeground = Console.ForegroundColor;
+                for (int row = 0; row < height; row++)
+                {
+                    string line = Lines[row] ?? String.Empty;
+                    if (line.Length < width) line = line.PadRight(width);
+                    else if (line.Length > width) line = line.Substring(0, width);
+
+                    int column = 0;
+                    while (column < width)
+                    {
+                        ConsoleColor color = Colors[row][column];
+                        int end = column + 1;
+                        while (end < width && Colors[row][end] == color) end++;
+                        Console.SetCursorPosition(column, Top + row);
+                        Console.ForegroundColor = color;
+                        Console.Write(line.Substring(column, end - column));
+                        column = end;
+                    }
+                }
+                Console.ForegroundColor = oldForeground;
+                Console.SetCursorPosition(0, Math.Min(Top + height, Console.WindowHeight - 1));
+            }
+            catch { }
+        }
+    }
+}
+'@
+    Add-Type -TypeDefinition $source -ErrorAction Stop | Out-Null
+}
+
 function ActLoggerRestoreEnvironment {
     param(
         $TerminalState
@@ -21,6 +132,9 @@ function ActLoggerShowInterrupted {
     )
 
     $terminalState = $script:ActLoggerConsoleState
+    if ($null -ne ('OepCliDashboardHeartbeat' -as [type])) {
+        [OepCliDashboardHeartbeat]::Stop()
+    }
     if ($null -ne $terminalState) {
         if ($terminalState.CancelHandlerRegistered) {
             try { [Console]::remove_CancelKeyPress($terminalState.CancelHandler) } catch { }
@@ -139,7 +253,7 @@ function ActSequentialLogs {
         $currentComponent = ''
         $currentStep = 'Preparing'
         $currentPercent = $null
-        $renderState = [pscustomobject]@{ Frame = 0; Height = 0 }
+        $renderState = [pscustomobject]@{ Frame = 0; Height = 0; Width = 0; LastFrame = @() }
         $wallStart = Get-Date
         $isInteractive = $false
         $dashboardTop = 0
@@ -270,6 +384,8 @@ function ActSequentialLogs {
 
         function Render-Dashboard {
             if (-not $isInteractive) { return }
+            InitializeDashboardHeartbeat
+            [OepCliDashboardHeartbeat]::EnterRender()
 
             try {
                 $windowHeight = [Console]::WindowHeight
@@ -365,6 +481,7 @@ function ActSequentialLogs {
                 }
                 [void]$rows.Add(('Status      {0} ok  |  {1} failed' -f $doneCount, $failedCount))
 
+                $frameRows = New-Object System.Collections.ArrayList
                 for ($rowIndex = 0; $rowIndex -lt [Math]::Min($dashboardHeight, $rows.Count); $rowIndex++) {
                     $color = [ConsoleColor]::Gray
                     $plainRow = ([string]$rows[$rowIndex]).TrimStart()
@@ -379,8 +496,28 @@ function ActSequentialLogs {
                     elseif ($plainRow -match '^@@OK') { $color = [ConsoleColor]::Green }
                     elseif ($plainRow -match '^@@STEP') { $color = [ConsoleColor]::Cyan }
                     elseif ($plainRow -match '^@@HIGHLIGHT') { $color = [ConsoleColor]::Yellow }
-                    Write-DashboardAt -Row $rowIndex -Column 0 -Width $uiWidth -Text ([string]$rows[$rowIndex]) -Foreground $color
+                    [void]$frameRows.Add([pscustomobject]@{
+                        Text = [string]$rows[$rowIndex]
+                        Foreground = $color
+                        Segments = (New-Object System.Collections.ArrayList)
+                    })
                 }
+
+                $addFrameSegment = {
+                    param(
+                        [int]$Row,
+                        [int]$Column,
+                        [string]$Text,
+                        [ConsoleColor]$Foreground
+                    )
+                    if (($Row -ge 0) -and ($Row -lt $frameRows.Count)) {
+                        [void]$frameRows[$Row].Segments.Add([pscustomobject]@{
+                            Column = $Column
+                            Text = $Text
+                            Foreground = $Foreground
+                        })
+                    }
+                }.GetNewClosure()
 
                 if (($failureLogLines.Count -eq 0) -and ($currentComponent -ne '') -and $statusByComponent.ContainsKey($currentComponent)) {
                     $panelWidth = [Math]::Min(56, $uiWidth - 4)
@@ -417,25 +554,73 @@ function ActSequentialLogs {
                     $borderBottomRight = if ($useUnicode) { [string][char]0x2518 } else { '+' }
                     $topBorder = $borderTopLeft + ($borderHorizontal * ($panelWidth - 2)) + $borderTopRight
                     $bottomBorder = $borderBottomLeft + ($borderHorizontal * ($panelWidth - 2)) + $borderBottomRight
-                    Write-DashboardAt -Row $panelTop -Column $panelLeft -Width $panelWidth -Text $topBorder -Foreground ([ConsoleColor]::Cyan)
+                    & $addFrameSegment $panelTop $panelLeft $topBorder ([ConsoleColor]::Cyan)
                     $titlePrefix = $borderVertical + ' '
                     $titleSuffix = ' ' + $borderVertical
-                    Write-DashboardAt -Row ($panelTop + 1) -Column $panelLeft -Width $titlePrefix.Length -Text $titlePrefix -Foreground ([ConsoleColor]::Cyan) -NoPad
-                    Write-DashboardAt -Row ($panelTop + 1) -Column ($panelLeft + $titlePrefix.Length) -Width $titleText.Length -Text $titleText -Foreground ([ConsoleColor]::Cyan) -NoPad
-                    Write-DashboardAt -Row ($panelTop + 1) -Column ($panelLeft + $titlePrefix.Length + $titleText.Length) -Width $titleSuffix.Length -Text $titleSuffix -Foreground ([ConsoleColor]::Cyan) -NoPad
+                    & $addFrameSegment ($panelTop + 1) $panelLeft $titlePrefix ([ConsoleColor]::Cyan)
+                    & $addFrameSegment ($panelTop + 1) ($panelLeft + $titlePrefix.Length) $titleText ([ConsoleColor]::Cyan)
+                    & $addFrameSegment ($panelTop + 1) ($panelLeft + $titlePrefix.Length + $titleText.Length) $titleSuffix ([ConsoleColor]::Cyan)
                     $stepPrefix = $borderVertical + ' '
                     $stepSuffix = ' ' + $borderVertical
-                    Write-DashboardAt -Row ($panelTop + 2) -Column $panelLeft -Width $stepPrefix.Length -Text $stepPrefix -Foreground ([ConsoleColor]::Cyan) -NoPad
-                    Write-DashboardAt -Row ($panelTop + 2) -Column ($panelLeft + $stepPrefix.Length) -Width $stepText.Length -Text $stepText -Foreground ([ConsoleColor]::Gray) -NoPad
-                    Write-DashboardAt -Row ($panelTop + 2) -Column ($panelLeft + $stepPrefix.Length + $stepText.Length) -Width $stepSuffix.Length -Text $stepSuffix -Foreground ([ConsoleColor]::Cyan) -NoPad
+                    & $addFrameSegment ($panelTop + 2) $panelLeft $stepPrefix ([ConsoleColor]::Cyan)
+                    & $addFrameSegment ($panelTop + 2) ($panelLeft + $stepPrefix.Length) $stepText ([ConsoleColor]::Gray)
+                    & $addFrameSegment ($panelTop + 2) ($panelLeft + $stepPrefix.Length + $stepText.Length) $stepSuffix ([ConsoleColor]::Cyan)
                     $progressRow = $panelTop + 3
                     $progressPrefix = $borderVertical + ' ' + (' ' * $barLeftPadding) + '['
                     $progressSuffix = ']' + (' ' * $barRightPadding) + ' ' + $borderVertical
-                    Write-DashboardAt -Row $progressRow -Column $panelLeft -Width $progressPrefix.Length -Text $progressPrefix -Foreground ([ConsoleColor]::Cyan) -NoPad
-                    Write-DashboardAt -Row $progressRow -Column ($panelLeft + $progressPrefix.Length) -Width $bar.Length -Text $bar -Foreground $progressColor -NoPad
-                    Write-DashboardAt -Row $progressRow -Column ($panelLeft + $progressPrefix.Length + $bar.Length) -Width $progressSuffix.Length -Text $progressSuffix -Foreground ([ConsoleColor]::Cyan) -NoPad
-                    Write-DashboardAt -Row ($panelTop + 4) -Column $panelLeft -Width $panelWidth -Text $bottomBorder -Foreground ([ConsoleColor]::Cyan)
+                    & $addFrameSegment $progressRow $panelLeft $progressPrefix ([ConsoleColor]::Cyan)
+                    & $addFrameSegment $progressRow ($panelLeft + $progressPrefix.Length) $bar $progressColor
+                    & $addFrameSegment $progressRow ($panelLeft + $progressPrefix.Length + $bar.Length) $progressSuffix ([ConsoleColor]::Cyan)
+                    & $addFrameSegment ($panelTop + 4) $panelLeft $bottomBorder ([ConsoleColor]::Cyan)
                 }
+
+                $newFrame = New-Object System.Collections.ArrayList
+                $forceFullRender = ($renderState.Width -ne $uiWidth) -or ($renderState.LastFrame.Count -eq 0)
+                for ($rowIndex = 0; $rowIndex -lt $frameRows.Count; $rowIndex++) {
+                    $frameRow = $frameRows[$rowIndex]
+                    $segmentSignature = @($frameRow.Segments | ForEach-Object {
+                        '{0},{1},{2}' -f $_.Column, $_.Foreground, $_.Text
+                    }) -join ';'
+                    $signature = '{0}|{1}|{2}' -f $frameRow.Text, $frameRow.Foreground, $segmentSignature
+                    [void]$newFrame.Add($signature)
+                    if (-not $forceFullRender -and ($rowIndex -lt $renderState.LastFrame.Count) -and ($renderState.LastFrame[$rowIndex] -ceq $signature)) {
+                        continue
+                    }
+
+                    Write-DashboardAt -Row $rowIndex -Column 0 -Width $uiWidth -Text $frameRow.Text -Foreground $frameRow.Foreground
+                    foreach ($segment in $frameRow.Segments) {
+                        Write-DashboardAt -Row $rowIndex -Column $segment.Column -Width $segment.Text.Length -Text $segment.Text -Foreground $segment.Foreground -NoPad
+                    }
+                }
+                $renderState.LastFrame = @($newFrame)
+                $renderState.Width = $uiWidth
+
+                $timerLines = New-Object System.Collections.ArrayList
+                $timerColors = New-Object System.Collections.ArrayList
+                foreach ($frameRow in $frameRows) {
+                    $lineChars = [char[]](([string]$frameRow.Text).PadRight($uiWidth).Substring(0, $uiWidth))
+                    $rowColors = New-Object 'ConsoleColor[]' $uiWidth
+                    for ($column = 0; $column -lt $uiWidth; $column++) {
+                        $rowColors[$column] = $frameRow.Foreground
+                    }
+                    foreach ($segment in $frameRow.Segments) {
+                        for ($offset = 0; $offset -lt $segment.Text.Length; $offset++) {
+                            $column = $segment.Column + $offset
+                            if (($column -ge 0) -and ($column -lt $uiWidth)) {
+                                $lineChars[$column] = $segment.Text[$offset]
+                                $rowColors[$column] = $segment.Foreground
+                            }
+                        }
+                    }
+                    [void]$timerLines.Add((-join $lineChars))
+                    [void]$timerColors.Add($rowColors)
+                }
+                [OepCliDashboardHeartbeat]::UpdateFrame(
+                    [string[]]$timerLines.ToArray(),
+                    [ConsoleColor[][]]$timerColors.ToArray(),
+                    $dashboardTop,
+                    $uiWidth
+                )
 
                 $renderState.Frame++
                 [Console]::SetCursorPosition(0, [Math]::Min($dashboardTop + $dashboardHeight, [Console]::WindowHeight - 1))
@@ -447,6 +632,9 @@ function ActSequentialLogs {
                     $cancelHandlerRegistered = $false
                 }
                 $isInteractive = $false
+            }
+            finally {
+                [OepCliDashboardHeartbeat]::ExitRender()
             }
         }
 
@@ -572,7 +760,6 @@ function ActSequentialLogs {
 
         if (($currentComponent -ne '') -and (-not [string]::IsNullOrWhiteSpace($line))) {
             $lastDetailByComponent[$currentComponent] = $line
-            Render-Dashboard
         }
     }
 
@@ -629,6 +816,9 @@ function ActSequentialLogs {
             }
         }
         finally {
+            if ($null -ne ('OepCliDashboardHeartbeat' -as [type])) {
+                [OepCliDashboardHeartbeat]::Stop()
+            }
             if ($cancelHandlerRegistered) {
                 try { [Console]::remove_CancelKeyPress($cancelKeyPressHandler) } catch { }
             }
