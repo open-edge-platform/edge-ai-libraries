@@ -2643,6 +2643,7 @@ configure_intel_edge_graphics_driver ()
 }
 configure_intel_edge_graphics_driver_bind () 
 { 
+    echo "@@STEP Switching to $driver_name";
     configure_intel_edge_graphics_driver_bind_fbcon 0;
     sleep 1;
     echo "$BDF" > "$DEV/driver/unbind";
@@ -2686,59 +2687,71 @@ configure_intel_edge_graphics_driver_bind_fbcon ()
         grep -q "frame buffer" "$v/name" && echo "$1" > "$v/bind";
     done
 }
-configure_intel_edge_graphics_driver_gpu_device () 
+configure_intel_edge_graphics_driver_scripts () 
 { 
-    BDF="$(lspci -D -d 8086::0300 -n | cut -f1 -d' ' || true)";
+    local BDF="$(lspci -D -d 8086::0300 -n | cut -f1 -d' ' || true)";
     [ -n "$BDF" ] || { 
-        echo "Failed to locate integrated GPU" 1>&2;
+        echo "Failed to locate display adapter" 1>&2;
         return 3
     };
-    DEV=/sys/bus/pci/devices/$BDF;
-    DRIVER="$(lspci -v -n -s "$BDF" | grep -F "Kernel driver in use:" | cut -f2 -d: | tr -d ' ')";
+    local DEV="/sys/bus/pci/devices/$BDF";
+    local DRIVER="$(lspci -v -n -s "$BDF" | grep -F "Kernel driver in use:" | cut -f2 -d: | tr -d ' ')";
     [ "$DRIVER" != "$driver_name" ] || { 
         echo "$driver_name is bound already. Unbind it and rerun $installer_name resume" 1>&2;
         return 3
-    }
-}
-configure_intel_edge_graphics_driver_scripts () 
-{ 
+    };
+    local restore_script="$(readlink -f ./restore-dd.sh)";
     cat > validate.sh <<EOF
 #!/bin/bash
 driver_name="$driver_name"
 BDF="$BDF"
 DEV="$DEV"
 DRIVER="$DRIVER"
+
 $(declare -f configure_intel_edge_graphics_driver_bind)
 $(declare -f configure_intel_edge_graphics_driver_bind_fbcon)
 $(declare -f validate_intel_edge_graphics_driver)
 $(declare -f ensure_parse_option)
 
-trap './restore-dd.sh||true;systemctl stop restore-display-driver.timer||true;systemctl stop restore-display-driver.service||true' EXIT SIGINT SIGTERM
-systemd-run --unit=restore-display-driver --on-active=1min "$(readlink -f ./restore-dd.sh)"
+systemctl stop restore-display-driver 2>/dev/null || true
+systemd-run --quiet --collect --unit=restore-display-driver \\
+  bash -c 'cli=\$1 me=\$2 pg=\$3 restore=\$4
+    while kill -0 "\$cli" 2>/dev/null && kill -0 "\$me" 2>/dev/null; do sleep 1; done
+    if kill -0 "\$me" 2>/dev/null; then
+      kill -TERM -- "-\$pg" 2>/dev/null; sleep 2; kill -KILL -- "-\$pg" 2>/dev/null
+    fi
+    exec "\$restore" >>/tmp/iegd-restore.log 2>&1' \\
+  watchdog "\$PPID" "\$\$" "\$(ps -o pgid= -p \$\$ | tr -d ' ')" "$restore_script"
 
 rc=0
 configure_intel_edge_graphics_driver_bind || rc=\$?
-systemctl stop restore-display-driver.timer || true
-[ \$rc -eq 0 ] || exit \$rc
-
-validate_intel_edge_graphics_driver "\$@"
+[ \$rc -eq 0 ] && validate_intel_edge_graphics_driver "\$@"
 EOF
 
-    chmod a+rx validate.sh
+    chmod a+rx validate.sh;
     cat > ./restore-dd.sh <<EOF
 #!/bin/bash
 $(declare -f configure_intel_edge_graphics_driver_bind_fbcon)
-if lspci -v -n -s "$BDF" | grep -q -F "Kernel driver in use: $driver_name"; then
-  [ -e "$DEV/driver" ] && echo "$BDF" > "$DEV/driver/unbind"
-  echo $DRIVER > "$DEV/driver_override"
+cur="\$( [ -e "$DEV/driver" ] && basename "\$(readlink "$DEV/driver")" )"
+if [ "\$cur" != "$DRIVER" ]; then
+  [ -n "\$cur" ] && echo "$BDF" > "$DEV/driver/unbind"
   rmmod $driver_name 2>/dev/null
+  echo 1 > "$DEV/reset" 2>/dev/null           # reset while unbound
+  echo "$DRIVER" > "$DEV/driver_override"
   modprobe --ignore-install $DRIVER
   echo "$BDF" > /sys/bus/pci/drivers_probe
-  echo 1 > $DEV/reset
-  sleep 3
+  echo > "$DEV/driver_override"
 fi
+
+# wait for xe's framebuffer to appear
+for i in \$(seq 1 20); do grep -q . /proc/fb && break; sleep 0.5; done
+
 configure_intel_edge_graphics_driver_bind_fbcon 1
-setupcon --force 2>/dev/null || true
+
+# repaint on the active VT (watchdog has no tty)
+vt=\$(cat /sys/class/tty/tty0/active 2>/dev/null); vt=\${vt:-tty1}
+TERM=linux setupcon --force < /dev/\$vt > /dev/\$vt 2>&1 || true
+n=\${vt#tty}; chvt \$(( n == 1 ? 2 : 1 )) 2>/dev/null; chvt \$n 2>/dev/null || true
 EOF
 
     chmod a+rx ./restore-dd.sh
@@ -4866,7 +4879,6 @@ debian_40_install_gpu_accel ()
 debian_40_install_intel_edge_graphics_driver () 
 { 
     configure_intel_edge_graphics_driver "$@";
-    configure_intel_edge_graphics_driver_gpu_device "$@";
     if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
         echo "Intel edge graphics driver is installed" 1>&2;
     else
@@ -4878,6 +4890,8 @@ debian_40_install_intel_edge_graphics_driver ()
         echo "@@STEP Building tests";
         make test;
         make -C test/iegd-igt;
+        echo "@@STEP Installing driver";
+        ensure_sudo make install;
         echo "@@STEP Creating scripts";
         configure_intel_edge_graphics_driver_scripts;
         verify_intel_edge_graphics_driver_build;
@@ -5356,6 +5370,7 @@ debian_40_start_intel_edge_graphics_driver ()
     echo "@@ATTENTION SWITCHING TO IEGD";
     echo "@@ATTENTION @@BR";
     echo "@@ATTENTION Screen will go black for a few seconds.";
+    echo "@@ATTENTION Reboot if the display is not restored.";
     echo "@@ATTENTION @@BR";
     echo "@@ATTENTION @@UNTIL +$delay Switching in %s ";
     echo "@@ATTENTION @@BR";
@@ -12942,19 +12957,25 @@ uav_mission_compute_sdk_checkout ()
 validate_intel_edge_graphics_driver () 
 { 
     echo "@@STEP Running iegd_info_test";
-    ./test/iegd_info_test;
+    echo "./test/iegd_info_test";
+    ./test/iegd_info_test || return 3;
     echo "@@STEP Running iegd_mode_test";
-    ./test/iegd_mode_test;
+    echo "./test/iegd_mode_test";
+    ./test/iegd_mode_test || return 3;
     echo "@@STEP Running display_image_copy_bmp";
-    ./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp;
+    echo "./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp";
+    ./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp || return 3;
     sleep 1;
     echo "@@STEP Running play_intel_animation";
-    ./test/display-test/play_intel_animation;
+    echo "./test/display-test/play_intel_animation";
+    ./test/display-test/play_intel_animation || return 3;
     if ensure_parse_option --igt "$@"; then
         echo "@@STEP Running iegd-igt";
-        ( cd ./test/iegd-igt;
-        ./run-tests.sh;
-        ./run-tests.sh -s );
+        echo "./test/iegd-igt/run-tests.sh";
+        rc=0;
+        timeout --foreground -k 10s 10m ./test/iegd-igt/run-tests.sh || rc=$?;
+        ./test/iegd-igt/run-tests.sh -s;
+        [ $rc -eq 0 ] || return $rc;
     fi
 }
 verify_agentic_predictive_maintenance_pipeline () 
