@@ -46,7 +46,7 @@ override individual ASR settings on top of it (mapped to
 | `REGISTRY_URL` | empty | `setup.sh` trims/adds a trailing slash, combines with `PROJECT_NAME`, and exports `REGISTRY`. |
 | `PROJECT_NAME` | empty | Also normalized with trailing slash before composing `${REGISTRY_URL}${PROJECT_NAME}`. |
 | `REGISTRY` | derived | Prefix for images such as `${REGISTRY:-}pipeline-manager:${TAG:-latest}`. |
-| `TAG` | `latest` in `setup.sh`; docs example `2026.3.0-rc2` | Image tag for app images. |
+| `TAG` | `latest` in `setup.sh`; docs example `2026.3.0-rc3` | Image tag for app images. |
 | `PULL_ALWAYS` | `false` | `true` (or `setup.sh --pull-always` / `--force-pull`) adds `--pull always` to Compose `up` and to the model-download `docker run`, refreshing cached moving tags such as `latest`. Only `true`/`false`/`1`/`0` are accepted; ignored for `config`, `--stop`, `--clean-data`, and `--setenv`. |
 
 ## Model download service
