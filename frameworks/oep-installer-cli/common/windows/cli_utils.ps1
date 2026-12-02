@@ -12,6 +12,28 @@ function ConvertFrom-ActFunctionSuffix {
     return ([regex]::Replace($Name, '([a-z0-9])([A-Z])', '$1_$2')).ToLowerInvariant()
 }
 
+function EnsureSbomFormat {
+    param(
+        [string]$Key,
+        [string[]]$Values
+    )
+
+    $arrayKeys = @('pkg-list', 'apt-pref', 'yum-repo-conf', 'kernel-cmdline', 'module-list', 'install-cmdline')
+    $scalarKeys = @('component', 'repo-name', 'gpg-key', 'gpg-key-fingerprint', 'key-file', 'apt-source', 'apt-src-source', 'apt-list-file', 'apt-pref-file', 'apt-repository', 'yum-repo-file', 'schema-version', 'cli-version', 'cli-url', 'cli-sha256')
+    if ($arrayKeys -contains $Key) {
+        $formattedValue = ConvertTo-Json -InputObject @($Values) -Compress
+    }
+    elseif ($scalarKeys -contains $Key) {
+        $formattedValue = ConvertTo-Json -InputObject (($Values | ForEach-Object { [string]$_ }) -join ' ') -Compress
+    }
+    else {
+        [Console]::Error.WriteLine('Unsupported SBOM key: {0}' -f $Key)
+        return 3
+    }
+
+    Write-Output ('"{0}": {1}' -f $Key, $formattedValue)
+}
+
 function ActGet {
     param(
         [ValidateSet('init', 'prefix')]
@@ -28,10 +50,13 @@ function ActGet {
             $functions = @{}
 
             foreach ($command in Get-Command -CommandType Function -Name 'Windows[0-9][0-9]*' -ErrorAction SilentlyContinue | Sort-Object Name) {
-                if ($command.Name -match '^Windows(\d+)(Install|Remove|Start|Stop|Profile)(.+)$') {
+                if ($command.Name -match '^Windows(\d+)(Install|Remove|Start|Stop|Profile|Sbom)(.+)$') {
                     $verb = $Matches[2].ToLowerInvariant()
                     $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[3]
-                    if ($verb -eq 'profile') {
+                    if ($verb -eq 'sbom') {
+                        $functions['sbom_' + $moduleName] = $command.Name
+                    }
+                    elseif ($verb -eq 'profile') {
                         $functions['profile_' + $moduleName] = $command.Name
                         if (-not $names.Contains($moduleName)) {
                             [void]$names.Add($moduleName)
@@ -131,6 +156,147 @@ function ActExtractModules {
     return @($modules)
 }
 
+function ActGetExplicitNames {
+    param(
+        $Context,
+        [string[]]$Arguments
+    )
+
+    $names = New-Object System.Collections.ArrayList
+    foreach ($argument in @($Arguments)) {
+        if ($argument -like '--*' -and $argument.Length -gt 2) {
+            $candidate = $argument.Substring(2)
+            if (($Context.Names -contains $candidate) -and (-not $names.Contains($candidate))) {
+                [void]$names.Add($candidate)
+            }
+        }
+        elseif (($Context.Names -contains $argument) -and (-not $names.Contains($argument))) {
+            [void]$names.Add($argument)
+        }
+    }
+
+    return @($names)
+}
+
+function ActReadStateArray {
+    param(
+        [string]$FileName
+    )
+
+    $path = Join-Path (EnsureProjectPath) $FileName
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return @()
+    }
+
+    try {
+        $json = Get-Content -LiteralPath $path -Raw -ErrorAction Stop
+        $values = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+        foreach ($value in @($values)) {
+            if ($value -is [string]) {
+                Write-Output $value
+            }
+        }
+    }
+    catch {
+        [Console]::Error.WriteLine('Could not read installer state file: {0}' -f $path)
+        return @()
+    }
+}
+
+function ActWriteStateArray {
+    param(
+        [string]$FileName,
+        [string[]]$Values
+    )
+
+    $path = Join-Path (EnsureProjectPath) $FileName
+    $temporaryPath = '{0}.{1}.tmp' -f $path, $PID
+    try {
+        $json = ConvertTo-Json -InputObject @($Values) -Compress
+        Set-Content -LiteralPath $temporaryPath -Value $json -Encoding UTF8
+        Move-Item -LiteralPath $temporaryPath -Destination $path -Force
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporaryPath) {
+            Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function ActGetStateNames {
+    param(
+        $Context,
+        [string]$StateName
+    )
+
+    $stateRoot = Join-Path (EnsureProjectPath) $StateName
+    if (-not (Test-Path -LiteralPath $stateRoot -PathType Container)) {
+        return @()
+    }
+
+    $names = New-Object System.Collections.ArrayList
+    foreach ($directory in Get-ChildItem -LiteralPath $stateRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name) {
+        if (($Context.Modules -contains $directory.Name) -and (-not $names.Contains($directory.Name))) {
+            [void]$names.Add($directory.Name)
+        }
+    }
+    return @($names)
+}
+
+function ActGetSavedModules {
+    param(
+        $Context
+    )
+
+    $names = New-Object System.Collections.ArrayList
+    foreach ($name in @(ActReadStateArray -FileName 'modules.json')) {
+        if (($Context.Names -contains $name) -and (-not $names.Contains($name))) {
+            [void]$names.Add($name)
+        }
+    }
+    return @($names)
+}
+
+function ActGetInstalledParents {
+    param(
+        $Context,
+        [string]$ModuleName,
+        [string[]]$RemovalSet
+    )
+
+    $parents = New-Object System.Collections.ArrayList
+    foreach ($installedName in @(ActGetStateNames -Context $Context -StateName 'installed')) {
+        if (($RemovalSet -contains $installedName) -or (-not $Context.Functions.ContainsKey('remove_' + $installedName))) {
+            continue
+        }
+
+        $dependencies = @(ActExpandModules -Context $Context -ActName 'install' -Modules @($installedName) -Arguments @())
+        if (($dependencies -contains $ModuleName) -and (-not $parents.Contains($installedName))) {
+            [void]$parents.Add($installedName)
+        }
+    }
+    return @($parents)
+}
+
+function ActGetResumeCommand {
+    return @(ActReadStateArray -FileName 'resume.json')
+}
+
+function ActSaveResumeCommand {
+    param(
+        [string[]]$Arguments
+    )
+
+    ActWriteStateArray -FileName 'resume.json' -Values $Arguments
+}
+
+function ActClearResumeCommand {
+    $path = Join-Path (EnsureProjectPath) 'resume.json'
+    if (Test-Path -LiteralPath $path) {
+        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function ActExtractArgs {
     param(
         $Context,
@@ -205,41 +371,33 @@ function ActResolveArgs {
         [string[]]$Arguments
     )
 
-    if ($ActName -ne 'stop') {
+    if (@(ActGetExplicitNames -Context $Context -Arguments $Arguments).Count -gt 0) {
         return @($Arguments)
     }
 
-    $hasExplicitModules = $false
-    $seenOption = $false
-    for ($argumentIndex = 0; $argumentIndex -lt $Arguments.Count; $argumentIndex++) {
-        $argument = [string]$Arguments[$argumentIndex]
-        if ($argument -like '--*') {
-            if ($Context.Names -contains $argument.Substring(2)) {
-                $hasExplicitModules = $true
-                break
-            }
-            $seenOption = $true
-            continue
-        }
-        if ($argument.StartsWith('-')) {
-            $seenOption = $true
-            continue
-        }
-        if ((-not $seenOption) -and ($Context.Names -contains $argument)) {
-            $hasExplicitModules = $true
-            break
-        }
-    }
-
-    if ($hasExplicitModules) {
-        return @($Arguments)
-    }
-
-    $stateRoot = Join-Path (EnsureProjectPath) 'states'
     $resolvedArgs = New-Object System.Collections.ArrayList
-    if (Test-Path $stateRoot) {
-        foreach ($directory in Get-ChildItem -Path $stateRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name) {
-            [void]$resolvedArgs.Add($directory.Name)
+    switch ($ActName) {
+        'remove' {
+            if ($Arguments -contains '--remove-all') {
+                foreach ($name in @(ActGetStateNames -Context $Context -StateName 'installed')) { [void]$resolvedArgs.Add($name) }
+            }
+            else {
+                foreach ($name in @(ActGetSavedModules -Context $Context)) { [void]$resolvedArgs.Add($name) }
+            }
+        }
+        'stop' {
+            if ($Arguments -contains '--stop-all') {
+                foreach ($name in @(ActGetStateNames -Context $Context -StateName 'states')) { [void]$resolvedArgs.Add($name) }
+            }
+            else {
+                foreach ($name in @(ActGetSavedModules -Context $Context)) { [void]$resolvedArgs.Add($name) }
+                if ($resolvedArgs.Count -eq 0) {
+                    foreach ($name in @(ActGetStateNames -Context $Context -StateName 'states')) { [void]$resolvedArgs.Add($name) }
+                }
+            }
+        }
+        default {
+            foreach ($name in @(ActGetSavedModules -Context $Context)) { [void]$resolvedArgs.Add($name) }
         }
     }
     foreach ($argument in @($Arguments)) {
@@ -264,6 +422,12 @@ function ActHelper {
         Write-Output ('{0} options:' -f $actName)
         Write-Output '  --dry-run       dry-run operations'
         Write-Output '  --continue      ignore errors and proceed to the end'
+        if ($actName -eq 'remove') {
+            Write-Output '  --remove-all    remove all previously installed components'
+        }
+        elseif ($actName -eq 'stop') {
+            Write-Output '  --stop-all      stop all previously started components'
+        }
         if ($actName -eq 'install') {
             $handlers = @(ActGet -Operation 'prefix' -Prefix ($actName + '_') -Context $Context)
             if ($handlers.Count -gt 0) {
@@ -275,21 +439,20 @@ function ActHelper {
         return 0
     }
 
-    $requestedNames = New-Object System.Collections.ArrayList
-    foreach ($argument in @($Arguments)) {
-        if ((-not $argument.StartsWith('-')) -and ($Context.Names -contains $argument)) {
-            if (-not $requestedNames.Contains($argument)) {
-                [void]$requestedNames.Add($argument)
-            }
+    $explicitNames = @(ActGetExplicitNames -Context $Context -Arguments $Arguments)
+    if (($actName -eq 'install') -and ($Arguments -contains '--reinstall')) {
+        $explicitInstallNames = @($explicitNames | Where-Object { $Context.Functions.ContainsKey('install_' + $_) })
+        if ($explicitInstallNames.Count -eq 0) {
+            [Console]::Error.WriteLine('--reinstall requires at least one explicitly named component')
+            return 3
         }
     }
-    foreach ($argument in @(ActExtractModules -Context $Context -ActName $actName -Arguments $Arguments)) {
-        if (-not $requestedNames.Contains($argument)) {
-            [void]$requestedNames.Add($argument)
-        }
-    }
+    $resolvedArguments = @(ActResolveArgs -Context $Context -ActName $actName -Arguments $Arguments)
+    $requestedNames = @(ActGetExplicitNames -Context $Context -Arguments $resolvedArguments)
+    $removeAll = ($actName -eq 'remove') -and ($Arguments -contains '--remove-all')
+    $stopAll = ($actName -eq 'stop') -and ($Arguments -contains '--stop-all')
 
-    $handles = @(ActFindDeps -Context $Context -ActName $actName -Names @($requestedNames) -Arguments $Arguments)
+    $handles = @(ActFindDeps -Context $Context -ActName $actName -Names $requestedNames -Arguments $resolvedArguments)
     if ($handles.Count -eq 0) {
         [Console]::Error.WriteLine('Component not found')
         return 3
@@ -302,11 +465,22 @@ function ActHelper {
         $orderedHandles = @($handles | Sort-Object @{ Expression = { if ($_ -match '^Windows(\d+)') { [int]$Matches[1] } else { 9999 } } }, @{ Expression = { $_ } })
     }
 
-    $continueOnError = $Arguments -contains '--continue'
-    $dryRun = $Arguments -contains '--dry-run'
+    $resolvedModuleNames = New-Object System.Collections.ArrayList
+    foreach ($handler in $handles) {
+        if ([string]$handler -match '^Windows\d+(?:Install|Remove|Start|Stop)(.+)$') {
+            $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
+            if (-not $resolvedModuleNames.Contains($moduleName)) {
+                [void]$resolvedModuleNames.Add($moduleName)
+            }
+        }
+    }
+    $removalSet = @(ActExpandModules -Context $Context -ActName 'remove' -Modules $requestedNames -Arguments $resolvedArguments)
+
+    $continueOnError = $resolvedArguments -contains '--continue'
+    $dryRun = $resolvedArguments -contains '--dry-run'
     $projectPath = EnsureProjectPath
-    $commandLine = ($actName + ' ' + (($Arguments | ForEach-Object { [string]$_ }) -join ' ')).Trim()
-    $result = 0
+    $commandLine = ($actName + ' ' + (($resolvedArguments | ForEach-Object { [string]$_ }) -join ' ')).Trim()
+    $operationResult = [pscustomobject]@{ ExitCode = 0 }
 
     & {
         foreach ($handler in $orderedHandles) {
@@ -315,9 +489,27 @@ function ActHelper {
             }
 
             $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[3]
-            $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($requestedNames) -Arguments $Arguments
-            $invokeArgs = @($argumentSplit.GlobalArgs + $argumentSplit.ModuleArgs)
+            $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($resolvedModuleNames) -Arguments $resolvedArguments
+            $globalHandlerArgs = @($argumentSplit.GlobalArgs | Where-Object { $_ -ne '--reinstall' })
+            $moduleHandlerArgs = @($argumentSplit.ModuleArgs)
+            if (($actName -eq 'install') -and ($resolvedArguments -contains '--reinstall') -and ($explicitNames -contains $moduleName) -and ($moduleHandlerArgs -notcontains '--reinstall')) {
+                $moduleHandlerArgs += '--reinstall'
+            }
+            $invokeArgs = @($globalHandlerArgs + @($resolvedModuleNames) + '--' + $moduleHandlerArgs)
             $statePath = Join-Path (Join-Path $projectPath 'states') $moduleName
+            $installedPath = Join-Path (Join-Path $projectPath 'installed') $moduleName
+
+            if (($actName -eq 'remove') -and (-not $removeAll)) {
+                $installedParents = @(ActGetInstalledParents -Context $Context -ModuleName $moduleName -RemovalSet $removalSet)
+                if ($installedParents.Count -gt 0) {
+                    Write-Output ('@@COMP {0}' -f $moduleName)
+                    [Console]::Error.WriteLine('Required by {0}. Remove the dependent components in the same command, or use --remove-all.' -f ($installedParents -join ', '))
+                    Write-Output ('@@FAIL {0}' -f $moduleName)
+                    $operationResult.ExitCode = 1
+                    if (-not $continueOnError) { break }
+                    continue
+                }
+            }
 
             if ($dryRun) {
                 Write-Output ('@@COMP {0}' -f $moduleName)
@@ -334,15 +526,23 @@ function ActHelper {
             $previousErrorActionPreference = $ErrorActionPreference
             try {
                 $ErrorActionPreference = 'Stop'
-                foreach ($line in @(& $handler -Arguments @invokeArgs)) {
-                    if ($null -ne $line) {
-                        Write-Output ([string]$line)
-                    }
+                $handlerExitCode = Invoke-InstallerCommand -ScriptBlock {
+                    param($FunctionName, $HandlerArguments)
+                    & $FunctionName -Arguments $HandlerArguments
+                } -ArgumentList @($handler, $invokeArgs)
+                if ($handlerExitCode -ne 0) {
+                    throw ('Component handler exited with code {0}.' -f $handlerExitCode)
+                }
+                if ($actName -eq 'install') {
+                    [void](New-Item -ItemType Directory -Path $installedPath -Force)
                 }
                 if (($actName -eq 'stop') -or ($actName -eq 'remove')) {
                     if (Test-Path $statePath) {
                         Remove-Item -Path $statePath -Force -Recurse -ErrorAction SilentlyContinue
                     }
+                }
+                if ($actName -eq 'remove' -and (Test-Path $installedPath)) {
+                    Remove-Item -Path $installedPath -Force -Recurse -ErrorAction SilentlyContinue
                 }
                 Write-Output ('@@OK {0}' -f $moduleName)
             }
@@ -351,7 +551,7 @@ function ActHelper {
                     Write-Output $_.Exception.Message
                 }
                 Write-Output ('@@FAIL {0}' -f $moduleName)
-                $result = 1
+                $operationResult.ExitCode = 1
                 if (-not $continueOnError) {
                     break
                 }
@@ -362,5 +562,14 @@ function ActHelper {
         }
     } | ActSequentialLogs -ProjectPath $projectPath -CommandLine $commandLine
 
-    return $result
+    if (-not $dryRun) {
+        if ($explicitNames.Count -gt 0) {
+            ActWriteStateArray -FileName 'modules.json' -Values $explicitNames
+        }
+        if ($removeAll -and ($operationResult.ExitCode -eq 0)) {
+            ActWriteStateArray -FileName 'modules.json' -Values @()
+        }
+    }
+
+    return $operationResult.ExitCode
 }
