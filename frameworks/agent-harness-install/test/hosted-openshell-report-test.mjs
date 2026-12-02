@@ -29,6 +29,7 @@ test("GitHub discovery supports tokenless reads and reports HTTP and write-token
     await assert.rejects(githubRequest("POST", "/repos/example/repo/pulls", {}), /GH_TOKEN is required/);
     globalThis.fetch = async () => ({ok: false, status: 403});
     await assert.rejects(githubRequest("GET", "/repos/ai-openshell/openshell/releases/latest"), /GitHub API GET .* failed: 403/);
+    process.env.GH_TOKEN = "test-token";
     globalThis.fetch = async () => ({ok: false, status: 422, json: async () => ({message: "Validation Failed",
       errors: [{resource: "Reference", code: "already_exists"}]})});
     await assert.rejects(githubRequest("POST", "/repos/example/repo/git/refs", {}),
@@ -99,7 +100,7 @@ test("validated main rejects AHI and workflow changes after acceptance", async (
         {status: "ahead", merge_base_commit: {sha: baseCommit}, files: [{filename}]}), /Acceptance is stale/);
 });
 
-test("upgrade publisher does not create a branch when main changed relevant files", async () => {
+test("upgrade publisher dispatches fresh acceptance when main changed relevant files", async () => {
   const input = upgradeFixture();
   const calls = [];
   await assert.rejects(publishOpenShellUpgrade(input, async (method, resource, body) => {
@@ -108,9 +109,12 @@ test("upgrade publisher does not create a branch when main changed relevant file
     if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: "d".repeat(40)}};
     if (resource.includes("/compare/")) return {status: "ahead", merge_base_commit: {sha: input.baseCommit},
       files: [{filename: "frameworks/agent-harness-install/scripts/lib/agents.sh"}]};
+    if (resource.endsWith("/dispatches")) return null;
     return null;
-  }), /Acceptance is stale/);
+  }), /dispatched fresh validation retry 1\/2/);
   assert.equal(calls.some(call => call.method === "POST" && call.resource.endsWith("/git/refs")), false);
+  assert.deepEqual(calls.find(call => call.method === "POST" && call.resource.endsWith("/dispatches")).body,
+    {ref: "main", inputs: {stale_retry_count: "1"}});
 });
 
 test("upgrade publisher reuses an existing open PR without writing a branch", async () => {
@@ -180,8 +184,9 @@ test("upgrade publisher tolerates unrelated main advances", async () => {
   assert.match(pr.body.body, new RegExp(`Upgrade branch base: ${currentMain}`));
 });
 
-test("upgrade publisher reruns validation when main changes relevant AHI files", async () => {
+test("upgrade publisher stops when the stale-acceptance retry budget is exhausted", async () => {
   const input = upgradeFixture();
+  input.retryCount = 2;
   const calls = [];
   await assert.rejects(publishOpenShellUpgrade(input, async (method, resource, body) => {
     calls.push({method, resource, body});
@@ -190,7 +195,8 @@ test("upgrade publisher reruns validation when main changes relevant AHI files",
     if (resource.includes("/compare/")) return {status: "ahead", merge_base_commit: {sha: input.baseCommit},
       files: [{filename: "frameworks/agent-harness-install/scripts/lib/agents.sh"}]};
     return null;
-  }), /Acceptance is stale/);
+  }), /stale after 2 automatic retries/);
+  assert.equal(calls.some(call => call.method === "POST" && call.resource.endsWith("/dispatches")), false);
   assert.equal(calls.some(call => call.method === "POST" && call.resource.endsWith("/git/refs")), false);
 });
 
@@ -211,8 +217,9 @@ test("upgrade publisher removes its own branch if relevant main files change dur
     if (resource.includes("/compare/")) return {status: "ahead", merge_base_commit: {sha: input.baseCommit},
       files: [{filename: "frameworks/agent-harness-install/scripts/lib/openshell.sh"}]};
     if (method === "PUT") return {commit: {sha: pinCommit}};
+    if (resource.endsWith("/dispatches")) return null;
     return {};
-  }), /Acceptance is stale/);
+  }), /dispatched fresh validation retry 1\/2/);
   assert.ok(calls.some(call => call.method === "DELETE" && call.resource.endsWith("/git/refs/heads/automation/openshell-0.1.10")));
   assert.equal(calls.some(call => call.method === "POST" && call.resource.endsWith("/pulls")), false);
 });

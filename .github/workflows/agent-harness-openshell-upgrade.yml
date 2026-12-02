@@ -17,6 +17,12 @@ on:
   schedule:
     - cron: '41 3 * * 2'
   workflow_dispatch:
+    inputs:
+      stale_retry_count:
+        description: Automatic retry count after acceptance is invalidated
+        required: false
+        type: number
+        default: 0
 
 permissions: {}
 
@@ -75,6 +81,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write
       pull-requests: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -86,6 +93,7 @@ jobs:
       - name: Commit verified pins and open upgrade PR
         env:
           GH_TOKEN: ${{ github.token }}
+          STALE_RETRY_COUNT: ${{ github.event.inputs.stale_retry_count || '0' }}
           CANDIDATE_VERSION: ${{ needs.discovery.outputs.version }}
           CANDIDATE_CHECKSUM: ${{ needs.discovery.outputs.checksum }}
           CANDIDATE_RELEASE_COMMIT: ${{ needs.discovery.outputs.releaseCommit }}
