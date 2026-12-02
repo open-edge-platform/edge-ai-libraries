@@ -2,8 +2,9 @@
 
 This guide walks you through the **Video Captioning VLM** predefined pipeline. It uses the `gvagenai`
 DL Streamer element together with a vision-language model (VLM) to generate concise, scene-level natural-language
-captions from sampled frames of an input video. Unlike the classic detection/classification pipelines, this
-pipeline produces *metadata-only* output (JSON Lines) — there is no rendered output video.
+captions from sampled frames of an input video. The captions are written as JSON Lines metadata by a dedicated
+VLM branch, while a parallel video branch provides the output video or live preview with the captions shown next
+to it.
 
 ## Step 1. Navigate to the predefined pipeline
 
