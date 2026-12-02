@@ -150,6 +150,28 @@ To stop everything: `./setup_docker.sh --down`.
 > [!NOTE]
 > `--light` is the equivalent of `docker compose up -d --no-deps multilevel-video-understanding` plus a readiness probe of the configured endpoint — use the raw command if you prefer to manage the serving entirely yourself.
 
+## Uninstallation
+
+To stop and remove the containers, the network, and the named volumes, run:
+
+```bash
+./setup_docker.sh --down
+```
+
+Host files such as the downloaded model weights (`HF_HOME`) are not deleted.
+
+> [!NOTE]
+> After `--down`, `free` may still show high memory usage.
+> This is expected: the GPU driver keeps freed pages in a pool, and this memory is reusable, so you can ignore it.
+> To release it immediately, reboot, or run the following from an SSH session or a TTY:
+>
+> ```bash
+> bash scripts/helpers/release_gpu_memory.sh --reload-gpu --hard
+> ```
+>
+> This stops all Docker containers and the desktop (unsaved work is lost), reloads the GPU driver, and restores the desktop; log in again afterwards.
+> If the driver is still in use, reboot instead.
+
 ## Microservice Usage Examples
 
 Below are examples of how to use the API with curl.
