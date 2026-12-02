@@ -436,6 +436,12 @@ validation runs that latest candidate without write permissions. A push to
 `main`, the weekly schedule, or manual dispatch runs the same acceptance; only
 a successful latest-candidate run on `main` can commit the version/checksum pin
 and create an upgrade PR. The workflow does not replay historical releases.
+If `main` advances during validation, unrelated changes are tolerated and the
+upgrade branch uses the newer base. Changes to AHI or its OpenShell workflows,
+divergent history, or incomplete comparison results fail closed and require
+fresh acceptance. If a relevant change races with branch creation, cleanup
+deletes only the temporary branch if it still points at this run's own pin
+commit; it never deletes a branch that another actor has advanced.
 
 The schedule then runs without manual intervention. GitHub scheduling can be
 delayed; public-repository schedules can also be disabled after prolonged
