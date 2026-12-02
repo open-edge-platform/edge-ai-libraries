@@ -62,6 +62,6 @@ debian_40_remove_intel_edge_graphics_driver () {
   cd "$workspace" && {
     [ ! -x restore-dd.sh ] || ensure_sudo ./restore-dd.sh
   } || true
-  ensure_rm "$workspace" /lib/firmware/$driver_name
+  ensure_rm "$workspace"
 }
 
