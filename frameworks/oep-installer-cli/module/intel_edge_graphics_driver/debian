@@ -20,6 +20,9 @@ debian_40_install_intel_edge_graphics_driver () {
     make test
     make -C test/iegd-igt
 
+    echo "@@STEP Installing driver"
+    ensure_sudo make install 
+
     echo "@@STEP Creating scripts"
     configure_intel_edge_graphics_driver_scripts
 
