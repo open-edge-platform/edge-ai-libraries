@@ -50,8 +50,7 @@ services:
     volumes:
       - ./mosquitto:/mosquitto/config:ro
     ports:
-      - "${MQTT_PORT:-1883}:1883"
-    networks:
+      - "127.0.0.1:${MQTT_PORT:-1883}:1883" # MQTT is internal-only; bind to localhost, not all host interfaces    networks:
       - app_network
     restart: unless-stopped
 
@@ -211,6 +210,9 @@ services:
 
     # Volume mounts
     volumes:
+      # REST API source/destination file paths are restricted to this directory
+      # (see dlsps2/README.md#security-considerations); mount custom media as a
+      # subfolder here, e.g. "/host/videos:/home/pipeline-server/resources/videos".
       - ../resources:/home/pipeline-server/resources/
       - /run/udev:/run/udev:ro
       - /dev:/dev

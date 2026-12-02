@@ -127,7 +127,7 @@ The key components of the Video Summarization mode are as follows:
 
     **Data-handling microservices**
 
-   - [Multimodal data preparation](https://github.com/open-edge-platform/edge-ai-libraries/blob/release-2026.3.0/microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/README.md)
+   - [Multimodal data preparation](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/multimodal-data-preparation/index.html)
 
    See the respective documentation for details.
 
