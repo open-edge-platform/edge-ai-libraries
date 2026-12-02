@@ -273,19 +273,15 @@ async def get_default_video_recordings():
         statuses = dict(_default_video_download_status)
     for recording in manager.get_default_recordings():
         filename = recording["filename"]
-        hostname = (urlparse(recording["url"]).hostname or "").lower()
-        is_pexels = hostname == "pexels.com" or hostname.endswith(".pexels.com")
-        is_openvino = hostname == "openvinotoolkit.org" or hostname.endswith(
-            ".openvinotoolkit.org"
-        )
-        is_github = hostname == "github.com" or hostname.endswith(".github.com")
+        hostname = urlparse(recording["url"]).hostname or ""
+        is_pexels = hostname.lower().endswith(".pexels.com")
         source = (
             "Pexels"
             if is_pexels
             else "OpenVINO"
-            if is_openvino
+            if hostname.endswith("openvinotoolkit.org")
             else "GitHub"
-            if is_github
+            if hostname.endswith("github.com")
             else hostname
         )
         # A file being moved into place is visible before the download finishes.
