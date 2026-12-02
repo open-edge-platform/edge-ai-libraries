@@ -52,6 +52,28 @@ export async function discoverOpenShellRelease(source, {getJson, getBytes}) {
   return {available: true, version, checksum, releaseCommit: commit.sha};
 }
 
+export async function resolveValidatedMain(repository, validatedCommit, request) {
+  const repo = `/repos/${repository}`;
+  const main = await request("GET", `${repo}/git/ref/heads/main`);
+  const mainSha = main?.object?.sha;
+  if (typeof mainSha !== "string" || !/^[a-f0-9]{40}$/.test(mainSha))
+    throw Error("Could not resolve current main commit");
+  if (mainSha === validatedCommit) return mainSha;
+  const comparison = await request("GET", `${repo}/compare/${validatedCommit}...${mainSha}?per_page=100`);
+  if (comparison.status !== "ahead" || comparison.merge_base_commit?.sha !== validatedCommit)
+    throw Error("Main history diverged after acceptance; rerun validation");
+  if (!Array.isArray(comparison.files) || comparison.files.length >= 100)
+    throw Error("Could not safely inspect all changes on main after acceptance; rerun validation");
+  const relevant = comparison.files.map(file => file.filename).filter(file =>
+    file.startsWith("frameworks/agent-harness-install/") ||
+    [".github/workflows/agent-harness-openshell-hosted.yml",
+      ".github/workflows/agent-harness-openshell-upgrade.yml",
+      ".github/workflows/agent-harness-openshell.yml"].includes(file));
+  if (relevant.length)
+    throw Error(`Acceptance is stale; rerun validation after main changed: ${relevant.join(", ")}`);
+  return mainSha;
+}
+
 export async function publishOpenShellUpgrade({repository, baseCommit, source, version, checksum, releaseCommit, runId}, request) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[a-f0-9]{40}$/.test(baseCommit) ||
       !/^[a-f0-9]{40}$/.test(releaseCommit) || !/^[0-9]+$/.test(runId)) throw Error("Invalid upgrade metadata");
@@ -63,23 +85,32 @@ export async function publishOpenShellUpgrade({repository, baseCommit, source, v
   const existing = await request("GET", `${repo}/pulls?${query}`);
   if (!Array.isArray(existing)) throw Error("Invalid pull request response");
   if (existing.length) return {existing: true, url: existing[0].html_url};
-  const base = await request("GET", `${repo}/git/ref/heads/main`);
-  if (base?.object?.sha !== baseCommit) throw Error("Main changed after acceptance; rerun validation");
+  const branchBase = await resolveValidatedMain(repository, baseCommit, request);
   if (await request("GET", `${repo}/git/ref/heads/${branch}`, undefined, true))
     throw Error("Upgrade branch already exists without an open PR; manual review required");
-  await request("POST", `${repo}/git/refs`, {ref: `refs/heads/${branch}`, sha: baseCommit});
+  await request("POST", `${repo}/git/refs`, {ref: `refs/heads/${branch}`, sha: branchBase});
   const file = "frameworks/agent-harness-install/scripts/lib/openshell.sh";
   const bytes = Buffer.from(source);
   const blob = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
-  await request("PUT", `${repo}/contents/${file}`, {
+  const pinUpdate = await request("PUT", `${repo}/contents/${file}`, {
     message: `chore(agent-harness): upgrade OpenShell to ${version}`,
     content: Buffer.from(updated).toString("base64"), sha: blob, branch
   });
-  const current = await request("GET", `${repo}/git/ref/heads/main`);
-  if (current?.object?.sha !== baseCommit) throw Error("Main changed after acceptance; review the generated branch and rerun validation");
+  const pinCommit = pinUpdate?.commit?.sha;
+  if (typeof pinCommit !== "string" || !/^[a-f0-9]{40}$/.test(pinCommit))
+    throw Error("GitHub did not return the generated pin commit SHA");
+  try {
+    await resolveValidatedMain(repository, baseCommit, request);
+  } catch (error) {
+    const ref = await request("GET", `${repo}/git/ref/heads/${branch}`);
+    if (ref?.object?.sha === pinCommit)
+      await request("DELETE", `${repo}/git/refs/heads/${branch}`);
+    throw error;
+  }
   const body = [
     `Updates the OpenShell version and installer SHA-256 to ${version}.`, "",
     `- Validated AHI commit: ${baseCommit}`,
+    `- Upgrade branch base: ${branchBase}`,
     `- OpenShell release commit: ${releaseCommit}`,
     `- Installer SHA-256: ${checksum}`,
     `- Passing live acceptance and artifacts: https://github.com/${repository}/actions/runs/${runId}`, "",
@@ -115,7 +146,16 @@ export async function githubRequest(method, resource, body, allowMissing = false
     signal: AbortSignal.timeout(30000)
   });
   if (allowMissing && response.status === 404) return null;
-  if (!response.ok) throw Error(`GitHub API ${method} ${resource.split("?")[0]} failed: ${response.status}`);
+  if (response.status === 204) return null;
+  if (!response.ok) {
+    const errorBody = await response.json().catch(() => null);
+    const details = [
+      errorBody?.message,
+      ...(Array.isArray(errorBody?.errors) ? errorBody.errors.map(item => typeof item === "string" ? item :
+        [item.resource, item.field, item.code, item.message].filter(value => typeof value === "string").join(" ")) : [])
+    ].filter(value => typeof value === "string" && value.length > 0).join("; ").replace(/\s+/g, " ").slice(0, 500);
+    throw Error(`GitHub API ${method} ${resource.split("?")[0]} failed: ${response.status}${details ? `: ${details}` : ""}`);
+  }
   return response.json();
 }
 
