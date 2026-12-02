@@ -9,6 +9,23 @@ import {fileURLToPath, pathToFileURL} from "node:url";
 import {validateRuntimeTap} from "./tap-summary.mjs";
 
 export const stages = ["preflight", "prepare", "integration", "uninstall"];
+const MAX_STALE_ACCEPTANCE_RETRIES = 2;
+
+function staleAcceptanceError(message) {
+  const error = Error(message);
+  error.code = "STALE_ACCEPTANCE";
+  return error;
+}
+
+async function dispatchFreshAcceptance(repository, retryCount, request) {
+  if (retryCount >= MAX_STALE_ACCEPTANCE_RETRIES)
+    throw Error(`Acceptance remained stale after ${retryCount} automatic retries`);
+  const nextRetryCount = retryCount + 1;
+  await request("POST", `/repos/${repository}/actions/workflows/agent-harness-openshell-upgrade.yml/dispatches`, {
+    ref: "main", inputs: {stale_retry_count: String(nextRetryCount)}
+  });
+  throw Error(`Acceptance became stale; dispatched fresh validation retry ${nextRetryCount}/${MAX_STALE_ACCEPTANCE_RETRIES}`);
+}
 
 export function candidatePins(source, version, checksum) {
   if (typeof version !== "string" || version.length > 128 ||
@@ -61,22 +78,24 @@ export async function resolveValidatedMain(repository, validatedCommit, request)
   if (mainSha === validatedCommit) return mainSha;
   const comparison = await request("GET", `${repo}/compare/${validatedCommit}...${mainSha}?per_page=100`);
   if (comparison.status !== "ahead" || comparison.merge_base_commit?.sha !== validatedCommit)
-    throw Error("Main history diverged after acceptance; rerun validation");
+    throw staleAcceptanceError("Main history diverged after acceptance; fresh validation is required");
   if (!Array.isArray(comparison.files) || comparison.files.length >= 100)
-    throw Error("Could not safely inspect all changes on main after acceptance; rerun validation");
+    throw staleAcceptanceError("Could not safely inspect all changes on main after acceptance; fresh validation is required");
   const relevant = comparison.files.map(file => file.filename).filter(file =>
     file.startsWith("frameworks/agent-harness-install/") ||
     [".github/workflows/agent-harness-openshell-hosted.yml",
       ".github/workflows/agent-harness-openshell-upgrade.yml",
       ".github/workflows/agent-harness-openshell.yml"].includes(file));
   if (relevant.length)
-    throw Error(`Acceptance is stale; rerun validation after main changed: ${relevant.join(", ")}`);
+    throw staleAcceptanceError(`Acceptance is stale after main changed: ${relevant.join(", ")}`);
   return mainSha;
 }
 
-export async function publishOpenShellUpgrade({repository, baseCommit, source, version, checksum, releaseCommit, runId}, request) {
+export async function publishOpenShellUpgrade({repository, baseCommit, source, version, checksum, releaseCommit, runId, retryCount = 0}, request) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[a-f0-9]{40}$/.test(baseCommit) ||
-      !/^[a-f0-9]{40}$/.test(releaseCommit) || !/^[0-9]+$/.test(runId)) throw Error("Invalid upgrade metadata");
+      !/^[a-f0-9]{40}$/.test(releaseCommit) || !/^[0-9]+$/.test(runId) ||
+      !Number.isInteger(retryCount) || retryCount < 0 || retryCount > MAX_STALE_ACCEPTANCE_RETRIES)
+    throw Error("Invalid upgrade metadata");
   const updated = candidatePins(source, version, checksum);
   const [owner] = repository.split("/");
   const repo = `/repos/${repository}`;
@@ -85,7 +104,13 @@ export async function publishOpenShellUpgrade({repository, baseCommit, source, v
   const existing = await request("GET", `${repo}/pulls?${query}`);
   if (!Array.isArray(existing)) throw Error("Invalid pull request response");
   if (existing.length) return {existing: true, url: existing[0].html_url};
-  const branchBase = await resolveValidatedMain(repository, baseCommit, request);
+  let branchBase;
+  try {
+    branchBase = await resolveValidatedMain(repository, baseCommit, request);
+  } catch (error) {
+    if (error.code === "STALE_ACCEPTANCE") await dispatchFreshAcceptance(repository, retryCount, request);
+    throw error;
+  }
   if (await request("GET", `${repo}/git/ref/heads/${branch}`, undefined, true))
     throw Error("Upgrade branch already exists without an open PR; manual review required");
   await request("POST", `${repo}/git/refs`, {ref: `refs/heads/${branch}`, sha: branchBase});
@@ -105,6 +130,7 @@ export async function publishOpenShellUpgrade({repository, baseCommit, source, v
     const ref = await request("GET", `${repo}/git/ref/heads/${branch}`);
     if (ref?.object?.sha === pinCommit)
       await request("DELETE", `${repo}/git/refs/heads/${branch}`);
+    if (error.code === "STALE_ACCEPTANCE") await dispatchFreshAcceptance(repository, retryCount, request);
     throw error;
   }
   const body = [
@@ -148,7 +174,7 @@ export async function githubRequest(method, resource, body, allowMissing = false
   if (allowMissing && response.status === 404) return null;
   if (response.status === 204) return null;
   if (!response.ok) {
-    const errorBody = await response.json().catch(() => null);
+    const errorBody = typeof response.json === "function" ? await response.json().catch(() => null) : null;
     const details = [
       errorBody?.message,
       ...(Array.isArray(errorBody?.errors) ? errorBody.errors.map(item => typeof item === "string" ? item :
@@ -329,7 +355,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       repository: process.env.GITHUB_REPOSITORY, baseCommit: process.env.GITHUB_SHA,
       source: fs.readFileSync(args[0], "utf8"), version: process.env.CANDIDATE_VERSION,
       checksum: process.env.CANDIDATE_CHECKSUM, releaseCommit: process.env.CANDIDATE_RELEASE_COMMIT,
-      runId: process.env.GITHUB_RUN_ID
+      runId: process.env.GITHUB_RUN_ID, retryCount: Number(process.env.STALE_RETRY_COUNT ?? "0")
     }, githubRequest);
     console.log(`${result.existing ? "Existing" : "Created"} upgrade PR: ${result.url}`);
   }
