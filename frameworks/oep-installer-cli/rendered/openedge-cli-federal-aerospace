@@ -2482,7 +2482,7 @@ configure_linux_tools ()
 }
 configure_npu_accel () 
 { 
-    version="$(ensure_parse_value_option version --version=1.38.0 "$@")";
+    version="$(ensure_parse_value_option version --version=1.39.1 "$@")";
     repository=https://api.github.com/repos/intel/linux-npu-driver;
     releases=https://github.com/intel/linux-npu-driver/releases;
     workspace="$(ensure_project_path)/npu"
@@ -4501,13 +4501,16 @@ debian_99_remove_uncrewed_aerial_vehicle_blueprint ()
 }
 ensure_apt () 
 { 
-    while fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock > /dev/null 2>&1; do
-        echo "Waiting for apt/unattended-upgrades to finish..." 1>&2;
-        sleep 5;
-    done;
+    if command -v fuser > /dev/null 2>&1; then
+        while ensure_sudo fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock > /dev/null 2>&1; do
+            echo "Waiting for apt/unattended-upgrades to finish..." 1>&2;
+            sleep 5;
+        done;
+    fi;
+    local lock_option="-o DPkg::Lock::Timeout=600";
     case "$1" in 
         update)
-            [[ "$(ensure_prop get apt_update)" = "true" && " $* " != *" -y "* ]] || ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get "$@";
+            [[ "$(ensure_prop get apt_update)" = "true" && " $* " != *" -y "* ]] || ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $lock_option "$@";
             ensure_prop set apt_update true
         ;;
         autoremove | remove | purge)
@@ -4524,13 +4527,13 @@ ensure_apt ()
             if [ ${#package_list[*]} -gt 0 ]; then
                 local valid_packages=($(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${package_list[@]}" 2> /dev/null | awk '$1!="not-installed"{print $2}'));
                 if [ ${#valid_packages[*]} -gt 0 ]; then
-                    ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $1 -y ${options[*]} ${valid_packages[*]};
+                    ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $lock_option $1 -y ${options[*]} ${valid_packages[*]};
                 fi;
             fi
         ;;
         *)
             [ "$1" != "install" ] || [ "$(ensure_prop get apt_update)" = "true" ] || ensure_apt update -y;
-            ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get -y "$@"
+            ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $lock_option -y "$@"
         ;;
     esac
 }
@@ -7059,13 +7062,18 @@ subcommand_list ()
             return 3;
         fi;
         ensure_sbom_format schema-version 1;
-        if git rev-parse --is-inside-work-tree &> /dev/null && git remote get-url origin 2> /dev/null | grep -qE 'github\.com[:/]'; then
-            [ -n "$cli_version" ] || cli_version=$(git rev-parse HEAD);
+        local script_dir script_name script_path;
+        script_dir="$(cd "$(dirname "$0")" && pwd -P)";
+        script_name="${0##*/}";
+        script_path="$script_dir/$script_name";
+        if git -C "$script_dir" rev-parse --is-inside-work-tree &> /dev/null && git -C "$script_dir" remote get-url origin 2> /dev/null | grep -qE 'github\.com[:/]'; then
+            [ -n "$cli_version" ] || cli_version=$(git -C "$script_dir" rev-parse HEAD);
             ensure_sbom_format cli-version "$cli_version";
             if [[ "/$0" = *"/rendered/"* ]]; then
-                local remote="$(git remote get-url origin | sed -E 's#(git@|https://)github.com[:/]##; s#\.git$##')";
-                ensure_sbom_format cli-url "https://raw.githubusercontent.com/$remote/$cli_version/${0/#*rendered/rendered}";
-                ensure_sbom_format cli-sha256 "$(sha256sum "$0" | cut -f1 -d' ')";
+                local remote="$(git -C "$script_dir" remote get-url origin | sed -E 's#(git@|https://)github.com[:/]##; s#\.git$##')";
+                local rel_path="$(git -C "$script_dir" rev-parse --show-prefix)$script_name";
+                ensure_sbom_format cli-url "https://raw.githubusercontent.com/$remote/$cli_version/$rel_path";
+                ensure_sbom_format cli-sha256 "$(sha256sum "$script_path" | cut -f1 -d' ')";
             fi;
         fi;
         ensure_sbom_format install-cmdline $installer_name install "${args[@]}";
