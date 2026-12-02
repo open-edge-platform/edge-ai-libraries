@@ -245,6 +245,7 @@ function SubcommandList {
         }
         EnsureSbomFormat -Key 'install-cmdline' -Values (@('openedge-cli', 'install') + $requestedNames + $componentArgumentArray)
         EnsureSbomFormat -Key 'module-list' -Values @($requestedNames)
+        Write-Output '---'
         foreach ($handler in @($handles | Sort-Object)) {
             if ([string]$handler -match '^Windows\d+Install(.+)$') {
                 $name = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
@@ -252,10 +253,10 @@ function SubcommandList {
                 if ($Context.Functions.ContainsKey($sbomKey)) {
                     $handlerArguments = @($installNames) + '--' + $componentArgumentArray
                     foreach ($line in @(& ([string]$Context.Functions[$sbomKey]) -Arguments $handlerArguments)) {
-                        if ($null -ne $line) { [Console]::Out.WriteLine([string]$line) }
+                        if ($null -ne $line) { Write-Output ([string]$line) }
                     }
+                    Write-Output '---'
                 }
-                Write-Output '---'
             }
         }
         return 0
