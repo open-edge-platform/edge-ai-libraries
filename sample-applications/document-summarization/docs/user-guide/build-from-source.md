@@ -45,7 +45,7 @@ Before you begin, ensure that you have the following prerequisites:
 
       # Docker Image Registry Configuration
       export REGISTRY="intel/"
-      export TAG=2026.3.0-rc2
+      export TAG=2026.3.0-rc3
       ```
 
       CPU is the default target. To use an Intel GPU, set the target and GPU device group before sourcing `setup.sh`:
