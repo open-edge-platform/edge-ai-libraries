@@ -7,7 +7,11 @@ configure_stationary_robot_vision () {
   rvc_pkgs=("ros-$ros_distro-rvc-simulation")
   rvc_ffmpeg_pref_file=/etc/apt/preferences.d/oep-rvc-ffmpeg
   rvc_ffmpeg_pref=(
-    "Package: libavutil-dev libpostproc-dev"
+    "Package: src:ffmpeg"
+    "Pin: origin apt.repos.intel.com"
+    "Pin-Priority: 100"
+    ""
+    "Package: src:ffmpeg"
     "Pin: release o=Ubuntu"
     "Pin-Priority: 1001"
   )
@@ -36,7 +40,7 @@ debian_90_install_stationary_robot_vision () {
     ensure_apt_preference "$rvc_ffmpeg_pref_file" "${rvc_ffmpeg_pref[@]}"
     ensure_apt update -y
     ensure_osrf_gazebo_ros2
-    ensure_apt install -y "${rvc_pkgs[@]}" || {
+    ensure_apt install --allow-downgrades -y "${rvc_pkgs[@]}" || {
       echo "Could not install RVC packages (${rvc_pkgs[*]})." 1>&2
       echo "Confirm the exact package names at https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/robotics-ai-suite/rvc/index.html" 1>&2
       return 3
@@ -56,7 +60,7 @@ debian_90_remove_stationary_robot_vision () {
 
   configure_stationary_robot_vision
   if ensure_apt_is_installed ros-$ros_distro-rvc-simulation || ensure_apt_is_installed ros-$ros_distro-rvc; then
-    ensure_apt purge --auto-remove -y ros-$ros_distro-rvc-simulation ros-$ros_distro-rvc \
+    ensure_apt remove -y ros-$ros_distro-rvc-simulation ros-$ros_distro-rvc \
       ros-$ros_distro-robot-config ros-$ros_distro-robot-config-plugins
     verify_robotics_in_use_ros_openvino || remove_osrf_gazebo_ros2
     remove_oneapi_ros_openvino

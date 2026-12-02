@@ -5,12 +5,14 @@ SPDX-License-Identifier: Apache-2.0
 
 # Environment Variables
 
-Configuration is managed via environment variables. All variables map directly to Pydantic Settings field names (case-insensitive). The `.env` file is loaded automatically by `docker compose up`.
+Configuration is managed via environment variables. Application variables map to
+Pydantic Settings; collector and Telegraf variables configure their respective
+processes. The `.env` file is loaded automatically by `docker compose up`.
 
 ## Core Settings
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `HOST` | `0.0.0.0` | API server bind address |
 | `METRICS_PORT` | `9090` | Metrics Manager API port |
 | `SERVICE_NAME` | `metrics-manager` | Service name used in logs and health checks |
@@ -26,7 +28,7 @@ Configuration is managed via environment variables. All variables map directly t
 ## Metrics Storage
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `METRICS_RETENTION_SECONDS` | `300` | How long to keep metrics in memory (seconds). After this duration, metrics are expired and removed on next store access |
 | `MAX_METRICS_BATCH_SIZE` | `1000` | Maximum metrics per single batch request (`POST /api/v1/metrics`) |
 | `MAX_METRICS_IN_MEMORY` | `100000` | Maximum metrics in memory. When exceeded, oldest entries are evicted automatically |
@@ -36,7 +38,7 @@ Configuration is managed via environment variables. All variables map directly t
 ## Rate Limiting
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `RATE_LIMIT_ENABLED` | `true` | Enable rate limiting by client IP |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `1000` | Maximum requests per minute per client IP |
 | `RATE_LIMIT_BURST` | `100` | Burst allowance (tokens available before rate limit kicks in) |
@@ -46,34 +48,76 @@ Configuration is managed via environment variables. All variables map directly t
 ## Performance
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `ENABLE_GZIP_COMPRESSION` | `true` | Enable gzip compression for HTTP responses >1 KB. Reduces bandwidth but increases CPU usage |
 
 ## Security
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `TRUST_FORWARDED_HEADERS` | `false` | Honor `X-Forwarded-For` / `X-Real-IP` headers for client IP detection. Set to `true` ONLY when running behind a trusted reverse proxy (Nginx, Traefik, etc.) |
 
-> **Warning:** Setting this to `true` without a reverse proxy allows clients to spoof their IP and bypass rate limiting.
+> [!WARNING]
+> Setting this to `true` without a reverse proxy allows clients to spoof their IP and bypass
+> rate limiting.
 
 ## Telegraf Settings (Application Configuration)
 
 These variables configure the Telegraf locations for the application to use:
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `TELEGRAF_CONFIG_PATH` | `/etc/telegraf/telegraf.conf` | Main Telegraf config inside the container, read by the entrypoint and passed to Telegraf |
 | `TELEGRAF_PORT` | `9273` | Telegraf Prometheus endpoint port (where SSE poller fetches system metrics) |
 | `TELEGRAF_HTTP_PORT` | `8186` | Docker-only Telegraf HTTP listener port; used by the shipped configuration |
 | `TELEGRAF_HTTP_ENDPOINT` | `http://localhost:8186/write` | Telegraf HTTP listener endpoint used to persist custom metrics in InfluxDB Line Protocol. Must be accessible from the app container |
+| `TELEGRAF_EXPIRATION_INTERVAL` | `60s` | Output-wide Telegraf metric TTL; `0` disables expiration. See below |
+
+### Telegraf Output Expiration
+
+The shipped Metrics Manager Docker, Debian and Helm restricted-profile configurations
+use `expiration_interval = "${TELEGRAF_EXPIRATION_INTERVAL-60s}"`.
+Telegraf 1.40.3 supplies the 60-second fallback even when an existing environment
+file lacks the variable. Positive Telegraf durations such as `30s` or `2m` are
+supported. `0` explicitly disables expiration: old metrics can then persist
+indefinitely. Metrics Manager's Docker and Debian launchers reject an explicitly
+empty variable. Telegraf rejects malformed durations in configurations that
+reference the variable; negative durations are not supported.
+
+- Docker: set `TELEGRAF_EXPIRATION_INTERVAL` in the Compose environment
+  and recreate the service.
+- Debian: set it in `/etc/metrics-manager/metrics-manager.env` and restart
+  `metrics-manager-telegraf.service`.
+- Helm: set `telegraf.expirationInterval` (as a string) and upgrade the release.
+  The hardware profile uses the image configuration; the restricted profile
+  uses the chart configuration.
+
+This option affects only configurations that reference it. A mounted custom
+configuration with a literal TTL, or with no TTL setting, keeps its existing
+behavior. No user configuration is rewritten. Debian preserves local conffiles:
+to opt in with a retained old configuration, merge the output setting above
+manually. Missing configuration keys do not require an upgrade migration.
+
+TTL applies to **all series in that output**, not only NPU. It is measured from
+arrival at the output, independently of exported sample timestamps. Default
+collection and flush intervals are 1 second; custom scripts run every 10 seconds
+with a 5-second timeout, while custom HTTP metrics may arrive irregularly.
+Allow for the slowest source, flush delays, scheduling jitter and scrape cadence
+before shortening TTL. In particular, 15 seconds is not a universally safe
+setting. An infrequent metric may disappear while other collectors are healthy.
+
+This changes neither the API custom-store retention nor a separate Prometheus
+server's history/lookback/staleness policy. It also does not deduplicate or
+freshness-filter API, TUI or benchmark samples. A missing collector field can
+remain on the endpoint until its TTL expires; a successful HTTP poll does not
+make that measurement new.
 
 ## SSE Poller Settings
 
 The SSE endpoint (`/metrics/stream`) polls the Telegraf Prometheus endpoint for each connected client independently. There is no shared queue.
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `PROMETHEUS_POLLER_INTERVAL_MS` | `500` | Polling interval in milliseconds (100–5000). Lower values = more frequent SSE events but higher CPU usage per client. Recommended: 500 ms |
 | `PROMETHEUS_TELEGRAF_ENDPOINT` | `http://localhost:9273` | Telegraf Prometheus endpoint polled by SSE clients. Must be accessible from the app container |
 
@@ -82,7 +126,7 @@ The SSE endpoint (`/metrics/stream`) polls the Telegraf Prometheus endpoint for 
 These variables are used ONLY by `compose.yaml` and are NOT read by the application:
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `TELEGRAF_CONFIG` | `./telegraf.conf` | Host path to Telegraf config file (mounted into container) |
 | `TELEGRAF_CONFIG_DIR` | `./telegraf.d` | Host directory mounted at `/etc/telegraf/telegraf.d`; `.conf` files are snapshotted and loaded at startup |
 | `HOST_METRICS_PORT` | `9090` | API host mapping in bridge mode; actual API listener in host-NIC mode |
@@ -112,7 +156,7 @@ only lowercase `true`/`false` (including rejecting empty values and `auto`).
 They control bundled additions, not the baseline or user-supplied inputs.
 
 | Variable | Default | Description |
-|----------|---------|-------------|
+| -------- | ------- | ----------- |
 | `ENABLE_RAPL` | `false` | Native package/platform RAPL power |
 | `ENABLE_POWERSTAT_EXTRA` | `false` | Per-CPU frequency/temperature, without duplicating base package/C-state inputs |
 | `ENABLE_TURBOSTAT` | `false` | Turbostat diagnostics with a bounded executable/MSR preflight |

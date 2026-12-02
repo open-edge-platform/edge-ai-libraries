@@ -15,7 +15,8 @@ Before starting, ensure the following:
 
 - **System requirements**: The system meets the [minimum requirements](./system-requirements.md).
 - **Internet access**: The host has outbound internet connectivity. Base images, apt and Python packages, npm
-  dependencies, sample videos, and models are downloaded during the build and on first start. Offline or
+   dependencies, and models are downloaded during the build and on first start. Sample videos are downloaded
+   only when requested from the Videos page. Offline or
   air-gapped installation is not supported. See
   [Network Requirements](./system-requirements.md#network-requirements).
 - **Docker platform**: **Docker Engine** is installed. On Linux, install it from the Docker apt repository, see
@@ -51,8 +52,23 @@ Hugging Face Hub.
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/open-edge-platform/edge-ai-libraries.git -b release-2026.3.0
-   cd edge-ai-libraries/tools/visual-pipeline-and-platform-evaluation-tool
+   git clone -b release-2026.3.0 --sparse --filter=blob:none https://github.com/open-edge-platform/edge-ai-libraries.git
+   cd edge-ai-libraries
+   git sparse-checkout set tools/visual-pipeline-and-platform-evaluation-tool \
+     microservices/dlstreamer-pipeline-server/dlsps2 \
+     microservices/sensor-manager
+   cd tools/visual-pipeline-and-platform-evaluation-tool
+   ```
+
+   The sparse checkout fetches only the tool and the microservices that `make build` builds from source:
+   DL Streamer Pipeline Server 2.0 and `sensor-manager`. `make build-dev` also builds the `model-download`
+   and Voice images, so add their sources first. Sparse checkout paths are relative to the current directory,
+   so `git -C ../..` runs the command from the repository root:
+
+   ```bash
+   git -C ../.. sparse-checkout add microservices/model-download \
+     microservices/audio-analyzer \
+     microservices/text-to-speech
    ```
 
 1. Build and start the application:
@@ -110,7 +126,7 @@ To use a published server image instead of building one, set `DLSPS2_IMAGE` to o
 `make build` then skips the server, and `make run` pulls the image:
 
 ```bash
-export DLSPS2_IMAGE=intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc1
+export DLSPS2_IMAGE=intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc3
 make build run
 ```
 

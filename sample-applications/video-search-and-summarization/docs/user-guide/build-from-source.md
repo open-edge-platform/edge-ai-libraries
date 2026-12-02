@@ -43,7 +43,7 @@ This section shows how to build the Video Search and Summary sample application 
      ```bash
      export REGISTRY_URL=<your-container-registry-url>    # e.g. "docker.io/username/"
      export PROJECT_NAME=<your-project-name>              # e.g. "video-search-and-summarization"
-     export TAG=<your-tag>                                # e.g. "2026.3.0-rc1"
+     export TAG=<your-tag>                                # e.g. "2026.3.0-rc2"
      ```
 
    > **_IMPORTANT:_** Each image is named as **\<REGISTRY_URL>\<PROJECT_NAME>/\<microservice-name>:\<TAG>**. For example, with `REGISTRY_URL=docker.io/username/` and `PROJECT_NAME=video-search-and-summarization`, an image is built as **docker.io/username/video-search-and-summarization/\<microservice-name>:\<TAG>**. If `REGISTRY_URL` or `PROJECT_NAME` are unset, the corresponding part is omitted. If `TAG` is unset, **latest** is used.
@@ -52,7 +52,7 @@ This section shows how to build the Video Search and Summary sample application 
 
    The Makefile provides targets to build and push images. Use make commands to build the dependent microservices and application microservices.
 
-   The application microservices are: `pipeline-manager`, `vss-ui`, `video-search`, and `video-ingestion`. The dependent microservices are: [Multimodal Embedding Serving](https://github.com/open-edge-platform/edge-ai-libraries/tree/release-2026.3.0/microservices/multimodal-embedding-serving/), [Multimodal data preparation](https://github.com/open-edge-platform/edge-ai-libraries/tree/release-2026.3.0/microservices/visual-data-preparation-for-retrieval/multimodal-dataprep), and [Vector Retriever](https://github.com/open-edge-platform/edge-ai-libraries/tree/release-2026.3.0/microservices/vector-retriever/vector-retriever) (the search path delegates all vector similarity search to it). `make build-deps` builds the vector-retriever via its own `build.sh`, producing one image per backend flavor bundled into the search stack (`vector-retriever-vdms` and `vector-retriever-milvus`).
+   The application microservices are: `pipeline-manager`, `vss-ui`, `video-search`, and `video-ingestion`. The dependent microservices are: [Multimodal Embedding Serving](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/multimodal-embedding-serving/index.html), [Multimodal Data Preparation](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/multimodal-data-preparation/index.html), and [Vector Retriever](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/vector-retriever/index.html) (the search path delegates all vector similarity search to it). `make build-deps` builds the vector-retriever via its own `build.sh`, producing one image per backend flavor bundled into the search stack (`vector-retriever-vdms` and `vector-retriever-milvus`).
 
    ```bash
 
