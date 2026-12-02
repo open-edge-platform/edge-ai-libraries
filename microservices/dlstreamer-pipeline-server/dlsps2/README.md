@@ -138,6 +138,12 @@ completed since the previous one.
 Each message kind carries its own schema version. A message of an unknown kind
 or an unsupported version is skipped, with one warning per kind and version.
 
+## Running on Windows
+
+To run DLSPS 2.0 natively on Windows without Docker, follow the
+[Windows guide](docs/windows-readme.md). It covers the DL Streamer install, the Python venv,
+the helper script `scripts/run_dlsps2_windows.ps1`, and firewall access.
+
 ## Status
 
 Under active development and testing against real sample applications (see
