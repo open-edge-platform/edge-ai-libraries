@@ -288,10 +288,25 @@ function main {
 
         if ($subcommandSpecs.ContainsKey($commandName)) {
             $subcommandFunction = [string]$subcommandSpecs[$commandName]
-            $result = Invoke-InstallerCommand -ScriptBlock {
-                param($FunctionName, $CurrentContext, $CurrentArguments)
-                & $FunctionName -Context $CurrentContext -Arguments $CurrentArguments
-            } -ArgumentList @($subcommandFunction, $context, $commandArgs)
+            try {
+                $result = Invoke-InstallerCommand -ScriptBlock {
+                    param($FunctionName, $CurrentContext, $CurrentArguments)
+                    & $FunctionName -Context $CurrentContext -Arguments $CurrentArguments
+                } -ArgumentList @($subcommandFunction, $context, $commandArgs)
+            }
+            catch {
+                $loggerState = Get-Variable -Name 'ActLoggerConsoleState' -Scope Script -ErrorAction SilentlyContinue
+                if (($null -eq $loggerState) -or ($null -eq $loggerState.Value)) { throw }
+                $result = 130
+                ActLoggerShowInterrupted -ProjectPath (EnsureProjectPath)
+            }
+            finally {
+                $loggerState = Get-Variable -Name 'ActLoggerConsoleState' -Scope Script -ErrorAction SilentlyContinue
+                if (($null -ne $loggerState) -and ($null -ne $loggerState.Value)) {
+                    $result = 130
+                    ActLoggerShowInterrupted -ProjectPath (EnsureProjectPath)
+                }
+            }
         }
         else {
             [Console]::Error.WriteLine('Unknown command: {0}' -f $commandName)

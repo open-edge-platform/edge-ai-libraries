@@ -482,6 +482,8 @@ function ActHelper {
     $commandLine = ($actName + ' ' + (($resolvedArguments | ForEach-Object { [string]$_ }) -join ' ')).Trim()
     $operationResult = [pscustomobject]@{ ExitCode = 0 }
 
+    try {
+    try {
     & {
         foreach ($handler in $orderedHandles) {
             if ($handler -notmatch '^Windows(\d+)(Install|Remove|Start|Stop)(.+)$') {
@@ -526,10 +528,16 @@ function ActHelper {
             $previousErrorActionPreference = $ErrorActionPreference
             try {
                 $ErrorActionPreference = 'Stop'
-                $handlerExitCode = Invoke-InstallerCommand -ScriptBlock {
-                    param($FunctionName, $HandlerArguments)
-                    & $FunctionName -Arguments $HandlerArguments
-                } -ArgumentList @($handler, $invokeArgs)
+                $handlerResult = [pscustomobject]@{ ExitCode = 0 }
+                & $handler -Arguments $invokeArgs | ForEach-Object {
+                    if (($_ -is [int]) -or ($_ -is [long])) {
+                        $handlerResult.ExitCode = [int]$_
+                    }
+                    elseif ($null -ne $_) {
+                        Write-Output ([string]$_)
+                    }
+                }
+                $handlerExitCode = $handlerResult.ExitCode
                 if ($handlerExitCode -ne 0) {
                     throw ('Component handler exited with code {0}.' -f $handlerExitCode)
                 }
@@ -547,6 +555,9 @@ function ActHelper {
                 Write-Output ('@@OK {0}' -f $moduleName)
             }
             catch {
+                if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) {
+                    throw
+                }
                 if ($_.Exception -and $_.Exception.Message) {
                     Write-Output $_.Exception.Message
                 }
@@ -561,6 +572,26 @@ function ActHelper {
             }
         }
     } | ActSequentialLogs -ProjectPath $projectPath -CommandLine $commandLine
+    }
+    catch {
+        if ($_.Exception -isnot [System.Management.Automation.PipelineStoppedException]) {
+            throw
+        }
+        $operationResult.ExitCode = 130
+        ActLoggerShowInterrupted -ProjectPath $projectPath
+    }
+
+    if ($script:ActLoggerInterrupted) {
+        $operationResult.ExitCode = 130
+    }
+    }
+    catch {
+        if ($_.Exception -isnot [System.Management.Automation.PipelineStoppedException]) {
+            throw
+        }
+        $operationResult.ExitCode = 130
+        ActLoggerShowInterrupted -ProjectPath $projectPath
+    }
 
     if (-not $dryRun) {
         if ($explicitNames.Count -gt 0) {
