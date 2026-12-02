@@ -37,89 +37,6 @@ function VerifyOpenVino {
     return (($output -join "`n") -match [regex]::Escape($Package.Id))
 }
 
-function TestOpenVino {
-    param(
-        [string[]]$Arguments,
-        [int]$ProgressStart = 0
-    )
-
-    if (-not (EnsureParseOption -Option '--validate' -Arguments $Arguments)) {
-        return
-    }
-
-    $package = ConfigureOpenVino -Arguments $Arguments
-    $progressSpan = [Math]::Max(0, 100 - $ProgressStart)
-    Write-Output ('@@STEP {0} Checking OpenVINO installation' -f $ProgressStart)
-    if (-not (VerifyOpenVino -Package $package)) {
-        throw ('OpenVINO {0} must be installed before validation.' -f $package.Version)
-    }
-
-    $workspace = Join-Path (EnsureProjectPath) 'openvino'
-    $modelName = 'squeezenet1.0-12.onnx'
-    $modelPath = Join-Path $workspace $modelName
-    $modelUrl = 'https://github.com/onnx/models/raw/4c46cd00fbdb7cd30b6c1c17ab54f2e1f4f7b177/validated/vision/classification/squeezenet/model/squeezenet1.0-12.onnx'
-    if (-not (Test-Path -LiteralPath $modelPath -PathType Leaf)) {
-        [void](New-Item -ItemType Directory -Path $workspace -Force)
-        $downloadProgress = [Math]::Min(100, $ProgressStart + [int][Math]::Floor($progressSpan * 0.1))
-        Write-Output ('@@STEP {0} Downloading {1}' -f $downloadProgress, $modelName)
-        $previousProgressPreference = $ProgressPreference
-        try {
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri $modelUrl -OutFile $modelPath -UseBasicParsing -ErrorAction Stop
-        }
-        finally {
-            $ProgressPreference = $previousProgressPreference
-        }
-        if (-not (Test-Path -LiteralPath $modelPath -PathType Leaf) -or ((Get-Item -LiteralPath $modelPath).Length -eq 0)) {
-            throw ('Failed to download {0}.' -f $modelName)
-        }
-    }
-
-    $toolProgress = [Math]::Min(100, $ProgressStart + [int][Math]::Floor($progressSpan * 0.25))
-    Write-Output ('@@STEP {0} Locating benchmark_app' -f $toolProgress)
-    $benchmarkCommand = Get-Command benchmark_app.exe, benchmark_app -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -eq $benchmarkCommand) {
-        throw 'benchmark_app was not found. Ensure the OpenVINO tools are available on PATH.'
-    }
-
-    $devices = New-Object System.Collections.ArrayList
-    [void]$devices.Add('CPU')
-    $videoControllers = @(EnsureParseDevice -Pattern 'Intel')
-    if ($videoControllers.Count -gt 0) {
-        [void]$devices.Add('GPU')
-    }
-    $npuDevices = @(Get-CimInstance -ClassName Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'NPU|AI Boost|Neural Processing' })
-    if ($npuDevices.Count -gt 0) {
-        [void]$devices.Add('NPU')
-    }
-
-    $validated = New-Object System.Collections.ArrayList
-    $cachePath = Join-Path $workspace 'cache'
-    for ($deviceIndex = 0; $deviceIndex -lt $devices.Count; $deviceIndex++) {
-        $device = [string]$devices[$deviceIndex]
-        $deviceProgress = [Math]::Min(99, $ProgressStart + [int][Math]::Floor($progressSpan * (0.35 + (0.6 * $deviceIndex / $devices.Count))))
-        Write-Output ('@@STEP {0} Validating on {1}' -f $deviceProgress, $device)
-        Write-Output ('Validating {0} inference on {1}...' -f $modelName, $device)
-        $benchmarkArguments = @('-t', '5', '-m', $modelPath, '-d', $device, '--cache_dir', $cachePath)
-        & $benchmarkCommand.Name @benchmarkArguments 2>&1 | ForEach-Object {
-            if ($null -ne $_) { Write-Output ([string]$_) }
-        }
-        $benchmarkExitCode = $LASTEXITCODE
-        if ($benchmarkExitCode -eq 0) {
-            [void]$validated.Add(('{0} ok' -f $device))
-        }
-        else {
-            [void]$validated.Add(('{0} failed' -f $device))
-        }
-    }
-
-    Write-Output ('@@HIGHLIGHT Validation: {0}' -f ($validated -join ' '))
-    if (@($validated | Where-Object { $_ -like '* failed' }).Count -gt 0) {
-        throw 'OpenVINO validation failed on one or more devices.'
-    }
-    Write-Output '@@STEP 100 Validation complete'
-}
-
 function Windows70InstallOpenvino {
     param(
         [string[]]$Arguments
@@ -133,7 +50,6 @@ function Windows70InstallOpenvino {
     Write-Output '@@STEP 5 Checking installed OpenVINO version'
     $wasInstalled = VerifyOpenVino -Package $package
     $reinstall = EnsureParseReinstall -Arguments $Arguments
-    $installedThisRun = $false
     if ($wasInstalled -and -not $reinstall) {
         Write-Output ('OpenVINO {0} is already installed. Skipping...' -f $package.Version)
         Write-Output '@@STEP 10 Existing installation found'
@@ -159,16 +75,9 @@ function Windows70InstallOpenvino {
         if (-not $wasInstalled) {
             EnsureProp -Operation Set -Key $package.OwnershipKey -Value $package.Id
         }
-        $installedThisRun = $true
         Write-Output ('OpenVINO {0} installed successfully.' -f $package.Version)
     }
-    if (EnsureParseOption -Option '--validate' -Arguments $Arguments) {
-        $validationProgressStart = if ($installedThisRun) { 65 } else { 10 }
-        TestOpenVino -Arguments $Arguments -ProgressStart $validationProgressStart
-    }
-    else {
-        Write-Output '@@STEP 100 Installation complete'
-    }
+    Write-Output '@@STEP 100 Installation complete'
 }
 
 function Windows70RemoveOpenvino {
