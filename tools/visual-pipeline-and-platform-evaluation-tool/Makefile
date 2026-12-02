@@ -119,20 +119,20 @@ ruff: $(VENV_SENTINEL) ## Run ruff linter
 	set +u; . ./$(VENV_DIR)/bin/activate; set -u ;\
 	ruff --version ;\
 	# Exclude shared/ — runtime-mounted volume, not source code ;\
-	# Exclude SceneScape GStreamer plugins ;\
+	# Exclude Scenescape GStreamer plugins ;\
 	ruff check --exclude shared/ --exclude 'vippet/gst_plugins/python/sscape_*.py' ;\
 	ruff format --check --exclude shared/ --exclude 'vippet/gst_plugins/python/sscape_*.py'
 
 fix-linter: $(VENV_SENTINEL) ## Fix linter issues using ruff
 	set +u; . ./$(VENV_DIR)/bin/activate; set -u ;\
 	# Exclude shared/ — runtime-mounted volume, not source code ;\
-	# Exclude SceneScape GStreamer plugins ;\
+	# Exclude Scenescape GStreamer plugins ;\
 	ruff check --fix --exclude shared/ --exclude 'vippet/gst_plugins/python/sscape_*.py'
 
 format: $(VENV_SENTINEL) ## Format code using ruff
 	set +u; . ./$(VENV_DIR)/bin/activate; set -u ;\
 	# Exclude shared/ — runtime-mounted volume, not source code ;\
-	# Exclude SceneScape GStreamer plugins ;\
+	# Exclude Scenescape GStreamer plugins ;\
 	ruff format --exclude shared/ --exclude 'vippet/gst_plugins/python/sscape_*.py'
 
 pyright: $(VENV_SENTINEL) ## Run pyright type checker
@@ -257,7 +257,7 @@ test-full: $(VENV_SENTINEL) ## Run full functional tests
 	set +u; . ./$(VENV_DIR)/bin/activate; set -u ;\
 	python -m pytest --junit-xml=report.xml --html=report.html --self-contained-html --log-cli-level=INFO vippet/tests/functional/
 
-test-performance: $(VENV_SENTINEL) ## Run performance benchmarks (PERF_CONFIG=default|quick|full|<result JSON or run dir>, PERF_ARGS="--dry-run ...")
+test-performance: $(VENV_SENTINEL) ## Run performance benchmarks (PERF_CONFIG=default|quick|full|<result JSON or run dir>, PERF_ARGS="--dry-run ...", PERF_ARGS="--install-missing-models=yes --download-missing-videos=yes")
 	set +u; . ./$(VENV_DIR)/bin/activate; set -u ;\
 	PYTHONPATH=vippet/tests/performance PERF_CONFIG=$(or $(PERF_CONFIG),default) \
 		python -m perf_helpers.cli $(PERF_ARGS)

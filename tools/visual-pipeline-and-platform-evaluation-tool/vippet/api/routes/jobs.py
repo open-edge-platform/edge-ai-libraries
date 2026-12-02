@@ -319,19 +319,12 @@ async def stop_audio_job(
     """
     try:
         await AudioPipelineJobManager().cancel_job(job_id)
-    except AudioJobNotFoundError as exc:
+    except (AudioJobNotFoundError, AudioJobNotRunningError) as exc:
         message = str(exc)
         logger.warning("Failed to stop audio job %s: %s", job_id, message)
         return JSONResponse(
             content=schemas.MessageResponse(message=message).model_dump(),
-            status_code=404,
-        )
-    except AudioJobNotRunningError as exc:
-        message = str(exc)
-        logger.warning("Failed to stop audio job %s: %s", job_id, message)
-        return JSONResponse(
-            content=schemas.MessageResponse(message=message).model_dump(),
-            status_code=409,
+            status_code=404 if isinstance(exc, AudioJobNotFoundError) else 409,
         )
     return schemas.MessageResponse(message=f"Job {job_id} stopped")
 

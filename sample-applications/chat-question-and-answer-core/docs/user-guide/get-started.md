@@ -45,13 +45,13 @@ By following this guide, you will learn how to:
 
    ```bash
    export REGISTRY="intel/"
-   export UI_TAG=core_2026.3.0-rc1
+   export UI_TAG=core_2026.3.0-rc3
 
    # For OpenVINO framework, set the following:
-   export BACKEND_TAG=core_2026.3.0-rc1
+   export BACKEND_TAG=core_2026.3.0-rc3
 
    # For those who prefer Ollama framework, set the following:
-   export BACKEND_TAG=core_ollama_2026.3.0-rc1
+   export BACKEND_TAG=core_ollama_2026.3.0-rc3
    ```
 
    Skip this step if you prefer to build the sample application from source. For detailed instructions, refer to **[How to Build from Source](./build-from-source.md)** guide for details.
@@ -125,6 +125,11 @@ By following this guide, you will learn how to:
    ```
 
 7. **Verify the Application**:
+
+   On the first run the models are downloaded and converted, which can take several minutes. The backend
+   container (`chatqna-core-openvino`) is reported as `(healthy)` by `docker ps` once it is ready, and only
+   then does Docker Compose start the web server (nginx) on port 8102. Until then the application is not
+   reachable.
 
    The following log will be printed on the console, confirming that the application is ready for use.
 
