@@ -9,7 +9,7 @@ global:
 
 image:
   repository: intel/metrics-manager
-  tag: "2026.3.0-rc2"
+  tag: "2026.3.0-rc3"
   pullPolicy: IfNotPresent
 
 nameOverride: ""
