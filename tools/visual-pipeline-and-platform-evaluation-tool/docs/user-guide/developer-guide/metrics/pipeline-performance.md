@@ -122,10 +122,12 @@ and `DLSPS2_GST_TRACERS`, as described in [How latency_tracer is activated](#how
 
 **Collecting.** `TestsManager.test_performance_sync()` is called with `collect_metrics=True`. For the duration of the
 job, `_MetricsSSECollector` (`vippet/managers/tests_manager.py`) subscribes to the metrics-manager SSE stream
-(`/metrics/stream`) and records every event; the result carries them as JSON text in `metrics`. Only one benchmark
-test case runs at a time, so the recorded events belong to that test case. In these events, the fields of the
-`pipeline_latency` measurement appear as the `pipeline_latency_avg_ms`, `pipeline_latency_min_ms` and
-`pipeline_latency_max_ms` metrics, one sample per stream and export period.
+(`/metrics/stream`) and records every event; the result carries them as JSON text in `metrics`. Test cases run
+sequentially within a suite, but the stream polls all exposed Prometheus series. Collection and aggregation do not
+filter by `job_id` or deduplicate samples, so retained samples from earlier jobs, samples from overlapping runs, and
+repeated values across polls can contribute to the statistics. Disabling latency collection or the server's tracer
+stops new latency samples but does not exclude retained series from benchmark results. The latency fields appear as
+`pipeline_latency_avg_ms`, `pipeline_latency_min_ms`, and `pipeline_latency_max_ms` in these snapshots.
 
 **Aggregating.** `BenchmarkManager._persist_test_case_result()` parses the events with
 `benchmark_metrics.parse_metrics_text()` and computes six values with the functions of
