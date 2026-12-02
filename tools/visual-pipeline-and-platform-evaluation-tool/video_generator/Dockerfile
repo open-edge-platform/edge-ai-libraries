@@ -15,7 +15,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Use DLStreamer as the base image
-ARG DLSTREAMER_IMAGE=intel/dlstreamer:2026.3.0-ubuntu26-rc2
+ARG DLSTREAMER_IMAGE=intel/dlstreamer:2026.3.0-ubuntu26-rc3
 FROM ${DLSTREAMER_IMAGE}
 
 # Switch to root user to install dependencies
@@ -50,6 +50,10 @@ COPY background.gif config.json imagetovideo.py composite_generator.py /usr/src/
 
 # Copy the images folder into the container
 COPY images/ /usr/src/app/images
+
+# The notice sits at the ViPPET root, outside this build context; compose.yml passes that
+# folder as the named context "vippet-root".
+COPY --from=vippet-root third_party_programs.txt /opt/third_party_programs.txt
 
 # Switch to a non-root user
 ARG UID=1000
