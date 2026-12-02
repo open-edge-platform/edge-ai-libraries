@@ -4,6 +4,16 @@ Set-StrictMode -Version 2.0
 $script:ActLoggerConsoleState = $null
 $script:ActLoggerInterrupted = $false
 
+function ActLoggerRestoreEnvironment {
+    param(
+        $TerminalState
+    )
+
+    if ($null -eq $TerminalState) { return }
+    [Environment]::SetEnvironmentVariable('OPENEDGE_CLI_DASHBOARD_ACTIVE', $TerminalState.PreviousDashboardActive, 'Process')
+    [Environment]::SetEnvironmentVariable('OPENEDGE_CLI_LOG_FILE', $TerminalState.PreviousDashboardLogFile, 'Process')
+}
+
 function ActLoggerShowInterrupted {
     [CmdletBinding()]
     param(
@@ -26,7 +36,9 @@ function ActLoggerShowInterrupted {
             }
             catch { }
         }
+        ActLoggerRestoreEnvironment -TerminalState $terminalState
     }
+    $script:ActLoggerWriteLine = $null
 
     $logFile = Join-Path $ProjectPath ((Get-Date).ToString('yyyy-MM-dd') + '.logs')
     $script:ActLoggerInterrupted = $true
@@ -108,6 +120,11 @@ function ActSequentialLogs {
             $relayStreamWriter = New-Object System.IO.StreamWriter($relayFileStream)
             $relayStreamWriter.AutoFlush = $true
         }
+        $script:ActLoggerWriteLine = {
+            param([string]$Line)
+            $logStreamWriter.WriteLine($Line)
+            if ($null -ne $relayStreamWriter) { $relayStreamWriter.WriteLine($Line) }
+        }.GetNewClosure()
 
         $statusByComponent = @{}
         $elapsedByComponent = @{}
@@ -132,6 +149,8 @@ function ActSequentialLogs {
         $originalOutputEncoding = $null
         $restoreOutputEncoding = $false
         $useUnicode = $false
+        $previousDashboardActive = [Environment]::GetEnvironmentVariable('OPENEDGE_CLI_DASHBOARD_ACTIVE', 'Process')
+        $previousDashboardLogFile = [Environment]::GetEnvironmentVariable('OPENEDGE_CLI_LOG_FILE', 'Process')
 
         try {
             $isInteractive = -not ([Console]::IsOutputRedirected -or [Console]::IsErrorRedirected)
@@ -172,6 +191,10 @@ function ActSequentialLogs {
             }
             $isInteractive = $false
         }
+        if ($isInteractive) {
+            [Environment]::SetEnvironmentVariable('OPENEDGE_CLI_DASHBOARD_ACTIVE', '1', 'Process')
+            [Environment]::SetEnvironmentVariable('OPENEDGE_CLI_LOG_FILE', $logFile, 'Process')
+        }
         $script:ActLoggerConsoleState = [pscustomobject]@{
             Interactive = $isInteractive
             CursorVisible = $cursorWasVisible
@@ -179,6 +202,8 @@ function ActSequentialLogs {
             DashboardTop = $dashboardTop
             DashboardHeight = $dashboardHeight
             Width = $uiWidth
+            PreviousDashboardActive = $previousDashboardActive
+            PreviousDashboardLogFile = $previousDashboardLogFile
             CancelHandler = $cancelKeyPressHandler
             CancelHandlerRegistered = $cancelHandlerRegistered
             CancelState = $cancelState
@@ -205,10 +230,7 @@ function ActSequentialLogs {
                 [string]$Line
             )
 
-            $logStreamWriter.WriteLine($Line)
-            if ($null -ne $relayStreamWriter) {
-                $relayStreamWriter.WriteLine($Line)
-            }
+            & $script:ActLoggerWriteLine $Line
         }
 
         function Write-DashboardAt {
@@ -613,7 +635,9 @@ function ActSequentialLogs {
             if ($restoreOutputEncoding -and ($null -ne $originalOutputEncoding)) {
                 try { [Console]::OutputEncoding = $originalOutputEncoding } catch { }
             }
+            ActLoggerRestoreEnvironment -TerminalState $script:ActLoggerConsoleState
             $script:ActLoggerConsoleState = $null
+            $script:ActLoggerWriteLine = $null
             if ($null -ne $logStreamWriter) { $logStreamWriter.Dispose() }
             if ($null -ne $logFileStream) { $logFileStream.Dispose() }
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.Dispose() }
