@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {buildSummary, candidatePins, discoverOpenShellRelease, githubHeaders, githubRequest, publishOpenShellUpgrade, retryAcceptanceCleanup, runStage, stages, writeDiscoveryOutput} from "./hosted-openshell-report.mjs";
+import {buildSummary, candidatePins, discoverOpenShellRelease, githubHeaders, githubRequest, publishOpenShellUpgrade, resolveValidatedMain, retryAcceptanceCleanup, runStage, stages, writeDiscoveryOutput} from "./hosted-openshell-report.mjs";
 
 test("GitHub public-read headers omit Authorization without a token", () => {
   assert.equal(Object.hasOwn(githubHeaders(undefined), "Authorization"), false);
@@ -29,6 +29,11 @@ test("GitHub discovery supports tokenless reads and reports HTTP and write-token
     await assert.rejects(githubRequest("POST", "/repos/example/repo/pulls", {}), /GH_TOKEN is required/);
     globalThis.fetch = async () => ({ok: false, status: 403});
     await assert.rejects(githubRequest("GET", "/repos/ai-openshell/openshell/releases/latest"), /GitHub API GET .* failed: 403/);
+    process.env.GH_TOKEN = "test-token";
+    globalThis.fetch = async () => ({ok: false, status: 422, json: async () => ({message: "Validation Failed",
+      errors: [{resource: "Reference", code: "already_exists"}]})});
+    await assert.rejects(githubRequest("POST", "/repos/example/repo/git/refs", {}),
+      /failed: 422: Validation Failed; Reference already_exists/);
   } finally {
     globalThis.fetch = previousFetch;
     if (previousToken === undefined) delete process.env.GH_TOKEN;
@@ -75,6 +80,66 @@ function upgradeFixture() {
     version: "0.1.10", checksum: "c".repeat(64), runId: "123"};
 }
 
+test("validated main advances across unrelated commits", async () => {
+  const baseCommit = "a".repeat(40), currentCommit = "d".repeat(40);
+  const calls = [];
+  const result = await resolveValidatedMain("example/repo", baseCommit, async (method, resource) => {
+    calls.push(resource);
+    if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: currentCommit}};
+    return {status: "ahead", merge_base_commit: {sha: baseCommit}, files: [{filename: "README.md"}]};
+  });
+  assert.equal(result, currentCommit);
+  assert.ok(calls.some(resource => resource.includes("/compare/")));
+});
+
+test("validated main rejects AHI and workflow changes after acceptance", async () => {
+  const baseCommit = "a".repeat(40), currentCommit = "d".repeat(40);
+  for (const filename of ["frameworks/agent-harness-install/README.md", ".github/workflows/agent-harness-openshell-hosted.yml"])
+    await assert.rejects(resolveValidatedMain("example/repo", baseCommit, async (method, resource) =>
+      resource.endsWith("/git/ref/heads/main") ? {object: {sha: currentCommit}} :
+        {status: "ahead", merge_base_commit: {sha: baseCommit}, files: [{filename}]}), /Acceptance is stale/);
+});
+
+test("upgrade publisher dispatches fresh acceptance when main changed relevant files", async () => {
+  const input = upgradeFixture();
+  const calls = [];
+  await assert.rejects(publishOpenShellUpgrade(input, async (method, resource, body) => {
+    calls.push({method, resource, body});
+    if (resource.includes("/pulls?")) return [];
+    if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: "d".repeat(40)}};
+    if (resource.includes("/compare/")) return {status: "ahead", merge_base_commit: {sha: input.baseCommit},
+      files: [{filename: "frameworks/agent-harness-install/scripts/lib/agents.sh"}]};
+    if (resource.endsWith("/dispatches")) return null;
+    return null;
+  }), /dispatched fresh validation retry 1\/2/);
+  assert.equal(calls.some(call => call.method === "POST" && call.resource.endsWith("/git/refs")), false);
+  assert.deepEqual(calls.find(call => call.method === "POST" && call.resource.endsWith("/dispatches")).body,
+    {ref: "main", inputs: {stale_retry_count: "1"}});
+});
+
+test("upgrade publisher reuses an existing open PR without writing a branch", async () => {
+  const input = upgradeFixture();
+  let calls = 0;
+  const result = await publishOpenShellUpgrade(input, async () => {
+    calls++;
+    return [{html_url: "https://github.com/example/repo/pull/12"}];
+  });
+  assert.deepEqual(result, {existing: true, url: "https://github.com/example/repo/pull/12"});
+  assert.equal(calls, 1);
+});
+
+test("upgrade publisher refuses an orphan branch without overwriting it", async () => {
+  const input = upgradeFixture();
+  const calls = [];
+  await assert.rejects(publishOpenShellUpgrade(input, async (method, resource, body) => {
+    calls.push({method, resource, body});
+    if (resource.includes("/pulls?")) return [];
+    if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: input.baseCommit}};
+    return {object: {sha: "d".repeat(40)}};
+  }), /branch already exists/);
+  assert.equal(calls.some(call => call.method === "POST"), false);
+});
+
 test("upgrade publisher creates a pin commit and PR with acceptance evidence", async () => {
   const input = upgradeFixture();
   const calls = [];
@@ -83,6 +148,7 @@ test("upgrade publisher creates a pin commit and PR with acceptance evidence", a
     if (resource.includes("/pulls?")) return [];
     if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: input.baseCommit}};
     if (resource.includes("/git/ref/heads/automation/")) return null;
+    if (method === "PUT") return {commit: {sha: "c".repeat(40)}};
     if (resource.endsWith("/pulls")) return {html_url: "https://github.com/example/repo/pull/1"};
     return {};
   });
@@ -91,25 +157,71 @@ test("upgrade publisher creates a pin commit and PR with acceptance evidence", a
   assert.equal(Buffer.from(commit.body.content, "base64").toString(), candidatePins(input.source, input.version, input.checksum));
   const pr = calls.find(call => call.method === "POST" && call.resource.endsWith("/pulls"));
   assert.match(pr.body.body, /actions\/runs\/123/);
+  assert.match(pr.body.body, new RegExp(`Upgrade branch base: ${input.baseCommit}`));
   assert.match(pr.body.body, /not independently authenticated/);
   assert.equal(pr.body.head, "automation/openshell-0.1.10");
 });
 
-test("upgrade publisher does not overwrite existing PRs or stale branches", async () => {
+test("upgrade publisher tolerates unrelated main advances", async () => {
   const input = upgradeFixture();
-  let calls = 0;
-  const existing = await publishOpenShellUpgrade(input, async () => { calls++; return [{html_url: "https://example.test/pr"}]; });
-  assert.equal(existing.existing, true);
-  assert.equal(calls, 1);
-  await assert.rejects(publishOpenShellUpgrade(input, async (method, resource) => {
+  const currentMain = "d".repeat(40), pinCommit = "c".repeat(40);
+  const calls = [];
+  const result = await publishOpenShellUpgrade(input, async (method, resource, body) => {
+    calls.push({method, resource, body});
     if (resource.includes("/pulls?")) return [];
-    return {object: {sha: "d".repeat(40)}};
-  }), /Main changed/);
-  await assert.rejects(publishOpenShellUpgrade(input, async (method, resource) => {
+    if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: currentMain}};
+    if (resource.includes("/compare/")) return {status: "ahead", merge_base_commit: {sha: input.baseCommit}, files: [{filename: "README.md"}]};
+    if (resource.includes("/git/ref/heads/automation/")) return null;
+    if (method === "PUT") return {commit: {sha: pinCommit}};
+    if (resource.endsWith("/pulls")) return {html_url: "https://github.com/example/repo/pull/1"};
+    return {};
+  });
+  assert.equal(result.existing, false);
+  assert.deepEqual(calls.find(call => call.method === "POST" && call.resource.endsWith("/git/refs")).body,
+    {ref: "refs/heads/automation/openshell-0.1.10", sha: currentMain});
+  const pr = calls.find(call => call.method === "POST" && call.resource.endsWith("/pulls"));
+  assert.match(pr.body.body, new RegExp(`Validated AHI commit: ${input.baseCommit}`));
+  assert.match(pr.body.body, new RegExp(`Upgrade branch base: ${currentMain}`));
+});
+
+test("upgrade publisher stops when the stale-acceptance retry budget is exhausted", async () => {
+  const input = upgradeFixture();
+  input.retryCount = 2;
+  const calls = [];
+  await assert.rejects(publishOpenShellUpgrade(input, async (method, resource, body) => {
+    calls.push({method, resource, body});
     if (resource.includes("/pulls?")) return [];
-    if (resource.endsWith("/main")) return {object: {sha: input.baseCommit}};
-    return {object: {sha: input.baseCommit}};
-  }), /branch already exists/);
+    if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: "d".repeat(40)}};
+    if (resource.includes("/compare/")) return {status: "ahead", merge_base_commit: {sha: input.baseCommit},
+      files: [{filename: "frameworks/agent-harness-install/scripts/lib/agents.sh"}]};
+    return null;
+  }), /stale after 2 automatic retries/);
+  assert.equal(calls.some(call => call.method === "POST" && call.resource.endsWith("/dispatches")), false);
+  assert.equal(calls.some(call => call.method === "POST" && call.resource.endsWith("/git/refs")), false);
+});
+
+test("upgrade publisher removes its own branch if relevant main files change during publication", async () => {
+  const input = upgradeFixture();
+  const currentMain = "d".repeat(40), pinCommit = "c".repeat(40);
+  const calls = [];
+  let mainReads = 0;
+  await assert.rejects(publishOpenShellUpgrade(input, async (method, resource, body) => {
+    calls.push({method, resource, body});
+    if (resource.includes("/pulls?")) return [];
+    if (resource.endsWith("/git/ref/heads/main")) {
+      mainReads++;
+      return {object: {sha: mainReads === 1 ? input.baseCommit : currentMain}};
+    }
+    if (resource.includes("/git/ref/heads/automation/"))
+      return method === "GET" ? (calls.some(call => call.method === "PUT") ? {object: {sha: pinCommit}} : null) : {};
+    if (resource.includes("/compare/")) return {status: "ahead", merge_base_commit: {sha: input.baseCommit},
+      files: [{filename: "frameworks/agent-harness-install/scripts/lib/openshell.sh"}]};
+    if (method === "PUT") return {commit: {sha: pinCommit}};
+    if (resource.endsWith("/dispatches")) return null;
+    return {};
+  }), /dispatched fresh validation retry 1\/2/);
+  assert.ok(calls.some(call => call.method === "DELETE" && call.resource.endsWith("/git/refs/heads/automation/openshell-0.1.10")));
+  assert.equal(calls.some(call => call.method === "POST" && call.resource.endsWith("/pulls")), false);
 });
 
 test("candidate pins replace only the exact version and checksum assignments", () => {
