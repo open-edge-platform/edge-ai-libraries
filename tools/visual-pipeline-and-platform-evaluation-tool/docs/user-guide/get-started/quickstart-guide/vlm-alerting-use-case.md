@@ -13,9 +13,9 @@ answers and the cost of running the VLM on your hardware.
 This guide walks you through two predefined pipelines, both tagged **GenAi** and
 **Safety and Security**:
 
-| Pipeline             | When the VLM runs                                                    | Variants  |
-| -------------------- | -------------------------------------------------------------------- | --------- |
-| **Alerting VLM**     | On every chunk of frames sampled at a fixed rate                     | CPU, GPU  |
+| Pipeline             | When the VLM runs                                                   | Variants  |
+| -------------------- | ------------------------------------------------------------------- | --------- |
+| **Alerting VLM**     | On every chunk of frames sampled at a fixed rate                    | CPU, GPU  |
 | **CV-Triggered VLM** | Only on frames where object detection finds a car close to a person | `CPU_GPU` |
 
 For the VLM element itself (`gvagenai`) and the results shown for every VLM pipeline, see also the
@@ -55,15 +55,15 @@ branches:
 
 ### GVAGenAI configuration
 
-| Parameter             | Default                       | Description                                                                                                                                                     |
-| --------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **model**             | `google/gemma-3-4b-it` (INT4) | Vision-language model that analyzes the frames.                                                                                                                 |
-| **device**            | `CPU` / `GPU`                 | Set by the selected variant.                                                                                                                                    |
-| **prompt**            | See below                     | Question sent to the VLM with every chunk of frames. Keep the *Answer Yes or No* instruction, because alerts are detected from the first word of the answer.   |
-| **generation-config** | `max_new_tokens=128`          | Generation settings of the VLM, as a comma-separated `key=value` list.                                                                                          |
-| **frame-rate**        | `1`                           | Frames per second sampled from the video for the VLM.                                                                                                           |
-| **chunk-size**        | `4`                           | Sampled frames sent to the VLM in one request. One answer is produced per chunk.                                                                                |
-| **metrics**           | `true`                        | Adds generation metrics to every answer and enables the VLM metrics chart.                                                                                      |
+| Parameter             | Default                       | Description                                                                                                                                                  |
+| --------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **model**             | `google/gemma-3-4b-it` (INT4) | Vision-language model that analyzes the frames.                                                                                                              |
+| **device**            | `CPU` / `GPU`                 | Set by the selected variant.                                                                                                                                 |
+| **prompt**            | See below                     | Question sent to the VLM with every chunk of frames. Keep the *Answer Yes or No* instruction, because alerts are detected from the first word of the answer. |
+| **generation-config** | `max_new_tokens=128`          | Generation settings of the VLM, as a comma-separated `key=value` list.                                                                                       |
+| **frame-rate**        | `1`                           | Frames per second sampled from the video for the VLM.                                                                                                        |
+| **chunk-size**        | `4`                           | Sampled frames sent to the VLM in one request. One answer is produced per chunk.                                                                             |
+| **metrics**           | `true`                        | Adds generation metrics to every answer and enables the VLM metrics chart.                                                                                   |
 
 Default prompt:
 
@@ -130,12 +130,12 @@ When the objects are close in `frames` consecutive frames, it passes that one fr
 starts counting again. All other frames are dropped, so the VLM branch stays idle while nothing
 happens.
 
-| Parameter    | CV-Triggered VLM | Element default | Description                                                                        |
-| ------------ | ---------------- | --------------- | ---------------------------------------------------------------------------------- |
-| **class-a**  | `car`            | `person`        | Label of the first object class, as reported by the detection model.               |
-| **class-b**  | `person`         | `bicycle`       | Label of the second object class.                                                  |
-| **distance** | `600`            | `600`           | Maximum distance in pixels between the box centers of the two objects.            |
-| **frames**   | `2`              | `2`             | Consecutive frames in which the objects must be close before a frame is passed.    |
+| Parameter    | CV-Triggered VLM | Element default | Description                                                                     |
+| ------------ | ---------------- | --------------- | ------------------------------------------------------------------------------- |
+| **class-a**  | `car`            | `person`        | Label of the first object class, as reported by the detection model.            |
+| **class-b**  | `person`         | `bicycle`       | Label of the second object class.                                               |
+| **distance** | `600`            | `600`           | Maximum distance in pixels between the box centers of the two objects.          |
+| **frames**   | `2`              | `2`             | Consecutive frames in which the objects must be close before a frame is passed. |
 
 Every fired trigger appears in the **Video captions** panel with a **Trigger** badge, for example
 *Trigger fired at 3.40s: car near person (412 px ≤ 600 px) for 2 consecutive frames*, followed by

@@ -36,7 +36,7 @@ The following parameters are exposed in the UI (defaults shown reflect the prede
 | **generation-config** | `max_new_tokens=64`                       | Generation-config controls for the VLM, expressed as a comma-separated `key=value` list (e.g., `max_new_tokens=128,temperature=0.7`). Larger values produce longer captions at the cost of latency.       |
 | **frame-rate**        | `1`                                       | Number of frames per second sampled from the decoded video and fed to the VLM. Lower values reduce compute; higher values capture more temporal detail.                                                   |
 | **chunk-size**        | `4`                                       | Number of sampled frames grouped into a single VLM inference call. One caption entry is emitted per chunk.                                                                                                |
-| **metrics**           | `true`                                    | When `true`, the element adds generation metrics (token counts, TTFT, TPOT, generation time) to every answer. ViPPET uses them for the VLM metrics chart.                                                  |
+| **metrics**           | `true`                                    | When `true`, the element adds generation metrics (token counts, TTFT, TPOT, generation time) to every answer. ViPPET uses them for the VLM metrics chart.                                                 |
 
 The downstream `gvametapublish` and `gvafpscounter` nodes are
 responsible for writing the JSON Lines output and reporting FPS, respectively.
