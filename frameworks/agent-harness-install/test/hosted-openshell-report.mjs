@@ -103,7 +103,6 @@ export function buildSummary(directory, outcomes) {
     success = false;
     acceptance = "Missing, incomplete, failing or skipped acceptance evidence";
   }
-  const minutes = records.reduce((total, record) => total + Math.ceil((record.seconds ?? 0) / 60), 0);
   const measured = records.reduce((total, record) => total + (record.seconds ?? 0), 0);
   const gib = bytes => Number.isFinite(bytes) ? (bytes / 1024 ** 3).toFixed(2) : "unavailable";
   const peak = key => {
@@ -111,11 +110,11 @@ export function buildSummary(directory, outcomes) {
     return values.length ? Math.max(...values) : null;
   };
   const escape = value => String(value ?? "unavailable").replace(/[\r\n|`<>]/g, " ");
-  const freeCompute = metadata.repositoryVisibility === "public" && metadata.runnerEnvironment === "github-hosted";
   const lines = [
     "## GitHub-hosted OpenShell live validation", "",
     `**Result: ${success ? "passed" : "failed or incomplete"}.** ${acceptance}.`, "",
-    `Commit: ${escape(metadata.commit)}; OpenShell: ${escape(metadata.openshellVersion)}.`,
+    `${metadata.eventName === "pull_request" ? "Tested merge commit" : "Tested commit"}: ${escape(metadata.commit)}; OpenShell: ${escape(metadata.openshellVersion)}.`,
+    ...(metadata.eventName === "pull_request" ? [`PR head commit: ${escape(metadata.headCommit)}.`] : []),
     `Runner: ${escape(metadata.imageOS)} ${escape(metadata.imageVersion)}; kernel: ${escape(metadata.kernel)}.`,
     `CPU model: ${escape(metadata.model)} @ ${escape(metadata.modelRevision)}.`, "",
     "| Stage | Outcome | Seconds |", "|---|---|---:|",
@@ -124,9 +123,7 @@ export function buildSummary(directory, outcomes) {
     `Measured stage time: ${(measured / 60).toFixed(1)} minutes.`,
     `Sampled peak whole-VM used RAM: ${gib(peak("usedMemoryBytes"))} GiB; filesystem used: ${gib(peak("usedDiskBytes"))} GiB.`,
     "Samples include other VM processes and filesystem contents, not just this job; brief peaks may be missed.", "",
-    freeCompute ? "Standard public-repository hosted compute: $0 under GitHub's published pricing." :
-      "Compute cost is not established for this repository; consult its billing plan.",
-    "This workflow uses standard GitHub-hosted runners; no paid larger-runner estimate applies.",
+    "Consult [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) for current hosted-runner pricing.",
     "No external inference API is used. This small CPU fixture does not qualify the default 9B model or Intel GPU behavior.", ""
   ];
   return {success, markdown: lines.join("\n")};
@@ -141,8 +138,8 @@ function writeMetadata(directory) {
   catch { openshellVersion = previous.openshellVersion; }
   fs.writeFileSync(file, JSON.stringify({
     commit: process.env.GITHUB_SHA,
-    repositoryVisibility: process.env.HOSTED_REPOSITORY_VISIBILITY,
-    runnerEnvironment: process.env.RUNNER_ENVIRONMENT,
+    eventName: process.env.GITHUB_EVENT_NAME,
+    headCommit: process.env.HOSTED_PR_HEAD_SHA,
     imageOS: process.env.ImageOS,
     imageVersion: process.env.ImageVersion,
     kernel: os.release(),

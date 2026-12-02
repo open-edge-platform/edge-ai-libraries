@@ -73,7 +73,7 @@ and JavaScript files throughout this component, excluding `test/`, `tests/`,
   validate runtime behavior, dependency availability or logic, nor JavaScript
   embedded in shell strings or heredocs. Regression tests remain necessary.
 
-To reproduce the static gate on Ubuntu 26.04 with Node.js 24.21.0:
+To reproduce the static gate on Ubuntu 24.04 with Node.js 24.21.0:
 
 ```bash
 # Install ShellCheck v0.11.0 using the checksum-verified workflow step.
@@ -351,12 +351,18 @@ job only starts after those checks pass. On a fresh disposable VM it:
   runner user's systemd manager and exports its D-Bus environment.
 2. Prepares Python through `startup.sh`. Downloads
   `OpenVINO/Qwen3-0.6B-int4-ov` at immutable revision
-  `f864c6106efb6c7f7b4ef274a78a98e37210dddd` using `huggingface_hub==0.36.0`.
+  `f864c6106efb6c7f7b4ef274a78a98e37210dddd` using the pinned and
+  hash-verified Python dependencies in `test/hosted-model-requirements.txt`.
   This fixture lacks an OVMS graph, so the existing production graph helper
   generates one before the normal inference install command registers and
   serves the model. This does not test the default-model download/export path.
+  Regenerate the lock with `pip-compile --generate-hashes --no-emit-index-url
+  --no-emit-trusted-host --output-file=test/hosted-model-requirements.txt
+  test/hosted-model-requirements.in` from this component directory; retain the
+  license header and verify Linux runner wheel compatibility after updates.
 3. Provisions real OVMS/IR and installer-owned OpenShell, using the current
-  production OpenShell version and installer checksum without overrides.
+  production OpenShell version and installer checksum without overrides. The
+  live version check follows this pin, so a pin update changes the tested version.
 4. Executes `test/openshell-integration-test.sh` for all three harnesses,
   including real CPU inference, policy boundaries and restart persistence.
   A complete, nonempty TAP report with zero failures and zero skips is required.
@@ -365,9 +371,9 @@ job only starts after those checks pass. On a fresh disposable VM it:
   preparation or integration failure. The workflow generates the acceptance
   root before running the suite and persists it through `GITHUB_ENV`, so a
   failed/interrupted suite cleanup does not lose its ownership records. Retry
-  uses the normal uninstaller's ownership checks; unsafe paths and failed
-  retries fail the step rather than bypassing global resource safeguards.
-  It then checks that the CLI, deployment state and managed containers are gone.
+  uses the normal uninstaller's ownership checks. Full uninstall and removal
+  checks are attempted even if the retry fails; each failure fails the step,
+  and the normal uninstaller's ownership safeguards remain in force.
   Successful recovery never changes a failed acceptance result into a pass.
   GitHub discards the VM after execution, including when a hard cancellation
   prevents either cleanup attempt.
@@ -412,9 +418,10 @@ credentials. Do not enable write tokens or secrets for fork PRs in repository
 Actions settings. A caller of the reusable workflow must supply an equally
 restrictive permission policy.
 
-Before treating this milestone as qualified, retain three consecutive
-unattended passing runs, including a cold run (this workflow currently restores
-no caches), and confirm a deliberate acceptance failure prevents success.
+Retain evidence of repeated unattended passing runs, including a cold run (this
+workflow currently restores no caches), and confirm a deliberate acceptance
+failure prevents success. The separate candidate-version runs in #4219
+provide additional evidence across versions, but used a different PR revision.
 The reporter's offline tests exercise failure, missing/truncated TAP, skipped
 cases, missing receipts and failed executable launch. They do not replace a
 negative live run. Add merge requirements only after this qualification;
@@ -423,19 +430,18 @@ the existing static-only merge policy and prepared-runner workflow are unchanged
 ### Usage and cost evidence
 
 The job summary and seven-day `openshell-hosted-results` artifact record the
-commit, available OpenShell version, runner image/kernel, model revision,
+tested commit and, for pull requests, the PR head commit, available OpenShell
+version, runner image/kernel, model revision,
 per-stage durations and sampled whole-VM RAM/filesystem usage. Resource samples
 are taken every five seconds and at stage boundaries; short spikes can be
 missed. Whole-VM usage includes preinstalled software and unrelated services.
 Artifacts contain TAP, stage receipts and bounded resource inventories, not
 HOME directories, gateway certificates, full environment dumps or agent state.
 
-Standard GitHub-hosted compute is free for this public repository under
-[GitHub's published billing policy](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
-This workflow uses standard GitHub-hosted runners and does not incur paid
-larger-runner charges. Use the first cold hosted runs to decide whether the
-standard VM has enough disk/RAM; any future move to paid runners would be a
-separate decision.
+This workflow uses standard GitHub-hosted runners. Consult
+[GitHub's billing policy](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+for current pricing. Use cold hosted runs to assess whether the standard VM has
+enough disk/RAM; any future move to larger runners would be a separate decision.
 
 There is no external inference API cost. CPU validation with this small fixture
 does not qualify the default 9B model, Intel GPU acceleration, browser interaction,

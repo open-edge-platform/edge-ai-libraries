@@ -128,14 +128,26 @@ install_agent() {
         --model "openai:${HARNESS_LLM_MODEL}" --no-interpreter || true
       exec_in "$agent" /usr/local/bin/node -e '
         const fs = require("node:fs"), path = require("node:path");
-        const files = fs.readdirSync("/tmp").filter(name => /^deepagents_server_log_.*\.txt$/.test(name));
-        for (const name of files.slice(-3)) {
-          const file = path.join("/tmp", name);
-          if (!fs.lstatSync(file).isFile()) continue;
-          console.log(`Server startup log: ${name}`);
-          console.log(fs.readFileSync(file, "utf8").slice(0, 131072));
+        const logDir = process.argv[1];
+        const files = fs.readdirSync(logDir)
+          .filter(name => /^deepagents_server_log_.*\.txt$/.test(name))
+          .map(name => ({name, file: path.join(logDir, name)}))
+          .map(entry => ({...entry, stat: fs.lstatSync(entry.file)}))
+          .filter(entry => entry.stat.isFile())
+          .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)
+          .slice(0, 3);
+        for (const {name, file} of files) {
+          const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+          try {
+            const buffer = Buffer.alloc(8192);
+            const bytes = fs.readSync(fd, buffer, 0, buffer.length, 0);
+            console.log(`Server startup log (first 8 KiB): ${name}`);
+            console.log(buffer.toString("utf8", 0, bytes));
+          } finally {
+            fs.closeSync(fd);
+          }
         }
-      ' || true
+      ' /tmp || true
     fi
     return "$install_rc"
   fi

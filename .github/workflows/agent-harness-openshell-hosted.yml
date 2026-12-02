@@ -65,7 +65,7 @@ jobs:
       HARNESS_OVMS_EXPORTER: hf-snapshot
       HARNESS_HF_MODEL_REVISION: f864c6106efb6c7f7b4ef274a78a98e37210dddd
       HOSTED_MODEL_REPO: OpenVINO/Qwen3-0.6B-int4-ov
-      HOSTED_REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+      HOSTED_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -116,7 +116,7 @@ jobs:
             ensure_state_dir >/dev/null
             ensure_ovms_config
             python3 -m venv "$RUNNER_TEMP/openshell-model-download"
-            "$RUNNER_TEMP/openshell-model-download/bin/pip" install --disable-pip-version-check huggingface_hub==0.36.0
+            "$RUNNER_TEMP/openshell-model-download/bin/pip" install --disable-pip-version-check --only-binary=:all: --require-hashes -r test/hosted-model-requirements.txt
             "$RUNNER_TEMP/openshell-model-download/bin/python" -c '\''import os, sys; from huggingface_hub import snapshot_download; snapshot_download(repo_id=os.environ["HOSTED_MODEL_REPO"], revision=os.environ["HARNESS_HF_MODEL_REVISION"], local_dir=sys.argv[1])'\'' "$HARNESS_MODELS_DIR/$HARNESS_LLM_MODEL"
             docker pull "$HARNESS_OVMS_IMAGE"
             configure_ovms_text_generation_graph "$HARNESS_MODELS_DIR/$HARNESS_LLM_MODEL"
@@ -139,14 +139,7 @@ jobs:
         if: ${{ always() && steps.preflight.outcome == 'success' && steps.prepare.outcome != 'skipped' }}
         run: |
           set -euo pipefail
-          node test/hosted-openshell-report.mjs run uninstall "$HOSTED_REPORT_DIR" -- bash -euo pipefail -c '
-            node test/hosted-openshell-report.mjs cleanup "$HARNESS_ACCEPTANCE_STATE_DIRNAME"
-            timeout 300 bash uninstall.sh --runtime openshell --yes
-            if command -v openshell >/dev/null; then exit 1; fi
-            [[ ! -e "$HOME/.agent-harness-install" ]]
-            containers="$(docker container ls -a --format "{{.Names}}")"
-            ! grep -Eq "^(agent-harness-install-(ir|ovms)|openshell-.*--)" <<<"$containers"
-          '
+          node test/hosted-openshell-report.mjs run uninstall "$HOSTED_REPORT_DIR" -- bash test/hosted-openshell-uninstall.sh
       - name: Record resource inventory
         if: always()
         run: |
