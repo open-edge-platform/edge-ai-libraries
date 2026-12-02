@@ -59,13 +59,15 @@ EOF
   cat > ./restore-dd.sh <<EOF
 #!/bin/bash
 $(declare -f configure_intel_edge_graphics_driver_bind_fbcon)
-if lspci -v -n -s "$BDF" | grep -q -F "Kernel driver in use: $driver_name"; then
-  [ -e "$DEV/driver" ] && echo "$BDF" > "$DEV/driver/unbind"
+cur="\$( [ -e "$DEV/driver" ] && basename "\$(readlink "$DEV/driver")" )"
+if [ "\$cur" != "$DRIVER" ]; then
+  [ -n "\$cur" ] && echo "$BDF" > "$DEV/driver/unbind"
   echo $DRIVER > "$DEV/driver_override"
   rmmod $driver_name 2>/dev/null
   modprobe --ignore-install $DRIVER
   echo "$BDF" > /sys/bus/pci/drivers_probe
-  echo 1 > $DEV/reset
+  echo > "$DEV/driver_override"        # clear the override
+  echo 1 > $DEV/reset 2> /dev/null
   sleep 3
 fi
 configure_intel_edge_graphics_driver_bind_fbcon 1
