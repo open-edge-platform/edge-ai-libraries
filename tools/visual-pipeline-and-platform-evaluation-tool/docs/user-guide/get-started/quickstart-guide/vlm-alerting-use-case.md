@@ -40,7 +40,7 @@ For the VLM element itself (`gvagenai`) and the results shown for every VLM pipe
 
 ## Alerting VLM pipeline
 
-### Pipeline workflow
+### Alerting VLM pipeline workflow
 
 The pipeline decodes the `dangerous_traffic.mp4` clip once and splits it with a `tee` into two
 branches:
@@ -92,7 +92,7 @@ Running a VLM on every sampled frame is expensive. In the CV-Triggered VLM pipel
 detection model runs on every frame, and the VLM runs only when the detections show a situation
 worth checking: a car close to a person.
 
-### Pipeline workflow
+### CV-Triggered VLM pipeline workflow
 
 1. `gvadetect` with `yolo26n` (INT8) on CPU detects objects in every frame of `crosswalk.mp4`.
 1. A `tee` splits the stream into the main branch and the trigger branch.
