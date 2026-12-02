@@ -228,6 +228,46 @@ def scan_huggingface_variant(
     )
 
 
+DownloadRequest = dict[str, Any]
+
+
+class _DownloadSetupError(Exception):
+    """A download cannot start for a reason that is not an HTTP failure."""
+
+
+# Geti hub installs: the model-download Geti plugin extracts the variant
+# archive into ``<MODELS_PATH>/geti/<lowercased name>/<lowercased precision>/``.
+GETI_SOURCE_DIR: str = "geti"
+_GETI_PRECISION_DIR_RE = re.compile(r"^(fp|int)\d+$", re.IGNORECASE)
+
+
+def scan_geti_variants(name: str) -> list[tuple[str, str]]:
+    """Find installed precisions of a Geti model on disk.
+
+    Args:
+        name: Geti model name as listed by the hub.
+
+    Returns:
+        list[tuple[str, str]]: ``(PRECISION, model_path)`` pairs sorted by
+        precision, where ``model_path`` is relative to ``MODELS_PATH``.
+    """
+    rel_root = os.path.join(GETI_SOURCE_DIR, name.lower())
+    abs_root = os.path.join(MODELS_PATH, rel_root)
+    if not os.path.isdir(abs_root):
+        return []
+
+    variants: list[tuple[str, str]] = []
+    for precision in sorted(os.listdir(abs_root)):
+        prec_dir = os.path.join(abs_root, precision)
+        if not _GETI_PRECISION_DIR_RE.match(precision) or not os.path.isdir(prec_dir):
+            continue
+        xml_path = _find_first_xml(prec_dir)
+        if xml_path is None:
+            continue
+        variants.append((precision.upper(), os.path.relpath(xml_path, MODELS_PATH)))
+    return variants
+
+
 def _precision_is_complete(category: str | None, model_path: str) -> bool:
     """Return True only when the model files at *model_path* are complete.
 
@@ -383,6 +423,8 @@ class ModelManager:
                         unsupported_devices=db_model.unsupported_devices,
                         download_request=db_model.download_request,
                         description=db_model.description,
+                        link=db_model.link,
+                        gated=db_model.gated,
                     )
                 )
 
@@ -505,14 +547,16 @@ class ModelManager:
         model_name: str,
         hub: str | None = None,
         category: InternalModelCategory | None = None,
+        gated: str | None = None,
     ) -> tuple[str | None, int, str]:
         """Start a download job for the given supported model.
 
         When ``hub`` is given and ``model_name`` is not in the catalog, the
         model is downloaded from that hub and registered on success.
         ``category`` is required for hubs that have no naming convention to
-        derive it from (currently: ``huggingface``); it is ignored for
-        ``ultralytics`` (derived from the name suffix instead).
+        derive it from (currently: ``huggingface`` and ``geti``); it is
+        ignored for ``ultralytics`` (derived from the name suffix instead).
+        ``gated`` is stored on the registered hub model as-is.
 
         Returns a tuple ``(job_id, http_status, message)`` where
         ``job_id`` is ``None`` for error responses. ``http_status`` is
@@ -532,7 +576,7 @@ class ModelManager:
             )
         if db_model is None:
             if hub is not None:
-                return self._start_hub_download(hub, model_name, category)
+                return self._start_hub_download(hub, model_name, category, gated)
             return None, 404, f"Model '{model_name}' is not supported"
 
         source = self._to_internal_source(db_model.hub)
@@ -600,6 +644,7 @@ class ModelManager:
         hub: str,
         name: str,
         category: InternalModelCategory | None,
+        gated: str | None = None,
     ) -> tuple[str | None, int, str]:
         """Start a download of a non-catalog model picked from a hub listing.
 
@@ -607,10 +652,13 @@ class ModelManager:
         in the DB.
 
         Args:
-            hub: Upstream hub name (``ultralytics`` or ``huggingface``).
+            hub: Upstream hub name (``ultralytics``, ``huggingface`` or ``geti``).
             name: Model name as returned by the hub listing.
-            category: Required for ``huggingface`` (no naming convention to
-                derive it from); ignored for ``ultralytics``.
+            category: Required for ``huggingface`` and ``geti`` (no naming
+                convention to derive it from); ignored for ``ultralytics``.
+            gated: Gating mode reported by the hub listing, persisted on
+                the registered model. ``None`` when the hub has no such
+                notion.
 
         Returns:
             tuple[str | None, int, str]: ``(job_id, http_status, message)``.
@@ -619,16 +667,23 @@ class ModelManager:
             resolved_category = ultralytics_category(name)
             source = InternalModelSource.ULTRALYTICS
             finalize = self._finalize_ultralytics_install
-        elif hub == InternalModelSource.HUGGINGFACE.value:
+        elif hub in (
+            InternalModelSource.HUGGINGFACE.value,
+            InternalModelSource.GETI.value,
+        ):
             if category is None:
                 return (
                     None,
                     400,
-                    "A 'category' is required to install a model from hub 'huggingface'",
+                    f"A 'category' is required to install a model from hub '{hub}'",
                 )
             resolved_category = category
-            source = InternalModelSource.HUGGINGFACE
-            finalize = self._finalize_huggingface_install
+            source = InternalModelSource(hub)
+            finalize = (
+                self._finalize_huggingface_install
+                if source == InternalModelSource.HUGGINGFACE
+                else self._finalize_geti_install
+            )
         else:
             return None, 400, f"Installing models from hub '{hub}' is not supported"
 
@@ -650,6 +705,10 @@ class ModelManager:
             )
 
         download_request: dict[str, Any] = {"hub": hub, "name": name}
+        if source == InternalModelSource.GETI:
+            # Stored as-is for re-installs; the worker fans it out to one
+            # request per available precision (see ``_expand_download_request``).
+            download_request["config"] = {"model_format": "openvino"}
 
         job_id = uuid.uuid1().hex
         job = InternalModelDownloadJobStatus(
@@ -664,7 +723,7 @@ class ModelManager:
             self._jobs[job_id] = job
 
         def on_success(job_id: str, model_name: str) -> None:
-            finalize(job_id, model_name, resolved_category, download_request)
+            finalize(job_id, model_name, resolved_category, download_request, gated)
 
         threading.Thread(
             target=self._execute_remote_download,
@@ -681,6 +740,7 @@ class ModelManager:
         model_name: str,
         category: InternalModelCategory,
         download_request: dict[str, Any],
+        gated: str | None = None,
     ) -> None:
         """Register a freshly downloaded Ultralytics model in the DB."""
         variants = scan_ultralytics_variants(model_name)
@@ -699,6 +759,7 @@ class ModelManager:
             variants,
             InternalModelSource.ULTRALYTICS,
             ULTRALYTICS_SOURCE_DIR,
+            gated,
         )
 
     def _finalize_huggingface_install(
@@ -707,6 +768,7 @@ class ModelManager:
         model_name: str,
         category: InternalModelCategory,
         download_request: dict[str, Any],
+        gated: str | None = None,
     ) -> None:
         """Register a freshly downloaded HuggingFace hub model in the DB."""
         variant = scan_huggingface_variant(model_name, category)
@@ -725,6 +787,35 @@ class ModelManager:
             [variant],
             InternalModelSource.HUGGINGFACE,
             "huggingface",
+            gated,
+        )
+
+    def _finalize_geti_install(
+        self,
+        job_id: str,
+        model_name: str,
+        category: InternalModelCategory,
+        download_request: dict[str, Any],
+        gated: str | None = None,
+    ) -> None:
+        """Register a freshly downloaded Geti model in the DB."""
+        variants = scan_geti_variants(model_name)
+        if not variants:
+            self._fail_job(
+                job_id,
+                f"No installed precisions found for '{model_name}' after download",
+            )
+            return
+
+        self._persist_and_complete_hub_job(
+            job_id,
+            model_name,
+            category,
+            download_request,
+            variants,
+            InternalModelSource.GETI,
+            GETI_SOURCE_DIR,
+            gated,
         )
 
     def _persist_and_complete_hub_job(
@@ -736,12 +827,13 @@ class ModelManager:
         variants: list[tuple[str, str]],
         hub: InternalModelSource,
         source: str,
+        gated: str | None = None,
     ) -> None:
         """Persist a hub-installed model's variants and complete its job."""
         try:
             asyncio.run(
                 self._persist_hub_model(
-                    model_name, category, download_request, variants, hub, source
+                    model_name, category, download_request, variants, hub, source, gated
                 )
             )
         except Exception as exc:
@@ -776,6 +868,7 @@ class ModelManager:
         variants: list[tuple[str, str]],
         hub: InternalModelSource,
         source: str,
+        gated: str | None = None,
     ) -> None:
         """Insert a hub-installed model and its precisions into the DB."""
         from database import async_session_maker
@@ -795,6 +888,7 @@ class ModelManager:
                 source=source,
                 hub=hub.value,
                 unsupported_devices=None,
+                gated=gated,
                 is_custom=False,
                 install_status=InternalModelInstallStatus.INSTALLED.value,
                 installed_at=now,
@@ -827,11 +921,65 @@ class ModelManager:
     # Worker: remote download (model-download microservice)
     # ------------------------------------------------------------------
 
+    def _expand_download_request(
+        self, client: httpx.Client, download_request: DownloadRequest
+    ) -> list[DownloadRequest]:
+        """Turn a stored download request into the requests to submit.
+
+        Every request is submitted as its own model-download job and runs
+        in parallel. A Geti request without a precision is fanned out into
+        one request per OpenVINO precision the model offers.
+        """
+        config = download_request.get("config") or {}
+        if download_request.get("hub") != InternalModelSource.GETI.value or config.get(
+            "precision"
+        ):
+            return [download_request]
+
+        name = str(download_request.get("name", ""))
+        precisions = self._list_geti_openvino_precisions(client, name)
+        return [
+            {**download_request, "config": {**config, "precision": precision}}
+            for precision in precisions
+        ]
+
+    @staticmethod
+    def _list_geti_openvino_precisions(client: httpx.Client, name: str) -> list[str]:
+        """Ask model-download which OpenVINO precisions a Geti model offers."""
+        response = client.post(
+            f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/models/list",
+            json={
+                "hub": "geti",
+                "filters": {"model_name": name, "model_format": "openvino"},
+                "limit": 200,
+            },
+        )
+        response.raise_for_status()
+        for item in response.json().get("items", []):
+            if str(item.get("name", "")).lower() != name.lower():
+                continue
+            precisions: list[str] = []
+            for variant in (item.get("metadata") or {}).get("variants") or []:
+                if str(variant.get("model_format", "")).lower() != "openvino":
+                    continue
+                raw = variant.get("precision")
+                for precision in raw if isinstance(raw, list) else [raw]:
+                    # The value becomes a directory name, so only accept known shapes.
+                    if (
+                        isinstance(precision, str)
+                        and _GETI_PRECISION_DIR_RE.match(precision)
+                        and precision.lower() not in precisions
+                    ):
+                        precisions.append(precision.lower())
+            if precisions:
+                return precisions
+        raise _DownloadSetupError(f"No OpenVINO precisions available for '{name}'")
+
     def _execute_remote_download(
         self,
         job_id: str,
         model_name: str,
-        download_request: dict[str, Any],
+        download_request: DownloadRequest,
         on_success: Callable[[str, str], None] | None = None,
     ) -> None:
         """Run a download via the model-download microservice.
@@ -839,80 +987,100 @@ class ModelManager:
         ``on_success`` replaces :meth:`_finalize_success` when given.
         """
         try:
-            download_path = self._resolve_download_path()
+            download_path = "."
             url = f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/models/download"
-            body = {"models": [download_request]}
-
-            self._append_detail(
-                job_id,
-                f"POST {url}?download_path={download_path} body={body}",
-            )
 
             with httpx.Client(timeout=HTTP_REQUEST_TIMEOUT_S) as client:
+                requests = self._expand_download_request(client, download_request)
+                body = {"models": requests}
+
+                self._append_detail(
+                    job_id,
+                    f"POST {url}?download_path={download_path} body={body}",
+                )
+
                 response = client.post(
                     url, params={"download_path": download_path}, json=body
                 )
                 response.raise_for_status()
                 payload = response.json()
 
-            external_ids: list[str] = list(payload.get("job_ids") or [])
-            if not external_ids:
-                self._fail_job(job_id, "model-download returned no job ids")
+            external_ids = payload.get("job_ids")
+            if (
+                not isinstance(external_ids, list)
+                or len(external_ids) != len(requests)
+                or not all(isinstance(i, str) and i for i in external_ids)
+            ):
+                self._fail_job(
+                    job_id,
+                    f"model-download did not return exactly {len(requests)} job id(s)",
+                )
                 return
 
             with self._jobs_lock:
                 job = self._jobs.get(job_id)
                 if job is not None:
-                    job.external_job_ids = list(external_ids)
+                    job.external_job_id = ",".join(external_ids)
                     job.progress_message = payload.get("status")
 
-            # Poll until every external job reports completed/failed.
+            # Job id -> precision label, used to attribute a failure.
+            pending = {
+                external_id: str((request.get("config") or {}).get("precision", ""))
+                for external_id, request in zip(external_ids, requests)
+            }
+            total = len(pending)
             deadline = time.monotonic() + DOWNLOAD_TIMEOUT_S
             with httpx.Client(timeout=HTTP_REQUEST_TIMEOUT_S) as client:
                 while time.monotonic() < deadline:
-                    statuses = []
-                    for ext_id in external_ids:
-                        r = client.get(
-                            f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/jobs/{ext_id}"
+                    status = "processing"
+                    for external_id in list(pending):
+                        response = client.get(
+                            f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/jobs/{external_id}"
                         )
-                        if r.status_code == 404:
-                            statuses.append(("failed", f"job {ext_id} not found"))
-                            continue
-                        r.raise_for_status()
-                        data = r.json()
-                        statuses.append(
-                            (
-                                data.get("status", "processing"),
-                                data.get("error"),
-                            )
-                        )
+                        if response.status_code == 404:
+                            self._fail_job(job_id, f"job {external_id} not found")
+                            return
+                        response.raise_for_status()
+                        data = response.json()
+                        status = data.get("status", "processing")
 
-                    progress = ", ".join(s for s, _ in statuses)
+                        if status == "failed":
+                            error = (
+                                data.get("error")
+                                or "model-download reported a failed job"
+                            )
+                            label = pending[external_id]
+                            self._fail_job(
+                                job_id, f"{label}: {error}" if label else error
+                            )
+                            return
+                        if status == "completed":
+                            del pending[external_id]
+
+                    if not pending:
+                        with self._jobs_lock:
+                            job = self._jobs.get(job_id)
+                            if job is not None:
+                                job.progress_message = "completed"
+                        (on_success or self._finalize_success)(job_id, model_name)
+                        return
+
                     with self._jobs_lock:
                         job = self._jobs.get(job_id)
                         if job is not None:
-                            job.progress_message = progress
-
-                    if all(s in ("completed", "failed") for s, _ in statuses):
-                        if all(s == "completed" for s, _ in statuses):
-                            (on_success or self._finalize_success)(job_id, model_name)
-                            return
-                        # At least one failed and none is still processing —
-                        # aggregate every failure reason into a single message
-                        # so callers see all root causes at once.
-                        errors = [
-                            err or "model-download reported a failed job"
-                            for s, err in statuses
-                            if s == "failed"
-                        ]
-                        self._fail_job(job_id, "; ".join(errors))
-                        return
+                            job.progress_message = (
+                                status
+                                if total == 1
+                                else f"downloading ({total - len(pending)}/{total} done)"
+                            )
 
                     time.sleep(DOWNLOAD_POLL_INTERVAL_S)
 
             self._fail_job(
                 job_id, f"Download timed out after {DOWNLOAD_TIMEOUT_S:.0f}s"
             )
+        except _DownloadSetupError as exc:
+            self._fail_job(job_id, str(exc))
         except httpx.HTTPError as exc:
             logger.error(
                 "HTTP error while downloading %s in job %s",
@@ -929,20 +1097,6 @@ class ModelManager:
                 exc_info=True,
             )
             self._fail_job(job_id, f"Unexpected error: {exc}")
-
-    @staticmethod
-    def _resolve_download_path() -> str:
-        """Pick the ``download_path`` query value passed to model-download.
-
-        We always pass ``.`` (i.e. the MODELS_PATH root). The model-download
-        plugins themselves prepend their own ``<hub>/`` subdirectory to
-        ``output_dir`` (e.g. ``ultralytics/``, ``huggingface/``), and the
-        download scripts they invoke further nest the files under
-        ``<source>/<model_name>/<precision>/...``. Model catalog entries'
-        ``model_path`` entries must therefore include the full
-        ``<hub>/<source>/<model_name>/<precision>/<file>`` prefix.
-        """
-        return "."
 
     # ------------------------------------------------------------------
     # Job state transitions
@@ -1062,30 +1216,31 @@ class ModelManager:
             )
 
             now = datetime.now(timezone.utc)
-            any_installed = False
+            variant_results: list[bool] = []
             model_path: str | None = None
             for variant in variants:
                 full_path = os.path.join(MODELS_PATH, variant.model_path)
                 is_installed = _precision_is_complete(db_model.category, full_path)
                 variant.installed = is_installed
                 variant.installed_at = now if is_installed else None
+                variant_results.append(is_installed)
                 if is_installed:
-                    any_installed = True
                     if model_path is None:
                         model_path = full_path
 
+            installation_complete = any(variant_results)
             db_model.install_status = (
                 InternalModelInstallStatus.INSTALLED.value
-                if any_installed
+                if installation_complete
                 else InternalModelInstallStatus.NOT_INSTALLED.value
             )
-            db_model.installed_at = now if any_installed else None
+            db_model.installed_at = now if installation_complete else None
             await session.commit()
 
-        if any_installed:
+        if installation_complete:
             await SupportedModelsManager().reload_async()
 
-        return any_installed, model_path
+        return installation_complete, model_path if installation_complete else None
 
     # ------------------------------------------------------------------
     # Public: upload

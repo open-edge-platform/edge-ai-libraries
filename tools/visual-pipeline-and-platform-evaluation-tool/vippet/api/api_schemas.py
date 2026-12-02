@@ -1,11 +1,18 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union, Literal
 
 from enum import Enum
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from cpu_topology import normalize_cpu_ids
 
 _HUB_MODEL_NAME_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+# Geti model names are free-form labels, e.g. "YOLOX-Tiny (a08374ca)".
+_GETI_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,127}$")
 
 
 def _is_valid_hub_model_name(name: str) -> bool:
@@ -96,6 +103,12 @@ class TestJobState(str, Enum):
     ```
     """
 
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class AudioJobState(str, Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -243,7 +256,7 @@ class VideoSource(str, Enum):
     **Origin of an input video file on disk.**
 
     ## Values
-    - `AUTO` - Video downloaded automatically from `default_recordings.yaml`
+    - `AUTO` - Sample video downloaded on demand from `default_recordings.yaml`
       into `/videos/input/auto/`
     - `UPLOADED` - Video uploaded by the user via the
       `POST /videos/upload` endpoint into `/videos/input/uploaded/`
@@ -406,7 +419,7 @@ class StatusResponse(BaseModel):
       "status": "ready",
       "message": null,
       "ready": true,
-      "version": "2026.2.0-rc2",
+      "version": "2026.3.0",
       "revision": "a1b2c3d"
     }
     ```
@@ -529,9 +542,21 @@ class PipelineGraph(BaseModel):
     (conversion, validation, optimization).
 
     ## Attributes
+    - `cpu_pinning` - Logical CPU ids every stream of this graph is pinned to (empty uses test-level pinning)
     - `nodes` - List of graph nodes
     - `edges` - Directed connections between nodes
     """
+
+    cpu_pinning: List[int] = Field(
+        default_factory=list,
+        description="Logical CPU ids every stream of this graph is pinned to. Empty uses test-level pinning.",
+    )
+
+    @field_validator("cpu_pinning", mode="before")
+    @classmethod
+    def _validate_cpu_pinning(cls, cpus: object) -> List[int]:
+        """Reject non-int or negative CPU ids; de-duplicate and sort the rest."""
+        return normalize_cpu_ids(cpus, "cpu_pinning")
 
     nodes: List[Node] = Field(
         ...,
@@ -566,6 +591,7 @@ class Variant(BaseModel):
     - `read_only` - Whether the variant is read-only (defaults to false, can only be true for PREDEFINED pipeline variants)
     - `pipeline_graph` - Advanced graph representation for this variant
     - `pipeline_graph_simple` - Simplified graph representation for this variant
+    - `media_only` - Whether the advanced graph only decodes media without inference (set by backend only)
     - `created_at` - Creation timestamp as UTC datetime (set by backend only, not modifiable via API)
     - `modified_at` - Last modification timestamp as UTC datetime (updated when variant is modified, set by backend only)
     """
@@ -591,6 +617,10 @@ class Variant(BaseModel):
     pipeline_graph_simple: PipelineGraph = Field(
         ...,
         description="Simplified graph view for this variant.",
+    )
+    media_only: bool = Field(
+        default=False,
+        description="Whether the advanced graph only decodes media (decodebin3) without inference elements. Pinned media-only graphs decode on VDBox. Set by backend only.",
     )
     created_at: datetime = Field(
         ...,
@@ -1390,6 +1420,9 @@ class ExecutionConfig(BaseModel):
     - `metadata_mode` - Mode for metadata publishing via `gvametapublish` elements present in the pipeline:
       - `disabled` - No metadata file paths are injected; gvametapublish elements remain unchanged (default)
       - `file` - gvametapublish elements write JSON-Lines metadata, available via SSE endpoints
+    - `pinned_cpu_cores` - Logical CPU ids (as reported by `GET /devices` in `cpu_topology.cores[].cpu`)
+      the GStreamer subprocess is restricted to. Empty list (default) means no pinning — the
+      pipeline may use every CPU available to the service.
 
     ### Example (disabled output, no runtime limit)
     ```json
@@ -1424,6 +1457,15 @@ class ExecutionConfig(BaseModel):
     }
     ```
 
+    ### Example (pinned to the first four logical CPUs)
+    ```json
+    {
+      "output_mode": "disabled",
+      "max_runtime": 0,
+      "pinned_cpu_cores": [0, 1, 2, 3]
+    }
+    ```
+
     """
 
     output_mode: OutputMode = Field(
@@ -1442,14 +1484,32 @@ class ExecutionConfig(BaseModel):
     enable_latency_metrics: bool = Field(
         default=False,
         description=(
-            "When true, activates the DLStreamer `latency_tracer` in "
-            "pipeline-only mode with a 1000 ms interval by setting "
-            "`GST_DEBUG=GST_TRACER:7` (appended if already set) and "
-            "`GST_TRACERS=latency_tracer(flags=pipeline,interval=1000)` on "
-            "the GStreamer subprocess environment. When false (default), "
-            "neither environment variable is modified."
+            "When true, the job reports DLStreamer `latency_tracer` samples "
+            "per stream in `latency_tracer_metrics`. This flag does not "
+            "start the tracer: DL Streamer Pipeline Server runs it for every "
+            "pipeline when configured server-wide (`DLSPS2_GST_TRACERS` with "
+            "`post-metrics=true`, and `DLSPS2_OTEL=true`), and ViPPET only "
+            "reads the samples the server exports to metrics-manager. If the "
+            "server is not configured that way, the test runs without "
+            "latency metrics and the job's `details` say so. When false "
+            "(default), no latency samples are read."
         ),
     )
+    pinned_cpu_cores: List[int] = Field(
+        default_factory=list,
+        description=(
+            "Logical CPU ids the pipeline is pinned to, as "
+            "reported by `GET /devices` in `cpu_topology.cores[].cpu`. An "
+            "empty list (default) disables pinning and lets the pipeline run "
+            "on every CPU available to the service. Ids are de-duplicated and "
+            "sorted; ids the service itself cannot run on are rejected."
+        ),
+    )
+
+    @field_validator("pinned_cpu_cores", mode="before")
+    @classmethod
+    def _normalize_pinned_cpu_cores(cls, cpus: object) -> List[int]:
+        return normalize_cpu_ids(cpus, "pinned_cpu_cores")
 
 
 class PerformanceTestSpec(BaseModel):
@@ -1817,11 +1877,10 @@ class LatencyMetrics(BaseModel):
     """
     **Last observed DLStreamer `latency_tracer` sample for a single stream.**
 
-    Each value is extracted from a single
-    `latency_tracer_pipeline_interval` line emitted by the
-    `latency_tracer` (one such line per stream per interval ~1000 ms).
-    Only the most recent sample per stream is kept; history is not
-    reported here.
+    Each value merges the `latency_tracer` windows of one stream over one
+    DL Streamer Pipeline Server export period (`DLSPS2_OTEL_INTERVAL_MS`,
+    1000 ms by default, so usually one tracer window). Only the most
+    recent sample per stream is kept; history is not reported here.
 
     All timing fields are in milliseconds. `fps` reported by the tracer
     is intentionally **not** included because FPS is already exposed on
@@ -1829,11 +1888,15 @@ class LatencyMetrics(BaseModel):
     `gvafpscounter`).
 
     ## Attributes
-    - `interval_ms` - Length of the measurement window, in milliseconds
-    - `avg_ms` - Average frame latency over the window, in milliseconds
+    - `interval_ms` - Total length of the tracer windows in the sample, in milliseconds
+    - `avg_ms` - Mean frame latency over the window, in milliseconds
     - `min_ms` - Minimum frame latency observed in the window, in milliseconds
     - `max_ms` - Maximum frame latency observed in the window, in milliseconds
-    - `latency_ms` - Current end-to-end latency reported by the tracer, in milliseconds
+    - `latency_ms` - **Deprecated.** Mean time between output frames in the window, in milliseconds (frame period, `1000 / fps`). It is **not** a frame latency; use `avg_ms` (mean) and `max_ms`
+
+    A frame's latency is the time from the moment the source element
+    outputs the frame to the moment the frame is pushed into the sink;
+    the sink's own work is excluded.
 
     ### Example
     ```json
@@ -1849,28 +1912,48 @@ class LatencyMetrics(BaseModel):
 
     interval_ms: float = Field(
         ...,
-        description="Length of the measurement window reported by the tracer, in ms.",
+        description=(
+            "Total length of the tracer windows merged into this sample, "
+            "in ms (about one export period)."
+        ),
         examples=[1000.25],
     )
     avg_ms: float = Field(
         ...,
-        description="Average frame latency over the window, in ms.",
+        description=(
+            "Mean per-frame latency over the window, in ms: the time from "
+            "the source element's output to the push into the sink (the "
+            "sink's own work excluded)."
+        ),
         examples=[364.31],
     )
     min_ms: float = Field(
         ...,
-        description="Minimum frame latency observed in the window, in ms.",
+        description=(
+            "Minimum per-frame latency in the window, in ms: the time from "
+            "the source element's output to the push into the sink (the "
+            "sink's own work excluded)."
+        ),
         examples=[0.004],
     )
     max_ms: float = Field(
         ...,
-        description="Maximum frame latency observed in the window, in ms.",
+        description=(
+            "Maximum per-frame latency in the window, in ms: the time from "
+            "the source element's output to the push into the sink (the "
+            "sink's own work excluded)."
+        ),
         examples=[529.26],
     )
     latency_ms: float = Field(
         ...,
-        description="Current end-to-end latency reported by the tracer, in ms.",
+        description=(
+            "Deprecated: mean time between output frames in the window, "
+            "in ms (frame period, = 1000 / fps). It is NOT a frame "
+            "latency - use `avg_ms` (mean) and `max_ms`."
+        ),
         examples=[21.28],
+        deprecated=True,
     )
 
 
@@ -1907,6 +1990,7 @@ class TestsJobStatus(BaseModel):
     - `details` - List of human-readable messages explaining why the job reached its current state. Cleared when the job transitions to a new state, then new entries are appended. Examples: ["Pipeline completed successfully"], ["Cancelled by user"], ["Cancelled by user", "Pipeline exited with non-zero exit code: 1"], ["Pipeline runtime error: ..."]
     - `total_fps` - Total FPS across all streams (may be null)
     - `per_stream_fps` - Average FPS per stream (may be null)
+    - `min_stream_fps` - FPS of the slowest stream (null when per-stream FPS is not available)
     - `total_streams` - Number of active streams (may be null)
     - `streams_per_pipeline` - List of pipeline IDs with stream counts (each entry contains: id (pipeline identifier: variant path or synthetic graph ID) and streams (number of streams for this pipeline))
     - `video_output_paths` - Mapping from pipeline id to list of output file paths (keys use the same id format as streams_per_pipeline entries)
@@ -1925,16 +2009,27 @@ class TestsJobStatus(BaseModel):
     total_streams: int | None
     streams_per_pipeline: list[PipelineStreamSpec] | None
     video_output_paths: dict[str, list[str]] | None
+    min_stream_fps: float | None = Field(
+        default=None,
+        description=(
+            "FPS of the slowest stream. A density test passes a stream count "
+            "only if this reaches `fps_floor`. `null` when no per-stream FPS "
+            "was measured; `per_stream_fps` is then the only measure."
+        ),
+        examples=[27.5],
+    )
     latency_tracer_metrics: dict[str, LatencyMetrics] | None = Field(
         default=None,
         description=(
             "Last observed DLStreamer `latency_tracer` sample per stream, "
             "keyed by `stream_id` (`{source_name}__{sink_name}`). `null` "
-            "when the job was executed with "
-            "`execution_config.enable_latency_metrics=false` (the tracer "
-            "was not started at all). An empty object `{}` means the "
-            "tracer was active but produced no samples — for example when "
-            "the pipeline exited before the first 1000 ms interval closed."
+            "when no latency samples were read: the job was executed with "
+            "`execution_config.enable_latency_metrics=false`, or latency "
+            "was requested but DL Streamer Pipeline Server runs without the "
+            "latency tracer (the job's `details` then say so). An empty "
+            "object `{}` means samples were read but none arrived — for "
+            "example when the pipeline stopped before the server's first "
+            "export."
         ),
     )
 
@@ -1948,7 +2043,7 @@ class PerformanceJobStatus(TestsJobStatus):
     carrying recent live pipeline events.
 
     ## Attributes
-    - *Inherited from TestsJobStatus* - id, start_time, elapsed_time, state, details, total_fps, per_stream_fps, total_streams, streams_per_pipeline, video_output_paths
+    - *Inherited from TestsJobStatus* - id, start_time, elapsed_time, state, details, total_fps, per_stream_fps, min_stream_fps, total_streams, streams_per_pipeline, video_output_paths
     - `live_stream_urls` - Mapping from pipeline id to live stream URL when using live_stream output mode (keys use the same id format as streams_per_pipeline entries; only available for performance tests)
     - `metadata_stream_urls` - Mapping from pipeline id to list of SSE endpoint URLs for streaming live metadata records, one URL per gvametapublish file (null when the pipeline does not include a gvametapublish element writing to a file; URL index corresponds to file_index path parameter)
     - `events` - Most recent live pipeline events (oldest first), e.g. a proximity trigger firing or a VLM answer
@@ -1974,10 +2069,31 @@ class DensityJobStatus(TestsJobStatus):
     live-streaming output mode (only disabled or file modes are allowed).
 
     ## Attributes
-    - *Inherited from TestsJobStatus* - id, start_time, elapsed_time, state, details, total_fps, per_stream_fps, total_streams, streams_per_pipeline, video_output_paths
+    - *Inherited from TestsJobStatus* - id, start_time, elapsed_time, state, details, total_fps, per_stream_fps, min_stream_fps, total_streams, streams_per_pipeline, video_output_paths
     """
 
     pass
+
+
+class AudioJobSummary(BaseModel):
+    id: str
+    pipeline_id: str
+    pipeline_name: str
+    operation: Literal["speech_to_text", "text_to_speech"]
+    variant_id: str
+    variant_name: str
+    device: Literal["CPU", "GPU", "NPU"]
+    state: AudioJobState
+    created_at: datetime
+    modified_at: datetime
+    service_round_trip_ms: float | None = None
+    artifact_available: bool
+    error: str | None = None
+
+
+class AudioJobStatus(AudioJobSummary):
+    transcript: str | None = None
+    artifact_url: str | None = None
 
 
 class PerformanceJobSummary(BaseModel):
@@ -2318,6 +2434,7 @@ class ModelSource(str, Enum):
     - `ULTRALYTICS` - Ultralytics model zoo
     - `PIPELINE_ZOO_MODELS` - OpenVINO Pipeline Zoo models
     - `OMZ` - OpenVINO Open Model Zoo
+    - `GETI` - Intel Geti server
     - `CUSTOM` - User-uploaded model
 
     ### Example
@@ -2330,7 +2447,28 @@ class ModelSource(str, Enum):
     ULTRALYTICS = "ultralytics"
     PIPELINE_ZOO_MODELS = "pipeline-zoo-models"
     OMZ = "omz"
+    GETI = "geti"
     CUSTOM = "custom"
+
+
+class ModelGated(str, Enum):
+    """
+    **Hugging Face gating mode of a model.**
+
+    ## Values
+    - `FALSE` - Not gated, anyone can download the model
+    - `AUTO` - Gated, access is granted automatically after accepting the license
+    - `MANUAL` - Gated, access must be approved manually by the model authors
+
+    ### Example
+    ```json
+    "auto"
+    ```
+    """
+
+    FALSE = "false"
+    AUTO = "auto"
+    MANUAL = "manual"
 
 
 class ModelDownloadJobState(str, Enum):
@@ -2424,6 +2562,8 @@ class Model(BaseModel):
     - `used_by_pipelines` - List of predefined-pipeline ids that reference this model. Non-empty list means the model is recommended for installation
     - `default` - Whether at least one predefined pipeline references this model (`used_by_pipelines` is non-empty). Used by the Models page to pre-select recommended models in the bulk-install UI.
     - `unsupported_devices` - Comma-separated string of devices that cannot run this model (or null)
+    - `link` - URL of the model page on its upstream hub (currently Hugging Face only), or null
+    - `gated` - Hugging Face gating mode (`false`, `auto`, `manual`), or null when unknown or not applicable
 
     ### Example
     ```json
@@ -2438,7 +2578,8 @@ class Model(BaseModel):
         {"name": "yolo11n_FP16", "display_name": "YOLO 11n 640x640 (FP16)", "precision": "FP16"}
       ],
       "used_by_pipelines": ["smart-nvr", "goods-detection"],
-      "unsupported_devices": null
+      "unsupported_devices": null,
+      "link": null
     }
     ```
     """
@@ -2491,6 +2632,20 @@ class Model(BaseModel):
             "cannot run (e.g. 'NPU'), or null when no restrictions exist."
         ),
     )
+    link: Optional[str] = Field(
+        default=None,
+        description=(
+            "URL of the model page on its upstream hub (currently only "
+            "Hugging Face), or null when not available."
+        ),
+    )
+    gated: Optional[ModelGated] = Field(
+        default=None,
+        description=(
+            "Hugging Face gating mode, or null when unknown or not "
+            "applicable (non-Hugging Face models)."
+        ),
+    )
 
 
 class ModelUploadResponse(BaseModel):
@@ -2539,15 +2694,18 @@ class ModelDownloadRequest(BaseModel):
     When `hub` is set, names not found in the catalog are downloaded from
     that hub (names as returned by `POST /models/list`) and registered in
     the catalog together with every installed precision. Supported hubs:
-    `ultralytics` (category derived from the name suffix) and
-    `huggingface` (category must be provided via `category`, since
-    HuggingFace repo ids have no fixed naming convention to derive it
-    from).
+    `ultralytics` (category derived from the name suffix), `huggingface`
+    (category must be provided via `category`, since HuggingFace repo ids
+    have no fixed naming convention to derive it from) and `geti`
+    (category must be provided via `category`; the model is resolved by
+    name on the configured Geti server and every OpenVINO precision it
+    offers is downloaded).
 
     ## Attributes
     - `names` - List of supported-model names to install. Must be non-empty and unique.
     - `hub` - Optional upstream hub for names not in the catalog.
-    - `category` - Required when `hub` is `huggingface`; ignored otherwise.
+    - `category` - Required when `hub` is `huggingface` or `geti`; ignored otherwise.
+    - `gated` - Optional Hugging Face gating mode reported by the hub listing; stored on the registered model. Ignored for names already in the catalog.
 
     ### Example
     ```json
@@ -2573,8 +2731,15 @@ class ModelDownloadRequest(BaseModel):
     category: ModelCategory | None = Field(
         default=None,
         description=(
-            "Model category, required when `hub` is `huggingface` (ignored "
-            "for other hubs)."
+            "Model category, required when `hub` is `huggingface` or `geti` "
+            "(ignored for other hubs)."
+        ),
+    )
+    gated: ModelGated | None = Field(
+        default=None,
+        description=(
+            "Gating mode of the hub model, stored on the registered model "
+            "(null when unknown)."
         ),
     )
 
@@ -2587,7 +2752,10 @@ class ModelDownloadRequest(BaseModel):
             if not name:
                 raise ValueError("Model names must be non-empty strings.")
             # Hub names become filesystem path segments.
-            if self.hub is not None and not _is_valid_hub_model_name(name):
+            if self.hub == ModelSource.GETI:
+                if not _GETI_MODEL_NAME_RE.match(name):
+                    raise ValueError(f"Invalid hub model name: {name!r}")
+            elif self.hub is not None and not _is_valid_hub_model_name(name):
                 raise ValueError(f"Invalid hub model name: {name!r}")
             if name in seen:
                 duplicates.append(name)
@@ -2985,6 +3153,52 @@ class Video(BaseModel):
             "'/assets/videos/input/{path}'."
         ),
     )
+
+
+class DefaultVideoDownloadState(str, Enum):
+    AVAILABLE = "available"
+    QUEUED = "queued"
+    DOWNLOADING = "downloading"
+    DOWNLOADED = "downloaded"
+    FAILED = "failed"
+    CONFLICT = "conflict"
+
+
+class DefaultVideoConversionState(str, Enum):
+    NOT_CONVERTED = "not_converted"
+    QUEUED = "queued"
+    CONVERTING = "converting"
+    CONVERTED = "converted"
+    FAILED = "failed"
+    CONFLICT = "conflict"
+    UNSUPPORTED = "unsupported"
+
+
+class DefaultVideoRecording(BaseModel):
+    filename: str
+    source: str
+    status: DefaultVideoDownloadState
+    hevc_filename: str
+    conversion_status: DefaultVideoConversionState
+
+
+class DefaultVideoDownloadRequest(BaseModel):
+    filename: str
+
+
+class DefaultVideoDownloadResponse(BaseModel):
+    filename: str
+    status: DefaultVideoDownloadState
+
+
+class DefaultVideoConversionRequest(BaseModel):
+    filename: str
+
+
+class DefaultVideoConversionResponse(BaseModel):
+    filename: str
+    hevc_filename: str
+    status: DefaultVideoConversionState
 
 
 class VideoUploadError(BaseModel):
