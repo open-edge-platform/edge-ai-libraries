@@ -1,7 +1,7 @@
 # Benchmark Export
 
-You can export benchmark data only if the run is in status different than *running*. For completed benchmarks, the run history table
-shows the option to export data as CSV in the row action menu:
+You can export benchmark data only if the run is in status different than *running*.
+For completed benchmarks, the run history table shows the option to export data as CSV in the row action menu:
 
 ![Benchmark export from table](../../_assets/benchmark_export_table_light.png)
 
