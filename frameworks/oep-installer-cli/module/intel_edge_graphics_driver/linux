@@ -32,27 +32,19 @@ $(declare -f configure_intel_edge_graphics_driver_bind_fbcon)
 $(declare -f validate_intel_edge_graphics_driver)
 $(declare -f ensure_parse_option)
 
-restore() {
-  trap '' INT TERM HUP PIPE
-  [ -n "\$restored" ] && return; restored=1
-  systemctl stop restore-display-driver.timer restore-display-driver.service > /dev/null 2>&1
-  '$restore_script' > /dev/null 2>&1
-}
-
-trap restore EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
-trap '' PIPE
-systemd-run --unit=restore-display-driver --on-active=1min "$restore_script"
+systemctl stop restore-display-driver 2>/dev/null || true
+systemd-run --quiet --collect --unit=restore-display-driver \\
+  bash -c 'cli=\$1 me=\$2 pg=\$3 restore=\$4
+    while kill -0 "\$cli" 2>/dev/null && kill -0 "\$me" 2>/dev/null; do sleep 1; done
+    if kill -0 "\$me" 2>/dev/null; then
+      kill -TERM -- "-\$pg" 2>/dev/null; sleep 2; kill -KILL -- "-\$pg" 2>/dev/null
+    fi
+    exec "\$restore" >>/tmp/iegd-restore.log 2>&1' \\
+  watchdog "\$PPID" "\$\$" "\$(ps -o pgid= -p \$\$ | tr -d ' ')" "$restore_script"
 
 rc=0
 configure_intel_edge_graphics_driver_bind || rc=\$?
-systemctl stop restore-display-driver.timer 2> /dev/null || true
-if [ \$rc -eq 0 ]; then
-  validate_intel_edge_graphics_driver "\$@" || rc=\$?
-  echo "@@STEP Switching to $DRIVER"
-  [ \$rc -eq 0 ]
-fi
+[ \$rc -eq 0 ] && validate_intel_edge_graphics_driver "\$@"
 EOF
   chmod a+rx validate.sh
 
@@ -62,16 +54,23 @@ $(declare -f configure_intel_edge_graphics_driver_bind_fbcon)
 cur="\$( [ -e "$DEV/driver" ] && basename "\$(readlink "$DEV/driver")" )"
 if [ "\$cur" != "$DRIVER" ]; then
   [ -n "\$cur" ] && echo "$BDF" > "$DEV/driver/unbind"
-  echo $DRIVER > "$DEV/driver_override"
   rmmod $driver_name 2>/dev/null
+  echo 1 > "$DEV/reset" 2>/dev/null           # reset while unbound
+  echo "$DRIVER" > "$DEV/driver_override"
   modprobe --ignore-install $DRIVER
   echo "$BDF" > /sys/bus/pci/drivers_probe
-  echo > "$DEV/driver_override"        # clear the override
-  echo 1 > $DEV/reset 2> /dev/null
-  sleep 3
+  echo > "$DEV/driver_override"
 fi
+
+# wait for xe's framebuffer to appear
+for i in \$(seq 1 20); do grep -q . /proc/fb && break; sleep 0.5; done
+
 configure_intel_edge_graphics_driver_bind_fbcon 1
-setupcon --force 2>/dev/null || true
+
+# repaint on the active VT (watchdog has no tty)
+vt=\$(cat /sys/class/tty/tty0/active 2>/dev/null); vt=\${vt:-tty1}
+TERM=linux setupcon --force < /dev/\$vt > /dev/\$vt 2>&1 || true
+n=\${vt#tty}; chvt \$(( n == 1 ? 2 : 1 )) 2>/dev/null; chvt \$n 2>/dev/null || true
 EOF
   chmod a+rx ./restore-dd.sh
 }
@@ -96,14 +95,14 @@ validate_intel_edge_graphics_driver () {
   echo "./test/iegd_mode_test"
   ./test/iegd_mode_test || return 3
 
-  #echo "@@STEP Running display_image_copy_bmp"
-  #echo "./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp"
-  #./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp || return 3
-  #sleep 1
+  echo "@@STEP Running display_image_copy_bmp"
+  echo "./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp"
+  ./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp || return 3
+  sleep 1
 
-  #echo "@@STEP Running play_intel_animation"
-  #echo "./test/display-test/play_intel_animation"
-  #./test/display-test/play_intel_animation || return 3
+  echo "@@STEP Running play_intel_animation"
+  echo "./test/display-test/play_intel_animation"
+  ./test/display-test/play_intel_animation || return 3
 
   if ensure_parse_option --igt "$@"; then
     echo "@@STEP Running iegd-igt"

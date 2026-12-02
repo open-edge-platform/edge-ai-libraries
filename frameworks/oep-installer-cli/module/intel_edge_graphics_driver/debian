@@ -47,11 +47,7 @@ debian_40_start_intel_edge_graphics_driver () {
   echo "@@ATTENTION @@BR"
   sleep $delay
 
-  local rc=0
-  trap "" INT
-  ensure_sudo ./validate.sh "$@" || rc=$?
-  trap - INT
-  return $rc
+  ensure_sudo ./validate.sh "$@"
 }
 
 debian_40_remove_intel_edge_graphics_driver () {
