@@ -33,6 +33,36 @@ def test_recycle_delay_read_from_env(monkeypatch):
     assert worker_pool._read_recycle_idle_seconds() == worker_pool._DEFAULT_RECYCLE_IDLE_SECONDS
 
 
+def test_pinned_idle_timeout_read_from_env(monkeypatch):
+    monkeypatch.setenv("DLSPS_PINNED_WORKER_IDLE_SECONDS", "15")
+    assert WorkerPool(event_handler=MagicMock())._pinned_idle_seconds == 15.0
+    monkeypatch.setenv("DLSPS_PINNED_WORKER_IDLE_SECONDS", "0")
+    assert WorkerPool(event_handler=MagicMock())._pinned_idle_seconds is None
+    monkeypatch.delenv("DLSPS_PINNED_WORKER_IDLE_SECONDS")
+    assert WorkerPool(event_handler=MagicMock())._pinned_idle_seconds == worker_pool._DEFAULT_PINNED_IDLE_SECONDS
+
+
+def test_pinned_worker_uses_configured_timeout(monkeypatch):
+    monkeypatch.setenv("DLSPS_PINNED_WORKER_IDLE_SECONDS", "15")
+    pool = WorkerPool(event_handler=MagicMock())
+    pool._workers[(0, 1)] = _idle_worker(affinity_key=(0, 1))
+
+    with patch.object(worker_pool.threading, "Timer") as timer_cls:
+        pool._maybe_schedule_idle_reap((0, 1))
+
+    assert timer_cls.call_args.args[0] == 15.0
+
+
+def test_disabled_pinned_timeout_schedules_no_timer(monkeypatch):
+    monkeypatch.setenv("DLSPS_PINNED_WORKER_IDLE_SECONDS", "0")
+    pool = WorkerPool(event_handler=MagicMock())
+    pool._workers[(0, 1)] = _idle_worker(affinity_key=(0, 1))
+
+    pool._maybe_schedule_idle_reap((0, 1))
+
+    assert (0, 1) not in pool._idle_timers
+
+
 def test_disabled_recycling_schedules_no_timer(monkeypatch):
     monkeypatch.setenv("DLSPS_WORKER_RECYCLE_IDLE_SECONDS", "0")
     pool = WorkerPool(event_handler=MagicMock())
