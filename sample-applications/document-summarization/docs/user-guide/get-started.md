@@ -99,6 +99,16 @@ Visit the [Hugging Face tokens](https://huggingface.co/settings/tokens) page to 
      source ./setup.sh
      ```
 
+   CPU is the default target. To use an Intel GPU, set the target and GPU device group before setup:
+
+     ```bash
+     export TARGET_DEVICE=GPU
+     export GPU_GID="$(stat -c '%g' /dev/dri/renderD128)"
+     source ./setup.sh
+     ```
+
+  `GPU_GID` defaults to `0` when unset.
+
 4. **Run the Docker Container**:
 
     - Run the Docker container using the built image:
