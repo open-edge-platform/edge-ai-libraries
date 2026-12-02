@@ -76,6 +76,9 @@ command and checks that its captured diagnostic and original exit status are
 reported without turning the failure into a pass.
 The sandbox-creation fixture also verifies dcode's Python in-memory/native
 loopback compatibility settings and their absence from OpenClaw sandboxes.
+That offline fixture checks only the sandbox-creation arguments; LIVE-09 in the
+[live case catalogue](integration-tests.md#individual-cases-and-objectives)
+verifies those settings permit real Dcode startup and native inference.
 
 ### Reporting-helper regression tests
 
@@ -162,8 +165,8 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `resource_case` (malformed JSON) | Invalid discovery syntax | Reject malformed resource JSON. |
 | `resource_case` (unexpected schema) | Invalid discovery structure | Reject a response without the expected resource list. |
 | `resource_unavailable` | List command fails | Distinguish discovery failure from absence. |
-| `version_case 0.1.5` | Supported CLI version | Accept the pinned OpenShell version. |
-| `version_case 0.1.4` | Unsupported CLI version | Reject a different installed version. |
+| `version_case "$HARNESS_OPENSHELL_VERSION"` | Supported CLI version | Accept the pinned OpenShell version. |
+| `version_case "${HARNESS_OPENSHELL_VERSION}-different"` | Unsupported CLI version | Reject a different installed version. |
 | `invalid_bind` | LAN bind requested | Reject non-loopback publication in OpenShell mode. |
 | `invalid_port invalid` | Non-numeric IR port | Reject invalid port text. |
 | `invalid_port 0` | IR port below range | Reject port zero. |

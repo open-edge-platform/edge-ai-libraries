@@ -10,12 +10,30 @@ on:
   schedule:
     - cron: '23 3 * * 1'
   workflow_dispatch:
+    inputs:
+      candidate_version:
+        description: Exact OpenShell candidate version without the v prefix (leave both inputs empty for the production pin)
+        type: string
+        required: false
+      candidate_installer_sha256:
+        description: Trusted SHA-256 of the candidate release's install.sh (lowercase hexadecimal)
+        type: string
+        required: false
   workflow_call:
+    inputs:
+      candidate_version:
+        type: string
+        required: false
+        default: ''
+      candidate_installer_sha256:
+        type: string
+        required: false
+        default: ''
 
 permissions: {}
 
 concurrency:
-  group: agent-harness-openshell-hosted-${{ github.ref }}
+  group: agent-harness-openshell-hosted-${{ github.ref }}-${{ inputs.candidate_version || 'pinned' }}
   cancel-in-progress: false
 
 jobs:
@@ -66,6 +84,8 @@ jobs:
       HARNESS_HF_MODEL_REVISION: f864c6106efb6c7f7b4ef274a78a98e37210dddd
       HOSTED_MODEL_REPO: OpenVINO/Qwen3-0.6B-int4-ov
       HOSTED_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HOSTED_CANDIDATE_VERSION: ${{ inputs.candidate_version }}
+      HOSTED_CANDIDATE_INSTALLER_SHA256: ${{ inputs.candidate_installer_sha256 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -81,6 +101,13 @@ jobs:
           printf 'HOSTED_REPORT_DIR=%s\n' "$report_dir" >>"$GITHUB_ENV"
           acceptance_state=".agent-harness-ci-$(node -e 'console.log(require("node:crypto").randomBytes(8).toString("hex"))')"
           printf 'HARNESS_ACCEPTANCE_STATE_DIRNAME=%s\n' "$acceptance_state" >>"$GITHUB_ENV"
+          node test/hosted-openshell-report.mjs metadata "$report_dir"
+      - name: Apply candidate pins to disposable checkout
+        if: ${{ inputs.candidate_version != '' || inputs.candidate_installer_sha256 != '' }}
+        run: |
+          set -euo pipefail
+          node test/hosted-openshell-report.mjs candidate \
+            "$HOSTED_CANDIDATE_VERSION" "$HOSTED_CANDIDATE_INSTALLER_SHA256" scripts/lib/openshell.sh
       - name: Check fresh hosted VM and record baseline
         id: preflight
         run: |
@@ -157,7 +184,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: openshell-hosted-results
+          name: openshell-hosted-results${{ inputs.candidate_version && format('-{0}', inputs.candidate_version) || '' }}
           path: ${{ runner.temp }}/openshell-hosted-results/
           if-no-files-found: error
           retention-days: 7
