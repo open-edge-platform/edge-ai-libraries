@@ -1,0 +1,66 @@
+configure_intel_edge_graphics_driver () {
+  driver_name=iegd
+  workspace="$(ensure_project_path)/intel-edge-graphics-driver"
+  version=v1.0.0-alpha.1
+  repository="https://github.com/intel/intel-edge-graphics-driver.git"
+}
+
+debian_40_profile_intel_edge_graphics_driver () {
+  echo "git make kmod kernel_module_essential build_essential edge_pack_kernel_image ubuntu_server"
+}
+
+debian_40_install_intel_edge_graphics_driver () {
+  configure_intel_edge_graphics_driver "$@"
+  configure_intel_edge_graphics_driver_gpu_device "$@"
+
+  if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
+    echo "Intel edge graphics driver is installed" >&2
+  else
+    echo "@@STEP Cloning repository"
+    ensure_git_export "$workspace" "$version" "$repository"
+ 
+    echo "@@STEP Building $driver_name"
+    cd "$workspace"
+    make -j
+
+    echo "@@STEP Building tests"
+    make test
+    make -C test/iegd-igt
+
+    echo "@@STEP Creating scripts"
+    configure_intel_edge_graphics_driver_scripts
+
+    verify_intel_edge_graphics_driver_build
+  fi
+  
+  echo "@@HIGHLIGHT $installer_name start [-igt]"
+  echo "@@HIGHLIGHT $installer_name remove"
+}
+
+debian_40_start_intel_edge_graphics_driver () {
+  configure_intel_edge_graphics_driver "$@"
+
+  cd "$workspace"
+  ensure_sudo true
+
+  local delay=5
+  echo "@@ATTENTION @@BR"
+  echo "@@ATTENTION SWITCHING TO IEGD"
+  echo "@@ATTENTION @@BR"
+  echo "@@ATTENTION Screen will go black for a few seconds."
+  echo "@@ATTENTION @@BR"
+  echo "@@ATTENTION @@UNTIL +$delay Switching in %s "
+  echo "@@ATTENTION @@BR"
+  sleep $delay
+
+  ensure_sudo ./validate.sh "$@"
+}
+
+debian_40_remove_intel_edge_graphics_driver () {
+  configure_intel_edge_graphics_driver "$@"
+  cd "$workspace" && {
+    [ ! -x restore-dd.sh ] || ensure_sudo ./restore-dd.sh
+  } || true
+  ensure_rm "$workspace"
+}
+
