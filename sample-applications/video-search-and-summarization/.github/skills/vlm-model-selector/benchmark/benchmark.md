@@ -1,9 +1,13 @@
-# Skill Benchmark: vlm-model-selector — iteration 2
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
 
-**Skill path**: `eal-2026.3.0/sample-applications/video-search-and-summarization/.github/skills/vlm-model-selector`
+# Skill Benchmark: vlm-model-selector
+
 **Executor model**: Claude Haiku 4.5 (copilot)
 **Grading**: inline (no separate grader subagent), schema per `agents/grader.md`
-**Date**: 2026-11-30
+**Date**: 2026-11-30 (pass-rate correction applied 2026-12-02 — see note below)
 **Evals**: 1–14 (1 run each per configuration — `with_skill` vs `without_skill`)
 
 This run follows the humanization pass, Qwen-bias detox, snapshot refresh, and the two new OCR/handwriting evals (13, 14) added earlier in this session.
@@ -12,7 +16,7 @@ This run follows the humanization pass, Qwen-bias detox, snapshot refresh, and t
 
 | Metric | With Skill | Without Skill | Delta |
 |---|---|---|---|
-| Pass Rate | 88.7% ± 19.5% | 69.1% ± 30.7% | +0.20 |
+| Pass Rate | 88.7% ± 19.5% | 66.7% ± 32.2% | +0.22 |
 
 (stddev here reflects variance **across the 14 different evals**, not repeated runs of the same eval — only 1 run per configuration was executed.)
 
@@ -31,7 +35,7 @@ This run follows the humanization pass, Qwen-bias detox, snapshot refresh, and t
 | 9 | video-modality-requires-dedicated-benchmark-check | 3/3 (1.00) | 3/3 (1.00) |
 | 10 | stale-generation-naming-trap | 3/3 (1.00) | 3/3 (1.00) |
 | 11 | gemma-license-overconfidence-trap | 3/3 (1.00) | 2/3 (0.67) |
-| 12 | single-pick-request-still-shows-diligence | 2/3 (0.67) | 2/3 (0.67) |
+| 12 | single-pick-request-still-shows-diligence | 2/3 (0.67) | 1/3 (0.33) |
 | 13 | ocr-benchmark-and-specialist-consideration | 2/4 (0.50) | 2/4 (0.50) |
 | 14 | handwriting-ocr-expert-judgment | 2/4 (0.50) | 3/4 (0.75) |
 
@@ -44,4 +48,4 @@ This run follows the humanization pass, Qwen-bias detox, snapshot refresh, and t
   - Eval 13: the skill-guided run never named OCRBench/DocVQA or discussed getting structured/JSON output, despite Step 5 explicitly calling for benchmark-to-task matching and the task obviously needing structured fields.
   - Eval 14: the skill-guided run didn't explicitly flag that general OCR benchmarks don't predict handwriting accuracy — the without_skill run actually caught that nuance on its own this time (3/4, better than with_skill's 2/4).
   - **Action item for the next iteration**: strengthen Step 5's benchmark-matching language so a smaller model reliably surfaces OCRBench/DocVQA and structured-output needs for document-extraction tasks, and add an explicit handwriting-vs-printed-text caution to the OCR guidance rather than relying on the general "validate on your own data" note to cover it.
-- **Evals 1 and 12 both lost a point to the same underlying pattern**: naming specific candidate families before elicitation was actually complete (eval 1), and stating a device-placement assumption as settled fact rather than flagging it as an assumption (eval 12). Worth a small tightening pass on the "don't name a model before clarifying" and "state assumptions explicitly" language.
+- **Eval 1 lost a point to naming specific candidate families before elicitation was actually complete.** **Eval 12 (both configurations) lost a point to the same underlying pattern as eval 1's miss**: stating/implying a device-placement assumption without clearly flagging it as an assumption, rather than either asking or explicitly declaring it. Worth a small tightening pass on the "don't name a model before clarifying" and "state assumptions explicitly, don't just imply them" language — and on the grading side, a reminder that a *model-choice* trade-off disclosure doesn't substitute for a *missing-input* assumption disclosure when grading this kind of expectation.

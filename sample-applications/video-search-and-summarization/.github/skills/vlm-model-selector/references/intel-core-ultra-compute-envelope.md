@@ -105,10 +105,14 @@ optimum-cli export openvino \
 Don't add `--trust-remote-code` to this command by default — it executes
 arbitrary Python from the Hub repository with the user's own permissions and
 credentials, and passing license/architecture checks doesn't establish that
-the code is safe to run. Only add it for a specific, pinned revision
-(`<hf-model-id>@<commit-sha>`) after the user has explicitly approved running
-that revision's custom code — see SKILL.md's "Handling a model that requires
-custom code" procedure.
+the code is safe to run. This bare `optimum-cli` form also can't pin a
+specific commit by appending `@<commit-sha>` to the model name — the exporter
+treats the whole string as one (nonexistent) model ID rather than splitting
+off a revision. If a candidate needs custom code, download the exact approved
+commit through the model-download microservice's `revision`-pinned request
+first, and get the user's explicit approval before converting — see
+`model-handling-procedures.md`'s "Handling a model that requires custom code"
+procedure for the full flow.
 
 Run inference device-agnostically via OpenVINO GenAI's `VLMPipeline`,
 selecting `"CPU"`, `"GPU"` (`"GPU.0"`/`"GPU.1"` to target a specific

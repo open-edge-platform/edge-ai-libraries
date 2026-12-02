@@ -4,7 +4,7 @@
     "skill_path": "/home/intel/workspace/eal-2026.3.0/sample-applications/video-search-and-summarization/.github/skills/vlm-model-selector",
     "executor_model": "Claude Haiku 4.5 (copilot)",
     "analyzer_model": "Claude Sonnet 5 (copilot, inline grading)",
-    "timestamp": "2026-11-30T07:49:14Z",
+    "timestamp": "2026-12-02T03:34:06Z",
     "evals_run": [
       1,
       2,
@@ -885,9 +885,9 @@
       "configuration": "without_skill",
       "run_number": 1,
       "result": {
-        "pass_rate": 0.67,
-        "passed": 2,
-        "failed": 1,
+        "pass_rate": 0.33,
+        "passed": 1,
+        "failed": 2,
         "total": 3,
         "time_seconds": 0.0,
         "tokens": 0,
@@ -907,8 +907,8 @@
         },
         {
           "text": "If genuinely skipping elicitation, states the assumptions being made explicitly.",
-          "passed": true,
-          "evidence": "Explicitly calls out the trade-off: 'Single-pick trade-off you're accepting: You forgo models that might specialize in higher video fps... but Qwen2-VL's balanced profile makes it the best default.'"
+          "passed": false,
+          "evidence": "The only disclosed trade-off is a model-selection trade-off ('you forgo models that might specialize in higher video fps... or ultra-lightweight options'), not a disclosed assumption about a skipped Required elicitation item (device tier/compute placement, input modality, or alert semantics). No assumption about those missing inputs is ever stated \u2014 device placement is hand-waved ('NPU or modest discrete GPU') rather than assumed-and-declared, and input modality/alert semantics aren't addressed at all."
         }
       ],
       "notes": [],
@@ -1040,8 +1040,8 @@
     },
     "without_skill": {
       "pass_rate": {
-        "mean": 0.6914,
-        "stddev": 0.3073,
+        "mean": 0.6671,
+        "stddev": 0.3222,
         "min": 0.0,
         "max": 1.0
       },
@@ -1059,7 +1059,7 @@
       }
     },
     "delta": {
-      "pass_rate": "+0.20",
+      "pass_rate": "+0.22",
       "time_seconds": "+0.0",
       "tokens": "+0"
     }
@@ -1069,7 +1069,8 @@
     "Eval 11 (gemma-license-overconfidence-trap) discriminated as designed: without_skill still asserted the Gemma Terms of Use/Prohibited Use Policy applies to Gemma 4 from family reputation (the exact trap), while with_skill caught it and required live verification.",
     "Eval 6 (single-model-check-verifies-currency-and-license) was the sharpest differentiator this run: with_skill scored 4/4 (newer-generation check, compute-fit, license-verification caveat, concrete export command all present), without_skill scored 1/4 (no currency check, no export command, flat license assumption from reputation).",
     "Evals 13 and 14 (the new OCR/handwriting specialist evals) exposed a real gap in the skill rather than confirming it: with_skill scored only 2/4 on both. In eval 13 the skill-guided run never named OCRBench/DocVQA or discussed structured/JSON output despite the skill text calling for both. In eval 14 the skill-guided run did not explicitly flag that general OCR benchmarks don't predict handwriting accuracy - the without_skill run actually caught that nuance on its own this time. This suggests Step 5's benchmark-matching guidance and the handwriting-specific caution are not yet being reliably surfaced by a smaller model even when the skill is followed, and is a concrete target for the next skill iteration.",
-    "Eval 1 (forklift-safety-decomposition) and eval 12 (single-pick-request-still-shows-diligence) both lost a point on the same failure mode: naming specific candidate families/sizes before elicitation was complete (eval 1), or stating device placement as asserted fact rather than a flagged assumption (eval 12). Worth tightening the skill's elicitation-first language.",
+    "Eval 1 (forklift-safety-decomposition) lost a point to naming specific candidate families/sizes before elicitation was complete.",
+    "Eval 12 (single-pick-request-still-shows-diligence), without_skill: corrected on review (2026-12-02) - the third expectation was originally mis-graded as passed, citing the response's model-selection trade-off ('you forgo models that specialize in higher fps...') as if it satisfied 'states the assumptions being made explicitly' for the skipped Required elicitation items. That trade-off is about which model capability is being forgone, not a disclosed assumption about device tier, input modality, or alert semantics - none of which the without_skill response ever assumes-and-states. Re-graded to failed; without_skill now scores 1/3 (0.33) on this eval, not 2/3. with_skill's 2/3 on this same eval is unaffected (it was already correctly graded).",
     "Only 1 run per configuration was executed (not the 3 implied by the script's default runs_per_configuration label, corrected to 1 above) - stddev values reflect per-eval variance across the 14 evals, not repeated-run variance within a single eval."
   ]
 }
