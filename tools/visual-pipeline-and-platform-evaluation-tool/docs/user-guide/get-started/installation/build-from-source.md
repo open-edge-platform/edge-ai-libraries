@@ -126,7 +126,7 @@ To use a published server image instead of building one, set `DLSPS2_IMAGE` to o
 `make build` then skips the server, and `make run` pulls the image:
 
 ```bash
-export DLSPS2_IMAGE=intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc3
+export DLSPS2_IMAGE=intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc4
 make build run
 ```
 
@@ -169,6 +169,17 @@ make run
 Without the tracer, a test that asks for latency metrics runs without them: `vippet` logs a warning and the
 job details say so. The tracer must support `post-metrics`; with an older DL Streamer no samples arrive, and
 `vippet` logs a warning.
+
+Benchmark suites ask for latency metrics in every test case. This is controlled by `BENCHMARK_ENABLE_LATENCY_METRICS`
+of the `vippet` service (default `true`). To run benchmark suites without collecting latency, set it to `false`:
+
+```bash
+export BENCHMARK_ENABLE_LATENCY_METRICS=false
+make run
+```
+
+The **Latency** column of the benchmark results then shows `-`. This setting does not turn off the tracer on the
+server, so it does not remove the tracer overhead; for that, set `DLSPS2_GST_TRACERS` empty as shown above.
 
 See [Known limitations of pipeline execution on DL Streamer Pipeline Server 2.0](../../troubleshooting.md#16-known-limitations-of-pipeline-execution-on-dl-streamer-pipeline-server-20).
 
