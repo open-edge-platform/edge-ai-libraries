@@ -14,7 +14,7 @@ x-chatqna-core-common: &chatqna-core-common
   environment:
     http_proxy: ${http_proxy}
     https_proxy: ${https_proxy}
-    no_proxy: ${no_proxy}
+    no_proxy: ${no_proxy},127.0.0.1,localhost
     HF_ACCESS_TOKEN: ${HF_ACCESS_TOKEN}
   expose:
     - "8888"
@@ -22,7 +22,7 @@ x-chatqna-core-common: &chatqna-core-common
   # which can take several minutes on the first run. nginx waits for this check to pass
   # (see depends_on below), so clients never get 502 Bad Gateway from a half-started backend.
   healthcheck:
-    test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8888/health"]
+    test: [ "CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8888/health', timeout=8)" ]
     interval: 10s
     timeout: 5s
     retries: 5

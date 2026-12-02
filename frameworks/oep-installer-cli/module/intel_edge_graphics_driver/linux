@@ -1,0 +1,141 @@
+
+configure_intel_edge_graphics_driver_gpu_device () {
+  BDF="$(lspci -D -d 8086::0300 -n | cut -f1 -d' ' || true)"
+  [ -n "$BDF" ] || {
+    echo "Failed to locate integrated GPU" >&2
+    return 3
+  }
+  DEV=/sys/bus/pci/devices/$BDF
+  DRIVER="$(lspci -v -n -s "$BDF" | grep -F "Kernel driver in use:" | cut -f2 -d: | tr -d ' ')"
+  [ "$DRIVER" != "$driver_name" ] || {
+    echo "$driver_name is bound already. Unbind it and rerun $installer_name resume" >&2
+    return 3
+  }
+}
+
+configure_intel_edge_graphics_driver_scripts () {
+  cat > validate.sh <<EOF
+#!/bin/bash
+driver_name="$driver_name"
+BDF="$BDF"
+DEV="$DEV"
+DRIVER="$DRIVER"
+$(declare -f configure_intel_edge_graphics_driver_bind)
+$(declare -f configure_intel_edge_graphics_driver_bind_fbcon)
+$(declare -f validate_intel_edge_graphics_driver)
+$(declare -f ensure_parse_option)
+
+trap './restore-dd.sh||true;systemctl stop restore-display-driver.timer||true;systemctl stop restore-display-driver.service||true' EXIT SIGINT SIGTERM
+systemd-run --unit=restore-display-driver --on-active=1min "$(readlink -f ./restore-dd.sh)"
+
+rc=0
+configure_intel_edge_graphics_driver_bind || rc=\$?
+systemctl stop restore-display-driver.timer || true
+[ \$rc -eq 0 ] || exit \$rc
+
+validate_intel_edge_graphics_driver "\$@"
+EOF
+  chmod a+rx validate.sh
+
+  cat > ./restore-dd.sh <<EOF
+#!/bin/bash
+$(declare -f configure_intel_edge_graphics_driver_bind_fbcon)
+if lspci -v -n -s "$BDF" | grep -q -F "Kernel driver in use: $driver_name"; then
+  [ -e "$DEV/driver" ] && echo "$BDF" > "$DEV/driver/unbind"
+  echo $DRIVER > "$DEV/driver_override"
+  rmmod $driver_name 2>/dev/null
+  modprobe --ignore-install $DRIVER
+  echo "$BDF" > /sys/bus/pci/drivers_probe
+  echo 1 > $DEV/reset
+  sleep 3
+fi
+configure_intel_edge_graphics_driver_bind_fbcon 1
+setupcon --force 2>/dev/null || true
+EOF
+  chmod a+rx ./restore-dd.sh
+}
+
+verify_intel_edge_graphics_driver_build () {
+  local f
+  for f in $driver_name.ko validate.sh restore-dd.sh; do
+    [ -e "$workspace"/$f ] || {
+      echo "Missing $f" >&2
+      return 1
+    }
+  done
+}
+
+# run as root
+validate_intel_edge_graphics_driver () {
+  echo "@@STEP Running iegd_info_test"
+  ./test/iegd_info_test
+
+  echo "@@STEP Running iegd_mode_test"
+  ./test/iegd_mode_test
+
+  echo "@@STEP Running display_image_copy_bmp"
+  ./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp
+  sleep 1
+
+  echo "@@STEP Running play_intel_animation"
+  ./test/display-test/play_intel_animation
+
+  if ensure_parse_option --igt "$@"; then
+    echo "@@STEP Running iegd-igt"
+    ( 
+      cd ./test/iegd-igt
+      ./run-tests.sh
+      ./run-tests.sh -s
+    )
+  fi
+}
+
+# run as root
+configure_intel_edge_graphics_driver_bind_fbcon () {
+  local v
+  [ "$1" -eq 0 ] || grep -q . /proc/fb || return 0
+  for v in /sys/class/vtconsole/vtcon*; do
+    grep -q "frame buffer" "$v/name" && echo "$1" >  "$v/bind"
+  done
+}
+
+# run as root
+configure_intel_edge_graphics_driver_bind () {
+  # release fb console, screen goes dark
+  configure_intel_edge_graphics_driver_bind_fbcon 0
+  sleep 1
+
+  # unbind current display driver
+  echo "$BDF" > "$DEV/driver/unbind"
+
+  # bind driver
+  if ! { rmmod $driver_name > /dev/null 2>&1 || true; insmod ./$driver_name.ko; }; then
+    echo "insmod failed" >&2
+    dmesg | tail -20 >&2
+    return 1
+  fi
+
+  echo $driver_name > "$DEV/driver_override"
+  echo "$BDF" > /sys/bus/pci/drivers_probe
+
+  local i bound=0
+  for i in $(seq 1 10); do            # give async probe up to 10 s
+    [ "$([ -e "$DEV/driver" ] && basename "$(readlink "$DEV/driver")" || echo none)" != $driver_name ] || { bound=1; break; }
+    sleep 1
+  done
+
+  if [ $bound -eq 0 ]; then
+    echo "Failed to bound to $driver_name" >&2
+    dmesg | tail -30 >&2
+    return 1
+  fi
+
+  configure_intel_edge_graphics_driver_bind_fbcon 1
+  sleep 1
+
+  # restore Ubuntu's font and keymap
+  grep -q . /proc/fb && {
+    setupcon --force 2>/dev/null
+    clear
+  } || true
+}
