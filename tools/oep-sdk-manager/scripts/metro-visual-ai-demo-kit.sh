@@ -20,12 +20,12 @@
 
 # Array of repositories to clone: "url|branch|directory"
 repositories=(
-  "https://github.com/open-edge-platform/metro-ai-suite|main|metro-ai-suite"
+  "https://github.com/open-edge-platform/metro-ai-suite|v2026.3.0-rc3|metro-ai-suite"
 )
 
 images=(
   eclipse-mosquitto:2.0.22
-  intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-rc1
+  intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-rc3
   bluenviron/mediamtx:1.20.0
   coturn/coturn:4.17.0
   grafana/grafana:13.1.3
@@ -431,7 +431,7 @@ clone_repository() {
         info "Repository ${target_dir} already exists, updating to branch ${branch}..."
 
         # Update the repository
-        (cd "${full_path}" && git fetch origin && git checkout "${branch}" && git pull origin "${branch}") >/dev/null 2>&1 || {
+        (cd "${full_path}" && git fetch --tags origin && git checkout "${branch}" && git pull origin "${branch}") >/dev/null 2>&1 || {
           warn "Failed to update repository, removing and re-cloning..."
           rm -rf "${full_path}"
           clone_repository "$1" "$2" "$3"
