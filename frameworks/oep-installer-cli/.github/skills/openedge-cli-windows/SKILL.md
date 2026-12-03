@@ -46,6 +46,7 @@ Removal leaves dependencies unless they are explicitly selected for removal.
 ## Locations and troubleshooting
 
 - Installer state and logs: `$env:LOCALAPPDATA\open-edge-platform\openedge-cli`.
+- Latest component results and log path: `$env:LOCALAPPDATA\open-edge-platform\openedge-cli\status.json`.
 - Component workspaces: `$env:LOCALAPPDATA\open-edge-platform\<component>`.
 - Installed CLI: `$env:LOCALAPPDATA\Programs\openedge-cli`.
 - If a command fails, use the displayed log path and report relevant errors.

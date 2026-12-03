@@ -241,9 +241,9 @@ act_helper () {
       echo "@@COMMAND $act_name $*" >> "$LOG_FILE"
 
       if [ -n "$_INSTALLER_PANEL_ACTIVE" ]; then
-        act_panelled_logs ${act_text//,/ }
+        act_compact_logs | act_panelled_logs ${act_text//,/ }
       else
-        tee -a "$LOG_FILE"
+        act_compact_logs
       fi
     ) 2>&1
     # wait for background processes

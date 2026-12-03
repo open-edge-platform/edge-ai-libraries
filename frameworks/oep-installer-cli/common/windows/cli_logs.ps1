@@ -342,6 +342,15 @@ function ActLoggerShowInterrupted {
         $script:ActDashboardHeartbeatType::Stop()
     }
     if ($null -ne $terminalState) {
+        foreach ($component in $terminalState.ComponentOrder) {
+            if ($terminalState.StatusByComponent[$component] -eq 'running') {
+                $terminalState.StatusByComponent[$component] = 'failed'
+                if ($terminalState.StartedByComponent.ContainsKey($component)) {
+                    $terminalState.ElapsedByComponent[$component] = (Get-Date) - [datetime]$terminalState.StartedByComponent[$component]
+                }
+            }
+        }
+        & $terminalState.WriteSummary
         if ($terminalState.CancelHandlerRegistered) {
             try { [Console]::remove_CancelKeyPress($terminalState.CancelHandler) } catch { }
         }
@@ -455,6 +464,36 @@ function ActSequentialLogs {
         $highlightsByComponent = @{}
         $lastDetailByComponent = @{}
         $componentOrder = New-Object System.Collections.ArrayList
+        $statusPath = Join-Path $ProjectPath 'status.json'
+        $writeSummary = {
+            $components = @(
+                foreach ($component in $componentOrder) {
+                    $elapsedMilliseconds = if ($elapsedByComponent.ContainsKey($component)) {
+                        [long][Math]::Max(0, [Math]::Round($elapsedByComponent[$component].TotalMilliseconds))
+                    } else { 0L }
+                    [ordered]@{
+                        name = [string]$component
+                        status = [string]$statusByComponent[$component]
+                        elapsed_ms = $elapsedMilliseconds
+                    }
+                }
+            )
+            $summary = [ordered]@{ log_file = $logFile; components = $components }
+            $json = ConvertTo-Json -InputObject $summary -Depth 4 -Compress
+            $temporaryPath = '{0}.{1}.tmp' -f $statusPath, [guid]::NewGuid().ToString('N')
+            try {
+                [System.IO.File]::WriteAllText($temporaryPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+                if ([System.IO.File]::Exists($statusPath)) {
+                    [System.IO.File]::Replace($temporaryPath, $statusPath, [System.Management.Automation.Language.NullString]::Value)
+                }
+                else {
+                    [System.IO.File]::Move($temporaryPath, $statusPath)
+                }
+            }
+            finally {
+                if ([System.IO.File]::Exists($temporaryPath)) { [System.IO.File]::Delete($temporaryPath) }
+            }
+        }.GetNewClosure()
         $failureLogLines = New-Object System.Collections.ArrayList
         $attentionLines = New-Object System.Collections.ArrayList
         $attentionUntil = 0L
@@ -539,6 +578,11 @@ function ActSequentialLogs {
             LogStream = $logFileStream
             RelayWriter = $relayStreamWriter
             RelayStream = $relayFileStream
+            ComponentOrder = $componentOrder
+            StatusByComponent = $statusByComponent
+            StartedByComponent = $startedByComponent
+            ElapsedByComponent = $elapsedByComponent
+            WriteSummary = $writeSummary
         }
         $script:ActLoggerInterrupted = $false
 
@@ -1075,6 +1119,7 @@ function ActSequentialLogs {
             }
             $overallElapsed = Format-Elapsed -Elapsed ((Get-Date) - $wallStart)
             $logStreamWriter.WriteLine(('@@SUMMARY {0} ok, {1} failed, overall {2}' -f $okCount, $failedCount, $overallElapsed))
+            & $writeSummary
             $logStreamWriter.Flush()
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.Flush() }
 
