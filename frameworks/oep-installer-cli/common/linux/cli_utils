@@ -251,7 +251,7 @@ act_helper () {
       fi
 
       if [ -n "$_INSTALLER_PANEL_ACTIVE" ]; then
-        act_compact_logs | act_panelled_logs ${act_text//,/ }
+        act_compact_logs | LOG_FILE="$CURRENT_LOG_FILE" act_panelled_logs ${act_text//,/ }
       else
         act_compact_logs
       fi

@@ -369,7 +369,7 @@ function ActLoggerShowInterrupted {
     }
     $script:ActLoggerWriteLine = $null
 
-    $logFile = if ($null -ne $terminalState) { $terminalState.LogFile } else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path $ProjectPath ((Get-Date).ToString('yyyy-MM-dd') + '.logs'))) }
+    $logFile = if ($null -ne $terminalState) { $terminalState.CurrentLogFile } else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path $ProjectPath 'current.logs')) }
     $script:ActLoggerInterrupted = $true
     $tailLines = @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)
     if (($null -ne $terminalState) -and $terminalState.Interactive) {
@@ -601,6 +601,7 @@ function ActSequentialLogs {
             CancelHandlerRegistered = $cancelHandlerRegistered
             CancelState = $cancelState
             LogFile = $logFile
+            CurrentLogFile = $currentLogFile
             LogWriter = $logStreamWriter
             LogStream = $logFileStream
             CurrentLogWriter = $currentLogWriter
@@ -697,11 +698,11 @@ function ActSequentialLogs {
                 $viewStart = 0
                 if ($failureLogLines.Count -gt 0) {
                     [void]$rows.Add('')
-                    $pathRowCount = [int][Math]::Ceiling($logFile.Length / $uiWidth)
+                    $pathRowCount = [int][Math]::Ceiling($currentLogFile.Length / $uiWidth)
                     if ($pathRowCount -le ($listCapacity - 3)) {
                         [void]$rows.Add('Detailed log:')
-                        for ($offset = 0; $offset -lt $logFile.Length; $offset += $uiWidth) {
-                            [void]$rows.Add($logFile.Substring($offset, [Math]::Min($uiWidth, $logFile.Length - $offset)))
+                        for ($offset = 0; $offset -lt $currentLogFile.Length; $offset += $uiWidth) {
+                            [void]$rows.Add($currentLogFile.Substring($offset, [Math]::Min($uiWidth, $currentLogFile.Length - $offset)))
                         }
                     }
                     $tailHeading = if ($script:ActLoggerInterrupted) { 'Interrupted (Ctrl+C) | last 12 log lines' } else { 'Recent log lines (last 12)' }
@@ -1013,7 +1014,7 @@ function ActSequentialLogs {
             }
             Write-LogLine -Line ('@@FAIL {0} interrupted by Ctrl+C' -f $currentComponent)
             $failureLogLines.Clear()
-            foreach ($logLine in @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)) {
+            foreach ($logLine in @(Get-Content -LiteralPath $currentLogFile -Tail 12 -ErrorAction SilentlyContinue)) {
                 [void]$failureLogLines.Add([string]$logLine)
             }
             Write-CompactEvent -Text ('[!!] {0} interrupted' -f $currentComponent) -Color Red
@@ -1100,7 +1101,7 @@ function ActSequentialLogs {
             $currentStep = 'Failed'
             $currentPercent = $null
             $failureLogLines.Clear()
-            foreach ($logLine in @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)) {
+            foreach ($logLine in @(Get-Content -LiteralPath $currentLogFile -Tail 12 -ErrorAction SilentlyContinue)) {
                 [void]$failureLogLines.Add([string]$logLine)
             }
             Write-CompactEvent -Text ('[!!] {0} failed' -f $component) -Color Red
@@ -1142,7 +1143,7 @@ function ActSequentialLogs {
             if (($failedCount -gt 0) -or $cancelState.Requested) {
                 $logStreamWriter.Flush()
                 $failureLogLines.Clear()
-                foreach ($logLine in @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)) {
+                foreach ($logLine in @(Get-Content -LiteralPath $currentLogFile -Tail 12 -ErrorAction SilentlyContinue)) {
                     [void]$failureLogLines.Add([string]$logLine)
                 }
             }
@@ -1159,14 +1160,14 @@ function ActSequentialLogs {
                 [Console]::CursorVisible = $cursorWasVisible
                 if (($failedCount -gt 0) -or $cancelState.Requested) {
                     [Console]::WriteLine('Detailed log:')
-                    [Console]::WriteLine($logFile)
+                    [Console]::WriteLine($currentLogFile)
                 }
                 [Console]::WriteLine('')
             }
             else {
                 Write-Output ('Summary: {0} ok, {1} failed  |  {2}' -f $okCount, $failedCount, $overallElapsed)
                 if ($cancelState.Requested) { Write-Output 'Installation interrupted (Ctrl+C).' }
-                if (($failedCount -gt 0) -or $cancelState.Requested) { Write-Output 'Detailed log:'; Write-Output $logFile }
+                if (($failedCount -gt 0) -or $cancelState.Requested) { Write-Output 'Detailed log:'; Write-Output $currentLogFile }
                 if ($failureLogLines.Count -gt 0) {
                     Write-Output 'Recent log lines (last 12):'
                     foreach ($logLine in $failureLogLines) { Write-Output ([string]$logLine) }
