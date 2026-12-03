@@ -78,6 +78,9 @@ function Get-FinalizedInstallerFunctionNames {
         [string]$ScriptPath
     )
 
+    if ($script:__openEdgeCliSourceFunctionNames.Count -gt 0) {
+        return @($script:__openEdgeCliSourceFunctionNames)
+    }
     $functionNames = New-Object System.Collections.ArrayList
     $resolvedScriptPath = Get-CurrentScriptPath -PreferredPath $ScriptPath -FunctionName 'Get-FinalizedInstallerFunctionNames'
     $root = [System.IO.Path]::GetFullPath((Get-InstallerRoot -ScriptPath $resolvedScriptPath))
@@ -443,7 +446,13 @@ function SubcommandSetup {
     if ($Arguments -contains '--help') {
         [Console]::Out.WriteLine('setup options:')
         [Console]::Out.WriteLine('  setup           reconstruct the installer under the user profile.')
+        [Console]::Out.WriteLine('  --dry-run       show the setup plan without making changes.')
         [Console]::Out.WriteLine('')
+        return 0
+    }
+
+    if ($Arguments -contains '--dry-run') {
+        Write-Output 'Dry run: setup skipped.'
         return 0
     }
 
@@ -470,13 +479,14 @@ function SubcommandSetup {
         [void]$builder.Add('}')
         [void]$builder.Add('')
     }
+    $functionNamesLiteral = '@(' + (($functionNames | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" }) -join ',') + ')'
+    [void]$builder.Add(('$script:__openEdgeCliSourceFunctionNames = {0}' -f $functionNamesLiteral))
     [void]$builder.Add((' $script:__openEdgeCliCompletionOptions = {0}' -f (ConvertToCompletionOptionsLiteral -Options $script:__openEdgeCliCompletionOptions)).TrimStart())
-    [void]$builder.Add('$__openEdgeCliEnvArgs = ConvertTo-OpenEdgeArgumentList -Text ([Environment]::GetEnvironmentVariable(''OPENEDGE_CLI_ARGS''))')
     [void]$builder.Add('$__openEdgeCliScriptArgs = @($args)')
     [void]$builder.Add('$__openEdgeCliDefaultInstall = @()')
     [void]$builder.Add('$__openEdgeCliDefaultStart = @()')
     [void]$builder.Add('$__openEdgeCliInvocationPath = $null')
-    [void]$builder.Add('if ($MyInvocation.MyCommand) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }')
+    [void]$builder.Add('if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties[''Path'']) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }')
     [void]$builder.Add('$__openEdgeCliEnableImplicitDefaults = [string]::IsNullOrEmpty($__openEdgeCliInvocationPath)')
     [void]$builder.Add('if ($MyInvocation.InvocationName -eq ''.'') { $__openEdgeCliEnableImplicitDefaults = $false }')
     [void]$builder.Add('$__openEdgeCliRegisteredExitCleanupEvent = $false')
@@ -485,7 +495,7 @@ function SubcommandSetup {
     [void]$builder.Add('    $__openEdgeCliExitCleanupEvent = Register-EngineEvent -SourceIdentifier PowerShell.Exiting -SupportEvent -Action { if (Get-Command -Name ''EnsureSudoStopSession'' -ErrorAction SilentlyContinue) { EnsureSudoStopSession } }')
     [void]$builder.Add('    $__openEdgeCliRegisteredExitCleanupEvent = $true')
     [void]$builder.Add('}')
-    [void]$builder.Add('$__openEdgeCliFinalArgs = @(Get-EntryPointArguments -ScriptArgs $__openEdgeCliScriptArgs -EnvArgs $__openEdgeCliEnvArgs -ScriptPath $__openEdgeCliInvocationPath -DefaultInstall $__openEdgeCliDefaultInstall -DefaultStart $__openEdgeCliDefaultStart -EnableImplicitDefaults $__openEdgeCliEnableImplicitDefaults)')
+    [void]$builder.Add('$__openEdgeCliFinalArgs = @(Get-EntryPointArguments -ScriptArgs $__openEdgeCliScriptArgs -ScriptPath $__openEdgeCliInvocationPath -DefaultInstall $__openEdgeCliDefaultInstall -DefaultStart $__openEdgeCliDefaultStart -EnableImplicitDefaults $__openEdgeCliEnableImplicitDefaults)')
     [void]$builder.Add('$__openEdgeCliExitCode = 1')
     [void]$builder.Add('try {')
     [void]$builder.Add('    $__openEdgeCliExitCode = main -Arguments @($__openEdgeCliFinalArgs) -ScriptPath $__openEdgeCliInvocationPath')
