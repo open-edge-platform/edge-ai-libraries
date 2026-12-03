@@ -67,6 +67,9 @@ wget -O ./ai-tolling/src/dlstreamer-pipeline-server/videos/cars_extended.mp4 \
   https://github.com/open-edge-platform/edge-ai-resources/raw/refs/heads/main/videos/cars_extended.mp4
 ```
 
+The Docker Compose file mounts this `videos/` directory into the DL Streamer Pipeline Server container at `/home/pipeline-server/resources/`.
+The Pipeline Server only accepts `file://` source URIs inside that resources directory, so pipeline requests must reference the video as `file:///home/pipeline-server/resources/cars_extended.mp4`.
+
 <details>
 <summary>
 Video File Details
@@ -97,17 +100,27 @@ docker run --rm -i --user "$(id -u):$(id -g)" \
   -w /home/dlstreamer \
   -e http_proxy -e https_proxy -e no_proxy \
   -v "$PWD:/home/dlstreamer" \
-  intel/dlstreamer:2026.3.0-ubuntu24-rc1 bash -s <<'EOF'
+  intel/dlstreamer:2026.3.0-ubuntu24-rc3 bash -s <<'EOF'
 set -euo pipefail
 
 cd /home/dlstreamer/
 
 mkdir -p ai-tolling/src/dlstreamer-pipeline-server/models/public
+
 export MODELS_PATH=/home/dlstreamer/ai-tolling/src/dlstreamer-pipeline-server/models
-/opt/intel/dlstreamer/samples/download_public_models.sh yolov10s
+SCRIPTS_DIR=/opt/intel/dlstreamer/scripts/download_models
+curl -LsSf https://astral.sh/uv/install.sh | sh
+source "$HOME/.local/bin/env"
+[[ -d .ultralytics_models_venv ]] || uv venv .ultralytics_models_venv
+source .ultralytics_models_venv/bin/activate
+uv pip install --index-strategy unsafe-best-match -r "${SCRIPTS_DIR}/requirements_download_ultralytics_models.txt"
+python3 "${SCRIPTS_DIR}/download_ultralytics_models.py" --model yolov10s --outdir "${MODELS_PATH}/public/yolov10s/FP32/"
+deactivate
 
 mkdir -p ai-tolling/src/dlstreamer-pipeline-server/models/intel
 
+# Image PYTHONPATH shadows the venv's openvino-dev, hiding Model Optimizer (mo)
+unset PYTHONPATH
 python3 -m venv /tmp/omz-venv
 source /tmp/omz-venv/bin/activate
 python3 -m pip install --no-cache-dir "openvino-dev[onnx,tensorflow2]==2024.6.0"
@@ -310,7 +323,7 @@ Start the AI pipeline and process the sample video:
 curl -k -s https://localhost/api/pipelines/user_defined_pipelines/car_plate_recognition_1 -X POST -H 'Content-Type: application/json' -d '
 {
     "source": {
-        "uri": "file:///home/pipeline-server/videos/cars_extended.mp4",
+        "uri": "file:///home/pipeline-server/resources/cars_extended.mp4",
         "type": "uri"
     },
     "destination": {

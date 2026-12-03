@@ -20,19 +20,19 @@
 
 # Array of repositories to clone: "url|branch|directory"
 repositories=(
-  "https://github.com/open-edge-platform/edge-ai-libraries|main|edge-ai-libraries"
-  "https://github.com/open-edge-platform/metro-ai-suite|main|metro-ai-suite"
-  "https://github.com/open-edge-platform/scenescape|main|scenescape"
+  "https://github.com/open-edge-platform/edge-ai-libraries|v2026.3.0-rc3|edge-ai-libraries"
+  "https://github.com/open-edge-platform/metro-ai-suite|v2026.3.0-rc3|metro-ai-suite"
+  "https://github.com/open-edge-platform/scenescape|2026.3.0-rc3|scenescape"
 )
 
 images=(
-  "openvino/model_server:2026.4.1"
-  "openvino/ubuntu24_dev:2026.4.1"
-  "intel/dlstreamer:2026.3.0-ubuntu24-rc1"
-  "intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-rc1"
-  "intel/scenescape-manager:2026.3.0-rc1"
-  "intel/scenescape-controller:2026.3.0-rc1"
-  "intel/scenescape-autocalibration:2026.3.0-rc1"
+  "openvino/model_server:2026.5.0"
+  "openvino/ubuntu24_dev:2026.5.0"
+  "intel/dlstreamer:2026.3.0-ubuntu24-rc3"
+  "intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-rc3"
+  "intel/scenescape-manager:2026.3.0-rc3"
+  "intel/scenescape-controller:2026.3.0-rc3"
+  "intel/scenescape-autocalibration:2026.3.0-rc3"
 )
 
 NAME="Metro Vision AI SDK"
@@ -434,7 +434,7 @@ clone_repository() {
         info "Repository ${target_dir} already exists, updating to branch ${branch}..."
 
         # Update the repository
-        (cd "${full_path}" && git fetch origin && git checkout "${branch}" && git pull origin "${branch}") >/dev/null 2>&1 || {
+        (cd "${full_path}" && git fetch --tags origin && git checkout "${branch}" && git pull origin "${branch}") >/dev/null 2>&1 || {
           warn "Failed to update repository, removing and re-cloning..."
           rm -rf "${full_path}"
           clone_repository "$1" "$2" "$3"
