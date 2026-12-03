@@ -482,6 +482,7 @@ function SubcommandSetup {
     $functionNamesLiteral = '@(' + (($functionNames | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" }) -join ',') + ')'
     [void]$builder.Add(('$script:__openEdgeCliSourceFunctionNames = {0}' -f $functionNamesLiteral))
     [void]$builder.Add((' $script:__openEdgeCliCompletionOptions = {0}' -f (ConvertToCompletionOptionsLiteral -Options $script:__openEdgeCliCompletionOptions)).TrimStart())
+    [void]$builder.Add(('$script:__openEdgeCliWindowsSkillBase64 = ''{0}''' -f $script:__openEdgeCliWindowsSkillBase64))
     [void]$builder.Add('$__openEdgeCliScriptArgs = @($args)')
     [void]$builder.Add('$__openEdgeCliDefaultInstall = @()')
     [void]$builder.Add('$__openEdgeCliDefaultStart = @()')
@@ -653,6 +654,14 @@ Register-ArgumentCompleter -Native -CommandName @('openedge-cli', 'openedge-cli.
 '@
     [System.IO.File]::WriteAllText($completionPath, $completionScript)
     Write-Output ('PowerShell completion created at {0}' -f $completionPath)
+
+    $skillDirectory = Join-Path (Join-Path $HOME '.agents/skills') 'openedge-cli-windows'
+    if (-not (Test-Path -LiteralPath $skillDirectory -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $skillDirectory -Force -ErrorAction Stop)
+    }
+    $skillPath = Join-Path $skillDirectory 'SKILL.md'
+    [System.IO.File]::WriteAllBytes($skillPath, [Convert]::FromBase64String($script:__openEdgeCliWindowsSkillBase64))
+    Write-Output ('Windows agent skill written to {0}' -f $skillPath)
 
     $profileDirectory = Split-Path -Parent $PROFILE.CurrentUserAllHosts
     $documentsDirectory = Split-Path -Parent $profileDirectory

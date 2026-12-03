@@ -796,6 +796,9 @@ function SubcommandBootstrap {
         "'" + $functionName.Replace("'", "''") + "'=@(" + ($values -join ',') + ')'
     }
     [void]$builder.Add('$script:__openEdgeCliCompletionOptions = @{' + ($completionEntries -join ';') + '}')
+    $skillPath = Join-Path $root '.github/skills/openedge-cli-windows/SKILL.md'
+    $skillBase64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($skillPath))
+    [void]$builder.Add(('$script:__openEdgeCliWindowsSkillBase64 = ''{0}''' -f $skillBase64))
 
     $renderTokens = $null
     $renderErrors = $null

@@ -179,6 +179,7 @@ The OEP installer installs the specified components under the following location
 - On Windows, the Installer state and logs are under `%LOCALAPPDATA%\open-edge-platform\openedge-cli`.   
 - On Windows, the installed CLI and completion scripts remain under
 `%LOCALAPPDATA%\Programs\openedge-cli`.   
+- On Windows, the agent skill is installed under `~/.agents/skills/openedge-cli-windows/SKILL.md`.
 
 On Windows, download and verify the rendered installer, then run it from its file:
 
