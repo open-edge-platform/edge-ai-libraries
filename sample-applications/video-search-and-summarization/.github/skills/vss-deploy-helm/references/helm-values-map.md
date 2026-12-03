@@ -81,13 +81,13 @@ This map is grounded in `chart/Chart.yaml`, `chart/values.yaml`, the override fi
 | `global.env.POSTGRES_USER/PASSWORD` | empty | Required credentials. |
 | `global.env.MINIO_ROOT_USER/PASSWORD` | empty | Required credentials. |
 | `global.env.RABBITMQ_DEFAULT_USER/PASS` | empty | Required credentials for summary modes. |
-| `pipelinemanager.image.repository/tag` | `intel/pipeline-manager` / `2026.3.0-rc2` | Main backend image. |
+| `pipelinemanager.image.repository/tag` | `intel/pipeline-manager` / `2026.3.0-rc3` | Main backend image. |
 | `pipelinemanager.env.USE_VLLM` | `CONFIG_OFF` | Must be `CONFIG_ON` when `vllm.enabled=true`; set by `xeon_vllm_values.yaml`. |
 | `pipelinemanager.env.SUMMARY_FEATURE` | `FEATURE_OFF` | Turned on by summary/unified/dual overrides. |
 | `pipelinemanager.env.SEARCH_FEATURE` | `FEATURE_OFF` | Turned on by search/unified/dual overrides. |
 | `nginx.service.type` | `NodePort` | External UI access is via service `vss-nginx` when release name is `vss`. |
 | `ovms.enabled` | `false`; summary/search/unified overrides set true except vLLM override disables it | OVMS inference backend. |
-| `ovms.image.repository/tag/Gputag` | `openvino/model_server` / `2026.4.1` / `2026.4.1-gpu` | Template chooses GPU tag when OVMS device uses GPU. |
+| `ovms.image.repository/tag/Gputag` | `openvino/model_server` / `2026.5.0` / `2026.5.0-gpu` | Template chooses GPU tag when OVMS device uses GPU. |
 | `ovms.claimSize` | `6Gi` from parent | OVMS model PVC size. |
 | `videoingestion.claimSize` | `2Gi` from parent | Object-detection model PVC size. |
 | `multimodaldataprep.modelPvc.size` | chart value | DataPrep model-cache PVC size when enabled. |
@@ -109,12 +109,12 @@ This map is grounded in `chart/Chart.yaml`, `chart/values.yaml`, the override fi
 | `vllm.model.tensorParallelSize` | `1` | vLLM tensor parallel size. |
 | `rabbitmq.enabled` | `false` | Enabled by summary/unified. Service name `rabbitmq`. |
 | `audioanalyzer.enabled` | `false` | Enabled by summary/unified. Image `intel/audio-analyzer:2026.3.0-rc2`. |
-| `videoingestion.enabled` | `false` | Enabled by summary/unified. Image `intel/video-ingestion:2026.3.0-rc2`. |
-| `multimodalembeddingms.enabled` | `false` | Enabled by search/unified. Image `intel/multimodal-embedding-serving:2026.3.0-rc2`. |
-| `multimodaldataprep.enabled` | `false` | Enabled by search/unified. Image `intel/multimodal-dataprep:2026.3.0-rc2`. |
-| `vectorretriever.enabled` | `false` | Enabled by search/unified. Image `intel/vector-retriever-<backend>:2026.3.0-rc2`. |
+| `videoingestion.enabled` | `false` | Enabled by summary/unified. Image `intel/video-ingestion:2026.3.0-rc3`. |
+| `multimodalembeddingms.enabled` | `false` | Enabled by search/unified. Image `intel/multimodal-embedding-serving:2026.3.0-rc3`. |
+| `multimodaldataprep.enabled` | `false` | Enabled by search/unified. Image `intel/multimodal-dataprep:2026.3.0-rc3`. |
+| `vectorretriever.enabled` | `false` | Enabled by search/unified. Image `intel/vector-retriever-<backend>:2026.3.0-rc3`. |
 | `vdmsvectordb.enabled` | `false` | Enabled by search/unified. Image `intellabs/vdms:v2.12.0`. |
-| `videosearch.enabled` | `false` | Enabled by search/unified. Image `intel/video-search:2026.3.0-rc2`. |
+| `videosearch.enabled` | `false` | Enabled by search/unified. Image `intel/video-search:2026.3.0-rc3`. |
 | `summaryui.enabled`, `searchui.enabled` | `false` | UI aliases. `summaryui` becomes summary or unified UI; `searchui` is separate Search UI in search/dual. |
 | `global.metricsManager.enabled` | `false` | Enables the Metrics Manager subchart, nginx health/SSE routes, and DataPrep publisher environment. |
 | `metricsmanager.image.repository/tag` | `intel/metrics-manager` / `2026.3.0-rc2` | Metrics Manager runtime image. |
