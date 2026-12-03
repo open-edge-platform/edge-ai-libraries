@@ -45,12 +45,12 @@ Removal leaves dependencies unless they are explicitly selected for removal.
 
 ## Locations and troubleshooting
 
-- Installer state and logs: `$env:LOCALAPPDATA\open-edge-platform\openedge-cli`.
-- Latest component results and log path: `$env:LOCALAPPDATA\open-edge-platform\openedge-cli\status.json`.
-- Component workspaces: `$env:LOCALAPPDATA\open-edge-platform\<component>`.
-- Installed CLI: `$env:LOCALAPPDATA\Programs\openedge-cli`.
-- If a command fails, use the displayed log path and report relevant errors.
+- Installer state and logs: `$env:LOCALAPPDATA\open-edge-platform\openedge-cli`.   
+- Current invocation log: `$env:LOCALAPPDATA\open-edge-platform\openedge-cli\current.logs`.   
+- Latest operation results: `$env:LOCALAPPDATA\open-edge-platform\openedge-cli\status.json`.   
+- Component workspaces: `$env:LOCALAPPDATA\open-edge-platform\<component>`.   
+- Installed CLI: `$env:LOCALAPPDATA\Programs\openedge-cli`.   
   Do not retry with additional flags without approval.
 - Do not bypass PowerShell execution policies or organizational controls.
 
-See the component README for current requirements and supported options.
+See the component README for current requirements and supported options.  

@@ -1272,8 +1272,10 @@ act_compact_logs () {(
   local line newline name current="" now target duration
   local -a order=()
   local -A states=() starts=() elapsed=()
+  local current_log_file=${CURRENT_LOG_FILE:-${LOG_FILE%/*}/current.logs}
+  local started_at=${LOG_STARTED_AT:-$(date -u +'%Y-%m-%dT%H:%M:%SZ')}
   _compact_finish () {
-    exec 3>&-
+    exec 3>&- 4>&-
     now=$(( ${EPOCHREALTIME/./} / 1000 ))
     local LC_ALL=C character code escaped="" index first=1
     for (( index=0; index<${#LOG_FILE}; index++ )); do
@@ -1289,7 +1291,7 @@ act_compact_logs () {(
       esac
     done
     {
-      printf '{"log_file":"%s","components":[' "$escaped"
+      printf '{"log_file":"%s","started_at":"%s","components":[' "$escaped" "$started_at"
       for name in "${order[@]}"; do
         if [[ -n ${starts[$name]:-} ]]; then
           duration=$(( now - starts[$name] ))
@@ -1304,6 +1306,7 @@ act_compact_logs () {(
     } > "${LOG_FILE%/*}/status.json"
   }
   exec 3>>"$LOG_FILE" || return 1
+  exec 4>>"$current_log_file" || return 1
   trap '_compact_finish' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -1313,7 +1316,8 @@ act_compact_logs () {(
     if IFS= read -r line; then newline=$'\n'
     elif [[ -n $line ]]; then newline=""
     else break; fi
-    printf '%s%s' "$line" "$newline" >&3
+    printf '%s%s' "$line" "$newline" >&3 || return 1
+    printf '%s%s' "$line" "$newline" >&4 || return 1
     now=$(( ${EPOCHREALTIME/./} / 1000 ))
     if [[ $line =~ ^@@COMP[[:space:]]+(.+)$ ]]; then
       name=${BASH_REMATCH[1]}

@@ -210,7 +210,7 @@ act_helper () {
           [ "$act_name" = "install" ] && ensure_prop create installed/$name1/
           echo "@@COMP $name1"
           local rc1=0
-          ( set -e; $handler $invoke_args) &
+          ( [[ -z ${_run_lock_fd:-} ]] || exec {_run_lock_fd}>&-; set -e; $handler $invoke_args) &
           wait $! || rc1=$?
 
           case "$act_name" in
@@ -236,9 +236,19 @@ act_helper () {
       done
     } > >(
       LOG_FILE="$(ensure_project_path)/$installer_name/$(date +%m-%d-%Y).logs"
-      mkdir -p "$(dirname "$LOG_FILE")"
-      echo "========== $(date -Ins) ==========" >> "$LOG_FILE"
-      echo "@@COMMAND $act_name $*" >> "$LOG_FILE"
+      mkdir -p "$(dirname "$LOG_FILE")" || exit 1
+      CURRENT_LOG_FILE="${LOG_FILE%/*}/current.logs"
+      if [[ -z ${_CURRENT_LOG_INITIALIZED:-} ]]; then
+        : > "$CURRENT_LOG_FILE" || exit 1
+      fi
+      LOG_STARTED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+      if ! {
+        printf '========== %s ==========\n' "$LOG_STARTED_AT"
+        printf '@@COMMAND %s %s\n' "$act_name" "$*"
+      } | tee -a "$CURRENT_LOG_FILE" >> "$LOG_FILE"; then
+        echo 'Failed to initialize installer logs.' >&2
+        exit 1
+      fi
 
       if [ -n "$_INSTALLER_PANEL_ACTIVE" ]; then
         act_compact_logs | act_panelled_logs ${act_text//,/ }
@@ -248,6 +258,7 @@ act_helper () {
     ) 2>&1
     # wait for background processes
     wait
+    _CURRENT_LOG_INITIALIZED=1
 
     ensure_parse_option --dry-run "$@" || {
       # pass on modules to subsequent command

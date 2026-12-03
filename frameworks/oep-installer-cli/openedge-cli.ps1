@@ -246,6 +246,21 @@ function main {
             break
         }
     }
+    $ownsRunLock = $false
+    $existingLock = Get-Variable -Name 'OpenEdgeCliRunLock' -Scope Script -ErrorAction SilentlyContinue
+    if (($null -eq $existingLock) -or ($null -eq $existingLock.Value)) {
+        $lockPath = Join-Path (EnsureProjectPath) '.run.lock'
+        try {
+            $script:OpenEdgeCliRunLock = New-Object System.IO.FileStream($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            $script:OpenEdgeCliCurrentLogInitialized = $false
+            $ownsRunLock = $true
+        }
+        catch [System.IO.IOException] {
+            [Console]::Error.WriteLine('Another openedge-cli operation is already running, or its lock cannot be acquired.')
+            return 1
+        }
+    }
+    try {
     if ($hasLifecycleInvocation -and (-not ($globalArgs -contains '--dry-run')) -and (Get-Command -Name 'ActSaveResumeCommand' -CommandType Function -ErrorAction SilentlyContinue)) {
         ActSaveResumeCommand -Arguments $effectiveArguments
     }
@@ -302,6 +317,14 @@ function main {
     }
 
     return $result
+    }
+    finally {
+        if ($ownsRunLock) {
+            $script:OpenEdgeCliRunLock.Dispose()
+            $script:OpenEdgeCliRunLock = $null
+            $script:OpenEdgeCliCurrentLogInitialized = $false
+        }
+    }
 }
 
 #### COLLECTION OF MODULES ####
