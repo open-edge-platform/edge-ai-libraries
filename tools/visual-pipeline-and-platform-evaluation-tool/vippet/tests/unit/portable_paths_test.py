@@ -42,9 +42,7 @@ PATH_DEFAULTS = {
 
 
 class TestPortablePathDefaults(unittest.TestCase):
-    def read_config(
-        self, overrides: dict[str, str], root: str
-    ) -> dict[str, str]:
+    def read_config(self, overrides: dict[str, str], root: str) -> dict[str, str]:
         env = os.environ.copy()
         for key in (*PATH_DEFAULTS, "DATABASE_URL"):
             env.pop(key, None)
@@ -89,9 +87,7 @@ class TestPortablePathDefaults(unittest.TestCase):
                 with self.subTest(key=key):
                     self.assertEqual(config[key], expected)
             self.assertEqual(config["DATABASE_URL"], "sqlite+aiosqlite:///:memory:")
-            self.assertEqual(
-                config["TIMESERIES_METADATA_DIR"], config["METADATA_DIR"]
-            )
+            self.assertEqual(config["TIMESERIES_METADATA_DIR"], config["METADATA_DIR"])
 
     def test_environment_overrides_win(self):
         with tempfile.TemporaryDirectory(prefix="custom data ") as root:
@@ -129,7 +125,8 @@ class TestPortableProperties(unittest.TestCase):
                 else:
                     self.assertEqual(graph.nodes[0].data["location"], value)
 
-    def test_pipeline_separators(self):
+    @patch("graph.VideosManager")
+    def test_pipeline_separators(self, _videos_manager):
         graph = Graph.from_pipeline_description('filesrc location="a b.mp4" ! fakesink')
         self.assertEqual([node.type for node in graph.nodes], ["filesrc", "fakesink"])
 
