@@ -95,10 +95,23 @@ Hugging Face Hub.
 
 ### Windows
 
+#### Prerequisites
+
+- Git available in `PATH`.
+- CPython **3.12 x64**, the supported version for `gvapython`. Newer CPython versions
+   produce a warning and are experimental; dependency installation and native checks may fail.
+- DLStreamer **v2026.2.0** with the **Python Bindings** and **Samples** components installed.
+   Samples provide the labels and public model-proc files used by the backend.
+- GStreamer MSVC x64 registered system-wide through the machine-level
+   `GSTREAMER_1_0_ROOT_MSVC_X86_64` environment variable. Its registered directory must match
+   `GStreamerRoot`; adding GStreamer to `PATH` alone is not sufficient.
+- `uv` available in `PATH`, or WinGet available if using `setup.ps1 -InstallUv` to install it.
+
 > [!IMPORTANT]
-> Install Git, Python and DLStreamer.
-> Make sure that all applications are available in `PATH` environment variable.
-> Following steps will start only backend API.
+> The following steps start only the backend API. The UI, DL Streamer Pipeline Server 2.0
+> and other supporting services required by your workflow must be started and configured separately.
+
+#### Setup and Startup
 
 1. Clone the repository:
 
@@ -119,11 +132,23 @@ Hugging Face Hub.
       GStreamerRoot = 'C:\Program Files\gstreamer\1.0\msvc_x86_64'
       DLStreamerRoot = 'C:\Program Files\Intel\dlstreamer'
       VenvDirectory = "$env:LOCALAPPDATA\Vippet\.venv-backend"
-
-      HttpProxy = '<PROXY-URL>'
-      HttpsProxy = '<PROXY-URL>'
-      NoProxy = '127.0.0.1,localhost,::1,.example.com'
    }
+   ```
+
+   Proxy settings are optional. If a proxy is required, add the following keys to `$common`
+   before running setup or start, replacing the example URL and domains with your network settings:
+
+   ```powershell
+   $common.HttpProxy = 'http://proxy.example.com:8080'
+   $common.HttpsProxy = 'http://proxy.example.com:8080'
+   $common.NoProxy = '127.0.0.1,localhost,::1,.example.com'
+   ```
+
+   Omit these keys when no proxy is needed. When omitted, existing `HTTP_PROXY`, `HTTPS_PROXY`
+   and `NO_PROXY` environment settings are preserved; loopback addresses are added to `NO_PROXY`.
+   Proxy URLs must be absolute HTTP or HTTPS URLs. Do not put proxy credentials in commands.
+
+   ```powershell
 
    .\scripts\windows\setup.ps1 @common `
       -PythonExe 'C:\Program Files\Python312\python.exe' `

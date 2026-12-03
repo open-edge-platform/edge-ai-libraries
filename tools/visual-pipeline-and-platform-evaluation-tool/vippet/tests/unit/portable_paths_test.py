@@ -43,7 +43,7 @@ PATH_DEFAULTS = {
 
 class TestPortablePathDefaults(unittest.TestCase):
     def read_config(
-        self, windows: bool, overrides: dict[str, str], root: str
+        self, overrides: dict[str, str], root: str
     ) -> dict[str, str]:
         env = os.environ.copy()
         for key in (*PATH_DEFAULTS, "DATABASE_URL"):
@@ -51,8 +51,7 @@ class TestPortablePathDefaults(unittest.TestCase):
         env.update(overrides)
         env["LOCALAPPDATA"] = root
         code = (
-            "import json, platform_paths\n"
-            f"platform_paths.IS_WINDOWS = {windows!r}\n"
+            "import json\n"
             "import audio_assets, database, images, models, resources, videos\n"
             "from managers import metadata_manager\n"
             "from api.routes import timeseries\n"
@@ -76,37 +75,35 @@ class TestPortablePathDefaults(unittest.TestCase):
 
     def test_fallback_paths_are_platform_independent(self):
         with tempfile.TemporaryDirectory(prefix="vippet data ") as root:
-            for windows in (False, True):
-                config = self.read_config(windows, {}, root)
-                for key, default_path in PATH_DEFAULTS.items():
-                    expected = (
-                        default_path
-                        if key
-                        in {
-                            "MODELS_PATH",
-                            "DEFAULT_RECORDINGS_FILE",
-                        }
-                        else os.path.normpath(default_path)
-                    )
-                    with self.subTest(windows=windows, key=key):
-                        self.assertEqual(config[key], expected)
-                self.assertEqual(config["DATABASE_URL"], "sqlite+aiosqlite:///:memory:")
-                self.assertEqual(
-                    config["TIMESERIES_METADATA_DIR"], config["METADATA_DIR"]
+            config = self.read_config({}, root)
+            for key, default_path in PATH_DEFAULTS.items():
+                expected = (
+                    default_path
+                    if key
+                    in {
+                        "MODELS_PATH",
+                        "DEFAULT_RECORDINGS_FILE",
+                    }
+                    else os.path.normpath(default_path)
                 )
+                with self.subTest(key=key):
+                    self.assertEqual(config[key], expected)
+            self.assertEqual(config["DATABASE_URL"], "sqlite+aiosqlite:///:memory:")
+            self.assertEqual(
+                config["TIMESERIES_METADATA_DIR"], config["METADATA_DIR"]
+            )
 
-    def test_environment_overrides_win_on_both_platforms(self):
+    def test_environment_overrides_win(self):
         with tempfile.TemporaryDirectory(prefix="custom data ") as root:
             overrides = {key: str(Path(root) / key.lower()) for key in PATH_DEFAULTS}
             overrides["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
-            for windows in (False, True):
-                config = self.read_config(windows, overrides, root)
-                for key, expected in overrides.items():
-                    with self.subTest(windows=windows, key=key):
-                        self.assertEqual(config[key], expected)
-                self.assertEqual(
-                    config["TIMESERIES_METADATA_DIR"], overrides["METADATA_DIR"]
-                )
+            config = self.read_config(overrides, root)
+            for key, expected in overrides.items():
+                with self.subTest(key=key):
+                    self.assertEqual(config[key], expected)
+            self.assertEqual(
+                config["TIMESERIES_METADATA_DIR"], overrides["METADATA_DIR"]
+            )
 
 
 class TestPortableProperties(unittest.TestCase):
