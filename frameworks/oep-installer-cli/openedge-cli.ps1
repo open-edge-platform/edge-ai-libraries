@@ -1,40 +1,9 @@
 Set-StrictMode -Version 2.0
 $script:__openEdgeCliSourceFunctionNames = New-Object System.Collections.ArrayList
 
-function ConvertTo-OpenEdgeArgumentList {
-    param(
-        [string]$Text
-    )
-
-    $items = New-Object System.Collections.ArrayList
-    if ([string]::IsNullOrWhiteSpace($Text)) {
-        return @()
-    }
-
-    $matches = [regex]::Matches($Text, '"((?:[^"\\]|\\.)*)"|''((?:[^''\\]|\\.)*)''|((?:\\.|\S)+)')
-    foreach ($match in $matches) {
-        if ($match.Groups[1].Success) {
-            [void]$items.Add(($match.Groups[1].Value -replace '\\([\"\\])', '$1'))
-        }
-        elseif ($match.Groups[2].Success) {
-            [void]$items.Add(($match.Groups[2].Value -replace "\\(['\\])", '$1'))
-        }
-        elseif ($match.Groups[3].Success) {
-            $bareValue = $match.Groups[3].Value
-            $bareValue = $bareValue -replace '\\(.)', '$1'
-            [void]$items.Add($bareValue)
-        }
-    }
-
-    return @($items)
-}
-
-
-
 function Get-EntryPointArguments {
     param(
         [string[]]$ScriptArgs,
-        [string[]]$EnvArgs,
         [string]$ScriptPath,
         [string[]]$DefaultInstall,
         [string[]]$DefaultStart,
@@ -42,20 +11,22 @@ function Get-EntryPointArguments {
     )
 
     $finalArgs = New-Object System.Collections.ArrayList
-    if ($EnableImplicitDefaults -and ($ScriptArgs.Count -eq 0) -and ($EnvArgs.Count -eq 0)) {
-        [void]$finalArgs.Add('setup')
-        if ($DefaultInstall.Count -gt 0) {
+    if ($EnableImplicitDefaults) {
+        $firstCommand = @($ScriptArgs | Where-Object { $_ -notin @('--dry-run', '--continue') } | Select-Object -First 1)
+        if (($ScriptArgs -notcontains '--dry-run') -and (($firstCommand.Count -eq 0) -or ($firstCommand[0] -ne 'setup'))) {
+            [void]$finalArgs.Add('setup')
+        }
+        if (($ScriptArgs.Count -eq 0) -and ($DefaultInstall.Count -gt 0)) {
             [void]$finalArgs.Add('install')
             foreach ($item in $DefaultInstall) { [void]$finalArgs.Add($item) }
         }
-        if ($DefaultStart.Count -gt 0) {
+        if (($ScriptArgs.Count -eq 0) -and ($DefaultStart.Count -gt 0)) {
             [void]$finalArgs.Add('start')
             foreach ($item in $DefaultStart) { [void]$finalArgs.Add($item) }
         }
     }
 
     foreach ($item in @($ScriptArgs)) { [void]$finalArgs.Add($item) }
-    foreach ($item in @($EnvArgs)) { [void]$finalArgs.Add($item) }
     return @($finalArgs)
 }
 
@@ -321,7 +292,7 @@ function main {
         }
     }
 
-    if ($hasLifecycleInvocation -and (Get-Command -Name 'ActClearResumeCommand' -CommandType Function -ErrorAction SilentlyContinue)) {
+    if ($hasLifecycleInvocation -and (-not ($globalArgs -contains '--dry-run')) -and (Get-Command -Name 'ActClearResumeCommand' -CommandType Function -ErrorAction SilentlyContinue)) {
         if ($operationFailed) {
             ActSaveResumeCommand -Arguments $effectiveArguments
         }
@@ -334,6 +305,50 @@ function main {
 }
 
 #### COLLECTION OF MODULES ####
+
+function GetBootstrapCompletionModuleOptions {
+    param([string[]]$FunctionNames, [hashtable]$FunctionAsts)
+
+    $queue = New-Object System.Collections.ArrayList
+    foreach ($functionName in $FunctionNames) { [void]$queue.Add($functionName) }
+    $seen = @{}
+    $options = @{}
+    for ($index = 0; $index -lt $queue.Count; $index++) {
+        $functionName = [string]$queue[$index]
+        if ($seen.ContainsKey($functionName)) { continue }
+        $seen[$functionName] = $true
+        if (-not $FunctionAsts.ContainsKey($functionName)) { continue }
+        $calls = @($FunctionAsts[$functionName].FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true))
+        foreach ($call in $calls) {
+            $calledName = $call.GetCommandName()
+            if ([string]::IsNullOrEmpty($calledName)) { continue }
+            if ($calledName -eq 'EnsureParseReinstall') {
+                $options['--reinstall'] = $true
+            }
+            elseif (($calledName -eq 'EnsureParseOption') -or ($calledName -eq 'EnsureParseValueOption')) {
+                $parameter = if ($calledName -eq 'EnsureParseOption') { 'Option' } else { 'Name' }
+                $elements = @($call.CommandElements)
+                for ($elementIndex = 1; $elementIndex -lt ($elements.Count - 1); $elementIndex++) {
+                    if (($elements[$elementIndex] -is [System.Management.Automation.Language.CommandParameterAst]) -and
+                        ($elements[$elementIndex].ParameterName -eq $parameter) -and
+                        ($elements[$elementIndex + 1] -is [System.Management.Automation.Language.StringConstantExpressionAst])) {
+                        $value = [string]$elements[$elementIndex + 1].Value
+                        $flag = if ($calledName -eq 'EnsureParseValueOption') { '--' + $value } else { $value }
+                        if ($flag -match '^--[A-Za-z0-9_-]+$') {
+                            $options[$flag] = $true
+                            if ($calledName -eq 'EnsureParseValueOption') { $options['@value:' + $flag] = $true }
+                        }
+                        break
+                    }
+                }
+            }
+            elseif (($calledName -notmatch '^(Ensure|Act|Subcommand)') -and $FunctionAsts.ContainsKey($calledName)) {
+                [void]$queue.Add($calledName)
+            }
+        }
+    }
+    return @($options.Keys | Sort-Object)
+}
 
 function Get-RenderedCommonPaths {
     param(
@@ -762,6 +777,37 @@ function SubcommandBootstrap {
         [void]$builder.Add('')
     }
 
+    $completionFunctionAsts = @{}
+    foreach ($sourcePath in @(@(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath) + $orderedScripts)) {
+        $sourceTokens = $null
+        $sourceErrors = $null
+        $sourceAst = [System.Management.Automation.Language.Parser]::ParseFile($sourcePath, [ref]$sourceTokens, [ref]$sourceErrors)
+        if ($sourceErrors.Count -gt 0) { throw ('Cannot parse completion source: {0}' -f $sourcePath) }
+        foreach ($function in @($sourceAst.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] })) {
+            $completionFunctionAsts[$function.Name] = $function
+        }
+    }
+    $completionOptions = @{}
+    foreach ($functionName in @($completionFunctionAsts.Keys | Where-Object { $_ -match '^Windows\d+(Install|Remove|Start|Stop).+' } | Sort-Object)) {
+        $completionOptions[$functionName] = @(GetBootstrapCompletionModuleOptions -FunctionNames @($functionName) -FunctionAsts $completionFunctionAsts)
+    }
+    $completionEntries = foreach ($functionName in @($completionOptions.Keys | Sort-Object)) {
+        $values = @($completionOptions[$functionName] | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" })
+        "'" + $functionName.Replace("'", "''") + "'=@(" + ($values -join ',') + ')'
+    }
+    [void]$builder.Add('$script:__openEdgeCliCompletionOptions = @{' + ($completionEntries -join ';') + '}')
+    $skillPath = Join-Path $root '.github/skills/openedge-cli-windows/SKILL.md'
+    $skillBase64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($skillPath))
+    [void]$builder.Add(('$script:__openEdgeCliWindowsSkillBase64 = ''{0}''' -f $skillBase64))
+
+    $renderTokens = $null
+    $renderErrors = $null
+    $renderAst = [System.Management.Automation.Language.Parser]::ParseInput(($builder -join "`n"), [ref]$renderTokens, [ref]$renderErrors)
+    if ($renderErrors.Count -gt 0) { throw 'Cannot parse rendered installer functions.' }
+    $renderFunctionNames = @($renderAst.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] } | ForEach-Object { $_.Name } | Sort-Object -Unique)
+    $renderFunctionLiterals = @($renderFunctionNames | ForEach-Object { "'" + $_.Replace("'", "''") + "'" })
+    [void]$builder.Add('$script:__openEdgeCliSourceFunctionNames = @(' + ($renderFunctionLiterals -join ',') + ')')
+
     $defaultInstallModules = New-Object System.Collections.ArrayList
     foreach ($moduleName in $installModules) {
         $expandedModules = @(ActExpandModules -Context $Context -ActName 'install' -Modules @($moduleName))
@@ -791,7 +837,7 @@ function SubcommandBootstrap {
     $defaultStartLiteral = '@(' + (($defaultStartModules | ForEach-Object { '''{0}''' -f ($_.Replace("'", "''")) }) -join ', ') + ')'
 
     [void]$builder.Add('$__openEdgeCliInvocationPath = $null')
-    [void]$builder.Add('if ($MyInvocation.MyCommand) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }')
+    [void]$builder.Add('if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties[''Path'']) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }')
     [void]$builder.Add('$__openEdgeCliEnableImplicitDefaults = [string]::IsNullOrEmpty($__openEdgeCliInvocationPath)')
     [void]$builder.Add('if ($MyInvocation.InvocationName -eq ''.'') { $__openEdgeCliEnableImplicitDefaults = $false }')
     [void]$builder.Add('$__openEdgeCliRegisteredExitCleanupEvent = $false')
@@ -800,11 +846,10 @@ function SubcommandBootstrap {
     [void]$builder.Add('    $__openEdgeCliExitCleanupEvent = Register-EngineEvent -SourceIdentifier PowerShell.Exiting -SupportEvent -Action { if (Get-Command -Name ''EnsureSudoStopSession'' -ErrorAction SilentlyContinue) { EnsureSudoStopSession } }')
     [void]$builder.Add('    $__openEdgeCliRegisteredExitCleanupEvent = $true')
     [void]$builder.Add('}')
-    [void]$builder.Add('$__openEdgeCliEnvArgs = ConvertTo-OpenEdgeArgumentList -Text ([Environment]::GetEnvironmentVariable(''OPENEDGE_CLI_ARGS''))')
     [void]$builder.Add('$__openEdgeCliScriptArgs = @($args)')
     [void]$builder.Add((' $__openEdgeCliDefaultInstall = {0}' -f $defaultInstallLiteral).TrimStart())
     [void]$builder.Add((' $__openEdgeCliDefaultStart = {0}' -f $defaultStartLiteral).TrimStart())
-    [void]$builder.Add('$__openEdgeCliFinalArgs = @(Get-EntryPointArguments -ScriptArgs $__openEdgeCliScriptArgs -EnvArgs $__openEdgeCliEnvArgs -ScriptPath $__openEdgeCliInvocationPath -DefaultInstall $__openEdgeCliDefaultInstall -DefaultStart $__openEdgeCliDefaultStart -EnableImplicitDefaults $__openEdgeCliEnableImplicitDefaults)')
+    [void]$builder.Add('$__openEdgeCliFinalArgs = @(Get-EntryPointArguments -ScriptArgs $__openEdgeCliScriptArgs -ScriptPath $__openEdgeCliInvocationPath -DefaultInstall $__openEdgeCliDefaultInstall -DefaultStart $__openEdgeCliDefaultStart -EnableImplicitDefaults $__openEdgeCliEnableImplicitDefaults)')
     [void]$builder.Add('$__openEdgeCliExitCode = 1')
     [void]$builder.Add('try {')
     [void]$builder.Add('    $__openEdgeCliExitCode = main -Arguments @($__openEdgeCliFinalArgs) -ScriptPath $__openEdgeCliInvocationPath')
@@ -840,7 +885,7 @@ foreach ($__openEdgeCliImportPath in $__openEdgeCliImportPaths) {
     }
 }
 $__openEdgeCliInvocationPath = $null
-if ($MyInvocation.MyCommand) {
+if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path']) {
     $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path
 }
 $__openEdgeCliEnableImplicitDefaults = [string]::IsNullOrEmpty($__openEdgeCliInvocationPath)
@@ -859,11 +904,10 @@ if ($null -eq $__openEdgeCliExitCleanupEvent) {
     }
     $__openEdgeCliRegisteredExitCleanupEvent = $true
 }
-$__openEdgeCliEnvArgs = ConvertTo-OpenEdgeArgumentList -Text ([Environment]::GetEnvironmentVariable('OPENEDGE_CLI_ARGS'))
 $__openEdgeCliScriptArgs = @($args)
 $__openEdgeCliDefaultInstall = @()
 $__openEdgeCliDefaultStart = @()
-$__openEdgeCliFinalArgs = @(Get-EntryPointArguments -ScriptArgs $__openEdgeCliScriptArgs -EnvArgs $__openEdgeCliEnvArgs -ScriptPath $__openEdgeCliInvocationPath -DefaultInstall $__openEdgeCliDefaultInstall -DefaultStart $__openEdgeCliDefaultStart -EnableImplicitDefaults $__openEdgeCliEnableImplicitDefaults)
+$__openEdgeCliFinalArgs = @(Get-EntryPointArguments -ScriptArgs $__openEdgeCliScriptArgs -ScriptPath $__openEdgeCliInvocationPath -DefaultInstall $__openEdgeCliDefaultInstall -DefaultStart $__openEdgeCliDefaultStart -EnableImplicitDefaults $__openEdgeCliEnableImplicitDefaults)
 $__openEdgeCliExitCode = 1
 try {
     $__openEdgeCliExitCode = main -Arguments @($__openEdgeCliFinalArgs) -ScriptPath $__openEdgeCliInvocationPath

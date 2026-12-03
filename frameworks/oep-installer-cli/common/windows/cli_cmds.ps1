@@ -78,6 +78,9 @@ function Get-FinalizedInstallerFunctionNames {
         [string]$ScriptPath
     )
 
+    if ($script:__openEdgeCliSourceFunctionNames.Count -gt 0) {
+        return @($script:__openEdgeCliSourceFunctionNames)
+    }
     $functionNames = New-Object System.Collections.ArrayList
     $resolvedScriptPath = Get-CurrentScriptPath -PreferredPath $ScriptPath -FunctionName 'Get-FinalizedInstallerFunctionNames'
     $root = [System.IO.Path]::GetFullPath((Get-InstallerRoot -ScriptPath $resolvedScriptPath))
@@ -102,6 +105,16 @@ function Get-FinalizedInstallerFunctionNames {
         }
     }
     return @($functionNames)
+}
+
+function ConvertToCompletionOptionsLiteral {
+    param([hashtable]$Options)
+
+    $entries = foreach ($name in @($Options.Keys | Sort-Object)) {
+        $values = @($Options[$name] | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" })
+        "'" + $name.Replace("'", "''") + "'=@(" + ($values -join ',') + ')'
+    }
+    return '@{' + ($entries -join ';') + '}'
 }
 
 function SubcommandList {
@@ -180,11 +193,12 @@ function SubcommandList {
     $allNames = @($Context.Names | Sort-Object -Unique)
     if ($null -ne $completionCommand) {
         if ([string]::IsNullOrEmpty($completionCommand)) {
-            $completionCommands = @('install', 'remove', 'start', 'stop', 'list', 'setup', 'resume')
+            $completionCommands = @(@(Get-SubcommandSpecs | ForEach-Object { [string]$_.Name }) + '--help' | Sort-Object -Unique)
             Write-Output ('cmds {0}' -f ($completionCommands -join ' '))
             Write-Output ('names {0}' -f ($allNames -join ' '))
             return 0
         }
+        if (@(Get-SubcommandSpecs | Where-Object { $_.Name -eq $completionCommand }).Count -eq 0) { return 0 }
 
         $state = '-'
         switch ($completionCommand) {
@@ -209,11 +223,21 @@ function SubcommandList {
                 continue
             }
             $expandedNames = @(ActExpandModules -Context $Context -ActName $completionCommand -Modules @($name) -Arguments @())
+            $handlers = New-Object System.Collections.ArrayList
             foreach ($expandedName in $expandedNames) {
                 if ($Context.Functions.ContainsKey($completionCommand + '_' + $expandedName)) {
-                    Write-Output ('mod {0} {1}' -f $completionCommand, $name)
-                    break
+                    [void]$handlers.Add([string]$Context.Functions[$completionCommand + '_' + $expandedName])
                 }
+            }
+            if ($handlers.Count -gt 0) {
+                $moduleOptions = @()
+                foreach ($handler in $handlers) {
+                    if ($script:__openEdgeCliCompletionOptions.ContainsKey($handler)) {
+                        $moduleOptions += @($script:__openEdgeCliCompletionOptions[$handler])
+                    }
+                }
+                $moduleOptions = @($moduleOptions | Sort-Object -Unique)
+                Write-Output (('mod {0} {1} {2}' -f $completionCommand, $name, ($moduleOptions -join ' ')).TrimEnd())
             }
         }
         return 0
@@ -245,6 +269,7 @@ function SubcommandList {
         }
         EnsureSbomFormat -Key 'install-cmdline' -Values (@('openedge-cli', 'install') + $requestedNames + $componentArgumentArray)
         EnsureSbomFormat -Key 'module-list' -Values @($requestedNames)
+        Write-Output '---'
         foreach ($handler in @($handles | Sort-Object)) {
             if ([string]$handler -match '^Windows\d+Install(.+)$') {
                 $name = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
@@ -252,10 +277,10 @@ function SubcommandList {
                 if ($Context.Functions.ContainsKey($sbomKey)) {
                     $handlerArguments = @($installNames) + '--' + $componentArgumentArray
                     foreach ($line in @(& ([string]$Context.Functions[$sbomKey]) -Arguments $handlerArguments)) {
-                        if ($null -ne $line) { [Console]::Out.WriteLine([string]$line) }
+                        if ($null -ne $line) { Write-Output ([string]$line) }
                     }
+                    Write-Output '---'
                 }
-                Write-Output '---'
             }
         }
         return 0
@@ -384,6 +409,34 @@ function SubcommandList {
     return 0
 }
 
+function InstallPowerShellCompletionProfile {
+    param([string[]]$ProfilePaths)
+
+    $profileSnippet = @'
+$openEdgeCompletionRoot = $env:LOCALAPPDATA
+if ([string]::IsNullOrEmpty($openEdgeCompletionRoot)) { $openEdgeCompletionRoot = Join-Path $env:HOME '.local/share' }
+$openEdgeCompletionPath = Join-Path $openEdgeCompletionRoot 'Programs/openedge-cli/openedge-cli-completion.ps1'
+if (Test-Path -LiteralPath $openEdgeCompletionPath -PathType Leaf) { . $openEdgeCompletionPath }
+'@
+    foreach ($profilePath in @($ProfilePaths | Select-Object -Unique)) {
+        try {
+            $profileDirectory = Split-Path -Parent $profilePath
+            if (-not (Test-Path -LiteralPath $profileDirectory -PathType Container)) {
+                [void](New-Item -ItemType Directory -Path $profileDirectory -Force -ErrorAction Stop)
+            }
+            if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
+                $content = [System.IO.File]::ReadAllText($profilePath)
+                if ($content.Contains($profileSnippet)) { continue }
+            }
+            Add-Content -LiteralPath $profilePath -Value ("`r`n" + $profileSnippet) -ErrorAction Stop
+            Write-Output ('PowerShell completion enabled in {0}' -f $profilePath)
+        }
+        catch {
+            Write-Warning ('Could not enable completion in {0}: {1}' -f $profilePath, $_.Exception.Message)
+        }
+    }
+}
+
 function SubcommandSetup {
     param(
         $Context,
@@ -393,7 +446,13 @@ function SubcommandSetup {
     if ($Arguments -contains '--help') {
         [Console]::Out.WriteLine('setup options:')
         [Console]::Out.WriteLine('  setup           reconstruct the installer under the user profile.')
+        [Console]::Out.WriteLine('  --dry-run       show the setup plan without making changes.')
         [Console]::Out.WriteLine('')
+        return 0
+    }
+
+    if ($Arguments -contains '--dry-run') {
+        Write-Output 'Dry run: setup skipped.'
         return 0
     }
 
@@ -420,12 +479,15 @@ function SubcommandSetup {
         [void]$builder.Add('}')
         [void]$builder.Add('')
     }
-    [void]$builder.Add('$__openEdgeCliEnvArgs = ConvertTo-OpenEdgeArgumentList -Text ([Environment]::GetEnvironmentVariable(''OPENEDGE_CLI_ARGS''))')
+    $functionNamesLiteral = '@(' + (($functionNames | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" }) -join ',') + ')'
+    [void]$builder.Add(('$script:__openEdgeCliSourceFunctionNames = {0}' -f $functionNamesLiteral))
+    [void]$builder.Add((' $script:__openEdgeCliCompletionOptions = {0}' -f (ConvertToCompletionOptionsLiteral -Options $script:__openEdgeCliCompletionOptions)).TrimStart())
+    [void]$builder.Add(('$script:__openEdgeCliWindowsSkillBase64 = ''{0}''' -f $script:__openEdgeCliWindowsSkillBase64))
     [void]$builder.Add('$__openEdgeCliScriptArgs = @($args)')
     [void]$builder.Add('$__openEdgeCliDefaultInstall = @()')
     [void]$builder.Add('$__openEdgeCliDefaultStart = @()')
     [void]$builder.Add('$__openEdgeCliInvocationPath = $null')
-    [void]$builder.Add('if ($MyInvocation.MyCommand) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }')
+    [void]$builder.Add('if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties[''Path'']) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }')
     [void]$builder.Add('$__openEdgeCliEnableImplicitDefaults = [string]::IsNullOrEmpty($__openEdgeCliInvocationPath)')
     [void]$builder.Add('if ($MyInvocation.InvocationName -eq ''.'') { $__openEdgeCliEnableImplicitDefaults = $false }')
     [void]$builder.Add('$__openEdgeCliRegisteredExitCleanupEvent = $false')
@@ -434,7 +496,7 @@ function SubcommandSetup {
     [void]$builder.Add('    $__openEdgeCliExitCleanupEvent = Register-EngineEvent -SourceIdentifier PowerShell.Exiting -SupportEvent -Action { if (Get-Command -Name ''EnsureSudoStopSession'' -ErrorAction SilentlyContinue) { EnsureSudoStopSession } }')
     [void]$builder.Add('    $__openEdgeCliRegisteredExitCleanupEvent = $true')
     [void]$builder.Add('}')
-    [void]$builder.Add('$__openEdgeCliFinalArgs = @(Get-EntryPointArguments -ScriptArgs $__openEdgeCliScriptArgs -EnvArgs $__openEdgeCliEnvArgs -ScriptPath $__openEdgeCliInvocationPath -DefaultInstall $__openEdgeCliDefaultInstall -DefaultStart $__openEdgeCliDefaultStart -EnableImplicitDefaults $__openEdgeCliEnableImplicitDefaults)')
+    [void]$builder.Add('$__openEdgeCliFinalArgs = @(Get-EntryPointArguments -ScriptArgs $__openEdgeCliScriptArgs -ScriptPath $__openEdgeCliInvocationPath -DefaultInstall $__openEdgeCliDefaultInstall -DefaultStart $__openEdgeCliDefaultStart -EnableImplicitDefaults $__openEdgeCliEnableImplicitDefaults)')
     [void]$builder.Add('$__openEdgeCliExitCode = 1')
     [void]$builder.Add('try {')
     [void]$builder.Add('    $__openEdgeCliExitCode = main -Arguments @($__openEdgeCliFinalArgs) -ScriptPath $__openEdgeCliInvocationPath')
@@ -452,43 +514,163 @@ function SubcommandSetup {
     Write-Output ('Installer reconstructed at {0}' -f $installerPath)
 
     $completionPath = Join-Path $installerDirectory 'openedge-cli-completion.ps1'
-    $allNames = @($Context.Names | Sort-Object -Unique)
-    $completionCommands = New-Object System.Collections.ArrayList
-    foreach ($entry in @(Get-SubcommandSpecs)) {
-        if (-not $completionCommands.Contains([string]$entry.Name)) {
-            [void]$completionCommands.Add([string]$entry.Name)
+    $completionScript = @'
+$installerPath = Join-Path $PSScriptRoot 'openedge-cli.ps1'
+$commandShimPath = Join-Path $PSScriptRoot 'openedge-cli.cmd'
+$metadataCache = @{}
+$prefetch = $null
+if (Test-Path -LiteralPath $installerPath -PathType Leaf) {
+    $prefetchPipeline = $null
+    try {
+        $prefetchFile = Get-Item -LiteralPath $installerPath -ErrorAction Stop
+        $prefetchPipeline = [PowerShell]::Create()
+        [void]$prefetchPipeline.AddCommand('powershell.exe').AddArgument('-NoProfile').AddArgument('-ExecutionPolicy').AddArgument('Bypass').AddArgument('-File').AddArgument($installerPath).AddArgument('list').AddArgument('--auto-completion=install')
+        $prefetch = [pscustomobject]@{
+            Path = $prefetchFile.FullName
+            Modified = $prefetchFile.LastWriteTimeUtc.Ticks
+            Length = $prefetchFile.Length
+            Pipeline = $prefetchPipeline
+            Async = $prefetchPipeline.BeginInvoke()
+            Used = $false
         }
     }
-    $escapedCommands = @($completionCommands | ForEach-Object { ($_ -replace "'", "''") })
-    $escapedInstallerPath = $installerPath.Replace("'", "''")
-    $completionScript = @(
-        'Register-ArgumentCompleter -CommandName openedge-cli.ps1,openedge-cli -ScriptBlock {',
-        '    param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)',
-        ('    $commands = @(''{0}'')' -f ($escapedCommands -join ''',''')),
-        ('    $installerPath = ''{0}''' -f $escapedInstallerPath),
-        '    $words = @($commandAst.CommandElements | ForEach-Object { $_.Extent.Text })',
-        '    $argumentWords = @($words | Select-Object -Skip 1)',
-        '    if (($argumentWords.Count -eq 0) -or (($argumentWords.Count -eq 1) -and ($wordToComplete -eq $argumentWords[0]))) {',
-        '        foreach ($item in $commands) { if ($item -like ($wordToComplete + ''*'')) { Write-Output (New-Object System.Management.Automation.CompletionResult ($item, $item, ''ParameterValue'', $item)) } }',
-        '        return',
-        '    }',
-        '    $command = [string]$argumentWords[0]',
-        '    if ($commands -notcontains $command) { return }',
-        '    $metadata = @(& powershell.exe -NoProfile -File $installerPath list (''--auto-completion={0}'' -f $command) 2>$null)',
-        '    $flags = @(); $state = ''-''; $active = @(); $names = @()',
-        '    foreach ($line in $metadata) {',
-        '        if ($line -match ''^flags\s+'') { $flags = @($line -split ''\s+'' | Select-Object -Skip 2) }',
-        '        elseif ($line -match ''^state\s+'') { $state = ($line -split ''\s+'')[2] }',
-        '        elseif ($line -match ''^active\s+'') { $active = @($line -split ''\s+'' | Select-Object -Skip 1) }',
-        '        elseif ($line -match ''^mod\s+'') { $names += ($line -split ''\s+'')[2] }',
-        '    }',
-        '    if ($state -eq ''installed'' -or $state -eq ''started'') { $names = $active }',
-        '    $candidates = @($flags + $names | Sort-Object -Unique)',
-        '    foreach ($item in $candidates) { if ($item -like ($wordToComplete + ''*'')) { Write-Output (New-Object System.Management.Automation.CompletionResult ($item, $item, ''ParameterValue'', $item)) } }',
-        '}'
-    )
-    [System.IO.File]::WriteAllLines($completionPath, [string[]]$completionScript)
+    catch {
+        if ($null -ne $prefetchPipeline) { $prefetchPipeline.Dispose() }
+    }
+}
+$completeOpenEdge = {
+    param([string]$wordToComplete, $commandAst)
+
+    $words = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.Extent.Text })
+    $resolvedCommand = Get-Command -Name $commandAst.GetCommandName() -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $resolvedCommand) { return }
+    $cacheable = $resolvedCommand.CommandType -eq 'ExternalScript'
+    $sources = @($resolvedCommand.Source)
+    if ($resolvedCommand.Source -like '*.cmd') {
+        $siblingScript = Join-Path (Split-Path -Parent $resolvedCommand.Source) 'openedge-cli.ps1'
+        $shimLines = @(Get-Content -LiteralPath $resolvedCommand.Source -ErrorAction SilentlyContinue | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if (($shimLines.Count -eq 2) -and ($shimLines[0].Trim() -ieq '@echo off') -and
+            ($shimLines[1].Trim() -ieq 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0openedge-cli.ps1" %*') -and
+            (Test-Path -LiteralPath $siblingScript -PathType Leaf)) {
+            $cacheable = $true
+            $sources += $siblingScript
+        }
+    }
+    $sourceSignature = @($sources | ForEach-Object {
+        $file = Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue
+        if ($null -ne $file) { '{0}|{1}|{2}' -f $file.FullName, $file.LastWriteTimeUtc.Ticks, $file.Length }
+    }) -join '|'
+    $stateRoot = $env:LOCALAPPDATA
+    if ([string]::IsNullOrEmpty($stateRoot)) { $stateRoot = Join-Path $env:HOME '.local/share' }
+    $stateRoot = Join-Path (Join-Path $stateRoot 'open-edge-platform') 'openedge-cli'
+    $stateSignature = foreach ($stateName in @('installed', 'states')) {
+        $statePath = Join-Path $stateRoot $stateName
+        $names = @(Get-ChildItem -LiteralPath $statePath -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
+        '{0}={1}' -f $stateName, ($names -join ',')
+    }
+    $readMetadata = {
+        param([string]$option)
+        $cacheKey = '{0}|{1}|{2}|{3}' -f $sourceSignature, $stateRoot, ($stateSignature -join '|'), $option
+        if ($cacheable -and $metadataCache.ContainsKey($cacheKey)) { return $metadataCache[$cacheKey] }
+        if ($cacheable -and ($option -eq '--auto-completion=install') -and ($null -ne $prefetch) -and (-not $prefetch.Used)) {
+            $currentFile = Get-Item -LiteralPath $prefetch.Path -ErrorAction SilentlyContinue
+            $usesPrefetchedCli = ($resolvedCommand.Source -ieq $prefetch.Path) -or
+                (($resolvedCommand.Source -ieq $commandShimPath) -and ($siblingScript -ieq $prefetch.Path))
+            if ($usesPrefetchedCli -and ($null -ne $currentFile) -and
+                ($currentFile.LastWriteTimeUtc.Ticks -eq $prefetch.Modified) -and ($currentFile.Length -eq $prefetch.Length)) {
+                $prefetch.Used = $true
+                try {
+                    $result = @($prefetch.Pipeline.EndInvoke($prefetch.Async) | ForEach-Object { [string]$_ })
+                    if (-not $prefetch.Pipeline.HadErrors -and @($result | Where-Object { $_ -match '^flags\s+install(?:\s|$)' }).Count -gt 0) {
+                        $metadataCache[$cacheKey] = $result
+                        return $result
+                    }
+                }
+                catch { }
+                finally { $prefetch.Pipeline.Dispose() }
+            }
+        }
+        if ($resolvedCommand.CommandType -eq 'ExternalScript') {
+            $result = @(& powershell.exe -NoProfile -File $resolvedCommand.Source list $option 2>$null)
+        }
+        else {
+            $result = @(& $resolvedCommand.Source list $option 2>$null)
+        }
+        if ($cacheable -and ($LASTEXITCODE -eq 0)) { $metadataCache[$cacheKey] = $result }
+        return $result
+    }.GetNewClosure()
+    if (($words.Count -eq 0) -or (($words.Count -eq 1) -and ($wordToComplete -eq $words[0]))) {
+        $metadata = @(& $readMetadata '--auto-completion')
+        $candidates = @()
+        foreach ($line in $metadata) {
+            if ($line -match '^cmds(?:\s+|$)') { $candidates = @($line -split '\s+' | Select-Object -Skip 1) }
+        }
+    }
+    else {
+        $command = [string]$words[0]
+        if ($command -notmatch '^[A-Za-z0-9_][A-Za-z0-9_-]*$') { return }
+        $metadata = @(& $readMetadata ('--auto-completion={0}' -f $command))
+        $flags = @(); $state = '-'; $active = @(); $names = @(); $moduleOptions = @{}
+        foreach ($line in $metadata) {
+            $fields = @($line -split '\s+')
+            if ($fields.Count -lt 2) { continue }
+            switch ($fields[0]) {
+                'flags' { if ($fields[1] -eq $command) { $flags = @($fields | Select-Object -Skip 2) } }
+                'state' { if (($fields.Count -ge 3) -and ($fields[1] -eq $command)) { $state = $fields[2] } }
+                'active' { $active = @($fields | Select-Object -Skip 1) }
+                'mod' {
+                    if (($fields.Count -ge 3) -and ($fields[1] -eq $command)) {
+                        $names += $fields[2]
+                        $moduleOptions[$fields[2]] = @($fields | Select-Object -Skip 3)
+                    }
+                }
+            }
+        }
+        if (($state -eq 'installed') -or ($state -eq 'started')) {
+            $names = @($names | Where-Object { $active -contains $_ })
+        }
+        $options = @()
+        foreach ($word in @($words | Select-Object -Skip 1)) {
+            $moduleName = if ($word.StartsWith('--')) { $word.Substring(2) } else { $word }
+            if ($moduleOptions.ContainsKey($moduleName)) {
+                $options += $moduleOptions[$moduleName]
+            }
+        }
+        $candidates = @($flags + $names + $options | Sort-Object -Unique)
+    }
+
+    foreach ($item in $candidates) {
+        if (($item -match '^[A-Za-z0-9_:=.,-]+$') -and $item.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase)) {
+            [System.Management.Automation.CompletionResult]::new($item, $item, 'ParameterValue', $item)
+        }
+    }
+}.GetNewClosure()
+
+$nativeCompleter = {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    & $completeOpenEdge $wordToComplete $commandAst
+}.GetNewClosure()
+Register-ArgumentCompleter -Native -CommandName @('openedge-cli', 'openedge-cli.cmd', 'openedge-cli.ps1', $commandShimPath, $installerPath) -ScriptBlock $nativeCompleter
+'@
+    [System.IO.File]::WriteAllText($completionPath, $completionScript)
     Write-Output ('PowerShell completion created at {0}' -f $completionPath)
+
+    $skillDirectory = Join-Path (Join-Path $HOME '.agents/skills') 'openedge-cli-windows'
+    if (-not (Test-Path -LiteralPath $skillDirectory -PathType Container)) {
+        [void](New-Item -ItemType Directory -Path $skillDirectory -Force -ErrorAction Stop)
+    }
+    $skillPath = Join-Path $skillDirectory 'SKILL.md'
+    [System.IO.File]::WriteAllBytes($skillPath, [Convert]::FromBase64String($script:__openEdgeCliWindowsSkillBase64))
+    Write-Output ('Windows agent skill written to {0}' -f $skillPath)
+
+    $profileDirectory = Split-Path -Parent $PROFILE.CurrentUserAllHosts
+    $documentsDirectory = Split-Path -Parent $profileDirectory
+    $profilePaths = @(
+        $PROFILE.CurrentUserAllHosts,
+        (Join-Path (Join-Path $documentsDirectory 'WindowsPowerShell') 'profile.ps1'),
+        (Join-Path (Join-Path $documentsDirectory 'PowerShell') 'profile.ps1')
+    )
+    InstallPowerShellCompletionProfile -ProfilePaths $profilePaths
 
     $commandShimPath = Join-Path $installerDirectory 'openedge-cli.cmd'
     $commandShim = @(
