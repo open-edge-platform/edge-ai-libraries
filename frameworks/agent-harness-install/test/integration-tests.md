@@ -24,9 +24,21 @@ Run this suite:
   sessions. Builds, inference requests and local image tags consume or affect
   shared machine resources even though test sandbox ownership is isolated.
 
-It is **not** an automatic PR or `main`-push job. Those events run the offline
-gate. Live CI requires explicit manual dispatch and a protected prepared runner.
-Use only reviewed code on a machine with Docker/gateway privileges.
+The [GitHub-hosted live validation workflow](README.md#automatic-github-hosted-live-validation)
+runs this same suite automatically for relevant PRs and on a weekly schedule;
+it also supports manual dispatch and reusable calls. It does not trigger on a
+`main` push. It provisions the required inference and OpenShell services on a
+fresh hosted VM. The separate prepared-runner job requires explicit manual
+dispatch and a protected runner. Use only reviewed code on a prepared machine
+with Docker/gateway privileges.
+
+Run the live suite only on a disposable VM or a prepared host dedicated and
+isolated for this run. It rebuilds the `agent-harness-<agent>-openshell:local`
+images and creates real sandboxes/providers on the configured gateway. A
+random ownership state directory protects installer state, but does not isolate
+the gateway, image tags, containers, network, ports or inference services from
+other users. Do not run it against an active shared deployment without
+isolating those resources.
 
 This document describes implemented cases, not an execution report. Record the
 commit, environment, date, pass/fail/skips and TAP evidence for each actual run.
@@ -110,7 +122,8 @@ These nine fixture-based cases check prepared-service reuse, offline fail-fast,
 fresh opt-in preparation without an explicit model switch, refusal without
 consent, conflicting inference, incompatible OpenShell, custom fresh-model
 refusal, live-failure propagation and missing argument diagnostics. They also
-run in the CI reporting-regression step; they do not run live integration in CI.
+run in the CI reporting-regression step; those fixture cases do not themselves
+execute live integration.
 
 ### Direct live-suite execution
 
@@ -158,6 +171,10 @@ script rather than sourcing it or manually calling its internal functions.
 
 ## Execute through GitHub Actions
 
+For automatic GitHub-hosted PR and scheduled runs, see the
+[hosted workflow instructions](README.md#automatic-github-hosted-live-validation).
+They run the same 31 cases catalogued below on a disposable VM.
+
 The [quality-gates workflow](../../../.github/workflows/agent-harness-openshell.yml)
 contains a prepared-runner job. Administrators must first configure the
 `openshell-validation` runner label and protected environment, including
@@ -167,7 +184,8 @@ maintainer approval and suitable branch restrictions.
    reviewed ref.
 2. Enable the `live` input and supply the exact already-served `model` ID.
 3. Approve the protected environment if required.
-4. The live job runs only after the offline job succeeds.
+4. The prepared-runner live job runs only after static, offline and Hermes
+  runtime checks succeed.
 5. Review the job result and download the integration TAP artifact.
 
 A new workflow may not appear in manual-dispatch UI until it exists on the
@@ -191,7 +209,7 @@ case, except that final cleanup is registered by the exit handler.
 | LIVE-06 | OpenClaw static installer policy filesystem and network boundaries (`sandbox_boundaries openclaw`) | Check non-root execution, host-resource absence, exact workspace read/write, successful IR access and failed direct OVMS-port connection for the installer-supplied policy. |
 | LIVE-07 | OpenClaw dynamic policy update (`dynamic_policy_change openclaw`) | Add a temporary live deny rule, verify OpenShell returns `policy_denied` for IR while filesystem read/write still works, remove the rule, and verify IR access is restored. |
 | LIVE-08 | OpenClaw stop/start retains config, workspace and inference (`restart_persistence openclaw`) | Stop/start the sandbox, compare config/workspace hashes and rerun native onboarding inference. |
-| LIVE-09 | Deep Agents Code installation and native inference (`install_agent deepagents-code`) | Install a real Dcode sandbox, reach Ready and verify the provider contains its pinned Python path. |
+| LIVE-09 | Deep Agents Code installation and native inference (`install_agent deepagents-code`) | Install a real Dcode sandbox with its OpenShell 0.1.5 gRPC compatibility settings, reach Ready, verify the pinned Python path, and complete native inference to prove those settings work at runtime. |
 | LIVE-10 | Deep Agents Code status dispatch (`status_agent deepagents-code`) | Confirm status succeeds for the real Dcode deployment. |
 | LIVE-11 | Deep Agents Code repeated install preserves identity (`idempotent_install deepagents-code`) | Confirm installation reruns do not replace the sandbox identity. |
 | LIVE-12 | Deep Agents Code implicit model change rejected (`model_change_rejected deepagents-code`) | Reject the unserved environment-model override. |
