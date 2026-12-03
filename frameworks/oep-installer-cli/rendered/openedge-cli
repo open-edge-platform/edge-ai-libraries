@@ -2356,7 +2356,7 @@ configure_dlstreamer ()
     list_file=/etc/apt/sources.list.d/intel-dlstreamer.list;
     repository=https://github.com/open-edge-platform/dlstreamer.git;
     workspace="$(ensure_project_path)/dlstreamer";
-    version="$(ensure_parse_value_option version --version=2026.2.0 "$@")";
+    version="$(ensure_parse_value_option version --version=2026.3.0 "$@")";
     skills=(dlstreamer-coding-agent);
     od_model=yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8;
     od_model_proc=yolov5m-640_INT8/yolo-v5;
@@ -3042,7 +3042,7 @@ configure_openvino ()
     apt_entry="deb [signed-by=$key_file] https://$repo_name/openvino ${ID}${VERSION_ID%.*} main";
     apt_file=/etc/apt/sources.list.d/intel-openvino.list;
     workspace="$(ensure_project_path)/openvino";
-    version="$(ensure_parse_value_option version --version=$(ensure_parse_option dlstreamer "$@" && echo 2026.2.0 || echo 2026.4.1) "$@")";
+    version="$(ensure_parse_value_option version --version=2026.5.0 "$@")";
     model="https://github.com/onnx/models/raw/4c46cd00fbdb7cd30b6c1c17ab54f2e1f4f7b177/validated/vision/classification/squeezenet/model/squeezenet1.0-12.onnx"
 }
 configure_osrf_gazebo_ros2 () 
@@ -3509,7 +3509,7 @@ configure_video_processing_for_nvr ()
 configure_video_search_and_summarization () 
 { 
     workspace="$(ensure_project_path)/video-search-and-summarization";
-    version="$(ensure_parse_value_option version --version=v2026.3.0-rc2 "$@")";
+    version="$(ensure_parse_value_option version --version=v2026.3.0-rc3 "$@")";
     repository="https://github.com/open-edge-platform/edge-ai-libraries.git";
     skills=(vss-search-index vss-summarize-video);
     export APP_HOST_PORT=${APP_HOST_PORT:-12345};
@@ -5926,7 +5926,14 @@ debian_85_install_video_search_and_summarization ()
         ensure_ports_open install video_search_and_summarization "${used_ports[@]}";
         ensure_container_namespace install video_search_and_summarization name:vss-model-download;
         echo "@@STEP Cloning repository";
-        ensure_git_export "$workspace" tags/v${version%-rc*} $repository sample-applications/video-search-and-summarization;
+        local branch="${version}";
+        if [[ "$version" = v* || "$version" = tags/v* ]]; then
+            git rev-parse -q --verify "refs/tags/${version#tags/}" > /dev/null || { 
+                branch="${version##*v}";
+                branch="release-${branch%%-*}"
+            };
+        fi;
+        ensure_git_export "$workspace" "${branch}" "$repository" sample-applications/video-search-and-summarization;
         echo "@@STEP Configuring models";
         configure_video_search_and_summarization_gated;
         echo "@@STEP Setting up VSS";
@@ -6805,7 +6812,14 @@ debian_90_install_smart_nvr ()
         ensure_disk_size 3000;
         ensure_ports_open install smart_nvr "${used_ports[@]}";
         echo "@@STEP Clonging repository";
-        ensure_git_export "$workspace" "$version" "$repository" smart-nvr metro-vision-ai-app-recipe;
+        local branch="${version}";
+        if [[ "$version" = v* || "$version" = tags/v* ]]; then
+            git rev-parse -q --verify "refs/tags/${version#tags/}" > /dev/null || { 
+                branch="${version##*v}";
+                branch="release-${branch%%-*}"
+            };
+        fi;
+        ensure_git_export "$workspace" "$branch" "$repository" smart-nvr metro-vision-ai-app-recipe;
         sed -i "s|^load_si_rtsp_from_brokers$||" "$workspace"/smart-nvr/setup.sh;
     fi;
     echo "@@HIGHLIGHT workspace: ${workspace/#"$HOME"/"~"}";
@@ -7879,7 +7893,7 @@ debian_90_start_handheld_multi_modal ()
     fi;
     echo "Docker Compose service status:";
     docker compose -f compose/handheld-multi-modal.yaml -f compose/cameras.yaml -f config/devices.yaml ps || return $?;
-    echo "@@HIGHLIGHT URL: https://$(ensure_ip):8443/ (trust config/tls/server.crt)";
+    echo "@@HIGHLIGHT URL: https://127.0.0.1:8443/ (trust config/tls/server.crt)";
     echo "@@HIGHLIGHT $installer_name stop|remove"
 }
 debian_90_start_image_based_video_search () 

@@ -4230,7 +4230,7 @@ debian_90_start_handheld_multi_modal ()
     fi;
     echo "Docker Compose service status:";
     docker compose -f compose/handheld-multi-modal.yaml -f compose/cameras.yaml -f config/devices.yaml ps || return $?;
-    echo "@@HIGHLIGHT URL: https://$(ensure_ip):8443/ (trust config/tls/server.crt)";
+    echo "@@HIGHLIGHT URL: https://127.0.0.1:8443/ (trust config/tls/server.crt)";
     echo "@@HIGHLIGHT $installer_name stop|remove"
 }
 debian_90_start_uncrewed_aerial_vehicle_ground_station () 

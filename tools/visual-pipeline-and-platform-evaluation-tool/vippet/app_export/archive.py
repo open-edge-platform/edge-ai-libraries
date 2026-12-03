@@ -27,7 +27,7 @@ from utils import slugify_text
 
 # Same pipeline server image as `make run-prebuilt` (PREBUILT_DLSPS2_IMAGE in the
 # Makefile) and the same media server as compose.yml.
-DLSPS2_IMAGE = "intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc2"
+DLSPS2_IMAGE = "intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc4"
 MEDIAMTX_IMAGE = "bluenviron/mediamtx:1.21.3"
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
