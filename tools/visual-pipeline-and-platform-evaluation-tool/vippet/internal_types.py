@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 """Internal dataclass types for pipeline test execution.
 
 This module contains internal representations of API request types used by
@@ -11,7 +14,7 @@ rather than references, making them easier to work with in the execution layer.
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, BinaryIO, Dict, List, Literal, Optional, Union
 
 from graph import Graph
 
@@ -38,10 +41,12 @@ class InternalPipelineType(str, Enum):
     Values:
         VISION: Pipeline processes video/image data using GStreamer and DLStreamer.
         TIME_SERIES: Pipeline processes time-series data using the Time Series Analytics Microservice.
+        AUDIO: Pipeline performs speech-to-text or text-to-speech conversion.
     """
 
     VISION = "vision"
     TIME_SERIES = "time_series"
+    AUDIO = "audio"
 
 
 class InternalAppStatus(str, Enum):
@@ -59,6 +64,123 @@ class InternalAppStatus(str, Enum):
     INITIALIZING = "initializing"
     READY = "ready"
     SHUTDOWN = "shutdown"
+
+
+class InternalAudioJobState(str, Enum):
+    """Internal representation of an audio pipeline job state.
+
+    Values:
+        RUNNING: Speech conversion is in progress.
+        COMPLETED: Job finished, including cancellation without a result.
+        FAILED: Job execution failed.
+    """
+
+    RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class InternalAudioPipelineOperation(str, Enum):
+    """Speech conversion operation performed by an audio pipeline."""
+
+    SPEECH_TO_TEXT = "speech_to_text"
+    TEXT_TO_SPEECH = "text_to_speech"
+
+
+class InternalSpeechVoice(str, Enum):
+    """Supported synthesis voices used by audio pipeline execution."""
+
+    RYAN = "Ryan"
+    MILES = "Miles"
+    AARON = "Aaron"
+    NORA = "Nora"
+    ELENA = "Elena"
+    KABIR = "Kabir"
+    ANGUS = "Angus"
+
+
+InternalAudioDevice = Literal["CPU", "GPU", "NPU"]
+
+
+@dataclass(frozen=True)
+class InternalAudioPipelineVariant:
+    """Audio pipeline variant targeting a supported inference device."""
+
+    id: str
+    name: str
+    device: InternalAudioDevice
+
+
+@dataclass(frozen=True)
+class InternalAudioPipelineDefaults:
+    """Default recording or synthesis inputs from an audio pipeline definition."""
+
+    audio: str | None = None
+    language: str | None = None
+    text: str | None = None
+    voice: InternalSpeechVoice | None = None
+
+
+@dataclass(frozen=True)
+class InternalAudioPipeline:
+    """Read-only audio pipeline definition shared by managers and API routes."""
+
+    id: str
+    name: str
+    description: str
+    type: str
+    operation: InternalAudioPipelineOperation
+    tags: list[str]
+    thumbnail: str | None
+    required_models: list[str]
+    variants: list[InternalAudioPipelineVariant]
+    defaults: InternalAudioPipelineDefaults
+
+
+@dataclass
+class InternalAudioPipelineJob:
+    """Mutable internal job record with metadata, state, and optional results.
+
+    Artifact paths are internal filesystem locations, not public download URLs.
+    Public manager methods return shallow copies rather than this stored record.
+    """
+
+    id: str
+    pipeline_id: str
+    pipeline_name: str
+    variant_id: str
+    variant_name: str
+    device: InternalAudioDevice
+    operation: InternalAudioPipelineOperation
+    status: InternalAudioJobState
+    created_at: datetime
+    modified_at: datetime
+    transcript: str | None = None
+    artifact_path: str | None = None
+    artifact_filename: str | None = None
+    service_round_trip_ms: float | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class InternalAudioPipelineSTTInput:
+    """Caller-owned upload stream and metadata to stage before background work.
+
+    The stream is copied from its current position without being closed here.
+    """
+
+    file: BinaryIO
+    filename: str
+    content_type: str
+    language: str
+
+
+@dataclass(frozen=True)
+class InternalAudioPipelineRecordingInput:
+    """Registered recording filename and language for speech recognition."""
+
+    filename: str
+    language: str
 
 
 class InternalTestJobState(str, Enum):
@@ -148,6 +270,7 @@ class InternalModelSource(str, Enum):
         ULTRALYTICS: Ultralytics model zoo.
         PIPELINE_ZOO_MODELS: OpenVINO Pipeline Zoo models.
         OMZ: OpenVINO Open Model Zoo.
+        GETI: Intel Geti server.
         CUSTOM: User-uploaded model.
     """
 
@@ -155,6 +278,7 @@ class InternalModelSource(str, Enum):
     ULTRALYTICS = "ultralytics"
     PIPELINE_ZOO_MODELS = "pipeline-zoo-models"
     OMZ = "omz"
+    GETI = "geti"
     CUSTOM = "custom"
 
 
@@ -530,13 +654,15 @@ class InternalLatencyMetrics:
     Attributes:
         interval_ms: Length of the measurement window reported by the
             tracer (``interval`` field, milliseconds).
-        avg_ms: Average frame latency over the window (``avg``, ms).
+        avg_ms: Mean frame latency over the window (``avg``, ms): from
+            the source element's output to the push into the sink.
         min_ms: Minimum frame latency observed in the window
             (``min``, ms).
         max_ms: Maximum frame latency observed in the window
             (``max``, ms).
-        latency_ms: Current end-to-end latency reported by the tracer
-            (``latency``, ms).
+        latency_ms: Deprecated. The tracer's ``latency`` field: the mean
+            time between output frames (``1000 / fps``, ms), not a frame
+            latency. Use ``avg_ms`` and ``max_ms`` instead.
     """
 
     interval_ms: float
@@ -571,15 +697,19 @@ class InternalExecutionConfig:
         output_mode: Mode for pipeline output generation.
         max_runtime: Maximum runtime in seconds (0 = run until EOS).
         metadata_mode: Mode for metadata publishing via gvametapublish elements.
-        enable_latency_metrics: When True, the GStreamer subprocess runs with
-            the DLStreamer `latency_tracer` active in pipeline-only mode with
-            a 1000 ms interval. Defaults to False (tracer disabled).
+        enable_latency_metrics: When True, the job reads the latency samples
+            DLSPS 2.0 exports to metrics-manager, if the server runs the
+            DLStreamer `latency_tracer` (see ``dlsps2_latency_configured``).
+            Defaults to False (no latency samples read).
+        pinned_cpu_cores: Logical CPU ids the pipeline is pinned to on
+            DLSPS 2.0. Empty (default) means no pinning.
     """
 
     output_mode: InternalOutputMode
     max_runtime: float
     metadata_mode: InternalMetadataMode
     enable_latency_metrics: bool = False
+    pinned_cpu_cores: List[int] = field(default_factory=list)
 
 
 @dataclass
@@ -648,17 +778,19 @@ class InternalPerformanceJobStatus:
         details: List of human-readable messages for the current state. Cleared on state transition.
         total_fps: Total FPS across all streams.
         per_stream_fps: Average FPS per stream.
+        min_stream_fps: FPS of the slowest stream, or None when the
+            runner reports totals only.
         total_streams: Number of active streams.
         streams_per_pipeline: List of InternalPipelineStreamSpec with pipeline IDs and stream counts.
         video_output_paths: Mapping from pipeline ID to output file paths.
         live_stream_urls: Mapping from pipeline ID to live stream URL.
         latency_tracer_metrics: Last observed latency_tracer sample per
             stream, keyed by ``stream_id`` (``"{source_name}__{sink_name}"``).
-            ``None`` when the job was executed with
-            ``execution_config.enable_latency_metrics=False`` (tracer was
-            not started at all); an empty dict means the tracer was
-            active but no samples were produced (e.g. the pipeline
-            exited before the first interval).
+            ``None`` when no latency samples were read: the job was executed
+            with ``execution_config.enable_latency_metrics=False``, or the
+            server runs without the latency tracer; an empty dict means
+            samples were read but none arrived (e.g. the pipeline stopped
+            before the server's first export).
         events: Most recent live pipeline events (oldest first), bounded.
     """
 
@@ -670,6 +802,7 @@ class InternalPerformanceJobStatus:
     details: list[str] = field(default_factory=list)
     total_fps: float | None = None
     per_stream_fps: float | None = None
+    min_stream_fps: float | None = None
     total_streams: int | None = None
     streams_per_pipeline: list[InternalPipelineStreamSpec] | None = None
     video_output_paths: dict[str, list[str]] | None = None
@@ -707,14 +840,17 @@ class InternalDensityJobStatus:
         details: List of human-readable messages for the current state. Cleared on state transition.
         total_fps: Total FPS across all streams.
         per_stream_fps: Average FPS per stream.
+        min_stream_fps: FPS of the slowest stream in the reported run, or
+            None when the runner reports totals only.
         total_streams: Number of active streams.
         streams_per_pipeline: List of InternalPipelineStreamSpec with pipeline IDs and stream counts.
         video_output_paths: Mapping from pipeline ID to output file paths.
         latency_tracer_metrics: Last observed latency_tracer sample per
             stream, keyed by ``stream_id`` (``"{source_name}__{sink_name}"``).
-            ``None`` when the job was executed with
-            ``execution_config.enable_latency_metrics=False``; an empty
-            dict means the tracer was active but produced no samples.
+            ``None`` when no latency samples were read: the job was executed
+            with ``execution_config.enable_latency_metrics=False``, or the
+            server runs without the latency tracer; an empty dict means
+            samples were read but none arrived.
     """
 
     id: str
@@ -725,6 +861,7 @@ class InternalDensityJobStatus:
     details: list[str] = field(default_factory=list)
     total_fps: float | None = None
     per_stream_fps: float | None = None
+    min_stream_fps: float | None = None
     total_streams: int | None = None
     streams_per_pipeline: list[InternalPipelineStreamSpec] | None = None
     video_output_paths: dict[str, list[str]] | None = None
@@ -1184,7 +1321,7 @@ class InternalSupportedModel:
     Attributes:
         name: Unique internal identifier of the model.
         display_name: Human-readable name shown in the UI.
-        category: Model category (classification/detection/genai).
+        category: Model category (classification/detection/genai/voice).
         source: Origin hub of the model (huggingface, ultralytics, ...).
         precisions: Internal precision records (with filesystem paths)
             used by the install-status / registry logic. **Not exposed
@@ -1201,11 +1338,15 @@ class InternalSupportedModel:
         unsupported_devices: Comma-separated string of devices on which
             the model cannot run (e.g. "NPU"). ``None`` when no
             restrictions exist.
-        download_request: Body fragment (or full body) to POST to the
-            model-download microservice in order to install this model.
-            ``None`` when no automated download is wired up yet.
+        download_request: Body fragment to POST to the model-download
+            microservice in order to install this model. ``None`` when no
+            automated download is wired up yet.
         description: Human-readable explanation of what the model
             detects/classifies. ``None`` when not provided in the YAML.
+        link: URL of the model page on its upstream hub (currently only
+            Hugging Face). ``None`` when not provided in the YAML.
+        gated: Hugging Face gating mode (``"false"``, ``"auto"`` or
+            ``"manual"``). ``None`` when unknown or not applicable.
     """
 
     name: str
@@ -1220,6 +1361,8 @@ class InternalSupportedModel:
     unsupported_devices: str | None = None
     download_request: dict[str, Any] | None = None
     description: str | None = None
+    link: str | None = None
+    gated: str | None = None
 
 
 @dataclass
@@ -1269,7 +1412,7 @@ class InternalModelDownloadJobStatus:
     Internal state of a single model download job.
 
     Mirrors the optimization/validation job pattern: no cancellation, jobs
-    live in memory only. ``external_job_ids`` is kept internal and is not
+    live in memory only. ``external_job_id`` is kept internal and is not
     exposed by the API.
 
     Attributes:
@@ -1285,8 +1428,8 @@ class InternalModelDownloadJobStatus:
             (or by the local OMZ downloader).
         model_path: Absolute filesystem path to the installed model,
             populated only when the job completes successfully.
-        external_job_ids: Job ids returned by the model-download
-            microservice; not exposed via the API (internal only).
+        external_job_id: Job id returned by the model-download microservice;
+            not exposed via the API (internal only).
     """
 
     id: str
@@ -1298,7 +1441,7 @@ class InternalModelDownloadJobStatus:
     details: list[str] = field(default_factory=list)
     progress_message: str | None = None
     model_path: str | None = None
-    external_job_ids: list[str] = field(default_factory=list)
+    external_job_id: str | None = None
 
 
 @dataclass

@@ -390,6 +390,34 @@ class TestListModels(_AsyncDBTestCase):
         self.assertEqual(len(models), 1)
         self.assertEqual([p.precision for p in models[0].precisions], ["FP16", "INT8"])
 
+    async def test_list_models_includes_speecht5_fp16_request(self) -> None:
+        request = {
+            "name": "microsoft/speecht5_tts",
+            "config": {"precision": "fp16"},
+        }
+        await self._add_model(
+            name="voice-speecht5",
+            display_name="SpeechT5",
+            category="text_to_speech",
+            source="huggingface",
+            hub="huggingface",
+            download_request=request,
+            variants=[
+                {
+                    "precision": "FP16",
+                    "model_path": "voice/speecht5-fp16/model.xml",
+                    "display_name": "SpeechT5 (FP16)",
+                },
+            ],
+        )
+
+        models = await self.mgr.list_models()
+
+        self.assertEqual(len(models), 1)
+        self.assertEqual(models[0].category, InternalModelCategory.TEXT_TO_SPEECH)
+        self.assertEqual(models[0].download_request, request)
+        self.assertEqual([p.precision for p in models[0].precisions], ["FP16"])
+
     async def test_list_models_includes_custom_models(self) -> None:
         """Custom uploaded models (is_custom=True) are listed just like catalog ones."""
         await self._add_model(
@@ -736,6 +764,29 @@ class TestScanUltralyticsVariants(_ModelsPathTestCase):
         )
 
 
+class TestScanGetiVariants(_ModelsPathTestCase):
+    def test_returns_empty_when_model_dir_missing(self) -> None:
+        self.assertEqual(mm_module.scan_geti_variants("Vehicle Detector"), [])
+
+    def test_lowercases_name_and_uppercases_precision(self) -> None:
+        self._touch("geti", "vehicle detector", "fp16", "model.xml")
+
+        self.assertEqual(
+            mm_module.scan_geti_variants("Vehicle Detector"),
+            [("FP16", "geti/vehicle detector/fp16/model.xml")],
+        )
+
+    def test_ignores_non_precision_dirs_and_dirs_without_xml(self) -> None:
+        self._touch("geti", "det", "int8", "nested", "model.xml")
+        self._touch("geti", "det", "fp32", "model.bin")
+        self._touch("geti", "det", "notes", "model.xml")
+
+        self.assertEqual(
+            mm_module.scan_geti_variants("det"),
+            [("INT8", "geti/det/int8/nested/model.xml")],
+        )
+
+
 class TestGenaiAndXmlLookup(_ModelsPathTestCase):
     def test_find_genai_model_dir_in_root(self) -> None:
         self._touch("m", mm_module.GENAI_SENTINEL_FILE)
@@ -803,9 +854,48 @@ class TestStartDownloadFromHub(_AsyncDBTestCase):
         self.mgr._jobs_lock = threading.Lock()
 
     async def test_rejects_unsupported_hub(self) -> None:
-        job_id, status, _ = await self.mgr.start_download("x", "geti")
+        job_id, status, _ = await self.mgr.start_download("x", "omz")
         self.assertIsNone(job_id)
         self.assertEqual(status, 400)
+
+    async def test_geti_requires_category(self) -> None:
+        job_id, status, msg = await self.mgr.start_download("Vehicle Detector", "geti")
+        self.assertIsNone(job_id)
+        self.assertEqual(status, 400)
+        self.assertIn("category", msg)
+
+    @patch("managers.model_manager.threading.Thread")
+    async def test_geti_spawns_worker_with_category(self, mock_thread_cls) -> None:
+        job_id, status, _ = await self.mgr.start_download(
+            "Vehicle Detector", "geti", InternalModelCategory.OBJECT_DETECTION
+        )
+        self.assertEqual(status, 202)
+        assert job_id is not None
+        self.assertEqual(self.mgr._jobs[job_id].source.value, "geti")
+        args = mock_thread_cls.call_args.kwargs["args"]
+        self.assertEqual(
+            args[:3],
+            (
+                job_id,
+                "Vehicle Detector",
+                {
+                    "hub": "geti",
+                    "name": "Vehicle Detector",
+                    "config": {"model_format": "openvino"},
+                },
+            ),
+        )
+        self.assertTrue(callable(args[3]))
+
+    @patch("managers.model_manager.threading.Thread")
+    async def test_geti_stores_compact_request_without_precision(
+        self, mock_thread_cls
+    ) -> None:
+        await self.mgr.start_download(
+            "Vehicle Detector", "geti", InternalModelCategory.OBJECT_DETECTION
+        )
+        download_request = mock_thread_cls.call_args.kwargs["args"][2]
+        self.assertEqual(download_request["config"], {"model_format": "openvino"})
 
     async def test_huggingface_requires_category(self) -> None:
         job_id, status, msg = await self.mgr.start_download(
@@ -908,8 +998,10 @@ class _FakeHttpxClient:
         post_response: _FakeResponse | None = None,
         get_responses: list[_FakeResponse] | None = None,
         raise_on: str | None = None,
+        post_responses: list[_FakeResponse] | None = None,
     ) -> None:
         self._post_response = post_response or _FakeResponse()
+        self._post_queue = list(post_responses or [])
         self._get_queue = list(get_responses or [])
         self._raise_on = raise_on
         self.posts: list[tuple[str, dict[str, Any]]] = []
@@ -927,6 +1019,8 @@ class _FakeHttpxClient:
         if self._raise_on == "post":
             raise httpx.HTTPError("simulated network error")
         self.posts.append((url, kwargs))
+        if self._post_queue:
+            return self._post_queue.pop(0)
         return self._post_response
 
     def get(self, url: str, **_kwargs: Any) -> _FakeResponse:
@@ -969,7 +1063,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
     def _seed_job(self, job_id: str = "job-1") -> None:
         self.mgr._jobs[job_id] = _make_running_job(job_id=job_id, model_name="yolo11n")
 
-    def test_completes_when_all_external_jobs_succeed(self) -> None:
+    def test_completes_when_external_job_succeeds(self) -> None:
         self._seed_job()
         client = _FakeHttpxClient(
             post_response=_FakeResponse(json_body={"job_ids": ["ext-1"]}),
@@ -982,7 +1076,36 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             self.mgr._execute_remote_download(
                 "job-1", "yolo11n", {"model_id": "yolo11n"}
             )
+        self.assertEqual(
+            client.posts[0][1]["json"], {"models": [{"model_id": "yolo11n"}]}
+        )
+        self.assertEqual(self.mgr._jobs["job-1"].external_job_id, "ext-1")
         fin.assert_called_once_with("job-1", "yolo11n")
+
+    def test_submits_speecht5_checkpoint_request_to_catalog_path(self) -> None:
+        self._seed_job()
+        request = {
+            "name": "microsoft/speecht5_tts",
+            "hub": "huggingface",
+            "type": "text2speech",
+        }
+        client = _FakeHttpxClient(
+            post_response=_FakeResponse(json_body={"job_ids": ["ext-1"]}),
+            get_responses=[_FakeResponse(json_body={"status": "completed"})],
+        )
+        with (
+            patch("managers.model_manager.httpx.Client", return_value=client),
+            patch.object(self.mgr, "_finalize_success") as fin,
+        ):
+            self.mgr._execute_remote_download("job-1", "voice-speecht5", request)
+
+        self.assertEqual(client.posts[0][1]["json"], {"models": [request]})
+        self.assertEqual(client.posts[0][1]["params"], {"download_path": "."})
+        self.assertEqual(
+            client.gets,
+            [f"{mm_module.MODEL_DOWNLOAD_URL}/api/v1/jobs/ext-1"],
+        )
+        fin.assert_called_once_with("job-1", "voice-speecht5")
 
     def test_fails_when_post_returns_no_job_ids(self) -> None:
         self._seed_job()
@@ -995,18 +1118,12 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             )
         job = self.mgr._jobs["job-1"]
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
-        self.assertIn("no job ids", job.details[0])
+        self.assertIn("job id", job.details[0])
 
-    def test_aggregates_errors_when_polling_reports_failed(self) -> None:
+    def test_fails_when_post_returns_multiple_job_ids(self) -> None:
         self._seed_job()
         client = _FakeHttpxClient(
-            post_response=_FakeResponse(
-                json_body={"job_ids": ["ext-1", "ext-2"], "status": "queued"}
-            ),
-            get_responses=[
-                _FakeResponse(json_body={"status": "failed", "error": "boom-1"}),
-                _FakeResponse(json_body={"status": "completed"}),
-            ],
+            post_response=_FakeResponse(json_body={"job_ids": ["ext-1", "ext-2"]})
         )
         with patch("managers.model_manager.httpx.Client", return_value=client):
             self.mgr._execute_remote_download(
@@ -1014,7 +1131,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             )
         job = self.mgr._jobs["job-1"]
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
-        self.assertIn("boom-1", job.details[0])
+        self.assertIn("job id", job.details[0])
 
     def test_treats_404_from_external_job_as_failure(self) -> None:
         self._seed_job()
@@ -1060,6 +1177,134 @@ class TestExecuteRemoteDownload(unittest.TestCase):
         job = self.mgr._jobs["job-1"]
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
         self.assertIn("timed out", job.details[0])
+
+    @staticmethod
+    def _geti_listing(*variants: tuple[str, str]) -> _FakeResponse:
+        return _FakeResponse(
+            json_body={
+                "items": [
+                    {
+                        "name": "YOLOX-Tiny (09e2b40d)",
+                        "metadata": {
+                            "variants": [
+                                {"model_format": fmt, "precision": precision}
+                                for fmt, precision in variants
+                            ]
+                        },
+                    }
+                ]
+            }
+        )
+
+    _GETI_REQUEST = {
+        "hub": "geti",
+        "name": "YOLOX-Tiny (09e2b40d)",
+        "config": {"model_format": "openvino"},
+    }
+
+    def test_geti_request_is_fanned_out_per_openvino_precision(self) -> None:
+        self._seed_job()
+        client = _FakeHttpxClient(
+            post_responses=[
+                self._geti_listing(
+                    ("openvino", "fp16"),
+                    ("onnx", "fp16"),
+                    ("openvino", "int8"),
+                    ("pytorch", "fp32"),
+                ),
+                _FakeResponse(json_body={"job_ids": ["ext-1", "ext-2"]}),
+            ],
+            get_responses=[
+                _FakeResponse(json_body={"status": "completed"}),
+                _FakeResponse(json_body={"status": "processing"}),
+                _FakeResponse(json_body={"status": "completed"}),
+            ],
+        )
+        on_success = MagicMock()
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, on_success
+            )
+
+        _, download_call = client.posts[1]
+        self.assertEqual(
+            download_call["json"]["models"],
+            [
+                {
+                    **self._GETI_REQUEST,
+                    "config": {"model_format": "openvino", "precision": p},
+                }
+                for p in ("fp16", "int8")
+            ],
+        )
+        self.assertEqual(self.mgr._jobs["job-1"].external_job_id, "ext-1,ext-2")
+        on_success.assert_called_once_with("job-1", "YOLOX-Tiny (09e2b40d)")
+
+    def test_geti_request_with_precision_is_not_expanded(self) -> None:
+        self._seed_job()
+        request = {
+            **self._GETI_REQUEST,
+            "config": {"model_format": "openvino", "precision": "int8"},
+        }
+        client = _FakeHttpxClient(
+            post_response=_FakeResponse(json_body={"job_ids": ["ext-1"]}),
+            get_responses=[_FakeResponse(json_body={"status": "completed"})],
+        )
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", request, MagicMock()
+            )
+        self.assertEqual(len(client.posts), 1)
+        self.assertEqual(client.posts[0][1]["json"], {"models": [request]})
+
+    def test_geti_without_openvino_precisions_fails_job(self) -> None:
+        self._seed_job()
+        client = _FakeHttpxClient(post_responses=[self._geti_listing(("onnx", "fp16"))])
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, MagicMock()
+            )
+        job = self.mgr._jobs["job-1"]
+        self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
+        self.assertIn("No OpenVINO precisions", job.details[0])
+
+    def test_geti_ignores_precisions_that_are_not_directory_safe(self) -> None:
+        self._seed_job()
+        client = _FakeHttpxClient(
+            post_responses=[
+                self._geti_listing(("openvino", "../x"), ("openvino", "fp32")),
+                _FakeResponse(json_body={"job_ids": ["ext-1"]}),
+            ],
+            get_responses=[_FakeResponse(json_body={"status": "completed"})],
+        )
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, MagicMock()
+            )
+        models = client.posts[1][1]["json"]["models"]
+        self.assertEqual([m["config"]["precision"] for m in models], ["fp32"])
+
+    def test_geti_failure_names_the_failed_precision(self) -> None:
+        self._seed_job()
+        client = _FakeHttpxClient(
+            post_responses=[
+                self._geti_listing(("openvino", "fp16"), ("openvino", "int8")),
+                _FakeResponse(json_body={"job_ids": ["ext-1", "ext-2"]}),
+            ],
+            get_responses=[
+                _FakeResponse(json_body={"status": "processing"}),
+                _FakeResponse(json_body={"status": "failed", "error": "boom"}),
+            ],
+        )
+        on_success = MagicMock()
+        with patch("managers.model_manager.httpx.Client", return_value=client):
+            self.mgr._execute_remote_download(
+                "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, on_success
+            )
+        job = self.mgr._jobs["job-1"]
+        self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
+        self.assertEqual(job.details, ["int8: boom"])
+        on_success.assert_not_called()
 
 
 # ----------------------------------------------------------------------
@@ -1426,6 +1671,7 @@ class TestJobLifecycle(unittest.TestCase):
         db_model, variants = asyncio.run(_check())
         self.assertEqual(db_model.category, "pose_estimation")
         self.assertEqual(db_model.hub, "ultralytics")
+        self.assertIsNone(db_model.gated)
         self.assertEqual(db_model.install_status, "installed")
         self.assertEqual(
             sorted((v.precision, v.model_path, v.installed) for v in variants),
@@ -1462,6 +1708,7 @@ class TestJobLifecycle(unittest.TestCase):
             name,
             InternalModelCategory.VISION_LANGUAGE_MODELS,
             {"hub": "huggingface", "name": name},
+            "auto",
         )
 
         self.assertEqual(job.state, InternalModelDownloadJobState.COMPLETED)
@@ -1482,6 +1729,7 @@ class TestJobLifecycle(unittest.TestCase):
         db_model, variants = asyncio.run(_check())
         self.assertEqual(db_model.category, "vision_language_models")
         self.assertEqual(db_model.hub, "huggingface")
+        self.assertEqual(db_model.gated, "auto")
         self.assertEqual(db_model.install_status, "installed")
         self.assertEqual(db_model.display_name, "gemma-4-E4B-it-int8-ov")
         self.assertEqual(len(variants), 1)

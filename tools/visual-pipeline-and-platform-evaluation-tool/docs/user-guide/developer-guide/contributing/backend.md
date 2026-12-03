@@ -2,7 +2,8 @@
 
 The ViPPET backend lives in [`vippet/`](https://github.com/open-edge-platform/edge-ai-libraries/tree/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet).
 It is a Python 3.12 / FastAPI service that exposes a REST API on port `7860`,
-orchestrates GStreamer + DL Streamer pipelines as subprocesses, runs
+orchestrates GStreamer + DL Streamer pipelines that run on DL Streamer
+Pipeline Server 2.0 (the `dlstreamer-pipeline-server` service), runs
 benchmarks, and proxies model installation to the `model-download`
 microservice.
 
@@ -30,12 +31,15 @@ vippet/
 │   │   ├── devices.py
 │   │   ├── convert.py
 │   │   ├── tests.py
+│   │   ├── voice.py       # Audio catalog, recordings, and pipeline runs
 │   │   └── health.py
 │   └── static/           # Static assets served by the API
 ├── managers/             # Business logic; thread-safe singletons
 │   ├── pipeline_manager.py
 │   ├── pipeline_template_manager.py
 │   ├── camera_manager.py # Client of the sensor-manager microservice
+│   ├── audio_pipeline_manager.py # Read-only Audio catalog singleton
+│   ├── audio_pipeline_job_manager.py # Audio jobs, callbacks, and cleanup
 │   ├── model_manager.py
 │   ├── metadata_manager.py
 │   ├── optimization_manager.py
@@ -46,12 +50,17 @@ vippet/
 ├── models/               # Model catalog, one YAML file per model
 ├── benchmarks/           # Benchmark suite YAMLs + loader
 ├── graph.py              # In-memory pipeline graph (parse / serialize / simple view)
-├── pipeline_runner.py    # Subprocess-based pipeline executor
-├── gst_runner.py         # Low-level GStreamer runner (invoked as subprocess)
+├── dlsps2_runner.py      # Runs pipelines on DL Streamer Pipeline Server 2.0 (REST)
+├── dlsps2_optimizer.py   # Runs the DL Streamer pipeline optimizer on the server (REST)
+├── pipeline_events.py    # Live pipeline events read back from JSON Lines files
+├── pipeline_runner.py    # Pipeline run result types
 ├── benchmark.py          # Density benchmarking
 ├── video_encoder.py      # Encoding / live-streaming sub-pipelines
 ├── video_decoder.py      # Decoder selection / caps building
-├── device.py             # OpenVINO device detection (CPU/GPU/NPU)
+├── device.py             # Device list (CPU/GPU/NPU) from DLSPS 2.0
+├── audio_assets.py        # Audio storage and allowlisted sample installation
+├── audio_service_client.py # Bounded HTTP calls to speech services and sample downloads
+├── audio_errors.py        # Audio domain exceptions, independent of FastAPI
 ├── cpu_topology.py       # CPU core types (P/E/LPE) from Linux sysfs
 ├── videos.py             # Input/output video management
 ├── images.py             # Image set management
@@ -72,12 +81,30 @@ A few invariants worth knowing:
 
 - Managers (`PipelineManager`, `CameraManager`, etc.) are thread-safe singletons.
   Create them with `Manager()`, do not pass instances around.
+- Audio manager construction and initialization are synchronized;
+  initialization is marked complete only after success, so failures can be retried.
+  Application startup registers the lazy Audio job-manager factory and speech
+  callbacks. The factory obtains `AudioPipelineJobManager()` without arguments,
+  then calls `configure(transcribe, synthesize)` before use. Identical configuration
+  is a no-op; different callbacks or retention settings are rejected. The class
+  owns the only instance cache; the dependency provider does not cache managers.
+  Its test-reset helper clears both the singleton and factory registration after
+  shutdown. The job manager obtains its catalog and assets through their singleton
+  constructors. Jobs and async locks belong to the serving event loop.
+- Audio sample downloads are coordinated by `AudioAssetsManager`. The HTTP client
+  enforces the deadline, size limit, and WAV validation; the manager selects an
+  allowlisted URL and installs the file atomically. Routes only serialize results
+  and map domain exceptions to HTTP responses.
 - The `vippet/` package uses **relative imports** and is meant to be run from
   the container context (`PYTHONPATH=/app`). Tests run inside the same image.
-- GStreamer pipelines are **not** executed in-process. `pipeline_runner.py`
-  builds a command line and starts `gst_runner.py` as a subprocess.
-- OpenVINO™ device detection (`device.py`) happens at startup and drives
-  which hardware profile (`cpu`, `gpu`, `npu`) is selected at compose time.
+- GStreamer pipelines are **not** executed in-process. `dlsps2_runner.py`
+  sends every pipeline to DL Streamer Pipeline Server 2.0 over REST, one
+  server instance per stream. `dlsps2_optimizer.py` runs the DL Streamer
+  pipeline optimizer as a server job (`POST /optimize`).
+- `setup_env.sh` selects the Compose hardware profile (`cpu`, `gpu`, `npu`, `gpu-wsl`).
+  `device.py` reads the available inference devices from the server's
+  `GET /devices` on first use and caches them; they determine the devices
+  listed by the API and the pipeline variants loaded at startup.
 - The model catalog (`vippet/models/*.yaml`, one file per model) is copied
   into the image at build time, not runtime-mounted. `db_seed.py` syncs it
   into the `models`/`model_variants` DB tables at startup, insert-only:
@@ -88,16 +115,16 @@ A few invariants worth knowing:
 
 ## Tech stack
 
-| Layer            | Technology                                          |
-| ---------------- | --------------------------------------------------- |
-| Language         | Python 3.12                                         |
-| Web framework    | FastAPI + uvicorn                                   |
-| Validation       | Pydantic v2                                         |
-| AI inference     | OpenVINO™ 2025.x, DL Streamer 2026.x, GStreamer 1.0 |
-| Metrics          | Telegraf, qmassa (GPU), InfluxDB line protocol      |
-| Containerization | Docker Compose (profiles: `cpu`, `gpu`, `npu`)      |
-| Lint / type      | ruff, pyright (strict)                              |
-| Tests            | unittest + coverage (unit), pytest (functional)     |
+| Layer            | Technology                                           |
+| ---------------- | ---------------------------------------------------- |
+| Language         | Python 3.12                                          |
+| Web framework    | FastAPI + uvicorn                                    |
+| Validation       | Pydantic v2                                          |
+| AI inference     | OpenVINO™ 2025.x, DL Streamer 2026.x, GStreamer 1.0  |
+| Metrics          | Telegraf, qmassa (GPU), InfluxDB line protocol       |
+| Containerization | Docker Compose                                       |
+| Lint / type      | ruff, pyright (strict)                               |
+| Tests            | unittest + coverage (unit), pytest (functional)      |
 
 ## Local development loop
 
@@ -168,9 +195,12 @@ def process(data: list[dict[str, int]] | None) -> bool:
 - Acquire a logger with `logging.getLogger(__name__)` (or a stable
   manager-specific name such as `"PipelineManager"`).
 - Levels are configured by environment variables:
-  `APP_LOG_LEVEL` (application), `RUNNER_LOG_LEVEL` (`gst_runner.py`
-  subprocess), `WEB_SERVER_LOG_LEVEL` (uvicorn), `GST_DEBUG` (GStreamer
-  native, integer `0-9`).
+  `APP_LOG_LEVEL` (application), `WEB_SERVER_LOG_LEVEL` (uvicorn),
+  `GST_DEBUG` (GStreamer native, integer `0-9`).
+- Pipelines run in the `dlstreamer-pipeline-server` container, which has
+  its own `APP_LOG_LEVEL` and `GST_DEBUG` in `compose.yml`. Read its log
+  with `docker logs dlstreamer-pipeline-server`, or open a shell in it with
+  `make shell-dlsps`.
 
 ## Tests
 

@@ -22,7 +22,7 @@ For concepts and operational guidance, see the [user guide](user-guide.md).
 ## System
 
 | Method | Path | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `GET` | `/` | Redirect to the console. |
 | `GET` | `/health` | Return liveness, workspace path, and database/library counts. |
 
@@ -31,7 +31,7 @@ For concepts and operational guidance, see the [user guide](user-guide.md).
 All routes in this section use the `/v1/libraries` prefix.
 
 | Method | Path | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `GET` | `/` | List asset libraries. |
 | `POST` | `/` | Create an asset library. |
 | `GET` | `/{library}` | Get one library by name or ID. |
@@ -39,7 +39,7 @@ All routes in this section use the `/v1/libraries` prefix.
 | `DELETE` | `/{library}` | Delete the library. |
 | `GET` | `/{library}/sources` | List registered sources, content included. |
 | `POST` | `/{library}/sources` | Register a source backed by a database collection. |
-| `PATCH` | `/{library}/sources/{source_id}` | Change a source's `name`, `labels` or `enabled` switch. Its model and parameters cannot change (`422`): create a new source and attach it with `replaces`. |
+| `PATCH` | `/{library}/sources/{source_id}` | Change a source's `name`, `labels`, `enabled` switch or `embedding_device` (`CPU`, `GPU`, `NPU`, `AUTO`, ...). A new device rebuilds the source's model there. Moving between GPUs (`GPU`, `GPU.0`, `GPU.1`) keeps the stored vectors; moving to another kind of device (`CPU`, `GPU`, `NPU`, or a meta-device such as `AUTO`) re-embeds the records in place in the background: chunk ids, text and metadata stay, only vectors change, and the source keeps serving meanwhile; follow `reembed_pending` / `reembed_asset_ids` in the pool's source status. The device is refused with `422` for a remote backend or a non-vector source, `400` if the engine lacks it, and `409` while a pool holding the source is syncing, ingesting or extracting. Its model and parameters cannot change (`422`): create a new source and attach it with `replaces`. |
 | `DELETE` | `/{library}/sources/{source_id}` | Detach a source from every pool without deleting its external collection. Cancel queued extraction jobs. Refused with `409` while it holds live asset content or has a running OKF extraction. |
 | `GET` | `/{library}/asset_pools` | List asset pools. |
 | `POST` | `/{library}/asset_pools` | Create an asset pool, optionally with sources. |
@@ -51,6 +51,8 @@ All routes in this section use the `/v1/libraries` prefix.
 | `GET` | `/{library}/asset_pools/{asset_pool_id}/routing` | Which source takes each kind of content in the pool, and in which serving state. |
 | `GET` | `/{library}/asset_pools/{asset_pool_id}/assets` | List asset IDs held by a pool. |
 | `POST` | `/{library}/asset_pools/{asset_pool_id}/assets` | Add existing library assets to a pool. |
+| `DELETE` | `/{library}/asset_pools/{asset_pool_id}/assets` | Remove assets (`{"asset_ids": [...]}`) from this pool only; they stay in the library and in other pools. Returns `removed`, `materializations_removed` and `concepts_removed`. |
+| `DELETE` | `/{library}/asset_pools/{asset_pool_id}/assets/{asset_id}` | Remove one asset from this pool only. |
 | `GET` | `/{library}/asset_pools/{asset_pool_id}/graph` | Read the OKF concept graph (`nodes`, `edges`, `total`, `truncated`); optional `limit`. Each node's `origin` is `uploaded`, `generated` or `both` (an uploaded override). |
 | `POST` | `/{library}/asset_pools/{asset_pool_id}/extractions` | Extract the pool's documents into OKF for a graph source (`{"source_id"?, "force"?}`). 202 with a new job; 200 with the active one. |
 | `GET` | `/{library}/asset_pools/{asset_pool_id}/extractions[/{extraction_id}]` | Extraction jobs (newest first) or one job: `state` (`queued`, `running`, `succeeded`, `failed`, `cancelled`), `result`, `error`. |
@@ -124,7 +126,7 @@ curl -X POST http://localhost:16022/v1/libraries/manuals/asset_pools \
 All routes in this section use the `/v1/databases` prefix.
 
 | Method | Path | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `GET` | `/` | List registered database connections. |
 | `POST` | `/` | Register a database connection. |
 | `GET` | `/backends` | List supported database types and backends. |
@@ -167,7 +169,7 @@ service restarts.
 ## Assets
 
 | Method | Path | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `POST` | `/v1/libraries/{library}/assets` | Store files and/or inline text as assets, optionally indexing them through selected pools. |
 
 A bare file name is resolved under `$ENGINE_UPLOAD_DIR`; absolute paths are used
@@ -235,6 +237,17 @@ To index assets that are already stored in the library, use `POST
 array. That endpoint changes pool membership; it does not upload or extract
 content again.
 
+`DELETE /v1/libraries/{library}/asset_pools/{asset_pool_id}/assets` with the
+same body undoes it. The assets keep their content and stay in the library and
+in every other pool. Their records are removed from this pool's sources, except
+in a source that another pool holding the same asset is also attached to, since
+retrieval is already limited to the pool's own assets. OKF concepts that only
+the removed assets support are deleted from the graph, and a pool whose graph
+source extracts documents re-extracts from the documents left. It returns `404`
+for an asset the pool does not hold and `409` without changing anything while
+the pool syncs, runs an extraction, ingests one of the assets, has an
+unavailable source, or when the target is the pool's generated OKF bundle.
+
 Asset deletion removes materializations from every pool containing the target,
 then deletes its content record and library membership. It returns `409`
 without changing the library when an attached source is unavailable or does not
@@ -246,7 +259,7 @@ directory and `files_kept` for external files, which the engine never deletes.
 
 Document illustrations (`role: "doc_image"`) normally use the document
 source's GME fused image/reference-text path. A source explicitly configured
-with `native_openvino_gme` has a `text` profile, not a multimodal indexer.
+with the `local_openvino` GME document package has a `text` profile, not a multimodal indexer.
 Only explicit user co-location of a GME multimodal source accepting those
 images with the document source indexes an illustration in both sources;
 use separate pools or source filters to avoid that choice.
@@ -254,12 +267,12 @@ use separate pools or source filters to avoid that choice.
 ## Retrieval
 
 | Method | Path | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `POST` | `/v1/retrieve` | Retrieve across libraries and optionally postprocess the merged chunks. |
 
 An empty `asset_pool_ids` list searches all vector-capable pools in the named
 libraries. Omit `postprocess` to return retrieval results without reranking.
-Omitted `top_k` defaults to `5`, and omitted `postprocess.top_n` to `3`
+Omitted `top_k` defaults to `10`, and omitted `postprocess.top_n` to `5`
 (`RETRIEVE_TOP_K` / `RERANK_TOP_N` in `src/config.py`).
 `target_media` scopes the search by modality: empty searches every searchable
 source; an explicit list searches those modalities only. `document` retrieves
@@ -304,16 +317,24 @@ query for reranking, and `exclude_chunk_ids` removes previously seen chunks
 before postprocessing. A `target_media` without `image` excludes images inside
 the retrieval queries, so excluded images do not consume `top_k` slots.
 
-`postprocess.reranker_model` selects the reranker per request; unset fields fall
-back to the `ENGINE_RERANK_*` settings. To rerank on a remote server (vLLM, TEI,
+Without `postprocess.reranker_model`, the default reranker
+`Qwen3-VL-Reranker-2B-INT8-OV` (`ENGINE_RERANK_MODEL_ID`) scores text and media
+candidates together. `postprocess.reranker_model` selects the reranker per
+request; unset fields fall back to the `ENGINE_RERANK_*` settings. To rerank on a remote server (vLLM, TEI,
 or another `/rerank` endpoint) for one request only:
 
 ```json
 "postprocess":{"processor_type":"reranker","top_n":3,
-  "reranker_model":{"backend":"openai_compatible",
+  "reranker_model":{"backend":"remote_openai_compatible",
                     "model_id":"BAAI/bge-reranker-large",
                     "api_base":"http://reranker:8000/v1"}}
 ```
+
+A request `api_base` must be `ENGINE_RERANK_API_BASE` or listed in
+`ENGINE_RERANK_ALLOWED_API_BASES`, and only `ENGINE_RERANK_API_BASE` receives
+`ENGINE_RERANK_API_KEY`. A local `model_id` must name a prepared model under
+the model roots (`ENGINE_MODEL_ROOT_PATH`, `MODEL_PATH` or `~/models`), not an
+uploaded file. Other values are rejected with 400.
 
 ### Media bytes
 
@@ -327,7 +348,7 @@ not be readable through this route.
 All routes in this section use the `/v1/models` prefix.
 
 | Method | Path | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `GET` | `/` | Return `embedding`, `reranker`, `layout` and `asr` options. |
 | `GET` | `/devices` | List available OpenVINO devices plus `AUTO`. |
 | `GET` | `/{model_type}` | Return options for one model type. `multimodal` is a compatibility view of media-capable embeddings. |
@@ -343,8 +364,10 @@ See the [user guide](user-guide.md#models) for model and device configuration.
 
 ### Embedding backends
 
-Provider names are `llamaindex_openvino`, `openvino_genai`,
-`openai_compatible`, and `native_openvino_gme`. The media registry uses
-`llamaindex_openvino` for video and GME media packages. Explicit
-`native_openvino_gme` selects the document/text-and-figure profile, not a
-standalone-media source.
+Backend names are `local_openvino` and `remote_openai_compatible`; the former
+names (`llamaindex_openvino`, `openvino_genai`, `native_openvino_gme`,
+`openai_compatible`) are rejected. The runtime (GenAI or LlamaIndex for standard
+IR text models, GME, or OpenVINO Core for ViCLIP and Cosmos) is chosen
+internally from the model and recorded as `runtime` in the source profile. A
+GME package under `local_openvino` selected for a document source gives the
+document/text-and-figure profile, not a standalone-media source.
