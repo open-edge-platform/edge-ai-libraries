@@ -40,6 +40,7 @@ marketing segments. The table lists the profiles:
 For simplicity, the OEP installer is presented as a single self-contained shell script (located at [`rendered/openedge-cli`](rendered/openedge-cli)) that can be downloaded and then run in a shell environment. 
 
 - install components from a profile, or
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision
 ```
@@ -47,6 +48,13 @@ curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-librarie
 - install an individual component
 ```bash
 curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install smart_parking
+```
+
+- install a Windows component
+```powershell
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli.ps1" -OutFile openedge-cli.ps1
+.\openedge-cli.ps1 setup  # Save openedge-cli locally for future use 
+.\openedge-cli.ps1 install openvino
 ```
 
 <hr>
@@ -168,29 +176,18 @@ openedge-cli list --sbom computer_vision   # list installed system-level compone
 
 ### Installation Locations 
 
-The OEP installer installs the specified components under the following locations:
-- Any component workspace files under `~/.local/open-edge-platform/<component-name>`.  
-- Installation logs under `~/.local/open-edge-platform/openedge-cli/*.logs`.  
-- A replica of the OEP installer under `~/.local/bin`.  
-- A bash auto-completion script under `~/.local/share/bash-completion`.  
-- A `SKILL.md` under `~/.agents/skills/openedge-cli/SKILL.md`.    
+Under Linux, the OEP installer installs the specified components under the following locations:
+- Any component workspace files are under `~/.local/open-edge-platform/<component-name>`.  
+- Installation logs are under `~/.local/open-edge-platform/openedge-cli/*.logs`.  
+- A replica of the OEP installer is under `~/.local/bin`.  
+- A bash auto-completion script is under `~/.local/share/bash-completion`.  
+- A `SKILL.md` is under `~/.agents/skills/openedge-cli/SKILL.md`.    
 
-- On Windows, component workspaces are under `%LOCALAPPDATA%\open-edge-platform\<component-name>`.  
-- On Windows, the Installer state and logs are under `%LOCALAPPDATA%\open-edge-platform\openedge-cli`.   
-- On Windows, the installed CLI and completion scripts remain under
-`%LOCALAPPDATA%\Programs\openedge-cli`.   
-- On Windows, the agent skill is installed under `~/.agents/skills/openedge-cli-windows/SKILL.md`.
-
-On Windows, download and verify the rendered installer, then run it from its file:
-
-```powershell
-powershell.exe -NoProfile -File .\openedge-cli.ps1 setup
-powershell.exe -NoProfile -File .\openedge-cli.ps1 install openvino --dry-run
-```
-
-File-based execution does not run setup implicitly. Setup installs the CLI, updates the user PATH,
-and adds completion loading to current-user PowerShell profiles. Group Policy and signed profile
-requirements can prevent profile loading or script execution.
+On Windows, the OEP intsaller installs the specified components under the following locations:
+- Any component workspaces are under `%LOCALAPPDATA%\open-edge-platform\<component-name>`.  
+- Installer logs are under `%LOCALAPPDATA%\open-edge-platform\openedge-cli`.   
+- Installed CLI and completion scripts remain under `%LOCALAPPDATA%\Programs\openedge-cli`.   
+- An agent skill is installed under `~/.agents/skills/openedge-cli-windows/SKILL.md`.   
 
 ### Bootstrapping
 

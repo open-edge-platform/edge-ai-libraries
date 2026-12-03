@@ -1,6 +1,6 @@
 #!/bin/bash
 
-main () {
+main () {(
   if [ -z "$HOME" ]; then
     echo "\$HOME must be set" >&2
     return 3
@@ -52,6 +52,17 @@ main () {
   if [ ${#_cmds[@]} -eq 0 ]; then
     main --help
     return 0
+  fi
+
+  local _run_lock_fd="" _CURRENT_LOG_INITIALIZED=""
+  if declare -F ensure_project_path >/dev/null && command -v flock >/dev/null 2>&1; then
+    local _lock_dir="$(ensure_project_path)"
+    mkdir -p "$_lock_dir" || return 1
+    exec {_run_lock_fd}<"$_lock_dir" || return 1
+    if ! flock -n "$_run_lock_fd"; then
+      echo "Another $installer_name operation is already running." >&2
+      return 1
+    fi
   fi
 
   # initialize act cache
@@ -132,6 +143,7 @@ main () {
               printf "export %s=%q\n" "$e" "${!e}"
             done > "$_sdir_secrets"
           ) || { echo "Failed to write secrets" >&2; return 3; }
+          if [[ -n $_run_lock_fd ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
           ensure_sudo setpriv --reuid "$(id -u)" --regid "$(id -g)" --groups "$(id -G "$(id -un)" | tr ' ' ',')" \
             --inh-caps=-all bash -c '
 secrets="$1"; installer_bin="$2"; shift 2
@@ -148,7 +160,7 @@ exec "$installer_bin" "$@"
     [ $_rc -eq 0 ] || [[ " ${_globals[*]} " = *" --continue "* ]] || break
   done
   return $_rc
-}
+)}
 
 #### COLLECTION OF MODULES ####
 

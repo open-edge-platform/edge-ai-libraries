@@ -342,10 +342,19 @@ function ActLoggerShowInterrupted {
         $script:ActDashboardHeartbeatType::Stop()
     }
     if ($null -ne $terminalState) {
+        foreach ($component in $terminalState.ComponentOrder) {
+            if ($terminalState.StatusByComponent[$component] -eq 'running') {
+                $terminalState.StatusByComponent[$component] = 'failed'
+                if ($terminalState.StartedByComponent.ContainsKey($component)) {
+                    $terminalState.ElapsedByComponent[$component] = (Get-Date) - [datetime]$terminalState.StartedByComponent[$component]
+                }
+            }
+        }
+        & $terminalState.WriteSummary
         if ($terminalState.CancelHandlerRegistered) {
             try { [Console]::remove_CancelKeyPress($terminalState.CancelHandler) } catch { }
         }
-        foreach ($streamObject in @($terminalState.RelayWriter, $terminalState.RelayStream, $terminalState.LogWriter, $terminalState.LogStream)) {
+        foreach ($streamObject in @($terminalState.RelayWriter, $terminalState.RelayStream, $terminalState.CurrentLogWriter, $terminalState.CurrentLogStream, $terminalState.LogWriter, $terminalState.LogStream)) {
             if ($null -ne $streamObject) {
                 try { $streamObject.Flush(); $streamObject.Dispose() } catch { }
             }
@@ -360,7 +369,7 @@ function ActLoggerShowInterrupted {
     }
     $script:ActLoggerWriteLine = $null
 
-    $logFile = if ($null -ne $terminalState) { $terminalState.LogFile } else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path $ProjectPath ((Get-Date).ToString('yyyy-MM-dd') + '.logs'))) }
+    $logFile = if ($null -ne $terminalState) { $terminalState.CurrentLogFile } else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path $ProjectPath 'current.logs')) }
     $script:ActLoggerInterrupted = $true
     $tailLines = @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)
     if (($null -ne $terminalState) -and $terminalState.Interactive) {
@@ -428,24 +437,51 @@ function ActSequentialLogs {
         }
 
         $ProjectPath = (Resolve-Path -LiteralPath $ProjectPath).ProviderPath
-        $logFile = Join-Path $ProjectPath ((Get-Date).ToString('yyyy-MM-dd') + '.logs')
+        $runStarted = Get-Date
+        $startedAt = $runStarted.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+        $logFile = Join-Path $ProjectPath ($runStarted.ToString('yyyy-MM-dd') + '.logs')
+        $currentLogFile = Join-Path $ProjectPath 'current.logs'
+        $logFileStream = $null
+        $logStreamWriter = $null
+        $currentLogStream = $null
+        $currentLogWriter = $null
+        $relayFileStream = $null
+        $relayStreamWriter = $null
+        try {
         $logFileStream = New-Object System.IO.FileStream($logFile, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
         $logStreamWriter = New-Object System.IO.StreamWriter($logFileStream)
         $logStreamWriter.AutoFlush = $true
-        $logStreamWriter.WriteLine(('========== {0} ==========' -f (Get-Date).ToString('s')))
-        $logStreamWriter.WriteLine(('@@COMMAND {0}' -f $CommandLine))
+        $runLock = Get-Variable -Name 'OpenEdgeCliRunLock' -Scope Script -ErrorAction SilentlyContinue
+        $currentLogState = Get-Variable -Name 'OpenEdgeCliCurrentLogInitialized' -Scope Script -ErrorAction SilentlyContinue
+        $currentLogMode = if (($null -ne $runLock) -and ($null -ne $runLock.Value) -and ($null -ne $currentLogState) -and $currentLogState.Value) {
+            [System.IO.FileMode]::Append
+        } else { [System.IO.FileMode]::Create }
+        $currentLogStream = New-Object System.IO.FileStream($currentLogFile, $currentLogMode, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+        if (($null -ne $runLock) -and ($null -ne $runLock.Value)) { $script:OpenEdgeCliCurrentLogInitialized = $true }
+        $currentLogWriter = New-Object System.IO.StreamWriter($currentLogStream)
+        $currentLogWriter.AutoFlush = $true
+        foreach ($header in @(('========== {0} ==========' -f $startedAt), ('@@COMMAND {0}' -f $CommandLine))) {
+            $logStreamWriter.WriteLine($header)
+            $currentLogWriter.WriteLine($header)
+        }
 
         $relayLogFile = [Environment]::GetEnvironmentVariable('OPENEDGE_CLI_RELAY_LOG')
-        $relayFileStream = $null
-        $relayStreamWriter = $null
         if (-not [string]::IsNullOrEmpty($relayLogFile)) {
             $relayFileStream = New-Object System.IO.FileStream($relayLogFile, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
             $relayStreamWriter = New-Object System.IO.StreamWriter($relayFileStream)
             $relayStreamWriter.AutoFlush = $true
         }
+        }
+        catch {
+            foreach ($streamObject in @($relayStreamWriter, $relayFileStream, $currentLogWriter, $currentLogStream, $logStreamWriter, $logFileStream)) {
+                if ($null -ne $streamObject) { $streamObject.Dispose() }
+            }
+            throw
+        }
         $script:ActLoggerWriteLine = {
             param([string]$Line)
             $logStreamWriter.WriteLine($Line)
+            $currentLogWriter.WriteLine($Line)
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.WriteLine($Line) }
         }.GetNewClosure()
 
@@ -455,6 +491,36 @@ function ActSequentialLogs {
         $highlightsByComponent = @{}
         $lastDetailByComponent = @{}
         $componentOrder = New-Object System.Collections.ArrayList
+        $statusPath = Join-Path $ProjectPath 'status.json'
+        $writeSummary = {
+            $components = @(
+                foreach ($component in $componentOrder) {
+                    $elapsedMilliseconds = if ($elapsedByComponent.ContainsKey($component)) {
+                        [long][Math]::Max(0, [Math]::Round($elapsedByComponent[$component].TotalMilliseconds))
+                    } else { 0L }
+                    [ordered]@{
+                        name = [string]$component
+                        status = [string]$statusByComponent[$component]
+                        elapsed_ms = $elapsedMilliseconds
+                    }
+                }
+            )
+            $summary = [ordered]@{ log_file = $logFile; started_at = $startedAt; components = $components }
+            $json = ConvertTo-Json -InputObject $summary -Depth 4 -Compress
+            $temporaryPath = '{0}.{1}.tmp' -f $statusPath, [guid]::NewGuid().ToString('N')
+            try {
+                [System.IO.File]::WriteAllText($temporaryPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+                if ([System.IO.File]::Exists($statusPath)) {
+                    [System.IO.File]::Replace($temporaryPath, $statusPath, [System.Management.Automation.Language.NullString]::Value)
+                }
+                else {
+                    [System.IO.File]::Move($temporaryPath, $statusPath)
+                }
+            }
+            finally {
+                if ([System.IO.File]::Exists($temporaryPath)) { [System.IO.File]::Delete($temporaryPath) }
+            }
+        }.GetNewClosure()
         $failureLogLines = New-Object System.Collections.ArrayList
         $attentionLines = New-Object System.Collections.ArrayList
         $attentionUntil = 0L
@@ -535,10 +601,18 @@ function ActSequentialLogs {
             CancelHandlerRegistered = $cancelHandlerRegistered
             CancelState = $cancelState
             LogFile = $logFile
+            CurrentLogFile = $currentLogFile
             LogWriter = $logStreamWriter
             LogStream = $logFileStream
+            CurrentLogWriter = $currentLogWriter
+            CurrentLogStream = $currentLogStream
             RelayWriter = $relayStreamWriter
             RelayStream = $relayFileStream
+            ComponentOrder = $componentOrder
+            StatusByComponent = $statusByComponent
+            StartedByComponent = $startedByComponent
+            ElapsedByComponent = $elapsedByComponent
+            WriteSummary = $writeSummary
         }
         $script:ActLoggerInterrupted = $false
 
@@ -624,11 +698,11 @@ function ActSequentialLogs {
                 $viewStart = 0
                 if ($failureLogLines.Count -gt 0) {
                     [void]$rows.Add('')
-                    $pathRowCount = [int][Math]::Ceiling($logFile.Length / $uiWidth)
+                    $pathRowCount = [int][Math]::Ceiling($currentLogFile.Length / $uiWidth)
                     if ($pathRowCount -le ($listCapacity - 3)) {
                         [void]$rows.Add('Detailed log:')
-                        for ($offset = 0; $offset -lt $logFile.Length; $offset += $uiWidth) {
-                            [void]$rows.Add($logFile.Substring($offset, [Math]::Min($uiWidth, $logFile.Length - $offset)))
+                        for ($offset = 0; $offset -lt $currentLogFile.Length; $offset += $uiWidth) {
+                            [void]$rows.Add($currentLogFile.Substring($offset, [Math]::Min($uiWidth, $currentLogFile.Length - $offset)))
                         }
                     }
                     $tailHeading = if ($script:ActLoggerInterrupted) { 'Interrupted (Ctrl+C) | last 12 log lines' } else { 'Recent log lines (last 12)' }
@@ -940,7 +1014,7 @@ function ActSequentialLogs {
             }
             Write-LogLine -Line ('@@FAIL {0} interrupted by Ctrl+C' -f $currentComponent)
             $failureLogLines.Clear()
-            foreach ($logLine in @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)) {
+            foreach ($logLine in @(Get-Content -LiteralPath $currentLogFile -Tail 12 -ErrorAction SilentlyContinue)) {
                 [void]$failureLogLines.Add([string]$logLine)
             }
             Write-CompactEvent -Text ('[!!] {0} interrupted' -f $currentComponent) -Color Red
@@ -1027,7 +1101,7 @@ function ActSequentialLogs {
             $currentStep = 'Failed'
             $currentPercent = $null
             $failureLogLines.Clear()
-            foreach ($logLine in @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)) {
+            foreach ($logLine in @(Get-Content -LiteralPath $currentLogFile -Tail 12 -ErrorAction SilentlyContinue)) {
                 [void]$failureLogLines.Add([string]$logLine)
             }
             Write-CompactEvent -Text ('[!!] {0} failed' -f $component) -Color Red
@@ -1069,12 +1143,15 @@ function ActSequentialLogs {
             if (($failedCount -gt 0) -or $cancelState.Requested) {
                 $logStreamWriter.Flush()
                 $failureLogLines.Clear()
-                foreach ($logLine in @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)) {
+                foreach ($logLine in @(Get-Content -LiteralPath $currentLogFile -Tail 12 -ErrorAction SilentlyContinue)) {
                     [void]$failureLogLines.Add([string]$logLine)
                 }
             }
             $overallElapsed = Format-Elapsed -Elapsed ((Get-Date) - $wallStart)
-            $logStreamWriter.WriteLine(('@@SUMMARY {0} ok, {1} failed, overall {2}' -f $okCount, $failedCount, $overallElapsed))
+            $summaryLine = '@@SUMMARY {0} ok, {1} failed, overall {2}' -f $okCount, $failedCount, $overallElapsed
+            $logStreamWriter.WriteLine($summaryLine)
+            $currentLogWriter.WriteLine($summaryLine)
+            & $writeSummary
             $logStreamWriter.Flush()
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.Flush() }
 
@@ -1083,14 +1160,14 @@ function ActSequentialLogs {
                 [Console]::CursorVisible = $cursorWasVisible
                 if (($failedCount -gt 0) -or $cancelState.Requested) {
                     [Console]::WriteLine('Detailed log:')
-                    [Console]::WriteLine($logFile)
+                    [Console]::WriteLine($currentLogFile)
                 }
                 [Console]::WriteLine('')
             }
             else {
                 Write-Output ('Summary: {0} ok, {1} failed  |  {2}' -f $okCount, $failedCount, $overallElapsed)
                 if ($cancelState.Requested) { Write-Output 'Installation interrupted (Ctrl+C).' }
-                if (($failedCount -gt 0) -or $cancelState.Requested) { Write-Output 'Detailed log:'; Write-Output $logFile }
+                if (($failedCount -gt 0) -or $cancelState.Requested) { Write-Output 'Detailed log:'; Write-Output $currentLogFile }
                 if ($failureLogLines.Count -gt 0) {
                     Write-Output 'Recent log lines (last 12):'
                     foreach ($logLine in $failureLogLines) { Write-Output ([string]$logLine) }
@@ -1112,6 +1189,8 @@ function ActSequentialLogs {
             $script:ActLoggerWriteLine = $null
             if ($null -ne $logStreamWriter) { $logStreamWriter.Dispose() }
             if ($null -ne $logFileStream) { $logFileStream.Dispose() }
+            if ($null -ne $currentLogWriter) { $currentLogWriter.Dispose() }
+            if ($null -ne $currentLogStream) { $currentLogStream.Dispose() }
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.Dispose() }
             if ($null -ne $relayFileStream) { $relayFileStream.Dispose() }
         }

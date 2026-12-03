@@ -521,6 +521,7 @@ subcommand_resume () {
     echo "Failed to find $installer_name" >&2
     return 3
   }
+  if [[ -n ${_run_lock_fd:-} ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
   exec "$installer_bin" "${args[@]}"
 }
 
