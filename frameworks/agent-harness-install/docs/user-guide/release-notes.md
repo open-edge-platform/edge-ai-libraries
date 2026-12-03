@@ -7,7 +7,7 @@
 
 ## Version 2026.3.0
 
-**December 2026**
+**Release Date:** December 7, 2026
 
 This is the first release of Agent Harness Installer (AHI), the recommended
 reference agent runtime installer for autonomous agents on Intel hardware. It
