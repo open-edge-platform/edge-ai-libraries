@@ -335,6 +335,50 @@ function main {
 
 #### COLLECTION OF MODULES ####
 
+function GetBootstrapCompletionModuleOptions {
+    param([string[]]$FunctionNames, [hashtable]$FunctionAsts)
+
+    $queue = New-Object System.Collections.ArrayList
+    foreach ($functionName in $FunctionNames) { [void]$queue.Add($functionName) }
+    $seen = @{}
+    $options = @{}
+    for ($index = 0; $index -lt $queue.Count; $index++) {
+        $functionName = [string]$queue[$index]
+        if ($seen.ContainsKey($functionName)) { continue }
+        $seen[$functionName] = $true
+        if (-not $FunctionAsts.ContainsKey($functionName)) { continue }
+        $calls = @($FunctionAsts[$functionName].FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true))
+        foreach ($call in $calls) {
+            $calledName = $call.GetCommandName()
+            if ([string]::IsNullOrEmpty($calledName)) { continue }
+            if ($calledName -eq 'EnsureParseReinstall') {
+                $options['--reinstall'] = $true
+            }
+            elseif (($calledName -eq 'EnsureParseOption') -or ($calledName -eq 'EnsureParseValueOption')) {
+                $parameter = if ($calledName -eq 'EnsureParseOption') { 'Option' } else { 'Name' }
+                $elements = @($call.CommandElements)
+                for ($elementIndex = 1; $elementIndex -lt ($elements.Count - 1); $elementIndex++) {
+                    if (($elements[$elementIndex] -is [System.Management.Automation.Language.CommandParameterAst]) -and
+                        ($elements[$elementIndex].ParameterName -eq $parameter) -and
+                        ($elements[$elementIndex + 1] -is [System.Management.Automation.Language.StringConstantExpressionAst])) {
+                        $value = [string]$elements[$elementIndex + 1].Value
+                        $flag = if ($calledName -eq 'EnsureParseValueOption') { '--' + $value } else { $value }
+                        if ($flag -match '^--[A-Za-z0-9_-]+$') {
+                            $options[$flag] = $true
+                            if ($calledName -eq 'EnsureParseValueOption') { $options['@value:' + $flag] = $true }
+                        }
+                        break
+                    }
+                }
+            }
+            elseif (($calledName -notmatch '^(Ensure|Act|Subcommand)') -and $FunctionAsts.ContainsKey($calledName)) {
+                [void]$queue.Add($calledName)
+            }
+        }
+    }
+    return @($options.Keys | Sort-Object)
+}
+
 function Get-RenderedCommonPaths {
     param(
         [string]$ScriptPath
@@ -761,6 +805,26 @@ function SubcommandBootstrap {
         }
         [void]$builder.Add('')
     }
+
+    $completionFunctionAsts = @{}
+    foreach ($sourcePath in @(@(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath) + $orderedScripts)) {
+        $sourceTokens = $null
+        $sourceErrors = $null
+        $sourceAst = [System.Management.Automation.Language.Parser]::ParseFile($sourcePath, [ref]$sourceTokens, [ref]$sourceErrors)
+        if ($sourceErrors.Count -gt 0) { throw ('Cannot parse completion source: {0}' -f $sourcePath) }
+        foreach ($function in @($sourceAst.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] })) {
+            $completionFunctionAsts[$function.Name] = $function
+        }
+    }
+    $completionOptions = @{}
+    foreach ($functionName in @($completionFunctionAsts.Keys | Where-Object { $_ -match '^Windows\d+(Install|Remove|Start|Stop).+' } | Sort-Object)) {
+        $completionOptions[$functionName] = @(GetBootstrapCompletionModuleOptions -FunctionNames @($functionName) -FunctionAsts $completionFunctionAsts)
+    }
+    $completionEntries = foreach ($functionName in @($completionOptions.Keys | Sort-Object)) {
+        $values = @($completionOptions[$functionName] | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" })
+        "'" + $functionName.Replace("'", "''") + "'=@(" + ($values -join ',') + ')'
+    }
+    [void]$builder.Add('$script:__openEdgeCliCompletionOptions = @{' + ($completionEntries -join ';') + '}')
 
     $defaultInstallModules = New-Object System.Collections.ArrayList
     foreach ($moduleName in $installModules) {
