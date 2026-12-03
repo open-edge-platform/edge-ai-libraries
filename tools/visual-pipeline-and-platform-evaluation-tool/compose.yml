@@ -347,6 +347,9 @@ services:
       HTTP_PROXY: ${http_proxy}
       HTTPS_PROXY: ${https_proxy}
       NO_PROXY: "${no_proxy:+${no_proxy},}localhost,127.0.0.1,vippet,mediamtx,metrics-manager,host.docker.internal"
+      # Mitigates GPU hangs on ARL and MTL. TODO: Remove once root cause is fixed.
+      NEOReadDebugKeys: "1"
+      DirectSubmissionMaxRingBuffers: "2"
     # Custom RTSP streams served on the host (rtsp://host.docker.internal:...).
     extra_hosts:
       - "host.docker.internal:host-gateway"
