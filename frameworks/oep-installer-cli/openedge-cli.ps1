@@ -248,7 +248,8 @@ function main {
     }
     $ownsRunLock = $false
     $existingLock = Get-Variable -Name 'OpenEdgeCliRunLock' -Scope Script -ErrorAction SilentlyContinue
-    if (($null -eq $existingLock) -or ($null -eq $existingLock.Value)) {
+    if ((($null -eq $existingLock) -or ($null -eq $existingLock.Value)) -and
+        (Get-Command -Name 'EnsureProjectPath' -CommandType Function -ErrorAction SilentlyContinue)) {
         $lockPath = Join-Path (EnsureProjectPath) '.run.lock'
         try {
             $script:OpenEdgeCliRunLock = New-Object System.IO.FileStream($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
@@ -436,14 +437,6 @@ function Get-SourceEntrypointPaths {
     return @($resolvedPaths)
 }
 
-function Import-InstallerSources {
-    param(
-        [string]$ScriptPath
-    )
-
-    return @(Get-SourceEntrypointPaths -ScriptPath $ScriptPath)
-}
-
 function SubcommandBootstrap {
     param(
         $Context,
@@ -505,6 +498,16 @@ function SubcommandBootstrap {
 
         return 0
     }
+
+    foreach ($sourcePath in @(Get-SourceEntrypointPaths -ScriptPath $resolvedScriptPath)) {
+        if ([string]::IsNullOrEmpty([System.IO.Path]::GetExtension($sourcePath))) {
+            . (Get-InstallerSourceScriptBlock -SourcePath $sourcePath)
+        }
+        else {
+            . $sourcePath
+        }
+    }
+    $Context = ActGet -Operation 'init'
 
     $installModules = New-Object System.Collections.ArrayList
     $startModules = New-Object System.Collections.ArrayList
@@ -892,21 +895,6 @@ function SubcommandBootstrap {
     return 0
 }
 
-$__openEdgeCliImportPaths = @(Import-InstallerSources -ScriptPath $MyInvocation.MyCommand.Path)
-foreach ($__openEdgeCliImportPath in $__openEdgeCliImportPaths) {
-    $__openEdgeCliFunctionsBeforeImport = @(Get-Command -CommandType Function -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-    if ([string]::IsNullOrEmpty([System.IO.Path]::GetExtension($__openEdgeCliImportPath))) {
-        . (Get-InstallerSourceScriptBlock -SourcePath $__openEdgeCliImportPath)
-    }
-    else {
-        . $__openEdgeCliImportPath
-    }
-    foreach ($__openEdgeCliCommand in @(Get-Command -CommandType Function -ErrorAction SilentlyContinue)) {
-        if (($__openEdgeCliFunctionsBeforeImport -notcontains $__openEdgeCliCommand.Name) -and (-not $script:__openEdgeCliSourceFunctionNames.Contains($__openEdgeCliCommand.Name))) {
-            [void]$script:__openEdgeCliSourceFunctionNames.Add($__openEdgeCliCommand.Name)
-        }
-    }
-}
 $__openEdgeCliInvocationPath = $null
 if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path']) {
     $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path
