@@ -626,13 +626,15 @@ class TestUninstallCustomModel(_AsyncDBTestCase):
         from sqlalchemy import func, select
 
         async with database.async_session_maker() as session:
-            return await session.scalar(
+            model_count = await session.scalar(
                 select(func.count()).select_from(Model).where(Model.name == "my det")
-            ) + await session.scalar(
+            )
+            variant_count = await session.scalar(
                 select(func.count())
                 .select_from(ModelVariant)
                 .where(ModelVariant.name == "my det")
             )
+            return (model_count or 0) + (variant_count or 0)
 
     async def test_removes_db_rows_and_files(self) -> None:
         await self._add_custom()
