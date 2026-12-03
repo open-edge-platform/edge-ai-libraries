@@ -5,7 +5,7 @@ function Windows99ProfileComputerVision {
         [string]$CommandName
     )
 
-    if ($CommandName -eq 'install') {
+    if ($CommandName -ne 'start') {
         Write-Output 'git'
     }
 }
