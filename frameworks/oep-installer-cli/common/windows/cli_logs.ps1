@@ -46,6 +46,10 @@ public static class OepCliDashboardHeartbeat
     private static ConsoleColor[][] Colors;
     private static string[] PanelLines;
     private static ConsoleColor[][] PanelColors;
+    private static string[] AttentionLines;
+    private static long AttentionUntil;
+    private static int AttentionCountdown = -1;
+    private static string AttentionFormat;
     private static int Top;
     private static bool Active;
     private static int LastWindowWidth;
@@ -101,6 +105,70 @@ public static class OepCliDashboardHeartbeat
             }
         }
         return frame;
+    }
+
+    public static void OverlayAttention(Frame frame, string[] lines, long until, int countdown, string format, long now)
+    {
+        if (lines == null || lines.Length == 0 || (until > 0 && now >= until)) return;
+        int height = frame.Lines.Length;
+        int width = height == 0 ? 0 : frame.Lines[0].Length;
+        if (height < 3 || width < 6) return;
+        int visible = Math.Min(lines.Length, height - 2);
+        string[] body = new string[visible];
+        int contentWidth = 0;
+        for (int row = 0; row < visible; row++)
+        {
+            string text = lines[row] ?? "";
+            if (row == countdown && until > 0)
+            {
+                long remaining = Math.Max(0, until - now);
+                string time = String.Format("{0}:{1:00}", remaining / 60, remaining % 60);
+                text = (format ?? "Closing in %s").Replace("%s", time);
+            }
+            body[row] = text;
+            contentWidth = Math.Max(contentWidth, text.Length);
+        }
+        int boxWidth = Math.Min(width - 2, contentWidth + 6);
+        int boxHeight = visible + 2;
+        int top = (height - boxHeight) / 2;
+        int left = (width - boxWidth) / 2;
+        for (int row = 0; row < boxHeight; row++)
+        {
+            char[] text = frame.Lines[top + row].ToCharArray();
+            for (int column = 0; column < boxWidth; column++)
+            {
+                char character = ' ';
+                if (row == 0 || row == boxHeight - 1)
+                    character = column == 0 ? (row == 0 ? '\u250c' : '\u2514') :
+                        column == boxWidth - 1 ? (row == 0 ? '\u2510' : '\u2518') : '\u2500';
+                else if (column == 0 || column == boxWidth - 1) character = '\u2502';
+                text[left + column] = character;
+                frame.Colors[top + row][left + column] = ConsoleColor.Red;
+            }
+            if (row > 0 && row < boxHeight - 1)
+            {
+                string value = body[row - 1];
+                int length = Math.Min(value.Length, boxWidth - 4);
+                int start = left + (boxWidth - length) / 2;
+                for (int column = 0; column < length; column++)
+                {
+                    text[start + column] = Char.IsControl(value[column]) ? ' ' : value[column];
+                    frame.Colors[top + row][start + column] = ConsoleColor.Yellow;
+                }
+            }
+            frame.Lines[top + row] = new string(text);
+        }
+    }
+
+    public static void UpdateAttention(string[] lines, long until, int countdown, string format)
+    {
+        lock (Sync)
+        {
+            AttentionLines = lines;
+            AttentionUntil = until;
+            AttentionCountdown = countdown;
+            AttentionFormat = format;
+        }
     }
 
     public static void EnterRender() { Monitor.Enter(Sync); }
@@ -196,6 +264,7 @@ public static class OepCliDashboardHeartbeat
             Colors = null;
             PanelLines = null;
             PanelColors = null;
+            AttentionLines = null;
         }
     }
 
@@ -226,6 +295,7 @@ public static class OepCliDashboardHeartbeat
                 if (height <= 0 || width <= 0) return;
 
                 Frame frame = Reflow(Lines, Colors, PanelLines, PanelColors, width, height);
+                OverlayAttention(frame, AttentionLines, AttentionUntil, AttentionCountdown, AttentionFormat, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                 if (resized) ClearViewport();
                 WriteFrame(frame, Top, width, height);
                 Console.SetCursorPosition(0, Math.Min(Top + height, Console.WindowHeight - 1));
@@ -386,6 +456,10 @@ function ActSequentialLogs {
         $lastDetailByComponent = @{}
         $componentOrder = New-Object System.Collections.ArrayList
         $failureLogLines = New-Object System.Collections.ArrayList
+        $attentionLines = New-Object System.Collections.ArrayList
+        $attentionUntil = 0L
+        $attentionCountdown = -1
+        $attentionFormat = ''
         $cancelState = [pscustomobject]@{ Requested = $false }
         $cancelKeyPressHandler = $null
         $cancelHandlerRegistered = $false
@@ -772,7 +846,7 @@ function ActSequentialLogs {
                 )
 
                 $renderState.Frame++
-                if ($compactViewport) {
+                if ($compactViewport -or ($attentionLines.Count -gt 0)) {
                     $script:ActDashboardHeartbeatType::Repaint()
                 }
                 else {
@@ -808,6 +882,54 @@ function ActSequentialLogs {
         $line = ''
         if ($null -ne $InputObject) { $line = [string]$InputObject }
         Write-LogLine -Line $line
+
+        $attentionNow = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if (($attentionUntil -gt 0) -and ($attentionNow -ge $attentionUntil)) {
+            $attentionLines.Clear()
+            $attentionUntil = 0L
+            $attentionCountdown = -1
+            $attentionFormat = ''
+            $renderState.LastFrame = @()
+            if ($isInteractive -and ($null -ne $script:ActDashboardHeartbeatType)) {
+                $script:ActDashboardHeartbeatType::UpdateAttention([string[]]@(), 0, -1, '')
+            }
+        }
+
+        if ($line -match '^@@ATTENTION(?:\s+(.*))?$') {
+            $payload = if ($Matches.ContainsKey(1)) { [string]$Matches[1] } else { '' }
+            $payload = $payload -replace '[\x00-\x1f\x7f]', ''
+            if ([string]::IsNullOrWhiteSpace($payload)) { return }
+            if ($payload -eq '@@BR') {
+                [void]$attentionLines.Add('')
+                Write-CompactEvent -Text ''
+            }
+            elseif ($payload.StartsWith('@@UNTIL ')) {
+                $untilMatch = [regex]::Match($payload, '^@@UNTIL\s+(\+?\d+)(?:\s+(.*))?$')
+                $seconds = 0L
+                if (-not $untilMatch.Success -or -not [long]::TryParse($untilMatch.Groups[1].Value.TrimStart('+'), [ref]$seconds)) { return }
+                if ($untilMatch.Groups[1].Value.StartsWith('+')) {
+                    if ($seconds -gt ([long]::MaxValue - $attentionNow)) { return }
+                    $seconds += $attentionNow
+                }
+                $attentionUntil = $seconds
+                $attentionCountdown = $attentionLines.Count
+                $attentionFormat = if ($untilMatch.Groups[2].Success) { $untilMatch.Groups[2].Value } else { 'Closing in %s' }
+                [void]$attentionLines.Add('')
+                $remaining = [Math]::Max(0L, $attentionUntil - $attentionNow)
+                $time = '{0}:{1:00}' -f [Math]::Floor($remaining / 60), ($remaining % 60)
+                Write-CompactEvent -Text $attentionFormat.Replace('%s', $time)
+            }
+            else {
+                [void]$attentionLines.Add($payload)
+                Write-CompactEvent -Text $payload
+            }
+            if ($isInteractive) {
+                InitializeDashboardHeartbeat
+                $script:ActDashboardHeartbeatType::UpdateAttention([string[]]$attentionLines.ToArray(), $attentionUntil, $attentionCountdown, $attentionFormat)
+            }
+            Render-Dashboard
+            return
+        }
 
         if ($cancelState.Requested -and ($currentComponent -ne '') -and ($statusByComponent[$currentComponent] -eq 'running')) {
             $statusByComponent[$currentComponent] = 'failed'
