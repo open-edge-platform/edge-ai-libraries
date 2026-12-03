@@ -100,7 +100,7 @@ function TestDlstreamerPipeline {
     $env:GST_PLUGIN_PATH = $dlstreamerBin
     $env:PATH = (@($dlstreamerBin, $gstreamerBin) + @($env:PATH -split ';' | Where-Object { $_ })) -join ';'
 
-    $workspace = Join-Path (EnsureProjectPath) 'dlstreamer'
+    $workspace = EnsureProjectPath -Name 'dlstreamer'
     $modelsRoot = Join-Path $workspace 'models'
     $objectDetectionModel = $Package.ObjectDetectionModel -replace '/', [System.IO.Path]::DirectorySeparatorChar
     $objectClassificationModel = $Package.ObjectClassificationModel -replace '/', [System.IO.Path]::DirectorySeparatorChar
