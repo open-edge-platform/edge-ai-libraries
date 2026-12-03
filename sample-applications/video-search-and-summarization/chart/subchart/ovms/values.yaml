@@ -39,8 +39,8 @@ ovms:
   name: ovms
   image:
     repository: openvino/model_server
-    tag: "2026.4.1"
-    Gputag: "2026.4.1-gpu"
+    tag: "2026.5.0"
+    Gputag: "2026.5.0-gpu"
     pullPolicy: IfNotPresent
 
   containerPort: 8300   # Port on which container application listens internally
