@@ -163,7 +163,6 @@ try {
             }
             catch {
                 if ($_.Exception -and $_.Exception.Message) {
-                    [Console]::Error.WriteLine($_.Exception.Message)
                     $relayWriter.WriteLine($_.Exception.Message)
                 }
                 $exitCode = 1
@@ -456,7 +455,7 @@ function EnsureSudoStartSession {
     $encodedCommand = EnsureSudoGetRelayEncodedCommand -RelayLogPath $relayPath -ReadyMarkerPath $readyMarkerPath -StopMarkerPath $stopMarkerPath -RequestDirectory $requestDirectory -ReadyToken $readyToken
     $launchSpec = EnsureSudoGetLaunchSpec -EncodedCommand $encodedCommand
     $elevatedProcess = Start-Process -FilePath $launchSpec.FilePath -Verb RunAs -WindowStyle Minimized -WorkingDirectory $workingDirectory -ArgumentList $launchSpec.ArgumentList -PassThru
-    [Console]::Out.WriteLine('Waiting for elevation approval and installer output...')
+    & $EmitLine 'Waiting for elevation approval and installer output...'
 
     $offset = 0L
     $deadline = (Get-Date).AddSeconds(60)
@@ -554,7 +553,7 @@ function EnsureSudoWaitResponse {
             return [int]$response.ExitCode
         }
         if ((-not (Test-Path $Session.SessionDirectory)) -or (-not (EnsureSudoTestSessionAlive -Session $Session))) {
-            [Console]::Error.WriteLine('Elevated session exited before returning a response.')
+            & $EmitLine 'Elevated session exited before returning a response.'
             break
         }
         Start-Sleep -Milliseconds 200
@@ -564,7 +563,7 @@ function EnsureSudoWaitResponse {
     $offset = [long]$state.Offset
     [Environment]::SetEnvironmentVariable('OPENEDGE_CLI_SUDO_OFFSET', [string]$offset, 'Process')
     if ((Get-Date) -ge $deadline) {
-        [Console]::Error.WriteLine('Timed out waiting for elevated command completion.')
+        & $EmitLine 'Timed out waiting for elevated command completion.'
     }
     return 1
 }
@@ -575,6 +574,12 @@ function EnsureSudo {
         [string[]]$ArgumentList,
         [switch]$CheckOnly
     )
+
+    $outputLines = New-Object System.Collections.ArrayList
+    $emitLine = {
+        param($Line)
+        if ($null -ne $Line) { [void]$outputLines.Add([string]$Line) }
+    }.GetNewClosure()
 
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -596,31 +601,33 @@ function EnsureSudo {
     }
 
     if ($isAdministrator) {
+        $exitCode = 0
         try {
             $LASTEXITCODE = 0
-            & $resolvedFilePath @ArgumentList
+            $commandOutput = @(& $resolvedFilePath @ArgumentList 2>&1)
+            $commandSucceeded = $?
+            foreach ($line in $commandOutput) {
+                & $emitLine $line
+            }
             if ($resolvedCommand.IsNative -and (($LASTEXITCODE -is [int]) -or ($LASTEXITCODE -is [long]))) {
-                return [int]$LASTEXITCODE
+                $exitCode = [int]$LASTEXITCODE
             }
-            if (-not $?) {
-                return 1
+            elseif (-not $commandSucceeded) {
+                $exitCode = 1
             }
-            return 0
         }
         catch {
             if ($_.Exception -and $_.Exception.Message) {
-                [Console]::Error.WriteLine($_.Exception.Message)
+                & $emitLine $_.Exception.Message
             }
-            return 1
+            $exitCode = 1
         }
+        return [pscustomobject]@{ ExitCode = $exitCode; Output = @($outputLines) }
     }
 
     try {
-        return (EnsureSudoInvokeLocked -Action {
-            $session = EnsureSudoStartSession -EmitLine {
-                param($Line)
-                [Console]::Out.WriteLine([string]$Line)
-            }
+        $exitCode = EnsureSudoInvokeLocked -Action {
+            $session = EnsureSudoStartSession -EmitLine $emitLine
             $requestId = [guid]::NewGuid().ToString('N')
             $responseToken = [guid]::NewGuid().ToString('N')
             $requestPath = Join-Path $session.RequestDirectory ('request-{0}.json' -f $requestId)
@@ -644,11 +651,9 @@ function EnsureSudo {
             else {
                 [System.IO.File]::Move($requestTempPath, $requestPath)
             }
-            return (EnsureSudoWaitResponse -Session $session -ResponsePath $responsePath -ResponseToken $responseToken -EmitLine {
-                param($Line)
-                [Console]::Out.WriteLine([string]$Line)
-            } -TimeoutSeconds 900)
-        })
+            return (EnsureSudoWaitResponse -Session $session -ResponsePath $responsePath -ResponseToken $responseToken -EmitLine $emitLine -TimeoutSeconds 900)
+        }
+        return [pscustomobject]@{ ExitCode = [int]$exitCode; Output = @($outputLines) }
     }
     catch {
         $message = 'Elevation failed for: {0}' -f $commandDescription
@@ -658,7 +663,7 @@ function EnsureSudo {
             }
             $message = '{0} ({1})' -f $message, $_.Exception.Message
         }
-        [Console]::Error.WriteLine($message)
-        return 1
+        & $emitLine $message
+        return [pscustomobject]@{ ExitCode = 1; Output = @($outputLines) }
     }
 }
