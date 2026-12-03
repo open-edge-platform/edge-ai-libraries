@@ -1273,7 +1273,6 @@ act_compact_logs () {(
   local -a order=()
   local -A states=() starts=() elapsed=()
   local current_log_file=${CURRENT_LOG_FILE:-${LOG_FILE%/*}/current.logs}
-  local started_at=${LOG_STARTED_AT:-$(date -u +'%Y-%m-%dT%H:%M:%SZ')}
   _compact_finish () {
     exec 3>&- 4>&-
     now=$(( ${EPOCHREALTIME/./} / 1000 ))
@@ -1291,7 +1290,7 @@ act_compact_logs () {(
       esac
     done
     {
-      printf '{"log_file":"%s","started_at":"%s","components":[' "$escaped" "$started_at"
+      printf '{"log_file":"%s","started_at":"%s","components":[' "$escaped" "$(date -Ins)"
       for name in "${order[@]}"; do
         if [[ -n ${starts[$name]:-} ]]; then
           duration=$(( now - starts[$name] ))
