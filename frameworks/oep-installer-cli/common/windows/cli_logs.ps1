@@ -278,12 +278,23 @@ public sealed class OepCliProgressWindow
         bool dark = false;
         Color foreground = Color.Empty, muted = Color.Empty, accent = Color.Empty, success = Color.Empty, failure = Color.Empty;
         Action updateDetailsIcon = delegate {
-            Bitmap image = new Bitmap(20, 20);
-            using (Graphics graphics = Graphics.FromImage(image))
-            using (Brush brush = new SolidBrush(muted))
-            using (StringFormat format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) {
-                graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                graphics.DrawString(((char)(expanded ? 0xE70D : 0xE76C)).ToString(), iconFont, brush, new RectangleF(0, 0, 20, 20), format);
+            Bitmap image = new Bitmap(16, 16);
+            using (Graphics graphics = Graphics.FromImage(image)) {
+                System.Windows.Forms.VisualStyles.VisualStyleElement glyph = expanded
+                    ? System.Windows.Forms.VisualStyles.VisualStyleElement.TreeView.Glyph.Opened
+                    : System.Windows.Forms.VisualStyles.VisualStyleElement.TreeView.Glyph.Closed;
+                if (System.Windows.Forms.VisualStyles.VisualStyleRenderer.IsSupported && System.Windows.Forms.VisualStyles.VisualStyleRenderer.IsElementDefined(glyph)) {
+                    System.Windows.Forms.VisualStyles.VisualStyleRenderer renderer = new System.Windows.Forms.VisualStyles.VisualStyleRenderer(glyph);
+                    Size size = renderer.GetPartSize(graphics, System.Windows.Forms.VisualStyles.ThemeSizeType.True);
+                    renderer.DrawBackground(graphics, new Rectangle((16 - size.Width) / 2, (16 - size.Height) / 2, size.Width, size.Height));
+                }
+                else {
+                    using (Pen pen = new Pen(muted)) {
+                        graphics.DrawRectangle(pen, 3, 3, 9, 9);
+                        graphics.DrawLine(pen, 5, 7, 10, 7);
+                        if (!expanded) graphics.DrawLine(pen, 7, 5, 7, 10);
+                    }
+                }
             }
             Image previous = details.Image;
             details.Image = image;
