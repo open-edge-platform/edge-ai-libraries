@@ -1,0 +1,103 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: Edge Power Tuning
+
+on: 
+  pull_request:
+    paths:
+      - 'tools/edge-power-tuning/**'
+      - '.github/workflows/edge-power-tuning.yaml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'tools/edge-power-tuning/**'
+      - '.github/workflows/edge-power-tuning.yaml'
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: 'Debian package revision'
+        default: '1'
+        type: string
+      release:
+        description: 'Publish the .deb package to a draft GitHub Release'
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  REVISION: ${{ inputs.revision || 'dev' }}
+
+defaults:
+  run:
+    working-directory: tools/edge-power-tuning
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Lint
+        run: make lint
+
+
+  build-package:
+    name: Build Package
+    needs: lint
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: sudo make build-deps
+
+      - name: Build package
+        run: make deb REVISION="$REVISION"
+
+      - name: Upload package
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: edge-power-tuning-deb
+          path: tools/edge-power-tuning/dist/*.deb
+          if-no-files-found: error
+
+  release:
+    name: Publish Release
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    needs: build-package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: edge-power-tuning-deb
+          path: dist
+
+      - name: Create release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ github.sha }}
+        run: |
+          VERSION=$(dpkg-deb -f ./*.deb Version | sed 's/-[^-]*$//')
+          TAG="edge-power-tuning-v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./*.deb --clobber
+          else
+            gh release create "$TAG" ./*.deb --draft --target "$TARGET" \
+              --title "Edge Power Tuning ${VERSION}"
+          fi
