@@ -333,6 +333,17 @@
           ]
         },
         {
+          "label": "Smart Corridor",
+          "value": "smart_corridor",
+          "supports": {
+            "PROFILE": [
+              "metro_ai_suite"
+            ]
+          },
+          "startStop": true,
+          "remove": true
+        },
+        {
           "label": "Smart Intersection",
           "value": "smart_intersection",
           "supports": {
@@ -1231,6 +1242,10 @@
               "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/loitering-detection/index.html"
             },
             {
+              "text": "Smart Corridor",
+              "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/smart-corridor/index.html"
+            },
+            {
               "text": "Smart Intersection",
               "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/smart-intersection/index.html"
             },
@@ -1301,6 +1316,10 @@
             {
               "text": "Loitering Detection",
               "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/loitering-detection/index.html"
+            },
+            {
+              "text": "Smart Corridor",
+              "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/smart-corridor/index.html"
             },
             {
               "text": "Smart Intersection",
