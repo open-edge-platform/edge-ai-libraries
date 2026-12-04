@@ -13,10 +13,9 @@ main () {(
   . /etc/os-release
   installer_family="$(x="${ID_LIKE:-$ID}";x="${x##* }";echo "${x//[^a-zA-Z0-9]/}")"
 
-  local _globals=() _cmds=() _args=() cur=-1 v _arg_index
-  local -a _invocation_args=("$@") _option_arg_owners=() _option_scope_args=()
-  for ((_arg_index=0; _arg_index<${#_invocation_args[@]}; _arg_index++)); do
-    v="${_invocation_args[$_arg_index]}"
+  local _globals=() _cmds=() _args=() cur=-1 v
+  local -a _option_scope_args=()
+  for v in "$@"; do
     case $v in
     --help)
       if [ $cur -ge 0 ]; then
@@ -45,7 +44,6 @@ main () {(
         exit 3
       elif [ $cur -ge 0 ]; then
         _args[$cur]="${_args[$cur]} $v"
-        _option_arg_owners[$_arg_index]=$cur
       fi
       ;;
     esac
@@ -73,9 +71,7 @@ main () {(
 
   local _i _rc=0
   for ((_i=0;_i<${#_cmds[*]};_i++)); do
-    if declare -F act_set_option_scope > /dev/null; then
-      act_set_option_scope "$_i"
-    fi
+    _option_scope_args=("${_globals[@]}" ${_args[$_i]})
     case "${_cmds[$_i]}" in
     setup|list|bootstrap|sbom|resume)
       subcommand_${_cmds[$_i]} ${_globals[*]} ${_args[$_i]}
@@ -94,7 +90,6 @@ main () {(
 	local _j _dep _g _gf _deps _resolved _rest_args=() _restart=0 _m _carry=""
         for ((_j=$_i;_j<${#_cmds[@]};_j++)); do
           _rest_args+=(${_cmds[$_j]} ${_args[$_j]})
-	  act_set_option_scope "$_j"
 	  # pass module names forward within this command line so groups are checked against actual use
           _m="$(act_extract_modules ${_cmds[$_j]} ${_args[$_j]})"
           [ -n "${_m// }" ] && _carry="$_m"
@@ -103,6 +98,7 @@ main () {(
           else
             _resolved=($(act_resolve_args ${_cmds[$_j]} ${_globals[*]} ${_args[$_j]}))
           fi
+	  _option_scope_args=("${_resolved[@]}")
 	  _deps=($(act_find_deps install ${_resolved[*]}))
           for _dep in ${_deps[*]}; do
             _gf=${_dep/_install_/_group_}
@@ -112,7 +108,7 @@ main () {(
             done
           done
         done
-        act_set_option_scope "$_i"
+        _option_scope_args=("${_globals[@]}" ${_args[$_i]})
 
         [ ${#_groups[*]} -eq 0 ] || ensure_group_add ${!_groups[*]} || {
           echo -e "${red}Failed to acquire required groups; aborting.${reset}" 1>&2
@@ -436,6 +432,7 @@ act_helper ()
     ;;
 esac);
     set -- $(act_resolve_args $act_name "$@");
+    local -a _option_scope_args=("$@");
     local handles=($(act_find_deps $act_name "$@" | tr ' ' '\n' | sort $sort_options));
     if [ ${#handles[@]} -gt 0 ]; then
         if [ "$act_name" = "install" ]; then
@@ -2299,15 +2296,6 @@ act_resolve_args ()
     fi;
     echo "${args[*]}"
 }
-act_set_option_scope () 
-{ 
-    local command_index="$1" argument_index;
-    _option_scope_args=();
-    for ((argument_index=0; argument_index<${#_invocation_args[@]}; argument_index++))
-    do
-        [ "${_option_arg_owners[$argument_index]:--1}" != "$command_index" ] || _option_scope_args+=("${_invocation_args[$argument_index]}");
-    done
-}
 act_suggest_modules () 
 { 
     local name=$1 m dist d2 max_pre max_full n=${#1} k;
@@ -2414,8 +2402,7 @@ EOF
 }
 configure_edge_pack () 
 { 
-    version="$(mapfile -t args < <(ensure_parse_module_options edge_pack)
-ensure_parse_value_option version --version=1.0 "${args[@]}")";
+    version="$(ensure_parse_value_option version --version=1.0 $(ensure_parse_module_options edge_pack "$@"))";
     edge_pack_repo="apt.repos.intel.com";
     edge_pack_key_url="https://$edge_pack_repo/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB";
     edge_pack_key_file=/etc/apt/keyrings/intel-edge-pack.gpg;
@@ -6499,19 +6486,20 @@ ensure_parse_device ()
 }
 ensure_parse_module_options () 
 { 
-    local module="$1" argument active=0;
-    local all_modules=" ${_act_cache_names[*]:-${_act_cache_modules[*]:-}} ";
-    for argument in "${_option_scope_args[@]}";
-    do
-        if [[ "$argument" = --* && "$all_modules" = *" ${argument#--} "* ]]; then
-            active=0;
-            [ "$argument" != "--$module" ] || active=1;
-        else
-            if [ "$active" -eq 1 ]; then
-                printf '%s\n' "$argument";
-            fi;
-        fi;
-    done
+    local module="$1";
+    shift;
+    local -a prefix=() options=();
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        prefix+=("$1");
+        shift;
+    done;
+    options=($(act_extract_args "${act_name:-}" "$module" "" "${_option_scope_args[@]}"));
+    local index=0;
+    while [ "$index" -lt "${#options[@]}" ] && [ "${options[$index]}" != -- ]; do
+        index=$((index+1));
+    done;
+    [ "$index" -ge "${#options[@]}" ] || index=$((index+1));
+    echo "${prefix[*]} -- ${options[*]:$index}"
 }
 ensure_parse_option () 
 { 
@@ -6527,7 +6515,7 @@ ensure_parse_value_option ()
 { 
     local key="$1";
     shift;
-    local v v1 value="";
+    local v v1="" value="";
     for v in "$@";
     do
         case "$v" in 
@@ -7246,6 +7234,7 @@ subcommand_list ()
         set -- "${args[@]}";
     fi;
     if [ $sbom -eq 1 ]; then
+        local -a _option_scope_args=("$@");
         local handles=($(act_find_deps install "$@"));
         if [ ${#handles[*]} -eq 0 ]; then
             echo "No installable components from ${mods[*]}" 1>&2;
