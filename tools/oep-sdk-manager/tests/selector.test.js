@@ -47,8 +47,10 @@ test("all SDK/version combinations retain their install and tutorial rules", () 
               VISUAL_AI_DEMO: "visual-ai-demo-kit.sh",
               UAV_MISSION_COMPUTE: "uav-mission-compute-sdk.sh",
             };
-            const path = version === "latest" || version === "2026.3.0-rc3"
+            const path = version === "latest"
               ? "edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/" + latestNames[sdk.value]
+              : version === "2026.3.0"
+              ? "edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/" + latestNames[sdk.value]
               : "edge-ai-suites/refs/heads/release-" + version + ".0/metro-ai-suite/metro-sdk-manager/scripts/" + releaseNames[sdk.value];
             if (rule.text !== "curl -fsS https://raw.githubusercontent.com/open-edge-platform/" + path + " | bash") return false;
           }
@@ -58,7 +60,7 @@ test("all SDK/version combinations retain their install and tutorial rules", () 
     }
     return combinations;
   })()`, context);
-  assert.equal(result, 15);
+  assert.equal(result, 12);
 });
 
 test("SDK installers pin the 2026.3.0-rc3 component images", () => {
