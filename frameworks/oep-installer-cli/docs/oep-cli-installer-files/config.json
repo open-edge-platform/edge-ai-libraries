@@ -333,6 +333,17 @@
           ]
         },
         {
+          "label": "Smart Corridor",
+          "value": "smart_corridor",
+          "supports": {
+            "PROFILE": [
+              "metro_ai_suite"
+            ]
+          },
+          "startStop": true,
+          "remove": true
+        },
+        {
           "label": "Smart Intersection",
           "value": "smart_intersection",
           "supports": {
@@ -363,17 +374,6 @@
             "--cpu",
             "--npu"
           ]
-        },
-        {
-          "label": "Smart Corridor",
-          "value": "smart_corridor",
-          "supports": {
-            "PROFILE": [
-              "metro_ai_suite"
-            ]
-          },
-          "startStop": true,
-          "remove": true
         },
         {
           "label": "Smart Route Planning Agent",
@@ -1242,16 +1242,16 @@
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/loitering-detection/index.html"
             },
             {
+              "text": "Smart Corridor",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-corridor/index.html"
+            },
+            {
               "text": "Smart Intersection",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-intersection/index.html"
             },
             {
               "text": "Smart Parking",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-parking/index.html"
-            },
-            {
-              "text": "Smart Corridor",
-              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-corridor/index.html"
             },
             {
               "text": "Smart Route Planning Agent",
@@ -1318,16 +1318,16 @@
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/loitering-detection/index.html"
             },
             {
+              "text": "Smart Corridor",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-corridor/index.html"
+            },
+            {
               "text": "Smart Intersection",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-intersection/index.html"
             },
             {
               "text": "Smart Parking",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-parking/index.html"
-            },
-            {
-              "text": "Smart Corridor",
-              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-corridor/index.html"
             },
             {
               "text": "Smart Route Planning Agent",
