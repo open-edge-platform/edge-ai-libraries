@@ -2414,7 +2414,7 @@ EOF
 }
 configure_edge_pack () 
 { 
-    version="$(mapfile -t args < <(ensure_parse_module_args edge_pack)
+    version="$(mapfile -t args < <(ensure_parse_module_options edge_pack)
 ensure_parse_value_option version --version=1.0 "${args[@]}")";
     edge_pack_repo="apt.repos.intel.com";
     edge_pack_key_url="https://$edge_pack_repo/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB";
@@ -6497,7 +6497,7 @@ ensure_parse_device ()
     done;
     echo "$device"
 }
-ensure_parse_module_args () 
+ensure_parse_module_options () 
 { 
     local module="$1" argument active=0;
     local all_modules=" ${_act_cache_names[*]:-${_act_cache_modules[*]:-}} ";

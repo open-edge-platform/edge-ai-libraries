@@ -3083,7 +3083,7 @@ ensure_parse_device ()
     done;
     echo "$device"
 }
-ensure_parse_module_args () 
+ensure_parse_module_options () 
 { 
     local module="$1" argument active=0;
     local all_modules=" ${_act_cache_names[*]:-${_act_cache_modules[*]:-}} ";
