@@ -13,7 +13,7 @@ REVISION    ?= 1
 DEB         := $(PKG_NAME)_$(VERSION)-$(REVISION)_$(ARCH).deb
 INSTALL_DIR := /opt/intel/edge/power-tuning
 STAGE       := build/stage
-MAINTAINER  ?= Intel Corporation
+MAINTAINER  ?= Karol Puczynski <karol.puczynski@intel.com>
 
 INTEL_LPMD_COMMIT ?= 9bf8b8de3ed11c301817814fef79b3161e6294b6
 LPMD_SRC          := build/intel-lpmd
