@@ -88,6 +88,14 @@ Before you begin, ensure that you have the following prerequisites:
       docker compose build
       ```
 
+      > [!NOTE]
+      > The build downloads the NLTK data (`stopwords`, `punkt_tab`) and fails if the download fails. If the build host is behind a proxy and the download fails, opt in to proxied downloads by setting the `NLTK_ALLOW_PROXIED_URLOPEN` build argument. Docker must also be configured to pass your proxy settings to builds.
+      >
+      > ```bash
+      > export NLTK_ALLOW_PROXIED_URLOPEN=1
+      > docker compose build
+      > ```
+
 5. **Run the Docker Container**:
 
     - Run the Docker container using the built image:
