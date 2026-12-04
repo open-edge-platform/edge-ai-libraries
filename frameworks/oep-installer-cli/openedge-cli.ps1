@@ -627,7 +627,7 @@ function SubcommandBootstrap {
             $selectedScripts[$packagePath] = $true
         }
         else {
-            [Console]::Error.WriteLine('Unknown component or profile: {0}' -f $name)
+            ActReportUnknownModule -Context $Context -Name $name
             $hasUnknownSelection = $true
         }
     }

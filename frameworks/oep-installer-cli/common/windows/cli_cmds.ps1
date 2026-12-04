@@ -184,7 +184,7 @@ function SubcommandList {
             [void]$componentArguments.Add($argument)
         }
         else {
-            [Console]::Error.WriteLine('Unknown component: {0}' -f $argument)
+            ActReportUnknownModule -Context $Context -Name $argument
             return 3
         }
     }
