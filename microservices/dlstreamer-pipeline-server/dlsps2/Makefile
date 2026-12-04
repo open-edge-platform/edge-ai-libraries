@@ -5,7 +5,7 @@
 
 IMAGE ?= dlsps2.0
 COMPOSE_FILE ?= docker/docker-compose.yml
-TEST_DEPS ?= pytest pytest-mock pytest-cov httpx2
+TEST_DEPS ?= pytest pytest-mock pytest-cov httpx2 httpx
 # Checks that fire on C-extension and pydantic attributes (false positives)
 PYLINT_DISABLE ?= no-member,unsubscriptable-object,no-name-in-module
 
