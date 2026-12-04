@@ -8,26 +8,20 @@ import json
 import tempfile
 import unittest
 import wave
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import AsyncIterator, Awaitable
 from pathlib import Path
-from threading import Barrier, Event
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from starlette.types import Message
 
 from api import api_schemas as schemas
-from api.dependencies.audio_jobs import (
-    _reset_audio_pipeline_job_manager_for_tests,
-    configure_audio_pipeline_job_manager_factory,
-    get_audio_pipeline_job_manager,
-    shutdown_audio_pipeline_job_manager,
-)
 from api.routes import voice
-from managers.audio_pipeline_job_manager import AudioPipelineJobManager
 from audio_assets import SAMPLE_AUDIO_RECORDINGS
 import audio_service_client as speech_client
 from audio_errors import (
@@ -45,10 +39,17 @@ from audio_errors import (
     SampleAudioStorageError,
 )
 from internal_types import (
+    InternalAudioJobErrorCode,
     InternalAudioJobState,
     InternalAudioPipelineRecordingInput,
+    InternalAudioPipelineSTTInput,
     InternalSpeechVoice,
 )
+from managers.audio_pipeline_job_manager import (
+    AudioJobReservation,
+    AudioPipelineJobManager,
+)
+from managers import audio_pipeline_job_manager
 
 
 def wav_bytes(seconds: int = 1, channels: int = 1) -> bytes:
@@ -140,129 +141,14 @@ class AudioSchemaTests(unittest.TestCase):
         )
 
 
-class AudioJobManagerDependencyTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self) -> None:
-        _reset_audio_pipeline_job_manager_for_tests()
-        self.catalog_type = self.enterContext(
-            patch("managers.audio_pipeline_job_manager.AudioPipelineManager")
-        )
-        self.enterContext(
-            patch("managers.audio_pipeline_job_manager.AudioAssetsManager")
-        )
-        self.transcribe = AsyncMock()
-        self.synthesize = AsyncMock()
+class AudioJobManagerImportTests(unittest.TestCase):
+    def test_router_import_does_not_initialize_job_manager(self) -> None:
+        with patch.object(
+            AudioPipelineJobManager, "__init__", return_value=None
+        ) as init:
+            importlib.reload(voice)
 
-    def tearDown(self) -> None:
-        _reset_audio_pipeline_job_manager_for_tests()
-
-    async def test_router_import_does_not_configure_job_manager(self) -> None:
-        importlib.reload(voice)
-
-        with self.assertRaisesRegex(RuntimeError, "not configured"):
-            get_audio_pipeline_job_manager()
-
-    async def test_audio_job_manager_dependency_is_shared(self) -> None:
-        def create() -> AudioPipelineJobManager:
-            manager = AudioPipelineJobManager()
-            manager.configure(self.transcribe, self.synthesize)
-            return manager
-
-        factory = MagicMock(side_effect=create)
-        configure_audio_pipeline_job_manager_factory(factory)
-
-        manager = get_audio_pipeline_job_manager()
-        self.addAsyncCleanup(manager.shutdown)
-        self.assertIs(get_audio_pipeline_job_manager(), manager)
-        self.assertIs(AudioPipelineJobManager(), manager)
-        self.assertEqual(factory.call_args_list, [call(), call()])
-        self.catalog_type.assert_called_once_with()
-
-    async def test_reset_clears_factory_and_the_singleton(self) -> None:
-        def create() -> AudioPipelineJobManager:
-            manager = AudioPipelineJobManager()
-            manager.configure(self.transcribe, self.synthesize)
-            return manager
-
-        configure_audio_pipeline_job_manager_factory(create)
-        manager = get_audio_pipeline_job_manager()
-        await manager.shutdown()
-
-        _reset_audio_pipeline_job_manager_for_tests()
-
-        with self.assertRaisesRegex(RuntimeError, "not configured"):
-            get_audio_pipeline_job_manager()
-        configure_audio_pipeline_job_manager_factory(create)
-        replacement = get_audio_pipeline_job_manager()
-        self.addAsyncCleanup(replacement.shutdown)
-        self.assertIsNot(replacement, manager)
-        self.assertIs(replacement, AudioPipelineJobManager())
-
-    async def test_shutdown_without_manager_does_not_create_one(self) -> None:
-        factory = MagicMock()
-        configure_audio_pipeline_job_manager_factory(factory)
-        with patch.object(AudioPipelineJobManager, "__new__") as constructor:
-            await shutdown_audio_pipeline_job_manager()
-        constructor.assert_not_called()
-        factory.assert_not_called()
-
-    async def test_shutdown_after_failed_initialization_is_safe(self) -> None:
-        with patch(
-            "managers.audio_pipeline_job_manager.tempfile.TemporaryDirectory",
-            side_effect=OSError("staging unavailable"),
-        ):
-            with self.assertRaises(OSError):
-                AudioPipelineJobManager()
-        await shutdown_audio_pipeline_job_manager()
-
-    async def test_audio_job_manager_dependency_shutdown(self) -> None:
-        with (
-            patch("managers.audio_pipeline_job_manager.AudioPipelineManager"),
-            patch("managers.audio_pipeline_job_manager.AudioAssetsManager"),
-        ):
-            manager = AudioPipelineJobManager()
-        self.addAsyncCleanup(manager.shutdown)
-        configure_audio_pipeline_job_manager_factory(lambda: manager)
-        get_audio_pipeline_job_manager()
-
-        with patch.object(manager, "shutdown", new_callable=AsyncMock) as shutdown:
-            await shutdown_audio_pipeline_job_manager()
-
-        shutdown.assert_awaited_once_with()
-
-    async def test_audio_job_manager_dependency_is_shared_across_threads(self) -> None:
-        start = Barrier(8)
-
-        def create() -> AudioPipelineJobManager:
-            Event().wait(0.02)
-            manager = AudioPipelineJobManager()
-            manager.configure(self.transcribe, self.synthesize)
-            return manager
-
-        def get() -> AudioPipelineJobManager:
-            start.wait(timeout=5)
-            return get_audio_pipeline_job_manager()
-
-        factory = MagicMock(side_effect=create)
-        configure_audio_pipeline_job_manager_factory(factory)
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            managers = list(executor.map(lambda _: get(), range(8)))
-        manager = managers[0]
-        self.addAsyncCleanup(manager.shutdown)
-        self.assertTrue(all(result is manager for result in managers))
-        self.assertIs(AudioPipelineJobManager(), manager)
-        self.catalog_type.assert_called_once_with()
-        self.assertEqual(factory.call_count, 8)
-
-    async def test_audio_job_manager_dependency_retries_failed_factory(self) -> None:
-        manager = MagicMock()
-        factory = MagicMock(
-            side_effect=[RuntimeError("initialization failed"), manager]
-        )
-        configure_audio_pipeline_job_manager_factory(factory)
-        with self.assertRaises(RuntimeError):
-            get_audio_pipeline_job_manager()
-        self.assertIs(get_audio_pipeline_job_manager(), manager)
-        self.assertEqual(factory.call_count, 2)
+        init.assert_not_called()
 
 
 class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -307,7 +193,11 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
             device,
         )
 
-    async def assert_service_error(self, coroutine, detail: str) -> SpeechServiceError:
+    async def assert_service_error(
+        self,
+        coroutine: Awaitable[tuple[str, float] | tuple[bytes, float]],
+        detail: str,
+    ) -> SpeechServiceError:
         with self.assertRaises(SpeechServiceError) as context:
             await coroutine
         self.assertEqual(str(context.exception), detail)
@@ -420,8 +310,8 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
             (413, "The selected text-to-speech device is unavailable."),
             (422, "The selected text-to-speech device is unavailable."),
             (429, "The speech service is busy. Try again later."),
-            (500, "The speech service failed to process the request."),
-            (302, "The speech service failed to process the request."),
+            (500, "The speech service is unavailable."),
+            (302, "The speech service is unavailable."),
         ]:
             with self.subTest(upstream_status=upstream_status):
                 self.upstream = httpx.Response(
@@ -443,6 +333,41 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
                     speech_client.execute_synthesis("Hello", "Ryan", "CPU"),
                     expected_detail,
                 )
+
+    async def test_total_upstream_deadline_is_reported_as_timeout(self) -> None:
+        async def respond(_request: httpx.Request) -> httpx.Response:
+            await asyncio.Event().wait()
+            return httpx.Response(200)
+
+        with (
+            patch.object(speech_client, "TIMEOUT_SECONDS", 0.01),
+            patch.object(
+                speech_client,
+                "create_client",
+                lambda: httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+            ),
+        ):
+            error = await self.assert_service_error(
+                self.transcribe(), "Speech conversion timed out. Try a shorter input."
+            )
+        self.assertEqual(error.code, InternalAudioJobErrorCode.TIMEOUT)
+
+    async def test_failure_categories_do_not_depend_on_upstream_body(self) -> None:
+        for status, code in (
+            (429, InternalAudioJobErrorCode.SERVICE_BUSY),
+            (408, InternalAudioJobErrorCode.TIMEOUT),
+            (504, InternalAudioJobErrorCode.TIMEOUT),
+            (415, InternalAudioJobErrorCode.INPUT_REJECTED),
+            (422, InternalAudioJobErrorCode.INPUT_REJECTED),
+            (503, InternalAudioJobErrorCode.SERVICE_UNAVAILABLE),
+        ):
+            with self.subTest(status=status):
+                self.upstream = httpx.Response(status, text="private body")
+                with self.assertRaises(SpeechServiceError) as caught:
+                    await self.transcribe()
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(caught.exception.upstream_status, status)
+                self.assertNotIn("private", str(caught.exception))
 
     async def test_rejects_invalid_upstream_payload(self) -> None:
         self.upstream = httpx.Response(200, json={"text": 123})
@@ -469,7 +394,7 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
         release = asyncio.Event()
 
         class TranscriptionStream(httpx.AsyncByteStream):
-            async def __aiter__(self):
+            async def __aiter__(self) -> AsyncIterator[bytes]:
                 started.set()
                 yield b'{"text":'
                 await release.wait()
@@ -508,6 +433,64 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(text, "Hello world")
 
 
+class AudioAdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.enterContext(patch.object(AudioPipelineJobManager, "_instance", None))
+        self.enterContext(
+            patch.object(audio_pipeline_job_manager, "AudioPipelineManager")
+        )
+        self.enterContext(
+            patch.object(audio_pipeline_job_manager, "AudioAssetsManager")
+        )
+        self.enterContext(patch.dict("os.environ", {"AUDIO_MAX_CONCURRENT_JOBS": "2"}))
+        self.manager = AudioPipelineJobManager()
+        self.addAsyncCleanup(self.manager.shutdown)
+
+    async def test_full_capacity_returns_429_without_reading_request_body(self) -> None:
+        receive = AsyncMock(side_effect=AssertionError("body must not be read"))
+        request = Request(
+            {
+                "type": "http",
+                "headers": [(b"content-type", b"multipart/form-data; boundary=test")],
+            },
+            receive,
+        )
+        async with self.manager.reserve_job():
+            async with self.manager.reserve_job():
+                with self.assertRaises(HTTPException) as caught:
+                    await voice.run_audio_pipeline_variant("stt", "cpu", request)
+        self.assertEqual(caught.exception.status_code, 429)
+        receive.assert_not_awaited()
+        self.assertEqual(await self.manager.list_jobs(), [])
+
+    async def test_request_deadline_releases_slot_without_creating_job(self) -> None:
+        async def receive() -> Message:
+            await asyncio.Event().wait()
+            return {"type": "http.request", "body": b""}
+
+        request = Request(
+            {"type": "http", "headers": [(b"content-type", b"application/json")]},
+            receive,
+        )
+        with patch.object(voice, "AUDIO_REQUEST_TIMEOUT_SECONDS", 0.01):
+            with self.assertRaises(HTTPException) as caught:
+                await voice.run_audio_pipeline_variant("tts", "cpu", request)
+        self.assertEqual(caught.exception.status_code, 408)
+        self.assertEqual(self.manager._reservations, set())
+        self.assertEqual(await self.manager.list_jobs(), [])
+
+    async def test_disconnect_releases_upload_slot(self) -> None:
+        request = Request(
+            {"type": "http", "headers": [(b"content-type", b"application/json")]},
+            AsyncMock(return_value={"type": "http.disconnect"}),
+        )
+        from starlette.requests import ClientDisconnect
+
+        with self.assertRaises(ClientDisconnect):
+            await voice.run_audio_pipeline_variant("tts", "cpu", request)
+        self.assertEqual(self.manager._reservations, set())
+
+
 class VoiceRoutesTests(unittest.TestCase):
     def setUp(self) -> None:
         app = FastAPI()
@@ -518,8 +501,17 @@ class VoiceRoutesTests(unittest.TestCase):
         self.addCleanup(self.client.close)
         self.addCleanup(app.dependency_overrides.clear)
 
-    def use_audio_jobs(self, jobs) -> None:
-        self.app.dependency_overrides[get_audio_pipeline_job_manager] = lambda: jobs
+    def use_audio_jobs(self, jobs: SimpleNamespace) -> None:
+        self.reservation = AudioJobReservation()
+
+        @asynccontextmanager
+        async def reserve_job() -> AsyncIterator[AudioJobReservation]:
+            yield self.reservation
+
+        jobs.reserve_job = reserve_job
+        self.enterContext(
+            patch.object(voice, "AudioPipelineJobManager", return_value=jobs)
+        )
 
     def test_lists_audio_pipeline_catalog(self) -> None:
         catalog = SimpleNamespace(
@@ -600,13 +592,20 @@ class VoiceRoutesTests(unittest.TestCase):
             "gpu",
             input_text="Custom sentence",
             voice="Angus",
+            reservation=self.reservation,
         )
 
     def test_starts_managed_stt_upload(self) -> None:
         job = SimpleNamespace(id="job-1", status=InternalAudioJobState.RUNNING)
         observed: dict[str, object] = {}
 
-        async def start_job(pipeline_id, variant_id, *, stt_input):
+        async def start_job(
+            pipeline_id: str,
+            variant_id: str,
+            *,
+            stt_input: InternalAudioPipelineSTTInput,
+            reservation: AudioJobReservation,
+        ) -> SimpleNamespace:
             observed["pipeline"] = (pipeline_id, variant_id)
             observed["content"] = stt_input.file.read()
             observed["metadata"] = (
@@ -644,7 +643,13 @@ class VoiceRoutesTests(unittest.TestCase):
         job = SimpleNamespace(id="job-1", status=InternalAudioJobState.RUNNING)
         observed: dict[str, object] = {}
 
-        async def start_job(_pipeline_id, _variant_id, *, stt_input):
+        async def start_job(
+            _pipeline_id: str,
+            _variant_id: str,
+            *,
+            stt_input: InternalAudioPipelineSTTInput,
+            reservation: AudioJobReservation,
+        ) -> SimpleNamespace:
             observed["content_type"] = stt_input.content_type
             return job
 
@@ -1004,6 +1009,7 @@ class VoiceRoutesTests(unittest.TestCase):
             recording_input=InternalAudioPipelineRecordingInput(
                 filename="sample.wav", language="pl"
             ),
+            reservation=self.reservation,
         )
 
     def test_rejects_invalid_recording_run_request(self) -> None:

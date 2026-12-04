@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import logging
 import os
 import re
-from typing import Annotated, Literal, cast
+from typing import Literal, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -19,6 +20,7 @@ from audio_service_client import (
 )
 from audio_errors import (
     AudioInputTooLargeError,
+    AudioJobCapacityError,
     AudioPipelineError,
     AudioPipelineNotFoundError,
     AudioPipelineVariantNotFoundError,
@@ -31,20 +33,21 @@ from audio_errors import (
     SampleAudioStorageError,
 )
 from api import api_schemas as schemas
-from api.dependencies.audio_jobs import (
-    get_audio_pipeline_job_manager,
-    require_voice_available,
-)
+from api.dependencies.audio_jobs import require_voice_available
 from internal_types import (
     InternalAudioJobState,
     InternalAudioPipelineRecordingInput,
     InternalAudioPipelineSTTInput,
 )
-from managers.audio_pipeline_job_manager import AudioPipelineJobManager
+from managers.audio_pipeline_job_manager import (
+    AudioJobReservation,
+    AudioPipelineJobManager,
+)
 from managers.audio_pipeline_manager import AudioPipelineManager
 
 router = APIRouter(dependencies=[Depends(require_voice_available)])
 logger = logging.getLogger("api.routes.voice")
+AUDIO_REQUEST_TIMEOUT_SECONDS = 120
 
 
 _AUDIO_PIPELINE_RUN_REQUEST_SCHEMA = schemas.AudioPipelineRunRequest.model_json_schema()
@@ -104,12 +107,6 @@ AUDIO_PIPELINE_RUN_OPENAPI = {
         },
     }
 }
-
-
-AudioJobManagerDependency = Annotated[
-    AudioPipelineJobManager,
-    Depends(get_audio_pipeline_job_manager),
-]
 
 
 @router.get(
@@ -394,7 +391,6 @@ async def run_audio_pipeline_variant(
     pipeline_id: str,
     variant_id: str,
     request: Request,
-    manager: AudioJobManagerDependency,
 ) -> schemas.AudioPipelineJobStartResponse:
     """
     # Run Audio Pipeline Variant
@@ -436,21 +432,31 @@ async def run_audio_pipeline_variant(
     | 413 | Audio upload exceeds the size limit |
     | 415 | Unsupported request content type |
     | 422 | Invalid request fields |
+    | 429 | Audio job capacity is exhausted |
     | 503 | Voice initialization failed |
+    | 408 | Upload or input staging timed out |
     """
-    return await _start_audio_pipeline_request(
-        request,
-        manager,
-        pipeline_id,
-        variant_id,
-    )
+    manager = AudioPipelineJobManager()
+    try:
+        async with manager.reserve_job() as reservation:
+            async with asyncio.timeout(AUDIO_REQUEST_TIMEOUT_SECONDS):
+                return await _start_audio_pipeline_request(
+                    request, pipeline_id, variant_id, reservation
+                )
+    except AudioJobCapacityError as exc:
+        raise HTTPException(
+            429, "Audio job limit reached. Try again after an active job finishes."
+        ) from exc
+    except TimeoutError as exc:
+        logger.warning("Audio request upload or input staging timed out")
+        raise HTTPException(408, "Audio upload or input staging timed out.") from exc
 
 
 async def _start_audio_pipeline_request(
     request: Request,
-    manager: AudioPipelineJobManager,
     pipeline_id: str,
     variant_id: str,
+    reservation: AudioJobReservation,
 ) -> schemas.AudioPipelineJobStartResponse:
     media_type = request.headers.get("content-type", "").partition(";")[0].lower()
     if media_type == "application/json":
@@ -465,16 +471,16 @@ async def _start_audio_pipeline_request(
             except ValidationError as exc:
                 raise HTTPException(422, "Invalid Audio pipeline run request.") from exc
             return await _start_audio_pipeline_job(
-                manager,
                 pipeline_id,
                 variant_id,
                 recording_request=recording_request,
+                reservation=reservation,
             )
         return await _start_audio_pipeline_job(
-            manager,
             pipeline_id,
             variant_id,
             tts_request=tts_request,
+            reservation=reservation,
         )
 
     if media_type == "multipart/form-data":
@@ -488,7 +494,6 @@ async def _start_audio_pipeline_request(
             if re.fullmatch(r"[a-z]{2}", language) is None:
                 raise HTTPException(422, "Invalid managed STT language.")
             return await _start_audio_pipeline_job(
-                manager,
                 pipeline_id,
                 variant_id,
                 stt_input=InternalAudioPipelineSTTInput(
@@ -497,20 +502,22 @@ async def _start_audio_pipeline_request(
                     content_type=normalize_media_type(upload.content_type),
                     language=language,
                 ),
+                reservation=reservation,
             )
 
     raise HTTPException(415, "Unsupported Audio pipeline request type.")
 
 
 async def _start_audio_pipeline_job(
-    manager: AudioPipelineJobManager,
     pipeline_id: str,
     variant_id: str,
     *,
     tts_request: schemas.AudioPipelineRunRequest | None = None,
     stt_input: InternalAudioPipelineSTTInput | None = None,
     recording_request: schemas.AudioRecordingRunRequest | None = None,
+    reservation: AudioJobReservation,
 ) -> schemas.AudioPipelineJobStartResponse:
+    manager = AudioPipelineJobManager()
     try:
         if recording_request is not None:
             job = await manager.start_job(
@@ -520,12 +527,14 @@ async def _start_audio_pipeline_job(
                     filename=recording_request.recording,
                     language=recording_request.language,
                 ),
+                reservation=reservation,
             )
         elif stt_input is not None:
             job = await manager.start_job(
                 pipeline_id,
                 variant_id,
                 stt_input=stt_input,
+                reservation=reservation,
             )
         elif tts_request is not None:
             job = await manager.start_job(
@@ -533,6 +542,7 @@ async def _start_audio_pipeline_job(
                 variant_id,
                 input_text=tts_request.input,
                 voice=tts_request.voice.value,
+                reservation=reservation,
             )
         else:
             raise HTTPException(422, "Invalid Audio pipeline run request.")
@@ -586,7 +596,6 @@ async def _start_audio_pipeline_job(
 )
 async def get_audio_pipeline_artifact(
     job_id: str,
-    manager: AudioJobManagerDependency,
 ) -> FileResponse:
     """
     # Get Audio Pipeline Artifact
@@ -605,7 +614,7 @@ async def get_audio_pipeline_artifact(
     | 409 | Job has no available audio artifact |
     | 503 | Voice initialization failed |
     """
-    job = await manager.get_job(job_id)
+    job = await AudioPipelineJobManager().get_job(job_id)
     if job is None:
         raise HTTPException(404, "Audio pipeline job not found.")
     if (

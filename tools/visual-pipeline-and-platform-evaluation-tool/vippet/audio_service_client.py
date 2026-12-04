@@ -18,6 +18,7 @@ from audio_errors import (
     SampleAudioDownloadTimeoutError,
     SpeechServiceError,
 )
+from internal_types import InternalAudioJobErrorCode
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +205,7 @@ async def call_service(
         data: Optional form fields.
         json: Optional JSON request body.
         max_bytes: Maximum buffered successful response size.
-        rejected_detail: Fallback message for HTTP 400, 413, and 422 responses.
+        rejected_detail: Fallback message for HTTP 400, 413, 415, and 422 responses.
         safe_rejected_details: Exact upstream messages allowed to replace the
             fallback rejection message.
 
@@ -224,25 +225,38 @@ async def call_service(
             create_client() as client,
             client.stream("POST", url, files=files, data=data, json=json) as upstream,
         ):
-            if upstream.status_code in {400, 413, 422}:
+            if upstream.status_code in {400, 413, 415, 422}:
                 safe_detail = (
                     await read_safe_error_detail(upstream, safe_rejected_details)
                     if safe_rejected_details
                     else None
                 )
-                raise SpeechServiceError(safe_detail or rejected_detail)
+                raise SpeechServiceError(
+                    InternalAudioJobErrorCode.INPUT_REJECTED,
+                    safe_detail or rejected_detail,
+                    upstream_status=upstream.status_code,
+                )
             if upstream.status_code == 429:
-                raise SpeechServiceError("The speech service is busy. Try again later.")
+                raise SpeechServiceError(
+                    InternalAudioJobErrorCode.SERVICE_BUSY, upstream_status=429
+                )
+            if upstream.status_code in {408, 504}:
+                raise SpeechServiceError(
+                    InternalAudioJobErrorCode.TIMEOUT,
+                    upstream_status=upstream.status_code,
+                )
             if upstream.status_code != 200:
                 logger.warning("Speech service returned HTTP %s", upstream.status_code)
                 raise SpeechServiceError(
-                    "The speech service failed to process the request."
+                    InternalAudioJobErrorCode.SERVICE_UNAVAILABLE,
+                    upstream_status=upstream.status_code,
                 )
             content = bytearray()
             async for chunk in upstream.aiter_bytes():
                 if len(content) + len(chunk) > max_bytes:
                     raise SpeechServiceError(
-                        "The speech service response exceeded the size limit."
+                        InternalAudioJobErrorCode.SERVICE_UNAVAILABLE,
+                        "The speech service response exceeded the size limit.",
                     )
                 content.extend(chunk)
             result = httpx.Response(
@@ -250,11 +264,9 @@ async def call_service(
             )
             return result, (perf_counter() - started_at) * 1000
     except (httpx.TimeoutException, TimeoutError) as exc:
-        raise SpeechServiceError(
-            "Speech conversion timed out. Try a shorter input."
-        ) from exc
+        raise SpeechServiceError(InternalAudioJobErrorCode.TIMEOUT) from exc
     except httpx.HTTPError as exc:
-        raise SpeechServiceError("The speech service is unavailable.") from exc
+        raise SpeechServiceError(InternalAudioJobErrorCode.SERVICE_UNAVAILABLE) from exc
 
 
 async def execute_transcription(
@@ -300,7 +312,8 @@ async def execute_transcription(
         result = TranscriptionResponse.model_validate(upstream.json())
     except ValueError as exc:
         raise SpeechServiceError(
-            "The speech service returned an invalid transcription."
+            InternalAudioJobErrorCode.SERVICE_UNAVAILABLE,
+            "The speech service returned an invalid transcription.",
         ) from exc
     return result.text, service_round_trip_ms
 
@@ -339,5 +352,8 @@ async def execute_synthesis(
         or content[:4] != b"RIFF"
         or content[8:12] != b"WAVE"
     ):
-        raise SpeechServiceError("The speech service returned invalid audio.")
+        raise SpeechServiceError(
+            InternalAudioJobErrorCode.SERVICE_UNAVAILABLE,
+            "The speech service returned invalid audio.",
+        )
     return content, service_round_trip_ms

@@ -5,17 +5,20 @@ import asyncio
 import logging
 import os
 import tempfile
-import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import BinaryIO
 from uuid import uuid4
 
 from audio_assets import AudioAssetsManager
+from audio_service_client import execute_synthesis, execute_transcription
 from audio_errors import (
     AudioInputTooLargeError,
+    AudioJobCapacityError,
     AudioJobNotFoundError,
     AudioJobNotRunningError,
     AudioPipelineError,
@@ -28,6 +31,7 @@ from audio_errors import (
     SpeechServiceError,
 )
 from internal_types import (
+    InternalAudioJobErrorCode,
     InternalAudioJobState,
     InternalAudioPipeline,
     InternalAudioPipelineJob,
@@ -43,20 +47,37 @@ Transcribe = Callable[[BinaryIO, str, str, str, str], Awaitable[tuple[str, float
 Synthesize = Callable[[str, str, str], Awaitable[tuple[bytes, float]]]
 
 DEFAULT_MAX_TERMINAL_JOBS = 500
+DEFAULT_MAX_CONCURRENT_JOBS = 2
 
 MAX_STT_UPLOAD_BYTES = 200 * 1024 * 1024
 _STAGE_CHUNK_BYTES = 1024 * 1024
 
 
+def configured_audio_job_limit() -> int:
+    """Read the positive, process-wide Audio admission limit from the environment."""
+    value = os.getenv("AUDIO_MAX_CONCURRENT_JOBS", str(DEFAULT_MAX_CONCURRENT_JOBS))
+    try:
+        limit = int(value)
+    except ValueError:
+        raise ValueError(
+            "AUDIO_MAX_CONCURRENT_JOBS must be a positive integer"
+        ) from None
+    if limit < 1:
+        raise ValueError("AUDIO_MAX_CONCURRENT_JOBS must be a positive integer")
+    return limit
+
+
 TERMINAL_STATUSES = {
     InternalAudioJobState.COMPLETED,
     InternalAudioJobState.FAILED,
+    InternalAudioJobState.CANCELLED,
 }
 
 _ALLOWED_TRANSITIONS = {
     InternalAudioJobState.RUNNING: {
         InternalAudioJobState.COMPLETED,
         InternalAudioJobState.FAILED,
+        InternalAudioJobState.CANCELLED,
     },
 }
 
@@ -71,16 +92,25 @@ class _StagedSTTInput:
     language: str
 
 
+@dataclass(eq=False)
+class AudioJobReservation:
+    """A single manager-owned slot, transferred from a request to its job."""
+
+    claimed: bool = False
+    job_id: str | None = None
+    request_finished: bool = False
+
+
 class AudioPipelineJobManager:
     """Coordinate in-memory speech jobs, background tasks, and owned files.
 
-    Injected callbacks perform speech conversion without tying the manager to
-    HTTP. A lock protects job bookkeeping; completed task references and owned
-    temporary inputs are cleaned up independently of request lifetimes.
+    One instance owns admission and execution for this backend process.
+    Speech clients perform conversion without exposing HTTP details to callers.
+    An async lock protects job bookkeeping on the application's event loop.
     """
 
     _instance: "AudioPipelineJobManager | None" = None
-    _instance_lock = threading.Lock()
+    _instance_lock = Lock()
 
     def __new__(cls) -> "AudioPipelineJobManager":
         with cls._instance_lock:
@@ -89,60 +119,49 @@ class AudioPipelineJobManager:
             return cls._instance
 
     def __init__(self) -> None:
-        """Obtain shared managers and initialize job bookkeeping and staging once."""
         with self._instance_lock:
             if getattr(self, "_initialized", False):
                 return
-            self.pipelines = AudioPipelineManager()
-            self.assets = AudioAssetsManager()
-            self.transcribe: Transcribe
-            self.synthesize: Synthesize
-            self._configured = False
-            self._jobs: dict[str, InternalAudioPipelineJob] = {}
-            self._tasks: dict[str, asyncio.Task[None]] = {}
-            self._cleanup_tasks: set[asyncio.Task[None]] = set()
-            self._started_job_ids: set[str] = set()
-            self._lock = asyncio.Lock()
-            self._max_terminal_jobs = DEFAULT_MAX_TERMINAL_JOBS
-            self._input_directory_owner = tempfile.TemporaryDirectory(
-                prefix="vippet-audio-job-inputs-"
-            )
-            self._input_directory = Path(self._input_directory_owner.name).resolve()
+            self._initialize()
             self._initialized = True
 
-    def configure(
-        self,
-        transcribe: Transcribe,
-        synthesize: Synthesize,
-        *,
-        max_terminal_jobs: int = DEFAULT_MAX_TERMINAL_JOBS,
-    ) -> None:
-        """Bind speech callbacks and retention policy once before starting jobs.
+    def _initialize(self) -> None:
+        """Bind shared managers and speech clients and create owned staging storage."""
+        max_concurrent_jobs = configured_audio_job_limit()
+        self.pipelines = AudioPipelineManager()
+        self.assets = AudioAssetsManager()
+        self.transcribe: Transcribe = execute_transcription
+        self.synthesize: Synthesize = execute_synthesis
+        self._jobs: dict[str, InternalAudioPipelineJob] = {}
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._cleanup_tasks: set[asyncio.Task[None]] = set()
+        self._started_job_ids: set[str] = set()
+        self._lock = asyncio.Lock()
+        self._max_terminal_jobs = DEFAULT_MAX_TERMINAL_JOBS
+        self._max_concurrent_jobs = max_concurrent_jobs
+        self._reservations: set[AudioJobReservation] = set()
+        self._job_reservations: dict[str, AudioJobReservation] = {}
+        self._closing = False
+        self._input_directory_owner = tempfile.TemporaryDirectory(
+            prefix="vippet-audio-job-inputs-"
+        )
+        self._input_directory = Path(self._input_directory_owner.name).resolve()
 
-        Repeating the same configuration is a no-op. Retention bounds completed
-        and failed records; pruning also removes their audio artifacts.
-
-        Raises:
-            ValueError: The terminal-job retention limit is negative.
-            RuntimeError: Different callbacks or retention are already configured.
-        """
-        with self._instance_lock:
-            if max_terminal_jobs < 0:
-                raise ValueError("max_terminal_jobs must not be negative")
-            if self._configured:
-                if (
-                    self.transcribe is not transcribe
-                    or self.synthesize is not synthesize
-                    or self._max_terminal_jobs != max_terminal_jobs
-                ):
-                    raise RuntimeError(
-                        "Audio pipeline job manager is already configured"
-                    )
-                return
-            self.transcribe = transcribe
-            self.synthesize = synthesize
-            self._max_terminal_jobs = max_terminal_jobs
-            self._configured = True
+    @asynccontextmanager
+    async def reserve_job(self) -> AsyncIterator[AudioJobReservation]:
+        """Reject immediately when full; include upload parsing and cleanup in capacity."""
+        reservation = AudioJobReservation()
+        async with self._lock:
+            if self._closing or len(self._reservations) >= self._max_concurrent_jobs:
+                raise AudioJobCapacityError("Audio job capacity is exhausted.")
+            self._reservations.add(reservation)
+        try:
+            yield reservation
+        finally:
+            async with self._lock:
+                reservation.request_finished = True
+                if reservation.job_id not in self._job_reservations:
+                    self._reservations.discard(reservation)
 
     async def start_job(
         self,
@@ -153,6 +172,7 @@ class AudioPipelineJobManager:
         voice: str | None = None,
         stt_input: InternalAudioPipelineSTTInput | None = None,
         recording_input: InternalAudioPipelineRecordingInput | None = None,
+        reservation: AudioJobReservation | None = None,
     ) -> InternalAudioPipelineJob:
         """Validate inputs, stage any upload, and schedule a background conversion.
 
@@ -164,12 +184,26 @@ class AudioPipelineJobManager:
             A snapshot of the newly registered RUNNING job, not its final result.
 
         Raises:
+            AudioJobCapacityError: No admission slot is available.
             AudioPipelineError: The pipeline, variant, recording, or input is
                 invalid, including an upload exceeding the configured size cap.
             RuntimeError: An uploaded input cannot be staged.
         """
-        if not self._configured:
-            raise RuntimeError("Audio pipeline job manager is not configured")
+        if reservation is None:
+            async with self.reserve_job() as reserved:
+                return await self.start_job(
+                    pipeline_id,
+                    variant_id,
+                    input_text=input_text,
+                    voice=voice,
+                    stt_input=stt_input,
+                    recording_input=recording_input,
+                    reservation=reserved,
+                )
+        async with self._lock:
+            if reservation not in self._reservations or reservation.claimed:
+                raise RuntimeError("Invalid Audio job reservation.")
+            reservation.claimed = True
         pipeline = self.pipelines.get_pipeline(pipeline_id)
         if pipeline is None:
             raise AudioPipelineNotFoundError(
@@ -236,6 +270,8 @@ class AudioPipelineJobManager:
         )
         try:
             async with self._lock:
+                if self._closing:
+                    raise AudioJobCapacityError("Audio jobs are shutting down.")
                 self._jobs[job.id] = job
                 task = asyncio.create_task(
                     self._execute(
@@ -248,6 +284,8 @@ class AudioPipelineJobManager:
                     )
                 )
                 self._tasks[job.id] = task
+                reservation.job_id = job.id
+                self._job_reservations[job.id] = reservation
                 task.add_done_callback(
                     lambda completed, job_id=job.id: self._on_task_done(
                         job_id, completed
@@ -327,9 +365,8 @@ class AudioPipelineJobManager:
     ) -> None:
         """Run conversion, publish its result, and finalize job-owned resources.
 
-        Publish only while the job remains active. Cancellation completes it
-        without a result; other execution failures mark it FAILED with a generic
-        public message. Remove staged input and discard uncommitted artifacts.
+        Publish only while active. Cancellation has an explicit terminal state;
+        failures expose only categorized, sanitized details.
         """
         uncommitted_artifact_path: str | None = None
         try:
@@ -379,11 +416,10 @@ class AudioPipelineJobManager:
                 )
             )
         except asyncio.CancelledError:
-            # A cancelled job without a result completes; it carries no transcript or artifact.
             async with self._lock:
                 job = self._jobs.get(job_id)
                 if job is not None and job.status not in TERMINAL_STATUSES:
-                    self._transition_locked(job, InternalAudioJobState.COMPLETED)
+                    self._transition_locked(job, InternalAudioJobState.CANCELLED)
                 cleanup_paths = self._prune_terminal_jobs_locked()
             await self._delete_artifacts(
                 cleanup_paths
@@ -395,17 +431,27 @@ class AudioPipelineJobManager:
             )
             raise
         except Exception as exc:
-            reason = str(exc) if isinstance(exc, SpeechServiceError) else None
+            code = (
+                exc.code
+                if isinstance(exc, SpeechServiceError)
+                else InternalAudioJobErrorCode.INTERNAL_ERROR
+            )
             logger.error(
-                "Audio pipeline job %s failed (%s%s)",
+                "Audio pipeline job %s failed (code=%s, type=%s, upstream_status=%s)",
                 job_id,
+                code.value,
                 type(exc).__name__,
-                f": {reason}" if reason else "",
+                exc.upstream_status if isinstance(exc, SpeechServiceError) else None,
             )
             async with self._lock:
                 job = self._jobs.get(job_id)
                 if job is not None and job.status not in TERMINAL_STATUSES:
-                    job.error = "Audio pipeline execution failed."
+                    job.error_code = code
+                    job.error = (
+                        str(exc)
+                        if isinstance(exc, SpeechServiceError)
+                        else "Audio pipeline execution failed."
+                    )
                     self._transition_locked(job, InternalAudioJobState.FAILED)
                 cleanup_paths = self._prune_terminal_jobs_locked()
             await self._delete_artifacts(
@@ -615,6 +661,9 @@ class AudioPipelineJobManager:
         async with self._lock:
             if self._tasks.get(job_id) is task:
                 self._tasks.pop(job_id, None)
+                reservation = self._job_reservations.pop(job_id, None)
+                if reservation is not None and reservation.request_finished:
+                    self._reservations.discard(reservation)
 
     async def get_job(self, job_id: str) -> InternalAudioPipelineJob | None:
         """Return a job snapshot, or None when unknown or already pruned."""
@@ -623,7 +672,7 @@ class AudioPipelineJobManager:
             return replace(job) if job is not None else None
 
     async def cancel_job(self, job_id: str) -> InternalAudioPipelineJob:
-        """Stop an active job and return its completed snapshot without a result.
+        """Stop an active job and return its CANCELLED snapshot without a result.
 
         A task not yet started is allowed to enter execution and perform its own
         input cleanup rather than being cancelled before its finally block runs.
@@ -644,14 +693,14 @@ class AudioPipelineJobManager:
             # A task that has not started would skip its own cleanup if cancelled.
             was_started = job_id in self._started_job_ids
             task = self._tasks.get(job_id)
-            if not was_started or task is None:
-                self._transition_locked(job, InternalAudioJobState.COMPLETED)
+            self._transition_locked(job, InternalAudioJobState.CANCELLED)
             cleanup_paths = self._prune_terminal_jobs_locked()
         await self._delete_artifacts(cleanup_paths)
         if task is not None:
             if was_started:
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+            await self._remove_task(job_id, task)
         async with self._lock:
             return replace(job)
 
@@ -683,21 +732,23 @@ class AudioPipelineJobManager:
         await self._remove_task(job_id, task)
 
     async def shutdown(self) -> None:
-        """Complete active jobs, cancel executions, and release staging storage.
+        """Cancel active jobs and release staging storage.
 
         Await execution and retained cleanup tasks before removing the temporary
         input directory. Artifacts of retained completed jobs are not deleted
         merely because the manager shuts down.
         """
         async with self._lock:
+            self._closing = True
             tasks = list(self._tasks.items())
             for job in self._jobs.values():
                 if job.status not in TERMINAL_STATUSES:
-                    self._transition_locked(job, InternalAudioJobState.COMPLETED)
+                    self._transition_locked(job, InternalAudioJobState.CANCELLED)
             cleanup_paths = self._prune_terminal_jobs_locked()
         await self._delete_artifacts(cleanup_paths)
-        for _, task in tasks:
-            task.cancel()
+        for job_id, task in tasks:
+            if job_id in self._started_job_ids:
+                task.cancel()
         await asyncio.gather(
             *(task for _, task in tasks),
             return_exceptions=True,
