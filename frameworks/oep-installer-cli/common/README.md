@@ -14,7 +14,8 @@ This directory contains common functions for coding OEP installer components.
 |[`ensure_hf_token`](linux/ensure_hf_token)|Check if specified models are gated. If so, search a list of know locations for `HF_TOKEN` and export if as environment variable.|
 |[`ensure_ip`](linux/ensure_ip)|Return the current host IP address.|
 |[`ensure_ports_open`](linux/ensure_ports_open)|Check network port status. If any of the ports is not open (listenable), try terminating the listening process.|
-|[`ensure_parse_option`, `ensure_parse_value_option`](linux/ensure_parse)|Parse flags and values, optionally using another module's options in the current command.|
+|[`ensure_parse_module_args`](linux/ensure_parse)|Return another module's arguments from the current command, one per line.|
+|[`ensure_parse_option`, `ensure_parse_value_option`](linux/ensure_parse)|Parse flags and values from supplied arguments.|
 |[`ensure_project_path`](linux/ensure_project_path)|Return the component workspace path.|
 |[`ensure_prop`](linux/ensure_prop)|Set, get, or remove component specific property key value pairs, used for guarding multiple installations or for inter-component communication.|
 |[`ensure_ram_size`](linux/ensure_ram_size)|Check RAM (and SWAP) size and fail if the total RAM (/SWAP) size is less than specified. The unit size is `MiB`. |
@@ -59,7 +60,7 @@ This directory contains common functions for coding OEP installer components.
 |[`EnsureGitClone`](windows/ensure_git.ps1)|Clone a repository, optionally at a branch, unless the destination exists.|
 |[`EnsureHfToken`](windows/ensure_hf_token.ps1)|Use `HF_TOKEN` or prompt for it securely.|
 |[`EnsureIp`](windows/ensure_ip.ps1)|Return non-loopback, non-link-local IPv4 addresses.|
-|[`EnsureParseModuleArgs`, `EnsureParseOption`, `EnsureParseValueOption`, `EnsureParseReinstall`](windows/ensure_parse.ps1)|Get module arguments and parse flags and values, optionally using `-FromModule`.|
+|[`EnsureParseModuleArgs`, `EnsureParseOption`, `EnsureParseValueOption`, `EnsureParseReinstall`](windows/ensure_parse.ps1)|Get another module's arguments and parse supplied flags and values.|
 |[`EnsureParseDevice`](windows/ensure_parse.ps1)|List video controllers, optionally filtered by name pattern.|
 |[`EnsurePortsOpen`](windows/ensure_ports_open.ps1)|Check that the specified TCP ports have listeners.|
 |[`EnsureProjectPath`](windows/ensure_project_path.ps1)|Return the installer state directory, creating it if needed.|
