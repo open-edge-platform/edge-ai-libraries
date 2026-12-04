@@ -617,6 +617,7 @@ flowchart TD
     Active -->|Stop button| StopJob{Job already accepted?}
     StopJob -->|Yes| StopApi[DELETE /api/v1/jobs/audio/job_id cancels the backend task]
     StopApi -->|200 after cancellation and cleanup| Cancelled
+    StopApi -->|409 for a paused terminal job| DiscardResult[Clear pending result and enable a new conversion; not cancellation]
     StopJob -->|No| Discard[AbortController discards pre-acceptance work]
     Active -->|Microphone Cancel| Abort[AbortController stops local recording]
     Active -->|Start replacement| Supersede[Abort and silently discard superseded response]

@@ -320,6 +320,19 @@ export function VoiceConversion() {
       }
     } catch (failure) {
       setStopping(false);
+      if (
+        operation.current === null &&
+        typeof failure === "object" &&
+        failure !== null &&
+        "status" in failure &&
+        failure.status === 409
+      ) {
+        activeJobId.current = null;
+        setPendingJob(null);
+        setError(null);
+        toast.info("Audio job is already finished; pending result discarded");
+        return;
+      }
       handleApiError(failure, "Failed to stop Audio pipeline run");
     }
   }

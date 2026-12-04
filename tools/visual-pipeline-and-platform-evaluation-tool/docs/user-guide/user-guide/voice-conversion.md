@@ -500,6 +500,9 @@ timer: the backend owns the 20-minute execution deadline. If status retrieval
 or artifact download fails, the UI retains the job ID and offers **Resume
 status checks** and **Stop job** without creating a duplicate job. Resuming
 also retries artifact retrieval. A timeout does not cancel an accepted job.
+If **Stop job** returns `409` because the paused job is already terminal, the UI
+discards its pending result and enables a new conversion without reporting
+cancellation. Other stop failures retain the pending job so it can be retried.
 If the initial POST times out before a job ID is received, check **Jobs > Audio**
 before submitting again; the backend may already have accepted the job.
 The Nginx Voice read and send timeouts are 120 seconds and measure inactivity,
