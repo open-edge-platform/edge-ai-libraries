@@ -134,6 +134,86 @@ function ActExpandModules {
     return @($seen.Keys)
 }
 
+function ActLevenshtein {
+    param([string]$Left, [string]$Right)
+
+    $previous = [int[]]::new($Right.Length + 1)
+    for ($column = 0; $column -le $Right.Length; $column++) { $previous[$column] = $column }
+    for ($row = 1; $row -le $Left.Length; $row++) {
+        $current = [int[]]::new($Right.Length + 1)
+        $current[0] = $row
+        for ($column = 1; $column -le $Right.Length; $column++) {
+            $cost = if ($Left[$row - 1] -ceq $Right[$column - 1]) { 0 } else { 1 }
+            $current[$column] = [Math]::Min([Math]::Min($previous[$column] + 1, $current[$column - 1] + 1), $previous[$column - 1] + $cost)
+        }
+        $previous = $current
+    }
+    return $previous[$Right.Length]
+}
+
+function ActSuggestModules {
+    param($Context, [string]$Name)
+
+    $matches = New-Object System.Collections.ArrayList
+    $length = $Name.Length
+    $maxFull = if ($length -le 6) { 1 } else { 2 }
+    foreach ($module in @($Context.Names)) {
+        $module = [string]$module
+        $tier = -1
+        $distance = 0
+        if ($module.StartsWith($Name, [StringComparison]::Ordinal)) {
+            $tier = 0
+        }
+        elseif ($module.IndexOf($Name, [StringComparison]::Ordinal) -ge 0 -or $Name.IndexOf($module, [StringComparison]::Ordinal) -ge 0) {
+            $tier = 1
+        }
+        else {
+            $common = 0
+            while ($common -lt $length -and $common -lt $module.Length -and $Name[$common] -ceq $module[$common]) { $common++ }
+            $maxPrefix = [Math]::Min(3, [Math]::Max(1, [Math]::Floor(($length - $common) / 2)))
+            if ($module.Length -gt $length) {
+                $distance = [Math]::Min((ActLevenshtein $Name $module.Substring(0, $length)), (ActLevenshtein $Name $module.Substring(0, $length + 1)))
+                if ($distance -le $maxPrefix) { $tier = 2 }
+            }
+            if ($tier -lt 0) {
+                $distance = ActLevenshtein $Name $module
+                if ($distance -le $maxFull) { $tier = 3 }
+            }
+        }
+        if ($tier -ge 0) {
+            [void]$matches.Add([pscustomobject]@{ Tier = $tier; Distance = $distance; Name = $module })
+        }
+    }
+    $ordered = @($matches | Sort-Object Tier, Distance, Name)
+    if ($ordered.Count -gt 0) {
+        $best = $ordered[0]
+        $ordered | Where-Object { $_.Tier -eq $best.Tier -and $_.Distance -eq $best.Distance } | Select-Object -First 3 | ForEach-Object { $_.Name }
+    }
+}
+
+function ActReportUnknownModule {
+    param($Context, [string]$Name)
+
+    [Console]::Error.WriteLine("Unknown component '{0}'." -f $Name)
+    $suggestions = @(ActSuggestModules -Context $Context -Name $Name)
+    if ($suggestions.Count -gt 0) {
+        [Console]::Error.WriteLine('Did you mean: {0}?' -f ($suggestions -join ', '))
+    }
+}
+
+function ActValidateModules {
+    param($Context, [string[]]$Arguments)
+
+    $valid = $true
+    foreach ($argument in @($Arguments)) {
+        if ($argument.StartsWith('--') -and ($Context.Names -contains $argument.Substring(2))) { break }
+        if ($argument.StartsWith('-') -or ($Context.Names -contains $argument)) { continue }
+        ActReportUnknownModule -Context $Context -Name $argument
+        $valid = $false
+    }
+    return $valid
+}
+
 function ActExtractModules {
     param(
         $Context,
@@ -438,6 +518,8 @@ function ActHelper {
         Write-Output ''
         return 0
     }
+
+    if (-not (ActValidateModules -Context $Context -Arguments $Arguments)) { return 3 }
 
     $explicitNames = @(ActGetExplicitNames -Context $Context -Arguments $Arguments)
     if (($actName -eq 'install') -and ($Arguments -contains '--reinstall')) {
