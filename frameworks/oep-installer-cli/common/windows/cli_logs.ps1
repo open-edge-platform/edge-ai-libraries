@@ -245,6 +245,7 @@ public sealed class OepCliProgressWindow
         string[] commandParts = (command ?? "").Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
         string operation = commandParts.Length == 0 ? "Working" : commandParts[0];
         switch (operation) { case "install": operation = "Installing"; break; case "remove": operation = "Removing"; break; case "start": operation = "Starting"; break; case "stop": operation = "Stopping"; break; }
+        string activeStatus = operation == "Installing" || operation == "Removing" || operation == "Starting" || operation == "Stopping" ? operation : "Running";
         List<string> targets = new List<string>();
         for (int index = 1; index < commandParts.Length && !commandParts[index].StartsWith("-"); index++) targets.Add(commandParts[index]);
         Label operationLabel = new Label { Text = operation + " " + String.Join(", ", targets.ToArray()), Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, AutoEllipsis = true };
@@ -377,20 +378,31 @@ public sealed class OepCliProgressWindow
             if (log.TextLength > 120000) log.Text = log.Text.Substring(log.TextLength - 80000);
             if (batch.Count > 0) { log.SelectionStart = log.TextLength; log.ScrollToCaret(); }
             int done = 0, failed = 0;
-            components.BeginUpdate();
-            while (components.Items.Count > frame.Names.Length) components.Items.RemoveAt(components.Items.Count - 1);
+            bool componentsChanged = components.Items.Count != frame.Names.Length;
             for (int index = 0; index < frame.Names.Length; index++) {
                 string state = frame.Statuses[index];
                 if (state == "ok") done++;
                 if (state == "failed") failed++;
-                string status = state == "ok" ? "Complete" : state == "failed" ? "Failed" : state == "running" ? "Running" : "Pending";
-                if (components.Items.Count <= index) components.Items.Add(new ListViewItem(new string[] { "", "" }));
-                ListViewItem item = components.Items[index];
-                item.Text = frame.Names[index];
-                item.SubItems[1].Text = status;
-                item.ForeColor = state == "failed" ? failure : state == "ok" ? success : state == "running" ? accent : muted;
+                string status = state == "ok" ? "Complete" : state == "failed" ? "Failed" : state == "running" ? activeStatus : "Pending";
+                Color color = state == "failed" ? failure : state == "ok" ? success : state == "running" ? accent : muted;
+                if (index >= components.Items.Count || components.Items[index].Text != frame.Names[index] ||
+                    components.Items[index].SubItems[1].Text != status || components.Items[index].ForeColor != color) componentsChanged = true;
             }
-            components.EndUpdate();
+            if (componentsChanged) {
+                components.BeginUpdate();
+                while (components.Items.Count > frame.Names.Length) components.Items.RemoveAt(components.Items.Count - 1);
+                for (int index = 0; index < frame.Names.Length; index++) {
+                    string state = frame.Statuses[index];
+                    string status = state == "ok" ? "Complete" : state == "failed" ? "Failed" : state == "running" ? activeStatus : "Pending";
+                    Color color = state == "failed" ? failure : state == "ok" ? success : state == "running" ? accent : muted;
+                    if (components.Items.Count <= index) components.Items.Add(new ListViewItem(new string[] { "", "" }));
+                    ListViewItem item = components.Items[index];
+                    if (item.Text != frame.Names[index]) item.Text = frame.Names[index];
+                    if (item.SubItems[1].Text != status) item.SubItems[1].Text = status;
+                    if (item.ForeColor != color) item.ForeColor = color;
+                }
+                components.EndUpdate();
+            }
             step.Text = frame.Completed ? (failed > 0 ? "Completed with errors" : "Complete") : frame.Step;
             step.ForeColor = failed > 0 ? failure : foreground;
             percent.Text = frame.Percent < 0 ? "" : frame.Percent.ToString() + "%";
@@ -1547,7 +1559,13 @@ function ActSequentialLogs {
             $statusByComponent[$currentComponent] = 'running'
             $startedByComponent[$currentComponent] = Get-Date
             $highlightsByComponent[$currentComponent] = New-Object System.Collections.ArrayList
-            $currentStep = 'Starting'
+            $currentStep = switch -Regex ($CommandLine) {
+                '^install(?:\s|$)' { 'Installing'; break }
+                '^remove(?:\s|$)' { 'Removing'; break }
+                '^start(?:\s|$)' { 'Starting'; break }
+                '^stop(?:\s|$)' { 'Stopping'; break }
+                default { 'Working' }
+            }
             $currentPercent = $null
             Write-CompactEvent -Text ('[>>] {0} started' -f $currentComponent) -Color Yellow
             Render-Dashboard

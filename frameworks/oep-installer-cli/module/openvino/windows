@@ -56,7 +56,7 @@ function Windows70InstallOpenvino {
     }
     else {
         Write-Output ('@@HIGHLIGHT Installing OpenVINO {0} via Winget' -f $package.Version)
-        $wingetArguments = @('install', '--id', $package.Id, '--exact', '--version', $package.WingetVersion, '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        $wingetArguments = @('install', '--id', $package.Id, '--exact', '--version', $package.WingetVersion, '--scope', 'user', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
         if ($reinstall) {
             $wingetArguments += '--force'
         }

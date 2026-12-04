@@ -33,12 +33,12 @@ function Windows05InstallPython3 {
             throw 'winget is not available. Install or update Windows App Installer and retry installing python3.'
         }
         Write-Output '@@HIGHLIGHT Installing Python 3.12.10 (64-bit)'
-        $wingetArguments = @('install', '--id', 'Python.Python.3.12', '--exact', '--version', '3.12.10', '--architecture', 'x64', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        $wingetArguments = @('install', '--id', 'Python.Python.3.12', '--exact', '--version', '3.12.10', '--architecture', 'x64', '--scope', 'user', '--source', 'winget', '--silent', '--override', '/quiet InstallAllUsers=0 Include_launcher=0', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
         if ($reinstall) { $wingetArguments += '--force' }
         if (-not $wasInstalled) {
             EnsureProp -Operation Set -Key 'installed/python3/owned' -Value 'true'
         }
-        $result = EnsureWinget -Elevated -ArgumentList $wingetArguments
+        $result = EnsureWinget -ArgumentList $wingetArguments
         foreach ($line in $result.Output) { Write-Output ([string]$line) }
         if ($result.ExitCode -ne 0) {
             throw ('winget failed to install Python 3.12.10 with exit code {0}.' -f $result.ExitCode)
@@ -65,7 +65,8 @@ function Windows05RemovePython3 {
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
         throw 'winget is not available; cannot remove Python installed by python3.'
     }
-    $result = EnsureWinget -Elevated -ArgumentList @('uninstall', '--id', 'Python.Python.3.12', '--exact', '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
+    $scope = EnsureWingetGetInstalledScope -Id 'Python.Python.3.12'
+    $result = EnsureWinget -Elevated:($scope -eq 'machine') -ArgumentList @('uninstall', '--id', 'Python.Python.3.12', '--exact', '--scope', $scope, '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
     foreach ($line in $result.Output) { Write-Output ([string]$line) }
     if ($result.ExitCode -ne 0) {
         throw ('winget failed to remove Python 3.12 with exit code {0}.' -f $result.ExitCode)

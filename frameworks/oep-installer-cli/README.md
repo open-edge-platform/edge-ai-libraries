@@ -55,6 +55,8 @@ curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-librarie
 & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli.ps1').Content)) install openvino
 ```
 
+Windows installations use the current user where supported. The NPU driver, DL Streamer, and the pinned Node.js installer require administrator approval.
+
 <hr>
 
 > Prefer a guided experience? **[Open the OEP CLI Installer Web UI »](https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-cli-installer/index.html)**

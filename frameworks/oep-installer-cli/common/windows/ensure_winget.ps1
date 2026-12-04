@@ -40,3 +40,20 @@ function EnsureWinget {
         EnsureWingetRefreshPath
     }
 }
+
+function EnsureWingetGetInstalledScope {
+    param([Parameter(Mandatory = $true)][string]$Id)
+
+    $scopes = @()
+    foreach ($scope in @('user', 'machine')) {
+        $check = EnsureWinget -ArgumentList @('list', '--id', $Id, '--exact', '--scope', $scope, '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+        if ($check.ExitCode -eq 0) { $scopes += $scope }
+        elseif ($check.ExitCode -ne -1978335212) {
+            throw ('winget failed to check {0} {1} scope with exit code {2}: {3}' -f $Id, $scope, $check.ExitCode, ($check.Output -join ' '))
+        }
+    }
+    if ($scopes.Count -ne 1) {
+        throw ('Cannot determine a unique installation scope for {0}. Ownership was retained for retry.' -f $Id)
+    }
+    return $scopes[0]
+}
