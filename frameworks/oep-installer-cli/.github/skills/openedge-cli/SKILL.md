@@ -1,7 +1,7 @@
 ---
-name: openedge-cli    
-description: Use the openedge-cli installer to install, start, stop, or remove Open Edge Platform (OEP) modules and profiles on an edge system. Trigger on requests like "install OpenVINO", "set up DL Streamer", "run the smart parking sample", "deploy the Metro / Manufacturing / Retail / Robotics AI Suite", "what OEP components can I install", or "uninstall <OEP component>".   
-license: Apache-2.0   
+name: openedge-cli
+description: Use the openedge-cli installer to install, start, stop, or remove Open Edge Platform (OEP) modules and profiles on an edge system. Trigger on requests like "install OpenVINO", "set up DL Streamer", "run the smart parking sample", "deploy the Metro / Manufacturing / Retail / Robotics AI Suite", "what OEP components can I install", or "uninstall <OEP component>".
+license: Apache-2.0
 ---
 
 # Open Edge Platform CLI Installer
@@ -30,7 +30,7 @@ openedge-cli <subcommand> [options] [modules/profiles] [--<module> module-option
 
 2. **Get the script** (preferred: direct download):
    ```bash
-   curl -fsSLO https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/main/frameworks/oep-installer-cli/rendered/openedge-cli
+   curl -fsSLO https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli
    chmod +x openedge-cli
    ```
    Fallback: clone `https://github.com/open-edge-platform/edge-ai-libraries`
@@ -41,7 +41,7 @@ openedge-cli <subcommand> [options] [modules/profiles] [--<module> module-option
    names. If more than one fits, ask the user.
 
 4. **Confirm with the user.** Show the full command you plan to run. Run it
-   as a user. The installer may use `sudo` within, so get explicit approval 
+   as a user. The installer may use `sudo` within, so get explicit approval
    before running it.
 
 5. **Install.**
@@ -58,12 +58,12 @@ openedge-cli <subcommand> [options] [modules/profiles] [--<module> module-option
 
 ## Other lifecycle operations
 
-- **Start/stop:** `./openedge-cli start <component>` / `./openedge-cli stop <component>`.  
-  `./openedge-cli stop` stops all previously started components.  
-- **Remove:** `./openedge-cli remove <component>`. This is **not recursive**:  
-  it removes only the named component and leaves its dependencies installed. 
-  List dependencies explicitly if needed.   
-  `./openedge-cli remove --remove-all` to remove all previously installed.  
+- **Start/stop:** `./openedge-cli start <component>` / `./openedge-cli stop <component>`.
+  `./openedge-cli stop` stops all previously started components.
+- **Remove:** `./openedge-cli remove <component>`. This is **not recursive**:
+  it removes only the named component and leaves its dependencies installed.
+  List dependencies explicitly if needed.
+  `./openedge-cli remove --remove-all` to remove all previously installed.
 
 ## Troubleshooting
 
@@ -78,5 +78,5 @@ command. See the README.
 
 ## Reference
 
-- [README](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/oep-installer-cli/README.md): the source of truth for subcommands and options.
-- [Web UI](https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-cli-installer/index.html): choose a profile or module and copy the exact command.
+- [README](https://github.com/open-edge-platform/edge-ai-libraries/blob/release-2026.3.0/frameworks/oep-installer-cli/README.md): the source of truth for subcommands and options.
+- [Web UI](https://docs.openedgeplatform.intel.com/2026.3/OEP-articles/oep-cli-installer/index.html): choose a profile or module and copy the exact command.
