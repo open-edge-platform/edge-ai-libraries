@@ -20,8 +20,12 @@ debian_40_install_intel_edge_graphics_driver () {
     make test
     make -C test/iegd-igt
 
-    echo "@@STEP Installing driver"
-    ensure_sudo make install 
+    echo "@@STEP Copying firmware"
+    local firmware=ptl_guc_70.bin
+    if [ -e "/lib/firmware/$DRIVER/$firmware.zst" ]; then
+      ensure_sudo mkdir -p $driver_name
+      ensure_sudo zstd -d -o $driver_name/$firmware /lib/firmware/$DRIVER/$firmware.zst
+    fi
 
     echo "@@STEP Creating scripts"
     configure_intel_edge_graphics_driver_scripts

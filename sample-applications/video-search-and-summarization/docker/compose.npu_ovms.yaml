@@ -3,4 +3,4 @@
 
 services:
   ovms-service:
-    image: openvino/model_server:2026.4.1-gpu
+    image: openvino/model_server:2026.5.0-gpu

@@ -86,14 +86,27 @@ The mounted workspace is also the writable home for model preparation environmen
 Use a new user-owned workspace if an earlier root-run command left inaccessible files; these commands do not change existing ownership.
 
 ```bash
-# Download YOLOv10s model using DL Streamer container
+# Download and export YOLOv10s to OpenVINO IR using DL Streamer's Ultralytics script
 docker run --rm --user "$(id -u):$(id -g)" \
   -e HOME=/home/dlstreamer \
   -e http_proxy -e https_proxy -e no_proxy \
   -v "${PWD}:/home/dlstreamer/" \
-  intel/dlstreamer:2026.3.0-ubuntu24-rc1 \
-  bash -c "export MODELS_PATH=/home/dlstreamer && /opt/intel/dlstreamer/samples/download_public_models.sh yolov10s"
+  -w /home/dlstreamer \
+  intel/dlstreamer:2026.3.0-ubuntu24-rc3 \
+  bash -c '
+    set -e
+    export MODELS_PATH=/home/dlstreamer
+    SCRIPTS_DIR=/opt/intel/dlstreamer/scripts/download_models
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+    source "$HOME/.local/bin/env"
+    [[ -d .ultralytics_models_venv ]] || uv venv .ultralytics_models_venv
+    source .ultralytics_models_venv/bin/activate
+    uv pip install --index-strategy unsafe-best-match -r "${SCRIPTS_DIR}/requirements_download_ultralytics_models.txt"
+    python3 "${SCRIPTS_DIR}/download_ultralytics_models.py" --model yolov10s --outdir "${MODELS_PATH}/public/yolov10s/FP16/" --half
+  '
 ```
+
+> **Note:** Because the working directory is the container's home, the command leaves a Python virtual environment in `.ultralytics_models_venv/`, plus the `uv` binary in `.local/` and download caches in `.cache/`. The virtual environment is reused if you run the command again. Delete these folders after the model is exported if you no longer need them.
 
 **Model Download Process:**
 
@@ -254,8 +267,8 @@ The existing OpenCV display code is unchanged.
 
 ```bash
 docker build --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy \
-  -t metro-vision-inference:2026.4.1 - <<'EOF'
-FROM openvino/ubuntu24_dev:2026.4.1
+  -t metro-vision-inference:2026.5.0 - <<'EOF'
+FROM openvino/ubuntu24_dev:2026.5.0
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 libglib2.0-0 libsm6 libice6 libxext6 libxrender1 \
@@ -285,7 +298,7 @@ docker run -it --rm \
   --env http_proxy=$http_proxy \
   --env https_proxy=$https_proxy \
   --env no_proxy=$no_proxy \
-  metro-vision-inference:2026.4.1
+  metro-vision-inference:2026.5.0
 ```
 
 ```bash
@@ -317,7 +330,7 @@ docker run -it --rm \
   --env http_proxy=$http_proxy \
   --env https_proxy=$https_proxy \
   --env no_proxy=$no_proxy \
-  metro-vision-inference:2026.4.1
+  metro-vision-inference:2026.5.0
 ```
 
 ```bash

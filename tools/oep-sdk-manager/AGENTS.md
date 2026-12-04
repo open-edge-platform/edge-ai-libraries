@@ -25,8 +25,9 @@ OEP SDK Manager is a comprehensive development tool that streamlines discovering
 
 The Metro SDKs install Docker container images and clone `metro-ai-suite` plus their library dependencies.
 The UAV SDK clones `federal-and-aerospace-ai-suite`.
-Current source clones and the selector's `latest` installer commands use `main`.
-The 2026.3.0-rc1 selection uses the current installers, pinned to the RC1 component images.
+The selector's `latest` installer commands use `main`.
+Current source clones are pinned to the 2026.3.0 RC3 git tags (`v2026.3.0-rc3`; `2026.3.0-rc3` for `scenescape`).
+The 2026.3.0-rc3 selection uses the current installers, pinned to the RC3 component images (`document-ingestion` and `metrics-manager` use RC2, their newest published tags).
 The 2026.1 and 2026.2 selections retain the original `edge-ai-suites` release URLs and installer filenames.
 The selector does not offer 2026.0.
 Supported hosts are Ubuntu 24.04 LTS and Ubuntu 26.04 LTS; container image OS tags are independent of the host version.
@@ -67,8 +68,8 @@ tools/oep-sdk-manager/
 - **Installer UI**: Vanilla HTML/CSS/JS (embedded via iframe in Sphinx output)
 - **Install Scripts**: Bash (strict mode: `set -euo pipefail`)
 - **Docker Images**: Each SDK defines its images array in the install script
-- **Source Repos**: GitHub repos (edge-ai-libraries, metro-ai-suite) cloned from `main`
-- **Source Branch**: `main` — Docker images are pinned to the latest available stable tags where possible
+- **Source Repos**: GitHub repos (edge-ai-libraries, metro-ai-suite) cloned at the `v2026.3.0-rc3` tags (`2026.3.0-rc3` for scenescape)
+- **Source Ref**: `v2026.3.0-rc3` tags — Docker images are pinned to the latest available stable tags where possible
 - **Linting**: ShellCheck, markdownlint, doc8, pylint, black, yamllint, reuse (license), Trivy
 - **Build System**: GNU Make with Python virtualenv (provided by CI; `Makefile` and `requirements.txt` are gitignored)
 
@@ -123,6 +124,8 @@ markdownlint-cli2 "**/*.md"
 - One sentence per line for cleaner diffs
 - Images go in `images/` subdirectory next to the tutorial
 - Use `<!--hide_directive ... hide_directive-->` for Sphinx-only directives that should not render on GitHub
+- In `docs/user-guide/release-notes.md`, only the newest release section may contain the `**New**:` label.
+  When adding a new release, remove `**New**:` from all previous release sections; more than one occurrence breaks the docs CI pipeline.
 
 ### Installer UI (`docs/oep-sdk-manager-files/`)
 
