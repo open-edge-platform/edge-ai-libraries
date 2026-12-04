@@ -20,7 +20,7 @@ function GetFfmpegDirectory {
     return $null
 }
 
-function Windows05InstallFfmpeg {
+function Windows70InstallFfmpeg {
     param([string[]]$Arguments)
 
     $directory = GetFfmpegDirectory
@@ -44,7 +44,7 @@ function Windows05InstallFfmpeg {
     $env:Path = (@($directory) + @($env:Path -split ';' | Where-Object { $_ -and $_ -ne $directory })) -join ';'
 }
 
-function Windows05RemoveFfmpeg {
+function Windows70RemoveFfmpeg {
     param([string[]]$Arguments)
 
     if ((EnsureProp -Operation Get -Key 'installed/ffmpeg/owned') -ne 'true') {
@@ -57,7 +57,7 @@ function Windows05RemoveFfmpeg {
     EnsureProp -Operation Remove -Key 'installed/ffmpeg/owned'
 }
 
-function Windows05SbomFfmpeg {
+function Windows70SbomFfmpeg {
     param([string[]]$Arguments)
 
     EnsureSbomFormat -Key 'component' -Values @('ffmpeg')
