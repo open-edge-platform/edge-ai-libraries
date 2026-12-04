@@ -38,7 +38,7 @@ function Windows05InstallPython3 {
         if (-not $wasInstalled) {
             EnsureProp -Operation Set -Key 'installed/python3/owned' -Value 'true'
         }
-        $result = EnsureSudo -FilePath 'winget.exe' -ArgumentList $wingetArguments
+        $result = EnsureWinget -Elevated -ArgumentList $wingetArguments
         foreach ($line in $result.Output) { Write-Output ([string]$line) }
         if ($result.ExitCode -ne 0) {
             throw ('winget failed to install Python 3.12.10 with exit code {0}.' -f $result.ExitCode)
@@ -65,7 +65,7 @@ function Windows05RemovePython3 {
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
         throw 'winget is not available; cannot remove Python installed by python3.'
     }
-    $result = EnsureSudo -FilePath 'winget.exe' -ArgumentList @('uninstall', '--id', 'Python.Python.3.12', '--exact', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
+    $result = EnsureWinget -Elevated -ArgumentList @('uninstall', '--id', 'Python.Python.3.12', '--exact', '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
     foreach ($line in $result.Output) { Write-Output ([string]$line) }
     if ($result.ExitCode -ne 0) {
         throw ('winget failed to remove Python 3.12 with exit code {0}.' -f $result.ExitCode)

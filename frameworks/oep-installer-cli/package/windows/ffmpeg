@@ -6,6 +6,9 @@ function GetFfmpegDirectory {
     $directories = @()
     $command = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
     if ($null -ne $command) { $directories += Split-Path -Parent $command.Source }
+    foreach ($scope in @('User', 'Machine')) {
+        $directories += @([Environment]::GetEnvironmentVariable('Path', $scope) -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_.Trim().Trim('"')) })
+    }
     $directories += Join-Path $env:LOCALAPPDATA 'Microsoft/WinGet/Links'
     foreach ($directory in @($directories | Select-Object -Unique)) {
         $valid = $true
@@ -36,8 +39,9 @@ function Windows70InstallFfmpeg {
         $wingetArguments = @('install', '--id', 'Gyan.FFmpeg', '--exact', '--version', '9.1', '--architecture', 'x64', '--scope', 'user', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
         if (EnsureParseReinstall -Arguments $Arguments) { $wingetArguments += '--force' }
         if (-not $wasInstalled) { EnsureProp -Operation Set -Key 'installed/ffmpeg/owned' -Value 'true' }
-        & winget.exe @wingetArguments | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw ('winget failed to install FFmpeg with exit code {0}.' -f $LASTEXITCODE) }
+        $result = EnsureWinget -ArgumentList $wingetArguments
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        if ($result.ExitCode -ne 0) { throw ('winget failed to install FFmpeg with exit code {0}.' -f $result.ExitCode) }
         $directory = GetFfmpegDirectory
         if ([string]::IsNullOrWhiteSpace($directory)) { throw 'winget completed but FFmpeg and ffprobe were not detected.' }
     }
@@ -52,8 +56,9 @@ function Windows70RemoveFfmpeg {
         return
     }
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'winget is not available; cannot remove FFmpeg.' }
-    & winget.exe uninstall --id Gyan.FFmpeg --exact --scope user --source winget --silent --accept-source-agreements --disable-interactivity | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw ('winget failed to remove FFmpeg with exit code {0}.' -f $LASTEXITCODE) }
+    $result = EnsureWinget -ArgumentList @('uninstall', '--id', 'Gyan.FFmpeg', '--exact', '--scope', 'user', '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
+    foreach ($line in $result.Output) { Write-Output ([string]$line) }
+    if ($result.ExitCode -ne 0) { throw ('winget failed to remove FFmpeg with exit code {0}.' -f $result.ExitCode) }
     EnsureProp -Operation Remove -Key 'installed/ffmpeg/owned'
 }
 

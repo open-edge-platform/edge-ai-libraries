@@ -60,6 +60,18 @@ using System.Windows.Forms;
 
 public sealed class OepCliProgressWindow
 {
+    private sealed class ProgressForm : Form
+    {
+        protected override CreateParams CreateParams
+        {
+            get {
+                CreateParams parameters = base.CreateParams;
+                parameters.ClassStyle |= 0x0200;
+                return parameters;
+            }
+        }
+    }
+
     public sealed class Frame
     {
         public string[] Names = new string[0];
@@ -200,7 +212,7 @@ public sealed class OepCliProgressWindow
     private void Show(string command, string logPath)
     {
         uiThreadId = GetCurrentThreadId();
-        form = new Form();
+        form = new ProgressForm();
         form.Text = "Open Edge Platform Installer";
         form.Name = "OepProgressWindow";
         form.Icon = SystemIcons.Application;

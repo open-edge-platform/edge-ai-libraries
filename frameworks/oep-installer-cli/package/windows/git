@@ -25,7 +25,7 @@ function Windows05InstallGit {
     if (-not $wasInstalled) {
         EnsureProp -Operation Set -Key 'installed/git/owned' -Value 'Git.Git'
     }
-    $wingetResult = EnsureSudo -FilePath 'winget.exe' -ArgumentList $wingetArguments
+    $wingetResult = EnsureWinget -Elevated -ArgumentList $wingetArguments
     foreach ($line in $wingetResult.Output) { Write-Output ([string]$line) }
     if ($wingetResult.ExitCode -ne 0) {
         throw 'winget failed to install Git.'
@@ -49,7 +49,7 @@ function Windows05RemoveGit {
         throw 'winget is not available; cannot remove Git installed by the OEP installer.'
     }
 
-    $wingetResult = EnsureSudo -FilePath 'winget.exe' -ArgumentList @('uninstall', '--id', 'Git.Git', '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+    $wingetResult = EnsureWinget -Elevated -ArgumentList @('uninstall', '--id', 'Git.Git', '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
     foreach ($line in $wingetResult.Output) { Write-Output ([string]$line) }
     if ($wingetResult.ExitCode -ne 0) {
         throw 'winget failed to remove Git.'

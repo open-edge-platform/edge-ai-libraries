@@ -70,6 +70,8 @@ This directory contains common functions for coding OEP installer components.
 |[`EnsureSudo`](windows/ensure_sudo.ps1)|Check administrator status or run a command with elevation.|
 |[`EnsureTmpdir`](windows/ensure_tmpdir.ps1)|Create or remove a temporary directory with restricted access.|
 |[`EnsureTrap`](windows/ensure_trap.ps1)|Register temporary-path cleanup when PowerShell exits.|
+|[`EnsureWinget`](windows/ensure_winget.ps1)|Run Winget with `-ArgumentList` and optional `-Elevated`; return `ExitCode` and `Output`. Refresh the process PATH before execution and afterward, including failures, so subsequent verification and components can find installed tools.|
+|[`EnsureWingetRefreshPath`](windows/ensure_winget.ps1)|Merge saved machine/user PATH entries into the current process, preserving session-only entries and precedence. Deduplicate entries without modifying persistent environment settings.|
 
 
 

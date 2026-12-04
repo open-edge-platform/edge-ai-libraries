@@ -30,11 +30,11 @@ function VerifyOpenVino {
         return $false
     }
 
-    $output = @(& winget.exe list --id $Package.Id --exact --source winget --accept-source-agreements --disable-interactivity 2>&1)
-    if ($LASTEXITCODE -ne 0) {
+    $result = EnsureWinget -ArgumentList @('list', '--id', $Package.Id, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+    if ($result.ExitCode -ne 0) {
         return $false
     }
-    return (($output -join "`n") -match [regex]::Escape($Package.Id))
+    return (($result.Output -join "`n") -match [regex]::Escape($Package.Id))
 }
 
 function Windows70InstallOpenvino {
@@ -64,10 +64,9 @@ function Windows70InstallOpenvino {
         if (-not $wasInstalled) {
             EnsureProp -Operation Set -Key $package.OwnershipKey -Value $package.Id
         }
-        & winget.exe @wingetArguments 2>&1 | ForEach-Object {
-            if ($null -ne $_) { Write-Output ([string]$_) }
-        }
-        $installExitCode = $LASTEXITCODE
+        $result = EnsureWinget -ArgumentList $wingetArguments
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        $installExitCode = $result.ExitCode
         if ($installExitCode -ne 0) {
             throw ('Winget failed to install OpenVINO {0}.' -f $package.Version)
         }
@@ -100,11 +99,11 @@ function Windows70RemoveOpenvino {
     }
 
     $wingetArguments = @('uninstall', '--id', $package.Id, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
-    $uninstallOutput = @(& winget.exe @wingetArguments 2>&1)
-    foreach ($line in $uninstallOutput) {
+    $result = EnsureWinget -ArgumentList $wingetArguments
+    foreach ($line in $result.Output) {
         if ($null -ne $line) { Write-Output ([string]$line) }
     }
-    if ($LASTEXITCODE -ne 0) {
+    if ($result.ExitCode -ne 0) {
         throw ('Winget failed to remove OpenVINO {0}.' -f $package.Version)
     }
     EnsureProp -Operation Remove -Key $package.OwnershipKey
