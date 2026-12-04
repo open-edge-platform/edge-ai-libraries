@@ -22,6 +22,9 @@ function Windows05InstallGit {
     if ($reinstall) {
         $wingetArguments += '--force'
     }
+    if (-not $wasInstalled) {
+        EnsureProp -Operation Set -Key 'installed/git/owned' -Value 'Git.Git'
+    }
     $wingetResult = EnsureSudo -FilePath 'winget.exe' -ArgumentList $wingetArguments
     foreach ($line in $wingetResult.Output) { Write-Output ([string]$line) }
     if ($wingetResult.ExitCode -ne 0) {
@@ -29,9 +32,6 @@ function Windows05InstallGit {
     }
     if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
         throw 'Winget completed but Git was not detected.'
-    }
-    if (-not $wasInstalled) {
-        EnsureProp -Operation Set -Key 'installed/git/owned' -Value 'Git.Git'
     }
 }
 

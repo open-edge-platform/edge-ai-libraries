@@ -35,13 +35,13 @@ function Windows05InstallPython3 {
         Write-Output '@@HIGHLIGHT Installing Python 3.12.10 (64-bit)'
         $wingetArguments = @('install', '--id', 'Python.Python.3.12', '--exact', '--version', '3.12.10', '--architecture', 'x64', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
         if ($reinstall) { $wingetArguments += '--force' }
+        if (-not $wasInstalled) {
+            EnsureProp -Operation Set -Key 'installed/python3/owned' -Value 'true'
+        }
         $result = EnsureSudo -FilePath 'winget.exe' -ArgumentList $wingetArguments
         foreach ($line in $result.Output) { Write-Output ([string]$line) }
         if ($result.ExitCode -ne 0) {
             throw ('winget failed to install Python 3.12.10 with exit code {0}.' -f $result.ExitCode)
-        }
-        if (-not $wasInstalled) {
-            EnsureProp -Operation Set -Key 'installed/python3/owned' -Value 'true'
         }
         $executable = GetPython3Executable
         if ([string]::IsNullOrWhiteSpace($executable)) {

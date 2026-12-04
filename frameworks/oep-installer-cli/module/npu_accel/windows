@@ -69,12 +69,12 @@ function Windows40InstallNpuAccel {
         }
 
         Write-Output ('@@STEP 45 Installing Intel NPU driver {0}' -f $package.Version)
+        EnsureProp -Operation Set -Key $package.OwnershipKey -Value 'true'
         $installerResult = EnsureSudo -FilePath $installerPath -ArgumentList @('-s', '--no-restart')
         foreach ($line in $installerResult.Output) { Write-Output ([string]$line) }
         if ($installerResult.ExitCode -notin @(0, 3010)) {
             throw ('Intel NPU driver installer failed with exit code {0}.' -f $installerResult.ExitCode)
         }
-        EnsureProp -Operation Set -Key $package.OwnershipKey -Value 'true'
         if ($installerResult.ExitCode -eq 3010) {
             throw 'Intel NPU driver installation requires a restart. Restart Windows and rerun the install command before continuing with dependent modules.'
         }

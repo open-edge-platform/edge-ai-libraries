@@ -647,7 +647,7 @@ function ActHelper {
                 $ErrorActionPreference = $previousErrorActionPreference
             }
         }
-    } | ActSequentialLogs -ProjectPath $projectPath -CommandLine $commandLine
+    } | ActSequentialLogs -ProjectPath $projectPath -CommandLine $commandLine -Components @($resolvedModuleNames)
     }
     catch {
         if ($_.Exception -isnot [System.Management.Automation.PipelineStoppedException]) {
