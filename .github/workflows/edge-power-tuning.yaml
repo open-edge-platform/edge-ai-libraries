@@ -28,6 +28,9 @@ on:
 permissions:
   contents: read
 
+env:
+  REVISION: ${{ inputs.revision || 'dev' }}
+
 defaults:
   run:
     working-directory: tools/edge-power-tuning
@@ -60,8 +63,6 @@ jobs:
         run: sudo make build-deps
 
       - name: Build package
-        env:
-          REVISION: ${{ inputs.revision || '1' }}
         run: make deb REVISION="$REVISION"
 
       - name: Upload package
@@ -92,7 +93,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TARGET: ${{ github.sha }}
         run: |
-          VERSION=$(ls ./*.deb | sed -E 's/.*_([0-9.]+)-[0-9]+_amd64\.deb/\1/')
+          VERSION=$(dpkg-deb -f ./*.deb Version | sed 's/-[^-]*$//')
           TAG="edge-power-tuning-v${VERSION}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" ./*.deb --clobber
