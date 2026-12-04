@@ -6,7 +6,21 @@ configure_physical_ai_studio () {
   pais_pid_file="$pais_run_dir/physicalai-studio.pid"
   pais_log_file="$pais_run_dir/physicalai-studio.logs"
   pais_device_file="$pais_run_dir/.device"
+  pais_otel_min=1.46.1
+  pais_with=("opentelemetry-api>=$pais_otel_min" "opentelemetry-sdk>=$pais_otel_min")
   used_ports=(7860)
+}
+
+# installed opentelemetry-api meets the minimum known-good release
+verify_physical_ai_studio_otel () {
+  local dist otel=""
+  # the installed version is part of the package metadata directory name
+  for dist in "$(uv tool dir 2> /dev/null)/$pais_pkg"/lib/python3*/site-packages/opentelemetry_api-*.dist-info; do
+    [ -d "$dist" ] || continue
+    otel="${dist##*/opentelemetry_api-}"
+    otel="${otel%.dist-info}"
+  done
+  [ -n "$otel" ] && [ "$(printf '%s\n' "$pais_otel_min" "$otel" | sort -V | head -n 1)" = "$pais_otel_min" ]
 }
 
 # Reuse the saved PyTorch device build unless the user selects another device.
@@ -36,7 +50,8 @@ verify_physical_ai_studio () {
   configure_uv
   [ -x "$pais_bin" ] && \
   [ "$(cat "$pais_device_file" 2> /dev/null)" = "$pais_extra" ] && \
-  uv tool list 2> /dev/null | grep -q -E "^$pais_pkg v${pais_version//./\\.}( |$)"
+  uv tool list 2> /dev/null | grep -q -E "^$pais_pkg v${pais_version//./\\.}( |$)" && \
+  verify_physical_ai_studio_otel
 }
 
 debian_90_install_physical_ai_studio () {
@@ -55,6 +70,7 @@ debian_90_install_physical_ai_studio () {
     echo "Installing ${pais_pkg}[${pais_extra}]==${pais_version} (PyTorch ${pais_extra} build; this may take a while)..."
     uv tool install --reinstall --python 3.12 \
       --index "$pais_index" --index-strategy unsafe-best-match \
+      $(printf -- '--with %s ' "${pais_with[@]}") \
       "${pais_pkg}[${pais_extra}]==${pais_version}" || {
       echo "Could not install $pais_pkg." 1>&2
       return 3
@@ -95,7 +111,7 @@ debian_90_start_physical_ai_studio () {
   echo $! > "$pais_pid_file"
   disown $! 2> /dev/null || true
 
-  local pid i ready=0
+  local pid i code ready=0
   pid="$(cat "$pais_pid_file")"
   for i in $(seq 1 60); do
     if ! kill -0 "$pid" > /dev/null 2>&1; then
@@ -103,7 +119,15 @@ debian_90_start_physical_ai_studio () {
       rm -f "$pais_pid_file"
       return 3
     fi
-    curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${used_ports[0]}/" && { ready=1; break; }
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${used_ports[0]}/" || true)"
+    case "$code" in
+    [23]??) ready=1; break ;;
+    5??)
+      echo "Physical AI Studio returned HTTP $code. See $pais_log_file" 1>&2
+      debian_90_stop_physical_ai_studio "$@" || true
+      return 3
+      ;;
+    esac
     sleep 2
   done
   if [ $ready -eq 0 ]; then

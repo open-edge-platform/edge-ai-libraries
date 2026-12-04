@@ -6,6 +6,7 @@ configure_autonomous_mobile_robot () {
     amr_sdk_pkg=ros-$ros_distro-robotics-sdk-complete
   fi
   amr_slam_pkgs=(ros-$ros_distro-collab-slam-lze ros-$ros_distro-collab-slam-avx2 ros-$ros_distro-collab-slam-sse)
+  amr_rvc_pkgs=(ros-$ros_distro-rvc-simulation ros-$ros_distro-rvc ros-$ros_distro-robot-config ros-$ros_distro-robot-config-plugins)
   # Collaborative SLAM is not published for ROS 2 Lyrical yet
   [ "$ros_distro" != lyrical ] || amr_slam_pkgs=()
 }
@@ -65,7 +66,12 @@ debian_90_install_autonomous_mobile_robot () {
       ensure_sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-12 60 --slave /usr/bin/g++ g++ /usr/bin/g++-12
     fi
 
+    local rvc_preinstalled=false
+    ! ensure_apt_is_installed "${amr_rvc_pkgs[0]}" || rvc_preinstalled=true
     ensure_apt install --allow-downgrades -y "$amr_sdk_pkg"
+    if [ "$rvc_preinstalled" = false ] && ensure_apt_is_installed "${amr_rvc_pkgs[0]}"; then
+      ensure_prop set installed/autonomous_mobile_robot/rvc_pulled true
+    fi
 
     verify_autonomous_mobile_robot "$@"
   fi
@@ -87,6 +93,10 @@ debian_90_remove_autonomous_mobile_robot () {
   if ensure_apt_is_installed ros-$ros_distro-robotics-sdk || ensure_apt_is_installed ros-$ros_distro-robotics-sdk-complete; then
     ensure_apt remove -y \
       ros-$ros_distro-robotics-sdk ros-$ros_distro-robotics-sdk-complete "${amr_slam_pkgs[@]}" || true
+    if [ "$(ensure_prop get installed/autonomous_mobile_robot/rvc_pulled)" = "true" ]; then
+      ensure_apt remove -y "${amr_rvc_pkgs[@]}" || true
+      ensure_prop remove installed/autonomous_mobile_robot/rvc_pulled
+    fi
     verify_robotics_in_use_ros_openvino || remove_osrf_gazebo_ros2
     remove_oneapi_ros_openvino
     remove_ffmpeg_ros_openvino
