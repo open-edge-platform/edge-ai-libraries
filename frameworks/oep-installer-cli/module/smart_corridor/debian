@@ -103,7 +103,7 @@ debian_90_start_smart_corridor () {
   fi
 
   echo "@@HIGHLIGHT URL: https://$(ensure_ip)"
-  echo "@@HIGHLIGHT admin password: ${workspace/#"$HOME"/"~"}/metro-vision-ai-app-recipe/smart-corridor/src/secrets/supass"
+  echo "@@HIGHLIGHT admin password: $SUPASS"
 }
 
 debian_90_stop_smart_corridor () {
