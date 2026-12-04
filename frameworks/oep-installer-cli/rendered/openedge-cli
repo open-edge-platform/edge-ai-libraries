@@ -6870,7 +6870,7 @@ debian_90_install_smart_tolling ()
         echo "@@ATTENTION @@BR";
         echo "@@ATTENTION Install videos and scenes following document:";
         echo "@@ATTENTION ${repository%.git}/";
-        echo "@@ATTENTION blob/main/metro-vision-ai-app-recipe/smart-tolling/";
+        echo "@@ATTENTION blob/$version/metro-vision-ai-app-recipe/smart-tolling/";
         echo "@@ATTENTION docs/user-guide/get-started/bring-your-own-data.md";
         echo "@@ATTENTION @@BR";
         echo "@@ATTENTION RUN '$installer_name start' to resume setup.";
