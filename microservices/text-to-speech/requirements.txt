@@ -34,3 +34,8 @@ torchaudio==2.11.0+cpu
 # kokoro-onnx) for reproducible builds.
 kokoro-onnx==0.6.1
 onnxruntime==1.20.1
+
+# Phonon 31M TTS (ptts: Rust, CPU, MIT or Apache-2.0, no espeak-ng). The model
+# and voice files are fetched at pinned revisions on first use, see
+# utils/ensure_phonon.py.
+ptts==0.7.1

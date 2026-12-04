@@ -56,7 +56,9 @@ class SpeechRequest(BaseModel):
             self._validate_for_qwen(model_variant)
             return
 
-        if "kokoro" in configured_model_normalized:
+        if "kokoro" in configured_model_normalized or "phonon" in configured_model_normalized:
+            # Phonon follows the same rule: English only, and an unknown voice
+            # falls back to the configured default at synthesis time.
             self._validate_for_kokoro()
 
     def _validate_for_kokoro(self) -> None:
