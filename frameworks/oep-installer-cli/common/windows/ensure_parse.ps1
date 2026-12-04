@@ -1,19 +1,20 @@
 Set-StrictMode -Version 2.0
 
 function EnsureParseModuleOptions {
-    param([string]$Module)
+    param([string]$Module, [string[]]$Arguments = @())
 
-    $scope = Get-Variable -Name 'openEdgeOptionScope' -ValueOnly -ErrorAction SilentlyContinue
-    if ($null -eq $scope) { return }
-    $active = $false
-    foreach ($argument in @($scope.Arguments)) {
-        if ($argument.StartsWith('--') -and ($scope.Names -contains $argument.Substring(2))) {
-            $active = ($argument -eq ('--' + $Module))
-        }
-        elseif ($active) {
-            Write-Output $argument
-        }
+    $prefix = New-Object System.Collections.ArrayList
+    foreach ($argument in $Arguments) {
+        if ($argument -eq '--') { break }
+        [void]$prefix.Add($argument)
     }
+    $scope = Get-Variable -Name 'openEdgeOptionScope' -ValueOnly -ErrorAction SilentlyContinue
+    $moduleArguments = @()
+    if ($null -ne $scope) {
+        $parts = ActExtractArgs -Context $scope -ModuleName $Module -ResolvedModules @() -Arguments @($scope.Arguments)
+        $moduleArguments = @($parts.ModuleArgs)
+    }
+    return @($prefix) + @('--') + @($moduleArguments)
 }
 
 function EnsureParseOption {
