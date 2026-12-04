@@ -24,9 +24,13 @@ RUN poetry config virtualenvs.create false \
     && poetry install --only=main --no-root \
     && poetry cache clear pypi --all
 
-# Download NLTK data(stopwords + punkt_tab); NLTK >= 3.9 and LlamaIndex's SentenceSplitter need punkt_tab
-RUN mkdir -p /opt/share/nltk_data \
- && python -m nltk.downloader --quiet --exit-on-error -d /opt/share/nltk_data stopwords punkt_tab
+# Set only when building behind a proxy: --build-arg NLTK_ALLOW_PROXIED_URLOPEN=1
+ARG NLTK_ALLOW_PROXIED_URLOPEN
+
+# The nltk.downloader CLI exits 0 on failed downloads, so use the API and verify with data.find
+RUN python -c "import nltk; \
+[nltk.download(p, download_dir='/opt/share/nltk_data', raise_on_error=True) for p in ('stopwords', 'punkt_tab')]; \
+nltk.data.find('corpora/stopwords'); nltk.data.find('tokenizers/punkt_tab')"
 
 FROM python:3.11-slim AS runtime
 
