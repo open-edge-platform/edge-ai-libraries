@@ -61,6 +61,9 @@ function Windows70InstallOpenvino {
             $wingetArguments += '--force'
         }
         Write-Output ('@@STEP 20 Installing OpenVINO {0} with Winget' -f $package.Version)
+        if (-not $wasInstalled) {
+            EnsureProp -Operation Set -Key $package.OwnershipKey -Value $package.Id
+        }
         & winget.exe @wingetArguments 2>&1 | ForEach-Object {
             if ($null -ne $_) { Write-Output ([string]$_) }
         }
@@ -71,9 +74,6 @@ function Windows70InstallOpenvino {
         Write-Output '@@STEP 60 Verifying OpenVINO installation'
         if (-not (VerifyOpenVino -Package $package)) {
             throw ('Winget completed but OpenVINO {0} was not detected.' -f $package.Version)
-        }
-        if (-not $wasInstalled) {
-            EnsureProp -Operation Set -Key $package.OwnershipKey -Value $package.Id
         }
         Write-Output ('OpenVINO {0} installed successfully.' -f $package.Version)
     }

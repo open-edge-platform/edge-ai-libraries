@@ -20,7 +20,7 @@ function GetFfmpegDirectory {
     return $null
 }
 
-function Windows05InstallFfmpeg {
+function Windows70InstallFfmpeg {
     param([string[]]$Arguments)
 
     $directory = GetFfmpegDirectory
@@ -35,16 +35,16 @@ function Windows05InstallFfmpeg {
         Write-Output '@@HIGHLIGHT Installing FFmpeg 9.1 for the current user'
         $wingetArguments = @('install', '--id', 'Gyan.FFmpeg', '--exact', '--version', '9.1', '--architecture', 'x64', '--scope', 'user', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
         if (EnsureParseReinstall -Arguments $Arguments) { $wingetArguments += '--force' }
+        if (-not $wasInstalled) { EnsureProp -Operation Set -Key 'installed/ffmpeg/owned' -Value 'true' }
         & winget.exe @wingetArguments | Out-Host
         if ($LASTEXITCODE -ne 0) { throw ('winget failed to install FFmpeg with exit code {0}.' -f $LASTEXITCODE) }
-        if (-not $wasInstalled) { EnsureProp -Operation Set -Key 'installed/ffmpeg/owned' -Value 'true' }
         $directory = GetFfmpegDirectory
         if ([string]::IsNullOrWhiteSpace($directory)) { throw 'winget completed but FFmpeg and ffprobe were not detected.' }
     }
     $env:Path = (@($directory) + @($env:Path -split ';' | Where-Object { $_ -and $_ -ne $directory })) -join ';'
 }
 
-function Windows05RemoveFfmpeg {
+function Windows70RemoveFfmpeg {
     param([string[]]$Arguments)
 
     if ((EnsureProp -Operation Get -Key 'installed/ffmpeg/owned') -ne 'true') {
@@ -57,7 +57,7 @@ function Windows05RemoveFfmpeg {
     EnsureProp -Operation Remove -Key 'installed/ffmpeg/owned'
 }
 
-function Windows05SbomFfmpeg {
+function Windows70SbomFfmpeg {
     param([string[]]$Arguments)
 
     EnsureSbomFormat -Key 'component' -Values @('ffmpeg')

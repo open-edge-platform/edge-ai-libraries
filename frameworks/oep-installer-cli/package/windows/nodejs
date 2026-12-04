@@ -51,13 +51,13 @@ function Windows05InstallNodejs {
         Write-Output '@@HIGHLIGHT Installing Node.js LTS 26.14.0 (64-bit) and npm'
         $wingetArguments = @('install', '--id', 'OpenJS.NodeJS.LTS', '--exact', '--version', '26.14.0', '--architecture', 'x64', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
         if ($reinstall) { $wingetArguments += '--force' }
+        if (-not $wasInstalled) {
+            EnsureProp -Operation Set -Key 'installed/nodejs/owned' -Value 'true'
+        }
         $result = EnsureSudo -FilePath 'winget.exe' -ArgumentList $wingetArguments
         foreach ($line in $result.Output) { Write-Output ([string]$line) }
         if ($result.ExitCode -ne 0) {
             throw ('winget failed to install Node.js LTS with exit code {0}.' -f $result.ExitCode)
-        }
-        if (-not $wasInstalled) {
-            EnsureProp -Operation Set -Key 'installed/nodejs/owned' -Value 'true'
         }
         $installation = GetNodejsInstallation
         if ($null -eq $installation -or -not $installation.Compatible) {

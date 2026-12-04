@@ -73,9 +73,9 @@ function Windows90InstallSmartClassroom {
             $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
             if ($actualHash -ne $package.InstallerSha256) { throw 'Smart Classroom installer SHA-256 mismatch.' }
             Write-Output '@@STEP 45 Installing Smart Classroom for the current user'
+            if (-not $wasInstalled) { EnsureProp -Operation Set -Key 'installed/smart_classroom/owned' -Value 'true' }
             $result = Start-Process -FilePath $installerPath -ArgumentList @('/S', '/currentuser') -Wait -PassThru -ErrorAction Stop
             if ($result.ExitCode -ne 0) { throw ('Smart Classroom installer failed with exit code {0}.' -f $result.ExitCode) }
-            if (-not $wasInstalled) { EnsureProp -Operation Set -Key 'installed/smart_classroom/owned' -Value 'true' }
             if (-not (VerifySmartClassroom -Package $package)) { throw 'Smart Classroom installation verification failed.' }
         }
         finally { EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null }
