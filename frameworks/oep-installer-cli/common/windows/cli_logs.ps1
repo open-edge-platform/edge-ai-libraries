@@ -318,14 +318,29 @@ public sealed class OepCliProgressWindow
             TimeSpan duration = (frame.Completed ? frame.UpdatedAt : DateTime.UtcNow) - frame.StartedAt.ToUniversalTime();
             elapsed.Text = duration.TotalHours >= 1 ? duration.ToString(@"hh\:mm\:ss") : duration.ToString(@"mm\:ss");
             string message = String.Join("  ", frame.Highlights);
-            if (frame.Attention.Length > 0 && (frame.AttentionUntil == 0 || DateTimeOffset.UtcNow.ToUnixTimeSeconds() < frame.AttentionUntil)) {
+            bool attentionActive = frame.Attention.Length > 0 && (frame.AttentionUntil == 0 || DateTimeOffset.UtcNow.ToUnixTimeSeconds() < frame.AttentionUntil);
+            if (attentionActive) {
                 string[] notices = (string[])frame.Attention.Clone();
                 if (frame.AttentionUntil > 0 && frame.AttentionCountdown >= 0 && frame.AttentionCountdown < notices.Length) {
                     long seconds = Math.Max(0, frame.AttentionUntil - DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                     notices[frame.AttentionCountdown] = frame.AttentionFormat.Replace("%s", TimeSpan.FromSeconds(seconds).ToString(@"mm\:ss"));
                 }
-                message = String.Join("  ", notices);
+                List<string> visibleNotices = new List<string>();
+                foreach (string notice in notices) if (!String.IsNullOrWhiteSpace(notice)) visibleNotices.Add(notice);
+                message = String.Join(Environment.NewLine, visibleNotices.ToArray());
             }
+            int attentionHeight = 44;
+            if (attentionActive) {
+                Size measured = TextRenderer.MeasureText(message, attention.Font, new Size(Math.Max(100, attention.ClientSize.Width - 24), 0), TextFormatFlags.WordBreak);
+                attentionHeight = Math.Min(300, Math.Max(96, measured.Height + 24));
+            }
+            int heightChange = attentionHeight - (int)layout.RowStyles[6].Height;
+            if (heightChange != 0) {
+                layout.RowStyles[6].Height = attentionHeight;
+                form.ClientSize = new Size(form.ClientSize.Width, form.ClientSize.Height + heightChange);
+            }
+            attention.Padding = attentionActive ? new Padding(12) : Padding.Empty;
+            attention.BackColor = attentionActive ? ColorTranslator.FromHtml(dark ? "#3C3E42" : "#FFF8E6") : Color.Transparent;
             attention.Text = message;
             attention.ForeColor = failed > 0 ? failure : accent;
             tips.SetToolTip(attention, message);
