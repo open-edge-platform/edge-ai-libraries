@@ -258,6 +258,10 @@ export const Pipelines = () => {
 
   const [stopPerformanceTest, { isLoading: isStopping }] =
     useStopPerformanceTestJobMutation();
+  // Refs block a second click in the same tick, before React re-renders the button as disabled.
+  const runInFlightRef = useRef(false);
+  const stopInFlightRef = useRef(false);
+  const [isStartingRun, setIsStartingRun] = useState(false);
   const [convertSimpleToAdvanced] = useConvertSimpleToAdvancedMutation();
   const [updateVariant] = useUpdateVariantMutation();
 
@@ -454,7 +458,7 @@ export const Pipelines = () => {
   };
 
   const handleRunPipeline = async () => {
-    if (!id || !variant) return;
+    if (!id || !variant || runInFlightRef.current) return;
 
     // Time Series pipelines don't use GStreamer — just show the output panel
     if (data?.tags?.includes("Time Series")) {
@@ -467,6 +471,9 @@ export const Pipelines = () => {
     setCompletedVideoPath(null);
     setShowDetailsPanel(true);
     setSelectedNode(null);
+
+    runInFlightRef.current = true;
+    setIsStartingRun(true);
 
     try {
       const hasCameraInput = containsCameraInput(currentNodes);
@@ -549,12 +556,16 @@ export const Pipelines = () => {
         handleApiError(error, "Failed to start pipeline");
       }
       console.error("Failed to start pipeline:", error);
+    } finally {
+      runInFlightRef.current = false;
+      setIsStartingRun(false);
     }
   };
 
   const handleStopPipeline = async () => {
-    if (!jobStatus?.id) return;
+    if (!jobStatus?.id || stopInFlightRef.current) return;
 
+    stopInFlightRef.current = true;
     try {
       await stopPerformanceTest({
         jobId: jobStatus.id,
@@ -563,6 +574,8 @@ export const Pipelines = () => {
     } catch (error) {
       handleApiError(error, "Failed to stop pipeline");
       console.error("Failed to stop pipeline:", error);
+    } finally {
+      stopInFlightRef.current = false;
     }
   };
 
@@ -1092,7 +1105,7 @@ export const Pipelines = () => {
                   <span className="inline-flex">
                     <RunPipelineButton
                       onRun={handleRunPipeline}
-                      isRunning={isPipelineRunning}
+                      isRunning={isPipelineRunning || isStartingRun}
                       disabled
                     />
                   </span>
@@ -1118,7 +1131,7 @@ export const Pipelines = () => {
             ) : (
               <RunPipelineButton
                 onRun={handleRunPipeline}
-                isRunning={isPipelineRunning}
+                isRunning={isPipelineRunning || isStartingRun}
               />
             )}
             <PipelineActionsMenu
