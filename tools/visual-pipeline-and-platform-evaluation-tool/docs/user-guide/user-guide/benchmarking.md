@@ -14,7 +14,9 @@ ViPPET provides two benchmarking modes for evaluating AI inference pipeline perf
 
   Both modes share a common execution configuration and report results through the same job management system.
 
-- **Benchmark Suites** - Run prepared suites containing set of performance tests of predefined pipelines.
+- **Benchmark Suites** - Run prepared suites containing set of performance tests of predefined pipelines. Each test
+  reports FPS, resource usage, power and, by default, end-to-end pipeline latency (max, avg, min, with standard
+  deviations).
 
 For detailed instructions, see:
 
@@ -33,7 +35,7 @@ For detailed instructions, see:
 | **Stream Rate**     | Percentage of total streams allocated to each pipeline in classic density mode (must sum to 100%)           |
 | **Fixed Streams**   | Pinned stream count for one pipeline in mixed density mode; the other pipeline is incremented by the search |
 | **Output Mode**     | Controls whether output video is saved to file, streamed live, or disabled                                  |
-| **Latency Metrics** | Optional end-to-end pipeline latency measurement (avg/min/max) reported per interval                        |
+| **Latency Metrics** | End-to-end latency (avg/min/max); optional in tests, collected by default in benchmark suites               |
 
 ## Workflow overview
 

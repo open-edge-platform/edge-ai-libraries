@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-.PHONY: tests-image tests-run image dirs decoder encoder run rm dlstreamer-up dlstreamer-down certs certs-trust certs-clean fuzz-services pull-model
+.PHONY: tests-image tests-run image dirs decoder encoder run rm dlstreamer-up dlstreamer-down certs certs-trust certs-clean fuzz-services pull-model check-openapi-specs
 
 .DEFAULT_GOAL := image
 
@@ -27,6 +27,8 @@ tests-image: ## Build the Docker images for tests
 	docker build -t image-pipeline-tests -f Dockerfile.test .
 	git restore .dockerignore
 
+# if test images are not present in the folder, following command can pull images from the specified source
+# python3 tests/sample_data/fetch_sample_data.py --count 10 --source picsum --output-dir tests/fixtures/sample_images
 tests-run: ## Run the tests inside the container
 	docker run --rm image-pipeline-tests
 
@@ -56,12 +58,13 @@ clean: ## Tear down the running containers and remove orphans
 	NPU_RENDER_GID=0 docker compose --profile npu down --remove-orphans
 
 pull-model: dirs ## Downloads yolov8m and change it to OpenVINO format.
-	pip install -r requirements.txt
+	python3.10 -m venv .venv
+	. .venv/bin/activate && pip install -r requirements.txt
 	mkdir -p "$(MODEL_DIR)"
 	curl -fL "$(YOLO_MODEL_URL)" -o "$(MODEL_DIR)/$(YOLO_MODEL_NAME).pt"
 	rm -rf "$(YOLO_MODEL_OUT_DIR)"
 	rm -rf "src/datasets/coco8"
-	python3 -c "from ultralytics import YOLO; YOLO('$(MODEL_DIR)/$(YOLO_MODEL_NAME).pt').export(format='openvino', int8=True)"
+	. .venv/bin/activate && python -c "from ultralytics import YOLO; YOLO('$(MODEL_DIR)/$(YOLO_MODEL_NAME).pt').export(format='openvino', int8=True)"
 	mv "$(YOLO_MODEL_OUT_DIR)/$(YOLO_MODEL_NAME).xml" "$(YOLO_MODEL_OUT_DIR)/best.xml"
 	mv "$(YOLO_MODEL_OUT_DIR)/$(YOLO_MODEL_NAME).bin" "$(YOLO_MODEL_OUT_DIR)/best.bin"
 	rm "$(MODEL_DIR)/$(YOLO_MODEL_NAME).pt"
@@ -94,6 +97,9 @@ fuzz-services: image dirs ## Fuzz the encoder/decoder REST services using RESTle
 			--no_ssl \
 			--no_results_analyzer || exit 1; \
 	done
+
+check-openapi-specs: dirs ## Deploy encoder/decoder and fail if their live OpenAPI spec drifted from docs/
+	./scripts/check_openapi_specs.sh
 
 help: ## Show this help
 	@awk ' \

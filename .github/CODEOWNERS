@@ -149,19 +149,22 @@ README.md           @xwu2intel @open-edge-platform/open-edge-platform-docs-write
 # the main folder lacks codeowners, needs resolution
 # /tools/npu-monitor-tool/
 
-/tools/visual-pipeline-and-platform-evaluation-tool/           @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya
-/tools/visual-pipeline-and-platform-evaluation-tool/docs/      @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya @open-edge-platform/open-edge-platform-docs-write
-/tools/visual-pipeline-and-platform-evaluation-tool/README.md  @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya @open-edge-platform/open-edge-platform-docs-write
+/tools/visual-pipeline-and-platform-evaluation-tool/           @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya @michalad1
+/tools/visual-pipeline-and-platform-evaluation-tool/docs/      @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya @michalad1 @open-edge-platform/open-edge-platform-docs-write
+/tools/visual-pipeline-and-platform-evaluation-tool/README.md  @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya @michalad1 @open-edge-platform/open-edge-platform-docs-write
 
-/tools/vippet-portal/                                          @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya
-/tools/vippet-portal/README.md                                 @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya @open-edge-platform/open-edge-platform-docs-write
+/tools/vippet-portal/                                          @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya @michalad1
+/tools/vippet-portal/README.md                                 @KaliszWiktoria @dlemiech @staszczuk @grey-eminence @kkepka @piotrgrubicki @LenaRudaya @michalad1 @open-edge-platform/open-edge-platform-docs-write
 
 /tools/genai-applications-sizing/                              @bharagha @rudra-intel @madhuri-rai07 @hteeyeoh
 
 # ============================================================================
 # Frameworks
 # ============================================================================
-/frameworks/agent-harness-install/                      @vinayg-intel @bharagha @shahmitu
+/frameworks/agent-harness-install/                       @vinayg-intel @bharagha @shahmitu
+/frameworks/agent-harness-install/docs/                  @vinayg-intel @bharagha @shahmitu @open-edge-platform/open-edge-platform-docs-write
+/frameworks/agent-harness-install/README.md              @vinayg-intel @bharagha @shahmitu @open-edge-platform/open-edge-platform-docs-write
+
 /frameworks/edgedevice-enablement-framework/             @chinthap @ANUSHABHASKAR @mutra-vamsi
 /frameworks/edgedevice-enablement-framework/docs/        @chinthap @ANUSHABHASKAR @mutra-vamsi @k-mochi  @open-edge-platform/open-edge-platform-docs-write
 /frameworks/edgedevice-enablement-framework/README.md    @chinthap @ANUSHABHASKAR @mutra-vamsi @k-mochi  @open-edge-platform/open-edge-platform-docs-write

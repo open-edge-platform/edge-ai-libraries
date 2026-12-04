@@ -47,6 +47,15 @@ be aware of:
   ingress/gateway) unless you explicitly set `HTTPS=true` — see
   [environment-variables.md](./docs/user-guide/get-started/environment-variables.md)
   and the [HTTPS how-to guide](./docs/user-guide/advanced-guide/detailed_usage/how-to-advanced/https/dlstreamer_pipeline_server_https.md).
+- **`source`/`destination` file paths are restricted to `/home/pipeline-server/resources`
+  inside the container.** Any `file://` URI or file-type destination path
+  (`destination.metadata.path`) outside that directory is rejected, to prevent a
+  client from reading/writing arbitrary files on the container filesystem. If you
+  previously mounted your own video/image/model folder at a different container
+  path, remount it under `/home/pipeline-server/resources` instead (e.g.
+  `- /your/host/folder:/home/pipeline-server/resources/your-folder` in
+  `docker-compose.yml`) and update any `file://` references in your requests to
+  match the new container path.
 
 ## Prerequisites For Target System
 
@@ -178,7 +187,7 @@ Now you have successfully run the Deep Learning Streamer Pipeline Server contain
 
 ## Build from source
 
-You can build either an optimized or an extended DL Streamer Pipeline Server image (for both Ubuntu22 and Ubuntu24) based on your use case. The extended image contains the OpenVINO Model API and ROS2 on top of the optimized image. The Geti SDK has not been included in DLSPS images since the 2026.3 release. Its upstream repository is archived and deprecated, is no longer maintained, supports Geti v2.x but not v3.0+, and reports known security issues. Geti-specific model download and inference features are therefore unavailable in these images.
+You can build either an optimized or an extended DL Streamer Pipeline Server image (for Ubuntu22, Ubuntu24 and Ubuntu26) based on your use case. The extended image contains the OpenVINO Model API and ROS2 on top of the optimized image. The Geti SDK has not been included in DLSPS images since the 2026.3 release. Its upstream repository is archived and deprecated, is no longer maintained, supports Geti v2.x but not v3.0+, and reports known security issues. Geti-specific model download and inference features are therefore unavailable in these images.
 
 > [!NOTE]
 > Ensure to set the right values in the [.env file](./docker/.env) for building
