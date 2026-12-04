@@ -7,7 +7,7 @@ import {
   buildPipeline,
   buildVariant,
   buildVideo,
-  fulfillJson,
+  mockDownloadStart,
   linearGraph,
   mockApi,
 } from "./fixtures/api";
@@ -30,14 +30,7 @@ test.describe("Pipeline editor - required input videos", () => {
       pipelines: [pipelineReading("traffic.mp4")],
       defaultRecordings: [buildDefaultRecording("traffic.mp4")],
     });
-    await page.route("**/api/v1/videos/download-default", (route) => {
-      state.defaultRecordings[0].status = "downloading";
-      return fulfillJson(
-        route,
-        { filename: "traffic.mp4", status: "queued" },
-        202,
-      );
-    });
+    await mockDownloadStart(page, state, "traffic.mp4");
 
     await page.goto(EDITOR_URL);
 

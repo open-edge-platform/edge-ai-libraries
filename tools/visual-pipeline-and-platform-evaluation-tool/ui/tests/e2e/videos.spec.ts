@@ -6,6 +6,7 @@ import {
   buildDefaultRecording,
   buildVideo,
   fulfillJson,
+  mockDownloadStart,
   mockApi,
 } from "./fixtures/api";
 
@@ -75,20 +76,13 @@ test.describe("Videos page - sample videos", () => {
     const state = await mockApi(page, {
       defaultRecordings: [buildDefaultRecording("street.mp4")],
     });
-    await page.route("**/api/v1/videos/download-default", (route) => {
-      state.defaultRecordings[0].status = "downloading";
-      return fulfillJson(
-        route,
-        { filename: "street.mp4", status: "queued" },
-        202,
-      );
-    });
+    await mockDownloadStart(page, state, "street.mp4");
     await page.route("**/api/v1/videos/convert-hevc", (route) => {
-      state.defaultRecordings[0].conversion_status = "unsupported";
+      state.defaultRecordings[0].conversion_status = "queued";
       return fulfillJson(route, {
         filename: "street.mp4",
         hevc_filename: "street_h265.mp4",
-        status: "unsupported",
+        status: "queued",
       });
     });
 
@@ -108,6 +102,7 @@ test.describe("Videos page - sample videos", () => {
 
     const conversionRequest = page.waitForRequest("**/videos/convert-hevc");
     state.defaultRecordings[0].status = "downloaded";
+    state.defaultRecordings[0].conversion_status = "queued";
     state.videos.push(buildVideo("street.mp4"));
 
     expect((await conversionRequest).postDataJSON()).toEqual({
@@ -116,23 +111,21 @@ test.describe("Videos page - sample videos", () => {
     await expect(
       page.getByText("Sample video download completed."),
     ).toBeVisible();
+    await expect(row.getByText("Converting", { exact: true })).toBeVisible();
+
+    state.defaultRecordings[0].conversion_status = "unsupported";
+
     await expect(page.getByText(HEVC_UNSUPPORTED_MESSAGE)).toBeVisible();
     await expect(row.getByText("Downloaded", { exact: true })).toBeVisible();
     await expect(row.getByText("1920x1080")).toBeVisible();
+    await expect(row.getByText("HEVC unsupported")).toBeVisible();
   });
 
   test("reports a failed download and allows a retry", async ({ page }) => {
     const state = await mockApi(page, {
       defaultRecordings: [buildDefaultRecording("street.mp4")],
     });
-    await page.route("**/api/v1/videos/download-default", (route) => {
-      state.defaultRecordings[0].status = "downloading";
-      return fulfillJson(
-        route,
-        { filename: "street.mp4", status: "queued" },
-        202,
-      );
-    });
+    await mockDownloadStart(page, state, "street.mp4");
 
     await page.goto("/videos");
 

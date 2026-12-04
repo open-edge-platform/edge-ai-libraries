@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, test } from "@playwright/test";
+import type { DensityTestSpec } from "../../src/api/api.generated";
 import {
   buildPipeline,
   buildVariant,
@@ -35,27 +36,38 @@ test.describe("Density tests - participation rates", () => {
     await page.goto("/tests/density");
 
     const classic = page.getByRole("tabpanel", { name: "Classic" });
-    const rates = classic.getByRole("spinbutton");
-    await expect(rates).toHaveCount(1);
-    await expect(rates.first()).toHaveValue("100");
+    const rows = classic.getByTestId("density-pipeline-row");
+    await expect(rows).toHaveCount(1);
+    const firstRow = rows.nth(0);
+    const firstRate = firstRow.getByRole("spinbutton", {
+      name: "Participation Rate",
+    });
+    await expect(firstRate).toHaveValue("100");
 
     await classic.getByRole("button", { name: "Add Pipeline" }).click();
-    await expect(rates).toHaveCount(2);
-    await expect(rates.nth(0)).toHaveValue("50");
-    await expect(rates.nth(1)).toHaveValue("50");
+    await expect(rows).toHaveCount(2);
+    const secondRow = rows.nth(1);
+    const secondRate = secondRow.getByRole("spinbutton", {
+      name: "Participation Rate",
+    });
+    await expect(firstRate).toHaveValue("50");
+    await expect(secondRate).toHaveValue("50");
 
     // Both rows point at the same pipeline - the case that used to update the wrong row.
-    await classic.getByRole("combobox").nth(2).click();
+    const secondPipeline = secondRow.getByRole("combobox", {
+      name: "Pipeline",
+    });
+    await secondPipeline.click();
     await page.getByRole("option", { name: "Pipeline A" }).click();
-    await expect(classic.getByRole("combobox").nth(2)).toHaveText("Pipeline A");
+    await expect(secondPipeline).toHaveText("Pipeline A");
 
-    await rates.nth(1).fill("30");
-    await expect(rates.nth(1)).toHaveValue("30");
-    await expect(rates.nth(0)).toHaveValue("70");
+    await secondRate.fill("30");
+    await expect(secondRate).toHaveValue("30");
+    await expect(firstRate).toHaveValue("70");
 
-    await rates.nth(0).fill("80");
-    await expect(rates.nth(0)).toHaveValue("80");
-    await expect(rates.nth(1)).toHaveValue("20");
+    await firstRate.fill("80");
+    await expect(firstRate).toHaveValue("80");
+    await expect(secondRate).toHaveValue("20");
 
     const runRequest = page.waitForRequest(
       (request) =>
@@ -64,12 +76,10 @@ test.describe("Density tests - participation rates", () => {
     );
     await page.getByRole("button", { name: "Run density test" }).click();
 
-    const body = (await runRequest).postDataJSON();
-    expect(
-      body.pipeline_density_specs.map(
-        (spec: { stream_rate: number }) => spec.stream_rate,
-      ),
-    ).toEqual([80, 20]);
+    const body = (await runRequest).postDataJSON() as DensityTestSpec;
+    expect(body.pipeline_density_specs.map((spec) => spec.stream_rate)).toEqual(
+      [80, 20],
+    );
   });
 
   test("a single pipeline always gets 100%", async ({ page }) => {
@@ -78,7 +88,9 @@ test.describe("Density tests - participation rates", () => {
     await page.goto("/tests/density");
 
     const classic = page.getByRole("tabpanel", { name: "Classic" });
-    const rate = classic.getByRole("spinbutton");
+    const rate = classic.getByRole("spinbutton", {
+      name: "Participation Rate",
+    });
     await rate.fill("40");
 
     await expect(rate).toHaveValue("100");

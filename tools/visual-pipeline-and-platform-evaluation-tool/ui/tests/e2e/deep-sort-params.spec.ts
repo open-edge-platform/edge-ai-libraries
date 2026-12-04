@@ -8,7 +8,9 @@ import {
   buildVideo,
   linearGraph,
   mockApi,
+  waitForVariantSave,
 } from "./fixtures/api";
+import type { VariantUpdate } from "../../src/api/api.generated";
 
 // Deep SORT is offered only for this predefined pipeline.
 const DEEP_SORT_PIPELINE_ID = "people-detection-and-tracking";
@@ -27,7 +29,7 @@ const setup = (
         variants: [
           buildVariant({
             pipeline_graph: linearGraph("people.mp4", [
-              { id: "", type: "gvatrack", data: trackData },
+              { type: "gvatrack", data: trackData },
             ]),
           }),
         ],
@@ -44,19 +46,17 @@ const openTrackingNode = async (page: Page, pipelineId: string) => {
 };
 
 const savedTrackData = async (page: Page, pipelineId: string) => {
-  const saveRequest = page.waitForRequest(
-    (request) =>
-      request.method() === "PATCH" &&
-      request.url().endsWith(`/pipelines/${pipelineId}/variants/cpu`),
-  );
+  const saveRequest = waitForVariantSave(page, pipelineId);
   const saveButton = page.getByRole("button", { name: "Save", exact: true });
   await expect(saveButton).toBeEnabled();
   await saveButton.click();
 
-  const body = (await saveRequest).postDataJSON();
-  return body.pipeline_graph_simple.nodes.find(
-    (node: { type: string }) => node.type === "gvatrack",
-  ).data as Record<string, string>;
+  const body = (await saveRequest).postDataJSON() as VariantUpdate;
+  const trackData = body.pipeline_graph_simple?.nodes.find(
+    (node) => node.type === "gvatrack",
+  )?.data;
+  if (!trackData) throw new Error("Saved graph is missing the tracking node");
+  return trackData;
 };
 
 test.describe("Tracking node - Deep SORT parameters", () => {
@@ -68,8 +68,8 @@ test.describe("Tracking node - Deep SORT parameters", () => {
 
     await expect(page.getByText("Deep SORT Parameters:")).toBeVisible();
 
-    await page.getByPlaceholder("30", { exact: true }).fill("60");
-    await page.getByPlaceholder("Enter Object class").fill("person");
+    await page.getByLabel("Max age:", { exact: true }).fill("60");
+    await page.getByLabel("Object class").fill("person");
 
     const data = await savedTrackData(page, DEEP_SORT_PIPELINE_ID);
     expect(data["tracking-type"]).toBe("deep-sort");
@@ -83,12 +83,12 @@ test.describe("Tracking node - Deep SORT parameters", () => {
     });
     await openTrackingNode(page, DEEP_SORT_PIPELINE_ID);
 
-    const maxAge = page.getByPlaceholder("30", { exact: true });
+    const maxAge = page.getByLabel("Max age:", { exact: true });
     await expect(maxAge).toHaveValue("45");
-    await expect(page.getByPlaceholder("3", { exact: true })).toHaveValue("2");
+    await expect(page.getByLabel("N init")).toHaveValue("2");
 
     await maxAge.fill("");
-    await page.getByPlaceholder("0.2", { exact: true }).fill("0.3");
+    await page.getByLabel("Max cosine distance").fill("0.3");
 
     const data = await savedTrackData(page, DEEP_SORT_PIPELINE_ID);
     expect(data["deepsort-trck-cfg"]).toBe(

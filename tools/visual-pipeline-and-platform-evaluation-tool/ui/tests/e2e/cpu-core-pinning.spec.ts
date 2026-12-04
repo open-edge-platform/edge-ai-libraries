@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, test, type Page } from "@playwright/test";
+import type {
+  CpuCoreType,
+  PerformanceTestSpec,
+  VariantUpdate,
+} from "../../src/api/api.generated";
 import {
   buildCpuDevice,
   buildPipeline,
@@ -10,7 +15,7 @@ import {
   fulfillJson,
   linearGraph,
   mockApi,
-  type CpuCoreType,
+  waitForVariantSave,
 } from "./fixtures/api";
 
 const PIPELINE_ID = "pinning-pipeline";
@@ -167,14 +172,10 @@ test.describe("CPU core pinning", () => {
     const saveButton = page.getByRole("button", { name: "Save", exact: true });
     await expect(saveButton).toBeEnabled();
 
-    const saveRequest = page.waitForRequest(
-      (request) =>
-        request.method() === "PATCH" &&
-        request.url().endsWith(`/pipelines/${PIPELINE_ID}/variants/cpu`),
-    );
+    const saveRequest = waitForVariantSave(page, PIPELINE_ID);
     await saveButton.click();
 
-    expect((await saveRequest).postDataJSON()).toMatchObject({
+    expect((await saveRequest).postDataJSON() as VariantUpdate).toMatchObject({
       pipeline_graph: { cpu_pinning: [1, 4] },
     });
     await expect(saveButton).toBeDisabled();
@@ -224,11 +225,12 @@ test.describe("CPU core pinning", () => {
     );
     await page.getByRole("button", { name: "Run pipeline" }).click();
 
-    const body = (await runRequest).postDataJSON();
-    expect(body.execution_config.pinned_cpu_cores).toEqual([2, 3]);
-    expect(
-      body.pipeline_performance_specs[0].pipeline.pipeline_graph.cpu_pinning,
-    ).toEqual([2, 3]);
+    const body = (await runRequest).postDataJSON() as PerformanceTestSpec;
+    expect(body.execution_config?.pinned_cpu_cores).toEqual([2, 3]);
+    expect(body.pipeline_performance_specs[0].pipeline).toMatchObject({
+      source: "graph",
+      pipeline_graph: { cpu_pinning: [2, 3] },
+    });
   });
 
   test("media-only pipelines may run on LPE cores alone", async ({ page }) => {

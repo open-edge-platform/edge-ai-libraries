@@ -2,85 +2,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Page, Route } from "@playwright/test";
+import type {
+  CpuCoreType,
+  DefaultVideoDownloadResponse,
+  DefaultVideoRecording,
+  Device,
+  Model,
+  Node as GraphNode,
+  Pipeline,
+  PipelineGraph,
+  Variant,
+  VariantUpdate,
+  Video,
+} from "../../../src/api/api.generated";
 
 const TIMESTAMP = "2026-01-01T00:00:00Z";
 
-export type GraphNode = {
-  id: string;
-  type: string;
-  data: Record<string, string>;
-};
-
-export type PipelineGraph = {
-  cpu_pinning?: number[];
-  nodes: GraphNode[];
-  edges: Array<{ id: string; source: string; target: string }>;
-};
-
-export type MockVariant = {
-  id: string;
-  name: string;
-  read_only?: boolean;
-  media_only?: boolean;
-  pipeline_graph: PipelineGraph;
-  pipeline_graph_simple: PipelineGraph;
-  created_at: string;
-  modified_at: string;
-};
-
-export type MockPipeline = {
-  id: string;
-  name: string;
-  description: string;
-  source: "PREDEFINED" | "USER_CREATED" | "TEMPLATE";
-  type: "vision" | "time_series";
-  tags: string[];
-  variants: MockVariant[];
-  created_at: string;
-  modified_at: string;
-};
-
-export type CpuCoreType = "P" | "E" | "LPE" | "UNIFORM";
-
-export type MockVideo = {
-  filename: string;
-  width: number;
-  height: number;
-  fps: number;
-  frame_count: number;
-  codec: string;
-  duration: number;
-  source?: "auto" | "uploaded";
-  path?: string;
-};
-
-export type MockDefaultRecording = {
-  filename: string;
-  source: string;
-  status:
-    | "available"
-    | "queued"
-    | "downloading"
-    | "downloaded"
-    | "failed"
-    | "conflict";
-  hevc_filename: string;
-  conversion_status:
-    | "not_converted"
-    | "queued"
-    | "converting"
-    | "converted"
-    | "failed"
-    | "conflict"
-    | "unsupported";
-};
-
 export type MockApiState = {
-  pipelines: MockPipeline[];
-  devices: unknown[];
-  models: unknown[];
-  videos: MockVideo[];
-  defaultRecordings: MockDefaultRecording[];
+  pipelines: Pipeline[];
+  devices: Device[];
+  models: Model[];
+  videos: Video[];
+  defaultRecordings: DefaultVideoRecording[];
 };
 
 export const fulfillJson = (route: Route, body: unknown, status = 200) =>
@@ -90,10 +33,21 @@ export const fulfillJson = (route: Route, body: unknown, status = 200) =>
     body: JSON.stringify(body),
   });
 
+export const waitForVariantSave = (
+  page: Page,
+  pipelineId: string,
+  variantId = "cpu",
+) =>
+  page.waitForRequest(
+    (request) =>
+      request.method() === "PATCH" &&
+      request.url().endsWith(`/pipelines/${pipelineId}/variants/${variantId}`),
+  );
+
 /** `filesrc -> (extra nodes) -> fakesink` chain, the shape used by most predefined pipelines. */
 export const linearGraph = (
   location: string,
-  middle: GraphNode[] = [],
+  middle: Omit<GraphNode, "id">[] = [],
 ): PipelineGraph => {
   const nodes: GraphNode[] = [
     { id: "0", type: "filesrc", data: { location } },
@@ -112,8 +66,8 @@ export const linearGraph = (
 };
 
 export const buildVariant = (
-  overrides: Partial<MockVariant> & { pipeline_graph: PipelineGraph },
-): MockVariant => ({
+  overrides: Partial<Variant> & { pipeline_graph: PipelineGraph },
+): Variant => ({
   id: "cpu",
   name: "CPU",
   read_only: false,
@@ -125,8 +79,8 @@ export const buildVariant = (
 });
 
 export const buildPipeline = (
-  overrides: Partial<MockPipeline> & { id: string; variants: MockVariant[] },
-): MockPipeline => ({
+  overrides: Partial<Pipeline> & { id: string; variants: Variant[] },
+): Pipeline => ({
   name: overrides.id,
   description: `Pipeline ${overrides.id} used by e2e tests.`,
   source: "USER_CREATED",
@@ -139,7 +93,7 @@ export const buildPipeline = (
 
 export const buildCpuDevice = (
   cores: Array<{ cpu: number; core_type: CpuCoreType }> | null,
-) => ({
+): Device => ({
   device_name: "CPU",
   full_device_name: "Intel(R) Core(TM) Ultra 7 165H",
   device_type: "INTEGRATED",
@@ -156,8 +110,8 @@ export const buildCpuDevice = (
 
 export const buildVideo = (
   filename: string,
-  overrides: Partial<MockVideo> = {},
-): MockVideo => ({
+  overrides: Partial<Video> = {},
+): Video => ({
   filename,
   width: 1920,
   height: 1080,
@@ -172,8 +126,8 @@ export const buildVideo = (
 
 export const buildDefaultRecording = (
   filename: string,
-  overrides: Partial<MockDefaultRecording> = {},
-): MockDefaultRecording => ({
+  overrides: Partial<DefaultVideoRecording> = {},
+): DefaultVideoRecording => ({
   filename,
   source: `https://example.com/samples/${filename}`,
   status: "available",
@@ -182,11 +136,33 @@ export const buildDefaultRecording = (
   ...overrides,
 });
 
+export const mockDownloadStart = async (
+  page: Page,
+  state: MockApiState,
+  filename: string,
+): Promise<void> => {
+  await page.route("**/api/v1/videos/download-default", (route) => {
+    const recording = state.defaultRecordings.find(
+      (item) => item.filename === filename,
+    );
+    if (!recording) {
+      return fulfillJson(route, { detail: "Recording not found" }, 404);
+    }
+
+    recording.status = "downloading";
+    const response: DefaultVideoDownloadResponse = {
+      filename,
+      status: "queued",
+    };
+    return fulfillJson(route, response, 202);
+  });
+};
+
 // At least one installed model keeps the "no models" warning toast out of the way.
-const INSTALLED_MODEL = {
+const INSTALLED_MODEL: Model = {
   name: "yolo11s",
   display_name: "YOLO11s",
-  category: "detection",
+  category: "object_detection",
   source: "ultralytics",
   install_status: "installed",
 };
@@ -253,7 +229,7 @@ export const mockApi = async (
       return fulfillJson(route, { detail: "Variant not found" }, 404);
     }
 
-    Object.assign(variant, route.request().postDataJSON(), {
+    Object.assign(variant, route.request().postDataJSON() as VariantUpdate, {
       modified_at: new Date().toISOString(),
     });
     return fulfillJson(route, variant);

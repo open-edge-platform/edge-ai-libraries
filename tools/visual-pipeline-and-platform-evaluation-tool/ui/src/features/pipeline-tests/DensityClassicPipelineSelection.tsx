@@ -109,9 +109,13 @@ export const DensityClassicPipelineSelection = ({
         const selectedPipeline = pipelines.find(
           (p) => p.id === selection.pipelineId,
         );
+        const pipelineSelectId = `density-pipeline-${index}`;
+        const variantSelectId = `density-variant-${index}`;
+        const participationRateInputId = `density-participation-rate-${index}`;
         return (
           <div
             key={`${selection.pipelineId}-${index}`}
+            data-testid="density-pipeline-row"
             className={cn(
               "flex items-center gap-3 p-2 border bg-card transition-all duration-300",
               selection.isRemoving
@@ -123,7 +127,10 @@ export const DensityClassicPipelineSelection = ({
           >
             <div className="flex-1 flex items-center gap-4">
               <div className="flex-1">
-                <label className="block text-sm font-medium mb-1">
+                <label
+                  htmlFor={pipelineSelectId}
+                  className="block text-sm font-medium mb-1"
+                >
                   Pipeline
                 </label>
                 <Select
@@ -131,7 +138,7 @@ export const DensityClassicPipelineSelection = ({
                   onValueChange={(value) => handlePipelineChange(index, value)}
                   disabled={disabled}
                 >
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger id={pipelineSelectId} className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -145,7 +152,10 @@ export const DensityClassicPipelineSelection = ({
               </div>
 
               <div className="flex-1">
-                <label className="block text-sm font-medium mb-1">
+                <label
+                  htmlFor={variantSelectId}
+                  className="block text-sm font-medium mb-1"
+                >
                   Variant
                 </label>
                 <Select
@@ -153,7 +163,7 @@ export const DensityClassicPipelineSelection = ({
                   onValueChange={(value) => handleVariantChange(index, value)}
                   disabled={disabled}
                 >
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger id={variantSelectId} className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -167,10 +177,14 @@ export const DensityClassicPipelineSelection = ({
               </div>
 
               <div className="flex-1">
-                <label className="block text-sm font-medium mb-1">
+                <label
+                  htmlFor={participationRateInputId}
+                  className="block text-sm font-medium mb-1"
+                >
                   Participation Rate
                 </label>
                 <ParticipationSlider
+                  inputId={participationRateInputId}
                   value={selection.stream_rate}
                   onChange={(val) => handleStreamRateChange(index, val)}
                   min={0}
