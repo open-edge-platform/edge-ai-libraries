@@ -73,7 +73,7 @@ test.describe("Tracking node - Deep SORT parameters", () => {
 
     const data = await savedTrackData(page, DEEP_SORT_PIPELINE_ID);
     expect(data["tracking-type"]).toBe("deep-sort");
-    expect(data["deepsort-trck-cfg"]).toBe('"max_age=60,object_class=person"');
+    expect(data["deepsort-trck-cfg"]).toBe("max_age=60,object_class=person");
   });
 
   test("keeps unknown keys and drops cleared values", async ({ page }) => {
@@ -92,7 +92,7 @@ test.describe("Tracking node - Deep SORT parameters", () => {
 
     const data = await savedTrackData(page, DEEP_SORT_PIPELINE_ID);
     expect(data["deepsort-trck-cfg"]).toBe(
-      '"n_init=2,max_cosine_distance=0.3,custom_flag=1"',
+      "n_init=2,max_cosine_distance=0.3,custom_flag=1",
     );
   });
 
