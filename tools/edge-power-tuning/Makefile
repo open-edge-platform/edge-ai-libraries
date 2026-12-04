@@ -77,8 +77,10 @@ deb: lpmd
 	# Bundle intel-lpmd: strip binaries and keep one reproducible gzip per man page
 	cp -a $(LPMD_ROOT)/. $(STAGE)/
 	strip --strip-unneeded $(LPMD_BINS)
-	find $(STAGE)/usr/share/man -type f -name '*.gz' -delete
-	find $(STAGE)/usr/share/man -type f -exec gzip -9n {} +
+	if [[ -d "$(STAGE)/usr/share/man" ]]; then
+		find $(STAGE)/usr/share/man -type f -name '*.gz' -delete
+		find $(STAGE)/usr/share/man -type f -exec gzip -9n {} +
+	fi
 
 	# Toolset: scripts and agent skills
 	install -m 0755 $(SCRIPTS) $(STAGE)$(INSTALL_DIR)/scripts/
