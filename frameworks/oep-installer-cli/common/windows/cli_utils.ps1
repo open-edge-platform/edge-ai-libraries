@@ -522,9 +522,17 @@ function ActHelper {
     if (-not (ActValidateModules -Context $Context -Arguments $Arguments)) { return 3 }
 
     $explicitNames = @(ActGetExplicitNames -Context $Context -Arguments $Arguments)
-    if (($actName -eq 'install') -and ($Arguments -contains '--reinstall')) {
-        $explicitInstallNames = @($explicitNames | Where-Object { $Context.Functions.ContainsKey('install_' + $_) })
-        if ($explicitInstallNames.Count -eq 0) {
+    $globalReinstall = $false
+    $reinstallTargets = New-Object System.Collections.ArrayList
+    if ($actName -eq 'install') {
+        foreach ($argument in @($Arguments)) {
+            if ($argument.StartsWith('--') -and ($Context.Names -contains $argument.Substring(2))) { break }
+            if ($argument -eq '--reinstall') { $globalReinstall = $true }
+            elseif (-not $argument.StartsWith('-') -and $Context.Functions.ContainsKey('install_' + $argument) -and -not $reinstallTargets.Contains($argument)) {
+                [void]$reinstallTargets.Add($argument)
+            }
+        }
+        if ($globalReinstall -and ($reinstallTargets.Count -eq 0)) {
             [Console]::Error.WriteLine('--reinstall requires at least one explicitly named component')
             return 3
         }
@@ -576,7 +584,7 @@ function ActHelper {
             $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($resolvedModuleNames) -Arguments $resolvedArguments
             $globalHandlerArgs = @($argumentSplit.GlobalArgs | Where-Object { $_ -ne '--reinstall' })
             $moduleHandlerArgs = @($argumentSplit.ModuleArgs)
-            if (($actName -eq 'install') -and ($resolvedArguments -contains '--reinstall') -and ($explicitNames -contains $moduleName) -and ($moduleHandlerArgs -notcontains '--reinstall')) {
+            if ($globalReinstall -and $reinstallTargets.Contains($moduleName) -and ($moduleHandlerArgs -notcontains '--reinstall')) {
                 $moduleHandlerArgs += '--reinstall'
             }
             $invokeArgs = @($globalHandlerArgs + @($resolvedModuleNames) + '--' + $moduleHandlerArgs)

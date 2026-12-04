@@ -13,8 +13,10 @@ main () {(
   . /etc/os-release
   installer_family="$(x="${ID_LIKE:-$ID}";x="${x##* }";echo "${x//[^a-zA-Z0-9]/}")"
 
-  local _globals=() _cmds=() _args=() cur=-1 v
-  for v in "$@"; do
+  local _globals=() _cmds=() _args=() cur=-1 v _arg_index
+  local -a _invocation_args=("$@") _option_arg_owners=() _option_scope_args=()
+  for ((_arg_index=0; _arg_index<${#_invocation_args[@]}; _arg_index++)); do
+    v="${_invocation_args[$_arg_index]}"
     case $v in
     --help)
       if [ $cur -ge 0 ]; then
@@ -43,6 +45,7 @@ main () {(
         exit 3
       elif [ $cur -ge 0 ]; then
         _args[$cur]="${_args[$cur]} $v"
+        _option_arg_owners[$_arg_index]=$cur
       fi
       ;;
     esac
@@ -70,6 +73,9 @@ main () {(
 
   local _i _rc=0
   for ((_i=0;_i<${#_cmds[*]};_i++)); do
+    if declare -F act_set_option_scope > /dev/null; then
+      act_set_option_scope "$_i"
+    fi
     case "${_cmds[$_i]}" in
     setup|list|bootstrap|sbom|resume)
       subcommand_${_cmds[$_i]} ${_globals[*]} ${_args[$_i]}
@@ -88,6 +94,7 @@ main () {(
 	local _j _dep _g _gf _deps _resolved _rest_args=() _restart=0 _m _carry=""
         for ((_j=$_i;_j<${#_cmds[@]};_j++)); do
           _rest_args+=(${_cmds[$_j]} ${_args[$_j]})
+	  act_set_option_scope "$_j"
 	  # pass module names forward within this command line so groups are checked against actual use
           _m="$(act_extract_modules ${_cmds[$_j]} ${_args[$_j]})"
           [ -n "${_m// }" ] && _carry="$_m"
@@ -105,6 +112,7 @@ main () {(
             done
           done
         done
+        act_set_option_scope "$_i"
 
         [ ${#_groups[*]} -eq 0 ] || ensure_group_add ${!_groups[*]} || {
           echo -e "${red}Failed to acquire required groups; aborting.${reset}" 1>&2

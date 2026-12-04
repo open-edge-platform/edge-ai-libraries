@@ -1,15 +1,32 @@
+# obtain module arguments for a specific module
+ensure_parse_module_args () {
+  local module="$1" argument active=0
+  local all_modules=" ${_act_cache_names[*]:-${_act_cache_modules[*]:-}} "
+  for argument in "${_option_scope_args[@]}"; do
+    if [[ "$argument" = --* && "$all_modules" = *" ${argument#--} "* ]]; then
+      active=0
+      [ "$argument" != "--$module" ] || active=1
+    elif [ "$active" -eq 1 ]; then
+      printf '%s\n' "$argument"
+    fi
+  done
+}
 
-# --reinstall "$@"
+# check if an option is present.
+# <option> ...
 ensure_parse_option () {
   local option="$1"; shift
   [[ " $* " = *" $option "* ]]
 }
 
+# check if the reinstall option is present.   
+# --reinstall ...
 ensure_parse_reinstall () {
   ensure_parse_option --reinstall "$@"
 }
 
-# version --version=2026.2.0 "$@"
+# parse value option for a specific key.  
+# <key> --<key>=<value> ...
 ensure_parse_value_option () {
   local key="$1"; shift
   local v v1 value=""
