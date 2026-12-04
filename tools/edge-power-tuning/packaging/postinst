@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || true
+	systemctl enable intel_lpmd.service || true
+	systemctl restart intel_lpmd.service || true
+fi
+
+exit 0
