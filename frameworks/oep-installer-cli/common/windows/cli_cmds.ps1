@@ -3,10 +3,51 @@ Set-StrictMode -Version 2.0
 function SubcommandInstall {
     param(
         $Context,
-        [string[]]$Arguments
+        [string[]]$Arguments = @()
     )
 
-    return (ActHelper -Context $Context -ActDescriptor 'install,Installation,Installing,Installed' -SortOption '' -Arguments $Arguments)
+    if (($Arguments -contains '--help') -or ($Arguments -notcontains '--reinstall')) {
+        return (ActHelper -Context $Context -ActDescriptor 'install,Installation,Installing,Installed' -SortOption '' -Arguments $Arguments)
+    }
+
+    $normalizedArguments = New-Object System.Collections.ArrayList
+    $reinstallTargets = New-Object System.Collections.ArrayList
+    $reinstallProfiles = New-Object System.Collections.ArrayList
+    $globalReinstall = $false
+    $scoped = $false
+    foreach ($argument in @($Arguments)) {
+        if ($argument.StartsWith('--') -and ($Context.Names -contains $argument.Substring(2))) {
+            $scoped = $true
+        }
+        elseif (-not $scoped) {
+            if ($argument -eq '--reinstall') {
+                $globalReinstall = $true
+                continue
+            }
+            if (-not $argument.StartsWith('-') -and $Context.Functions.ContainsKey('install_' + $argument) -and -not $reinstallTargets.Contains($argument)) {
+                [void]$reinstallTargets.Add($argument)
+            }
+            elseif (-not $argument.StartsWith('-') -and ($Context.Names -contains $argument) -and -not $Context.Functions.ContainsKey('install_' + $argument)) {
+                [void]$reinstallProfiles.Add($argument)
+            }
+        }
+        [void]$normalizedArguments.Add($argument)
+    }
+    foreach ($profile in $reinstallProfiles) {
+        [Console]::Error.WriteLine("note: --reinstall skipped for profile '{0}'" -f $profile)
+    }
+    if ($globalReinstall -and ($reinstallTargets.Count -eq 0)) {
+        [Console]::Error.WriteLine('--reinstall requires at least one explicitly named component')
+        return 3
+    }
+    if ($globalReinstall) {
+        foreach ($target in $reinstallTargets) {
+            [void]$normalizedArguments.Add('--' + $target)
+            [void]$normalizedArguments.Add('--reinstall')
+        }
+    }
+
+    return (ActHelper -Context $Context -ActDescriptor 'install,Installation,Installing,Installed' -SortOption '' -Arguments @($normalizedArguments))
 }
 
 function SubcommandRemove {
@@ -134,6 +175,7 @@ function SubcommandList {
     }
 
     $selectedNames = New-Object System.Collections.ArrayList
+    $globalArguments = New-Object System.Collections.ArrayList
     $componentArguments = New-Object System.Collections.ArrayList
     $currentComponent = ''
     $sbom = $false
@@ -177,6 +219,9 @@ function SubcommandList {
         elseif ($argument.StartsWith('-')) {
             if (-not [string]::IsNullOrEmpty($currentComponent)) {
                 [void]$componentArguments.Add($argument)
+            }
+            else {
+                [void]$globalArguments.Add($argument)
             }
             continue
         }
@@ -249,7 +294,9 @@ function SubcommandList {
     }
 
     if ($sbom) {
-        $handles = @(ActFindDeps -Context $Context -ActName 'install' -Names $requestedNames -Arguments $componentArgumentArray)
+        $sbomArguments = @($globalArguments) + @($requestedNames) + $componentArgumentArray
+        $openEdgeOptionScope = @{ Arguments = @($sbomArguments); Names = @($Context.Names) }
+        $handles = @(ActFindDeps -Context $Context -ActName 'install' -Names $requestedNames -Arguments $sbomArguments)
         if ($handles.Count -eq 0) {
             [Console]::Error.WriteLine('No installable components from {0}' -f ($requestedNames -join ' '))
             return 3
@@ -267,7 +314,7 @@ function SubcommandList {
         if (-not [string]::IsNullOrEmpty($cliVersion)) {
             EnsureSbomFormat -Key 'cli-version' -Values @($cliVersion)
         }
-        EnsureSbomFormat -Key 'install-cmdline' -Values (@('openedge-cli', 'install') + $requestedNames + $componentArgumentArray)
+        EnsureSbomFormat -Key 'install-cmdline' -Values (@('openedge-cli', 'install') + $sbomArguments)
         EnsureSbomFormat -Key 'module-list' -Values @($requestedNames)
         Write-Output '---'
         foreach ($handler in @($handles | Sort-Object)) {
@@ -275,7 +322,8 @@ function SubcommandList {
                 $name = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
                 $sbomKey = 'sbom_' + $name
                 if ($Context.Functions.ContainsKey($sbomKey)) {
-                    $handlerArguments = @($installNames) + '--' + $componentArgumentArray
+                    $parts = ActExtractArgs -Context $Context -ActName 'sbom' -ModuleName $name -ResolvedModules @($installNames) -Arguments $sbomArguments
+                    $handlerArguments = @($parts.GlobalArgs) + @($parts.Modules) + @('--') + @($parts.ModuleArgs)
                     foreach ($line in @(& ([string]$Context.Functions[$sbomKey]) -Arguments $handlerArguments)) {
                         if ($null -ne $line) { Write-Output ([string]$line) }
                     }

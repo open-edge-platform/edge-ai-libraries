@@ -122,7 +122,9 @@ function ActExpandModules {
         $profileKey = 'profile_' + $name
         if ($Context.Functions.ContainsKey($profileKey)) {
             $profileFunction = [string]$Context.Functions[$profileKey]
-            foreach ($expandedModule in @(& $profileFunction $ActName @($Arguments))) {
+            $parts = ActExtractArgs -Context $Context -ActName $ActName -ModuleName $name -ResolvedModules @($queue) -Arguments $Arguments
+            $profileArguments = @($parts.GlobalArgs) + @($parts.Modules) + @('--') + @($parts.ModuleArgs)
+            foreach ($expandedModule in @(& $profileFunction $ActName $profileArguments)) {
                 $expandedName = [string]$expandedModule
                 if (($expandedName -ne '') -and (-not $seen.ContainsKey($expandedName))) {
                     [void]$queue.Add($expandedName)
@@ -522,22 +524,11 @@ function ActHelper {
     if (-not (ActValidateModules -Context $Context -Arguments $Arguments)) { return 3 }
 
     $explicitNames = @(ActGetExplicitNames -Context $Context -Arguments $Arguments)
-    $globalReinstall = $false
-    $reinstallTargets = New-Object System.Collections.ArrayList
-    if ($actName -eq 'install') {
-        foreach ($argument in @($Arguments)) {
-            if ($argument.StartsWith('--') -and ($Context.Names -contains $argument.Substring(2))) { break }
-            if ($argument -eq '--reinstall') { $globalReinstall = $true }
-            elseif (-not $argument.StartsWith('-') -and $Context.Functions.ContainsKey('install_' + $argument) -and -not $reinstallTargets.Contains($argument)) {
-                [void]$reinstallTargets.Add($argument)
-            }
-        }
-        if ($globalReinstall -and ($reinstallTargets.Count -eq 0)) {
-            [Console]::Error.WriteLine('--reinstall requires at least one explicitly named component')
-            return 3
-        }
-    }
     $resolvedArguments = @(ActResolveArgs -Context $Context -ActName $actName -Arguments $Arguments)
+    $openEdgeOptionScope = @{
+        Arguments = @($resolvedArguments)
+        Names = @($Context.Names)
+    }
     $requestedNames = @(ActGetExplicitNames -Context $Context -Arguments $resolvedArguments)
     $removeAll = ($actName -eq 'remove') -and ($Arguments -contains '--remove-all')
     $stopAll = ($actName -eq 'stop') -and ($Arguments -contains '--stop-all')
@@ -582,12 +573,7 @@ function ActHelper {
 
             $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[3]
             $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($resolvedModuleNames) -Arguments $resolvedArguments
-            $globalHandlerArgs = @($argumentSplit.GlobalArgs | Where-Object { $_ -ne '--reinstall' })
-            $moduleHandlerArgs = @($argumentSplit.ModuleArgs)
-            if ($globalReinstall -and $reinstallTargets.Contains($moduleName) -and ($moduleHandlerArgs -notcontains '--reinstall')) {
-                $moduleHandlerArgs += '--reinstall'
-            }
-            $invokeArgs = @($globalHandlerArgs + @($resolvedModuleNames) + '--' + $moduleHandlerArgs)
+            $invokeArgs = @($argumentSplit.GlobalArgs + @($resolvedModuleNames) + '--' + $argumentSplit.ModuleArgs)
             $statePath = Join-Path (Join-Path $projectPath 'states') $moduleName
             $installedPath = Join-Path (Join-Path $projectPath 'installed') $moduleName
 

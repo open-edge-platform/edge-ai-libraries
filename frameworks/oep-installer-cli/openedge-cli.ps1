@@ -272,7 +272,7 @@ function main {
         $invocation = $invocations[$index]
         $commandName = [string]$invocation.Command
         $commandArgs = @($globalArgs + $invocation.Args)
-        $openEdgeOptionScope = @{ Arguments = @($invocation.Args); Names = @() }
+        $openEdgeOptionScope = @{ Arguments = @($commandArgs); Names = @() }
         if ($null -ne $context) { $openEdgeOptionScope.Names = @($context.Names) }
 
         if ($subcommandSpecs.ContainsKey($commandName)) {
