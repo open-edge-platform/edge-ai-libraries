@@ -51,6 +51,7 @@ import {
 import { filterOutTransportStreams } from "@/lib/videoUtils.ts";
 import { isTruthyPropertyValue } from "@/lib/pipelineUtils.ts";
 import { isRtspUrl, validateRtspUrl } from "@/lib/rtspUtils.ts";
+import { getNodePropertyError } from "@/features/pipeline-editor/nodePropertyValidation.ts";
 
 const CUSTOM_RTSP_OPTION_ID = "__custom_rtsp__";
 
@@ -512,6 +513,11 @@ const NodeDataPanel = ({
             const inputType =
               propConfig?.type ||
               (typeof value === "object" ? "textarea" : "text");
+            const propertyError = getNodePropertyError(
+              selectedNode.type,
+              keyStr,
+              value,
+            );
 
             const selectOptions =
               inputType === "select" && propConfig?.options
@@ -799,7 +805,13 @@ const NodeDataPanel = ({
                     onChange={(e) => handleInputChange(keyStr, e.target.value)}
                     className={FIELD_INPUT_CLASS}
                     placeholder={`Enter ${propConfig?.label ?? keyStr}`}
+                    aria-invalid={propertyError !== null}
                   />
+                )}
+                {propertyError && (
+                  <p className="text-xs text-destructive mt-1">
+                    {propertyError}
+                  </p>
                 )}
               </div>
             );
