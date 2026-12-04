@@ -15,7 +15,11 @@ RUN_IN_IMAGE = docker run --rm --user root --entrypoint /bin/bash \
 	-v /tmp:/tmp:rw \
 	$(IMAGE) -c
 
-.PHONY: all build lint test coverage help
+DLSPS_BASE_URL ?= http://localhost:8080
+# Host interpreter with pytest and httpx installed
+PYTHON ?= python3
+
+.PHONY: all build lint test test-functional coverage help
 
 all: build lint test
 
@@ -28,15 +32,19 @@ lint:
 	$(RUN_IN_IMAGE) 'pip3 install -q pylint $(TEST_DEPS) >/dev/null 2>&1 && cd /home/pipeline-server && python3 -m pylint --errors-only --disable=$(PYLINT_DISABLE) src tests'
 
 test:
-	@# Help: Runs the pytest suite inside the image
-	$(RUN_IN_IMAGE) 'pip3 install -q $(TEST_DEPS) >/dev/null 2>&1 && cd /home/pipeline-server && python3 -m pytest tests -q -p no:cacheprovider --tb=short'
+	@# Help: Runs the unit tests inside the image
+	$(RUN_IN_IMAGE) 'pip3 install -q $(TEST_DEPS) >/dev/null 2>&1 && cd /home/pipeline-server && python3 -m pytest tests/unit -q -p no:cacheprovider --tb=short'
+
+test-functional:
+	@# Help: Runs functional tests from the host against a deployed server (DLSPS_BASE_URL, default http://localhost:8080)
+	DLSPS_BASE_URL=$(DLSPS_BASE_URL) $(PYTHON) -m pytest tests/functional -q -p no:cacheprovider --tb=short
 
 coverage:
-	@# Help: Runs the pytest suite with coverage for src, emitting an HTML report to /tmp/htmlcov-dlsps2
-	$(RUN_IN_IMAGE) 'pip3 install -q $(TEST_DEPS) >/dev/null 2>&1 && cd /home/pipeline-server && python3 -m pytest tests -q -p no:cacheprovider --cov=src --cov-report=term-missing --cov-report=html:/tmp/htmlcov-dlsps2'
+	@# Help: Runs the unit tests with coverage for src, emitting an HTML report to /tmp/htmlcov-dlsps2
+	$(RUN_IN_IMAGE) 'pip3 install -q $(TEST_DEPS) >/dev/null 2>&1 && cd /home/pipeline-server && python3 -m pytest tests/unit -q -p no:cacheprovider --cov=src --cov-report=term-missing --cov-report=html:/tmp/htmlcov-dlsps2'
 
 help:
 	@# Help: Displays make targets
 	@printf "%-20s %s\n" "Target" "Description"
 	@printf "%-20s %s\n" "------" "-----------"
-	@awk '/^[a-z]+:/{t=$$1; sub(":","",t)} /^\t@# Help:/{sub(/.*# Help: /,""); printf "%-20s %s\n", t, $$0}' Makefile
+	@awk '/^[a-z-]+:/{t=$$1; sub(":","",t)} /^\t@# Help:/{sub(/.*# Help: /,""); printf "%-20s %s\n", t, $$0}' Makefile
