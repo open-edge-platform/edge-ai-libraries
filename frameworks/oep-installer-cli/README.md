@@ -52,11 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-librarie
 
 - install a Windows component
 ```powershell
-$response = Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli.ps1"
-& ([scriptblock]::Create($response.Content)) install openvino
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli.ps1" -OutFile openedge-cli.ps1
-.\openedge-cli.ps1 setup  # Save openedge-cli locally for future use 
-.\openedge-cli.ps1 install openvino
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli.ps1').Content)) install openvino
 ```
 
 <hr>
