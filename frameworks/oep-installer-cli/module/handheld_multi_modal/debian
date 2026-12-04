@@ -80,7 +80,7 @@ debian_90_start_handheld_multi_modal () {
   ensure_ports_open start handheld_multi_modal "${used_ports[@]}"
   cd "$workspace"/handheld-multi-modal
   ensure_container_namespace start handheld_multi_modal $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true
-  make up CONFIRM=yes || return $?
+  make demo-up CONFIRM=yes || return $?
   local start_time=$SECONDS ready=0
   while (( SECONDS - start_time < wait_timeout )); do
     if verify_handheld_multi_modal_ready; then ready=1; break; fi
@@ -92,22 +92,23 @@ debian_90_start_handheld_multi_modal () {
   fi
   echo "Docker Compose service status:"
   docker compose -f compose/handheld-multi-modal.yaml -f compose/cameras.yaml -f config/devices.yaml ps || return $?
-  echo "@@HIGHLIGHT URL: https://$(ensure_ip):8443/ (trust config/tls/server.crt)"
+  echo "@@HIGHLIGHT URL: https://127.0.0.1:8443/ (trust config/tls/server.crt)"
   echo "@@HIGHLIGHT $installer_name stop|remove"
 }
 
 debian_90_stop_handheld_multi_modal () {
   configure_handheld_multi_modal "$@"
-  docker rm -f handheld-multi-modal-model-downloader-1 || true
   cd "$workspace"/handheld-multi-modal && {
-    make stop || true
-    ensure_container_cleanup $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true
+    make demo-stop || true
   } || true
 }
 
 debian_90_remove_handheld_multi_modal () {
-  debian_90_stop_handheld_multi_modal "$@" || true
-  local app_dir="$workspace"/handheld-multi-modal
-  [ ! -d "$app_dir" ] || (cd "$app_dir" && make clean-all CONFIRM=yes || true)
+  configure_handheld_multi_modal "$@"
+  cd "$workspace"/handheld-multi-modal && {
+    make clean-demo || true
+    make clean-all CONFIRM=yes || true
+    ensure_container_cleanup $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true
+  } || true
   ensure_rm "$workspace"
 }

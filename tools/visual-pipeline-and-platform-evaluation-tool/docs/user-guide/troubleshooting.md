@@ -265,7 +265,8 @@ for the setup. The following limitations apply:
 - **The latency tracer runs for every pipeline.** Tracers are process-wide, so the `latency_tracer` that
   collects latency metrics also runs for tests that do not ask for them, and can lower their FPS. For FPS
   measurements without the tracer, set `DLSPS2_GST_TRACERS=` (empty) before `make run`; tests that ask for
-  latency metrics then run without them, and the job details say so.
+  latency metrics then run without them, and the job details say so. Benchmark suites, which ask for latency
+  metrics by default, then show `-` in the **Latency** column of their results.
 - **ViPPET is the server's only client.** When the `vippet` container starts or stops, it stops every pipeline
   still running on the server, including pipelines started on the server by other means.
 - **Stopping a run can take a few seconds.** If a run is stopped while the server is still validating it, the

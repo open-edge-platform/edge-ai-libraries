@@ -1,0 +1,52 @@
+From 160221667013b71bd67885736ae971526fcc13a3 Mon Sep 17 00:00:00 2001
+From: kpuczyns <karol.puczynski@intel.com>
+Date: Wed, 18 Nov 2026 16:50:19 +0000
+Subject: [PATCH] devices/igc: Undefine CONFIG_IGC_LEDS for the EtherCAT igc
+ driver
+
+Kernels built with CONFIG_IGC_LEDS=y, fail to
+build ec_igc.ko at the modpost stage:
+
+  ERROR: modpost: "igc_led_free" [devices/igc/ec_igc.ko] undefined!
+  ERROR: modpost: "igc_led_setup" [devices/igc/ec_igc.ko] undefined!
+
+igc_main.c calls igc_led_setup() and igc_led_free() when
+IS_ENABLED(CONFIG_IGC_LEDS) is true, but the EtherCAT igc driver
+does not ship igc_leds.c, so these functions are never
+defined.
+
+Signed-off-by: kpuczyns <karol.puczynski@intel.com>
+---
+ devices/igc/igc-6.12-ethercat.h | 2 ++
+ devices/igc/igc-6.18-ethercat.h | 2 ++
+ 2 files changed, 4 insertions(+)
+
+diff --git a/devices/igc/igc-6.12-ethercat.h b/devices/igc/igc-6.12-ethercat.h
+index ad03209d..2dc55690 100644
+--- a/devices/igc/igc-6.12-ethercat.h
++++ b/devices/igc/igc-6.12-ethercat.h
+@@ -3,6 +3,8 @@
+ 
+ #ifndef _IGC_H_
+ #define _IGC_H_
++#undef CONFIG_IGC_LEDS
++
+ #include "../ecdev.h"
+ 
+ #include <linux/irq_work.h>
+diff --git a/devices/igc/igc-6.18-ethercat.h b/devices/igc/igc-6.18-ethercat.h
+index f53bc8f5..6909e409 100644
+--- a/devices/igc/igc-6.18-ethercat.h
++++ b/devices/igc/igc-6.18-ethercat.h
+@@ -3,6 +3,8 @@
+ 
+ #ifndef _IGC_H_
+ #define _IGC_H_
++#undef CONFIG_IGC_LEDS
++
+ #include "../ecdev.h"
+ 
+ #include <linux/irq_work.h>
+-- 
+2.34.1
+

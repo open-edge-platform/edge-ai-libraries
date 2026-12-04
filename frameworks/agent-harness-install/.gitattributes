@@ -7,4 +7,5 @@
 # machine where it's easy to introduce and easy to miss.
 *.sh text eol=lf
 *.md text eol=lf
+*.mjs text eol=lf
 .gitattributes text eol=lf

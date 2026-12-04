@@ -21,14 +21,14 @@
 
 # Array of repositories to clone: "url|branch|directory"
 repositories=(
-  "https://github.com/open-edge-platform/federal-and-aerospace-ai-suite|main|federal-and-aerospace-ai-suite"
+  "https://github.com/open-edge-platform/federal-and-aerospace-ai-suite|v2026.3.0-rc3|federal-and-aerospace-ai-suite"
 )
 
 # Placeholder for Docker images to pull;
 images=(
   "influxdb:2.9.1"
   "grafana/grafana:11.4.0"
-  "intel/metrics-manager:2026.3.0-rc1"
+  "intel/metrics-manager:2026.3.0-rc2"
   "bluenviron/mediamtx:1.19.2"
   "eclipse-mosquitto:2.0.22"
 )
@@ -417,7 +417,7 @@ clone_repository() {
       if [[ "${current_remote}" == "${repo_url}" ]]; then
         info "Repository ${target_dir} already exists, updating to branch ${branch}..."
         
-        (cd "${full_path}" && git fetch origin && git checkout "${branch}" && git pull origin "${branch}") >/dev/null 2>&1 || {
+        (cd "${full_path}" && git fetch --tags origin && git checkout "${branch}" && git pull origin "${branch}") >/dev/null 2>&1 || {
           warn "Failed to update repository, removing and re-cloning..."
           rm -rf "${full_path}"
           clone_repository "$1" "$2" "$3"

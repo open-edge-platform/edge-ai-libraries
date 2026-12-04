@@ -10,6 +10,7 @@ and run the application efficiently.
 
 - Ubuntu 22.04 LTS
 - Ubuntu 24.04 LTS
+- Ubuntu 26.04 LTS
 
 **Hardware Platforms**
 
@@ -32,7 +33,7 @@ and run the application efficiently.
 **Required Software**:
 
 - Docker 27.3.1 or higher
-- Python 3.10 for Ubuntu 22.04, Python 3.12 for Ubuntu 24.04
+- Python 3.10 for Ubuntu 22.04, Python 3.12 for Ubuntu 24.04, Python 3.14 for Ubuntu 26.04
 
 ## Validation
 
