@@ -365,6 +365,17 @@
           ]
         },
         {
+          "label": "Smart Corridor",
+          "value": "smart_corridor",
+          "supports": {
+            "PROFILE": [
+              "metro_ai_suite"
+            ]
+          },
+          "startStop": true,
+          "remove": true
+        },
+        {
           "label": "Smart Route Planning Agent",
           "value": "smart_route_planning_agent",
           "supports": {
@@ -1239,6 +1250,10 @@
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-parking/index.html"
             },
             {
+              "text": "Smart Corridor",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-corridor/index.html"
+            },
+            {
               "text": "Smart Route Planning Agent",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-route-planning-agent/index.html"
             },
@@ -1309,6 +1324,10 @@
             {
               "text": "Smart Parking",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-parking/index.html"
+            },
+            {
+              "text": "Smart Corridor",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-corridor/index.html"
             },
             {
               "text": "Smart Route Planning Agent",
