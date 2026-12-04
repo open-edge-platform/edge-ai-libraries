@@ -5,8 +5,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { fulfillJson, mockApi } from "./fixtures/api";
 import {
   buildModel,
+  licenseDialog,
   mockHubList,
   mockModelDownloads,
+  tableRow,
   type ModelDownloadRequest,
 } from "./fixtures/model-hub";
 
@@ -20,9 +22,6 @@ const openHubTab = async (page: Page, tab: string) => {
   await dialog.getByRole("tab", { name: tab }).click();
   return dialog;
 };
-
-const hubRow = (page: Page, name: string) =>
-  page.getByRole("row").filter({ hasText: name });
 
 const HF_MODELS = [
   {
@@ -67,7 +66,7 @@ test.describe("Add model - Hugging Face hub", () => {
     const requests = await mockHubList(page, () => ({ items: HF_MODELS }));
     await openHubTab(page, "HuggingFace Model");
 
-    const yolo = hubRow(page, "OpenVINO/yolo-det-ov");
+    const yolo = tableRow(page, "OpenVINO/yolo-det-ov");
     await expect(yolo.getByText("object-detection")).toBeVisible();
     await expect(yolo.getByText((12345).toLocaleString("en-US"))).toBeVisible();
     await expect(
@@ -76,7 +75,7 @@ test.describe("Add model - Hugging Face hub", () => {
       }),
     ).toHaveAttribute("href", "https://huggingface.co/OpenVINO/yolo-det-ov");
     await expect(
-      hubRow(page, "OpenVINO/installed-ov").getByText("Installed", {
+      tableRow(page, "OpenVINO/installed-ov").getByText("Installed", {
         exact: true,
       }),
     ).toBeVisible();
@@ -99,15 +98,15 @@ test.describe("Add model - Hugging Face hub", () => {
     await page.clock.install();
     const dialog = await openHubTab(page, "HuggingFace Model");
 
-    await expect(hubRow(page, "OpenVINO/yolo-det-ov")).toBeVisible();
+    await expect(tableRow(page, "OpenVINO/yolo-det-ov")).toBeVisible();
     // The initial search debounce resets paging, so let it fire first.
     await page.clock.runFor(500);
     await dialog.getByLabel("Go to next page").click();
-    await expect(hubRow(page, "OpenVINO/gated-llm-ov")).toBeVisible();
+    await expect(tableRow(page, "OpenVINO/gated-llm-ov")).toBeVisible();
     expect(requests.at(-1)?.offset).toBe(13);
 
     await dialog.getByLabel("Go to previous page").click();
-    await expect(hubRow(page, "OpenVINO/yolo-det-ov")).toBeVisible();
+    await expect(tableRow(page, "OpenVINO/yolo-det-ov")).toBeVisible();
 
     await dialog
       .getByPlaceholder("Search HuggingFace models...")
@@ -129,7 +128,7 @@ test.describe("Add model - Hugging Face hub", () => {
     const dialog = await openHubTab(page, "HuggingFace Model");
 
     const downloadRequest = page.waitForRequest("**/api/v1/models/download");
-    await hubRow(page, "OpenVINO/yolo-det-ov")
+    await tableRow(page, "OpenVINO/yolo-det-ov")
       .getByRole("button", { name: "Install" })
       .click();
 
@@ -151,13 +150,11 @@ test.describe("Add model - Hugging Face hub", () => {
     await mockHubList(page, () => ({ items: HF_MODELS }));
     await openHubTab(page, "HuggingFace Model");
 
-    await hubRow(page, "OpenVINO/gated-llm-ov")
+    await tableRow(page, "OpenVINO/gated-llm-ov")
       .getByRole("button", { name: "Install" })
       .click();
 
-    const license = page.getByRole("dialog", {
-      name: "Additional action required",
-    });
+    const license = licenseDialog(page);
     await expect(
       license.getByRole("link", { name: "OpenVINO/gated-llm-ov" }),
     ).toHaveAttribute("href", "https://huggingface.co/OpenVINO/gated-llm-ov");
@@ -176,7 +173,7 @@ test.describe("Add model - Hugging Face hub", () => {
     await mockHubList(page, () => ({ items: HF_MODELS }));
     await openHubTab(page, "HuggingFace Model");
 
-    await hubRow(page, "OpenVINO/fill-mask-ov")
+    await tableRow(page, "OpenVINO/fill-mask-ov")
       .getByRole("button", { name: "Install" })
       .click();
 
@@ -231,12 +228,12 @@ test.describe("Add model - Geti", () => {
     }));
     await openHubTab(page, "Geti Model");
 
-    const yolox = hubRow(page, "yolox-tiny");
+    const yolox = tableRow(page, "yolox-tiny");
     await expect(yolox.getByText("Warehouse detection")).toBeVisible();
     await expect(yolox.getByText("FP16, FP32")).toBeVisible();
     await expect(yolox.getByRole("button", { name: "Install" })).toBeVisible();
 
-    const onnxOnly = hubRow(page, "onnx-only");
+    const onnxOnly = tableRow(page, "onnx-only");
     await expect(onnxOnly.getByText("no precisions available")).toBeVisible();
     await expect(onnxOnly.getByRole("button", { name: "Install" })).toHaveCount(
       0,
@@ -261,8 +258,8 @@ test.describe("Add model - Geti", () => {
 
     await dialog.getByRole("combobox").click();
     await page.getByRole("option", { name: "classification" }).click();
-    await expect(hubRow(page, "efficientnet-b0")).toBeVisible();
-    await expect(hubRow(page, "yolox-tiny")).toHaveCount(0);
+    await expect(tableRow(page, "efficientnet-b0")).toBeVisible();
+    await expect(tableRow(page, "yolox-tiny")).toHaveCount(0);
 
     await dialog.getByPlaceholder("yolox-tiny").fill("yolox");
     await expect(dialog.getByText("No models found")).toBeVisible();
@@ -279,7 +276,7 @@ test.describe("Add model - Geti", () => {
     const dialog = await openHubTab(page, "Geti Model");
 
     const downloadRequest = page.waitForRequest("**/api/v1/models/download");
-    await hubRow(page, "yolox-tiny")
+    await tableRow(page, "yolox-tiny")
       .getByRole("button", { name: "Install" })
       .click();
 

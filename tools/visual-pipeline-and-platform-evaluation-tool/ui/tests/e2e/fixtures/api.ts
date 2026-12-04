@@ -75,10 +75,23 @@ export type MockDefaultRecording = {
     | "unsupported";
 };
 
+export type MockModel = {
+  name: string;
+  display_name: string;
+  description?: string | null;
+  category?: string | null;
+  source: string;
+  install_status: "installed" | "not_installed" | "installing" | "failed";
+  variants?: Array<{ name: string; display_name: string; precision: string }>;
+  used_by_pipelines?: string[];
+  link?: string | null;
+  gated?: "false" | "auto" | "manual" | null;
+};
+
 export type MockApiState = {
   pipelines: MockPipeline[];
   devices: unknown[];
-  models: unknown[];
+  models: MockModel[];
   videos: MockVideo[];
   defaultRecordings: MockDefaultRecording[];
 };
@@ -183,7 +196,7 @@ export const buildDefaultRecording = (
 });
 
 // At least one installed model keeps the "no models" warning toast out of the way.
-const INSTALLED_MODEL = {
+const INSTALLED_MODEL: MockModel = {
   name: "yolo11s",
   display_name: "YOLO11s",
   category: "object_detection",

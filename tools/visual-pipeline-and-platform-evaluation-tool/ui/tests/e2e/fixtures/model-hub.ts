@@ -2,20 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Page } from "@playwright/test";
-import { fulfillJson, type MockApiState } from "./api";
+import { fulfillJson, type MockApiState, type MockModel } from "./api";
 
-export type MockModel = {
-  name: string;
-  display_name: string;
-  description?: string | null;
-  category?: string | null;
-  source: string;
-  install_status: "installed" | "not_installed" | "installing" | "failed";
-  variants?: Array<{ name: string; display_name: string; precision: string }>;
-  used_by_pipelines?: string[];
-  link?: string | null;
-  gated?: "false" | "auto" | "manual" | null;
-};
+export const tableRow = (page: Page, text: string) =>
+  page.getByRole("row").filter({ hasText: text });
+
+export const licenseDialog = (page: Page) =>
+  page.getByRole("dialog", { name: "Additional action required" });
 
 export const buildModel = (
   name: string,
@@ -83,7 +76,7 @@ export const mockModelDownloads = async (
     const jobId = new URL(route.request().url()).pathname.split("/").at(-2)!;
     const name = jobs.get(jobId) ?? "";
     const request = requests.find((item) => item.names.includes(name));
-    const models = state.models as MockModel[];
+    const models = state.models;
     const model = models.find((item) => item.name === name);
     if (model) {
       model.install_status = "installed";

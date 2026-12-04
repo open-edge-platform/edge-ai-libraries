@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, test, type Page } from "@playwright/test";
-import { mockApi } from "./fixtures/api";
+import { mockApi, type MockModel } from "./fixtures/api";
 import {
   buildModel,
+  licenseDialog,
   mockModelDownloads,
-  type MockModel,
+  tableRow,
 } from "./fixtures/model-hub";
 
 const GATED_LINK = "https://huggingface.co/OpenVINO/gated-vlm";
@@ -48,9 +49,6 @@ const MODELS: MockModel[] = [
   }),
 ];
 
-const modelRow = (page: Page, displayName: string) =>
-  page.getByRole("row").filter({ hasText: displayName });
-
 const openInstallAction = async (page: Page, displayName: string) => {
   await page
     .getByRole("button", { name: `Actions for ${displayName}` })
@@ -77,7 +75,7 @@ test.describe("Models page", () => {
       page.getByRole("heading", { name: "Pose Estimation" }),
     ).toHaveCount(0);
 
-    const yolo = modelRow(page, "YOLO11s");
+    const yolo = tableRow(page, "YOLO11s");
     await expect(
       yolo.getByRole("link", { name: "ultralytics" }),
     ).toHaveAttribute("href", "https://docs.ultralytics.com/models/yolo11/");
@@ -85,9 +83,9 @@ test.describe("Models page", () => {
     await expect(yolo.getByText("Installed", { exact: true })).toBeVisible();
 
     await expect(
-      modelRow(page, "Person Detection").getByText("Not Installed"),
+      tableRow(page, "Person Detection").getByText("Not Installed"),
     ).toBeVisible();
-    await expect(modelRow(page, "ResNet-50").getByText("Failed")).toBeVisible();
+    await expect(tableRow(page, "ResNet-50").getByText("Failed")).toBeVisible();
   });
 
   test("allows installing only models that are not installed", async ({
@@ -112,7 +110,7 @@ test.describe("Models page", () => {
     await expect(page.getByText("Model installed successfully.")).toBeVisible();
     expect(downloads).toEqual([{ names: ["person-detection"] }]);
     await expect(
-      modelRow(page, "Person Detection").getByText("Installed", {
+      tableRow(page, "Person Detection").getByText("Installed", {
         exact: true,
       }),
     ).toBeVisible();
@@ -127,9 +125,7 @@ test.describe("Models page", () => {
 
     await (await openInstallAction(page, "Gated VLM")).click();
 
-    const dialog = page.getByRole("dialog", {
-      name: "Additional action required",
-    });
+    const dialog = licenseDialog(page);
     await expect(dialog).toBeVisible();
     await expect(
       dialog.getByRole("link", { name: "gated-vlm" }),
@@ -159,9 +155,7 @@ test.describe("Models page", () => {
     });
     await installRequired.click();
 
-    const dialog = page.getByRole("dialog", {
-      name: "Additional action required",
-    });
+    const dialog = licenseDialog(page);
     await expect(dialog.getByRole("link", { name: "Gated VLM" })).toBeVisible();
     await dialog.getByRole("button", { name: "Proceed with install" }).click();
 
@@ -186,8 +180,7 @@ test.describe("Models page", () => {
     await page
       .getByRole("button", { name: "Install required models (2)" })
       .click();
-    await page
-      .getByRole("dialog", { name: "Additional action required" })
+    await licenseDialog(page)
       .getByRole("button", { name: "Proceed with install" })
       .click();
 
@@ -197,10 +190,10 @@ test.describe("Models page", () => {
     ).toBeVisible();
     expect(downloads).toHaveLength(1);
     await expect(
-      modelRow(page, "Gated VLM").getByText("Installed", { exact: true }),
+      tableRow(page, "Gated VLM").getByText("Installed", { exact: true }),
     ).toBeVisible();
     await expect(
-      modelRow(page, "Person Detection").getByText("Not Installed"),
+      tableRow(page, "Person Detection").getByText("Not Installed"),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Install required models (1)" }),

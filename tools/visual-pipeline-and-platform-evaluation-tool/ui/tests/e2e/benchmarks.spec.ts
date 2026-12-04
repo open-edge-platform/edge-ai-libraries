@@ -9,12 +9,9 @@ import {
   fulfillJson,
   linearGraph,
   mockApi,
-} from "./fixtures/api";
-import {
-  buildModel,
-  mockModelDownloads,
   type MockModel,
-} from "./fixtures/model-hub";
+} from "./fixtures/api";
+import { buildModel, mockModelDownloads, tableRow } from "./fixtures/model-hub";
 
 const SUITE = "smart-nvr-suite";
 const START_TIME = Date.UTC(2026, 10, 20, 10, 0, 0);
@@ -186,7 +183,7 @@ const setup = async (
       display_names: string[];
     };
     return fulfillJson(route, {
-      models: (state.models as MockModel[])
+      models: state.models
         .filter((model) => display_names.includes(model.display_name))
         .map(({ name, display_name, install_status }) => ({
           name,
@@ -274,7 +271,7 @@ test.describe("Benchmark details - required models", () => {
     await expect(
       page.getByRole("heading", { name: "Smart NVR Suite" }),
     ).toBeVisible();
-    const workload = page.getByRole("row").filter({ hasText: "Smart NVR" });
+    const workload = tableRow(page, "Smart NVR");
     await expect(workload.getByText("Input: traffic.mp4")).toBeVisible();
     await expect(workload.getByText("Models: YOLO11s")).toBeVisible();
     await expect(
@@ -347,7 +344,7 @@ test.describe("Benchmark results", () => {
     await mockCsvExport(page, 7);
     await page.goto(`/benchmarks/${SUITE}`);
 
-    const failedRun = page.getByRole("row").filter({ hasText: "#7" });
+    const failedRun = tableRow(page, "#7");
     await expect(failedRun.getByText("Failed")).toBeVisible();
     await expect(failedRun.getByText("50.0% (1/2)")).toBeVisible();
     await expect(failedRun.getByText("81.25")).toBeVisible();
