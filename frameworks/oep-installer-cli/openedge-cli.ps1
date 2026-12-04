@@ -272,6 +272,8 @@ function main {
         $invocation = $invocations[$index]
         $commandName = [string]$invocation.Command
         $commandArgs = @($globalArgs + $invocation.Args)
+        $openEdgeOptionScope = @{ Arguments = @($invocation.Args); Names = @() }
+        if ($null -ne $context) { $openEdgeOptionScope.Names = @($context.Names) }
 
         if ($subcommandSpecs.ContainsKey($commandName)) {
             $subcommandFunction = [string]$subcommandSpecs[$commandName]
@@ -347,11 +349,14 @@ function GetBootstrapCompletionModuleOptions {
             $calledName = $call.GetCommandName()
             if ([string]::IsNullOrEmpty($calledName)) { continue }
             if ($calledName -eq 'EnsureParseReinstall') {
-                $options['--reinstall'] = $true
+                if (@($call.CommandElements | Where-Object { ($_ -is [System.Management.Automation.Language.CommandParameterAst]) -and ($_.ParameterName -eq 'FromModule') }).Count -eq 0) {
+                    $options['--reinstall'] = $true
+                }
             }
             elseif (($calledName -eq 'EnsureParseOption') -or ($calledName -eq 'EnsureParseValueOption')) {
                 $parameter = if ($calledName -eq 'EnsureParseOption') { 'Option' } else { 'Name' }
                 $elements = @($call.CommandElements)
+                if (@($elements | Where-Object { ($_ -is [System.Management.Automation.Language.CommandParameterAst]) -and ($_.ParameterName -eq 'FromModule') }).Count -gt 0) { continue }
                 for ($elementIndex = 1; $elementIndex -lt ($elements.Count - 1); $elementIndex++) {
                     if (($elements[$elementIndex] -is [System.Management.Automation.Language.CommandParameterAst]) -and
                         ($elements[$elementIndex].ParameterName -eq $parameter) -and

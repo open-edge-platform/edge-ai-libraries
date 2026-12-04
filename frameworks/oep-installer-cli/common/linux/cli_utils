@@ -1,5 +1,14 @@
 #!/bin/bash
 
+act_set_option_scope () {
+  local command_index="$1" argument_index
+  _option_scope_args=()
+  for ((argument_index=0; argument_index<${#_invocation_args[@]}; argument_index++)); do
+    [ "${_option_arg_owners[$argument_index]:--1}" != "$command_index" ] ||
+      _option_scope_args+=("${_invocation_args[$argument_index]}")
+  done
+}
+
 act_get () {
   case "$1" in
   prefix)
