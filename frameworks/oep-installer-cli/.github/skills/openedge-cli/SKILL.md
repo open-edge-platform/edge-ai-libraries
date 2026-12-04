@@ -53,6 +53,8 @@ openedge-cli <subcommand> [options] [modules/profiles] [--<module> module-option
 6. **Verify.**
    - System-level: `./openedge-cli list --sbom <target>`
    - User-level: check `~/.local/open-edge-platform/<component>/`
+   - Current invocation log: `~/.local/open-edge-platform/openedge-cli/current.logs`  
+   - Latest operation summary: `~/.local/open-edge-platform/openedge-cli/status.json`  
 
    Report what was installed and where.
 

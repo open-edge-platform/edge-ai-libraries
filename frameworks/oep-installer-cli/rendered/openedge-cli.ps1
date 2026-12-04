@@ -246,6 +246,22 @@ function main {
             break
         }
     }
+    $ownsRunLock = $false
+    $existingLock = Get-Variable -Name 'OpenEdgeCliRunLock' -Scope Script -ErrorAction SilentlyContinue
+    if ((($null -eq $existingLock) -or ($null -eq $existingLock.Value)) -and
+        (Get-Command -Name 'EnsureProjectPath' -CommandType Function -ErrorAction SilentlyContinue)) {
+        $lockPath = Join-Path (EnsureProjectPath) '.run.lock'
+        try {
+            $script:OpenEdgeCliRunLock = New-Object System.IO.FileStream($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            $script:OpenEdgeCliCurrentLogInitialized = $false
+            $ownsRunLock = $true
+        }
+        catch [System.IO.IOException] {
+            [Console]::Error.WriteLine('Another openedge-cli operation is already running, or its lock cannot be acquired.')
+            return 1
+        }
+    }
+    try {
     if ($hasLifecycleInvocation -and (-not ($globalArgs -contains '--dry-run')) -and (Get-Command -Name 'ActSaveResumeCommand' -CommandType Function -ErrorAction SilentlyContinue)) {
         ActSaveResumeCommand -Arguments $effectiveArguments
     }
@@ -302,6 +318,14 @@ function main {
     }
 
     return $result
+    }
+    finally {
+        if ($ownsRunLock) {
+            $script:OpenEdgeCliRunLock.Dispose()
+            $script:OpenEdgeCliRunLock = $null
+            $script:OpenEdgeCliCurrentLogInitialized = $false
+        }
+    }
 }
 
 
@@ -491,7 +515,7 @@ function SubcommandList {
             [void]$componentArguments.Add($argument)
         }
         else {
-            [Console]::Error.WriteLine('Unknown component: {0}' -f $argument)
+            ActReportUnknownModule -Context $Context -Name $argument
             return 3
         }
     }
@@ -1063,6 +1087,10 @@ public static class OepCliDashboardHeartbeat
     private static ConsoleColor[][] Colors;
     private static string[] PanelLines;
     private static ConsoleColor[][] PanelColors;
+    private static string[] AttentionLines;
+    private static long AttentionUntil;
+    private static int AttentionCountdown = -1;
+    private static string AttentionFormat;
     private static int Top;
     private static bool Active;
     private static int LastWindowWidth;
@@ -1118,6 +1146,70 @@ public static class OepCliDashboardHeartbeat
             }
         }
         return frame;
+    }
+
+    public static void OverlayAttention(Frame frame, string[] lines, long until, int countdown, string format, long now)
+    {
+        if (lines == null || lines.Length == 0 || (until > 0 && now >= until)) return;
+        int height = frame.Lines.Length;
+        int width = height == 0 ? 0 : frame.Lines[0].Length;
+        if (height < 3 || width < 6) return;
+        int visible = Math.Min(lines.Length, height - 2);
+        string[] body = new string[visible];
+        int contentWidth = 0;
+        for (int row = 0; row < visible; row++)
+        {
+            string text = lines[row] ?? "";
+            if (row == countdown && until > 0)
+            {
+                long remaining = Math.Max(0, until - now);
+                string time = String.Format("{0}:{1:00}", remaining / 60, remaining % 60);
+                text = (format ?? "Closing in %s").Replace("%s", time);
+            }
+            body[row] = text;
+            contentWidth = Math.Max(contentWidth, text.Length);
+        }
+        int boxWidth = Math.Min(width - 2, contentWidth + 6);
+        int boxHeight = visible + 2;
+        int top = (height - boxHeight) / 2;
+        int left = (width - boxWidth) / 2;
+        for (int row = 0; row < boxHeight; row++)
+        {
+            char[] text = frame.Lines[top + row].ToCharArray();
+            for (int column = 0; column < boxWidth; column++)
+            {
+                char character = ' ';
+                if (row == 0 || row == boxHeight - 1)
+                    character = column == 0 ? (row == 0 ? '\u250c' : '\u2514') :
+                        column == boxWidth - 1 ? (row == 0 ? '\u2510' : '\u2518') : '\u2500';
+                else if (column == 0 || column == boxWidth - 1) character = '\u2502';
+                text[left + column] = character;
+                frame.Colors[top + row][left + column] = ConsoleColor.Red;
+            }
+            if (row > 0 && row < boxHeight - 1)
+            {
+                string value = body[row - 1];
+                int length = Math.Min(value.Length, boxWidth - 4);
+                int start = left + (boxWidth - length) / 2;
+                for (int column = 0; column < length; column++)
+                {
+                    text[start + column] = Char.IsControl(value[column]) ? ' ' : value[column];
+                    frame.Colors[top + row][start + column] = ConsoleColor.Yellow;
+                }
+            }
+            frame.Lines[top + row] = new string(text);
+        }
+    }
+
+    public static void UpdateAttention(string[] lines, long until, int countdown, string format)
+    {
+        lock (Sync)
+        {
+            AttentionLines = lines;
+            AttentionUntil = until;
+            AttentionCountdown = countdown;
+            AttentionFormat = format;
+        }
     }
 
     public static void EnterRender() { Monitor.Enter(Sync); }
@@ -1213,6 +1305,7 @@ public static class OepCliDashboardHeartbeat
             Colors = null;
             PanelLines = null;
             PanelColors = null;
+            AttentionLines = null;
         }
     }
 
@@ -1243,6 +1336,7 @@ public static class OepCliDashboardHeartbeat
                 if (height <= 0 || width <= 0) return;
 
                 Frame frame = Reflow(Lines, Colors, PanelLines, PanelColors, width, height);
+                OverlayAttention(frame, AttentionLines, AttentionUntil, AttentionCountdown, AttentionFormat, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                 if (resized) ClearViewport();
                 WriteFrame(frame, Top, width, height);
                 Console.SetCursorPosition(0, Math.Min(Top + height, Console.WindowHeight - 1));
@@ -1289,10 +1383,19 @@ function ActLoggerShowInterrupted {
         $script:ActDashboardHeartbeatType::Stop()
     }
     if ($null -ne $terminalState) {
+        foreach ($component in $terminalState.ComponentOrder) {
+            if ($terminalState.StatusByComponent[$component] -eq 'running') {
+                $terminalState.StatusByComponent[$component] = 'failed'
+                if ($terminalState.StartedByComponent.ContainsKey($component)) {
+                    $terminalState.ElapsedByComponent[$component] = (Get-Date) - [datetime]$terminalState.StartedByComponent[$component]
+                }
+            }
+        }
+        & $terminalState.WriteSummary
         if ($terminalState.CancelHandlerRegistered) {
             try { [Console]::remove_CancelKeyPress($terminalState.CancelHandler) } catch { }
         }
-        foreach ($streamObject in @($terminalState.RelayWriter, $terminalState.RelayStream, $terminalState.LogWriter, $terminalState.LogStream)) {
+        foreach ($streamObject in @($terminalState.RelayWriter, $terminalState.RelayStream, $terminalState.CurrentLogWriter, $terminalState.CurrentLogStream, $terminalState.LogWriter, $terminalState.LogStream)) {
             if ($null -ne $streamObject) {
                 try { $streamObject.Flush(); $streamObject.Dispose() } catch { }
             }
@@ -1307,7 +1410,7 @@ function ActLoggerShowInterrupted {
     }
     $script:ActLoggerWriteLine = $null
 
-    $logFile = if ($null -ne $terminalState) { $terminalState.LogFile } else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path $ProjectPath ((Get-Date).ToString('yyyy-MM-dd') + '.logs'))) }
+    $logFile = if ($null -ne $terminalState) { $terminalState.CurrentLogFile } else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath((Join-Path $ProjectPath 'current.logs')) }
     $script:ActLoggerInterrupted = $true
     $tailLines = @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)
     if (($null -ne $terminalState) -and $terminalState.Interactive) {
@@ -1375,24 +1478,51 @@ function ActSequentialLogs {
         }
 
         $ProjectPath = (Resolve-Path -LiteralPath $ProjectPath).ProviderPath
-        $logFile = Join-Path $ProjectPath ((Get-Date).ToString('yyyy-MM-dd') + '.logs')
+        $runStarted = Get-Date
+        $startedAt = $runStarted.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+        $logFile = Join-Path $ProjectPath ($runStarted.ToString('yyyy-MM-dd') + '.logs')
+        $currentLogFile = Join-Path $ProjectPath 'current.logs'
+        $logFileStream = $null
+        $logStreamWriter = $null
+        $currentLogStream = $null
+        $currentLogWriter = $null
+        $relayFileStream = $null
+        $relayStreamWriter = $null
+        try {
         $logFileStream = New-Object System.IO.FileStream($logFile, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
         $logStreamWriter = New-Object System.IO.StreamWriter($logFileStream)
         $logStreamWriter.AutoFlush = $true
-        $logStreamWriter.WriteLine(('========== {0} ==========' -f (Get-Date).ToString('s')))
-        $logStreamWriter.WriteLine(('@@COMMAND {0}' -f $CommandLine))
+        $runLock = Get-Variable -Name 'OpenEdgeCliRunLock' -Scope Script -ErrorAction SilentlyContinue
+        $currentLogState = Get-Variable -Name 'OpenEdgeCliCurrentLogInitialized' -Scope Script -ErrorAction SilentlyContinue
+        $currentLogMode = if (($null -ne $runLock) -and ($null -ne $runLock.Value) -and ($null -ne $currentLogState) -and $currentLogState.Value) {
+            [System.IO.FileMode]::Append
+        } else { [System.IO.FileMode]::Create }
+        $currentLogStream = New-Object System.IO.FileStream($currentLogFile, $currentLogMode, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+        if (($null -ne $runLock) -and ($null -ne $runLock.Value)) { $script:OpenEdgeCliCurrentLogInitialized = $true }
+        $currentLogWriter = New-Object System.IO.StreamWriter($currentLogStream)
+        $currentLogWriter.AutoFlush = $true
+        foreach ($header in @(('========== {0} ==========' -f $startedAt), ('@@COMMAND {0}' -f $CommandLine))) {
+            $logStreamWriter.WriteLine($header)
+            $currentLogWriter.WriteLine($header)
+        }
 
         $relayLogFile = [Environment]::GetEnvironmentVariable('OPENEDGE_CLI_RELAY_LOG')
-        $relayFileStream = $null
-        $relayStreamWriter = $null
         if (-not [string]::IsNullOrEmpty($relayLogFile)) {
             $relayFileStream = New-Object System.IO.FileStream($relayLogFile, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
             $relayStreamWriter = New-Object System.IO.StreamWriter($relayFileStream)
             $relayStreamWriter.AutoFlush = $true
         }
+        }
+        catch {
+            foreach ($streamObject in @($relayStreamWriter, $relayFileStream, $currentLogWriter, $currentLogStream, $logStreamWriter, $logFileStream)) {
+                if ($null -ne $streamObject) { $streamObject.Dispose() }
+            }
+            throw
+        }
         $script:ActLoggerWriteLine = {
             param([string]$Line)
             $logStreamWriter.WriteLine($Line)
+            $currentLogWriter.WriteLine($Line)
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.WriteLine($Line) }
         }.GetNewClosure()
 
@@ -1402,7 +1532,41 @@ function ActSequentialLogs {
         $highlightsByComponent = @{}
         $lastDetailByComponent = @{}
         $componentOrder = New-Object System.Collections.ArrayList
+        $statusPath = Join-Path $ProjectPath 'status.json'
+        $writeSummary = {
+            $components = @(
+                foreach ($component in $componentOrder) {
+                    $elapsedMilliseconds = if ($elapsedByComponent.ContainsKey($component)) {
+                        [long][Math]::Max(0, [Math]::Round($elapsedByComponent[$component].TotalMilliseconds))
+                    } else { 0L }
+                    [ordered]@{
+                        name = [string]$component
+                        status = [string]$statusByComponent[$component]
+                        elapsed_ms = $elapsedMilliseconds
+                    }
+                }
+            )
+            $summary = [ordered]@{ log_file = $logFile; started_at = $startedAt; components = $components }
+            $json = ConvertTo-Json -InputObject $summary -Depth 4 -Compress
+            $temporaryPath = '{0}.{1}.tmp' -f $statusPath, [guid]::NewGuid().ToString('N')
+            try {
+                [System.IO.File]::WriteAllText($temporaryPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+                if ([System.IO.File]::Exists($statusPath)) {
+                    [System.IO.File]::Replace($temporaryPath, $statusPath, [System.Management.Automation.Language.NullString]::Value)
+                }
+                else {
+                    [System.IO.File]::Move($temporaryPath, $statusPath)
+                }
+            }
+            finally {
+                if ([System.IO.File]::Exists($temporaryPath)) { [System.IO.File]::Delete($temporaryPath) }
+            }
+        }.GetNewClosure()
         $failureLogLines = New-Object System.Collections.ArrayList
+        $attentionLines = New-Object System.Collections.ArrayList
+        $attentionUntil = 0L
+        $attentionCountdown = -1
+        $attentionFormat = ''
         $cancelState = [pscustomobject]@{ Requested = $false }
         $cancelKeyPressHandler = $null
         $cancelHandlerRegistered = $false
@@ -1478,10 +1642,18 @@ function ActSequentialLogs {
             CancelHandlerRegistered = $cancelHandlerRegistered
             CancelState = $cancelState
             LogFile = $logFile
+            CurrentLogFile = $currentLogFile
             LogWriter = $logStreamWriter
             LogStream = $logFileStream
+            CurrentLogWriter = $currentLogWriter
+            CurrentLogStream = $currentLogStream
             RelayWriter = $relayStreamWriter
             RelayStream = $relayFileStream
+            ComponentOrder = $componentOrder
+            StatusByComponent = $statusByComponent
+            StartedByComponent = $startedByComponent
+            ElapsedByComponent = $elapsedByComponent
+            WriteSummary = $writeSummary
         }
         $script:ActLoggerInterrupted = $false
 
@@ -1567,11 +1739,11 @@ function ActSequentialLogs {
                 $viewStart = 0
                 if ($failureLogLines.Count -gt 0) {
                     [void]$rows.Add('')
-                    $pathRowCount = [int][Math]::Ceiling($logFile.Length / $uiWidth)
+                    $pathRowCount = [int][Math]::Ceiling($currentLogFile.Length / $uiWidth)
                     if ($pathRowCount -le ($listCapacity - 3)) {
                         [void]$rows.Add('Detailed log:')
-                        for ($offset = 0; $offset -lt $logFile.Length; $offset += $uiWidth) {
-                            [void]$rows.Add($logFile.Substring($offset, [Math]::Min($uiWidth, $logFile.Length - $offset)))
+                        for ($offset = 0; $offset -lt $currentLogFile.Length; $offset += $uiWidth) {
+                            [void]$rows.Add($currentLogFile.Substring($offset, [Math]::Min($uiWidth, $currentLogFile.Length - $offset)))
                         }
                     }
                     $tailHeading = if ($script:ActLoggerInterrupted) { 'Interrupted (Ctrl+C) | last 12 log lines' } else { 'Recent log lines (last 12)' }
@@ -1789,7 +1961,7 @@ function ActSequentialLogs {
                 )
 
                 $renderState.Frame++
-                if ($compactViewport) {
+                if ($compactViewport -or ($attentionLines.Count -gt 0)) {
                     $script:ActDashboardHeartbeatType::Repaint()
                 }
                 else {
@@ -1826,6 +1998,54 @@ function ActSequentialLogs {
         if ($null -ne $InputObject) { $line = [string]$InputObject }
         Write-LogLine -Line $line
 
+        $attentionNow = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if (($attentionUntil -gt 0) -and ($attentionNow -ge $attentionUntil)) {
+            $attentionLines.Clear()
+            $attentionUntil = 0L
+            $attentionCountdown = -1
+            $attentionFormat = ''
+            $renderState.LastFrame = @()
+            if ($isInteractive -and ($null -ne $script:ActDashboardHeartbeatType)) {
+                $script:ActDashboardHeartbeatType::UpdateAttention([string[]]@(), 0, -1, '')
+            }
+        }
+
+        if ($line -match '^@@ATTENTION(?:\s+(.*))?$') {
+            $payload = if ($Matches.ContainsKey(1)) { [string]$Matches[1] } else { '' }
+            $payload = $payload -replace '[\x00-\x1f\x7f]', ''
+            if ([string]::IsNullOrWhiteSpace($payload)) { return }
+            if ($payload -eq '@@BR') {
+                [void]$attentionLines.Add('')
+                Write-CompactEvent -Text ''
+            }
+            elseif ($payload.StartsWith('@@UNTIL ')) {
+                $untilMatch = [regex]::Match($payload, '^@@UNTIL\s+(\+?\d+)(?:\s+(.*))?$')
+                $seconds = 0L
+                if (-not $untilMatch.Success -or -not [long]::TryParse($untilMatch.Groups[1].Value.TrimStart('+'), [ref]$seconds)) { return }
+                if ($untilMatch.Groups[1].Value.StartsWith('+')) {
+                    if ($seconds -gt ([long]::MaxValue - $attentionNow)) { return }
+                    $seconds += $attentionNow
+                }
+                $attentionUntil = $seconds
+                $attentionCountdown = $attentionLines.Count
+                $attentionFormat = if ($untilMatch.Groups[2].Success) { $untilMatch.Groups[2].Value } else { 'Closing in %s' }
+                [void]$attentionLines.Add('')
+                $remaining = [Math]::Max(0L, $attentionUntil - $attentionNow)
+                $time = '{0}:{1:00}' -f [Math]::Floor($remaining / 60), ($remaining % 60)
+                Write-CompactEvent -Text $attentionFormat.Replace('%s', $time)
+            }
+            else {
+                [void]$attentionLines.Add($payload)
+                Write-CompactEvent -Text $payload
+            }
+            if ($isInteractive) {
+                InitializeDashboardHeartbeat
+                $script:ActDashboardHeartbeatType::UpdateAttention([string[]]$attentionLines.ToArray(), $attentionUntil, $attentionCountdown, $attentionFormat)
+            }
+            Render-Dashboard
+            return
+        }
+
         if ($cancelState.Requested -and ($currentComponent -ne '') -and ($statusByComponent[$currentComponent] -eq 'running')) {
             $statusByComponent[$currentComponent] = 'failed'
             $currentStep = 'Interrupted'
@@ -1835,7 +2055,7 @@ function ActSequentialLogs {
             }
             Write-LogLine -Line ('@@FAIL {0} interrupted by Ctrl+C' -f $currentComponent)
             $failureLogLines.Clear()
-            foreach ($logLine in @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)) {
+            foreach ($logLine in @(Get-Content -LiteralPath $currentLogFile -Tail 12 -ErrorAction SilentlyContinue)) {
                 [void]$failureLogLines.Add([string]$logLine)
             }
             Write-CompactEvent -Text ('[!!] {0} interrupted' -f $currentComponent) -Color Red
@@ -1922,7 +2142,7 @@ function ActSequentialLogs {
             $currentStep = 'Failed'
             $currentPercent = $null
             $failureLogLines.Clear()
-            foreach ($logLine in @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)) {
+            foreach ($logLine in @(Get-Content -LiteralPath $currentLogFile -Tail 12 -ErrorAction SilentlyContinue)) {
                 [void]$failureLogLines.Add([string]$logLine)
             }
             Write-CompactEvent -Text ('[!!] {0} failed' -f $component) -Color Red
@@ -1964,12 +2184,15 @@ function ActSequentialLogs {
             if (($failedCount -gt 0) -or $cancelState.Requested) {
                 $logStreamWriter.Flush()
                 $failureLogLines.Clear()
-                foreach ($logLine in @(Get-Content -LiteralPath $logFile -Tail 12 -ErrorAction SilentlyContinue)) {
+                foreach ($logLine in @(Get-Content -LiteralPath $currentLogFile -Tail 12 -ErrorAction SilentlyContinue)) {
                     [void]$failureLogLines.Add([string]$logLine)
                 }
             }
             $overallElapsed = Format-Elapsed -Elapsed ((Get-Date) - $wallStart)
-            $logStreamWriter.WriteLine(('@@SUMMARY {0} ok, {1} failed, overall {2}' -f $okCount, $failedCount, $overallElapsed))
+            $summaryLine = '@@SUMMARY {0} ok, {1} failed, overall {2}' -f $okCount, $failedCount, $overallElapsed
+            $logStreamWriter.WriteLine($summaryLine)
+            $currentLogWriter.WriteLine($summaryLine)
+            & $writeSummary
             $logStreamWriter.Flush()
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.Flush() }
 
@@ -1978,14 +2201,14 @@ function ActSequentialLogs {
                 [Console]::CursorVisible = $cursorWasVisible
                 if (($failedCount -gt 0) -or $cancelState.Requested) {
                     [Console]::WriteLine('Detailed log:')
-                    [Console]::WriteLine($logFile)
+                    [Console]::WriteLine($currentLogFile)
                 }
                 [Console]::WriteLine('')
             }
             else {
                 Write-Output ('Summary: {0} ok, {1} failed  |  {2}' -f $okCount, $failedCount, $overallElapsed)
                 if ($cancelState.Requested) { Write-Output 'Installation interrupted (Ctrl+C).' }
-                if (($failedCount -gt 0) -or $cancelState.Requested) { Write-Output 'Detailed log:'; Write-Output $logFile }
+                if (($failedCount -gt 0) -or $cancelState.Requested) { Write-Output 'Detailed log:'; Write-Output $currentLogFile }
                 if ($failureLogLines.Count -gt 0) {
                     Write-Output 'Recent log lines (last 12):'
                     foreach ($logLine in $failureLogLines) { Write-Output ([string]$logLine) }
@@ -2007,6 +2230,8 @@ function ActSequentialLogs {
             $script:ActLoggerWriteLine = $null
             if ($null -ne $logStreamWriter) { $logStreamWriter.Dispose() }
             if ($null -ne $logFileStream) { $logFileStream.Dispose() }
+            if ($null -ne $currentLogWriter) { $currentLogWriter.Dispose() }
+            if ($null -ne $currentLogStream) { $currentLogStream.Dispose() }
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.Dispose() }
             if ($null -ne $relayFileStream) { $relayFileStream.Dispose() }
         }
@@ -2147,6 +2372,86 @@ function ActExpandModules {
     }
 
     return @($seen.Keys)
+}
+
+function ActLevenshtein {
+    param([string]$Left, [string]$Right)
+
+    $previous = [int[]]::new($Right.Length + 1)
+    for ($column = 0; $column -le $Right.Length; $column++) { $previous[$column] = $column }
+    for ($row = 1; $row -le $Left.Length; $row++) {
+        $current = [int[]]::new($Right.Length + 1)
+        $current[0] = $row
+        for ($column = 1; $column -le $Right.Length; $column++) {
+            $cost = if ($Left[$row - 1] -ceq $Right[$column - 1]) { 0 } else { 1 }
+            $current[$column] = [Math]::Min([Math]::Min($previous[$column] + 1, $current[$column - 1] + 1), $previous[$column - 1] + $cost)
+        }
+        $previous = $current
+    }
+    return $previous[$Right.Length]
+}
+
+function ActSuggestModules {
+    param($Context, [string]$Name)
+
+    $matches = New-Object System.Collections.ArrayList
+    $length = $Name.Length
+    $maxFull = if ($length -le 6) { 1 } else { 2 }
+    foreach ($module in @($Context.Names)) {
+        $module = [string]$module
+        $tier = -1
+        $distance = 0
+        if ($module.StartsWith($Name, [StringComparison]::Ordinal)) {
+            $tier = 0
+        }
+        elseif ($module.IndexOf($Name, [StringComparison]::Ordinal) -ge 0 -or $Name.IndexOf($module, [StringComparison]::Ordinal) -ge 0) {
+            $tier = 1
+        }
+        else {
+            $common = 0
+            while ($common -lt $length -and $common -lt $module.Length -and $Name[$common] -ceq $module[$common]) { $common++ }
+            $maxPrefix = [Math]::Min(3, [Math]::Max(1, [Math]::Floor(($length - $common) / 2)))
+            if ($module.Length -gt $length) {
+                $distance = [Math]::Min((ActLevenshtein $Name $module.Substring(0, $length)), (ActLevenshtein $Name $module.Substring(0, $length + 1)))
+                if ($distance -le $maxPrefix) { $tier = 2 }
+            }
+            if ($tier -lt 0) {
+                $distance = ActLevenshtein $Name $module
+                if ($distance -le $maxFull) { $tier = 3 }
+            }
+        }
+        if ($tier -ge 0) {
+            [void]$matches.Add([pscustomobject]@{ Tier = $tier; Distance = $distance; Name = $module })
+        }
+    }
+    $ordered = @($matches | Sort-Object Tier, Distance, Name)
+    if ($ordered.Count -gt 0) {
+        $best = $ordered[0]
+        $ordered | Where-Object { $_.Tier -eq $best.Tier -and $_.Distance -eq $best.Distance } | Select-Object -First 3 | ForEach-Object { $_.Name }
+    }
+}
+
+function ActReportUnknownModule {
+    param($Context, [string]$Name)
+
+    [Console]::Error.WriteLine("Unknown component '{0}'." -f $Name)
+    $suggestions = @(ActSuggestModules -Context $Context -Name $Name)
+    if ($suggestions.Count -gt 0) {
+        [Console]::Error.WriteLine('Did you mean: {0}?' -f ($suggestions -join ', '))
+    }
+}
+
+function ActValidateModules {
+    param($Context, [string[]]$Arguments)
+
+    $valid = $true
+    foreach ($argument in @($Arguments)) {
+        if ($argument.StartsWith('--') -and ($Context.Names -contains $argument.Substring(2))) { break }
+        if ($argument.StartsWith('-') -or ($Context.Names -contains $argument)) { continue }
+        ActReportUnknownModule -Context $Context -Name $argument
+        $valid = $false
+    }
+    return $valid
 }
 
 function ActExtractModules {
@@ -2453,6 +2758,8 @@ function ActHelper {
         Write-Output ''
         return 0
     }
+
+    if (-not (ActValidateModules -Context $Context -Arguments $Arguments)) { return 3 }
 
     $explicitNames = @(ActGetExplicitNames -Context $Context -Arguments $Arguments)
     if (($actName -eq 'install') -and ($Arguments -contains '--reinstall')) {
@@ -4194,8 +4501,8 @@ function Windows99ProfileComputerVision {
 }
 
 $script:__openEdgeCliCompletionOptions = @{'Windows05InstallGit'=@('--reinstall');'Windows05RemoveGit'=@();'Windows70InstallOpenvino'=@('--reinstall','--version','@value:--version');'Windows70RemoveOpenvino'=@('--version','@value:--version');'Windows75InstallDlstreamer'=@('--reinstall','--validate','--version','@value:--version');'Windows75RemoveDlstreamer'=@('--version','@value:--version')}
-$script:__openEdgeCliWindowsSkillBase64 = 'LS0tDQpuYW1lOiBvcGVuZWRnZS1jbGktd2luZG93cw0KZGVzY3JpcHRpb246ICJVc2Ugb25seSBvbiBuYXRpdmUgV2luZG93cyB0byBpbnN0YWxsLCBsaXN0LCBvciByZW1vdmUgc3VwcG9ydGVkIE9wZW4gRWRnZSBQbGF0Zm9ybSBjb21wb25lbnRzIHdpdGggdGhlIFdpbmRvd3Mgb3BlbmVkZ2UtY2xpIGluc3RhbGxlciwgaW5jbHVkaW5nIE9wZW5WSU5PIGFuZCBETCBTdHJlYW1lci4gRm9yIExpbnV4IG9yIFdTTCwgdXNlIHRoZSBMaW51eCBvcGVuZWRnZS1jbGkgc2tpbGwgaW5zdGVhZC4iDQpsaWNlbnNlOiBBcGFjaGUtMi4wDQotLS0NCg0KPCEtLQ0KU1BEWC1GaWxlQ29weXJpZ2h0VGV4dDogKEMpIDIwMjYgSW50ZWwgQ29ycG9yYXRpb24NClNQRFgtTGljZW5zZS1JZGVudGlmaWVyOiBBcGFjaGUtMi4wDQotLT4NCg0KIyBPcGVuIEVkZ2UgUGxhdGZvcm0gQ0xJIEluc3RhbGxlciBmb3IgV2luZG93cw0KDQpVc2UgdGhpcyBza2lsbCBvbmx5IGluIG5hdGl2ZSBXaW5kb3dzIFBvd2VyU2hlbGwuIEZvciBMaW51eCBvciBXU0wsIHVzZSB0aGUNCkxpbnV4IGBvcGVuZWRnZS1jbGlgIHNraWxsIGFuZCBpdHMgaW5zdGFsbGVyIGluc3RlYWQuDQoNCiMjIFdvcmtmbG93DQoNCjEuIExvY2F0ZSB0aGUgaW5zdGFsbGVkIGBvcGVuZWRnZS1jbGlgIGNvbW1hbmQgd2l0aCBgR2V0LUNvbW1hbmQgb3BlbmVkZ2UtY2xpYC4NCiAgIElmIGl0IGlzIHVuYXZhaWxhYmxlLCBvYnRhaW4gYW5kIHZlcmlmeSB0aGUgV2luZG93cyBpbnN0YWxsZXIgZnJvbSB0aGUNCiAgIHJlcG9zaXRvcnkncyBgZnJhbWV3b3Jrcy9vZXAtaW5zdGFsbGVyLWNsaS9yZW5kZXJlZC9vcGVuZWRnZS1jbGkucHMxYC4NCiAgIFJ1biB0aGUgdmVyaWZpZWQgZmlsZSB3aXRoIGBzZXR1cGAgdG8gaW5zdGFsbCB0aGUgY29tbWFuZDsgc2V0dXAgdXBkYXRlcw0KICAgdGhlIHVzZXIgUEFUSCBhbmQgUG93ZXJTaGVsbCBjb21wbGV0aW9uIHByb2ZpbGVzLg0KMi4gUnVuIGBvcGVuZWRnZS1jbGkgbGlzdGAgYW5kIGNob29zZSBhbiBleGFjdCBzdXBwb3J0ZWQgY29tcG9uZW50IG9yIHByb2ZpbGUuDQogICBEbyBub3QgYXNzdW1lIExpbnV4IGNvbXBvbmVudHMgYXJlIGF2YWlsYWJsZSBvbiBXaW5kb3dzLg0KMy4gU2hvdyB0aGUgcGxhbm5lZCBjb21tYW5kIGFuZCBvYnRhaW4gYXBwcm92YWwgYmVmb3JlIGluc3RhbGxhdGlvbiwgcmVtb3ZhbCwNCiAgIG9yIGVsZXZhdGlvbi4gUnVuIHRoZSBpbnN0YWxsZXIgYXMgdGhlIHVzZXI7IGl0IG1heSByZXF1ZXN0IGVsZXZhdGlvbi4NCjQuIEluc3RhbGwgd2l0aCBgb3BlbmVkZ2UtY2xpIGluc3RhbGwgPGNvbXBvbmVudD5gIGFuZCBwYXNzIGNvbXBvbmVudC1zcGVjaWZpYw0KICAgb3B0aW9ucyBhZnRlciBgLS08Y29tcG9uZW50PmAuIFVzZSBgLS1kcnktcnVuYCB0byBpbnNwZWN0IHRoZSBwbGFuIGZpcnN0Lg0KNS4gQ2hlY2sgdGhlIGNvbW1hbmQgcmVzdWx0IGFuZCwgd2hlbiBhcHBsaWNhYmxlLCBydW4NCiAgIGBvcGVuZWRnZS1jbGkgbGlzdCAtLXNib20gPGNvbXBvbmVudD5gLiBSZXBvcnQgdGhlIHJlc3VsdCBhbmQgcmVsZXZhbnQgcGF0aHMuDQoNCiMjIENvbW1hbmRzDQoNCmBgYHBvd2Vyc2hlbGwNCm9wZW5lZGdlLWNsaSBsaXN0DQpvcGVuZWRnZS1jbGkgaW5zdGFsbCBvcGVudmlubyAtLW9wZW52aW5vIC0tdmVyc2lvbiAyMDI2LjMuMA0Kb3BlbmVkZ2UtY2xpIGluc3RhbGwgZGxzdHJlYW1lciAtLWRsc3RyZWFtZXIgLS12YWxpZGF0ZQ0Kb3BlbmVkZ2UtY2xpIHJlbW92ZSBvcGVudmlubw0KYGBgDQoNClVzZSBgbGlzdGAgYW5kIHRoZSBjb21wb25lbnQgZG9jdW1lbnRhdGlvbiB0byB2ZXJpZnkgYXZhaWxhYmxlIHZlcnNpb25zIGFuZA0Kb3B0aW9ucy4gV2luZG93cyBPcGVuVklOTyBkb2VzIG5vdCBwcm92aWRlIGAtLXZhbGlkYXRlYCB0aHJvdWdoIHRoaXMgaW5zdGFsbGVyLg0KUmVtb3ZhbCBsZWF2ZXMgZGVwZW5kZW5jaWVzIHVubGVzcyB0aGV5IGFyZSBleHBsaWNpdGx5IHNlbGVjdGVkIGZvciByZW1vdmFsLg0KDQojIyBMb2NhdGlvbnMgYW5kIHRyb3VibGVzaG9vdGluZw0KDQotIEluc3RhbGxlciBzdGF0ZSBhbmQgbG9nczogYCRlbnY6TE9DQUxBUFBEQVRBXG9wZW4tZWRnZS1wbGF0Zm9ybVxvcGVuZWRnZS1jbGlgLg0KLSBDb21wb25lbnQgd29ya3NwYWNlczogYCRlbnY6TE9DQUxBUFBEQVRBXG9wZW4tZWRnZS1wbGF0Zm9ybVw8Y29tcG9uZW50PmAuDQotIEluc3RhbGxlZCBDTEk6IGAkZW52OkxPQ0FMQVBQREFUQVxQcm9ncmFtc1xvcGVuZWRnZS1jbGlgLg0KLSBJZiBhIGNvbW1hbmQgZmFpbHMsIHVzZSB0aGUgZGlzcGxheWVkIGxvZyBwYXRoIGFuZCByZXBvcnQgcmVsZXZhbnQgZXJyb3JzLg0KICBEbyBub3QgcmV0cnkgd2l0aCBhZGRpdGlvbmFsIGZsYWdzIHdpdGhvdXQgYXBwcm92YWwuDQotIERvIG5vdCBieXBhc3MgUG93ZXJTaGVsbCBleGVjdXRpb24gcG9saWNpZXMgb3Igb3JnYW5pemF0aW9uYWwgY29udHJvbHMuDQoNClNlZSB0aGUgY29tcG9uZW50IFJFQURNRSBmb3IgY3VycmVudCByZXF1aXJlbWVudHMgYW5kIHN1cHBvcnRlZCBvcHRpb25zLg=='
-$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActWriteStateArray','ConfigureDlstreamer','ConfigureOpenVino','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureDiskSpace','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsurePortsOpen','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTrap','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','Show-MainHelp','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestDlstreamerPipeline','VerifyDlstreamer','VerifyOpenVino','Windows05InstallGit','Windows05RemoveGit','Windows05SbomGit','Windows70InstallOpenvino','Windows70RemoveOpenvino','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows99ProfileComputerVision')
+$script:__openEdgeCliWindowsSkillBase64 = 'LS0tDQpuYW1lOiBvcGVuZWRnZS1jbGktd2luZG93cw0KZGVzY3JpcHRpb246ICJVc2Ugb25seSBvbiBuYXRpdmUgV2luZG93cyB0byBpbnN0YWxsLCBsaXN0LCBvciByZW1vdmUgc3VwcG9ydGVkIE9wZW4gRWRnZSBQbGF0Zm9ybSBjb21wb25lbnRzIHdpdGggdGhlIFdpbmRvd3Mgb3BlbmVkZ2UtY2xpIGluc3RhbGxlciwgaW5jbHVkaW5nIE9wZW5WSU5PIGFuZCBETCBTdHJlYW1lci4gRm9yIExpbnV4IG9yIFdTTCwgdXNlIHRoZSBMaW51eCBvcGVuZWRnZS1jbGkgc2tpbGwgaW5zdGVhZC4iDQpsaWNlbnNlOiBBcGFjaGUtMi4wDQotLS0NCg0KPCEtLQ0KU1BEWC1GaWxlQ29weXJpZ2h0VGV4dDogKEMpIDIwMjYgSW50ZWwgQ29ycG9yYXRpb24NClNQRFgtTGljZW5zZS1JZGVudGlmaWVyOiBBcGFjaGUtMi4wDQotLT4NCg0KIyBPcGVuIEVkZ2UgUGxhdGZvcm0gQ0xJIEluc3RhbGxlciBmb3IgV2luZG93cw0KDQpVc2UgdGhpcyBza2lsbCBvbmx5IGluIG5hdGl2ZSBXaW5kb3dzIFBvd2VyU2hlbGwuIEZvciBMaW51eCBvciBXU0wsIHVzZSB0aGUNCkxpbnV4IGBvcGVuZWRnZS1jbGlgIHNraWxsIGFuZCBpdHMgaW5zdGFsbGVyIGluc3RlYWQuDQoNCiMjIFdvcmtmbG93DQoNCjEuIExvY2F0ZSB0aGUgaW5zdGFsbGVkIGBvcGVuZWRnZS1jbGlgIGNvbW1hbmQgd2l0aCBgR2V0LUNvbW1hbmQgb3BlbmVkZ2UtY2xpYC4NCiAgIElmIGl0IGlzIHVuYXZhaWxhYmxlLCBvYnRhaW4gYW5kIHZlcmlmeSB0aGUgV2luZG93cyBpbnN0YWxsZXIgZnJvbSB0aGUNCiAgIHJlcG9zaXRvcnkncyBgZnJhbWV3b3Jrcy9vZXAtaW5zdGFsbGVyLWNsaS9yZW5kZXJlZC9vcGVuZWRnZS1jbGkucHMxYC4NCiAgIFJ1biB0aGUgdmVyaWZpZWQgZmlsZSB3aXRoIGBzZXR1cGAgdG8gaW5zdGFsbCB0aGUgY29tbWFuZDsgc2V0dXAgdXBkYXRlcw0KICAgdGhlIHVzZXIgUEFUSCBhbmQgUG93ZXJTaGVsbCBjb21wbGV0aW9uIHByb2ZpbGVzLg0KMi4gUnVuIGBvcGVuZWRnZS1jbGkgbGlzdGAgYW5kIGNob29zZSBhbiBleGFjdCBzdXBwb3J0ZWQgY29tcG9uZW50IG9yIHByb2ZpbGUuDQogICBEbyBub3QgYXNzdW1lIExpbnV4IGNvbXBvbmVudHMgYXJlIGF2YWlsYWJsZSBvbiBXaW5kb3dzLg0KMy4gU2hvdyB0aGUgcGxhbm5lZCBjb21tYW5kIGFuZCBvYnRhaW4gYXBwcm92YWwgYmVmb3JlIGluc3RhbGxhdGlvbiwgcmVtb3ZhbCwNCiAgIG9yIGVsZXZhdGlvbi4gUnVuIHRoZSBpbnN0YWxsZXIgYXMgdGhlIHVzZXI7IGl0IG1heSByZXF1ZXN0IGVsZXZhdGlvbi4NCjQuIEluc3RhbGwgd2l0aCBgb3BlbmVkZ2UtY2xpIGluc3RhbGwgPGNvbXBvbmVudD5gIGFuZCBwYXNzIGNvbXBvbmVudC1zcGVjaWZpYw0KICAgb3B0aW9ucyBhZnRlciBgLS08Y29tcG9uZW50PmAuIFVzZSBgLS1kcnktcnVuYCB0byBpbnNwZWN0IHRoZSBwbGFuIGZpcnN0Lg0KNS4gQ2hlY2sgdGhlIGNvbW1hbmQgcmVzdWx0IGFuZCwgd2hlbiBhcHBsaWNhYmxlLCBydW4NCiAgIGBvcGVuZWRnZS1jbGkgbGlzdCAtLXNib20gPGNvbXBvbmVudD5gLiBSZXBvcnQgdGhlIHJlc3VsdCBhbmQgcmVsZXZhbnQgcGF0aHMuDQoNCiMjIENvbW1hbmRzDQoNCmBgYHBvd2Vyc2hlbGwNCm9wZW5lZGdlLWNsaSBsaXN0DQpvcGVuZWRnZS1jbGkgaW5zdGFsbCBvcGVudmlubyAtLW9wZW52aW5vIC0tdmVyc2lvbiAyMDI2LjMuMA0Kb3BlbmVkZ2UtY2xpIGluc3RhbGwgZGxzdHJlYW1lciAtLWRsc3RyZWFtZXIgLS12YWxpZGF0ZQ0Kb3BlbmVkZ2UtY2xpIHJlbW92ZSBvcGVudmlubw0KYGBgDQoNClVzZSBgbGlzdGAgYW5kIHRoZSBjb21wb25lbnQgZG9jdW1lbnRhdGlvbiB0byB2ZXJpZnkgYXZhaWxhYmxlIHZlcnNpb25zIGFuZA0Kb3B0aW9ucy4gV2luZG93cyBPcGVuVklOTyBkb2VzIG5vdCBwcm92aWRlIGAtLXZhbGlkYXRlYCB0aHJvdWdoIHRoaXMgaW5zdGFsbGVyLg0KUmVtb3ZhbCBsZWF2ZXMgZGVwZW5kZW5jaWVzIHVubGVzcyB0aGV5IGFyZSBleHBsaWNpdGx5IHNlbGVjdGVkIGZvciByZW1vdmFsLg0KDQojIyBMb2NhdGlvbnMgYW5kIHRyb3VibGVzaG9vdGluZw0KDQotIEluc3RhbGxlciBzdGF0ZSBhbmQgbG9nczogYCRlbnY6TE9DQUxBUFBEQVRBXG9wZW4tZWRnZS1wbGF0Zm9ybVxvcGVuZWRnZS1jbGlgLiAgIA0KLSBDdXJyZW50IGludm9jYXRpb24gbG9nOiBgJGVudjpMT0NBTEFQUERBVEFcb3Blbi1lZGdlLXBsYXRmb3JtXG9wZW5lZGdlLWNsaVxjdXJyZW50LmxvZ3NgLiAgIA0KLSBMYXRlc3Qgb3BlcmF0aW9uIHJlc3VsdHM6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cb3BlbmVkZ2UtY2xpXHN0YXR1cy5qc29uYC4gICANCi0gQ29tcG9uZW50IHdvcmtzcGFjZXM6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cPGNvbXBvbmVudD5gLiAgIA0KLSBJbnN0YWxsZWQgQ0xJOiBgJGVudjpMT0NBTEFQUERBVEFcUHJvZ3JhbXNcb3BlbmVkZ2UtY2xpYC4gICANCiAgRG8gbm90IHJldHJ5IHdpdGggYWRkaXRpb25hbCBmbGFncyB3aXRob3V0IGFwcHJvdmFsLg0KLSBEbyBub3QgYnlwYXNzIFBvd2VyU2hlbGwgZXhlY3V0aW9uIHBvbGljaWVzIG9yIG9yZ2FuaXphdGlvbmFsIGNvbnRyb2xzLg0KDQpTZWUgdGhlIGNvbXBvbmVudCBSRUFETUUgZm9yIGN1cnJlbnQgcmVxdWlyZW1lbnRzIGFuZCBzdXBwb3J0ZWQgb3B0aW9ucy4gIA0K'
+$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLevenshtein','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActReportUnknownModule','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActSuggestModules','ActValidateModules','ActWriteStateArray','ConfigureDlstreamer','ConfigureOpenVino','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureDiskSpace','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsurePortsOpen','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTrap','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','Show-MainHelp','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestDlstreamerPipeline','VerifyDlstreamer','VerifyOpenVino','Windows05InstallGit','Windows05RemoveGit','Windows05SbomGit','Windows70InstallOpenvino','Windows70RemoveOpenvino','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows99ProfileComputerVision')
 $__openEdgeCliInvocationPath = $null
 if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path']) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }
 $__openEdgeCliEnableImplicitDefaults = [string]::IsNullOrEmpty($__openEdgeCliInvocationPath)
