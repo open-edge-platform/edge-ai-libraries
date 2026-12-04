@@ -1246,6 +1246,50 @@ class ModelManager:
     # Public: upload
     # ------------------------------------------------------------------
 
+    @staticmethod
+    async def _is_model_name_taken(model_name: str) -> bool:
+        """Check whether a model or variant already uses ``model_name``.
+
+        Pipelines reference models by display name, so a custom model must
+        not reuse the name or display name of any model or variant. The
+        comparison ignores surrounding whitespace and is case-insensitive
+        for ASCII letters (SQLite ``lower()``).
+
+        Args:
+            model_name: Name requested for the uploaded model.
+
+        Returns:
+            True if the name is already used, False otherwise.
+        """
+        from sqlalchemy import func, or_, select
+
+        from database import async_session_maker
+        from orm_models import Model, ModelVariant
+
+        if async_session_maker is None:
+            return False
+
+        needle = model_name.strip().lower()
+        async with async_session_maker() as session:
+            model_id = await session.scalar(
+                select(Model.id)
+                .where(
+                    or_(
+                        func.lower(Model.name) == needle,
+                        func.lower(Model.display_name) == needle,
+                    )
+                )
+                .limit(1)
+            )
+            if model_id is not None:
+                return True
+            variant_id = await session.scalar(
+                select(ModelVariant.id)
+                .where(func.lower(ModelVariant.display_name) == needle)
+                .limit(1)
+            )
+            return variant_id is not None
+
     async def upload_model(
         self, spec: InternalModelUploadSpec
     ) -> tuple[InternalSupportedModel | None, int, str]:
@@ -1254,6 +1298,14 @@ class ModelManager:
         Returns ``(model, http_status, message)``. On success ``model``
         is the freshly registered :class:`InternalSupportedModel`.
         """
+        if await self._is_model_name_taken(spec.model_name):
+            return (
+                None,
+                409,
+                f"Name '{spec.model_name}' already exists as a model or "
+                "model variant name",
+            )
+
         url = f"{MODEL_DOWNLOAD_URL}{MODEL_DOWNLOAD_API_PREFIX}/models/upload"
 
         try:
