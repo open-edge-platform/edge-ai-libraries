@@ -29,13 +29,8 @@ This directory contains shared helpers for OEP installer components. Refer to th
 
 | Helpers | Purpose |
 |:--------|:--------|
-|[`ensure_dnf`](fedora/ensure_dnf)|Invoke `dnf` with additional checks.|
-
-|[`ensure_dnf_is_installed`](fedora/ensure_dnf)|Check if a list of `dnf` packages is installed.|
-
-|[`ensure_dnf_enable_epel`](fedora/ensure_dnf)|Enable the `epel` repository.|
-
-|[`ensure_dnf_install_package`](fedora/ensure_dnf_package)<br>[`ensure_dnf_remove_package`](fedora/ensure_dnf_package)|Glue functions for installing/removing dnf packages.|
+| [`ensure_dnf`, `ensure_dnf_is_installed`](fedora/ensure_dnf), [`ensure_dnf_install_package`, `ensure_dnf_remove_package`](fedora/ensure_dnf_package) | Manage packages and check installed versions. |
+| [`ensure_dnf_enable_epel`](fedora/ensure_dnf) | Enable the EPEL repository. |
 
 ### Windows
 
