@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
 import {
+  type TestJobState,
   useGetAudioStatusesQuery,
   useGetDensityStatusesQuery,
   useGetOptimizationStatusesQuery,
@@ -25,6 +26,36 @@ import { PipelineName } from "@/features/pipelines/PipelineName.tsx";
 import { formatElapsedTimeMillis, formatTimestamp } from "@/lib/timeUtils.ts";
 import { handleApiError } from "@/lib/apiUtils.ts";
 import { cn } from "@/lib/utils";
+
+// The API reports a stopped test job as COMPLETED with a "Cancelled by user" detail.
+const TestJobStateBadge = ({
+  job,
+}: {
+  job: { state: TestJobState; details: string[] };
+}) => {
+  const isCancelled =
+    job.state === "COMPLETED" &&
+    job.details.some((detail) => detail.includes("Cancelled by user"));
+
+  return (
+    <span
+      className={cn(
+        "px-2 py-1 text-xs font-medium bg-status-bg text-status-fg",
+        isCancelled
+          ? "bg-status-neutral-bg text-status-neutral-fg"
+          : job.state === "COMPLETED"
+            ? "status-success"
+            : job.state === "RUNNING"
+              ? "status-info"
+              : job.state === "FAILED"
+                ? "status-error"
+                : "bg-status-neutral-bg text-status-neutral-fg",
+      )}
+    >
+      {isCancelled ? "CANCELLED" : job.state}
+    </span>
+  );
+};
 
 export const Jobs = () => {
   const location = useLocation();
@@ -279,20 +310,7 @@ export const Jobs = () => {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <span
-                            className={cn(
-                              "px-2 py-1 text-xs font-medium bg-status-bg text-status-fg",
-                              job.state === "COMPLETED"
-                                ? "status-success"
-                                : job.state === "RUNNING"
-                                  ? "status-info"
-                                  : job.state === "FAILED"
-                                    ? "status-error"
-                                    : "bg-status-neutral-bg text-status-neutral-fg",
-                            )}
-                          >
-                            {job.state}
-                          </span>
+                          <TestJobStateBadge job={job} />
                         </TableCell>
                         <TableCell className="text-xs">
                           {formatTimestamp(job.start_time)}
@@ -377,20 +395,7 @@ export const Jobs = () => {
                           </Link>
                         </TableCell>
                         <TableCell>
-                          <span
-                            className={cn(
-                              "px-2 py-1 text-xs font-medium bg-status-bg text-status-fg",
-                              job.state === "COMPLETED"
-                                ? "status-success"
-                                : job.state === "RUNNING"
-                                  ? "status-info"
-                                  : job.state === "FAILED"
-                                    ? "status-error"
-                                    : "bg-status-neutral-bg text-status-neutral-fg",
-                            )}
-                          >
-                            {job.state}
-                          </span>
+                          <TestJobStateBadge job={job} />
                         </TableCell>
                         <TableCell className="text-xs">
                           {formatTimestamp(job.start_time)}
