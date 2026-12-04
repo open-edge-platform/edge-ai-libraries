@@ -9,7 +9,7 @@ function GetPython3Executable {
         if ($null -eq $installation) { continue }
         $executable = [string]$installation.ExecutablePath
         if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { continue }
-        $details = @(& $executable -I -c 'import struct, sys; print("%d.%d.%d %d" % (*sys.version_info[:3], struct.calcsize("P") * 8))' 2>&1)
+        $details = @(& $executable -I -c "import struct, sys; print('%d.%d.%d %d' % (*sys.version_info[:3], struct.calcsize('P') * 8))" 2>&1)
         if ($LASTEXITCODE -eq 0 -and ($details -join '').Trim() -match '^3\.12\.\d+ 64$') {
             return $executable
         }

@@ -547,7 +547,7 @@ function ActHelper {
     }
 
     $resolvedModuleNames = New-Object System.Collections.ArrayList
-    foreach ($handler in $handles) {
+    foreach ($handler in $orderedHandles) {
         if ([string]$handler -match '^Windows\d+(?:Install|Remove|Start|Stop)(.+)$') {
             $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
             if (-not $resolvedModuleNames.Contains($moduleName)) {

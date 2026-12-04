@@ -53,6 +53,8 @@ function InitializeActProgressWindow {
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -84,10 +86,44 @@ public sealed class OepCliProgressWindow
     private Form form;
     private bool finished;
     private bool closed;
+    private bool restoreRequested;
+    private uint uiThreadId;
+    private IntPtr desktopSwitchHook;
+    private WinEventDelegate desktopSwitchCallback;
     private string error = "";
     public string Error { get { lock (gate) { return error; } } }
     public bool Closed { get { lock (gate) { return closed; } } }
     public bool Finished { get { lock (gate) { return finished; } } }
+
+    private delegate void WinEventDelegate(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint eventThread, uint eventTime);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventDelegate callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint thread);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder value, int length, out int needed);
+
+    private static string DesktopName(IntPtr desktop)
+    {
+        if (desktop == IntPtr.Zero) return "";
+        StringBuilder name = new StringBuilder(256);
+        int needed;
+        return GetUserObjectInformation(desktop, 2, name, name.Capacity * 2, out needed) ? name.ToString() : "";
+    }
+
+    private void OnDesktopSwitch(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint eventThread, uint eventTime)
+    {
+        IntPtr inputDesktop = OpenInputDesktop(0, false, 1);
+        if (inputDesktop == IntPtr.Zero) return;
+        try {
+            string inputName = DesktopName(inputDesktop);
+            if (inputName.Length == 0 || !String.Equals(inputName, DesktopName(GetThreadDesktop(uiThreadId)), StringComparison.Ordinal)) return;
+            lock (gate) { if (!closed && !finished) restoreRequested = true; }
+            Rendered.Reset();
+        }
+        finally { CloseDesktop(inputDesktop); }
+    }
 
     public bool Start(string command, string logPath)
     {
@@ -163,6 +199,7 @@ public sealed class OepCliProgressWindow
 
     private void Show(string command, string logPath)
     {
+        uiThreadId = GetCurrentThreadId();
         form = new Form();
         form.Text = "Open Edge Platform Installer";
         form.Name = "OepProgressWindow";
@@ -285,10 +322,20 @@ public sealed class OepCliProgressWindow
         System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 150 };
         timer.Tick += delegate {
             Frame frame;
+            bool restore;
             List<string> batch = new List<string>();
             lock (gate) {
                 frame = latest;
+                restore = restoreRequested;
+                restoreRequested = false;
                 for (int count = 0; count < 150 && lines.Count > 0; count++) batch.Add(lines.Dequeue());
+            }
+            if (restore && !Finished) {
+                if (!form.Visible) form.Show();
+                if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+                form.BringToFront();
+                form.Activate();
+                form.Invalidate(true);
             }
             foreach (string line in batch) log.AppendText(line + Environment.NewLine);
             if (log.TextLength > 120000) log.Text = log.Text.Substring(log.TextLength - 80000);
@@ -350,10 +397,16 @@ public sealed class OepCliProgressWindow
             Rendered.Set();
         };
         applyTheme();
+        desktopSwitchCallback = OnDesktopSwitch;
+        desktopSwitchHook = SetWinEventHook(0x0020, 0x0020, IntPtr.Zero, desktopSwitchCallback, 0, 0, 0);
         form.Shown += delegate { ready.Set(); if (Finished) form.Close(); else timer.Start(); };
         form.FormClosed += delegate { timer.Stop(); timer.Dispose(); tips.Dispose(); };
         try { Application.Run(form); }
-        finally { form.Dispose(); bodyFont.Dispose(); headingFont.Dispose(); monoFont.Dispose(); iconFont.Dispose(); }
+        finally {
+            if (desktopSwitchHook != IntPtr.Zero) { UnhookWinEvent(desktopSwitchHook); desktopSwitchHook = IntPtr.Zero; }
+            desktopSwitchCallback = null;
+            form.Dispose(); bodyFont.Dispose(); headingFont.Dispose(); monoFont.Dispose(); iconFont.Dispose();
+        }
     }
 }
 '@
