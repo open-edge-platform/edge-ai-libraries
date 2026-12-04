@@ -45,7 +45,7 @@ const CONFIG = {
           // Limit which options in other categories are compatible with this SDK.
           // Buttons for values not listed here will be greyed out when this SDK is selected.
           supports: {
-            VERSION: ["latest", "2026.3.0-rc2", "2026.2"]
+            VERSION: ["latest", "2026.3.0-rc3", "2026.2"]
           }
         }
       ]
@@ -60,8 +60,8 @@ const CONFIG = {
           value: "latest"
         },
         {
-          label: "2026.3.0-rc2",
-          value: "2026.3.0-rc2"
+          label: "2026.3.0-rc3",
+          value: "2026.3.0-rc3"
         },
         {
           label: "2026.2",
@@ -648,13 +648,13 @@ const CONFIG = {
   ]
 };
 
-// RC2 uses the current installer and documentation rules, with RC2-pinned images.
-const rc2Version = "2026.3.0-rc2";
+// RC3 uses the current installer and documentation rules, with RC3-pinned images.
+const rc3Version = "2026.3.0-rc3";
 for (const output of CONFIG.outputs) {
   const latestRules = output.rules.filter((rule) => rule.when.VERSION === "latest");
   output.rules.push(...latestRules.map((rule) => ({
     ...rule,
-    when: { ...rule.when, VERSION: rc2Version }
+    when: { ...rule.when, VERSION: rc3Version }
   })));
 }
 
