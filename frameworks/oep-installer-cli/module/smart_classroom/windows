@@ -59,7 +59,7 @@ function Windows90InstallSmartClassroom {
     else {
         if ($null -ne (GetSmartClassroomProcess)) { throw 'Stop Smart Classroom before installing or reinstalling it.' }
         EnsureDiskSpace -Drive $package.InstallDirectory -MinimumGigabytes 50 | Out-Null
-        EnsureRamSize -MinimumGigabytes 10 | Out-Null
+        EnsureRamSize -MinimumGigabytes 30 | Out-Null
         $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'smart_classroom'
         try {
             $installerPath = Join-Path $temporaryDirectory ('SmartClassroom-{0}-setup.exe' -f $package.Version)
