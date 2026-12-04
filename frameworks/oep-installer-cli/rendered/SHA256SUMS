@@ -1,0 +1,15 @@
+b6266f827727539bb5a0758226b99ed317bb2b5fbac7f2f8588b7d46bb567f41  openedge-cli
+f2d5dcd7a41d80de6ca411cd6e05ee17b86f757acadeb0e1257700da97df6783  openedge-cli-federal-aerospace
+5d865a47ee5c02d68df12a906ec919c48de392c6bdf56afec1837a429cd2f4bf  openedge-cli-fedora
+e61581f998a5948b6dc937e38eadf1a1d7f862199083a122cd29f6e661cecde7  sbom-handheld-blueprint-docker-ubuntu-24.04.5.yaml
+ab1d65519bafef6e2838f2f04878332b8720272240f00476d12826862a9905a8  sbom-handheld-blueprint-docker-ubuntu-26.04.yaml
+c87bd61c8fb073f7a6d57a0846c2044744a43c8fbb27f197b6ad2cb82188fc45  sbom-handheld-blueprint-k3s-ubuntu-24.04.5.yaml
+ed746aec9de0dc3015097bf37ac1567536fd3cdfc1a01c8ee5fdcf36f11c1e6b  sbom-handheld-blueprint-k3s-ubuntu-26.04.yaml
+65517975879e32720ddc92c3d04363a4ae2cfba1ef490c3d0046b0377e5a6359  sbom-mission-sensing-service-blueprint-docker-ubuntu-24.04.5.yaml
+14859d55d73a2c115c1b1ccb2252203f209cb4cda71772ab6ec71da1c9333214  sbom-mission-sensing-service-blueprint-docker-ubuntu-26.04.yaml
+a8fb79183b34bf31d04697b4ca8d446ef31702da4f59d7de2d32120189e6dca7  sbom-mission-sensing-service-blueprint-k3s-ubuntu-24.04.5.yaml
+e68cba88b16dc66bbff1c5d72df8f18b53d8be91f7ce414c832845954141d731  sbom-mission-sensing-service-blueprint-k3s-ubuntu-26.04.yaml
+8b037d94f94998751b6e2d4622941f1295db8f3961ee7372d14dc233bd5c90a3  sbom-uncrewed-aerial-vehicle-blueprint-docker-ubuntu-24.04.5.yaml
+fde1c66a0fbb2053d1f9898f7cb152b676cb425a5097166cbd5e793ec41a58ee  sbom-uncrewed-aerial-vehicle-blueprint-docker-ubuntu-26.04.yaml
+d947fcb96a907438ded34752ec2456c01ed0a270877d2f89cba2bc90d5e90056  sbom-uncrewed-aerial-vehicle-blueprint-k3s-ubuntu-24.04.5.yaml
+a097349e18bb3f99ace8a97f69a618e3118e61e438c6a78c945437488c506e9f  sbom-uncrewed-aerial-vehicle-blueprint-k3s-ubuntu-26.04.yaml
