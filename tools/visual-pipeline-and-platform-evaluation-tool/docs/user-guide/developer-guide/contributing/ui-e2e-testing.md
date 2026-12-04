@@ -15,9 +15,16 @@ ui/
 ├── tsconfig.playwright.json           # Strict TS config for the suite
 └── tests/
     └── e2e/
+      ├── benchmarks.spec.ts         # Benchmark workflows
         ├── demo-mode.spec.ts          # Basic Demo Mode smoke (chromium only)
-        └── cross-browser/
-            └── smoke.spec.ts          # Runs on every project
+      ├── model-hub.spec.ts          # Hugging Face and Geti model discovery
+      ├── models.spec.ts             # Model management
+      ├── cross-browser/
+      │   └── smoke.spec.ts          # Runs on every project
+      └── fixtures/
+        ├── api.ts                 # Shared REST API mocks
+        ├── demo-api.ts            # Demo Mode API mocks
+        └── model-hub.ts           # Model download and hub mocks
 ```
 
 Worth knowing:
@@ -307,6 +314,8 @@ VS Code tab, no external browser needed.
 
 Follow the existing conventions:
 
+- Use `mockApi` from `ui/tests/e2e/fixtures/api.ts` for backend-independent
+  tests, with additional route mocks for the scenario being tested.
 - Use `getByRole` / `getByLabel` / `getByText` locators. They work well
   with the Radix / shadcn components used across the UI.
 - Keep cross-browser tests shallow. Their job is to prove that the UI

@@ -186,7 +186,7 @@ export const buildDefaultRecording = (
 const INSTALLED_MODEL = {
   name: "yolo11s",
   display_name: "YOLO11s",
-  category: "detection",
+  category: "object_detection",
   source: "ultralytics",
   install_status: "installed",
 };

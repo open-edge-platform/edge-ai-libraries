@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, test, type Page } from "@playwright/test";
-import { mockApi } from "./fixtures/api";
+import { fulfillJson, mockApi } from "./fixtures/api";
 import {
   buildModel,
   mockHubList,
   mockModelDownloads,
+  type ModelDownloadRequest,
 } from "./fixtures/model-hub";
 
 // The Add Model dialog is 64rem tall; on shorter viewports its tabs end up off-screen.
@@ -53,11 +54,13 @@ const HF_MODELS = [
 ];
 
 test.describe("Add model - Hugging Face hub", () => {
+  let downloads: ModelDownloadRequest[];
+
   test.beforeEach(async ({ page }) => {
     const state = await mockApi(page, {
       models: [buildModel("OpenVINO/installed-ov")],
     });
-    await mockModelDownloads(page, state);
+    downloads = await mockModelDownloads(page, state);
   });
 
   test("lists OpenVINO models and marks installed ones", async ({ page }) => {
@@ -170,10 +173,6 @@ test.describe("Add model - Hugging Face hub", () => {
   });
 
   test("refuses models with an unsupported task", async ({ page }) => {
-    let downloads = 0;
-    page.on("request", (request) => {
-      if (request.url().endsWith("/api/v1/models/download")) downloads += 1;
-    });
     await mockHubList(page, () => ({ items: HF_MODELS }));
     await openHubTab(page, "HuggingFace Model");
 
@@ -187,7 +186,7 @@ test.describe("Add model - Hugging Face hub", () => {
         'Unsupported task "fill-mask" for "OpenVINO/fill-mask-ov".',
       ),
     ).toBeVisible();
-    expect(downloads).toBe(0);
+    expect(downloads).toHaveLength(0);
   });
 });
 
@@ -199,7 +198,7 @@ const GETI_MODELS = [
     metadata: {
       variants: [
         { model_format: "openvino", precision: ["FP16", "FP32"] },
-        { model_format: "onnx", precision: "FP32" },
+        { model_format: "onnx", precision: "INT8" },
       ],
     },
   },
@@ -295,13 +294,9 @@ test.describe("Add model - Geti", () => {
     await expect(dialog).toBeHidden();
   });
 
-  test("explains when the Geti server cannot be reached", async ({ page }) => {
+  test("shows an error when the Geti server fails", async ({ page }) => {
     await page.route("**/api/v1/models/list", (route) =>
-      route.fulfill({
-        status: 502,
-        contentType: "application/json",
-        body: JSON.stringify({ message: "Geti is not configured" }),
-      }),
+      fulfillJson(route, {}, 502),
     );
     const dialog = await openHubTab(page, "Geti Model");
 

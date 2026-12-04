@@ -322,9 +322,16 @@ test.describe("Benchmark details - running", () => {
     });
     await page.goto(`/benchmarks/${SUITE}`);
 
+    const button = page.getByRole("button", { name: "Run Benchmark" });
+    await expect(button).toBeDisabled();
+    await button.locator("..").hover();
     await expect(
-      page.getByRole("button", { name: "Run Benchmark" }),
-    ).toBeDisabled();
+      page
+        .getByRole("tooltip")
+        .getByText(
+          "Another benchmark is currently running (Other Suite). Please wait for it to finish.",
+        ),
+    ).toBeVisible();
   });
 });
 
