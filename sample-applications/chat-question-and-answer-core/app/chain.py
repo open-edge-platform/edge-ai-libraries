@@ -562,6 +562,11 @@ def delete_embedding_from_vectordb(document: str = "", delete_all: bool = False)
         return False
 
     vstore = vectorstore.docstore._dict
+
+    # Check if the vector store has any documents
+    if not vstore:
+        return False
+
     data_rows = []
 
     for key in vstore.keys():
@@ -583,6 +588,10 @@ def delete_embedding_from_vectordb(document: str = "", delete_all: bool = False)
     else:
         # delete the specified document embeddings in vectorstore
         chunk_list = vectordf.loc[vectordf["document"] == document]["chunk_id"].tolist()
+
+    # If no chunks are found for deletion, return False
+    if not chunk_list:
+        return False
 
     vectorstore.delete(chunk_list)
 
