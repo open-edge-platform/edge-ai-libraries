@@ -95,18 +95,23 @@ const GVATrackNodeDeepSortParams = ({
       </h4>
       {DEEP_SORT_PARAMS.map((param) => {
         const currentValue = values[param.key] ?? "";
+        const inputId = `${nodeId}-deepsort-${param.key}`;
         return (
           <div
             key={`${nodeId}:deepsort:${param.key}`}
             className="border-l-2 border-brand-accent/20 pl-3"
           >
-            <label className="text-xs font-medium text-muted-foreground block mb-1">
+            <label
+              htmlFor={inputId}
+              className="text-xs font-medium text-muted-foreground block mb-1"
+            >
               {param.label}:
             </label>
             <div className="text-xs text-muted-foreground mb-1 italic">
               {param.description}
             </div>
             <Input
+              id={inputId}
               type={param.type}
               value={currentValue}
               step={param.step}
