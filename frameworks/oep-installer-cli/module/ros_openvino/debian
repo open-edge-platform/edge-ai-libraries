@@ -1,18 +1,30 @@
 # Pinned OpenVINO runtime and ROS toolkit shared by Robotics AI Suite modules.
+# Validated pins (Robotics AI Suite step-by-step setup): Humble -> 2025.3.0,
+# Jazzy/Lyrical -> 2026.4.0. Override with: --ros_openvino --version=<x.y.z>
 configure_ros_openvino () {
+  configure_ros2
+  local ov_default_version=2026.4.0 ov_module_options
+  [ "$ros_distro" != humble ] || ov_default_version=2025.3.0
+  # read --version only from options scoped to this module, so a --version meant
+  # for a parent application never re-pins the shared OpenVINO runtime
+  ov_module_options="$(ensure_parse_module_options ros_openvino "$@")"
+  ov_version="$(ensure_parse_value_option version --version=$ov_default_version ${ov_module_options#*" -- "})"
+
+  # same repository, key, and list file as the openvino module so the two never
+  # overwrite each other with conflicting entries
   ov_repo_name=apt.repos.intel.com
-  ov_version=2025.3.0
   ov_key_url=https://$ov_repo_name/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
-  ov_key_file=/usr/share/keyrings/openvino-archive-keyring.gpg
+  ov_key_file=/usr/share/keyrings/intel-gpg-archive-keyring.gpg
+  ov_legacy_key_file=/usr/share/keyrings/openvino-archive-keyring.gpg
   ov_list=/etc/apt/sources.list.d/intel-openvino.list
   ov_pref=/etc/apt/preferences.d/intel-openvino
-  ov_deb_entry="deb [signed-by=$ov_key_file] https://$ov_repo_name/openvino/2025 ${ID}${VERSION_ID%.*} main"
-  case "$VERSION_CODENAME" in
-  jammy) ros_distro=humble ;;
-  noble) ros_distro=jazzy ;;
-  *)     ros_distro=jazzy ;;
-  esac
+  ov_deb_entry="deb [signed-by=$ov_key_file] https://$ov_repo_name/openvino ${ID}${VERSION_ID%.*} main"
+  ov_ros_pkgs=(ros-$ros_distro-openvino-node ros-$ros_distro-openvino-wrapper-lib)
   ov_deb_pref=(
+    "Package: openvino-libraries-dev"
+    "Pin: version $ov_version*"
+    "Pin-Priority: 1001"
+    ""
     "Package: openvino"
     "Pin: version $ov_version*"
     "Pin-Priority: 1001"
@@ -46,14 +58,18 @@ configure_oneapi_ros_openvino () {
   oneapi_key_url="https://$oneapi_repo_name/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB"
   oneapi_key_file=/usr/share/keyrings/oneapi-archive-keyring.gpg
   oneapi_list=/etc/apt/sources.list.d/oneAPI.list
-  # PCL 1.15 requires runtime >= 2026.0.0; let APT resolve runtime versions
-  # independently of the compiler and MKL development-tool pins.
+  # Validated oneAPI 2026 runtime, compiler, and MKL (PCL 1.15 requires runtime >= 2026.0.0)
   oneapi_pref=(
-    "Package: intel-oneapi-compiler-*"
-    "Pin: version 2025.3.*"
+    "Package: intel-oneapi-runtime-*"
+    "Pin: version 2026*"
     "Pin-Priority: 1001"
+    ""
+    "Package: intel-oneapi-compiler-*"
+    "Pin: version 2026*"
+    "Pin-Priority: 1001"
+    ""
     "Package: intel-oneapi-mkl-*"
-    "Pin: version 2025.3.*"
+    "Pin: version 2026*"
     "Pin-Priority: 1001"
   )
   oneapi_pref_file=/etc/apt/preferences.d/oneapi
@@ -66,6 +82,41 @@ ensure_oneapi_ros_openvino () {
   ensure_apt_key "$oneapi_key_file" "$oneapi_key_url" --dearmor
   ensure_apt_source "$oneapi_list" "$oneapi_deb_entry"
   ensure_apt_preference "$oneapi_pref_file" "${oneapi_pref[@]}"
+}
+
+# Robotics AI Suite packages build against Ubuntu's FFmpeg (libpostproc-dev was
+# dropped in FFmpeg 8), so keep src:ffmpeg on Ubuntu instead of the Intel repos.
+configure_ffmpeg_ros_openvino () {
+  ros_ffmpeg_pref_file=/etc/apt/preferences.d/oep-robotics-ffmpeg
+  ros_ffmpeg_legacy_pref_file=/etc/apt/preferences.d/oep-rvc-ffmpeg
+  ros_ffmpeg_pref=(
+    "Package: src:ffmpeg"
+    "Pin: origin apt.repos.intel.com"
+    "Pin-Priority: 100"
+    ""
+    "Package: src:ffmpeg"
+    "Pin: release o=Ubuntu"
+    "Pin-Priority: 1001"
+  )
+}
+
+ensure_ffmpeg_ros_openvino () {
+  configure_ffmpeg_ros_openvino
+  ensure_rm "$ros_ffmpeg_legacy_pref_file"
+  ensure_apt_preference "$ros_ffmpeg_pref_file" "${ros_ffmpeg_pref[@]}"
+}
+
+remove_ffmpeg_ros_openvino () {
+  configure_ffmpeg_ros_openvino
+  ! verify_robotics_in_use_ros_openvino || return 0
+  ensure_rm "$ros_ffmpeg_pref_file" "$ros_ffmpeg_legacy_pref_file"
+}
+
+sbom_ffmpeg_ros_openvino () {
+  configure_ffmpeg_ros_openvino
+  ensure_sbom_format apt-pref "${ros_ffmpeg_pref[@]}"
+  ensure_sbom_format apt-pref-file "$ros_ffmpeg_pref_file"
+  ensure_sbom_format pkg-list libavutil-dev libpostproc-dev
 }
 
 verify_robotics_in_use_ros_openvino () {
@@ -102,69 +153,111 @@ debian_55_profile_ros_openvino () {
 }
 
 verify_ros_openvino () {
-  configure_ros_openvino
-  [ -r "$amr_key_file" ] && [ -r "$amr_list" ] || return 1
-  ensure_apt_is_installed openvino=$ov_version ros-$ros_distro-openvino-node
+  configure_ros_openvino "$@"
+  [ -r "$amr_key_file" ] && [ -r "$amr_list" ] && [ -r "$ov_list" ] || return 1
+  grep -qx "Pin: version $ov_version\*" "$ov_pref" 2> /dev/null || return 1
+  ensure_apt_is_installed openvino=$ov_version ros-$ros_distro-openvino-node=$ov_version
+}
+
+# installed packages of OpenVINO releases other than the pinned one. Releases ship
+# the same files without declaring conflicts, so they cannot be installed together.
+list_mismatched_ros_openvino () {
+  dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' '*openvino*' 2> /dev/null | \
+    awk -v keep="$ov_version" 'substr($1, 2, 1) !~ /[nc]/ && $2 ~ /-20[0-9][0-9]\.[0-9]+\.[0-9]+$/ && $2 !~ ("-" keep "$") {print $2}'
 }
 
 debian_55_install_ros_openvino () {
-  configure_ros_openvino
+  configure_ros_openvino "$@"
 
-  if verify_ros_openvino && ! ensure_parse_reinstall "$@"; then
-    echo "ROS 2 OpenVINO toolkit is installed." >&2
+  if verify_ros_openvino "$@" && ! ensure_parse_reinstall "$@"; then
+    echo "ROS 2 OpenVINO toolkit $ov_version is installed." >&2
   else
     ensure_prop set installed/ros_openvino/owned true
 
+    echo "@@STEP Configuring Apt"
     ensure_sudo mkdir -p "$(dirname "$amr_key_file")"
     ensure_apt_key "$amr_key_file" "$amr_key_url"
     ensure_apt_source "$amr_list" "$amr_deb_entry" "$amr_deb_src_entry"
     ensure_apt_preference "$amr_pref_file" "${amr_pref[@]}"
 
-    ensure_apt_key $ov_key_file $ov_key_url --dearmor
-    ensure_apt_source $ov_list "$ov_deb_entry"
-
-    ensure_apt_preference $ov_pref "${ov_deb_pref[@]}"
+    ensure_apt_key "$ov_key_file" "$ov_key_url" --dearmor
+    ensure_apt_source "$ov_list" "$ov_deb_entry"
+    ensure_apt_preference "$ov_pref" "${ov_deb_pref[@]}"
+    # drop the key written by earlier releases once no apt source references it
+    if [ -e "$ov_legacy_key_file" ] && ! grep -rqs "$ov_legacy_key_file" /etc/apt/sources.list /etc/apt/sources.list.d/; then
+      ensure_rm "$ov_legacy_key_file"
+    fi
 
     ensure_apt update -y
 
-    ensure_apt remove -y ros-$ros_distro-openvino-node || true
-    echo PURGE | ensure_sudo debconf-communicate ros-$ros_distro-openvino-node > /dev/null 2>&1 || true
+    local node_pkg=ros-$ros_distro-openvino-node
+    if verify_robotics_in_use_ros_openvino; then
+      # Robotics SDK packages are installed and an apt purge would cascade to them:
+      # purge only the ROS OpenVINO packages and the superseded release with dpkg,
+      # then let the install below re-satisfy the dependents
+      echo "@@STEP Updating OpenVINO $ov_version"
+      local mismatched=($(list_mismatched_ros_openvino))
+      ensure_sudo dpkg --purge --force-depends openvino "${ov_ros_pkgs[@]}" "${mismatched[@]}"
+      echo PURGE | ensure_sudo debconf-communicate "$node_pkg" > /dev/null 2>&1 || true
+      # debconf preseed enables the model download prompt used by the Robotics tutorials
+      echo "$node_pkg $node_pkg/install_models boolean true" | ensure_sudo debconf-set-selections > /dev/null 2>&1 || true
+      ensure_apt install -f -y --allow-downgrades \
+        "openvino=$ov_version*" "$node_pkg=$ov_version*" "ros-$ros_distro-openvino-wrapper-lib=$ov_version*"
+    else
+      # clear previous installation and debconf answers (Robotics AI Suite setup, step 4.1)
+      echo "@@STEP Cleaning previous OpenVINO"
+      ensure_apt purge -y --auto-remove "${ov_ros_pkgs[@]}" || true
+      echo PURGE | ensure_sudo debconf-communicate "$node_pkg" > /dev/null 2>&1 || true
+      echo "$node_pkg $node_pkg/install_models boolean true" | ensure_sudo debconf-set-selections > /dev/null 2>&1 || true
 
-    # Enable the model download prompt used by the Robotics tutorials.
-    echo "ros-$ros_distro-openvino-node ros-$ros_distro-openvino-node/install_models boolean true" | \
-      ensure_sudo debconf-set-selections > /dev/null 2>&1 || true
+      # versioned packages of another release conflict with the pinned release
+      local mismatched=($(list_mismatched_ros_openvino))
+      [ ${#mismatched[@]} -eq 0 ] || ensure_apt purge -y openvino "${mismatched[@]}"
 
-    # drop a mismatched openvino release (e.g. pulled in before the pin took
-    # effect); its versioned packages conflict with the pinned release
-    local ov_installed
-    ov_installed="$(dpkg-query -W -f='${Version}' openvino 2> /dev/null | cut -d. -f1-3)"
-    if [ -n "$ov_installed" ] && [ "$ov_installed" != "$ov_version" ]; then
-      ensure_apt remove -y openvino $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' "*openvino*-$ov_installed" 2> /dev/null | awk '$1 == "ii" {print $2}')
+      echo "@@STEP Installing OpenVINO $ov_version"
+      ensure_apt install -y --allow-downgrades "openvino=$ov_version*"
+      ensure_apt install -y --allow-downgrades "$node_pkg=$ov_version*"
     fi
 
-    ensure_apt install -y --allow-downgrades "openvino=$ov_version*"
-    ensure_apt install -y ros-$ros_distro-openvino-node
+    verify_ros_openvino "$@"
   fi
 
   echo "@@HIGHLIGHT OpenVINO $ov_version + ros-$ros_distro-openvino-node installed"
   echo "@@HIGHLIGHT If the OpenVINO IR models were not installed, reinstall ros-$ros_distro-openvino-node interactively and answer Yes"
+  echo "@@HIGHLIGHT $installer_name install ros_openvino --reinstall [--ros_openvino --version=<x.y.z>]"
 }
 
 debian_55_remove_ros_openvino () {
   [ "$(ensure_prop get installed/ros_openvino/owned)" = "true" ] || return 0
 
-  configure_ros_openvino
-  if verify_ros_openvino; then
-    ensure_apt remove -y ros-$ros_distro-openvino-node openvino || true
-    ensure_rm "$ov_key_file" "$ov_list" "$ov_pref" \
-      "$amr_key_file" "$amr_list" "$amr_pref_file"
+  configure_ros_openvino "$@"
+  if verify_robotics_in_use_ros_openvino; then
+    echo "ROS 2 OpenVINO toolkit is still used by Robotics AI Suite packages. Skipping" >&2
+    return 0
+  fi
+
+  if ensure_apt_is_installed ros-$ros_distro-openvino-node || ensure_apt_is_installed openvino; then
+    ensure_apt purge -y --auto-remove "${ov_ros_pkgs[@]}" openvino openvino-libraries-dev || true
+    echo PURGE | ensure_sudo debconf-communicate ros-$ros_distro-openvino-node > /dev/null 2>&1 || true
   else
     echo "ROS 2 OpenVINO toolkit already removed. Skipping"
+  fi
+
+  ensure_rm "$ov_pref" "$amr_key_file" "$amr_list" "$amr_pref_file"
+  # shared Robotics AI Suite repositories outlive their consumers when those were
+  # removed while other robotics packages were still installed
+  remove_oneapi_ros_openvino
+  remove_ffmpeg_ros_openvino
+  remove_osrf_gazebo_ros2
+  # the OpenVINO source and key are shared with the openvino module
+  if [ "$(ensure_prop get installed/openvino/owned)" != "true" ] && \
+     ! dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'openvino-20*' 2> /dev/null | grep -q '^ii '; then
+    ensure_rm "$ov_list" "$ov_key_file"
   fi
 }
 
 debian_55_sbom_ros_openvino () {
-  configure_ros_openvino
+  configure_ros_openvino "$@"
   ensure_sbom_format repo-name "$amr_repo_name"
   ensure_sbom_format gpg-key "$amr_key_url"
   ensure_sbom_format key-file "$amr_key_file"
@@ -179,7 +272,7 @@ debian_55_sbom_ros_openvino () {
   ensure_sbom_format key-file "$ov_key_file"
   ensure_sbom_format apt-source "$ov_deb_entry"
   ensure_sbom_format apt-list-file "$ov_list"
-  ensure_sbom_format pkg-list "openvino" "ros-$ros_distro-openvino-node"
+  ensure_sbom_format pkg-list "openvino=$ov_version*" "ros-$ros_distro-openvino-node=$ov_version*"
   ensure_sbom_format apt-pref-file "$ov_pref"
   ensure_sbom_format apt-pref "${ov_deb_pref[@]}"
   echo "---"

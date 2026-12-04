@@ -1,20 +1,6 @@
 configure_stationary_robot_vision () {
-  case "$VERSION_CODENAME" in
-  jammy) ros_distro=humble ;;
-  noble) ros_distro=jazzy ;;
-  *)     ros_distro=jazzy ;;
-  esac
+  configure_ros2
   rvc_pkgs=("ros-$ros_distro-rvc-simulation")
-  rvc_ffmpeg_pref_file=/etc/apt/preferences.d/oep-rvc-ffmpeg
-  rvc_ffmpeg_pref=(
-    "Package: src:ffmpeg"
-    "Pin: origin apt.repos.intel.com"
-    "Pin-Priority: 100"
-    ""
-    "Package: src:ffmpeg"
-    "Pin: release o=Ubuntu"
-    "Pin-Priority: 1001"
-  )
 }
 
 debian_90_profile_stationary_robot_vision () {
@@ -36,8 +22,7 @@ debian_90_install_stationary_robot_vision () {
     ensure_prop set installed/stationary_robot_vision/owned true
 
     ensure_oneapi_ros_openvino
-    # Keep FFmpeg development libraries on Ubuntu's version instead of PPA FFmpeg 8.
-    ensure_apt_preference "$rvc_ffmpeg_pref_file" "${rvc_ffmpeg_pref[@]}"
+    ensure_ffmpeg_ros_openvino
     ensure_apt update -y
     ensure_osrf_gazebo_ros2
     ensure_apt install --allow-downgrades -y "${rvc_pkgs[@]}" || {
@@ -67,7 +52,7 @@ debian_90_remove_stationary_robot_vision () {
   else
     echo "Stationary Robot Vision & Control already removed. Skipping"
   fi
-  ensure_rm "$rvc_ffmpeg_pref_file"
+  remove_ffmpeg_ros_openvino
 }
 
 debian_90_sbom_stationary_robot_vision () {
@@ -76,9 +61,7 @@ debian_90_sbom_stationary_robot_vision () {
   echo "---"
   sbom_osrf_gazebo_ros2
   echo "---"
-  ensure_sbom_format apt-pref "${rvc_ffmpeg_pref[@]}"
-  ensure_sbom_format apt-pref-file "$rvc_ffmpeg_pref_file"
-  ensure_sbom_format pkg-list libavutil-dev libpostproc-dev
+  sbom_ffmpeg_ros_openvino
   echo "---"
   ensure_sbom_format pkg-list "${rvc_pkgs[@]}"
 }
