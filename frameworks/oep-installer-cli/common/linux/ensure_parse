@@ -1,13 +1,6 @@
-# obtain module arguments, of self or a specific module.
-# "$@" or # --from-module=<name> "$@"
+# obtain module arguments for a specific module
 ensure_parse_module_args () {
-  if [[ "${1:-}" != --from-module=* ]]; then
-    printf '%s\n' "$@"
-    return 0
-  fi
-  local module="${1#*=}" argument active=0
-  shift
-  printf '%s\n' "$1"
+  local module="$1" argument active=0
   local all_modules=" ${_act_cache_names[*]:-${_act_cache_modules[*]:-}} "
   for argument in "${_option_scope_args[@]}"; do
     if [[ "$argument" = --* && "$all_modules" = *" ${argument#--} "* ]]; then
@@ -20,45 +13,29 @@ ensure_parse_module_args () {
 }
 
 # check if an option is present.
-# [--from-module=<name>] <option> ...
+# <option> ...
 ensure_parse_option () {
-  local -a args=()
-  mapfile -t args < <(ensure_parse_module_args "$@")
-  set -- "${args[@]}"
   local option="$1"; shift
   [[ " $* " = *" $option "* ]]
 }
 
 # check if the reinstall option is present.   
-# [--from-module=<name>] --reinstall ...
+# --reinstall ...
 ensure_parse_reinstall () {
-  if [[ "${1:-}" = --from-module=* ]]; then
-    local module="$1"
-    shift
-    ensure_parse_option "$module" --reinstall "$@"
-    return $?
-  fi
   ensure_parse_option --reinstall "$@"
 }
 
 # parse value option for a specific key.  
-# [--from-module=<name>] <key> --<key>=<value> ...
+# <key> --<key>=<value> ...
 ensure_parse_value_option () {
-  local -a args=()
-  local scoped=0 found=0
-  [[ "${1:-}" != --from-module=* ]] || scoped=1
-  mapfile -t args < <(ensure_parse_module_args "$@")
-  set -- "${args[@]}"
   local key="$1"; shift
   local v v1 value=""
   for v in "$@"; do
     case "$v" in
     "--$key="*)
       value="${v#*=}"
-      found=1
       ;;
     "--$key")
-      found=1
       ;;
     *)
       if [ "$v1" = "--$key" ]; then
@@ -69,18 +46,12 @@ ensure_parse_value_option () {
     v1="$v"
   done
   echo "$value"
-  [ "$scoped" -eq 0 ] || [ "$found" -eq 1 ]
 }
 
 # select --gpu/--npu from command line arguments
 # default to best device for init and "" for start
-# select devices: [--from-module=<name>] --devices=gpu,npu
+# select devices: --devices=gpu,npu
 ensure_parse_device () {
-  if [[ "${1:-}" = --from-module=* ]]; then
-    local -a args=()
-    mapfile -t args < <(ensure_parse_module_args "$1" devices)
-    set -- "${args[@]:1}"
-  fi
   local devices=($(ensure_parse_value_option devices --devices=cpu,gpu,npu "$@" | tr ',' ' '))
   local device=""
   ! ensure_parse_option cpu "${devices[@]}" || device=cpu

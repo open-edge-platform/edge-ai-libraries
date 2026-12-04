@@ -20,51 +20,22 @@ function EnsureParseOption {
     param(
         [Parameter(Mandatory = $true)]
         [string]$Option,
-        [string[]]$Arguments = @(),
-        [string]$FromModule = ''
+        [string[]]$Arguments = @()
     )
 
-    if (-not [string]::IsNullOrEmpty($FromModule)) {
-        $Arguments = @($Arguments) + @(EnsureParseModuleArgs -Module $FromModule)
-    }
     return (@($Arguments) -contains $Option)
 }
 
 function EnsureParseValueOption {
-    [CmdletBinding(DefaultParameterSetName = 'Unscoped')]
     param(
         [Parameter(Mandatory = $true)]
         [string]$Name,
-        [Parameter(Mandatory = $true, ParameterSetName = 'Unscoped')]
-        [Parameter(ParameterSetName = 'Scoped')]
-        [AllowEmptyString()]
+        [Parameter(Mandatory = $true)]
         [string]$DefaultValue,
-        [string[]]$Arguments = @(),
-        [Parameter(Mandatory = $true, ParameterSetName = 'Scoped')]
-        [string]$FromModule = ''
+        [string[]]$Arguments = @()
     )
 
     $option = if ($Name.StartsWith('--')) { $Name } else { '--{0}' -f $Name }
-    if (-not [string]::IsNullOrEmpty($FromModule)) {
-        $moduleArguments = @(EnsureParseModuleArgs -Module $FromModule)
-        $moduleValue = $null
-        $found = $false
-        for ($index = 0; $index -lt $moduleArguments.Count; $index++) {
-            $argument = [string]$moduleArguments[$index]
-            if ($argument.StartsWith($option + '=', [System.StringComparison]::Ordinal)) {
-                $moduleValue = $argument.Substring($option.Length + 1)
-                $found = $true
-            }
-            elseif ($argument -eq $option) {
-                if (($index + 1) -ge $moduleArguments.Count) {
-                    throw ('Missing value for {0}.' -f $option)
-                }
-                $moduleValue = [string]$moduleArguments[$index + 1]
-                $found = $true
-            }
-        }
-        if ($found) { return $moduleValue }
-    }
     for ($index = 0; $index -lt $Arguments.Count; $index++) {
         $argument = [string]$Arguments[$index]
         if ($argument.StartsWith($option + '=', [System.StringComparison]::Ordinal)) {
@@ -78,17 +49,15 @@ function EnsureParseValueOption {
         }
     }
 
-    if (-not $PSBoundParameters.ContainsKey('DefaultValue')) { return $null }
     return $DefaultValue
 }
 
 function EnsureParseReinstall {
     param(
-        [string[]]$Arguments,
-        [string]$FromModule = ''
+        [string[]]$Arguments
     )
 
-    return (EnsureParseOption -Option '--reinstall' -Arguments $Arguments -FromModule $FromModule)
+    return (EnsureParseOption -Option '--reinstall' -Arguments $Arguments)
 }
 
 function EnsureParseDevice {

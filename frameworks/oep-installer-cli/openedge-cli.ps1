@@ -349,14 +349,11 @@ function GetBootstrapCompletionModuleOptions {
             $calledName = $call.GetCommandName()
             if ([string]::IsNullOrEmpty($calledName)) { continue }
             if ($calledName -eq 'EnsureParseReinstall') {
-                if (@($call.CommandElements | Where-Object { ($_ -is [System.Management.Automation.Language.CommandParameterAst]) -and ($_.ParameterName -eq 'FromModule') }).Count -eq 0) {
-                    $options['--reinstall'] = $true
-                }
+                $options['--reinstall'] = $true
             }
             elseif (($calledName -eq 'EnsureParseOption') -or ($calledName -eq 'EnsureParseValueOption')) {
                 $parameter = if ($calledName -eq 'EnsureParseOption') { 'Option' } else { 'Name' }
                 $elements = @($call.CommandElements)
-                if (@($elements | Where-Object { ($_ -is [System.Management.Automation.Language.CommandParameterAst]) -and ($_.ParameterName -eq 'FromModule') }).Count -gt 0) { continue }
                 for ($elementIndex = 1; $elementIndex -lt ($elements.Count - 1); $elementIndex++) {
                     if (($elements[$elementIndex] -is [System.Management.Automation.Language.CommandParameterAst]) -and
                         ($elements[$elementIndex].ParameterName -eq $parameter) -and
@@ -412,6 +409,33 @@ function Get-BootstrapCommonPaths {
     return @(Get-RenderedCommonPaths -ScriptPath $ScriptPath)
 }
 
+function Get-WindowsSourceFiles {
+    param(
+        [string]$Root,
+        [ValidateSet('module', 'profile', 'package')]
+        [string]$Kind
+    )
+
+    if ($Kind -eq 'package') {
+        $directory = Join-Path $Root 'package/windows'
+        if (-not (Test-Path -LiteralPath $directory -PathType Container)) { return }
+        return @(Get-ChildItem -LiteralPath $directory -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notlike '.*' -and -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) } |
+            Sort-Object FullName)
+    }
+
+    $directory = Join-Path $Root $Kind
+    if (-not (Test-Path -LiteralPath $directory -PathType Container)) { return }
+    $files = foreach ($component in @(Get-ChildItem -LiteralPath $directory -Directory -Force -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+        if ($component.Name -like '.*' -or ($component.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { continue }
+        $source = Get-Item -LiteralPath (Join-Path $component.FullName 'windows') -Force -ErrorAction SilentlyContinue
+        if ($null -ne $source -and -not $source.PSIsContainer -and -not ($source.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            $source
+        }
+    }
+    return @($files)
+}
+
 function Get-SourceEntrypointPaths {
     param(
         [string]$ScriptPath
@@ -423,18 +447,8 @@ function Get-SourceEntrypointPaths {
     }
 
     $root = Get-InstallerRoot -ScriptPath $ScriptPath
-    foreach ($relativeRoot in @('module', 'profile')) {
-        $scanRoot = Join-Path $root $relativeRoot
-        if (Test-Path $scanRoot) {
-            foreach ($item in @(Get-ChildItem -Path $scanRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName | Group-Object DirectoryName | ForEach-Object { $_.Group | Select-Object -First 1 })) {
-                [void]$resolvedPaths.Add($item.FullName)
-            }
-        }
-    }
-
-    $packageRoot = Join-Path $root 'package/windows'
-    if (Test-Path $packageRoot) {
-        foreach ($item in @(Get-ChildItem -Path $packageRoot -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.*' } | Sort-Object FullName)) {
+    foreach ($kind in @('module', 'profile', 'package')) {
+        foreach ($item in @(Get-WindowsSourceFiles -Root $root -Kind $kind)) {
             [void]$resolvedPaths.Add($item.FullName)
         }
     }
@@ -461,21 +475,9 @@ function SubcommandBootstrap {
         Write-Output '  --dry-run              show the bootstrap plan only.'
         Write-Output ''
 
-        $profiles = @()
-        $profileRoot = Join-Path $root 'profile'
-        if (Test-Path $profileRoot) {
-            $profiles = @(Get-ChildItem -Path $profileRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.Directory.Name } | Sort-Object -Unique)
-        }
-        $modules = @()
-        $moduleRoot = Join-Path $root 'module'
-        if (Test-Path $moduleRoot) {
-            $modules = @(Get-ChildItem -Path $moduleRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.Directory.Name } | Sort-Object -Unique)
-        }
-        $packages = @()
-        $packageRoot = Join-Path $root 'package/windows'
-        if (Test-Path $packageRoot) {
-            $packages = @(Get-ChildItem -Path $packageRoot -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.*' } | ForEach-Object { $_.BaseName } | Sort-Object -Unique)
-        }
+        $profiles = @(Get-WindowsSourceFiles -Root $root -Kind 'profile' | ForEach-Object { $_.Directory.Name } | Sort-Object -Unique)
+        $modules = @(Get-WindowsSourceFiles -Root $root -Kind 'module' | ForEach-Object { $_.Directory.Name } | Sort-Object -Unique)
+        $packages = @(Get-WindowsSourceFiles -Root $root -Kind 'package' | ForEach-Object { $_.Name } | Sort-Object -Unique)
 
         if ($profiles.Count -gt 0) {
             Write-Output '  list of bootstrap profiles:'
@@ -561,32 +563,24 @@ function SubcommandBootstrap {
             [Console]::Error.WriteLine('Unknown bootstrap option: {0}' -f $value)
             return 3
         }
-        [void]$selectedModules.Add($value)
+        $parts = [string]$value -split '[/\\]'
+        [void]$selectedModules.Add($parts[-1])
     }
 
     if ($selectedModules.Count -eq 0) {
         $profileNames = @{}
-        $profileRoot = Join-Path $root 'profile'
-        if (Test-Path $profileRoot) {
-            foreach ($item in Get-ChildItem -Path $profileRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName) {
-                $profileNames[$item.Directory.Name] = $true
+        foreach ($item in @(Get-WindowsSourceFiles -Root $root -Kind 'profile')) {
+            $profileNames[$item.Directory.Name] = $true
+            [void]$selectedModules.Add($item.Directory.Name)
+        }
+        foreach ($item in @(Get-WindowsSourceFiles -Root $root -Kind 'module')) {
+            if (-not $profileNames.ContainsKey($item.Directory.Name)) {
                 [void]$selectedModules.Add($item.Directory.Name)
             }
         }
-        $moduleRoot = Join-Path $root 'module'
-        if (Test-Path $moduleRoot) {
-            foreach ($item in Get-ChildItem -Path $moduleRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName) {
-                if (-not $profileNames.ContainsKey($item.Directory.Name)) {
-                    [void]$selectedModules.Add($item.Directory.Name)
-                }
-            }
-        }
-        $packageRoot = Join-Path $root 'package/windows'
-        if (Test-Path $packageRoot) {
-            foreach ($item in Get-ChildItem -Path $packageRoot -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.*' } | Sort-Object FullName) {
-                if (-not $profileNames.ContainsKey($item.BaseName)) {
-                    [void]$selectedModules.Add($item.BaseName)
-                }
+        foreach ($item in @(Get-WindowsSourceFiles -Root $root -Kind 'package')) {
+            if (-not $profileNames.ContainsKey($item.Name)) {
+                [void]$selectedModules.Add($item.Name)
             }
         }
     }

@@ -371,19 +371,19 @@ subcommand_bootstrap () {
           [[ -n $fn && -z ${seen[$fn]:-} ]] || continue
           seen[$fn]=1
           body="$(declare -f "$fn")" || continue
-          for t in $(grep -oE 'ensure_parse_option +"?--[A-Za-z0-9_-]+' <<< "$body" | grep -vE '^ensure_parse_option +"?--from-module$' | grep -oE -- '--[A-Za-z0-9_-]+'); do
+          for t in $(grep -oE 'ensure_parse_option +"?--[A-Za-z0-9_-]+' <<< "$body" | grep -oE -- '--[A-Za-z0-9_-]+'); do
             o[$t]=1
           done
-          for t in $(grep -oE 'ensure_parse_value_option +"?[A-Za-z0-9_-]+' <<< "$body" | grep -vE '^ensure_parse_value_option +"?--from-module$' | awk '{print $2}' | tr -d '"'); do
+          for t in $(grep -oE 'ensure_parse_value_option +"?[A-Za-z0-9_-]+' <<< "$body" | awk '{print $2}' | tr -d '"'); do
             o[--$t]=1
             o[@value:--$t]=1
           done
-          grep -oE 'ensure_parse_reinstall( +[^[:space:];|)]+)?' <<< "$body" | grep -qvE '^ensure_parse_reinstall +"?--from-module=' && o[--reinstall]=1
+          grep -q ensure_parse_reinstall <<< "$body" && o[--reinstall]=1
           while read -r t; do
             [ -n "$t" ] || continue
             if [[ $t == *--devices=* ]]; then t=${t#*--devices=}; else t=cpu,gpu,npu; fi
             for d in ${t//,/ }; do o[@device:$d]=1; done
-          done < <(grep -oE 'ensure_parse_device( +[^[:space:];|)]+)?' <<< "$body" | grep -vE '^ensure_parse_device +"?--from-module=')
+          done < <(grep -oE 'ensure_parse_device( +--devices=[a-z,]+)?' <<< "$body")
           for t in $(grep -oE '\b[A-Za-z_][A-Za-z0-9_]*\b' <<< "$body" | sort -u); do
             [[ -v _render_known[$t] ]] || continue
             case "$t" in (ensure_*|act_*|subcommand_*|main|_render_*) continue ;; esac
