@@ -49,6 +49,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        - NLTK_ALLOW_PROXIED_URLOPEN
     container_name: docsum-api
     ports:
       - "8090:8000"
@@ -75,6 +77,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        - NLTK_ALLOW_PROXIED_URLOPEN
     container_name: docsum-ui
     ports:
       - "9998:7860"
