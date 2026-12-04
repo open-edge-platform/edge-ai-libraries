@@ -24,9 +24,9 @@ RUN poetry config virtualenvs.create false \
     && poetry install --only=main --no-root \
     && poetry cache clear pypi --all
 
-# Download NLTK corpora (stopwords + punkt)
+# Download NLTK data(stopwords + punkt_tab); NLTK >= 3.9 and LlamaIndex's SentenceSplitter need punkt_tab
 RUN mkdir -p /opt/share/nltk_data \
- && python -m nltk.downloader --quiet --exit-on-error -d /opt/share/nltk_data stopwords punkt
+ && python -m nltk.downloader --quiet --exit-on-error -d /opt/share/nltk_data stopwords punkt_tab
 
 FROM python:3.11-slim AS runtime
 
