@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """POST /validate and GET /validate/status."""
 
-from .conftest import INVALID_PIPELINE, SHORT_PIPELINE, wait_for
+import pytest
+
+from .conftest import INVALID_PIPELINE, MISSING_FILE_PIPELINE, NEVER_PREROLLS_PIPELINE, SHORT_PIPELINE, wait_for
 
 
 def _validate(client, pipeline):
@@ -30,6 +32,30 @@ def test_invalid_pipeline_reports_reason(client):
     status = wait_for(lambda: _status(client, validation_id), lambda s: s["state"] != "QUEUED")
     assert status["state"] == "INVALID"
     assert status["message"]
+
+
+@pytest.mark.parametrize("pipeline, expected", [
+    (INVALID_PIPELINE, 'no element "nonexistentelement"'),
+    ("videotestsrc ! fakesink bogus=1", 'no property "bogus"'),
+    ("videotestsrc ! fakesink !", "syntax error"),
+    ("videotestsrc ! video/x-raw,format=NOPE ! fakesink", "could not link"),
+    (MISSING_FILE_PIPELINE, "Resource not found"),
+])
+def test_invalid_pipeline_message_names_the_cause(client, pipeline, expected):
+    validation_id = _validate(client, pipeline)
+    status = wait_for(lambda: _status(client, validation_id), lambda s: s["state"] != "QUEUED")
+    assert status["state"] == "INVALID"
+    assert expected in status["message"]
+
+
+def test_validation_that_cannot_finish_times_out(client):
+    response = client.post("/validate", json={"pipeline": NEVER_PREROLLS_PIPELINE, "timeout": 2})
+    assert response.status_code == 200
+    validation_id = response.json()["validation_id"]
+
+    status = wait_for(lambda: _status(client, validation_id), lambda s: s["state"] != "QUEUED")
+    assert status["state"] == "INVALID"
+    assert "timed out" in status["message"]
 
 
 def test_validation_listed_in_status_list(client):

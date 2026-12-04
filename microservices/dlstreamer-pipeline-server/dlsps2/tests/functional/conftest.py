@@ -18,6 +18,10 @@ BASE_URL = os.environ.get("DLSPS_BASE_URL", "http://localhost:8080").rstrip("/")
 LONG_RUNNING_PIPELINE = "videotestsrc ! fakesink sync=true"
 SHORT_PIPELINE = "videotestsrc num-buffers=30 ! fakesink"
 INVALID_PIPELINE = "videotestsrc ! nonexistentelement ! fakesink"
+# Parses fine but fails at runtime: only start with validate_pipeline=False to reach the runtime error.
+MISSING_FILE_PIPELINE = "filesrc location=/nonexistent ! fakesink"
+# Never prerolls (appsrc has no data), so validation can only end by timing out.
+NEVER_PREROLLS_PIPELINE = "appsrc ! fakesink"
 
 
 @pytest.fixture(scope="session")
@@ -44,6 +48,11 @@ def wait_for(poll, predicate, timeout=30.0, interval=0.5):
         time.sleep(interval)
         result = poll()
     return result
+
+
+def wait_for_state(pipeline_status, instance_id, state, timeout=30.0):
+    """Wait until the instance reaches `state`; returns the last status for the caller to assert on."""
+    return wait_for(lambda: pipeline_status(instance_id), lambda s: s["state"] == state, timeout=timeout)
 
 
 @pytest.fixture

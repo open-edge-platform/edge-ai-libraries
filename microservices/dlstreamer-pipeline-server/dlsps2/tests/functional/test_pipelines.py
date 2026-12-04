@@ -2,7 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pipeline lifecycle: POST /pipelines, GET status/summary, DELETE."""
 
-from .conftest import INVALID_PIPELINE, LONG_RUNNING_PIPELINE, SHORT_PIPELINE, wait_for
+from .conftest import (
+    INVALID_PIPELINE,
+    LONG_RUNNING_PIPELINE,
+    MISSING_FILE_PIPELINE,
+    SHORT_PIPELINE,
+    wait_for,
+)
 
 STATUS_FIELDS = {
     "id", "state", "avg_fps", "frame_fps", "frame_interval", "frame_count",
@@ -80,6 +86,32 @@ def test_invalid_pipeline_ends_in_error(start_pipeline, pipeline_status):
     status = wait_for(lambda: pipeline_status(instance_id), lambda s: s["state"] == "ERROR")
     assert status["state"] == "ERROR"
     assert status["message"]
+
+
+def test_validation_failure_reports_cause_in_message(start_pipeline, pipeline_status):
+    instance_id = start_pipeline(MISSING_FILE_PIPELINE)
+    status = wait_for(lambda: pipeline_status(instance_id), lambda s: s["state"] == "ERROR")
+    assert status["state"] == "ERROR"
+    assert "validation failed" in status["message"]
+    assert "Resource not found" in status["message"]
+    assert status["start_time"] is None
+
+
+def test_runtime_failure_without_validation_ends_in_error(start_pipeline, pipeline_status):
+    instance_id = start_pipeline(MISSING_FILE_PIPELINE, validate_pipeline=False)
+    status = wait_for(lambda: pipeline_status(instance_id), lambda s: s["state"] == "ERROR")
+    assert status["state"] == "ERROR"
+    # The error text varies between runs (a generic "state change failed" can win the race) and so does the element index.
+    assert "(element: filesrc" in status["message"]
+    assert status["stop_time"] is not None
+    assert status["frame_count"] == 0
+
+
+def test_parse_failure_without_validation_ends_in_error(start_pipeline, pipeline_status):
+    instance_id = start_pipeline("videotestsrc ! fakesink bogus=1", validate_pipeline=False)
+    status = wait_for(lambda: pipeline_status(instance_id), lambda s: s["state"] == "ERROR")
+    assert status["state"] == "ERROR"
+    assert 'no property "bogus"' in status["message"]
 
 
 def test_warmup_frames_option_accepted(start_pipeline, pipeline_status):
