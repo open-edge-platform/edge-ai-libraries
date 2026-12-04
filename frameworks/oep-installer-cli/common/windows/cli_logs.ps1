@@ -53,11 +53,25 @@ function InitializeActProgressWindow {
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
 public sealed class OepCliProgressWindow
 {
+    private sealed class ProgressForm : Form
+    {
+        protected override CreateParams CreateParams
+        {
+            get {
+                CreateParams parameters = base.CreateParams;
+                parameters.ClassStyle |= 0x0200;
+                return parameters;
+            }
+        }
+    }
+
     public sealed class Frame
     {
         public string[] Names = new string[0];
@@ -84,10 +98,44 @@ public sealed class OepCliProgressWindow
     private Form form;
     private bool finished;
     private bool closed;
+    private bool restoreRequested;
+    private uint uiThreadId;
+    private IntPtr desktopSwitchHook;
+    private WinEventDelegate desktopSwitchCallback;
     private string error = "";
     public string Error { get { lock (gate) { return error; } } }
     public bool Closed { get { lock (gate) { return closed; } } }
     public bool Finished { get { lock (gate) { return finished; } } }
+
+    private delegate void WinEventDelegate(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint eventThread, uint eventTime);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventDelegate callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint thread);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder value, int length, out int needed);
+
+    private static string DesktopName(IntPtr desktop)
+    {
+        if (desktop == IntPtr.Zero) return "";
+        StringBuilder name = new StringBuilder(256);
+        int needed;
+        return GetUserObjectInformation(desktop, 2, name, name.Capacity * 2, out needed) ? name.ToString() : "";
+    }
+
+    private void OnDesktopSwitch(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint eventThread, uint eventTime)
+    {
+        IntPtr inputDesktop = OpenInputDesktop(0, false, 1);
+        if (inputDesktop == IntPtr.Zero) return;
+        try {
+            string inputName = DesktopName(inputDesktop);
+            if (inputName.Length == 0 || !String.Equals(inputName, DesktopName(GetThreadDesktop(uiThreadId)), StringComparison.Ordinal)) return;
+            lock (gate) { if (!closed && !finished) restoreRequested = true; }
+            Rendered.Reset();
+        }
+        finally { CloseDesktop(inputDesktop); }
+    }
 
     public bool Start(string command, string logPath)
     {
@@ -163,7 +211,8 @@ public sealed class OepCliProgressWindow
 
     private void Show(string command, string logPath)
     {
-        form = new Form();
+        uiThreadId = GetCurrentThreadId();
+        form = new ProgressForm();
         form.Text = "Open Edge Platform Installer";
         form.Name = "OepProgressWindow";
         form.Icon = SystemIcons.Application;
@@ -196,6 +245,7 @@ public sealed class OepCliProgressWindow
         string[] commandParts = (command ?? "").Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
         string operation = commandParts.Length == 0 ? "Working" : commandParts[0];
         switch (operation) { case "install": operation = "Installing"; break; case "remove": operation = "Removing"; break; case "start": operation = "Starting"; break; case "stop": operation = "Stopping"; break; }
+        string activeStatus = operation == "Installing" || operation == "Removing" || operation == "Starting" || operation == "Stopping" ? operation : "Running";
         List<string> targets = new List<string>();
         for (int index = 1; index < commandParts.Length && !commandParts[index].StartsWith("-"); index++) targets.Add(commandParts[index]);
         Label operationLabel = new Label { Text = operation + " " + String.Join(", ", targets.ToArray()), Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, AutoEllipsis = true };
@@ -225,7 +275,7 @@ public sealed class OepCliProgressWindow
         Label attention = new Label { Name = "Attention", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         layout.Controls.Add(attention, 0, 6);
         Panel footer = new Panel { Dock = DockStyle.Fill };
-        Button details = new Button { Name = "Details", AccessibleName = "Details", Text = "> Details", Dock = DockStyle.Left, Width = 95, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft };
+        Button details = new Button { Name = "Details", AccessibleName = "Details", Text = "Details", Dock = DockStyle.Left, Width = 95, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft, ImageAlign = ContentAlignment.MiddleLeft, TextImageRelation = TextImageRelation.ImageBeforeText };
         details.FlatAppearance.BorderSize = 0;
         Button openLog = new Button { Name = "OpenLog", Text = ((char)0xE8E5).ToString(), Font = iconFont, Dock = DockStyle.Right, Width = 36, FlatStyle = FlatStyle.Flat, AccessibleName = "Open full log" };
         openLog.FlatAppearance.BorderSize = 0;
@@ -240,6 +290,29 @@ public sealed class OepCliProgressWindow
         bool expanded = false;
         bool dark = false;
         Color foreground = Color.Empty, muted = Color.Empty, accent = Color.Empty, success = Color.Empty, failure = Color.Empty;
+        Action updateDetailsIcon = delegate {
+            Bitmap image = new Bitmap(16, 16);
+            using (Graphics graphics = Graphics.FromImage(image)) {
+                System.Windows.Forms.VisualStyles.VisualStyleElement glyph = expanded
+                    ? System.Windows.Forms.VisualStyles.VisualStyleElement.TreeView.Glyph.Opened
+                    : System.Windows.Forms.VisualStyles.VisualStyleElement.TreeView.Glyph.Closed;
+                if (System.Windows.Forms.VisualStyles.VisualStyleRenderer.IsSupported && System.Windows.Forms.VisualStyles.VisualStyleRenderer.IsElementDefined(glyph)) {
+                    System.Windows.Forms.VisualStyles.VisualStyleRenderer renderer = new System.Windows.Forms.VisualStyles.VisualStyleRenderer(glyph);
+                    Size size = renderer.GetPartSize(graphics, System.Windows.Forms.VisualStyles.ThemeSizeType.True);
+                    renderer.DrawBackground(graphics, new Rectangle((16 - size.Width) / 2, (16 - size.Height) / 2, size.Width, size.Height));
+                }
+                else {
+                    using (Pen pen = new Pen(muted)) {
+                        graphics.DrawRectangle(pen, 3, 3, 9, 9);
+                        graphics.DrawLine(pen, 5, 7, 10, 7);
+                        if (!expanded) graphics.DrawLine(pen, 7, 5, 7, 10);
+                    }
+                }
+            }
+            Image previous = details.Image;
+            details.Image = image;
+            if (previous != null) previous.Dispose();
+        };
         Action applyTheme = delegate {
             Color background = ColorTranslator.FromHtml(dark ? "#242528" : "#FFFFFF");
             foreground = ColorTranslator.FromHtml(dark ? "#FFFFFF" : "#242528");
@@ -260,6 +333,7 @@ public sealed class OepCliProgressWindow
             elapsed.ForeColor = muted;
             percent.ForeColor = muted;
             foreach (Button button in new Button[] { theme, details, openLog }) { button.BackColor = background; button.ForeColor = muted; }
+            updateDetailsIcon();
         };
         Action<bool> expand = delegate(bool value) {
             if (expanded == value) return;
@@ -267,7 +341,7 @@ public sealed class OepCliProgressWindow
             log.Visible = expanded;
             layout.RowStyles[8].Height = expanded ? 150 : 0;
             form.ClientSize = new Size(form.ClientSize.Width, form.ClientSize.Height + (expanded ? 150 : -150));
-            details.Text = expanded ? "v Details" : "> Details";
+            updateDetailsIcon();
         };
         theme.Click += delegate { Rendered.Reset(); dark = !dark; applyTheme(); };
         details.Click += delegate { expand(!expanded); };
@@ -285,29 +359,50 @@ public sealed class OepCliProgressWindow
         System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 150 };
         timer.Tick += delegate {
             Frame frame;
+            bool restore;
             List<string> batch = new List<string>();
             lock (gate) {
                 frame = latest;
+                restore = restoreRequested;
+                restoreRequested = false;
                 for (int count = 0; count < 150 && lines.Count > 0; count++) batch.Add(lines.Dequeue());
+            }
+            if (restore && !Finished) {
+                if (!form.Visible) form.Show();
+                if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+                form.BringToFront();
+                form.Activate();
+                form.Invalidate(true);
             }
             foreach (string line in batch) log.AppendText(line + Environment.NewLine);
             if (log.TextLength > 120000) log.Text = log.Text.Substring(log.TextLength - 80000);
             if (batch.Count > 0) { log.SelectionStart = log.TextLength; log.ScrollToCaret(); }
             int done = 0, failed = 0;
-            components.BeginUpdate();
-            while (components.Items.Count > frame.Names.Length) components.Items.RemoveAt(components.Items.Count - 1);
+            bool componentsChanged = components.Items.Count != frame.Names.Length;
             for (int index = 0; index < frame.Names.Length; index++) {
                 string state = frame.Statuses[index];
                 if (state == "ok") done++;
                 if (state == "failed") failed++;
-                string status = state == "ok" ? "Complete" : state == "failed" ? "Failed" : state == "running" ? "Running" : "Pending";
-                if (components.Items.Count <= index) components.Items.Add(new ListViewItem(new string[] { "", "" }));
-                ListViewItem item = components.Items[index];
-                item.Text = frame.Names[index];
-                item.SubItems[1].Text = status;
-                item.ForeColor = state == "failed" ? failure : state == "ok" ? success : state == "running" ? accent : muted;
+                string status = state == "ok" ? "Complete" : state == "failed" ? "Failed" : state == "running" ? activeStatus : "Pending";
+                Color color = state == "failed" ? failure : state == "ok" ? success : state == "running" ? accent : muted;
+                if (index >= components.Items.Count || components.Items[index].Text != frame.Names[index] ||
+                    components.Items[index].SubItems[1].Text != status || components.Items[index].ForeColor != color) componentsChanged = true;
             }
-            components.EndUpdate();
+            if (componentsChanged) {
+                components.BeginUpdate();
+                while (components.Items.Count > frame.Names.Length) components.Items.RemoveAt(components.Items.Count - 1);
+                for (int index = 0; index < frame.Names.Length; index++) {
+                    string state = frame.Statuses[index];
+                    string status = state == "ok" ? "Complete" : state == "failed" ? "Failed" : state == "running" ? activeStatus : "Pending";
+                    Color color = state == "failed" ? failure : state == "ok" ? success : state == "running" ? accent : muted;
+                    if (components.Items.Count <= index) components.Items.Add(new ListViewItem(new string[] { "", "" }));
+                    ListViewItem item = components.Items[index];
+                    if (item.Text != frame.Names[index]) item.Text = frame.Names[index];
+                    if (item.SubItems[1].Text != status) item.SubItems[1].Text = status;
+                    if (item.ForeColor != color) item.ForeColor = color;
+                }
+                components.EndUpdate();
+            }
             step.Text = frame.Completed ? (failed > 0 ? "Completed with errors" : "Complete") : frame.Step;
             step.ForeColor = failed > 0 ? failure : foreground;
             percent.Text = frame.Percent < 0 ? "" : frame.Percent.ToString() + "%";
@@ -350,10 +445,17 @@ public sealed class OepCliProgressWindow
             Rendered.Set();
         };
         applyTheme();
+        desktopSwitchCallback = OnDesktopSwitch;
+        desktopSwitchHook = SetWinEventHook(0x0020, 0x0020, IntPtr.Zero, desktopSwitchCallback, 0, 0, 0);
         form.Shown += delegate { ready.Set(); if (Finished) form.Close(); else timer.Start(); };
         form.FormClosed += delegate { timer.Stop(); timer.Dispose(); tips.Dispose(); };
         try { Application.Run(form); }
-        finally { form.Dispose(); bodyFont.Dispose(); headingFont.Dispose(); monoFont.Dispose(); iconFont.Dispose(); }
+        finally {
+            if (desktopSwitchHook != IntPtr.Zero) { UnhookWinEvent(desktopSwitchHook); desktopSwitchHook = IntPtr.Zero; }
+            desktopSwitchCallback = null;
+            if (details.Image != null) details.Image.Dispose();
+            form.Dispose(); bodyFont.Dispose(); headingFont.Dispose(); monoFont.Dispose(); iconFont.Dispose();
+        }
     }
 }
 '@
@@ -1457,7 +1559,13 @@ function ActSequentialLogs {
             $statusByComponent[$currentComponent] = 'running'
             $startedByComponent[$currentComponent] = Get-Date
             $highlightsByComponent[$currentComponent] = New-Object System.Collections.ArrayList
-            $currentStep = 'Starting'
+            $currentStep = switch -Regex ($CommandLine) {
+                '^install(?:\s|$)' { 'Installing'; break }
+                '^remove(?:\s|$)' { 'Removing'; break }
+                '^start(?:\s|$)' { 'Starting'; break }
+                '^stop(?:\s|$)' { 'Stopping'; break }
+                default { 'Working' }
+            }
             $currentPercent = $null
             Write-CompactEvent -Text ('[>>] {0} started' -f $currentComponent) -Color Yellow
             Render-Dashboard

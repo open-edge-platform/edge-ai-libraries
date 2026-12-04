@@ -503,7 +503,9 @@ function ActHelper {
     if ($Arguments -contains '--help') {
         Write-Output ('{0} options:' -f $actName)
         Write-Output '  --dry-run       dry-run operations'
-        Write-Output '  --continue      ignore errors and proceed to the end'
+        if ($actName -in @('install', 'start')) {
+            Write-Output '  --continue      ignore errors and proceed to the end'
+        }
         if ($actName -eq 'remove') {
             Write-Output '  --remove-all    remove all previously installed components'
         }
@@ -547,7 +549,7 @@ function ActHelper {
     }
 
     $resolvedModuleNames = New-Object System.Collections.ArrayList
-    foreach ($handler in $handles) {
+    foreach ($handler in $orderedHandles) {
         if ([string]$handler -match '^Windows\d+(?:Install|Remove|Start|Stop)(.+)$') {
             $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
             if (-not $resolvedModuleNames.Contains($moduleName)) {
@@ -633,6 +635,9 @@ function ActHelper {
             catch {
                 if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) {
                     throw
+                }
+                if ($actName -eq 'remove' -and (Test-Path $statePath)) {
+                    Remove-Item -Path $statePath -Force -Recurse -ErrorAction SilentlyContinue
                 }
                 if ($_.Exception -and $_.Exception.Message) {
                     Write-Output $_.Exception.Message
