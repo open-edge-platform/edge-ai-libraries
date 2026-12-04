@@ -1,5 +1,5 @@
 # obtain module arguments for a specific module
-ensure_parse_module_args () {
+ensure_parse_module_options () {
   local module="$1" argument active=0
   local all_modules=" ${_act_cache_names[*]:-${_act_cache_modules[*]:-}} "
   for argument in "${_option_scope_args[@]}"; do

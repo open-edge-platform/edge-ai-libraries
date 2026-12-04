@@ -1,6 +1,6 @@
 Set-StrictMode -Version 2.0
 
-function EnsureParseModuleArgs {
+function EnsureParseModuleOptions {
     param([string]$Module)
 
     $scope = Get-Variable -Name 'openEdgeOptionScope' -ValueOnly -ErrorAction SilentlyContinue

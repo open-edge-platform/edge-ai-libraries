@@ -1,6 +1,6 @@
 configure_edge_pack () {
   version="$(
-    mapfile -t args < <(ensure_parse_module_args edge_pack)
+    mapfile -t args < <(ensure_parse_module_options edge_pack)
     ensure_parse_value_option version --version=1.0 "${args[@]}"
   )"
   edge_pack_repo="apt.repos.intel.com"
