@@ -1,0 +1,334 @@
+name: "[DLSPS2] Build, scan and test"
+run-name: "[DLSPS2] Build, scan and test (by @${{ github.actor }} via ${{ github.event_name }})"
+on:
+  workflow_call:
+    inputs:
+      dls-branch:
+        description: DL Streamer branch or ref to build
+        required: false
+        type: string
+        default: main
+  workflow_dispatch:
+    inputs:
+      dls-branch:
+        description: DL Streamer branch or ref to build
+        required: false
+        type: string
+        default: main
+permissions: {}
+env:
+  dlstreamer-version: "2026.1.0"
+  DLS_REL_PATH: "./edge-ai-libraries-repo/libraries/dlstreamer"
+  DLSPS2_PATH: "microservices/dlstreamer-pipeline-server/dlsps2"
+
+jobs:
+  build-dlsps2-image:
+    permissions:
+      contents: read
+      packages: read
+    name: "Build DLSPS-2.0 Pipeline Server ${{ matrix.ubuntu_version }} img"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ubuntu_version: ubuntu24
+          - ubuntu_version: ubuntu26
+    env:
+      DLSPS2_IMAGE: intel/dlstreamer-pipeline-server-2.0:${{ github.sha }}-${{ matrix.ubuntu_version }}
+    steps:
+    - name: Check out edge-ai-libraries repository
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        persist-credentials: false
+        path: edge-ai-libraries-repo
+
+    - name: Check out DL Streamer repository
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        repository: open-edge-platform/dlstreamer
+        ref: ${{ inputs.dls-branch }}
+        submodules: recursive
+        persist-credentials: false
+        path: edge-ai-libraries-repo/libraries/dlstreamer
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 #3.11.1
+
+    - name: Log in to GitHub Container Registry
+      uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef #3.6.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Build DL Streamer deb-final-img
+      env:
+        deb_final_img: dlstreamer-base:${{ matrix.ubuntu_version }}-${{ github.sha }}
+        deb_final_img_cached: ghcr.io/${{ github.repository }}/deb-final-img-${{ matrix.ubuntu_version }}:buildcache
+      run: |
+        DLS_PATH="${{ env.DLS_REL_PATH }}"
+        docker buildx build \
+        --load \
+        --target dlstreamer \
+        --tag "${deb_final_img}" \
+        --cache-from="${deb_final_img_cached}" \
+        --build-arg DLSTREAMER_VERSION=${{ env.dlstreamer-version }} \
+        --build-arg DLSTREAMER_BUILD_NUMBER=deb-pkg-${{ matrix.ubuntu_version }} \
+        -f "${DLS_PATH}/docker/ubuntu/${{ matrix.ubuntu_version }}.Dockerfile" \
+        "${DLS_PATH}"
+        echo "BASE_IMAGE=${deb_final_img}" >> $GITHUB_ENV
+
+    - name: Switch back to default Docker builder
+      run: |
+        docker buildx use default
+
+    - name: Build dlsps2 image
+      run: |
+        cd edge-ai-libraries-repo/${{ env.DLSPS2_PATH }}/docker
+        export DLSTREAMER_PIPELINE_SERVER_IMAGE="${DLSPS2_IMAGE}"
+        docker compose build --no-cache
+
+    # ---------------------------------------------- UNIT TESTS ----------------------------------------------
+    - name: Unit Test dlsps2
+      run: |
+        cd edge-ai-libraries-repo/${{ env.DLSPS2_PATH }}
+        make coverage IMAGE="${DLSPS2_IMAGE}" | tee /tmp/pytest_output-dlsps2-${{ matrix.ubuntu_version }}.txt
+
+    - name: Create Unit Test Summary
+      if: always()
+      run: |
+        pytest_output=$(cat /tmp/pytest_output-dlsps2-${{ matrix.ubuntu_version }}.txt)
+        summary_line=$(echo "$pytest_output" | grep -E '[0-9]+ (passed|failed|error)' | tail -1 || true)
+        echo "### DLSPS-2.0 Unit Test Completed for commit id ${{ github.sha }} (${{ matrix.ubuntu_version }})" >> $GITHUB_STEP_SUMMARY
+        echo "### Pytest Summary" >> "$GITHUB_STEP_SUMMARY"
+        echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+        echo "${summary_line:-no summary line found in pytest output}" >> "$GITHUB_STEP_SUMMARY"
+        echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload unit test results to Github
+      if: always()
+      uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+      with:
+        name: DLSPS2_Coverage-reports-${{ matrix.ubuntu_version }}
+        path: /tmp/htmlcov-dlsps2
+
+    # -------------------------------------------- FUNCTIONAL TESTS ------------------------------------------
+    - name: Start dlsps2 for functional tests
+      run: |
+        cd edge-ai-libraries-repo/${{ env.DLSPS2_PATH }}/docker
+        export DLSTREAMER_PIPELINE_SERVER_IMAGE="${DLSPS2_IMAGE}"
+        docker compose up -d --no-build
+        for _ in $(seq 1 60); do
+          if curl -sf --noproxy '*' http://localhost:8080/openapi.json > /dev/null; then
+            echo "dlsps2 is up"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "dlsps2 did not become ready in time" >&2
+        docker compose logs dlstreamer-pipeline-server
+        exit 1
+
+    - name: Functional Test dlsps2
+      run: |
+        python3 -m venv /tmp/dlsps2-func-venv
+        /tmp/dlsps2-func-venv/bin/pip install --quiet pytest httpx
+        cd edge-ai-libraries-repo/${{ env.DLSPS2_PATH }}
+        make test-functional PYTHON=/tmp/dlsps2-func-venv/bin/python | tee /tmp/pytest_functional_output-dlsps2-${{ matrix.ubuntu_version }}.txt
+
+    - name: Create Functional Test Summary
+      if: always()
+      run: |
+        pytest_output=$(cat /tmp/pytest_functional_output-dlsps2-${{ matrix.ubuntu_version }}.txt 2>/dev/null || true)
+        summary_line=$(echo "$pytest_output" | grep -E '[0-9]+ (passed|failed|error)' | tail -1 || true)
+        echo "### DLSPS-2.0 Functional Test Completed for commit id ${{ github.sha }} (${{ matrix.ubuntu_version }})" >> $GITHUB_STEP_SUMMARY
+        echo "### Pytest Summary" >> "$GITHUB_STEP_SUMMARY"
+        echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+        echo "${summary_line:-no summary line found in pytest output}" >> "$GITHUB_STEP_SUMMARY"
+        echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Collect dlsps2 logs
+      if: always()
+      run: |
+        cd edge-ai-libraries-repo/${{ env.DLSPS2_PATH }}/docker
+        export DLSTREAMER_PIPELINE_SERVER_IMAGE="${DLSPS2_IMAGE}"
+        docker compose logs --no-color > /tmp/dlsps2-compose-${{ matrix.ubuntu_version }}.log 2>&1 || true
+        docker compose down --volumes || true
+
+    - name: Upload dlsps2 logs to Github
+      if: always()
+      uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+      with:
+        name: DLSPS2_functional-logs-${{ matrix.ubuntu_version }}
+        path: /tmp/dlsps2-compose-${{ matrix.ubuntu_version }}.log
+        if-no-files-found: ignore
+
+    # ------------------------------------------------- SCANS -------------------------------------------------
+    - name: Scan Docker image with Trivy
+      if: always()
+      uses: open-edge-platform/orch-ci/.github/actions/security/trivy@dca07fa1cdf8ed3eaf8f318f3d905fd12cef3b41 #v0.74.0
+      with:
+        scan_target: "${{ env.DLSPS2_IMAGE }}"
+        severity: "HIGH"
+        scan_type: image
+        format: table
+        report_suffix: "-${{ matrix.ubuntu_version }}-dlsps-2.0-img"
+        scan-scope: all
+        timeout: 20m
+        ignore_unfixed: true
+
+    - name: Rename Trivy report for DLSPS 2.0 image
+      if: always()
+      run: |
+        report_dir="security-results/trivy"
+        if ! latest=$(ls -t "${report_dir}"/trivy-results-*.table 2>/dev/null | head -n 1); then
+          echo "No Trivy table report found in ${report_dir}" >&2
+          exit 1
+        fi
+        if [ -z "$latest" ]; then
+          echo "No Trivy table report found in ${report_dir}" >&2
+          exit 1
+        fi
+        mv "$latest" "${report_dir}/trivy-dlsps2-0-${{ matrix.ubuntu_version }}.table"
+      shell: bash
+
+    - name: Upload Trivy image report as artifact
+      if: always()
+      uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+      with:
+        name: DLSPS2_${{ matrix.ubuntu_version }}-trivy-image-reports
+        path: |
+          security-results/trivy/trivy-dlsps2-0-${{ matrix.ubuntu_version }}.table
+
+    - name: Clean up
+      if: always()
+      run: |
+        sudo rm -rf edge-ai-libraries-repo
+        sudo rm -rf /tmp/htmlcov-dlsps2
+        docker rmi "${DLSPS2_IMAGE}" || true
+
+  dlsps2-check-license-headers:
+    permissions:
+      contents: read
+    name: "DLSPS2 SCAN: check license headers"
+    runs-on: ubuntu-latest
+    steps:
+    - name: Check out edge-ai-libraries repository
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+
+    - name: Check license headers
+      uses: open-edge-platform/dlstreamer/.github/actions/common/license-namespace-checker@6d50b990891fdbe14b7fe42e3d482cabf67ae815
+      with:
+        name: 'DLSPS2_license-check-report'
+        path: './microservices/dlstreamer-pipeline-server/dlsps2'
+        fail-on-findings: true
+
+  dlsps2-clamav:
+    permissions:
+      contents: read
+    name: "DLSPS2 SCAN: ClamAV antivirus"
+    runs-on: ubuntu-latest
+    steps:
+    - name: Check out edge-ai-libraries repository
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        persist-credentials: false
+        path: edge-ai-libraries-repo
+
+    - name: ClamAV scan
+      uses: open-edge-platform/orch-ci/.github/actions/security/clamav@76700c2fb6d547733b9218d9638dca43f5296399 # 0.1.52
+      with:
+        scan-scope: all
+        paths: edge-ai-libraries-repo/microservices/dlstreamer-pipeline-server/dlsps2
+        report_suffix: "DLSPS2_ClamAV_antivirus_report"
+        fail-on-findings: true
+
+    - name: Clean up
+      if: always()
+      run: |
+        sudo rm -rf edge-ai-libraries-repo
+
+  dlsps2-bandit:
+    permissions:
+      contents: read
+    name: "DLSPS2 SCAN: Bandit"
+    runs-on: ubuntu-latest
+    steps:
+    - name: Check out edge-ai-libraries repository
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        persist-credentials: false
+
+    - name: Run Bandit scan
+      uses: open-edge-platform/orch-ci/.github/actions/security/bandit@1871595c6bb5f5f29b957725e9cbb05ef8071ca1
+      with:
+        scan-scope: "all"
+        severity-level: "HIGH"
+        confidence-level: "HIGH"
+        output-format: "txt"
+        paths: microservices/dlstreamer-pipeline-server/dlsps2
+        report_suffix: dlsps2
+        fail-on-findings: true
+
+  dlsps2-trivy-config-dockerfile-scan:
+    permissions:
+      contents: read
+    name: "DLSPS2 SCAN: Trivy Dockerfile"
+    strategy:
+      fail-fast: false
+    uses: ./.github/workflows/trivy-config-mode.yaml
+    with:
+      dockerfile-path: microservices/dlstreamer-pipeline-server/dlsps2/docker
+      trivy-report-format: 'json'
+      severity-levels: 'HIGH,CRITICAL'
+      output-report-path: reports/DLSPS2_trivy_config_report.txt
+      name: DLSPS2_trivy_report
+
+  dlsps2-shellcheck:
+    permissions:
+      contents: read
+      pull-requests: write
+    name: "DLSPS2 SCAN: shellcheck"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out edge-ai-libraries repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Run shellcheck
+        uses: open-edge-platform/dlstreamer/.github/actions/common/shellcheck@76c0a55ba0214c1dadbf989d4b0f395e85361bb0
+        with:
+          path: ./microservices/dlstreamer-pipeline-server/dlsps2
+          output-file: shellcheck-report.txt
+          name: DLSPS2_shellcheck
+          enable-reviewdog: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          fail-on-findings: true
+
+  dlsps2-yamllint:
+    permissions:
+      contents: read
+      pull-requests: write
+    name: "DLSPS2 SCAN: yamllint"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out edge-ai-libraries repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Run yamlint
+        uses: open-edge-platform/dlstreamer/.github/actions/common/yamllint@76c0a55ba0214c1dadbf989d4b0f395e85361bb0
+        with:
+          path: ./microservices/dlstreamer-pipeline-server/dlsps2
+          output-file: yamllint-report.txt
+          name: DLSPS2_yamlint
+          enable-reviewdog: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          fail-on-findings: true
