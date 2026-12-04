@@ -14,7 +14,7 @@ import {
   type Node as ReactFlowNode,
   type Viewport,
 } from "@xyflow/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import PipelineEditorCanvas, {
   type PipelineEditorHandle,
 } from "@/features/pipeline-editor/PipelineEditor.tsx";
@@ -377,23 +377,56 @@ export const Pipelines = () => {
 
   const isUndoRedoRef = useRef(false);
 
-  const undo = () => {
+  const undo = useCallback(() => {
     isUndoRedoRef.current = true;
     undoHistory();
-  };
+  }, [undoHistory]);
 
-  const redo = () => {
+  const redo = useCallback(() => {
     isUndoRedoRef.current = true;
     redoHistory();
-  };
+  }, [redoHistory]);
 
   useEffect(() => {
     if (isUndoRedoRef.current && pipelineEditorRef.current) {
       pipelineEditorRef.current.setNodes(currentNodes);
       pipelineEditorRef.current.setEdges(currentEdges);
+      if (selectedNode) {
+        const restoredNode =
+          currentNodes.find((node) => node.id === selectedNode.id) ?? null;
+        setSelectedNode(restoredNode);
+        if (!restoredNode) setShowDetailsPanel(timeseriesStarted);
+      }
       isUndoRedoRef.current = false;
     }
-  }, [currentNodes, currentEdges]);
+  }, [currentNodes, currentEdges, selectedNode, timeseriesStarted]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+
+      // Leave Ctrl+Z to the browser inside text fields (native text undo).
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.isContentEditable ||
+        target?.closest("input, textarea, select")
+      ) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        if (canUndo) undo();
+      } else if (key === "y" || (key === "z" && event.shiftKey)) {
+        event.preventDefault();
+        if (canRedo) redo();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [canUndo, canRedo, undo, redo]);
 
   const handleSave = async () => {
     if (!id || !variant) return;

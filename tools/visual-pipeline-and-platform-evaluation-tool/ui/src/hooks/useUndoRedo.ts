@@ -138,30 +138,6 @@ export const useUndoRedo = (options: UseUndoRedoOptions = {}) => {
   );
 
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.key === "z" &&
-        !event.shiftKey
-      ) {
-        event.preventDefault();
-        undo();
-      } else if (
-        (event.ctrlKey || event.metaKey) &&
-        (event.key === "y" || (event.key === "z" && event.shiftKey))
-      ) {
-        event.preventDefault();
-        redo();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [undo, redo]);
-
-  useEffect(() => {
     if (isUndoRedoAction.current) return;
 
     if (historyTimerRef.current) {
