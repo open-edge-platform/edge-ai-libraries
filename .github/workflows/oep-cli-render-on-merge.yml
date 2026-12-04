@@ -95,9 +95,9 @@ jobs:
           set -euo pipefail
           cd rendered
           mapfile -d '' -t files < <(
-            find . -maxdepth 1 -type f \
+            find . -maxdepth 2 -type f \
               \( -name 'openedge-cli*' -o -name 'sbom-*.yaml' \) \
-              -printf '%f\0' | LC_ALL=C sort -z
+              -printf '%P\0' | LC_ALL=C sort -z
           )
           if ((${#files[@]} == 0)); then
             echo '::error::No rendered installers or SBOM files found.'
@@ -117,11 +117,14 @@ jobs:
 
           # -f is required: rendered/.gitignore contains "*", which would otherwise
           # block staging the (already tracked) rendered artifact.
-          git add -f rendered/openedge-cli rendered/openedge-cli-fedora \
-            rendered/openedge-cli-federal-aerospace rendered/SHA256SUMS
+          mapfile -d '' -t rendered_files < <(
+            find rendered -maxdepth 2 -type f \
+              \( -name 'openedge-cli*' -o -name 'sbom-*.yaml' \) \
+              -print0 | LC_ALL=C sort -z
+          )
+          git add -f -- "${rendered_files[@]}" rendered/SHA256SUMS
 
-          if git diff --cached --quiet -- rendered/openedge-cli rendered/openedge-cli-fedora \
-            rendered/openedge-cli-federal-aerospace rendered/SHA256SUMS; then
+          if git diff --cached --quiet -- "${rendered_files[@]}" rendered/SHA256SUMS; then
             echo "::notice::rendered already up to date — nothing to commit."
             exit 0
           fi
@@ -161,17 +164,25 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $renderedDirectory = Join-Path (Get-Location).Path 'rendered'
-          $fileNames = [string[]]@(
-            Get-ChildItem -LiteralPath $renderedDirectory -File |
-              Where-Object { $_.Name -clike 'openedge-cli*' -or $_.Name -clike 'sbom-*.yaml' } |
-              ForEach-Object { $_.Name }
+          $candidateFiles = @(
+            Get-ChildItem -LiteralPath $renderedDirectory -File
+            Get-ChildItem -LiteralPath $renderedDirectory -Directory |
+              ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File }
           )
-          [Array]::Sort($fileNames, [StringComparer]::Ordinal)
-          if ($fileNames.Count -eq 0) { throw 'No rendered installers or SBOM files found.' }
-          $checksums = foreach ($fileName in $fileNames) {
-            $path = Join-Path $renderedDirectory $fileName
+          $relativePaths = [string[]]@(
+            $candidateFiles |
+              Where-Object { $_.Name -clike 'openedge-cli*' -or $_.Name -clike 'sbom-*.yaml' } |
+              ForEach-Object {
+                if ($_.DirectoryName -eq $renderedDirectory) { $_.Name }
+                else { (Split-Path -Leaf $_.DirectoryName) + '/' + $_.Name }
+              }
+          )
+          [Array]::Sort($relativePaths, [StringComparer]::Ordinal)
+          if ($relativePaths.Count -eq 0) { throw 'No rendered installers or SBOM files found.' }
+          $checksums = foreach ($relativePath in $relativePaths) {
+            $path = Join-Path $renderedDirectory $relativePath.Replace('/', [System.IO.Path]::DirectorySeparatorChar)
             $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$($hash)  $fileName"
+            "$($hash)  $relativePath"
           }
           $checksumPath = Join-Path $renderedDirectory 'SHA256SUMS'
           $checksumContent = ($checksums -join "`n") + "`n"
@@ -187,9 +198,25 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          $renderedDirectory = Join-Path (Get-Location).Path 'rendered'
+          $candidateFiles = @(
+            Get-ChildItem -LiteralPath $renderedDirectory -File
+            Get-ChildItem -LiteralPath $renderedDirectory -Directory |
+              ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -File }
+          )
+          $renderedFiles = @(
+            $candidateFiles |
+              Where-Object { $_.Name -clike 'openedge-cli*' -or $_.Name -clike 'sbom-*.yaml' } |
+              ForEach-Object {
+                if ($_.DirectoryName -eq $renderedDirectory) { 'rendered/' + $_.Name }
+                else { 'rendered/' + (Split-Path -Leaf $_.DirectoryName) + '/' + $_.Name }
+              }
+          )
+          $stagedPaths = @($renderedFiles) + 'rendered/SHA256SUMS'
           # The rendered directory ignores generated files by default.
-          git add -f rendered/openedge-cli.ps1 rendered/SHA256SUMS
-          $changedFiles = @(git diff --cached --name-only -- rendered/openedge-cli.ps1 rendered/SHA256SUMS)
+          & git add -f -- $stagedPaths
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to stage rendered files and checksum manifest.' }
+          $changedFiles = @(git diff --cached --name-only -- $stagedPaths)
           if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect staged Windows installer changes.' }
           if ($changedFiles.Count -eq 0) {
             Write-Output "::notice::rendered/openedge-cli.ps1 already up to date."
