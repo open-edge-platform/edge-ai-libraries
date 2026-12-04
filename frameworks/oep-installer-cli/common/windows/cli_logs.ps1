@@ -262,7 +262,7 @@ public sealed class OepCliProgressWindow
         Label attention = new Label { Name = "Attention", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         layout.Controls.Add(attention, 0, 6);
         Panel footer = new Panel { Dock = DockStyle.Fill };
-        Button details = new Button { Name = "Details", AccessibleName = "Details", Text = "> Details", Dock = DockStyle.Left, Width = 95, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft };
+        Button details = new Button { Name = "Details", AccessibleName = "Details", Text = "Details", Dock = DockStyle.Left, Width = 95, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft, ImageAlign = ContentAlignment.MiddleLeft, TextImageRelation = TextImageRelation.ImageBeforeText };
         details.FlatAppearance.BorderSize = 0;
         Button openLog = new Button { Name = "OpenLog", Text = ((char)0xE8E5).ToString(), Font = iconFont, Dock = DockStyle.Right, Width = 36, FlatStyle = FlatStyle.Flat, AccessibleName = "Open full log" };
         openLog.FlatAppearance.BorderSize = 0;
@@ -277,6 +277,18 @@ public sealed class OepCliProgressWindow
         bool expanded = false;
         bool dark = false;
         Color foreground = Color.Empty, muted = Color.Empty, accent = Color.Empty, success = Color.Empty, failure = Color.Empty;
+        Action updateDetailsIcon = delegate {
+            Bitmap image = new Bitmap(20, 20);
+            using (Graphics graphics = Graphics.FromImage(image))
+            using (Brush brush = new SolidBrush(muted))
+            using (StringFormat format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center }) {
+                graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                graphics.DrawString(((char)(expanded ? 0xE70D : 0xE76C)).ToString(), iconFont, brush, new RectangleF(0, 0, 20, 20), format);
+            }
+            Image previous = details.Image;
+            details.Image = image;
+            if (previous != null) previous.Dispose();
+        };
         Action applyTheme = delegate {
             Color background = ColorTranslator.FromHtml(dark ? "#242528" : "#FFFFFF");
             foreground = ColorTranslator.FromHtml(dark ? "#FFFFFF" : "#242528");
@@ -297,6 +309,7 @@ public sealed class OepCliProgressWindow
             elapsed.ForeColor = muted;
             percent.ForeColor = muted;
             foreach (Button button in new Button[] { theme, details, openLog }) { button.BackColor = background; button.ForeColor = muted; }
+            updateDetailsIcon();
         };
         Action<bool> expand = delegate(bool value) {
             if (expanded == value) return;
@@ -304,7 +317,7 @@ public sealed class OepCliProgressWindow
             log.Visible = expanded;
             layout.RowStyles[8].Height = expanded ? 150 : 0;
             form.ClientSize = new Size(form.ClientSize.Width, form.ClientSize.Height + (expanded ? 150 : -150));
-            details.Text = expanded ? "v Details" : "> Details";
+            updateDetailsIcon();
         };
         theme.Click += delegate { Rendered.Reset(); dark = !dark; applyTheme(); };
         details.Click += delegate { expand(!expanded); };
@@ -405,6 +418,7 @@ public sealed class OepCliProgressWindow
         finally {
             if (desktopSwitchHook != IntPtr.Zero) { UnhookWinEvent(desktopSwitchHook); desktopSwitchHook = IntPtr.Zero; }
             desktopSwitchCallback = null;
+            if (details.Image != null) details.Image.Dispose();
             form.Dispose(); bodyFont.Dispose(); headingFont.Dispose(); monoFont.Dispose(); iconFont.Dispose();
         }
     }
