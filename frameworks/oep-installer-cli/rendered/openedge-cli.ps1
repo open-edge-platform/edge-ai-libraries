@@ -3040,7 +3040,8 @@ function EnsureGitClone {
         [string]$Repository,
         [Parameter(Mandatory = $true)]
         [string]$Destination,
-        [string]$Branch
+        [string]$Branch,
+        [string[]]$SparsePaths = @()
     )
 
     if (Test-Path $Destination) {
@@ -3052,10 +3053,22 @@ function EnsureGitClone {
     if (-not [string]::IsNullOrEmpty($Branch)) {
         $arguments = @('clone', '--branch', $Branch, $Repository, $Destination)
     }
+    if ($SparsePaths.Count -gt 0) {
+        $arguments = @('clone', '--filter=blob:none', '--no-checkout')
+        if (-not [string]::IsNullOrEmpty($Branch)) { $arguments += @('--branch', $Branch) }
+        $arguments += @('--', $Repository, $Destination)
+    }
 
-    & git @arguments
+    & git @arguments | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw ('git clone failed for {0}' -f $Repository)
+    }
+    if ($SparsePaths.Count -gt 0) {
+        $sparseArguments = @('-C', $Destination, 'sparse-checkout', 'set', '--cone', '--') + $SparsePaths
+        & git @sparseArguments | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw ('git sparse-checkout failed for {0}' -f $Destination) }
+        & git -C $Destination checkout --detach HEAD | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw ('git checkout failed for {0}' -f $Destination) }
     }
 
     return $Destination
@@ -4363,6 +4376,160 @@ function Windows75SbomDlstreamer {
 # SPDX-License-Identifier: Apache-2.0
 Set-StrictMode -Version 2.0
 
+function Windows99ProfileEdgeBase {
+    param(
+        [string]$ActName,
+        [string[]]$Arguments
+    )
+
+    Write-Output @('npu_accel', 'dlstreamer')
+}
+
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function ConfigureNpuAccel {
+    param(
+        [string[]]$Arguments
+    )
+
+    $version = EnsureParseValueOption -Name 'version' -DefaultValue '32.0.100.5600' -Arguments $Arguments
+    if ($version -ne '32.0.100.5600') {
+        throw ('Intel NPU driver {0} has no verified Windows package. Supported version: 32.0.100.5600.' -f $version)
+    }
+
+    return [pscustomobject]@{
+        Version = $version
+        OwnershipKey = 'installed/npu_accel/owned'
+        InstallerUrl = 'https://downloadmirror.intel.com/933079/npu_win_32.0.100.5600.exe'
+        InstallerSha512 = 'ae4d0a1823c3de78bca6b048fe44db3afda8be1a73e2d60a0d2a91ebc1646c88b33b4f99a5016fb72cc08aefd516db59980b7b088369b55150a90e30adca6a07'
+    }
+}
+
+function VerifyNpuAccel {
+    param(
+        $Package
+    )
+
+    $drivers = @(Get-CimInstance -ClassName Win32_PnPSignedDriver -ErrorAction Stop | Where-Object {
+        ($_.Manufacturer -match 'Intel') -and
+        ($_.DeviceName -match '\bNPU\b|Neural Processing|AI Boost|\bVPU\b')
+    })
+    foreach ($driver in $drivers) {
+        $installedVersion = $null
+        if ([version]::TryParse([string]$driver.DriverVersion, [ref]$installedVersion) -and
+            ($installedVersion -ge [version]$Package.Version) -and $driver.IsSigned) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Windows40InstallNpuAccel {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureNpuAccel -Arguments $Arguments
+    if ((VerifyNpuAccel -Package $package) -and -not (EnsureParseReinstall -Arguments $Arguments)) {
+        Write-Output ('Intel NPU driver {0} or newer is already installed. Skipping...' -f $package.Version)
+        return
+    }
+
+    EnsureDiskSpace -MinimumGigabytes 2 | Out-Null
+    $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'npu_accel' -AllowAdministrators
+    try {
+        $installerPath = Join-Path $temporaryDirectory ('npu_win_{0}.exe' -f $package.Version)
+        Write-Output ('@@STEP 10 Downloading Intel NPU driver {0}' -f $package.Version)
+        $previousProgressPreference = $ProgressPreference
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri $package.InstallerUrl -OutFile $installerPath -UseBasicParsing -ErrorAction Stop
+        }
+        finally {
+            $ProgressPreference = $previousProgressPreference
+        }
+        $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA512 -ErrorAction Stop).Hash.ToLowerInvariant()
+        if ($actualHash -ne $package.InstallerSha512) {
+            throw ('Intel NPU driver installer SHA-512 mismatch. Expected {0}, got {1}.' -f $package.InstallerSha512, $actualHash)
+        }
+
+        Write-Output ('@@STEP 45 Installing Intel NPU driver {0}' -f $package.Version)
+        $installerResult = EnsureSudo -FilePath $installerPath -ArgumentList @('-s', '--no-restart')
+        foreach ($line in $installerResult.Output) { Write-Output ([string]$line) }
+        if ($installerResult.ExitCode -notin @(0, 3010)) {
+            throw ('Intel NPU driver installer failed with exit code {0}.' -f $installerResult.ExitCode)
+        }
+        EnsureProp -Operation Set -Key $package.OwnershipKey -Value 'true'
+        if ($installerResult.ExitCode -eq 3010) {
+            throw 'Intel NPU driver installation requires a restart. Restart Windows and rerun the install command before continuing with dependent modules.'
+        }
+        Write-Output '@@STEP 85 Verifying Intel NPU driver installation'
+        if (-not (VerifyNpuAccel -Package $package)) {
+            throw ('Intel NPU driver {0} or newer was not detected. A supported Intel NPU and a Windows restart may be required. Restart and rerun the install command.' -f $package.Version)
+        }
+        Write-Output '@@STEP 100 Intel NPU driver installation complete'
+    }
+    finally {
+        EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null
+    }
+}
+
+function Windows40RemoveNpuAccel {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureNpuAccel -Arguments $Arguments
+    if ((EnsureProp -Operation Get -Key $package.OwnershipKey) -ne 'true') {
+        Write-Output 'Intel NPU driver was not installed by npu_accel. Leaving it unchanged.'
+        return
+    }
+
+    $drivers = @(Get-CimInstance -ClassName Win32_PnPSignedDriver -ErrorAction Stop | Where-Object {
+        ($_.Manufacturer -match 'Intel') -and
+        ($_.DeviceName -match '\bNPU\b|Neural Processing|AI Boost|\bVPU\b') -and
+        ($_.DriverVersion -eq $package.Version) -and $_.IsSigned
+    })
+    $infNames = @($drivers | Select-Object -ExpandProperty InfName -Unique)
+    if ($infNames.Count -eq 0) {
+        Write-Output ('No owned Intel NPU driver {0} is currently bound to a device. Other driver versions and the ownership marker were left unchanged.' -f $package.Version)
+        return
+    }
+    foreach ($infName in $infNames) {
+        if ($infName -notmatch '^oem[0-9]+\.inf$') {
+            throw ('Unexpected Intel NPU driver INF name: {0}' -f $infName)
+        }
+    }
+    foreach ($infName in $infNames) {
+        $result = EnsureSudo -FilePath (Join-Path $env:SystemRoot 'System32/pnputil.exe') -ArgumentList @('/delete-driver', $infName, '/uninstall')
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        if ($result.ExitCode -notin @(0, 3010)) {
+            throw ('Intel NPU driver removal failed with exit code {0}.' -f $result.ExitCode)
+        }
+        if ($result.ExitCode -eq 3010) {
+            Write-Output '@@HIGHLIGHT Restart Windows to complete Intel NPU driver removal.'
+        }
+    }
+    EnsureProp -Operation Remove -Key $package.OwnershipKey
+    Write-Output ('Intel NPU driver {0} removed.' -f $package.Version)
+}
+
+function Windows40SbomNpuAccel {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureNpuAccel -Arguments $Arguments
+    EnsureSbomFormat -Key 'component' -Values @('npu_accel')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('npu_win_{0}.exe' -f $package.Version)
+}
+
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
 function ConfigureOpenVino {
     param(
         [string[]]$Arguments
@@ -4481,6 +4648,204 @@ function Windows70SbomOpenvino {
     EnsureSbomFormat -Key 'pkg-list' -Values @($package.Id)
 }
 
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function ConfigureSmartClassroom {
+    param([string[]]$Arguments)
+
+    $version = EnsureParseValueOption -Name 'version' -DefaultValue '2026.3.0-rc3' -Arguments $Arguments
+    if ($version -ne '2026.3.0-rc3') { throw 'No verified Windows Smart Classroom installer is configured for this version. Supported version: 2026.3.0-rc3.' }
+    $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs/Smart Classroom'
+    return [pscustomobject]@{
+        Version = $version
+        ApplicationVersion = '2026.3.0'
+        InstallerUrl = 'https://github.com/open-edge-platform/education-ai-suite/releases/download/v2026.3.0-rc3/SmartClassroom-2026.3.0-rc3-setup.exe'
+        InstallerSha256 = 'ff49a6afb4be547fe57c2aa236839d4240da03aef37760cc18a4884aa31e3695'
+        InstallDirectory = $installDirectory
+        Executable = Join-Path $installDirectory 'Smart Classroom.exe'
+        Uninstaller = Join-Path $installDirectory 'Uninstall Smart Classroom.exe'
+    }
+}
+
+function VerifySmartClassroom {
+    param($Package)
+
+    if (-not (Test-Path -LiteralPath $Package.Executable -PathType Leaf)) { return $false }
+    $version = (Get-Item -LiteralPath $Package.Executable -ErrorAction Stop).VersionInfo.ProductVersion
+    return ([string]$version -split '\+')[0] -in @($Package.Version, $Package.ApplicationVersion)
+}
+
+function GetSmartClassroomProcess {
+    $state = EnsureProp -Operation Get -Key 'states/smart_classroom/process'
+    if ([string]::IsNullOrWhiteSpace($state)) { return $null }
+    $identity = $state | ConvertFrom-Json -ErrorAction Stop
+    $processId = [int]$identity.Id
+    if ($processId -le 0) { throw 'Invalid saved Smart Classroom process ID.' }
+    $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    if ($null -ne $process -and $process.StartTime.ToUniversalTime().Ticks -eq [long]$identity.Started) {
+        return $process
+    }
+    EnsureProp -Operation Remove -Key 'states/smart_classroom/process'
+    return $null
+}
+
+function Windows90ProfileSmartClassroom {
+    param([string]$ActName, [string[]]$Arguments)
+
+    Write-Output @('edge_base', 'python3', 'ffmpeg')
+}
+
+function Windows90InstallSmartClassroom {
+    param([string[]]$Arguments)
+
+    $package = ConfigureSmartClassroom -Arguments $Arguments
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    $wasInstalled = Test-Path -LiteralPath $package.Executable -PathType Leaf
+    if ((VerifySmartClassroom -Package $package) -and -not $reinstall) {
+        Write-Output 'Smart Classroom is installed.'
+    }
+    else {
+        if ($null -ne (GetSmartClassroomProcess)) { throw 'Stop Smart Classroom before installing or reinstalling it.' }
+        EnsureDiskSpace -Drive $package.InstallDirectory -MinimumGigabytes 50 | Out-Null
+        EnsureRamSize -MinimumGigabytes 30 | Out-Null
+        $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'smart_classroom'
+        try {
+            $installerPath = Join-Path $temporaryDirectory ('SmartClassroom-{0}-setup.exe' -f $package.Version)
+            Write-Output ('@@STEP 10 Downloading Smart Classroom {0}' -f $package.Version)
+            $previousProgressPreference = $ProgressPreference
+            try {
+                $ProgressPreference = 'SilentlyContinue'
+                Invoke-WebRequest -Uri $package.InstallerUrl -OutFile $installerPath -UseBasicParsing -ErrorAction Stop
+            }
+            finally { $ProgressPreference = $previousProgressPreference }
+            $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            if ($actualHash -ne $package.InstallerSha256) { throw 'Smart Classroom installer SHA-256 mismatch.' }
+            Write-Output '@@STEP 45 Installing Smart Classroom for the current user'
+            $result = Start-Process -FilePath $installerPath -ArgumentList @('/S', '/currentuser') -Wait -PassThru -ErrorAction Stop
+            if ($result.ExitCode -ne 0) { throw ('Smart Classroom installer failed with exit code {0}.' -f $result.ExitCode) }
+            if (-not $wasInstalled) { EnsureProp -Operation Set -Key 'installed/smart_classroom/owned' -Value 'true' }
+            if (-not (VerifySmartClassroom -Package $package)) { throw 'Smart Classroom installation verification failed.' }
+        }
+        finally { EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null }
+        Write-Output '@@STEP 100 Smart Classroom installation complete'
+    }
+    Write-Output '@@HIGHLIGHT First launch prepares the Python environment and models. Complete any remaining actions in the app Setup screen.'
+    Write-Output '@@HIGHLIGHT start smart_classroom'
+}
+
+function Windows90StartSmartClassroom {
+    param([string[]]$Arguments)
+
+    $package = ConfigureSmartClassroom -Arguments $Arguments
+    if ($null -ne (GetSmartClassroomProcess)) { Write-Output 'Smart Classroom is already running.'; return }
+    if (-not (VerifySmartClassroom -Package $package)) {
+        throw 'Install Smart Classroom before starting it.'
+    }
+    Write-Output '@@STEP Starting Smart Classroom desktop and backend services'
+    $process = Start-Process -FilePath $package.Executable -WorkingDirectory $package.InstallDirectory -PassThru -ErrorAction Stop
+    $identity = @{ Id = $process.Id; Started = $process.StartTime.ToUniversalTime().Ticks } | ConvertTo-Json -Compress
+    EnsureProp -Operation Set -Key 'states/smart_classroom/process' -Value $identity
+    Write-Output '@@HIGHLIGHT Smart Classroom desktop launched; services are managed by the app.'
+    Write-Output '@@HIGHLIGHT stop smart_classroom | remove smart_classroom'
+}
+
+function Windows90StopSmartClassroom {
+    param([string[]]$Arguments)
+
+    $process = GetSmartClassroomProcess
+    if ($null -eq $process) { Write-Output 'Smart Classroom is not running.'; return }
+    & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to stop the Smart Classroom process tree.' }
+    EnsureProp -Operation Remove -Key 'states/smart_classroom/process'
+}
+
+function Windows90RemoveSmartClassroom {
+    param([string[]]$Arguments)
+
+    $package = ConfigureSmartClassroom -Arguments $Arguments
+    if ((EnsureProp -Operation Get -Key 'installed/smart_classroom/owned') -ne 'true') {
+        Write-Output 'Smart Classroom was not installed by this module. Leaving it unchanged.'
+        return
+    }
+    Windows90StopSmartClassroom -Arguments $Arguments
+    if (-not (Test-Path -LiteralPath $package.Uninstaller -PathType Leaf)) { throw 'Smart Classroom uninstaller was not found.' }
+    $result = Start-Process -FilePath $package.Uninstaller -ArgumentList @('/S', '/currentuser') -Wait -PassThru -ErrorAction Stop
+    if ($result.ExitCode -ne 0) { throw ('Smart Classroom uninstaller failed with exit code {0}.' -f $result.ExitCode) }
+    if (Test-Path -LiteralPath $package.Executable -PathType Leaf) {
+        throw 'Smart Classroom is still installed. Ownership was retained for retry.'
+    }
+    EnsureProp -Operation Remove -Key 'installed/smart_classroom/owned'
+    Write-Output 'Smart Classroom removed. User settings, models, and sessions were preserved.'
+}
+
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function GetFfmpegDirectory {
+    $directories = @()
+    $command = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
+    if ($null -ne $command) { $directories += Split-Path -Parent $command.Source }
+    $directories += Join-Path $env:LOCALAPPDATA 'Microsoft/WinGet/Links'
+    foreach ($directory in @($directories | Select-Object -Unique)) {
+        $valid = $true
+        foreach ($tool in @('ffmpeg', 'ffprobe')) {
+            $executable = Join-Path $directory ($tool + '.exe')
+            if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { $valid = $false; break }
+            $output = @(& $executable -version 2>&1)
+            if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch ('(?m)^{0} version ' -f $tool)) { $valid = $false; break }
+        }
+        if ($valid) { return $directory }
+    }
+    return $null
+}
+
+function Windows05InstallFfmpeg {
+    param([string[]]$Arguments)
+
+    $directory = GetFfmpegDirectory
+    $wasInstalled = -not [string]::IsNullOrWhiteSpace($directory)
+    if ($wasInstalled -and -not (EnsureParseReinstall -Arguments $Arguments)) {
+        Write-Output 'FFmpeg and ffprobe are already installed. Skipping...'
+    }
+    else {
+        if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            throw 'winget is not available. Install or update Windows App Installer and retry installing ffmpeg.'
+        }
+        Write-Output '@@HIGHLIGHT Installing FFmpeg 9.1 for the current user'
+        $wingetArguments = @('install', '--id', 'Gyan.FFmpeg', '--exact', '--version', '9.1', '--architecture', 'x64', '--scope', 'user', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        if (EnsureParseReinstall -Arguments $Arguments) { $wingetArguments += '--force' }
+        & winget.exe @wingetArguments | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw ('winget failed to install FFmpeg with exit code {0}.' -f $LASTEXITCODE) }
+        if (-not $wasInstalled) { EnsureProp -Operation Set -Key 'installed/ffmpeg/owned' -Value 'true' }
+        $directory = GetFfmpegDirectory
+        if ([string]::IsNullOrWhiteSpace($directory)) { throw 'winget completed but FFmpeg and ffprobe were not detected.' }
+    }
+    $env:Path = (@($directory) + @($env:Path -split ';' | Where-Object { $_ -and $_ -ne $directory })) -join ';'
+}
+
+function Windows05RemoveFfmpeg {
+    param([string[]]$Arguments)
+
+    if ((EnsureProp -Operation Get -Key 'installed/ffmpeg/owned') -ne 'true') {
+        Write-Output 'FFmpeg was not installed by this module. Leaving it unchanged.'
+        return
+    }
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'winget is not available; cannot remove FFmpeg.' }
+    & winget.exe uninstall --id Gyan.FFmpeg --exact --scope user --source winget --silent --accept-source-agreements --disable-interactivity | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw ('winget failed to remove FFmpeg with exit code {0}.' -f $LASTEXITCODE) }
+    EnsureProp -Operation Remove -Key 'installed/ffmpeg/owned'
+}
+
+function Windows05SbomFfmpeg {
+    param([string[]]$Arguments)
+
+    EnsureSbomFormat -Key 'component' -Values @('ffmpeg')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('Gyan.FFmpeg')
+}
+
 Set-StrictMode -Version 2.0
 
 function Windows05InstallGit {
@@ -4549,6 +4914,189 @@ function Windows05SbomGit {
     EnsureSbomFormat -Key 'pkg-list' -Values @('Git.Git')
 }
 
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function TestNodejsVersion {
+    param([string]$Details)
+
+    if ($Details -notmatch '^(\d+)\.(\d+)\.(\d+) x64$') { return $false }
+    $major = [int]$Matches[1]
+    $minor = [int]$Matches[2]
+    return ($major -eq 20 -and $minor -ge 19) -or ($major -eq 22 -and $minor -ge 12) -or $major -gt 22
+}
+
+function GetNodejsInstallation {
+    $candidates = @()
+    $installation = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Node.js' -Name InstallPath -ErrorAction SilentlyContinue
+    if ($null -ne $installation -and -not [string]::IsNullOrWhiteSpace($installation.InstallPath)) {
+        $candidates += Join-Path $installation.InstallPath 'node.exe'
+    }
+    $command = Get-Command node.exe -ErrorAction SilentlyContinue
+    if ($null -ne $command) { $candidates += $command.Source }
+    foreach ($executable in @($candidates | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { continue }
+        $details = @(& $executable --print 'process.versions.node + " " + process.arch' 2>&1)
+        if ($LASTEXITCODE -ne 0 -or ($details -join '').Trim() -notmatch '^(\d+)\.(\d+)\.(\d+) (x64|ia32|arm64)$') { continue }
+        $compatible = TestNodejsVersion -Details ($details -join '').Trim()
+        $npmPath = Join-Path (Split-Path -Parent $executable) 'npm.cmd'
+        return [pscustomobject]@{
+            Executable = $executable
+            Compatible = $compatible -and (Test-Path -LiteralPath $npmPath -PathType Leaf)
+        }
+    }
+    return $null
+}
+
+function Windows05InstallNodejs {
+    param(
+        [string[]]$Arguments
+    )
+
+    $installation = GetNodejsInstallation
+    $wasInstalled = $null -ne $installation
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    if ($wasInstalled -and $installation.Compatible -and -not $reinstall) {
+        Write-Output 'Compatible Node.js (64-bit) and npm are already installed. Skipping...'
+    }
+    else {
+        if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            throw 'winget is not available. Install or update Windows App Installer and retry installing nodejs.'
+        }
+        Write-Output '@@HIGHLIGHT Installing Node.js LTS 26.14.0 (64-bit) and npm'
+        $wingetArguments = @('install', '--id', 'OpenJS.NodeJS.LTS', '--exact', '--version', '26.14.0', '--architecture', 'x64', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        if ($reinstall) { $wingetArguments += '--force' }
+        $result = EnsureSudo -FilePath 'winget.exe' -ArgumentList $wingetArguments
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        if ($result.ExitCode -ne 0) {
+            throw ('winget failed to install Node.js LTS with exit code {0}.' -f $result.ExitCode)
+        }
+        if (-not $wasInstalled) {
+            EnsureProp -Operation Set -Key 'installed/nodejs/owned' -Value 'true'
+        }
+        $installation = GetNodejsInstallation
+        if ($null -eq $installation -or -not $installation.Compatible) {
+            throw 'winget completed but compatible Node.js (64-bit) and npm were not detected.'
+        }
+    }
+    $nodeDirectory = Split-Path -Parent $installation.Executable
+    $env:Path = (@($nodeDirectory) + @($env:Path -split ';' | Where-Object { $_ -and $_ -ne $nodeDirectory })) -join ';'
+}
+
+function Windows05RemoveNodejs {
+    param(
+        [string[]]$Arguments
+    )
+
+    if ((EnsureProp -Operation Get -Key 'installed/nodejs/owned') -ne 'true') {
+        Write-Output 'Node.js was not installed by nodejs. Leaving it unchanged.'
+        return
+    }
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        throw 'winget is not available; cannot remove Node.js installed by nodejs.'
+    }
+    $result = EnsureSudo -FilePath 'winget.exe' -ArgumentList @('uninstall', '--id', 'OpenJS.NodeJS.LTS', '--exact', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
+    foreach ($line in $result.Output) { Write-Output ([string]$line) }
+    if ($result.ExitCode -ne 0) {
+        throw ('winget failed to remove Node.js LTS with exit code {0}.' -f $result.ExitCode)
+    }
+    EnsureProp -Operation Remove -Key 'installed/nodejs/owned'
+}
+
+function Windows05SbomNodejs {
+    param(
+        [string[]]$Arguments
+    )
+
+    EnsureSbomFormat -Key 'component' -Values @('nodejs')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('OpenJS.NodeJS.LTS')
+}
+
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function GetPython3Executable {
+    foreach ($registryRoot in @('HKCU:', 'HKLM:')) {
+        $registryPath = '{0}\Software\Python\PythonCore\3.12\InstallPath' -f $registryRoot
+        $installation = Get-ItemProperty -LiteralPath $registryPath -Name ExecutablePath -ErrorAction SilentlyContinue
+        if ($null -eq $installation) { continue }
+        $executable = [string]$installation.ExecutablePath
+        if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { continue }
+        $details = @(& $executable -I -c 'import struct, sys; print("%d.%d.%d %d" % (*sys.version_info[:3], struct.calcsize("P") * 8))' 2>&1)
+        if ($LASTEXITCODE -eq 0 -and ($details -join '').Trim() -match '^3\.12\.\d+ 64$') {
+            return $executable
+        }
+    }
+    return $null
+}
+
+function Windows05InstallPython3 {
+    param(
+        [string[]]$Arguments
+    )
+
+    $executable = GetPython3Executable
+    $wasInstalled = -not [string]::IsNullOrWhiteSpace($executable)
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    if ($wasInstalled -and -not $reinstall) {
+        Write-Output 'Python 3.12 (64-bit) is already installed. Skipping...'
+    }
+    else {
+        if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            throw 'winget is not available. Install or update Windows App Installer and retry installing python3.'
+        }
+        Write-Output '@@HIGHLIGHT Installing Python 3.12.10 (64-bit)'
+        $wingetArguments = @('install', '--id', 'Python.Python.3.12', '--exact', '--version', '3.12.10', '--architecture', 'x64', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        if ($reinstall) { $wingetArguments += '--force' }
+        $result = EnsureSudo -FilePath 'winget.exe' -ArgumentList $wingetArguments
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        if ($result.ExitCode -ne 0) {
+            throw ('winget failed to install Python 3.12.10 with exit code {0}.' -f $result.ExitCode)
+        }
+        if (-not $wasInstalled) {
+            EnsureProp -Operation Set -Key 'installed/python3/owned' -Value 'true'
+        }
+        $executable = GetPython3Executable
+        if ([string]::IsNullOrWhiteSpace($executable)) {
+            throw 'winget completed but Python 3.12 (64-bit) was not detected.'
+        }
+    }
+    $pythonDirectory = Split-Path -Parent $executable
+    $entries = @($pythonDirectory, (Join-Path $pythonDirectory 'Scripts'))
+    $env:Path = (@($entries) + @($env:Path -split ';' | Where-Object { $_ -and $_ -notin $entries })) -join ';'
+}
+
+function Windows05RemovePython3 {
+    param(
+        [string[]]$Arguments
+    )
+
+    if ((EnsureProp -Operation Get -Key 'installed/python3/owned') -ne 'true') {
+        Write-Output 'Python 3.12 was not installed by python3. Leaving it unchanged.'
+        return
+    }
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        throw 'winget is not available; cannot remove Python installed by python3.'
+    }
+    $result = EnsureSudo -FilePath 'winget.exe' -ArgumentList @('uninstall', '--id', 'Python.Python.3.12', '--exact', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
+    foreach ($line in $result.Output) { Write-Output ([string]$line) }
+    if ($result.ExitCode -ne 0) {
+        throw ('winget failed to remove Python 3.12 with exit code {0}.' -f $result.ExitCode)
+    }
+    EnsureProp -Operation Remove -Key 'installed/python3/owned'
+}
+
+function Windows05SbomPython3 {
+    param(
+        [string[]]$Arguments
+    )
+
+    EnsureSbomFormat -Key 'component' -Values @('python3')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('Python.Python.3.12')
+}
+
 Set-StrictMode -Version 2.0
 
 function Windows99ProfileComputerVision {
@@ -4561,9 +5109,24 @@ function Windows99ProfileComputerVision {
     }
 }
 
-$script:__openEdgeCliCompletionOptions = @{'Windows05InstallGit'=@('--reinstall');'Windows05RemoveGit'=@();'Windows70InstallOpenvino'=@('--reinstall','--version','@value:--version');'Windows70RemoveOpenvino'=@('--version','@value:--version');'Windows75InstallDlstreamer'=@('--reinstall','--validate','--version','@value:--version');'Windows75RemoveDlstreamer'=@('--version','@value:--version')}
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function Windows99ProfileEducationAiSuite {
+    param(
+        [string]$ActName,
+        [string[]]$Arguments
+    )
+
+    if ($ActName -ne 'start') {
+        Write-Output 'smart_classroom'
+    }
+}
+
+$script:__openEdgeCliCompletionOptions = @{'Windows05InstallFfmpeg'=@('--reinstall');'Windows05InstallGit'=@('--reinstall');'Windows05InstallNodejs'=@('--reinstall');'Windows05InstallPython3'=@('--reinstall');'Windows05RemoveFfmpeg'=@();'Windows05RemoveGit'=@();'Windows05RemoveNodejs'=@();'Windows05RemovePython3'=@();'Windows40InstallNpuAccel'=@('--reinstall','--version','@value:--version');'Windows40RemoveNpuAccel'=@('--version','@value:--version');'Windows70InstallOpenvino'=@('--reinstall','--version','@value:--version');'Windows70RemoveOpenvino'=@('--version','@value:--version');'Windows75InstallDlstreamer'=@('--reinstall','--validate','--version','@value:--version');'Windows75RemoveDlstreamer'=@('--version','@value:--version');'Windows90InstallSmartClassroom'=@('--reinstall','--version','@value:--version');'Windows90RemoveSmartClassroom'=@('--version','@value:--version');'Windows90StartSmartClassroom'=@('--version','@value:--version');'Windows90StopSmartClassroom'=@()}
 $script:__openEdgeCliWindowsSkillBase64 = 'LS0tDQpuYW1lOiBvcGVuZWRnZS1jbGktd2luZG93cw0KZGVzY3JpcHRpb246ICJVc2Ugb25seSBvbiBuYXRpdmUgV2luZG93cyB0byBpbnN0YWxsLCBsaXN0LCBvciByZW1vdmUgc3VwcG9ydGVkIE9wZW4gRWRnZSBQbGF0Zm9ybSBjb21wb25lbnRzIHdpdGggdGhlIFdpbmRvd3Mgb3BlbmVkZ2UtY2xpIGluc3RhbGxlciwgaW5jbHVkaW5nIE9wZW5WSU5PIGFuZCBETCBTdHJlYW1lci4gRm9yIExpbnV4IG9yIFdTTCwgdXNlIHRoZSBMaW51eCBvcGVuZWRnZS1jbGkgc2tpbGwgaW5zdGVhZC4iDQpsaWNlbnNlOiBBcGFjaGUtMi4wDQotLS0NCg0KPCEtLQ0KU1BEWC1GaWxlQ29weXJpZ2h0VGV4dDogKEMpIDIwMjYgSW50ZWwgQ29ycG9yYXRpb24NClNQRFgtTGljZW5zZS1JZGVudGlmaWVyOiBBcGFjaGUtMi4wDQotLT4NCg0KIyBPcGVuIEVkZ2UgUGxhdGZvcm0gQ0xJIEluc3RhbGxlciBmb3IgV2luZG93cw0KDQpVc2UgdGhpcyBza2lsbCBvbmx5IGluIG5hdGl2ZSBXaW5kb3dzIFBvd2VyU2hlbGwuIEZvciBMaW51eCBvciBXU0wsIHVzZSB0aGUNCkxpbnV4IGBvcGVuZWRnZS1jbGlgIHNraWxsIGFuZCBpdHMgaW5zdGFsbGVyIGluc3RlYWQuDQoNCiMjIFdvcmtmbG93DQoNCjEuIExvY2F0ZSB0aGUgaW5zdGFsbGVkIGBvcGVuZWRnZS1jbGlgIGNvbW1hbmQgd2l0aCBgR2V0LUNvbW1hbmQgb3BlbmVkZ2UtY2xpYC4NCiAgIElmIGl0IGlzIHVuYXZhaWxhYmxlLCBvYnRhaW4gYW5kIHZlcmlmeSB0aGUgV2luZG93cyBpbnN0YWxsZXIgZnJvbSB0aGUNCiAgIHJlcG9zaXRvcnkncyBgZnJhbWV3b3Jrcy9vZXAtaW5zdGFsbGVyLWNsaS9yZW5kZXJlZC9vcGVuZWRnZS1jbGkucHMxYC4NCiAgIFJ1biB0aGUgdmVyaWZpZWQgZmlsZSB3aXRoIGBzZXR1cGAgdG8gaW5zdGFsbCB0aGUgY29tbWFuZDsgc2V0dXAgdXBkYXRlcw0KICAgdGhlIHVzZXIgUEFUSCBhbmQgUG93ZXJTaGVsbCBjb21wbGV0aW9uIHByb2ZpbGVzLg0KMi4gUnVuIGBvcGVuZWRnZS1jbGkgbGlzdGAgYW5kIGNob29zZSBhbiBleGFjdCBzdXBwb3J0ZWQgY29tcG9uZW50IG9yIHByb2ZpbGUuDQogICBEbyBub3QgYXNzdW1lIExpbnV4IGNvbXBvbmVudHMgYXJlIGF2YWlsYWJsZSBvbiBXaW5kb3dzLg0KMy4gU2hvdyB0aGUgcGxhbm5lZCBjb21tYW5kIGFuZCBvYnRhaW4gYXBwcm92YWwgYmVmb3JlIGluc3RhbGxhdGlvbiwgcmVtb3ZhbCwNCiAgIG9yIGVsZXZhdGlvbi4gUnVuIHRoZSBpbnN0YWxsZXIgYXMgdGhlIHVzZXI7IGl0IG1heSByZXF1ZXN0IGVsZXZhdGlvbi4NCjQuIEluc3RhbGwgd2l0aCBgb3BlbmVkZ2UtY2xpIGluc3RhbGwgPGNvbXBvbmVudD5gIGFuZCBwYXNzIGNvbXBvbmVudC1zcGVjaWZpYw0KICAgb3B0aW9ucyBhZnRlciBgLS08Y29tcG9uZW50PmAuIFVzZSBgLS1kcnktcnVuYCB0byBpbnNwZWN0IHRoZSBwbGFuIGZpcnN0Lg0KNS4gQ2hlY2sgdGhlIGNvbW1hbmQgcmVzdWx0IGFuZCwgd2hlbiBhcHBsaWNhYmxlLCBydW4NCiAgIGBvcGVuZWRnZS1jbGkgbGlzdCAtLXNib20gPGNvbXBvbmVudD5gLiBSZXBvcnQgdGhlIHJlc3VsdCBhbmQgcmVsZXZhbnQgcGF0aHMuDQoNCiMjIENvbW1hbmRzDQoNCmBgYHBvd2Vyc2hlbGwNCm9wZW5lZGdlLWNsaSBsaXN0DQpvcGVuZWRnZS1jbGkgaW5zdGFsbCBvcGVudmlubyAtLW9wZW52aW5vIC0tdmVyc2lvbiAyMDI2LjMuMA0Kb3BlbmVkZ2UtY2xpIGluc3RhbGwgZGxzdHJlYW1lciAtLWRsc3RyZWFtZXIgLS12YWxpZGF0ZQ0Kb3BlbmVkZ2UtY2xpIHJlbW92ZSBvcGVudmlubw0KYGBgDQoNClVzZSBgbGlzdGAgYW5kIHRoZSBjb21wb25lbnQgZG9jdW1lbnRhdGlvbiB0byB2ZXJpZnkgYXZhaWxhYmxlIHZlcnNpb25zIGFuZA0Kb3B0aW9ucy4gV2luZG93cyBPcGVuVklOTyBkb2VzIG5vdCBwcm92aWRlIGAtLXZhbGlkYXRlYCB0aHJvdWdoIHRoaXMgaW5zdGFsbGVyLg0KUmVtb3ZhbCBsZWF2ZXMgZGVwZW5kZW5jaWVzIHVubGVzcyB0aGV5IGFyZSBleHBsaWNpdGx5IHNlbGVjdGVkIGZvciByZW1vdmFsLg0KDQojIyBMb2NhdGlvbnMgYW5kIHRyb3VibGVzaG9vdGluZw0KDQotIEluc3RhbGxlciBzdGF0ZSBhbmQgbG9nczogYCRlbnY6TE9DQUxBUFBEQVRBXG9wZW4tZWRnZS1wbGF0Zm9ybVxvcGVuZWRnZS1jbGlgLiAgIA0KLSBDdXJyZW50IGludm9jYXRpb24gbG9nOiBgJGVudjpMT0NBTEFQUERBVEFcb3Blbi1lZGdlLXBsYXRmb3JtXG9wZW5lZGdlLWNsaVxjdXJyZW50LmxvZ3NgLiAgIA0KLSBMYXRlc3Qgb3BlcmF0aW9uIHJlc3VsdHM6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cb3BlbmVkZ2UtY2xpXHN0YXR1cy5qc29uYC4gICANCi0gQ29tcG9uZW50IHdvcmtzcGFjZXM6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cPGNvbXBvbmVudD5gLiAgIA0KLSBJbnN0YWxsZWQgQ0xJOiBgJGVudjpMT0NBTEFQUERBVEFcUHJvZ3JhbXNcb3BlbmVkZ2UtY2xpYC4gICANCiAgRG8gbm90IHJldHJ5IHdpdGggYWRkaXRpb25hbCBmbGFncyB3aXRob3V0IGFwcHJvdmFsLg0KLSBEbyBub3QgYnlwYXNzIFBvd2VyU2hlbGwgZXhlY3V0aW9uIHBvbGljaWVzIG9yIG9yZ2FuaXphdGlvbmFsIGNvbnRyb2xzLg0KDQpTZWUgdGhlIGNvbXBvbmVudCBSRUFETUUgZm9yIGN1cnJlbnQgcmVxdWlyZW1lbnRzIGFuZCBzdXBwb3J0ZWQgb3B0aW9ucy4gIA0K'
-$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLevenshtein','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActReportUnknownModule','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActSuggestModules','ActValidateModules','ActWriteStateArray','ConfigureDlstreamer','ConfigureOpenVino','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureDiskSpace','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseModuleOptions','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsurePortsOpen','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTrap','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','Show-MainHelp','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestDlstreamerPipeline','VerifyDlstreamer','VerifyOpenVino','Windows05InstallGit','Windows05RemoveGit','Windows05SbomGit','Windows70InstallOpenvino','Windows70RemoveOpenvino','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows99ProfileComputerVision')
+$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLevenshtein','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActReportUnknownModule','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActSuggestModules','ActValidateModules','ActWriteStateArray','ConfigureDlstreamer','ConfigureNpuAccel','ConfigureOpenVino','ConfigureSmartClassroom','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureDiskSpace','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseModuleOptions','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsurePortsOpen','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTrap','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','GetFfmpegDirectory','GetNodejsInstallation','GetPython3Executable','GetSmartClassroomProcess','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','Show-MainHelp','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestDlstreamerPipeline','TestNodejsVersion','VerifyDlstreamer','VerifyNpuAccel','VerifyOpenVino','VerifySmartClassroom','Windows05InstallFfmpeg','Windows05InstallGit','Windows05InstallNodejs','Windows05InstallPython3','Windows05RemoveFfmpeg','Windows05RemoveGit','Windows05RemoveNodejs','Windows05RemovePython3','Windows05SbomFfmpeg','Windows05SbomGit','Windows05SbomNodejs','Windows05SbomPython3','Windows40InstallNpuAccel','Windows40RemoveNpuAccel','Windows40SbomNpuAccel','Windows70InstallOpenvino','Windows70RemoveOpenvino','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows90InstallSmartClassroom','Windows90ProfileSmartClassroom','Windows90RemoveSmartClassroom','Windows90StartSmartClassroom','Windows90StopSmartClassroom','Windows99ProfileComputerVision','Windows99ProfileEdgeBase','Windows99ProfileEducationAiSuite')
 $__openEdgeCliInvocationPath = $null
 if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path']) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }
 $__openEdgeCliEnableImplicitDefaults = [string]::IsNullOrEmpty($__openEdgeCliInvocationPath)
