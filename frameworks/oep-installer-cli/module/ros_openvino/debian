@@ -3,12 +3,15 @@
 # Jazzy/Lyrical -> 2026.4.0. Override with: --ros_openvino --version=<x.y.z>
 configure_ros_openvino () {
   configure_ros2
-  local ov_default_version=2026.4.0 ov_module_options
+  local ov_default_version=2026.4.0 ov_arg ov_scoped=false ov_tagged=()
   [ "$ros_distro" != humble ] || ov_default_version=2025.3.0
-  # read --version only from options scoped to this module, so a --version meant
-  # for a parent application never re-pins the shared OpenVINO runtime
-  ov_module_options="$(ensure_parse_module_options ros_openvino "$@")"
-  ov_version="$(ensure_parse_value_option version --version=$ov_default_version ${ov_module_options#*" -- "})"
+  # read --version only from options tagged --ros_openvino (passed after "--"), so
+  # a --version meant for a parent application never re-pins the shared runtime
+  for ov_arg in "$@"; do
+    [ "$ov_scoped" = false ] || ov_tagged+=("$ov_arg")
+    [ "$ov_arg" != -- ] || ov_scoped=true
+  done
+  ov_version="$(ensure_parse_value_option version --version=$ov_default_version "${ov_tagged[@]}")"
 
   # same repository, key, and list file as the openvino module so the two never
   # overwrite each other with conflicting entries
