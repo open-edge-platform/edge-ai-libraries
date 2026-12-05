@@ -7,14 +7,13 @@ configure_autonomous_mobile_robot () {
   fi
   amr_slam_pkgs=(ros-$ros_distro-collab-slam-lze ros-$ros_distro-collab-slam-avx2 ros-$ros_distro-collab-slam-sse)
   amr_rvc_pkgs=(ros-$ros_distro-rvc-simulation ros-$ros_distro-rvc ros-$ros_distro-robot-config ros-$ros_distro-robot-config-plugins)
-  # Collaborative SLAM is not published for ROS 2 Lyrical yet
-  [ "$ros_distro" != lyrical ] || amr_slam_pkgs=()
 }
 
 configure_autonomous_mobile_robot_slam () {
   local device="$1"
   amr_slam_pkg=
-  [ ${#amr_slam_pkgs[@]} -gt 0 ] || return 0
+  # Collaborative SLAM is not published for ROS 2 Lyrical
+  [ "$ros_distro" != lyrical ] || return 0
   amr_slam_pkg=ros-$ros_distro-collab-slam-sse
   if [ "$device" = GPU ]; then
     amr_slam_pkg=ros-$ros_distro-collab-slam-lze
@@ -25,10 +24,7 @@ configure_autonomous_mobile_robot_slam () {
 
 configure_autonomous_mobile_robot_device () {
   configure_autonomous_mobile_robot_slam "$1"
-  if [ -z "$amr_slam_pkg" ]; then
-    echo "Collaborative SLAM is not available for ROS 2 $ros_distro. Skipping" >&2
-    return 0
-  fi
+  [ -n "$amr_slam_pkg" ] || return 0
   ensure_apt_is_installed "$amr_slam_pkg" && return 0
 
   ensure_apt remove -y $(printf '%s\n' "${amr_slam_pkgs[@]}" | grep -v -x -F "$amr_slam_pkg")
@@ -54,9 +50,6 @@ debian_90_install_autonomous_mobile_robot () {
     ensure_disk_size $([[ "$amr_sdk_pkg" = *complete ]] && echo 40000 || echo 15000)
     ensure_prop set installed/autonomous_mobile_robot/owned true
 
-    ensure_oneapi_ros_openvino
-    ensure_ffmpeg_ros_openvino
-
     ensure_apt update -y
     ensure_osrf_gazebo_ros2
 
@@ -67,7 +60,7 @@ debian_90_install_autonomous_mobile_robot () {
     fi
 
     local rvc_preinstalled=false
-    ! ensure_apt_is_installed "${amr_rvc_pkgs[0]}" || rvc_preinstalled=true
+    ensure_apt_is_installed "${amr_rvc_pkgs[0]}" && rvc_preinstalled=true
     ensure_apt install --allow-downgrades -y "$amr_sdk_pkg"
     if [ "$rvc_preinstalled" = false ] && ensure_apt_is_installed "${amr_rvc_pkgs[0]}"; then
       ensure_prop set installed/autonomous_mobile_robot/rvc_pulled true
@@ -98,8 +91,6 @@ debian_90_remove_autonomous_mobile_robot () {
       ensure_prop remove installed/autonomous_mobile_robot/rvc_pulled
     fi
     verify_robotics_in_use_ros_openvino || remove_osrf_gazebo_ros2
-    remove_oneapi_ros_openvino
-    remove_ffmpeg_ros_openvino
   else
     echo "Autonomous Mobile Robot already removed. Skipping"
   fi
@@ -109,11 +100,6 @@ debian_90_sbom_autonomous_mobile_robot () {
   configure_autonomous_mobile_robot "$@"
   local device=$(ensure_parse_device "$@")
   configure_autonomous_mobile_robot_slam "${device^^}"
-
-  sbom_oneapi_ros_openvino
-  echo "---"
-  sbom_ffmpeg_ros_openvino
-  echo "---"
 
   if [ "$ros_distro" = humble ]; then
     ensure_sbom_format pkg-list gcc-12 g++-12

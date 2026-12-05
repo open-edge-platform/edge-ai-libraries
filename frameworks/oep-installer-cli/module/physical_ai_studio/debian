@@ -7,20 +7,7 @@ configure_physical_ai_studio () {
   pais_log_file="$pais_run_dir/physicalai-studio.logs"
   pais_device_file="$pais_run_dir/.device"
   pais_otel_min=1.46.1
-  pais_with=("opentelemetry-api>=$pais_otel_min" "opentelemetry-sdk>=$pais_otel_min")
   used_ports=(7860)
-}
-
-# installed opentelemetry-api meets the minimum known-good release
-verify_physical_ai_studio_otel () {
-  local dist otel=""
-  # the installed version is part of the package metadata directory name
-  for dist in "$(uv tool dir 2> /dev/null)/$pais_pkg"/lib/python3*/site-packages/opentelemetry_api-*.dist-info; do
-    [ -d "$dist" ] || continue
-    otel="${dist##*/opentelemetry_api-}"
-    otel="${otel%.dist-info}"
-  done
-  [ -n "$otel" ] && [ "$(printf '%s\n' "$pais_otel_min" "$otel" | sort -V | head -n 1)" = "$pais_otel_min" ]
 }
 
 # Reuse the saved PyTorch device build unless the user selects another device.
@@ -48,10 +35,16 @@ verify_physical_ai_studio () {
   configure_physical_ai_studio "$@"
   configure_physical_ai_studio_device "$@"
   configure_uv
+  local dist otel=""
+  for dist in "$(uv tool dir 2> /dev/null)/$pais_pkg"/lib/python3*/site-packages/opentelemetry_api-*.dist-info; do
+    [ -d "$dist" ] || continue
+    otel="${dist##*/opentelemetry_api-}"
+    otel="${otel%.dist-info}"
+  done
   [ -x "$pais_bin" ] && \
   [ "$(cat "$pais_device_file" 2> /dev/null)" = "$pais_extra" ] && \
   uv tool list 2> /dev/null | grep -q -E "^$pais_pkg v${pais_version//./\\.}( |$)" && \
-  verify_physical_ai_studio_otel
+  [ -n "$otel" ] && [ "$(printf '%s\n' "$pais_otel_min" "$otel" | sort -V | head -n 1)" = "$pais_otel_min" ]
 }
 
 debian_90_install_physical_ai_studio () {
@@ -70,7 +63,7 @@ debian_90_install_physical_ai_studio () {
     echo "Installing ${pais_pkg}[${pais_extra}]==${pais_version} (PyTorch ${pais_extra} build; this may take a while)..."
     uv tool install --reinstall --python 3.12 \
       --index "$pais_index" --index-strategy unsafe-best-match \
-      $(printf -- '--with %s ' "${pais_with[@]}") \
+      --with "opentelemetry-api>=$pais_otel_min" --with "opentelemetry-sdk>=$pais_otel_min" \
       "${pais_pkg}[${pais_extra}]==${pais_version}" || {
       echo "Could not install $pais_pkg." 1>&2
       return 3

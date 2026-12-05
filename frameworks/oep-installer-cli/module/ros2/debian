@@ -1,17 +1,13 @@
-#   Ubuntu 22.04 (jammy)    -> ROS 2 Humble
-#   Ubuntu 24.04 (noble)    -> ROS 2 Jazzy
+#   Ubuntu 22.04 (jammy) -> ROS 2 Humble
+#   Ubuntu 24.04 (noble) -> ROS 2 Jazzy
 #   Ubuntu 26.04 (resolute) -> ROS 2 Lyrical
-# Single source of truth for $ros_distro, shared by the Robotics AI Suite modules.
 # https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/robotics-ai-suite/robotics/gsg_robot/index.html
 configure_ros2 () {
   case "$VERSION_CODENAME" in
-  jammy)    ros_distro=humble ;;
-  noble)    ros_distro=jazzy ;;
+  jammy) ros_distro=humble ;;
+  noble) ros_distro=jazzy ;;
   resolute) ros_distro=lyrical ;;
-  *)
-    echo "ROS 2 requires Ubuntu 22.04 (jammy), 24.04 (noble), or 26.04 (resolute); found '${VERSION_CODENAME:-unknown}'." >&2
-    return 3
-    ;;
+  *) echo "ROS 2 is not supported on $VERSION_CODENAME" >&2; return 3 ;;
   esac
 }
 
@@ -45,15 +41,11 @@ configure_osrf_gazebo_ros2 () {
   osrf_name=packages.osrfoundation.org
   osrf_key_url="https://$osrf_name/gazebo.gpg"
   osrf_key=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg
-  osrf_arch="$(dpkg --print-architecture 2> /dev/null || echo amd64)"
-  osrf_entry="deb [arch=$osrf_arch signed-by=$osrf_key] https://$osrf_name/gazebo/$ID-stable $VERSION_CODENAME main"
+  osrf_entry="deb [signed-by=$osrf_key] https://$osrf_name/gazebo/$ID-stable $VERSION_CODENAME main"
   osrf_list=/etc/apt/sources.list.d/gazebo-stable.list
-  # Gazebo release paired with each ROS 2 distro; Humble uses the gz CLI PPA instead
-  case "$ros_distro" in
-  jazzy)   osrf_gz_pkg=gz-harmonic ;;
-  lyrical) osrf_gz_pkg=gz-jetty ;;
-  *)       osrf_gz_pkg= ;;
-  esac
+  osrf_gz_pkg=
+  [ "$ros_distro" != jazzy ] || osrf_gz_pkg=gz-harmonic
+  [ "$ros_distro" != lyrical ] || osrf_gz_pkg=gz-jetty
   osrf_humble_ppa=ppa:openrobotics/gazebo11-gz-cli
 }
 
@@ -86,7 +78,7 @@ sbom_osrf_gazebo_ros2 () {
   ensure_sbom_format apt-source "$osrf_entry"
   ensure_sbom_format apt-list-file "$osrf_list"
   [ "$ros_distro" != humble ] || ensure_sbom_format apt-repository "$osrf_humble_ppa"
-  ensure_sbom_format pkg-list curl lsb-release gnupg $osrf_gz_pkg
+  [ -z "$osrf_gz_pkg" ] || ensure_sbom_format pkg-list "$osrf_gz_pkg"
 }
 
 debian_50_profile_ros2 () {

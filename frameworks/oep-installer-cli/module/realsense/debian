@@ -29,8 +29,8 @@ configure_realsense () {
   rs_ros_package=
   if ensure_parse_option ros2 "$@" || ensure_parse_option edge_base_robotics "$@"; then
     case "$VERSION_CODENAME" in
-    jammy)    rs_ros_package=ros-humble-librealsense2 ;;
-    noble)    rs_ros_package=ros-jazzy-librealsense2 ;;
+    jammy) rs_ros_package=ros-humble-librealsense2 ;;
+    noble) rs_ros_package=ros-jazzy-librealsense2 ;;
     resolute) rs_ros_package=ros-lyrical-librealsense2 ;;
     *)
       echo "RealSense ROS support requires Ubuntu jammy, noble, or resolute." >&2
