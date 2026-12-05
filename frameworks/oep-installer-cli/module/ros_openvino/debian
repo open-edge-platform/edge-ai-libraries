@@ -13,6 +13,7 @@ configure_ros_openvino () {
   ov_key_url=https://$ov_repo_name/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
   # same key and list file as the openvino module
   ov_key_file=/usr/share/keyrings/intel-gpg-archive-keyring.gpg
+  ov_legacy_key_file=/usr/share/keyrings/openvino-archive-keyring.gpg
   ov_list=/etc/apt/sources.list.d/intel-openvino.list
   ov_pref=/etc/apt/preferences.d/intel-openvino
   ov_deb_entry="deb [signed-by=$ov_key_file] https://$ov_repo_name/openvino ${ID}${VERSION_ID%.*} main"
@@ -118,6 +119,9 @@ debian_55_install_ros_openvino () {
 
     ensure_apt_key "$ov_key_file" "$ov_key_url" --dearmor
     ensure_apt_source "$ov_list" "$ov_deb_entry"
+    if [ -e "$ov_legacy_key_file" ] && ! grep -rqs "$ov_legacy_key_file" /etc/apt/sources.list /etc/apt/sources.list.d/; then
+      ensure_rm "$ov_legacy_key_file"
+    fi
 
     ensure_apt_preference "$ov_pref" "${ov_deb_pref[@]}"
 
