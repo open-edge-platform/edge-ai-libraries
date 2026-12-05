@@ -70,7 +70,7 @@ jobs:
             local ssh_port="$4"
             local iso_url="https://releases.ubuntu.com/${expected_ubuntu}/${iso_name}"
             local temp_dir iso mount_dir seed_dir output_dir
-            local seed_port=8765 http_pid="" vm_pidfile="" vm_pid=""
+            local seed_port=8765 http_pid="" vm_pidfile="" vm_pid="" install_log_tail_pid=""
             local install_log guest_log password_hash public_key
             local ssh_options scp_options
 
@@ -87,6 +87,7 @@ jobs:
             cleanup() {
               if [[ -n "$vm_pid" ]]; then kill "$vm_pid" 2>/dev/null || true; fi
               if [[ -n "$http_pid" ]]; then kill "$http_pid" 2>/dev/null || true; fi
+              if [[ -n "$install_log_tail_pid" ]]; then kill "$install_log_tail_pid" 2>/dev/null || true; fi
               sudo umount "$mount_dir" 2>/dev/null || true
               rm -rf "$temp_dir"
             }
@@ -157,13 +158,15 @@ jobs:
             python3 -m http.server "$seed_port" --bind 0.0.0.0 --directory "$seed_dir" > "$temp_dir/seed-http.log" 2>&1 &
             http_pid=$!
             for attempt in {1..30}; do
-              curl -fsS "http://127.0.0.1:${seed_port}/meta-data" >/dev/null && break
+              curl -fsS "http://127.0.0.1:${seed_port}/meta-data" >/dev/null 2>&1 && break
               sleep 1
             done
             curl -fsS "http://127.0.0.1:${seed_port}/meta-data" >/dev/null
 
             qemu-img create -f qcow2 "$temp_dir/ubuntu.qcow2" 32G
-            echo "Installing Ubuntu ${expected_ubuntu} and kernel ${KERNEL_VERSION} under QEMU TCG"
+            echo "Installing Ubuntu ${expected_ubuntu} and kernel ${KERNEL_VERSION} under QEMU TCG; guest serial output follows"
+            tail -n +1 -F "$install_log" &
+            install_log_tail_pid=$!
             if ! timeout --signal=TERM 150m qemu-system-x86_64 \
               -machine q35 -accel tcg,thread=multi -cpu max -m 4096 -smp 2 \
               -drive "file=$temp_dir/ubuntu.qcow2,format=qcow2,if=virtio" \
@@ -178,6 +181,9 @@ jobs:
               tail -n 120 "$install_log" || true
               exit 1
             fi
+            kill "$install_log_tail_pid" 2>/dev/null || true
+            wait "$install_log_tail_pid" 2>/dev/null || true
+            install_log_tail_pid=""
             sudo umount "$mount_dir"
             kill "$http_pid" 2>/dev/null || true
             http_pid=""
