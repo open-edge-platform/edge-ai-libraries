@@ -91,7 +91,7 @@ debian_55_install_realsense () {
     ensure_apt update -y
 
     echo "@@STEP Installing RealSense packages"
-    ensure_apt install -y --allow-downgrades --no-install-recommends "${rs_packages[@]}"
+    ensure_apt install -y --no-install-recommends "${rs_packages[@]}"
     verify_realsense "$@"
   fi
 }
