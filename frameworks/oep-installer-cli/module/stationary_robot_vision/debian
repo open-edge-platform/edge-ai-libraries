@@ -28,8 +28,6 @@ debian_90_install_stationary_robot_vision () {
     ensure_disk_size 15000
     ensure_prop set installed/stationary_robot_vision/owned true
 
-    ensure_oneapi_ros_openvino
-    ensure_ffmpeg_ros_openvino
     ensure_apt update -y
     ensure_osrf_gazebo_ros2
     ensure_apt install --allow-downgrades -y "${rvc_pkgs[@]}" || {
@@ -60,20 +58,14 @@ debian_90_remove_stationary_robot_vision () {
       ensure_apt remove -y "${rvc_remove_pkgs[@]}"
     fi
     verify_robotics_in_use_ros_openvino || remove_osrf_gazebo_ros2
-    remove_oneapi_ros_openvino
   else
     echo "Stationary Robot Vision & Control already removed. Skipping"
   fi
-  remove_ffmpeg_ros_openvino
 }
 
 debian_90_sbom_stationary_robot_vision () {
   configure_stationary_robot_vision
-  sbom_oneapi_ros_openvino
-  echo "---"
   sbom_osrf_gazebo_ros2
-  echo "---"
-  sbom_ffmpeg_ros_openvino
   echo "---"
   ensure_sbom_format pkg-list "${rvc_pkgs[@]}"
 }
