@@ -260,7 +260,7 @@ function SubcommandList {
             Write-Output ('active {0}' -f ((ActGetStateNames -Context $Context -StateName 'installed') -join ' '))
         }
         elseif ($state -eq 'started') {
-            Write-Output ('active {0}' -f ((ActGetStateNames -Context $Context -StateName 'states') -join ' '))
+            Write-Output ('active {0}' -f ((ActGetStateNames -Context $Context -StateName 'started') -join ' '))
         }
         foreach ($name in $allNames) {
             if ($completionCommand -eq 'list') {
@@ -608,17 +608,13 @@ $completeOpenEdge = {
         $file = Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue
         if ($null -ne $file) { '{0}|{1}|{2}' -f $file.FullName, $file.LastWriteTimeUtc.Ticks, $file.Length }
     }) -join '|'
-    $stateRoot = $env:LOCALAPPDATA
-    if ([string]::IsNullOrEmpty($stateRoot)) { $stateRoot = Join-Path $env:HOME '.local/share' }
-    $stateRoot = Join-Path (Join-Path $stateRoot 'open-edge-platform') 'openedge-cli'
-    $stateSignature = foreach ($stateName in @('installed', 'states')) {
-        $statePath = Join-Path $stateRoot $stateName
-        $names = @(Get-ChildItem -LiteralPath $statePath -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
+    $stateSignature = foreach ($stateName in @('installed', 'started')) {
+        $names = @(EnsureProp -Operation 'Find' -Key ($stateName + '/*') | Sort-Object)
         '{0}={1}' -f $stateName, ($names -join ',')
     }
     $readMetadata = {
         param([string]$option)
-        $cacheKey = '{0}|{1}|{2}|{3}' -f $sourceSignature, $stateRoot, ($stateSignature -join '|'), $option
+        $cacheKey = '{0}|{1}|{2}' -f $sourceSignature, ($stateSignature -join '|'), $option
         if ($cacheable -and $metadataCache.ContainsKey($cacheKey)) { return $metadataCache[$cacheKey] }
         if ($cacheable -and ($option -eq '--auto-completion=install') -and ($null -ne $prefetch) -and (-not $prefetch.Used)) {
             $currentFile = Get-Item -LiteralPath $prefetch.Path -ErrorAction SilentlyContinue
