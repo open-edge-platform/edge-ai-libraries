@@ -67,6 +67,7 @@ debian_90_start_live_video_alert_agent () {
   [[ " ${*,,} " != *" --$device "* ]] || configure_live_video_alert_agent_device "${device^^}"
 
   cd "$workspace"/live-video-analysis/live-video-alert-agent
+  echo "@@STEP Starting alert agent"
   if [[ "$(< docker/.env)" = *"LLM_TARGET_DEVICE=NPU"* ]]; then
     docker compose -f docker/docker-compose.yml -f docker/docker-compose.npu.yml up -d
   else

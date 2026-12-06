@@ -154,6 +154,7 @@ debian_90_start_loss_prevention () {
 
   local camera_stream="$(< .camera_stream)" workload_dist="$(< .workload_dist)"
   ensure_rm benchmark results
+  echo "@@STEP Running $(< .benchmark_mode)"
   if ensure_parse_option --benchmark "$@"; then
     if [[ "$workload_dist" = *"vlm"* ]]; then
       make benchmark CAMERA_STREAM="$camera_stream" WORKLOAD_DIST="$workload_dist"

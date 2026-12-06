@@ -58,6 +58,7 @@ debian_90_start_person_of_interest () {
   cd "$workspace"/person-of-interest
   export HOST_IP=$(ensure_ip)
   export NO_PROXY="$NO_PROXY,web.scenescape.intel.com,$HOST_IP" no_proxy="$no_proxy,web.scenescape.intel.com,$HOST_IP"
+  echo "@@STEP Starting Person of Interest"
   make init DEVICE=all-${device}.env
   make up
 

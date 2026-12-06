@@ -11,6 +11,7 @@ configure_take_away_device () {
 
   cd "$workspace"/ovms-service
   sed -i "s|^TARGET_DEVICE=.*|TARGET_DEVICE=${device}|" ../take-away/.env
+  echo "@@STEP Downloading model"
   ./setup_models.sh --app take-away
 
   . ../take-away/.env
@@ -58,9 +59,11 @@ debian_90_install_take_away () {
     sed -i "s|^HF_TOKEN=.*|HF_TOKEN=$HF_TOKEN|" .env
 
     # download video
+  echo "@@STEP Downloading sample video"
     make download-sample-video
 
     # build image
+  echo "@@STEP Building sample"
     make build
 
     verify_take_away
@@ -84,6 +87,7 @@ debian_90_start_take_away () {
   [[ " ${*,,} " != *" --$device "* ]] || configure_take_away_device "${device^^}"
 
   cd "$workspace"/take-away
+  echo "@@STEP Starting sample"
   make up
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"
