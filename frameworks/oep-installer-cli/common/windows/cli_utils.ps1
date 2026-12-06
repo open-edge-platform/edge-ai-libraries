@@ -311,15 +311,10 @@ function ActGetStateNames {
         [string]$StateName
     )
 
-    $stateRoot = Join-Path (EnsureProjectPath) $StateName
-    if (-not (Test-Path -LiteralPath $stateRoot -PathType Container)) {
-        return @()
-    }
-
     $names = New-Object System.Collections.ArrayList
-    foreach ($directory in Get-ChildItem -LiteralPath $stateRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name) {
-        if (($Context.Modules -contains $directory.Name) -and (-not $names.Contains($directory.Name))) {
-            [void]$names.Add($directory.Name)
+    foreach ($name in @(EnsureProp -Operation 'Find' -Key ($StateName + '/*'))) {
+        if (($Context.Modules -contains $name) -and (-not $names.Contains($name))) {
+            [void]$names.Add($name)
         }
     }
     return @($names)
@@ -469,12 +464,12 @@ function ActResolveArgs {
         }
         'stop' {
             if ($Arguments -contains '--stop-all') {
-                foreach ($name in @(ActGetStateNames -Context $Context -StateName 'states')) { [void]$resolvedArgs.Add($name) }
+                foreach ($name in @(ActGetStateNames -Context $Context -StateName 'started')) { [void]$resolvedArgs.Add($name) }
             }
             else {
                 foreach ($name in @(ActGetSavedModules -Context $Context)) { [void]$resolvedArgs.Add($name) }
                 if ($resolvedArgs.Count -eq 0) {
-                    foreach ($name in @(ActGetStateNames -Context $Context -StateName 'states')) { [void]$resolvedArgs.Add($name) }
+                    foreach ($name in @(ActGetStateNames -Context $Context -StateName 'started')) { [void]$resolvedArgs.Add($name) }
                 }
             }
         }
@@ -557,6 +552,23 @@ function ActHelper {
             }
         }
     }
+    $modules = New-Object System.Collections.ArrayList
+    foreach ($moduleName in $resolvedModuleNames) {
+        [void]$modules.Add([string]$moduleName)
+    }
+    if (($actName -eq 'stop') -or ($actName -eq 'remove')) {
+        if (-not ($stopAll -or $removeAll)) {
+            $modules.Clear()
+            foreach ($requestedName in $requestedNames) {
+                if ($resolvedModuleNames.Contains($requestedName)) {
+                    [void]$modules.Add([string]$requestedName)
+                }
+            }
+            if (($modules.Count -eq 0) -and ($resolvedModuleNames.Count -gt 0)) {
+                [void]$modules.Add([string]$resolvedModuleNames[0])
+            }
+        }
+    }
     $removalSet = @(ActExpandModules -Context $Context -ActName 'remove' -Modules $requestedNames -Arguments $resolvedArguments)
 
     $continueOnError = $resolvedArguments -contains '--continue'
@@ -574,11 +586,11 @@ function ActHelper {
             }
 
             $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[3]
+            if (($actName -in @('stop', 'remove')) -and (-not $modules.Contains($moduleName))) {
+                continue
+            }
             $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($resolvedModuleNames) -Arguments $resolvedArguments
             $invokeArgs = @($argumentSplit.GlobalArgs + @($resolvedModuleNames) + '--' + $argumentSplit.ModuleArgs)
-            $statePath = Join-Path (Join-Path $projectPath 'states') $moduleName
-            $installedPath = Join-Path (Join-Path $projectPath 'installed') $moduleName
-
             if (($actName -eq 'remove') -and (-not $removeAll)) {
                 $installedParents = @(ActGetInstalledParents -Context $Context -ModuleName $moduleName -RemovalSet $removalSet)
                 if ($installedParents.Count -gt 0) {
@@ -599,11 +611,12 @@ function ActHelper {
             }
 
             if ($actName -eq 'start') {
-                [void](New-Item -ItemType Directory -Path $statePath -Force)
+                EnsureProp -Operation 'Create' -Key ('started/{0}/' -f $moduleName)
             }
 
             Write-Output ('@@COMP {0}' -f $moduleName)
             $previousErrorActionPreference = $ErrorActionPreference
+            $handlerSucceeded = $false
             try {
                 $ErrorActionPreference = 'Stop'
                 $handlerResult = [pscustomobject]@{ ExitCode = 0 }
@@ -619,25 +632,15 @@ function ActHelper {
                 if ($handlerExitCode -ne 0) {
                     throw ('Component handler exited with code {0}.' -f $handlerExitCode)
                 }
+                $handlerSucceeded = $true
                 if ($actName -eq 'install') {
-                    [void](New-Item -ItemType Directory -Path $installedPath -Force)
-                }
-                if (($actName -eq 'stop') -or ($actName -eq 'remove')) {
-                    if (Test-Path $statePath) {
-                        Remove-Item -Path $statePath -Force -Recurse -ErrorAction SilentlyContinue
-                    }
-                }
-                if ($actName -eq 'remove' -and (Test-Path $installedPath)) {
-                    Remove-Item -Path $installedPath -Force -Recurse -ErrorAction SilentlyContinue
+                    EnsureProp -Operation 'Create' -Key ('installed/{0}/' -f $moduleName)
                 }
                 Write-Output ('@@OK {0}' -f $moduleName)
             }
             catch {
                 if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) {
                     throw
-                }
-                if ($actName -eq 'remove' -and (Test-Path $statePath)) {
-                    Remove-Item -Path $statePath -Force -Recurse -ErrorAction SilentlyContinue
                 }
                 if ($_.Exception -and $_.Exception.Message) {
                     Write-Output $_.Exception.Message
@@ -649,6 +652,29 @@ function ActHelper {
                 }
             }
             finally {
+                if ($actName -eq 'stop') {
+                    $followOnModules = [string](EnsureProp -Operation 'Get' -Key ('started/{0}/stops' -f $moduleName))
+                    foreach ($followOnModule in ($followOnModules -split '\s+')) {
+                        if (-not [string]::IsNullOrWhiteSpace($followOnModule)) {
+                            [void]$modules.Add($followOnModule)
+                        }
+                    }
+                    if ($handlerSucceeded) {
+                        EnsureProp -Operation 'Remove' -Key ('started/{0}/' -f $moduleName)
+                    }
+                }
+                elseif ($actName -eq 'remove') {
+                    $followOnModules = [string](EnsureProp -Operation 'Get' -Key ('installed/{0}/removes' -f $moduleName))
+                    foreach ($followOnModule in ($followOnModules -split '\s+')) {
+                        if (-not [string]::IsNullOrWhiteSpace($followOnModule)) {
+                            [void]$modules.Add($followOnModule)
+                        }
+                    }
+                    EnsureProp -Operation 'Remove' -Key ('started/{0}/' -f $moduleName)
+                    if ($handlerSucceeded) {
+                        EnsureProp -Operation 'Remove' -Key ('installed/{0}/' -f $moduleName)
+                    }
+                }
                 $ErrorActionPreference = $previousErrorActionPreference
             }
         }
