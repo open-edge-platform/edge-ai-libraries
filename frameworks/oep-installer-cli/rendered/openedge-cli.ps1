@@ -593,7 +593,7 @@ function SubcommandList {
             Write-Output ('active {0}' -f ((ActGetStateNames -Context $Context -StateName 'installed') -join ' '))
         }
         elseif ($state -eq 'started') {
-            Write-Output ('active {0}' -f ((ActGetStateNames -Context $Context -StateName 'states') -join ' '))
+            Write-Output ('active {0}' -f ((ActGetStateNames -Context $Context -StateName 'started') -join ' '))
         }
         foreach ($name in $allNames) {
             if ($completionCommand -eq 'list') {
@@ -941,17 +941,13 @@ $completeOpenEdge = {
         $file = Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue
         if ($null -ne $file) { '{0}|{1}|{2}' -f $file.FullName, $file.LastWriteTimeUtc.Ticks, $file.Length }
     }) -join '|'
-    $stateRoot = $env:LOCALAPPDATA
-    if ([string]::IsNullOrEmpty($stateRoot)) { $stateRoot = Join-Path $env:HOME '.local/share' }
-    $stateRoot = Join-Path (Join-Path $stateRoot 'open-edge-platform') 'openedge-cli'
-    $stateSignature = foreach ($stateName in @('installed', 'states')) {
-        $statePath = Join-Path $stateRoot $stateName
-        $names = @(Get-ChildItem -LiteralPath $statePath -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
+    $stateSignature = foreach ($stateName in @('installed', 'started')) {
+        $names = @(EnsureProp -Operation 'Find' -Key ($stateName + '/*') | Sort-Object)
         '{0}={1}' -f $stateName, ($names -join ',')
     }
     $readMetadata = {
         param([string]$option)
-        $cacheKey = '{0}|{1}|{2}|{3}' -f $sourceSignature, $stateRoot, ($stateSignature -join '|'), $option
+        $cacheKey = '{0}|{1}|{2}' -f $sourceSignature, ($stateSignature -join '|'), $option
         if ($cacheable -and $metadataCache.ContainsKey($cacheKey)) { return $metadataCache[$cacheKey] }
         if ($cacheable -and ($option -eq '--auto-completion=install') -and ($null -ne $prefetch) -and (-not $prefetch.Used)) {
             $currentFile = Get-Item -LiteralPath $prefetch.Path -ErrorAction SilentlyContinue
@@ -3138,15 +3134,10 @@ function ActGetStateNames {
         [string]$StateName
     )
 
-    $stateRoot = Join-Path (EnsureProjectPath) $StateName
-    if (-not (Test-Path -LiteralPath $stateRoot -PathType Container)) {
-        return @()
-    }
-
     $names = New-Object System.Collections.ArrayList
-    foreach ($directory in Get-ChildItem -LiteralPath $stateRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name) {
-        if (($Context.Modules -contains $directory.Name) -and (-not $names.Contains($directory.Name))) {
-            [void]$names.Add($directory.Name)
+    foreach ($name in @(EnsureProp -Operation 'Find' -Key ($StateName + '/*'))) {
+        if (($Context.Modules -contains $name) -and (-not $names.Contains($name))) {
+            [void]$names.Add($name)
         }
     }
     return @($names)
@@ -3296,12 +3287,12 @@ function ActResolveArgs {
         }
         'stop' {
             if ($Arguments -contains '--stop-all') {
-                foreach ($name in @(ActGetStateNames -Context $Context -StateName 'states')) { [void]$resolvedArgs.Add($name) }
+                foreach ($name in @(ActGetStateNames -Context $Context -StateName 'started')) { [void]$resolvedArgs.Add($name) }
             }
             else {
                 foreach ($name in @(ActGetSavedModules -Context $Context)) { [void]$resolvedArgs.Add($name) }
                 if ($resolvedArgs.Count -eq 0) {
-                    foreach ($name in @(ActGetStateNames -Context $Context -StateName 'states')) { [void]$resolvedArgs.Add($name) }
+                    foreach ($name in @(ActGetStateNames -Context $Context -StateName 'started')) { [void]$resolvedArgs.Add($name) }
                 }
             }
         }
@@ -3384,6 +3375,23 @@ function ActHelper {
             }
         }
     }
+    $modules = New-Object System.Collections.ArrayList
+    foreach ($moduleName in $resolvedModuleNames) {
+        [void]$modules.Add([string]$moduleName)
+    }
+    if (($actName -eq 'stop') -or ($actName -eq 'remove')) {
+        if (-not ($stopAll -or $removeAll)) {
+            $modules.Clear()
+            foreach ($requestedName in $requestedNames) {
+                if ($resolvedModuleNames.Contains($requestedName)) {
+                    [void]$modules.Add([string]$requestedName)
+                }
+            }
+            if (($modules.Count -eq 0) -and ($resolvedModuleNames.Count -gt 0)) {
+                [void]$modules.Add([string]$resolvedModuleNames[0])
+            }
+        }
+    }
     $removalSet = @(ActExpandModules -Context $Context -ActName 'remove' -Modules $requestedNames -Arguments $resolvedArguments)
 
     $continueOnError = $resolvedArguments -contains '--continue'
@@ -3401,11 +3409,11 @@ function ActHelper {
             }
 
             $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[3]
+            if (($actName -in @('stop', 'remove')) -and (-not $modules.Contains($moduleName))) {
+                continue
+            }
             $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($resolvedModuleNames) -Arguments $resolvedArguments
             $invokeArgs = @($argumentSplit.GlobalArgs + @($resolvedModuleNames) + '--' + $argumentSplit.ModuleArgs)
-            $statePath = Join-Path (Join-Path $projectPath 'states') $moduleName
-            $installedPath = Join-Path (Join-Path $projectPath 'installed') $moduleName
-
             if (($actName -eq 'remove') -and (-not $removeAll)) {
                 $installedParents = @(ActGetInstalledParents -Context $Context -ModuleName $moduleName -RemovalSet $removalSet)
                 if ($installedParents.Count -gt 0) {
@@ -3426,11 +3434,12 @@ function ActHelper {
             }
 
             if ($actName -eq 'start') {
-                [void](New-Item -ItemType Directory -Path $statePath -Force)
+                EnsureProp -Operation 'Create' -Key ('started/{0}/' -f $moduleName)
             }
 
             Write-Output ('@@COMP {0}' -f $moduleName)
             $previousErrorActionPreference = $ErrorActionPreference
+            $handlerSucceeded = $false
             try {
                 $ErrorActionPreference = 'Stop'
                 $handlerResult = [pscustomobject]@{ ExitCode = 0 }
@@ -3446,25 +3455,15 @@ function ActHelper {
                 if ($handlerExitCode -ne 0) {
                     throw ('Component handler exited with code {0}.' -f $handlerExitCode)
                 }
+                $handlerSucceeded = $true
                 if ($actName -eq 'install') {
-                    [void](New-Item -ItemType Directory -Path $installedPath -Force)
-                }
-                if (($actName -eq 'stop') -or ($actName -eq 'remove')) {
-                    if (Test-Path $statePath) {
-                        Remove-Item -Path $statePath -Force -Recurse -ErrorAction SilentlyContinue
-                    }
-                }
-                if ($actName -eq 'remove' -and (Test-Path $installedPath)) {
-                    Remove-Item -Path $installedPath -Force -Recurse -ErrorAction SilentlyContinue
+                    EnsureProp -Operation 'Create' -Key ('installed/{0}/' -f $moduleName)
                 }
                 Write-Output ('@@OK {0}' -f $moduleName)
             }
             catch {
                 if ($_.Exception -is [System.Management.Automation.PipelineStoppedException]) {
                     throw
-                }
-                if ($actName -eq 'remove' -and (Test-Path $statePath)) {
-                    Remove-Item -Path $statePath -Force -Recurse -ErrorAction SilentlyContinue
                 }
                 if ($_.Exception -and $_.Exception.Message) {
                     Write-Output $_.Exception.Message
@@ -3476,6 +3475,29 @@ function ActHelper {
                 }
             }
             finally {
+                if ($actName -eq 'stop') {
+                    $followOnModules = [string](EnsureProp -Operation 'Get' -Key ('started/{0}/stops' -f $moduleName))
+                    foreach ($followOnModule in ($followOnModules -split '\s+')) {
+                        if (-not [string]::IsNullOrWhiteSpace($followOnModule)) {
+                            [void]$modules.Add($followOnModule)
+                        }
+                    }
+                    if ($handlerSucceeded) {
+                        EnsureProp -Operation 'Remove' -Key ('started/{0}/' -f $moduleName)
+                    }
+                }
+                elseif ($actName -eq 'remove') {
+                    $followOnModules = [string](EnsureProp -Operation 'Get' -Key ('installed/{0}/removes' -f $moduleName))
+                    foreach ($followOnModule in ($followOnModules -split '\s+')) {
+                        if (-not [string]::IsNullOrWhiteSpace($followOnModule)) {
+                            [void]$modules.Add($followOnModule)
+                        }
+                    }
+                    EnsureProp -Operation 'Remove' -Key ('started/{0}/' -f $moduleName)
+                    if ($handlerSucceeded) {
+                        EnsureProp -Operation 'Remove' -Key ('installed/{0}/' -f $moduleName)
+                    }
+                }
                 $ErrorActionPreference = $previousErrorActionPreference
             }
         }
@@ -3766,49 +3788,6 @@ function EnsureProjectPath {
     if (-not (Test-Path -LiteralPath $basePath)) {
         [void](New-Item -ItemType Directory -Path $basePath -Force -ErrorAction Stop)
     }
-
-    $legacyPath = Join-Path $rootPath 'openedge-cli'
-    $migrationMarker = Join-Path $basePath '.legacy-state-migrated'
-    if (($Name -eq 'openedge-cli') -and (Test-Path -LiteralPath $legacyPath -PathType Container) -and (-not (Test-Path -LiteralPath $migrationMarker))) {
-        foreach ($directory in @($legacyPath, $basePath)) {
-            if (((Get-Item -LiteralPath $directory -Force -ErrorAction Stop).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw ('Cannot migrate linked installer state directory: {0}' -f $directory)
-            }
-        }
-        function CopyLegacyInstallerState {
-            param([string]$Source, [string]$Destination)
-
-            $item = Get-Item -LiteralPath $Source -Force -ErrorAction Stop
-            if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw ('Cannot migrate linked installer state: {0}' -f $Source)
-            }
-            if ($item.PSIsContainer) {
-                if (Test-Path -LiteralPath $Destination) {
-                    $existing = Get-Item -LiteralPath $Destination -Force -ErrorAction Stop
-                    if (-not $existing.PSIsContainer -or (($existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
-                        throw ('Invalid installer state destination: {0}' -f $Destination)
-                    }
-                }
-                else {
-                    [void](New-Item -ItemType Directory -Path $Destination -Force -ErrorAction Stop)
-                }
-                foreach ($child in @(Get-ChildItem -LiteralPath $Source -Force -ErrorAction Stop)) {
-                    CopyLegacyInstallerState -Source $child.FullName -Destination (Join-Path $Destination $child.Name)
-                }
-            }
-            elseif (-not (Test-Path -LiteralPath $Destination)) {
-                [System.IO.File]::Copy($Source, $Destination, $false)
-            }
-        }
-
-        foreach ($entry in @('installed', 'states', 'modules.json', 'resume.json')) {
-            $source = Join-Path $legacyPath $entry
-            if (Test-Path -LiteralPath $source) {
-                CopyLegacyInstallerState -Source $source -Destination (Join-Path $basePath $entry)
-            }
-        }
-        [void](New-Item -ItemType File -Path $migrationMarker -Force -ErrorAction Stop)
-    }
     return $basePath
 }
 
@@ -3820,30 +3799,46 @@ function EnsureProp {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('Get', 'Set', 'Remove')]
+        [ValidateSet('Get', 'Set', 'Remove', 'Create', 'Find')]
         [string]$Operation,
         [Parameter(Mandatory = $true)]
         [string]$Key,
         [string]$Value = ''
     )
 
-    if ([string]::IsNullOrWhiteSpace($Key) -or [System.IO.Path]::IsPathRooted($Key)) {
+    $hasTrailingSeparator = $Key.EndsWith('/') -or $Key.EndsWith('\')
+    $normalizedKey = $Key.TrimEnd([char[]]@('/', '\'))
+    if ([string]::IsNullOrWhiteSpace($normalizedKey) -or [System.IO.Path]::IsPathRooted($Key)) {
         throw 'Property key must be a non-empty relative path.'
     }
 
-    $segments = @($Key -split '[\\/]')
+    $segments = @($normalizedKey -split '[\\/]')
     if (@($segments | Where-Object { [string]::IsNullOrWhiteSpace($_) -or ($_ -eq '.') -or ($_ -eq '..') }).Count -gt 0) {
         throw 'Property key contains an invalid path segment.'
     }
+    $hasWildcard = $segments -contains '*'
+    if ($hasWildcard -and (($Operation -ne 'Find') -or ($segments[-1] -ne '*') -or (@($segments | Where-Object { $_ -eq '*' }).Count -ne 1))) {
+        throw 'Property wildcard is only allowed as the final segment of a find key.'
+    }
 
     $basePath = [System.IO.Path]::GetFullPath((EnsureProjectPath))
-    $propertyPath = [System.IO.Path]::GetFullPath((Join-Path $basePath ($segments -join [System.IO.Path]::DirectorySeparatorChar)))
+    $pathSegments = @($segments | Where-Object { $_ -ne '*' })
+    $propertyPath = [System.IO.Path]::GetFullPath((Join-Path $basePath ($pathSegments -join [System.IO.Path]::DirectorySeparatorChar)))
     $basePrefix = $basePath.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
     if (-not $propertyPath.StartsWith($basePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw 'Property path must remain within the installer state directory.'
     }
+    if ($hasWildcard) {
+        $propertyPath = Join-Path $propertyPath '*'
+    }
 
     switch ($Operation) {
+        'Find' {
+            return @(Get-ChildItem -Path $propertyPath -Directory -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name })
+        }
+        'Create' {
+            [void](New-Item -ItemType Directory -Path $propertyPath -Force)
+        }
         'Get' {
             if (Test-Path -LiteralPath $propertyPath -PathType Leaf) {
                 return [System.IO.File]::ReadAllText($propertyPath)
@@ -3867,6 +3862,9 @@ function EnsureProp {
         'Remove' {
             if (Test-Path -LiteralPath $propertyPath -PathType Leaf) {
                 Remove-Item -LiteralPath $propertyPath -Force
+            }
+            elseif ($hasTrailingSeparator -and (Test-Path -LiteralPath $propertyPath -PathType Container)) {
+                Remove-Item -LiteralPath $propertyPath -Force -Recurse
             }
         }
     }
