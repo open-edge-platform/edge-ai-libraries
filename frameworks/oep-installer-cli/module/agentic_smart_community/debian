@@ -53,6 +53,7 @@ debian_90_start_agentic_smart_community () {
   ensure_container_namespace start agentic_smart_community $(ensure_container_parse_yaml "$workspace"/agentic-smart-community/docker/compose.yaml)
 
   cd "$workspace"/agentic-smart-community
+  echo "@@STEP Starting services"
   bash setup_docker.sh
 
   echo "@@HIGHLIGHT UI: http://$(ensure_ip):${used_ports[0]}"
