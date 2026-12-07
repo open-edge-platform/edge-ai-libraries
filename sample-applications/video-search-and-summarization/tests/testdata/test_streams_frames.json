@@ -1,0 +1,1486 @@
+{
+  "test_streams_frames": [
+    {
+      "DESCRIPTION": "Verify registering a live stream with a valid RTSP URL",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "POST",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "Lobby Cam",
+              "frame_interval": 5,
+              "enable_object_detection": true,
+              "tags": [
+                "lobby"
+              ]
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "expected_contains": "stream_id"
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify registering a live stream without required stream_url",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "POST",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_name": "Lobby Cam"
+            },
+            "expected_status": 400,
+            "expected_contains": "stream_url"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "streams",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify registering a live stream with invalid RTSP URL format",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "POST",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "http://camera-1.local/stream1"
+            },
+            "expected_status": 400,
+            "expected_contains": "rtsp"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "streams",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify registering a stream with start=false keeps it paused",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "POST",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "expected_status": 202,
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": false
+            },
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "expected_contains_any": [
+              "pending",
+              "paused"
+            ]
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify registering a stream with frame_interval exceeding maximum",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "POST",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "frame_interval": 120
+            },
+            "expected_status": 400,
+            "expected_contains": "frame_interval"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "streams",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify registering a stream with detection_confidence out of range",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "POST",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "enable_object_detection": true,
+              "detection_confidence": 1.5
+            },
+            "expected_status": 400,
+            "expected_contains": "detection_confidence"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "streams",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify listing all registered live streams",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "list-check"
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "",
+            "expected_status": 200,
+            "expected_contains": "streams"
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify listing live streams filtered by state",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "state-filter-check"
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "",
+            "query": {
+              "state": "running"
+            },
+            "expected_status": 200,
+            "expected_contains": "running"
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify listing live streams filtered by tags",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "tags-filter-check",
+              "tags": [
+                "lobby"
+              ]
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "",
+            "query": {
+              "tags": "lobby"
+            },
+            "expected_status": 200,
+            "expected_contains": "lobby"
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify registering multiple live streams in a single batch request",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "POST",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "/batch",
+            "expected_status": 202,
+            "body": {
+              "items": [
+                {
+                  "stream_url": "{rtsp_base}/fall"
+                },
+                {
+                  "stream_url": "{rtsp_base}/fall2"
+                }
+              ]
+            },
+            "save_as": {
+              "batch_id_1": "items.0.stream_id",
+              "batch_id_2": "items.1.stream_id"
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "",
+            "expected_status": 200,
+            "expected_contains": "{batch_id_1}"
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "",
+            "expected_status": 200,
+            "body": {
+              "stream_ids": [
+                "{batch_id_1}",
+                "{batch_id_2}"
+              ]
+            }
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify batch registration fails with empty items array",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "POST",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "/batch",
+            "body": {
+              "items": []
+            },
+            "expected_status": 400,
+            "expected_contains": "items"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "streams",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify retrieving a single live stream by valid streamId",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "get-check"
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "expected_contains": "{stream_id}"
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify retrieving a live stream with a non-existent streamId",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "/non-existent-stream-id",
+            "expected_status": 404
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 404,
+      "MARKERS": [
+        "streams",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify updating a live stream's metadata",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "PATCH",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "Lobby Cam"
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "PATCH",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "body": {
+              "stream_name": "Updated Lobby Cam",
+              "description": "Updated description",
+              "tags": [
+                "lobby",
+                "updated"
+              ]
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "expected_contains": "Updated Lobby Cam"
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify pausing a running live stream via PATCH state",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "PATCH",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "pause-check"
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "PATCH",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "body": {
+              "state": "paused"
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "expected_contains": "paused"
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify resuming a paused live stream via PATCH state",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "PATCH",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "expected_status": 202,
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "stream_name": "resume-check",
+              "start": false
+            },
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "PATCH",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "body": {
+              "state": "running"
+            },
+            "wait_sec": 45
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "expected_contains_any": [
+              "starting",
+              "running"
+            ]
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify updating a stream with an invalid state value",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "PATCH",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "invalid-state-check"
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "PATCH",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 400,
+            "body": {
+              "state": "stopped"
+            }
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify deleting a single live stream without purge flags",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "DELETE",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "delete-check"
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 404
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 404,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify deleting a live stream with purge_embeddings=true",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "DELETE",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "purge-embeddings-check"
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            },
+            "wait_sec": 10
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "query": {
+              "purge_embeddings": "true"
+            },
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify deleting a live stream with purge_media=true",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "DELETE",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "purge-media-check"
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            },
+            "wait_sec": 10
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "query": {
+              "purge_media": "true"
+            },
+            "expected_status": 200
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify deleting a non-existent live stream",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "DELETE",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/non-existent-stream-id",
+            "expected_status": 404
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 404,
+      "MARKERS": [
+        "streams",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify stopping and deregistering multiple live streams in a batch",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "DELETE",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "/batch",
+            "expected_status": 202,
+            "body": {
+              "items": [
+                {
+                  "stream_url": "{rtsp_base}/fall2"
+                },
+                {
+                  "stream_url": "{rtsp_base}/fall2"
+                }
+              ]
+            },
+            "save_as": {
+              "batch_id_1": "items.0.stream_id",
+              "batch_id_2": "items.1.stream_id"
+            }
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "",
+            "expected_status": 200,
+            "body": {
+              "stream_ids": [
+                "{batch_id_1}",
+                "{batch_id_2}"
+              ]
+            }
+          },
+          {
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "",
+            "expected_status": 200,
+            "expected_not_contains": "{batch_id_1}"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify batch delete fails with empty stream_ids array",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "DELETE",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_ids": []
+            },
+            "expected_status": 400,
+            "expected_contains": "stream_ids"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "streams",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify batch delete with purge_embeddings and purge_media together",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "DELETE",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "/batch",
+            "expected_status": 202,
+            "body": {
+              "items": [
+                {
+                  "stream_url": "{rtsp_base}/fall2"
+                },
+                {
+                  "stream_url": "{rtsp_base}/fall2"
+                }
+              ]
+            },
+            "save_as": {
+              "batch_id_1": "items.0.stream_id",
+              "batch_id_2": "items.1.stream_id"
+            }
+          },
+          {
+            "wait_sec": 10,
+            "method": "GET",
+            "resource": "STREAMS",
+            "path": "",
+            "expected_status": 200
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "",
+            "query": {
+              "purge_embeddings": "true",
+              "purge_media": "true"
+            },
+            "expected_status": 200,
+            "body": {
+              "stream_ids": [
+                "{batch_id_1}",
+                "{batch_id_2}"
+              ]
+            }
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "streams"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify extracting a full frame by video_id and timestamp",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "frame-full-check",
+              "tags": [
+                "frame-test-124-{run_id}"
+              ]
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "POST",
+            "resource": "SEARCH_QUERY",
+            "path": "",
+            "body": {
+              "query": "object",
+              "tags": "frame-test-124-{run_id}"
+            },
+            "expected_status": 201,
+            "save_as": {
+              "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
+              "frame_ts": "results.0.results.0.metadata.timestamp"
+            },
+            "poll_sec": 120
+          },
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "expected_status": 200,
+            "query": {
+              "video_id": "{stream_id}",
+              "timestamp": "{frame_ts}",
+              "media_path": "{media_path}",
+              "bucket_name": "live-streams"
+            }
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "query": {
+              "purge_embeddings": "true",
+              "purge_media": "true"
+            }
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "frames"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify extracting a frame with format=json returns base64 and metadata",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "frame-json-check",
+              "tags": [
+                "frame-test-125-{run_id}"
+              ]
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "POST",
+            "resource": "SEARCH_QUERY",
+            "path": "",
+            "body": {
+              "query": "object",
+              "tags": "frame-test-125-{run_id}"
+            },
+            "expected_status": 201,
+            "save_as": {
+              "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
+              "frame_ts": "results.0.results.0.metadata.timestamp"
+            },
+            "poll_sec": 120
+          },
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "expected_status": 200,
+            "query": {
+              "video_id": "{stream_id}",
+              "timestamp": "{frame_ts}",
+              "media_path": "{media_path}",
+              "bucket_name": "live-streams",
+              "format": "json"
+            },
+            "expected_contains": "image_base64"
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "query": {
+              "purge_embeddings": "true",
+              "purge_media": "true"
+            }
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "frames"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify extracting a cropped frame region using crop_bbox",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "frame-crop-check",
+              "tags": [
+                "frame-test-126-{run_id}"
+              ]
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "POST",
+            "resource": "SEARCH_QUERY",
+            "path": "",
+            "body": {
+              "query": "object",
+              "tags": "frame-test-126-{run_id}"
+            },
+            "expected_status": 201,
+            "save_as": {
+              "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
+              "frame_ts": "results.0.results.0.metadata.timestamp"
+            },
+            "poll_sec": 120
+          },
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "expected_status": 200,
+            "query": {
+              "video_id": "{stream_id}",
+              "timestamp": "{frame_ts}",
+              "media_path": "{media_path}",
+              "bucket_name": "live-streams",
+              "variant": "crop",
+              "crop_bbox": "120,80,360,420"
+            }
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "query": {
+              "purge_embeddings": "true",
+              "purge_media": "true"
+            }
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "frames"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify extracting a frame from a live stream segment using media_path",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "frame-media-path-check",
+              "tags": [
+                "frame-test-127-{run_id}"
+              ]
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "POST",
+            "resource": "SEARCH_QUERY",
+            "path": "",
+            "body": {
+              "query": "object",
+              "tags": "frame-test-127-{run_id}"
+            },
+            "expected_status": 201,
+            "save_as": {
+              "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
+              "frame_ts": "results.0.results.0.metadata.timestamp"
+            },
+            "poll_sec": 120
+          },
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "expected_status": 200,
+            "query": {
+              "video_id": "{stream_id}",
+              "timestamp": "{frame_ts}",
+              "media_path": "{media_path}",
+              "bucket_name": "live-streams"
+            }
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "query": {
+              "purge_embeddings": "true",
+              "purge_media": "true"
+            }
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "frames"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify frame extraction fails when video_id is missing",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "query": {
+              "timestamp": 4.5
+            },
+            "expected_status": 400,
+            "expected_contains": "video_id"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "frames",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify frame extraction fails when timestamp is missing",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "query": {
+              "video_id": "cam-lobby-01"
+            },
+            "expected_status": 400,
+            "expected_contains": "timestamp"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "frames",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify frame extraction fails with a negative timestamp",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "query": {
+              "video_id": "cam-lobby-01",
+              "timestamp": -5
+            },
+            "expected_status": 400,
+            "expected_contains": "timestamp"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "frames",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify frame extraction fails with quality value out of range",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "query": {
+              "video_id": "cam-lobby-01",
+              "timestamp": 4.5,
+              "quality": 150
+            },
+            "expected_status": 400,
+            "expected_contains": "quality"
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 400,
+      "MARKERS": [
+        "frames",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify frame extraction for a non-existent video_id",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "query": {
+              "video_id": "non-existent-video",
+              "timestamp": 4.5
+            },
+            "expected_status": 404
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 404,
+      "MARKERS": [
+        "frames",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify frame extraction with variant=crop but missing crop_bbox",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Negative",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "frame-crop-missing-bbox-check",
+              "tags": [
+                "frame-test-133-{run_id}"
+              ]
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "POST",
+            "resource": "SEARCH_QUERY",
+            "path": "",
+            "body": {
+              "query": "object",
+              "tags": "frame-test-133-{run_id}"
+            },
+            "expected_status": 201,
+            "save_as": {
+              "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
+              "frame_ts": "results.0.results.0.metadata.timestamp"
+            },
+            "poll_sec": 120
+          },
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "expected_status": 200,
+            "query": {
+              "video_id": "{stream_id}",
+              "timestamp": "{frame_ts}",
+              "media_path": "{media_path}",
+              "bucket_name": "live-streams",
+              "variant": "crop"
+            }
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "query": {
+              "purge_embeddings": "true",
+              "purge_media": "true"
+            }
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "MARKERS": [
+        "frames",
+        "negative"
+      ]
+    },
+    {
+      "DESCRIPTION": "Verify frame extraction uses default variant, format and quality when optional params are omitted",
+      "TEST_TYPE": "API",
+      "SCENARIO": "Positive",
+      "METHOD": "GET",
+      "TEST_DATA": {
+        "steps": [
+          {
+            "method": "POST",
+            "resource": "STREAMS",
+            "path": "",
+            "body": {
+              "stream_url": "{rtsp_base}/fall2",
+              "start": true,
+              "stream_name": "frame-default-params-check",
+              "tags": [
+                "frame-test-134-{run_id}"
+              ]
+            },
+            "expected_status": 202,
+            "save_as": {
+              "stream_id": "stream.stream_id"
+            }
+          },
+          {
+            "method": "POST",
+            "resource": "SEARCH_QUERY",
+            "path": "",
+            "body": {
+              "query": "object",
+              "tags": "frame-test-134-{run_id}"
+            },
+            "expected_status": 201,
+            "save_as": {
+              "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
+              "frame_ts": "results.0.results.0.metadata.timestamp"
+            },
+            "poll_sec": 120
+          },
+          {
+            "method": "GET",
+            "resource": "FRAMES",
+            "path": "",
+            "expected_status": 200,
+            "query": {
+              "video_id": "{stream_id}",
+              "timestamp": "{frame_ts}",
+              "media_path": "{media_path}",
+              "bucket_name": "live-streams"
+            }
+          },
+          {
+            "method": "DELETE",
+            "resource": "STREAMS",
+            "path": "/{stream_id}",
+            "expected_status": 200,
+            "query": {
+              "purge_embeddings": "true",
+              "purge_media": "true"
+            }
+          }
+        ]
+      },
+      "EXPECTED_RESULT": 200,
+      "_RECONSTRUCTED_NOTE": "Original TEST_DATA lost to an accidental git revert; this entry was reconstructed from sibling frame-extraction cases and should be reviewed.",
+      "MARKERS": [
+        "frames"
+      ]
+    }
+  ]
+}
