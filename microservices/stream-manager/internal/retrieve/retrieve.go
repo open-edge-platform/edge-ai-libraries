@@ -123,7 +123,7 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 	}
 	frameTS := tl.wall(frame.PTS)
 	if rec.State == "recording" {
-		hasLaterFrame, err := tl.hasFrameAfter(ctx, ts)
+		hasLaterFrame, err := tl.hasFrameAfter(ctx, frameTS)
 		if err != nil {
 			return Media{}, err
 		}

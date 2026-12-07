@@ -432,6 +432,9 @@ func TestLiveRecordingTruncatedTail(t *testing.T) {
 	if _, err := env.svc.Frame(context.Background(), rec.RecordingID, lastTS, "png", "nearest"); !errors.Is(err, ErrNotCovered) {
 		t.Fatalf("frame %d at the truncated tail: got %v, want ErrNotCovered", lastIndex, err)
 	}
+	if _, err := env.svc.Frame(context.Background(), rec.RecordingID, lastTS.Add(-time.Millisecond), "png", "nearest"); !errors.Is(err, ErrNotCovered) {
+		t.Fatalf("frame nearest to the truncated tail: got %v, want ErrNotCovered", err)
+	}
 	media, err := env.svc.Frame(context.Background(), rec.RecordingID, frameTS(lastIndex-1), "png", "exact")
 	if err != nil {
 		t.Fatal(err)
