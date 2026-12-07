@@ -85,6 +85,7 @@ debian_90_start_smart_corridor () {
 
   cd "$recipe"
   export SUPASS="$(< smart-corridor/src/secrets/supass)"
+  echo "@@STEP Starting Smart Corridor"
   docker compose up -d
 
   local start_time=$SECONDS ready=0

@@ -58,6 +58,7 @@ debian_90_install_smart_intersection () {
     cd "$workspace/metro-vision-ai-app-recipe"
     sed -i 's|sudo chown|#sudo chown|' smart-intersection/install.sh
     sed -i 's|curl -k |curl -f |' smart-intersection/init.sh
+    echo "@@STEP Setting up Smart Intersection"
     ./install.sh smart-intersection $(ensure_ip)
     verify_smart_intersection
   fi
@@ -79,6 +80,7 @@ debian_90_start_smart_intersection () {
   [[ " ${*,,} " != *" --$device "* ]] || configure_smart_intersection_device "$device"
 
   cd "$workspace"/metro-vision-ai-app-recipe
+  echo "@@STEP Starting Smart Intersection"
   export SUPASS=$(cat smart-intersection/src/secrets/supass)
   docker compose up -d 
 

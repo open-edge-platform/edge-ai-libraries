@@ -242,6 +242,17 @@
           "remove": true
         },
         {
+          "label": "Enterprise Data Intelligence",
+          "value": "enterprise_data_intelligence",
+          "supports": {
+            "PROFILE": [
+              "metro_ai_suite"
+            ]
+          },
+          "startStop": true,
+          "remove": true
+        },
+        {
           "label": "Image Based Video Search",
           "value": "image_based_video_search",
           "supports": {
@@ -1218,6 +1229,10 @@
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-metro/agentic-smart-community/index.html"
             },
             {
+              "text": "Enterprise Data Intelligence",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/enterprise-data-intelligence/index.html"
+            },
+            {
               "text": "Image Based Video Search",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/image-based-video-search/index.html"
             },
@@ -1292,6 +1307,10 @@
             {
               "text": "Agentic Smart Community",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-metro/agentic-smart-community/index.html"
+            },
+            {
+              "text": "Enterprise Data Intelligence",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/enterprise-data-intelligence/index.html"
             },
             {
               "text": "Image Based Video Search",

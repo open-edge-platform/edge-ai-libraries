@@ -14,6 +14,7 @@ configure_live_video_captioning_rag_device () {
   cd "$workspace/live-video-analysis/live-video-captioning-rag"
   export MODEL_DOWNLOAD_EPHEMERAL_SCRIPT_URL="$get_model_script"
   rm -rf ov_detection_models ov_models llm_models 
+  echo "@@STEP Downloading models"
   ./model_download_scripts/download_models.sh --model ${models[0]} --type vlm --weight-format int8 --device ${device}
   ./model_download_scripts/download_models.sh --model ${models[1]} --type llm --weight-format int8 --device ${device}
   ./model_download_scripts/download_models.sh --model yolov8s --type vision --device ${device}
@@ -48,6 +49,7 @@ debian_90_install_live_video_captioning_rag () {
     sed -i "s|^HUGGINGFACEHUB_API_TOKEN=.*|HUGGINGFACEHUB_API_TOKEN=$HF_TOKEN|" .env.example
 
     bash scripts/setup_env.sh
+    echo "@@STEP Pulling service images"
     docker compose -f compose.yaml pull || docker compose -f compose.yaml build
 
     verify_live_video_captioning_rag
@@ -70,6 +72,7 @@ debian_90_start_live_video_captioning_rag () {
   [[ " ${*,,} " != *" --$device "* ]] || configure_live_video_captioning_rag_device "${device^^}"
 
   cd "$workspace"/live-video-analysis/live-video-captioning-rag
+  echo "@@STEP Starting captioning services"
   docker compose -f compose.yaml up -d
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"

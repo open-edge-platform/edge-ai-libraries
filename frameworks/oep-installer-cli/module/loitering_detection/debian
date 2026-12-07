@@ -36,6 +36,7 @@ debian_90_install_loitering_detection () {
     # setup
     cd "$workspace/metro-vision-ai-app-recipe"
     sed -i 's|curl |curl -f |' loitering-detection/install.sh
+    echo "@@STEP Setting up Loitering Detection"
     ./install.sh loitering-detection-ui $(ensure_ip)
     verify_loitering_detection
   fi
@@ -57,6 +58,7 @@ debian_90_start_loitering_detection () {
   [[ " ${*,,} " != *" --$device "* ]] || echo "$device" > "$workspace"/.device
 
   cd "$workspace"/metro-vision-ai-app-recipe
+  echo "@@STEP Starting Loitering Detection"
   docker compose up -d
 
   local start_time=$SECONDS elapsed

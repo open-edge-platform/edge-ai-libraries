@@ -26,6 +26,7 @@ configure_nicu_warmer_device () {
   cd "$workspace"/NICU-Warmer
  
   sed -i "s|^DEVICE_ENV=.*|DEVICE_ENV=${device_env}|" .env
+  echo "@@STEP Configuring device"
   make setup DEVICE_ENV=$device_env
 }
 
@@ -64,6 +65,7 @@ debian_90_install_nicu_warmer () {
     echo "TAG=$(grep -E ^TAG Makefile | cut -f2 -d= | tr -d ' ')" >> .env 
 
     # download models
+    echo "@@STEP Downloading models"
     mkdir -p models_rppg
     for model1 in "${models[@]}"; do
       [ -e ${model1#* } ] || {
@@ -73,6 +75,7 @@ debian_90_install_nicu_warmer () {
     done
 
     # build images
+    echo "@@STEP Building service images"
     docker compose --profile dlsps build --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy
 
     verify_nicu_warmer
@@ -95,6 +98,7 @@ debian_90_start_nicu_warmer () {
 
   cd "$workspace"/NICU-Warmer
   local device_env="$(grep -E ^DEVICE_ENV= .env | tail -n1 | cut -f2 -d=)"
+  echo "@@STEP Starting NICU Warmer"
   make run DEVICE_ENV="$device_env"
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"

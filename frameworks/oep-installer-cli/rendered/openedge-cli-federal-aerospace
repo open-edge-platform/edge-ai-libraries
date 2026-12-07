@@ -4509,6 +4509,7 @@ debian_90_start_vippet ()
     ensure_ports_open start vippet "${used_ports[@]}";
     ensure_container_namespace start vippet $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml);
     cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool";
+    echo "@@STEP Starting Vippet";
     make run-prebuilt;
     echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}";
     echo "@@HIGHLIGHT $installer_name stop|remove"
@@ -4659,6 +4660,23 @@ debian_99_remove_mission_sensing_service_blueprint ()
 debian_99_remove_uncrewed_aerial_vehicle_blueprint () 
 { 
     :
+}
+ensure_agent_configured () 
+{ 
+    local agent="$1";
+    command -v "$agent" > /dev/null 2>&1 || { 
+        local delay=30;
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION ${agent^^} INSTALLATION REQUIRED";
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION Install and configure $agent and";
+        echo "@@ATTENTION RUN $installer_name resume";
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s ";
+        echo "@@ATTENTION @@BR";
+        sleep $delay;
+        return 3
+    }
 }
 ensure_apt () 
 { 
