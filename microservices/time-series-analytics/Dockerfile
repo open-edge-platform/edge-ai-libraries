@@ -15,22 +15,29 @@ RUN groupadd --gid "${TIMESERIES_UID}" "${TIMESERIES_USER_NAME}" && \
     useradd --no-log-init --system --uid "${TIMESERIES_UID}" \
         --gid "${TIMESERIES_UID}" --create-home "${TIMESERIES_USER_NAME}"
 
-ARG INSTALL_DRIVER_VERSION="26.27.39122"
-ENV INSTALL_DRIVER_VERSION=${INSTALL_DRIVER_VERSION}
-
 WORKDIR /app
 
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
-    python3 python3-venv python3-pip wget intel-gpu-tools libgomp1 && \
+    python3 python3-venv python3-pip wget curl intel-gpu-tools libgomp1 libnuma1 ocl-icd-libopencl1 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /root/.cache/pip
 
-COPY scripts/install_gpu_drivers.sh /tmp/install_gpu_drivers.sh
-RUN chmod +x /tmp/install_gpu_drivers.sh && \
-    /tmp/install_gpu_drivers.sh && \
-    apt-get clean && rm -rf /tmp/install_gpu_drivers.sh && rm -rf /var/lib/apt/lists/* && rm -rf /tmp/*
+RUN IGC_RELEASE_TAG="v2.38.2" && \
+    IGC_DEB_VERSION="2.38.2+22051" && \
+    COMPUTE_RUNTIME_RELEASE_TAG="26.27.39122.11" && \
+    LIBIGDGMM_DEB_VERSION="22.10.0" && \
+    mkdir /tmp/gpu_deps && cd /tmp/gpu_deps && \
+    curl --fail -L -O "https://github.com/intel/intel-graphics-compiler/releases/download/${IGC_RELEASE_TAG}/intel-igc-core-2_${IGC_DEB_VERSION}_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/intel-graphics-compiler/releases/download/${IGC_RELEASE_TAG}/intel-igc-opencl-2_${IGC_DEB_VERSION}_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/intel-ocloc_${COMPUTE_RUNTIME_RELEASE_TAG}-0_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/intel-opencl-icd_${COMPUTE_RUNTIME_RELEASE_TAG}-0_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/libigdgmm12_${LIBIGDGMM_DEB_VERSION}_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/libze-intel-gpu1_${COMPUTE_RUNTIME_RELEASE_TAG}-0_amd64.deb" && \
+    dpkg -i ./*.deb && \
+    rm -rf /tmp/gpu_deps && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/*
 
 COPY ./requirements.txt .
 
