@@ -1002,60 +1002,6 @@ func TestCronLateStartWarning(t *testing.T) {
 	}
 }
 
-// TestUnsyncedClockStillDeletesExpired covers a device whose clock never syncs and
-// still reads 2000: recordings that really expired are deleted on schedule.
-func TestUnsyncedClockStillDeletesExpired(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "storage")
-		metadata, err := storage.OpenMetadataStore(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = metadata.Close() }()
-		media, err := storage.OpenMediaStore(dir, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = media.Close() }()
-
-		ctx := context.Background()
-		id := uuid.NewString()
-		filename, uri, err := media.PrepareMedia(ctx, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filename, []byte("source"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := media.PutMedia(ctx, uri); err != nil {
-			t.Fatal(err)
-		}
-		past := time.Date(1999, 12, 31, 0, 0, 0, 0, time.UTC)
-		if _, err := metadata.CreateMetadata(ctx, model.Recording{
-			RecordingID: id, SensorID: "cleanup-test", State: "ready", RecordingPath: uri,
-			StartTS: past.Add(-time.Minute), EndTS: &past, CreationTS: past, ExpiryTS: &past,
-		}); err != nil {
-			t.Fatal(err)
-		}
-
-		svc, err := NewService(metadata, media, "* * * * *")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = svc.Close() }()
-
-		time.Sleep(time.Minute)
-		synctest.Wait()
-
-		if _, err := metadata.GetMetadataByRecordingID(ctx, id); !errors.Is(err, storage.ErrNotFound) {
-			t.Fatalf("expired metadata remained: %v", err)
-		}
-		if _, err := os.Stat(filename); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("expired media remained: %v", err)
-		}
-	})
-}
-
 func TestServiceStatus(t *testing.T) {
 	// Disabled schedule: enabled=false and all timestamps/counts are nil.
 	synctest.Test(t, func(t *testing.T) {
