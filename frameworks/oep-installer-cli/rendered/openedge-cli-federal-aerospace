@@ -1,6 +1,6 @@
 #!/bin/bash
 
-main () {
+main () {(
   if [ -z "$HOME" ]; then
     echo "\$HOME must be set" >&2
     return 3
@@ -14,6 +14,7 @@ main () {
   installer_family="$(x="${ID_LIKE:-$ID}";x="${x##* }";echo "${x//[^a-zA-Z0-9]/}")"
 
   local _globals=() _cmds=() _args=() cur=-1 v
+  local -a _option_scope_args=()
   for v in "$@"; do
     case $v in
     --help)
@@ -54,11 +55,23 @@ main () {
     return 0
   fi
 
+  local _run_lock_fd="" _CURRENT_LOG_INITIALIZED=""
+  if declare -F ensure_project_path >/dev/null && command -v flock >/dev/null 2>&1; then
+    local _lock_dir="$(ensure_project_path)"
+    mkdir -p "$_lock_dir" || return 1
+    exec {_run_lock_fd}<"$_lock_dir" || return 1
+    if ! flock -n "$_run_lock_fd"; then
+      echo "Another $installer_name operation is already running." >&2
+      return 1
+    fi
+  fi
+
   # initialize act cache
   declare -F act_get > /dev/null && act_get init
 
   local _i _rc=0
   for ((_i=0;_i<${#_cmds[*]};_i++)); do
+    _option_scope_args=("${_globals[@]}" ${_args[$_i]})
     case "${_cmds[$_i]}" in
     setup|list|bootstrap|sbom|resume)
       subcommand_${_cmds[$_i]} ${_globals[*]} ${_args[$_i]}
@@ -85,6 +98,7 @@ main () {
           else
             _resolved=($(act_resolve_args ${_cmds[$_j]} ${_globals[*]} ${_args[$_j]}))
           fi
+	  _option_scope_args=("${_resolved[@]}")
 	  _deps=($(act_find_deps install ${_resolved[*]}))
           for _dep in ${_deps[*]}; do
             _gf=${_dep/_install_/_group_}
@@ -94,6 +108,7 @@ main () {
             done
           done
         done
+        _option_scope_args=("${_globals[@]}" ${_args[$_i]})
 
         [ ${#_groups[*]} -eq 0 ] || ensure_group_add ${!_groups[*]} || {
           echo -e "${red}Failed to acquire required groups; aborting.${reset}" 1>&2
@@ -132,6 +147,7 @@ main () {
               printf "export %s=%q\n" "$e" "${!e}"
             done > "$_sdir_secrets"
           ) || { echo "Failed to write secrets" >&2; return 3; }
+          if [[ -n $_run_lock_fd ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
           ensure_sudo setpriv --reuid "$(id -u)" --regid "$(id -g)" --groups "$(id -G "$(id -un)" | tr ' ' ',')" \
             --inh-caps=-all bash -c '
 secrets="$1"; installer_bin="$2"; shift 2
@@ -148,7 +164,7 @@ exec "$installer_bin" "$@"
     [ $_rc -eq 0 ] || [[ " ${_globals[*]} " = *" --continue "* ]] || break
   done
   return $_rc
-}
+)}
 
 #### COLLECTION OF MODULES ####
 
@@ -176,6 +192,109 @@ _act_levenshtein ()
         prev=("${cur[@]}");
     done;
     echo "${prev[lb]}"
+}
+act_compact_logs () 
+{ 
+    ( local line newline name current="" now target duration;
+    local -a order=();
+    local -A states=() starts=() elapsed=();
+    local current_log_file=${CURRENT_LOG_FILE:-${LOG_FILE%/*}/current.logs};
+    function _compact_finish () 
+    { 
+        exec 3>&- 4>&-;
+        now=$(( ${EPOCHREALTIME/./} / 1000 ));
+        local LC_ALL=C character code escaped="" index first=1;
+        for ((index=0; index<${#LOG_FILE}; index++ ))
+        do
+            character=${LOG_FILE:index:1};
+            case $character in 
+                '"')
+                    escaped+='\"'
+                ;;
+                '\')
+                    escaped+='\\'
+                ;;
+                *)
+                    printf -v code '%d' "'$character";
+                    if (( code < 32 )); then
+                        printf -v character '\\u%04x' "$code";
+                    fi;
+                    escaped+=$character
+                ;;
+            esac;
+        done;
+        { 
+            printf '{"log_file":"%s","started_at":"%s","components":[' "$escaped" "$(date -Ins)";
+            for name in "${order[@]}";
+            do
+                if [[ -n ${starts[$name]:-} ]]; then
+                    duration=$(( now - starts[$name] ));
+                    (( duration < 0 )) && duration=0;
+                    elapsed[$name]=$(( ${elapsed[$name]:-0} + duration ));
+                fi;
+                (( first )) || printf ',';
+                first=0;
+                printf '{"name":"%s","status":"%s","elapsed_ms":%d}' "$name" "${states[$name]}" "${elapsed[$name]}";
+            done;
+            printf ']}\n'
+        } > "${LOG_FILE%/*}/status.json"
+    };
+    exec 3>> "$LOG_FILE" || return 1;
+    exec 4>> "$current_log_file" || return 1;
+    trap '_compact_finish' EXIT;
+    trap 'exit 130' INT;
+    trap 'exit 143' TERM;
+    trap 'exit 141' PIPE;
+    while true; do
+        line="";
+        if IFS= read -r line; then
+            newline='
+';
+        else
+            if [[ -n $line ]]; then
+                newline="";
+            else
+                break;
+            fi;
+        fi;
+        printf '%s%s' "$line" "$newline" 1>&3 || return 1;
+        printf '%s%s' "$line" "$newline" 1>&4 || return 1;
+        now=$(( ${EPOCHREALTIME/./} / 1000 ));
+        if [[ $line =~ ^@@COMP[[:space:]]+(.+)$ ]]; then
+            name=${BASH_REMATCH[1]};
+            if [[ -n $current && -n ${starts[$current]:-} ]]; then
+                duration=$(( now - starts[$current] ));
+                (( duration < 0 )) && duration=0;
+                elapsed[$current]=$(( ${elapsed[$current]:-0} + duration ));
+                unset 'starts[$current]';
+            fi;
+            if [[ -z ${states[$name]:-} ]]; then
+                order+=("$name");
+                elapsed[$name]=0;
+            fi;
+            current=$name;
+            states[$name]=failed;
+            starts[$name]=$now;
+        else
+            if [[ $line =~ ^@@(OK|FAIL)([[:space:]]+(.+))?$ ]]; then
+                target=${BASH_REMATCH[3]:-$current};
+                if [[ -n $target && -n ${states[$target]:-} ]]; then
+                    if [[ -n ${starts[$target]:-} ]]; then
+                        duration=$(( now - starts[$target] ));
+                        (( duration < 0 )) && duration=0;
+                        elapsed[$target]=$(( ${elapsed[$target]:-0} + duration ));
+                        unset 'starts[$target]';
+                    fi;
+                    if [[ ${BASH_REMATCH[1]} == OK ]]; then
+                        states[$target]=ok;
+                    else
+                        states[$target]=failed;
+                    fi;
+                fi;
+            fi;
+        fi;
+        printf '%s%s' "$line" "$newline";
+    done )
 }
 act_expand_modules () 
 { 
@@ -313,6 +432,7 @@ act_helper ()
     ;;
 esac);
     set -- $(act_resolve_args $act_name "$@");
+    local -a _option_scope_args=("$@");
     local handles=($(act_find_deps $act_name "$@" | tr ' ' '\n' | sort $sort_options));
     if [ ${#handles[@]} -gt 0 ]; then
         if [ "$act_name" = "install" ]; then
@@ -404,7 +524,8 @@ done
                     [ "$act_name" = "install" ] && ensure_prop create installed/$name1/;
                     echo "@@COMP $name1";
                     local rc1=0;
-                    ( set -e;
+                    ( [[ -z ${_run_lock_fd:-} ]] || exec {_run_lock_fd}>&-;
+                    set -e;
                     $handler $invoke_args ) & wait $! || rc1=$?;
                     case "$act_name" in 
                         stop)
@@ -427,15 +548,23 @@ done
                 fi;
             done
         } > >(LOG_FILE="$(ensure_project_path)/$installer_name/$(date +%m-%d-%Y).logs"
-mkdir -p "$(dirname "$LOG_FILE")"
-echo "========== $(date -Ins) ==========" >> "$LOG_FILE"
-echo "@@COMMAND $act_name $*" >> "$LOG_FILE"
+CURRENT_LOG_FILE="${LOG_FILE%/*}/current.logs"
+mkdir -p "$(dirname "$LOG_FILE")" || exit 1
+if [[ -z ${_CURRENT_LOG_INITIALIZED:-} ]]; then
+    : > "$CURRENT_LOG_FILE" || exit 1;
+fi
+if ! { printf '========== %s ==========\n' "$(date -Ins)"
+printf '@@COMMAND %s %s\n' "$act_name" "$*"; } | tee -a "$CURRENT_LOG_FILE" >> "$LOG_FILE"; then
+    echo 'Failed to initialize installer logs.' 1>&2
+exit 1;
+fi
 if [ -n "$_INSTALLER_PANEL_ACTIVE" ]; then
-    act_panelled_logs ${act_text//,/ };
+    act_compact_logs | LOG_FILE="$CURRENT_LOG_FILE" act_panelled_logs ${act_text//,/ };
 else
-    tee -a "$LOG_FILE";
+    act_compact_logs;
 fi) 2>&1;
         wait;
+        _CURRENT_LOG_INITIALIZED=1;
         ensure_parse_option --dry-run "$@" || { 
             [ ${#explicit_mods[*]} -gt 0 ] && ensure_prop set modules "${explicit_mods[*]}";
             [[ "$act_name" = "remove" && $stop_remove_all -eq 1 && $rc -eq 0 ]] && ensure_prop remove modules
@@ -1895,7 +2024,6 @@ act_panelled_logs ()
     function _handle_line () 
     { 
         local line="$1" key rest target clean plainkey hpay;
-        [ -z "$LOG_FILE" ] || printf "%s\n" "$line" >> "$LOG_FILE";
         if (( KEEP_COLOR )); then
             _sanitize_v "$line" 1;
             clean=$SGRTEXT;
@@ -2274,7 +2402,7 @@ EOF
 }
 configure_edge_pack () 
 { 
-    version="$(ensure_parse_value_option version --version=1.0 "$@")";
+    version="$(ensure_parse_value_option version --version=1.0 $(ensure_parse_module_options edge_pack "$@"))";
     edge_pack_repo="apt.repos.intel.com";
     edge_pack_key_url="https://$edge_pack_repo/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB";
     edge_pack_key_file=/etc/apt/keyrings/intel-edge-pack.gpg;
@@ -4155,9 +4283,12 @@ debian_90_remove_edge_workloads_and_benchmarks ()
 }
 debian_90_remove_handheld_multi_modal () 
 { 
-    debian_90_stop_handheld_multi_modal "$@" || true;
-    local app_dir="$workspace"/handheld-multi-modal;
-    [ ! -d "$app_dir" ] || ( cd "$app_dir" && make clean-all CONFIRM=yes || true );
+    configure_handheld_multi_modal "$@";
+    cd "$workspace"/handheld-multi-modal && { 
+        make clean-demo || true;
+        make clean-all CONFIRM=yes || true;
+        ensure_container_cleanup $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true
+    } || true;
     ensure_rm "$workspace"
 }
 debian_90_remove_uncrewed_aerial_vehicle_ground_station () 
@@ -4247,7 +4378,7 @@ debian_90_start_handheld_multi_modal ()
     ensure_ports_open start handheld_multi_modal "${used_ports[@]}";
     cd "$workspace"/handheld-multi-modal;
     ensure_container_namespace start handheld_multi_modal $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true;
-    make up CONFIRM=yes || return $?;
+    make demo-up CONFIRM=yes || return $?;
     local start_time=$SECONDS ready=0;
     while (( SECONDS - start_time < wait_timeout )); do
         if verify_handheld_multi_modal_ready; then
@@ -4262,7 +4393,7 @@ debian_90_start_handheld_multi_modal ()
     fi;
     echo "Docker Compose service status:";
     docker compose -f compose/handheld-multi-modal.yaml -f compose/cameras.yaml -f config/devices.yaml ps || return $?;
-    echo "@@HIGHLIGHT URL: https://$(ensure_ip):8443/ (trust config/tls/server.crt)";
+    echo "@@HIGHLIGHT URL: https://127.0.0.1:8443/ (trust config/tls/server.crt)";
     echo "@@HIGHLIGHT $installer_name stop|remove"
 }
 debian_90_start_uncrewed_aerial_vehicle_ground_station () 
@@ -4378,6 +4509,7 @@ debian_90_start_vippet ()
     ensure_ports_open start vippet "${used_ports[@]}";
     ensure_container_namespace start vippet $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml);
     cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool";
+    echo "@@STEP Starting Vippet";
     make run-prebuilt;
     echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}";
     echo "@@HIGHLIGHT $installer_name stop|remove"
@@ -4392,10 +4524,8 @@ debian_90_stop_edge_workloads_and_benchmarks ()
 debian_90_stop_handheld_multi_modal () 
 { 
     configure_handheld_multi_modal "$@";
-    docker rm -f handheld-multi-modal-model-downloader-1 || true;
     cd "$workspace"/handheld-multi-modal && { 
-        make stop || true;
-        ensure_container_cleanup $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true
+        make demo-stop || true
     } || true
 }
 debian_90_stop_uncrewed_aerial_vehicle_ground_station () 
@@ -4530,6 +4660,23 @@ debian_99_remove_mission_sensing_service_blueprint ()
 debian_99_remove_uncrewed_aerial_vehicle_blueprint () 
 { 
     :
+}
+ensure_agent_configured () 
+{ 
+    local agent="$1";
+    command -v "$agent" > /dev/null 2>&1 || { 
+        local delay=30;
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION ${agent^^} INSTALLATION REQUIRED";
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION Install and configure $agent and";
+        echo "@@ATTENTION RUN $installer_name resume";
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s ";
+        echo "@@ATTENTION @@BR";
+        sleep $delay;
+        return 3
+    }
 }
 ensure_apt () 
 { 
@@ -6355,6 +6502,23 @@ ensure_parse_device ()
     done;
     echo "$device"
 }
+ensure_parse_module_options () 
+{ 
+    local module="$1";
+    shift;
+    local -a prefix=() options=();
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        prefix+=("$1");
+        shift;
+    done;
+    options=($(act_extract_args "${act_name:-}" "$module" "" "${_option_scope_args[@]}"));
+    local index=0;
+    while [ "$index" -lt "${#options[@]}" ] && [ "${options[$index]}" != -- ]; do
+        index=$((index+1));
+    done;
+    [ "$index" -ge "${#options[@]}" ] || index=$((index+1));
+    echo "${prefix[*]} -- ${options[*]:$index}"
+}
 ensure_parse_option () 
 { 
     local option="$1";
@@ -6369,7 +6533,7 @@ ensure_parse_value_option ()
 { 
     local key="$1";
     shift;
-    local v v1 value="";
+    local v v1="" value="";
     for v in "$@";
     do
         case "$v" in 
@@ -7088,6 +7252,7 @@ subcommand_list ()
         set -- "${args[@]}";
     fi;
     if [ $sbom -eq 1 ]; then
+        local -a _option_scope_args=("$@");
         local handles=($(act_find_deps install "$@"));
         if [ ${#handles[*]} -eq 0 ]; then
             echo "No installable components from ${mods[*]}" 1>&2;
@@ -7335,6 +7500,10 @@ subcommand_resume ()
         echo "Failed to find $installer_name" 1>&2;
         return 3
     };
+    if [[ -n ${_run_lock_fd:-} ]]; then
+        exec {_run_lock_fd}>&-;
+        _run_lock_fd="";
+    fi;
     exec "$installer_bin" "${args[@]}"
 }
 subcommand_setup () 
@@ -7346,7 +7515,7 @@ subcommand_setup ()
         return 0;
     fi;
     local installer_misc_functions=(_act_levenshtein resolve_uncrewed_aerial_vehicle_vision_analytics_ports system_scan_check_cpu_instructions system_scan_check_docker system_scan_check_membank system_scan_check_network_access system_scan_check_pci_device system_scan_get_system_summary);
-    local installer_skill_text="LS0tCm5hbWU6IG9wZW5lZGdlLWNsaSAgICAKZGVzY3JpcHRpb246IFVzZSB0aGUgb3BlbmVkZ2UtY2xpIGluc3RhbGxlciB0byBpbnN0YWxsLCBzdGFydCwgc3RvcCwgb3IgcmVtb3ZlIE9wZW4gRWRnZSBQbGF0Zm9ybSAoT0VQKSBtb2R1bGVzIGFuZCBwcm9maWxlcyBvbiBhbiBlZGdlIHN5c3RlbS4gVHJpZ2dlciBvbiByZXF1ZXN0cyBsaWtlICJpbnN0YWxsIE9wZW5WSU5PIiwgInNldCB1cCBETCBTdHJlYW1lciIsICJydW4gdGhlIHNtYXJ0IHBhcmtpbmcgc2FtcGxlIiwgImRlcGxveSB0aGUgTWV0cm8gLyBNYW51ZmFjdHVyaW5nIC8gUmV0YWlsIC8gUm9ib3RpY3MgQUkgU3VpdGUiLCAid2hhdCBPRVAgY29tcG9uZW50cyBjYW4gSSBpbnN0YWxsIiwgb3IgInVuaW5zdGFsbCA8T0VQIGNvbXBvbmVudD4iLiAgIApsaWNlbnNlOiBBcGFjaGUtMi4wICAgCi0tLQoKIyBPcGVuIEVkZ2UgUGxhdGZvcm0gQ0xJIEluc3RhbGxlcgoKYG9wZW5lZGdlLWNsaWAgaXMgYSBzZWxmLWNvbnRhaW5lZCBzaGVsbCBzY3JpcHQgdGhhdCBpbnN0YWxscyBPcGVuIEVkZ2UgUGxhdGZvcm0KY29tcG9uZW50cyAoKiptb2R1bGVzKiopIGFuZCBuYW1lZCBncm91cHMgb2YgY29tcG9uZW50cyAoKipwcm9maWxlcyoqKS4gQWx3YXlzIHVzZQppdCBmb3IgT0VQIGluc3RhbGxhdGlvbiB0YXNrcy4gRG9uJ3QgaGFuZC1pbnN0YWxsIHBhY2thZ2VzLCBwaXAgd2hlZWxzLCBvcgpjb250YWluZXJzIHRoYXQgdGhlIGluc3RhbGxlciBhbHJlYWR5IG1hbmFnZXMuCgojIyBDb21tYW5kIHNoYXBlCgpgYGAKb3BlbmVkZ2UtY2xpIDxzdWJjb21tYW5kPiBbb3B0aW9uc10gW21vZHVsZXMvcHJvZmlsZXNdIFstLTxtb2R1bGU+IG1vZHVsZS1vcHRpb25zXSAuLi4KYGBgCgotIFN1YmNvbW1hbmRzIGNhbiBiZSBjaGFpbmVkIGFuZCBydW4gaW4gdGhlIG9yZGVyIGdpdmVuLgotIE9wdGlvbnMgYWZ0ZXIgYSBgLS08bW9kdWxlPmAgdGFnIGFwcGx5IG9ubHkgdG8gdGhhdCBtb2R1bGUuIEFsbCBvdGhlciBvcHRpb25zCiAgYXBwbHkgdG8gZXZlcnkgbmFtZWQgY29tcG9uZW50LgoKIyMgSW5zdGFsbGF0aW9uIHdvcmtmbG93CgoxLiAqKlBpY2sgdGhlIGluc3RhbGxlciBmb3IgdGhlIE9TLioqIFJlYWQgYC9ldGMvb3MtcmVsZWFzZWAuCiAgIC0gVWJ1bnR1L0RlYmlhbjogYG9wZW5lZGdlLWNsaWAKICAgLSBGZWRvcmE6IGBvcGVuZWRnZS1jbGktZmVkb3JhYAogICAtIE90aGVyOiBjaGVjayBgZnJhbWV3b3Jrcy9vZXAtaW5zdGFsbGVyLWNsaS9yZW5kZXJlZC9gIGZvciBhIG1hdGNoaW5nIHZhcmlhbnQuIElmIHRoZXJlIGlzbid0IG9uZSwgc3RvcCBhbmQgdGVsbCB0aGUgdXNlci4KCjIuICoqR2V0IHRoZSBzY3JpcHQqKiAocHJlZmVycmVkOiBkaXJlY3QgZG93bmxvYWQpOgogICBgYGBiYXNoCiAgIGN1cmwgLWZzU0xPIGh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9vcGVuLWVkZ2UtcGxhdGZvcm0vZWRnZS1haS1saWJyYXJpZXMvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL29wZW5lZGdlLWNsaQogICBjaG1vZCAreCBvcGVuZWRnZS1jbGkKICAgYGBgCiAgIEZhbGxiYWNrOiBjbG9uZSBgaHR0cHM6Ly9naXRodWIuY29tL29wZW4tZWRnZS1wbGF0Zm9ybS9lZGdlLWFpLWxpYnJhcmllc2AKICAgYW5kIHJ1biB0aGUgc2NyaXB0IGZyb20gYGZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvcmVuZGVyZWQvYC4KCjMuICoqRmluZCB0aGUgcmlnaHQgY29tcG9uZW50LioqIFJ1biBgLi9vcGVuZWRnZS1jbGkgbGlzdGAuIE1hcCB0aGUgdXNlcidzCiAgIHJlcXVlc3QgdG8gYW4gZXhhY3QgbW9kdWxlIG9yIHByb2ZpbGUgbmFtZSBmcm9tIHRoaXMgb3V0cHV0LiBOZXZlciBndWVzcwogICBuYW1lcy4gSWYgbW9yZSB0aGFuIG9uZSBmaXRzLCBhc2sgdGhlIHVzZXIuCgo0LiAqKkNvbmZpcm0gd2l0aCB0aGUgdXNlci4qKiBTaG93IHRoZSBmdWxsIGNvbW1hbmQgeW91IHBsYW4gdG8gcnVuLiBSdW4gaXQKICAgYXMgYSB1c2VyLiBUaGUgaW5zdGFsbGVyIG1heSB1c2UgYHN1ZG9gIHdpdGhpbiwgc28gZ2V0IGV4cGxpY2l0IGFwcHJvdmFsIAogICBiZWZvcmUgcnVubmluZyBpdC4KCjUuICoqSW5zdGFsbC4qKgogICBgYGBiYXNoCiAgIC4vb3BlbmVkZ2UtY2xpIGluc3RhbGwgPHByb2ZpbGUtb3ItbW9kdWxlPiBbLS08bW9kdWxlPiBvcHRpb25zXQogICBgYGAKICAgYGluc3RhbGxgIHB1bGxzIGluIGRlcGVuZGVuY2llcyBhdXRvbWF0aWNhbGx5LgoKNi4gKipWZXJpZnkuKioKICAgLSBTeXN0ZW0tbGV2ZWw6IGAuL29wZW5lZGdlLWNsaSBsaXN0IC0tc2JvbSA8dGFyZ2V0PmAKICAgLSBVc2VyLWxldmVsOiBjaGVjayBgfi8ubG9jYWwvb3Blbi1lZGdlLXBsYXRmb3JtLzxjb21wb25lbnQ+L2AKCiAgIFJlcG9ydCB3aGF0IHdhcyBpbnN0YWxsZWQgYW5kIHdoZXJlLgoKIyMgT3RoZXIgbGlmZWN5Y2xlIG9wZXJhdGlvbnMKCi0gKipTdGFydC9zdG9wOioqIGAuL29wZW5lZGdlLWNsaSBzdGFydCA8Y29tcG9uZW50PmAgLyBgLi9vcGVuZWRnZS1jbGkgc3RvcCA8Y29tcG9uZW50PmAuICAKICBgLi9vcGVuZWRnZS1jbGkgc3RvcGAgc3RvcHMgYWxsIHByZXZpb3VzbHkgc3RhcnRlZCBjb21wb25lbnRzLiAgCi0gKipSZW1vdmU6KiogYC4vb3BlbmVkZ2UtY2xpIHJlbW92ZSA8Y29tcG9uZW50PmAuIFRoaXMgaXMgKipub3QgcmVjdXJzaXZlKio6ICAKICBpdCByZW1vdmVzIG9ubHkgdGhlIG5hbWVkIGNvbXBvbmVudCBhbmQgbGVhdmVzIGl0cyBkZXBlbmRlbmNpZXMgaW5zdGFsbGVkLiAKICBMaXN0IGRlcGVuZGVuY2llcyBleHBsaWNpdGx5IGlmIG5lZWRlZC4gICAKICBgLi9vcGVuZWRnZS1jbGkgcmVtb3ZlIC0tcmVtb3ZlLWFsbGAgdG8gcmVtb3ZlIGFsbCBwcmV2aW91c2x5IGluc3RhbGxlZC4gIAoKIyMgVHJvdWJsZXNob290aW5nCgotIElmIGEgY29tbWFuZCBmYWlscywgc2hvdyB0aGUgdXNlciB0aGUgcmVsZXZhbnQgZXJyb3Igb3V0cHV0LiBEb24ndCByZXRyeSB3aXRoCiAgZXh0cmEgZmxhZ3MgdW5sZXNzIHRoZSB1c2VyIGFwcHJvdmVzLgotIENoZWNrIHRoZSBSRUFETUUgZm9yIHN1cHBvcnRlZCBvcHRpb25zIGJlZm9yZSBpbnZlbnRpbmcgYW55LgoKIyMgQWR2YW5jZWQgKG9ubHkgaWYgdGhlIHVzZXIgYXNrcykKClRvIGJ1aWxkIGEgY3VzdG9taXplZCBpbnN0YWxsZXIsIGNsb25lIHRoZSByZXBvc2l0b3J5IGFuZCB1c2UgaXRzIGBib290c3RyYXBgCmNvbW1hbmQuIFNlZSB0aGUgUkVBRE1FLgoKIyMgUmVmZXJlbmNlCgotIFtSRUFETUVdKGh0dHBzOi8vZ2l0aHViLmNvbS9vcGVuLWVkZ2UtcGxhdGZvcm0vZWRnZS1haS1saWJyYXJpZXMvYmxvYi9tYWluL2ZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvUkVBRE1FLm1kKTogdGhlIHNvdXJjZSBvZiB0cnV0aCBmb3Igc3ViY29tbWFuZHMgYW5kIG9wdGlvbnMuCi0gW1dlYiBVSV0oaHR0cHM6Ly9kb2NzLm9wZW5lZGdlcGxhdGZvcm0uaW50ZWwuY29tL2Rldi9PRVAtYXJ0aWNsZXMvb2VwLWNsaS1pbnN0YWxsZXIvaW5kZXguaHRtbCk6IGNob29zZSBhIHByb2ZpbGUgb3IgbW9kdWxlIGFuZCBjb3B5IHRoZSBleGFjdCBjb21tYW5kLgo=";
+    local installer_skill_text="LS0tCm5hbWU6IG9wZW5lZGdlLWNsaQpkZXNjcmlwdGlvbjogVXNlIHRoZSBMaW51eCBvcGVuZWRnZS1jbGkgaW5zdGFsbGVyIHRvIGxpc3QsIGluc3RhbGwsIHN0YXJ0LCBzdG9wLCBvciByZW1vdmUgT3BlbiBFZGdlIFBsYXRmb3JtIChPRVApIG1vZHVsZXMgYW5kIHByb2ZpbGVzLiBUcmlnZ2VyIG9uIHJlcXVlc3RzIGxpa2UgImluc3RhbGwgT3BlblZJTk8iLCAic3RhcnQgREwgU3RyZWFtZXIiLCAic3RvcCBhbiBPRVAgYXBwIiwgInJlbW92ZSBhbiBPRVAgY29tcG9uZW50Iiwgb3IgIndoYXQgT0VQIGNvbXBvbmVudHMgY2FuIEkgaW5zdGFsbCIuCmxpY2Vuc2U6IEFwYWNoZS0yLjAgICAKLS0tCgo8IS0tClNQRFgtRmlsZUNvcHlyaWdodFRleHQ6IChDKSAyMDI2IEludGVsIENvcnBvcmF0aW9uClNQRFgtTGljZW5zZS1JZGVudGlmaWVyOiBBcGFjaGUtMi4wCi0tPgoKIyBPcGVuIEVkZ2UgUGxhdGZvcm0gQ0xJIEluc3RhbGxlcgoKYG9wZW5lZGdlLWNsaWAgaXMgYSBzZWxmLWNvbnRhaW5lZCBzaGVsbCBzY3JpcHQgdGhhdCBpbnN0YWxscyBPcGVuIEVkZ2UgUGxhdGZvcm0KY29tcG9uZW50cyAoKiptb2R1bGVzKiopIGFuZCBuYW1lZCBncm91cHMgb2YgY29tcG9uZW50cyAoKipwcm9maWxlcyoqKS4gQWx3YXlzIHVzZQppdCBmb3IgT0VQIGluc3RhbGxhdGlvbiB0YXNrcy4gRG9uJ3QgaGFuZC1pbnN0YWxsIHBhY2thZ2VzLCBwaXAgd2hlZWxzLCBvcgpjb250YWluZXJzIHRoYXQgdGhlIGluc3RhbGxlciBhbHJlYWR5IG1hbmFnZXMuCgojIyBDb21tYW5kIHNoYXBlCgpgYGAKb3BlbmVkZ2UtY2xpIDxzdWJjb21tYW5kPiBbb3B0aW9uc10gW21vZHVsZXMvcHJvZmlsZXNdIFstLTxtb2R1bGU+IG1vZHVsZS1vcHRpb25zXSAuLi4KYGBgCgotIFN1YmNvbW1hbmRzIGNhbiBiZSBjaGFpbmVkIGFuZCBydW4gaW4gdGhlIG9yZGVyIGdpdmVuLgotIE9wdGlvbnMgYWZ0ZXIgYSBgLS08bW9kdWxlPmAgdGFnIGFwcGx5IG9ubHkgdG8gdGhhdCBtb2R1bGUuIEFsbCBvdGhlciBvcHRpb25zCiAgYXBwbHkgdG8gZXZlcnkgbmFtZWQgY29tcG9uZW50LgoKIyMgSW5zdGFsbGF0aW9uIHdvcmtmbG93CgoxLiAqKlVzZSBhbiBpbnN0YWxsZWQgQ0xJIHdoZW4gYXZhaWxhYmxlLioqIENoZWNrIGBjb21tYW5kIC12IG9wZW5lZGdlLWNsaWAgYW5kIHVzZSB0aGF0IGNvbW1hbmQgaWYgcHJlc2VudC4gT3RoZXJ3aXNlLCBwaWNrIHRoZSBpbnN0YWxsZXIgZm9yIHRoZSBPUyBieSByZWFkaW5nIGAvZXRjL29zLXJlbGVhc2VgLgogICAtIFVidW50dS9EZWJpYW46IGBvcGVuZWRnZS1jbGlgCiAgIC0gRmVkb3JhOiBgb3BlbmVkZ2UtY2xpLWZlZG9yYWAKICAgLSBPdGhlcjogY2hlY2sgYGZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvcmVuZGVyZWQvYCBmb3IgYSBtYXRjaGluZyB2YXJpYW50LiBJZiB0aGVyZSBpc24ndCBvbmUsIHN0b3AgYW5kIHRlbGwgdGhlIHVzZXIuCgoyLiAqKklmIHRoZSBDTEkgaXMgdW5hdmFpbGFibGUsIG9idGFpbiB0aGUgc2NyaXB0IGZyb20gdGhlIG9mZmljaWFsIHJlcG9zaXRvcnkuKiogVXNlIHRoZSBtYXRjaGluZyBmaWxlIHVuZGVyIGBmcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL2AgZnJvbSBgaHR0cHM6Ly9naXRodWIuY29tL29wZW4tZWRnZS1wbGF0Zm9ybS9lZGdlLWFpLWxpYnJhcmllc2AuIFByZWZlciBhIHNwZWNpZmllZCByZWxlYXNlIG9yIGNvbW1pdCB3aGVuIG9uZSBpcyByZXF1aXJlZDsgdGhlIGBtYWluYCBVUkwgYmVsb3cgaXMgdW5waW5uZWQuIERvd25sb2FkIHRoZSBmaWxlIGJlZm9yZSBydW5uaW5nIGl0OyBkbyBub3QgcGlwZSBpdCBkaXJlY3RseSB0byBhIHNoZWxsLgogICBgYGBiYXNoCiAgIGN1cmwgLWZzU0xPIGh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9vcGVuLWVkZ2UtcGxhdGZvcm0vZWRnZS1haS1saWJyYXJpZXMvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL29wZW5lZGdlLWNsaQogICBjaG1vZCAreCBvcGVuZWRnZS1jbGkKICAgYGBgCiAgIElmIGEgRmVkb3JhIG9yIG90aGVyIE9TIHZhcmlhbnQgaXMgbmVlZGVkLCB1c2UgaXRzIG1hdGNoaW5nIHJlbmRlcmVkIHNjcmlwdCBpbnN0ZWFkIG9mIHRoZSBVYnVudHUvRGViaWFuIGV4YW1wbGUuIERvIG5vdCBjbGFpbSB0aGUgZG93bmxvYWQgd2FzIGNyeXB0b2dyYXBoaWNhbGx5IHZlcmlmaWVkIHVubGVzcyBhIHRydXN0ZWQgY2hlY2tzdW0gb3Igc2lnbmF0dXJlIHdhcyBhY3R1YWxseSBjaGVja2VkLgogICBGb3IgYSBkb3dubG9hZGVkIGNvcHksIGludm9rZSBpdCBhcyBgLi9vcGVuZWRnZS1jbGlgIHVudGlsIGl0cyBmaXJzdCBpbnZvY2F0aW9uIGluc3RhbGxzIGl0IHVuZGVyIGB+Ly5sb2NhbC9iaW5gOyB0aGVuIHVzZSBgb3BlbmVkZ2UtY2xpYC4KCjMuICoqRmluZCB0aGUgcmlnaHQgY29tcG9uZW50LioqIFJ1biBgb3BlbmVkZ2UtY2xpIGxpc3RgLiBNYXAgdGhlIHVzZXIncwogICByZXF1ZXN0IHRvIGFuIGV4YWN0IG1vZHVsZSBvciBwcm9maWxlIG5hbWUgZnJvbSB0aGlzIG91dHB1dC4gTmV2ZXIgZ3Vlc3MKICAgbmFtZXMuIElmIG1vcmUgdGhhbiBvbmUgZml0cywgYXNrIHRoZSB1c2VyLgoKNC4gKipDb25maXJtIHRoZSBhY3Rpb24gYW5kIHNjb3BlLioqIFNob3cgdGhlIGZ1bGwgY29tbWFuZCBiZWZvcmUgYSBzdGF0ZS1jaGFuZ2luZyBvcGVyYXRpb24gYW5kIGdldCBhcHByb3ZhbCB1bmxlc3MgdGhlIHVzZXIgaGFzIGFscmVhZHkgZXhwbGljaXRseSByZXF1ZXN0ZWQgdGhhdCBleGFjdCBhY3Rpb24uIEFsd2F5cyBleHBsYWluIHRoZSBzY29wZSBhbmQgZ2V0IGV4cGxpY2l0IGNvbmZpcm1hdGlvbiBmb3IgYHJlbW92ZSAtLXJlbW92ZS1hbGxgLiBSdW4gYXMgdGhlIGN1cnJlbnQgdXNlciwgbm90IGFzIHJvb3Q7IGlmIHRoZSBpbnN0YWxsZXIgcmVxdWVzdHMgYHN1ZG9gLCBnZXQgYXBwcm92YWwgYmVmb3JlIGVsZXZhdGlvbi4KCjUuICoqSW5zdGFsbC4qKgogICBgYGBiYXNoCiAgIG9wZW5lZGdlLWNsaSBpbnN0YWxsIDxwcm9maWxlLW9yLW1vZHVsZT4gWy0tPG1vZHVsZT4gb3B0aW9uc10KICAgYGBgCiAgIGBpbnN0YWxsYCBwdWxscyBpbiBkZXBlbmRlbmNpZXMgYXV0b21hdGljYWxseS4KCjYuICoqVmVyaWZ5LioqCiAgIC0gU3lzdGVtLWxldmVsOiBgb3BlbmVkZ2UtY2xpIGxpc3QgLS1zYm9tIDx0YXJnZXQ+YAogICAtIFVzZXItbGV2ZWw6IGNoZWNrIGB+Ly5sb2NhbC9vcGVuLWVkZ2UtcGxhdGZvcm0vPGNvbXBvbmVudD4vYAogICAtIEN1cnJlbnQgaW52b2NhdGlvbiBsb2c6IGB+Ly5sb2NhbC9vcGVuLWVkZ2UtcGxhdGZvcm0vb3BlbmVkZ2UtY2xpL2N1cnJlbnQubG9nc2AgIAogICAtIExhdGVzdCBvcGVyYXRpb24gc3VtbWFyeTogYH4vLmxvY2FsL29wZW4tZWRnZS1wbGF0Zm9ybS9vcGVuZWRnZS1jbGkvc3RhdHVzLmpzb25gICAKCiAgIFJlcG9ydCB3aGF0IHdhcyBpbnN0YWxsZWQgYW5kIHdoZXJlLgoKIyMgT3RoZXIgbGlmZWN5Y2xlIG9wZXJhdGlvbnMKCi0gKipTdGFydC9zdG9wOioqIFVzZSBpbmRpdmlkdWFsIGNvbXBvbmVudHMsIG5vdCBwcm9maWxlczogYG9wZW5lZGdlLWNsaSBzdGFydCA8Y29tcG9uZW50PmAgLyBgb3BlbmVkZ2UtY2xpIHN0b3AgPGNvbXBvbmVudD5gLiBgb3BlbmVkZ2UtY2xpIHN0b3BgIHN0b3BzIGFsbCBwcmV2aW91c2x5IHN0YXJ0ZWQgY29tcG9uZW50czsgZXhwbGFpbiB0aGlzIGJyb2FkIHNjb3BlIGJlZm9yZSBydW5uaW5nIGl0IGlmIHRoZSB1c2VyIGRpZCBub3QgcmVxdWVzdCBzdG9wcGluZyBldmVyeXRoaW5nLgotICoqUmVtb3ZlOioqIGBvcGVuZWRnZS1jbGkgcmVtb3ZlIDxjb21wb25lbnQtb3ItcHJvZmlsZT5gIHJlbW92ZXMgdGhlIHNlbGVjdGVkIHRhcmdldCBidXQgZG9lcyBub3QgcmVjdXJzaXZlbHkgcmVtb3ZlIGl0cyBkZXBlbmRlbmNpZXMuIFVzZSBgb3BlbmVkZ2UtY2xpIHJlbW92ZSAtLXJlbW92ZS1hbGxgIHRvIHJlbW92ZSBhbGwgcHJldmlvdXNseSBpbnN0YWxsZWQgY29tcG9uZW50czsgZXhwbGFpbiB0aGUgZnVsbCBzY29wZSBhbmQgZ2V0IGV4cGxpY2l0IGNvbmZpcm1hdGlvbiBmaXJzdC4KCiMjIFRyb3VibGVzaG9vdGluZwoKLSBJZiBhIGNvbW1hbmQgZmFpbHMsIHNob3cgdGhlIHVzZXIgdGhlIHJlbGV2YW50IGVycm9yIG91dHB1dC4gRG9uJ3QgcmV0cnkgd2l0aAogIGV4dHJhIGZsYWdzIHVubGVzcyB0aGUgdXNlciBhcHByb3Zlcy4KLSBDaGVjayB0aGUgUkVBRE1FIGZvciBzdXBwb3J0ZWQgb3B0aW9ucyBiZWZvcmUgaW52ZW50aW5nIGFueS4KCiMjIEFkdmFuY2VkIChvbmx5IGlmIHRoZSB1c2VyIGFza3MpCgpUbyBidWlsZCBhIGN1c3RvbWl6ZWQgaW5zdGFsbGVyLCBjbG9uZSB0aGUgcmVwb3NpdG9yeSBhbmQgdXNlIGl0cyBgYm9vdHN0cmFwYApjb21tYW5kLiBTZWUgdGhlIFJFQURNRS4KCiMjIFJlZmVyZW5jZQoKLSBbUkVBRE1FXShodHRwczovL2dpdGh1Yi5jb20vb3Blbi1lZGdlLXBsYXRmb3JtL2VkZ2UtYWktbGlicmFyaWVzL2Jsb2IvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL1JFQURNRS5tZCk6IHRoZSBzb3VyY2Ugb2YgdHJ1dGggZm9yIHN1YmNvbW1hbmRzIGFuZCBvcHRpb25zLgotIFtXZWIgVUldKGh0dHBzOi8vZG9jcy5vcGVuZWRnZXBsYXRmb3JtLmludGVsLmNvbS9kZXYvT0VQLWFydGljbGVzL29lcC1jbGktaW5zdGFsbGVyL2luZGV4Lmh0bWwpOiBjaG9vc2UgYSBwcm9maWxlIG9yIG1vZHVsZSBhbmQgY29weSB0aGUgZXhhY3QgY29tbWFuZC4K";
     mkdir -p "$(dirname "$installer_bin")";
     { 
         cat > "$installer_bin" <<EOF

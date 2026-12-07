@@ -1,4 +1,3 @@
-
 # Split panel logging
 act_panelled_logs () {(
 #
@@ -1124,7 +1123,6 @@ _attention_build() {
 # ------------------------------------------------------------------ input
 _handle_line() {
   local line="$1" key rest target clean plainkey hpay
-  [ -z "$LOG_FILE" ] || printf "%s\n" "$line" >> "$LOG_FILE"
 
   if (( KEEP_COLOR )); then _sanitize_v "$line" 1; clean=$SGRTEXT
   else _sanitize_v "$line" 0; clean=$PLAIN; fi
@@ -1268,6 +1266,87 @@ _handle_line() {
   REVIEW=1
   _clear_step
   _draw 1
+)}
+
+act_compact_logs () {(
+  local line newline name current="" now target duration
+  local -a order=()
+  local -A states=() starts=() elapsed=()
+  local current_log_file=${CURRENT_LOG_FILE:-${LOG_FILE%/*}/current.logs}
+  _compact_finish () {
+    exec 3>&- 4>&-
+    now=$(( ${EPOCHREALTIME/./} / 1000 ))
+    local LC_ALL=C character code escaped="" index first=1
+    for (( index=0; index<${#LOG_FILE}; index++ )); do
+      character=${LOG_FILE:index:1}
+      case $character in
+        '"') escaped+='\"' ;;
+        '\') escaped+='\\' ;;
+        *)
+          printf -v code '%d' "'$character"
+          if (( code < 32 )); then printf -v character '\\u%04x' "$code"; fi
+          escaped+=$character
+          ;;
+      esac
+    done
+    {
+      printf '{"log_file":"%s","started_at":"%s","components":[' "$escaped" "$(date -Ins)"
+      for name in "${order[@]}"; do
+        if [[ -n ${starts[$name]:-} ]]; then
+          duration=$(( now - starts[$name] ))
+          (( duration < 0 )) && duration=0
+          elapsed[$name]=$(( ${elapsed[$name]:-0} + duration ))
+        fi
+        (( first )) || printf ','
+        first=0
+        printf '{"name":"%s","status":"%s","elapsed_ms":%d}' "$name" "${states[$name]}" "${elapsed[$name]}"
+      done
+      printf ']}\n'
+    } > "${LOG_FILE%/*}/status.json"
+  }
+  exec 3>>"$LOG_FILE" || return 1
+  exec 4>>"$current_log_file" || return 1
+  trap '_compact_finish' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 141' PIPE
+  while true; do
+    line=""
+    if IFS= read -r line; then newline=$'\n'
+    elif [[ -n $line ]]; then newline=""
+    else break; fi
+    printf '%s%s' "$line" "$newline" >&3 || return 1
+    printf '%s%s' "$line" "$newline" >&4 || return 1
+    now=$(( ${EPOCHREALTIME/./} / 1000 ))
+    if [[ $line =~ ^@@COMP[[:space:]]+(.+)$ ]]; then
+      name=${BASH_REMATCH[1]}
+      if [[ -n $current && -n ${starts[$current]:-} ]]; then
+        duration=$(( now - starts[$current] ))
+        (( duration < 0 )) && duration=0
+        elapsed[$current]=$(( ${elapsed[$current]:-0} + duration ))
+        unset 'starts[$current]'
+      fi
+      if [[ -z ${states[$name]:-} ]]; then
+        order+=("$name")
+        elapsed[$name]=0
+      fi
+      current=$name
+      states[$name]=failed
+      starts[$name]=$now
+    elif [[ $line =~ ^@@(OK|FAIL)([[:space:]]+(.+))?$ ]]; then
+      target=${BASH_REMATCH[3]:-$current}
+      if [[ -n $target && -n ${states[$target]:-} ]]; then
+        if [[ -n ${starts[$target]:-} ]]; then
+          duration=$(( now - starts[$target] ))
+          (( duration < 0 )) && duration=0
+          elapsed[$target]=$(( ${elapsed[$target]:-0} + duration ))
+          unset 'starts[$target]'
+        fi
+        if [[ ${BASH_REMATCH[1]} == OK ]]; then states[$target]=ok; else states[$target]=failed; fi
+      fi
+    fi
+    printf '%s%s' "$line" "$newline"
+  done
 )}
 
 # create an askpass helper

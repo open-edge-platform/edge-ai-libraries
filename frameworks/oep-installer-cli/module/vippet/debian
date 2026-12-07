@@ -34,6 +34,7 @@ debian_90_start_vippet () {
   ensure_container_namespace start vippet $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml)
 
   cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool"
+  echo "@@STEP Starting Vippet"
   make run-prebuilt
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"
   echo "@@HIGHLIGHT $installer_name stop|remove"

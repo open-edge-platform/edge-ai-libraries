@@ -23,7 +23,7 @@
 - **Live camera limit is configurable:** `LIVE_STREAM_MAX_CONCURRENT` (default `8`; Helm `multimodaldataprep.liveStream.maxConcurrent`) sets how many cameras ingest at once. Registering more returns `503`; pause or delete a camera to free a slot.
 - **Search filters panel:** The time range, number of results, and minimum peak score filters share one panel. Edits are drafts until **Apply**, and sliders show their value while dragging.
 - **Result tags in every view:** Each search result also shows its tags when **Group by** is set to **None**, and each tag gets a stable color derived from its name and dark enough for white text.
-- **OpenVINO™ Model Server (OVMS) 2026.4.1:** Docker Compose and Helm now use OVMS `2026.4.1`, and Pipeline Manager waits for a healthy OVMS whenever OVMS serves the Vision-Language Model (VLM) or LLM, so a deployment fails visibly instead of running without a model server. OVMS `max_num_seqs` is sized from the Pipeline Manager concurrency (at least 16; override with `OVMS_MAX_NUM_SEQS`), and `OVMS_CACHE_SIZE_GB` is passed through. Pre-converted `OpenVINO/*` models take their weight format from the repository name and are checked against the target device before download.
+- **OpenVINO™ Model Server (OVMS) 2026.5.0:** Docker Compose and Helm now use OVMS `2026.5.0` (`2026.5.0-gpu` for GPU and NPU). Pipeline Manager waits for a healthy OVMS whenever OVMS serves the Vision-Language Model (VLM) or LLM, so a deployment fails visibly instead of running without a model server. OVMS `max_num_seqs` is sized from the Pipeline Manager concurrency (at least 16; override with `OVMS_MAX_NUM_SEQS`), and `OVMS_CACHE_SIZE_GB` is passed through. Pre-converted `OpenVINO/*` models take their weight format from the repository name and are checked against the target device before download.
 - **NPU LLM prompt limits:** An LLM on NPU is compiled with `OVMS_NPU_MAX_PROMPT_LEN` (default `8192`) and `OVMS_NPU_MIN_RESPONSE_LEN` (default `1024`), and Pipeline Manager's context and completion budgets are derived from them, so long summary prompts are no longer rejected by the NPU. A VLM set as the NPU LLM is rejected at setup.
 - **Inference concurrency defaults:** With OVMS, `setup.sh` defaults to `PM_VLM_CONCURRENT=4` and `PM_LLM_CONCURRENT=2` on every device (Helm `pipelinemanager.env.VLM_CONCURRENT` `6`, `LLM_CONCURRENT` `2`); vLLM still uses `1`.
 - **Faster startup detection:** The Pipeline Manager container health check polls every 5 seconds with a longer retry budget, so dependent services start sooner and a slow first start is not reported as unhealthy.
@@ -44,10 +44,6 @@
 - **Breaking:** In `--search` and `--summary --search` modes, `DATAPREP_DETECTION_MODEL` must be set (or `ENABLE_OBJECT_DETECTION=false`); GitHub YOLOX names such as `yolox_s` are no longer accepted. On Helm, set `multimodaldataprep.frameProcessing.detectionModelName`.
 - Each detection model keeps its own license (YOLOX is Apache-2.0, YOLO11 is AGPL-3.0); review the model card before use.
 - Building the summarizer CLI needs Go 1.26 or later.
-
-**Known Issues**:
-
-- **QwenText embedding crashes on Intel® Core™ Ultra processors (Nova Lake) on CPU:** `multimodal-embedding-serving` and `multimodal-dataprep` crash with `SIGSEGV` on the first inference when a `QwenText/qwen3-embedding-*` model (the default for `--summary-and-search` mode) runs on CPU with OpenVINO™. Gunicorn logs `Worker (pid:<N>) was sent SIGSEGV!` and restarts the worker in a loop. This is an OpenVINO™ CPU plugin bug in releases up to 2026.4.1, fixed upstream for 2026.5. As a workaround, run embedding on CPU without OpenVINO™. For details, see [QwenText Embedding Crashes on Nova Lake CPUs](./troubleshooting.md#qwentext-embedding-crashes-on-nova-lake-cpus).
 
 ## Version 2026.2.0
 

@@ -1,55 +1,51 @@
 
 ### Introduction
 
-This directory contains common functions for coding OEP installer components. 
+This directory contains shared helpers for OEP installer components. Refer to the linked implementations for details.
 
-### Linux OS Common Functions
+### Linux
 
-| Function Name |  Description |
-|:--------------|:-------------|
-|[`ensure_disk_size`](linux/ensure_disk_size)|Check disk size and fail if free disk size is less than specified. The unit size is `MB`. |
-|[`ensure_fetch`](linux/ensure_fetch)|Robustly fetch an URL and save to a file or to `stdout`.|
-|[`ensure_git`](linux/ensure-git)|Git clone or export to a directory. Support full git clone or sparse clone.|
-|[`ensure_group_add`](linux/ensure_group_add)|Robustly create specified groups and add the current user to the groups.|
-|[`ensure_hf_token`](linux/ensure_hf_token)|Check if specified models are gated. If so, search a list of know locations for `HF_TOKEN` and export if as environment variable.|
-|[`ensure_ip`](linux/ensure_ip)|Return the current host IP address.|
-|[`ensure_ports_open`](linux/ensure_ports_open)|Check network port status. If any of the ports is not open (listenable), try terminating the listening process.|
-|[`ensure_project_path`](linux/ensure_project_path)|Return the component workspace path.|
-|[`ensure_prop`](linux/ensure_prop)|Set, get, or remove component specific property key value pairs, used for guarding multiple installations or for inter-component communication.|
-|[`ensure_ram_size`](linux/ensure_ram_size)|Check RAM (and SWAP) size and fail if the total RAM (/SWAP) size is less than specified. The unit size is `MiB`. |
-|[`ensure_rm`](linux/ensure_rm)|Robustly remove files or directories.|
-|[`ensure_sbom_format`](linux/ensure_sbom)|Format SBOM elements.|
-|[`ensure_select_device`](linux/ensure_select_device)|Parse command line for device selection: `--gpu`, `--npu`, or `--cpu`. |
-|[`ensure_skills`](linux/ensure_skills)|Add/remove skill files.|
-|[`ensure_sudo`](linux/ensure_sudo)|Robustly invoke `sudo`. The proxy settings of the current user are passed along with the sudo command.|
-|[`ensure_tmpdir`](linux/ensure_tmpdir)|Robustly create and destroy a temporary directory.|
-|[`ensure_trap`](linux/ensure_trap)|Set/reset trap commands. Support nested trap.|
+| Helpers | Purpose |
+|:--------|:--------|
+| [`ensure_agent_configured`](linux/ensure_agent) | Check agent installation. |
+| [`ensure_disk_size`](linux/ensure_disk_size), [`ensure_ram_size`](linux/ensure_ram_size) | Check system resources. |
+| [`ensure_fetch`](linux/ensure_fetch), [`ensure_git`](linux/ensure_git) | Download files and clone repositories. |
+| [`ensure_group_add`](linux/ensure_group_add), [`ensure_sudo`](linux/ensure_sudo) | Manage groups and elevated commands. |
+| [`ensure_hf_token`](linux/ensure_hf_token) | Obtain a Hugging Face token. |
+| [`ensure_ip`](linux/ensure_ip), [`ensure_ports_open`](linux/ensure_ports_open) | Inspect network addresses and ports. |
+| [`ensure_parse_module_options`, `ensure_parse_option`, `ensure_parse_value_option`, `ensure_parse_device`](linux/ensure_parse) | Parse component arguments. |
+| [`ensure_project_path`](linux/ensure_project_path), [`ensure_prop`](linux/ensure_prop) | Manage component paths and properties. |
+| [`ensure_rm`](linux/ensure_rm), [`ensure_tmpdir`](linux/ensure_tmpdir), [`ensure_trap`](linux/ensure_trap) | Manage temporary files and cleanup. |
+| [`ensure_sbom_format`](linux/ensure_sbom), [`ensure_skills`](linux/ensure_skills) | Format SBOM data and manage skills. |
 
-### Debian Functions
+### Debian
 
-| Function Name |  Description |
-|:--------------|:-------------|
-|[`ensure_apt`](debian/ensure_apt)|Invoke `apt` with additional checks, for example, ensuring `update` execute only once and removing non-exist components from `remove|autoremove|purge|autopurge`. |
-|[`ensure_apt_is_installed`](debian/ensure_apt)|Check if a list of `apt` packages is installed.|
-|[`ensure_apt_allow_downgrades`](debian/ensure_apt)|Check if the degraded components of an installation command is within an expected list.|
-|[`ensure_apt_key`](debian/ensure_apt_key)|Download and add a trusted key to the apt key ring.|
-|[`ensure_apt_install_package`](debian/ensure_apt_package)<br>[`ensure_apt_remove_package`](debian/ensure_apt_package)|Glue functions for installing/removing apt packages.|
-|[`ensure_apt_preference`](debian/ensure_apt_preference)|Create an apt preference file.|
-|[`ensure_apt_source`](debian/ensure_apt_source)<br>[`ensure_apt_source_remove`](debian/ensure_apt_source)|Create/remove an apt source file.|
-|[`ensure_grub_set_default_entry`](debian/ensure_grub)|Set the default boot entry.|
-|[`ensure_grub_set_kernel_args`](debian/ensure_grub)|Set kernel arguments.|
+| Helpers | Purpose |
+|:--------|:--------|
+| [`ensure_apt`, `ensure_apt_is_installed`, `ensure_apt_allow_downgrades`](debian/ensure_apt), [`ensure_apt_install_package`, `ensure_apt_remove_package`](debian/ensure_apt_package) | Manage packages. |
+| [`ensure_apt_key`](debian/ensure_apt_key), [`ensure_apt_preference`](debian/ensure_apt_preference), [`ensure_apt_source`, `ensure_apt_source_remove`](debian/ensure_apt_source) | Manage package sources and preferences. |
+| [`ensure_grub_set_default_entry`, `ensure_grub_set_kernel_args`](debian/ensure_grub) | Configure GRUB. |
 
-### Fedora Functions
+### Fedora
 
-| Function Name |  Description |
-|:--------------|:-------------|
-|[`ensure_dnf`](fedora/ensure_dnf)|Invoke `dnf` with additional checks.|
-|[`ensure_dnf_is_installed`](fedora/ensure_dnf)|Check if a list of `dnf` packages is installed.|
-|[`ensure_dnf_enable_epel`](fedora/ensure_dnf)|Enable the `epel` repository.|
-|[`ensure_dnf_install_package`](fedora/ensure_dnf_package)<br>[`ensure_dnf_remove_package`](fedora/ensure_dnf_package)|Glue functions for installing/removing dnf packages.|
+| Helpers | Purpose |
+|:--------|:--------|
+| [`ensure_dnf`, `ensure_dnf_is_installed`](fedora/ensure_dnf), [`ensure_dnf_install_package`, `ensure_dnf_remove_package`](fedora/ensure_dnf_package) | Manage packages and check installed versions. |
+| [`ensure_dnf_enable_epel`](fedora/ensure_dnf) | Enable the EPEL repository. |
 
+### Windows
 
-
+| Helpers | Purpose |
+|:--------|:--------|
+| [`EnsureColumns`](windows/ensure_columns.ps1), [`EnsureSbomFormat`](windows/cli_utils.ps1) | Format output and SBOM data. |
+| [`EnsureDiskSpace`](windows/ensure_disk_space.ps1), [`EnsureRamSize`](windows/ensure_ram_size.ps1) | Check system resources. |
+| [`EnsureGitClone`](windows/ensure_git.ps1), [`EnsureHfToken`](windows/ensure_hf_token.ps1) | Clone repositories and obtain a Hugging Face token. |
+| [`EnsureIp`](windows/ensure_ip.ps1), [`EnsurePortsOpen`](windows/ensure_ports_open.ps1) | Inspect network addresses and ports. |
+| [`EnsureParseModuleOptions`, `EnsureParseOption`, `EnsureParseValueOption`, `EnsureParseReinstall`, `EnsureParseDevice`](windows/ensure_parse.ps1) | Parse arguments and select devices. |
+| [`EnsureProjectPath`](windows/ensure_project_path.ps1), [`EnsureProp`](windows/ensure_prop.ps1) | Manage component paths and properties. |
+| [`EnsureSudo`](windows/ensure_sudo.ps1) | Run commands with elevation. |
+| [`EnsureTmpdir`](windows/ensure_tmpdir.ps1), [`EnsureTrap`](windows/ensure_trap.ps1) | Manage temporary files and cleanup. |
+| [`EnsureWinget`, `EnsureWingetGetInstalledScope`, `EnsureWingetRefreshPath`](windows/ensure_winget.ps1) | Run Winget and manage its installation scope and PATH. |
 
 
 

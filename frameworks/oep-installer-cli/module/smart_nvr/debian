@@ -37,7 +37,11 @@ debian_90_install_smart_nvr () {
     ensure_ports_open install smart_nvr "${used_ports[@]}"
 
     echo "@@STEP Clonging repository"
-    ensure_git_export "$workspace" "$version" "$repository" smart-nvr metro-vision-ai-app-recipe
+    local branch="${version}"
+    if [[ "$version" = v* || "$version" = tags/v* ]]; then
+      git rev-parse -q --verify "refs/tags/${version#tags/}" >/dev/null || { branch="${version##*v}"; branch="release-${branch%%-*}"; }
+    fi
+    ensure_git_export "$workspace" "$branch" "$repository" smart-nvr metro-vision-ai-app-recipe
     sed -i "s|^load_si_rtsp_from_brokers$||" "$workspace"/smart-nvr/setup.sh
   fi
 
@@ -52,6 +56,7 @@ debian_90_start_smart_nvr () {
   cd "$workspace"/smart-nvr
   ensure_container_namespace start smart_nvr $(ensure_container_parse_yaml docker/compose.yaml)
 
+  echo "@@STEP Starting Smart NVR"
   . setup.sh start
 
   ensure_prop set started/smart_nvr/stops "video_search_and_summarization"

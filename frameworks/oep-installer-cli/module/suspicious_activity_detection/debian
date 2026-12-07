@@ -72,6 +72,7 @@ debian_90_start_suspicious_activity_detection () {
   export HOST_IP=$(ensure_ip)
   export NO_PROXY="$NO_PROXY,web.scenescape.intel.com,$HOST_IP" no_proxy="$no_proxy,web.scenescape.intel.com,$HOST_IP"
   local use_case="$(< ../.usecase)"
+  echo "@@STEP Starting Suspicious Activity Detection"
   make init DEVICE=all-${device}.env USE_CASE="$use_case"
   make up DEVICE=all-${device}.env USE_CASE="$use_case"
 

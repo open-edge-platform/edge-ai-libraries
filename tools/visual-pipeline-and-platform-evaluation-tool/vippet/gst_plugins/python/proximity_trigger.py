@@ -60,8 +60,8 @@ class ProximityTrigger(GstBase.BaseTransform):
 
     _class_a = "person"
     _class_b = "bicycle"
-    _distance = 30
-    _frames = 10
+    _distance = 600
+    _frames = 2
     _events_file = ""
 
     @GObject.Property(

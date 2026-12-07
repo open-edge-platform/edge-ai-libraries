@@ -66,6 +66,7 @@ debian_90_start_live_video_search () {
   set -a
   . ./docker/.env
   set +a
+  echo "@@STEP Starting video search"
   . ./setup.sh --start
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"

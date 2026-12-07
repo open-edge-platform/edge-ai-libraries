@@ -11,6 +11,7 @@ configure_dine_in_device () {
 
   cd "$workspace"/ovms-service
   sed -i "s|^TARGET_DEVICE=.*|TARGET_DEVICE=${device}|" ../dine-in/.env
+  echo "@@STEP Downloading model"
   ./setup_models.sh --app dine-in
 
   . ../dine-in/.env
@@ -50,6 +51,7 @@ debian_90_install_dine_in () {
     sed -i "s|^HF_TOKEN=.*|HF_TOKEN=$HF_TOKEN|" .env
 
     # build
+    echo "@@STEP Building sample"
     make build
 
     verify_dine_in
@@ -73,6 +75,7 @@ debian_90_start_dine_in () {
   [[ " ${*,,} " != *" --$device "* ]] || configure_dine_in_device "${device^^}"
 
   cd "$workspace"/dine-in
+  echo "@@STEP Starting sample"
   make up
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${ports[0]}"
