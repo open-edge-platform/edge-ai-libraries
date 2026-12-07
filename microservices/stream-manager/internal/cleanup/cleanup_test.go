@@ -106,6 +106,7 @@ func TestSweepSummary(t *testing.T) {
 			}
 			var summary logSummary
 			var deletions []logSummary
+			failures := 0
 			rawLogs := output.String()
 			decoder := json.NewDecoder(&output)
 			summaries := 0
@@ -122,6 +123,11 @@ func TestSweepSummary(t *testing.T) {
 					summaries++
 				case "recording media deleted":
 					deletions = append(deletions, entry)
+				case "cleanup operation failed":
+					if entry.Level != "ERROR" || entry.RecordingID == "" || entry.Error == "" {
+						t.Fatalf("invalid failure log entry: %+v", entry)
+					}
+					failures++
 				}
 			}
 			if tc.name == "deletions" {
@@ -156,8 +162,9 @@ func TestSweepSummary(t *testing.T) {
 			if summary.Duration == nil || *summary.Duration < 0 {
 				t.Fatalf("invalid duration: %v", summary.Duration)
 			}
-			if (summary.Error != "") != (err != nil) {
-				t.Fatalf("summary error %q does not match sweep error %v", summary.Error, err)
+			if summary.Error != "" || failures != tc.failed {
+				t.Fatalf("summary error %q, %d failure logs; want no error text and %d failure logs",
+					summary.Error, failures, tc.failed)
 			}
 			if tc.name == "failure then cancellation" && !errors.Is(err, e.media.deleteErr) {
 				t.Fatalf("original failure was lost: %v", err)
@@ -166,8 +173,8 @@ func TestSweepSummary(t *testing.T) {
 				if e.media.listCalls != 0 {
 					t.Fatalf("ListMedia called %d times on cancelled context, want 0", e.media.listCalls)
 				}
-				if got := strings.Count(summary.Error, context.Canceled.Error()); got != 1 {
-					t.Fatalf("expected 1 cancellation message, got %d in %q", got, summary.Error)
+				if got := strings.Count(err.Error(), context.Canceled.Error()); got != 1 {
+					t.Fatalf("expected 1 cancellation message, got %d in %q", got, err)
 				}
 			}
 		})
@@ -788,12 +795,14 @@ func TestOrphanSweepIsolatesBadDirectoriesAndSymlinks(t *testing.T) {
 	}
 }
 
-func TestSweepSummaryBoundsErrors(t *testing.T) {
+func TestSweepLogsEachFailure(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
 	now := time.Now()
+	ids := make(map[string]bool)
 	for range 15 {
-		e.seed(t, &now)
+		rec, _ := e.seed(t, &now)
+		ids[rec.RecordingID] = false
 	}
 	e.media.deleteErr = errors.New("disk unavailable")
 
@@ -805,34 +814,38 @@ func TestSweepSummaryBoundsErrors(t *testing.T) {
 	if _, err := e.service.sweep(ctx, now); err == nil {
 		t.Fatal("expected sweep error")
 	}
-	type logSummary struct {
-		Message string `json:"msg"`
-		Failed  int    `json:"failed_operations"`
-		Error   string `json:"error"`
+	type logEntry struct {
+		Message     string  `json:"msg"`
+		RecordingID string  `json:"recording_id"`
+		Error       *string `json:"error"`
+		Failed      int     `json:"failed_operations"`
 	}
+	var summary *logEntry
 	decoder := json.NewDecoder(&output)
-	var summary logSummary
-	found := false
 	for {
-		var entry logSummary
+		var entry logEntry
 		if err := decoder.Decode(&entry); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
 			t.Fatal(err)
 		}
-		if entry.Message == "media cleanup summary" {
-			summary = entry
-			found = true
+		switch entry.Message {
+		case "cleanup operation failed":
+			if entry.Error == nil || !strings.Contains(*entry.Error, "disk unavailable") {
+				t.Fatalf("failure log without cause: %+v", entry)
+			}
+			ids[entry.RecordingID] = true
+		case "media cleanup summary":
+			summary = &entry
 		}
 	}
-	if !found {
-		t.Fatal("missing summary log entry")
+	for id, logged := range ids {
+		if !logged {
+			t.Fatalf("failure for recording %s was not logged", id)
+		}
 	}
-	if summary.Failed != 15 {
-		t.Fatalf("failed_operations = %d, want 15", summary.Failed)
-	}
-	if got := strings.Count(summary.Error, "disk unavailable"); got != maxSummaryErrors {
-		t.Fatalf("logged error count = %d, want %d; error=%q", got, maxSummaryErrors, summary.Error)
+	if summary == nil || summary.Failed != 15 || summary.Error != nil {
+		t.Fatalf("summary = %+v, want failed_operations 15 and no error text", summary)
 	}
 }
 
@@ -1147,12 +1160,18 @@ func TestListMediaErrorCountsAsOneFailure(t *testing.T) {
 		t.Fatalf("sweep error = %v, want both listing errors", err)
 	}
 	var summary struct {
-		Failed int `json:"failed_operations"`
+		Message string `json:"msg"`
+		Failed  int    `json:"failed_operations"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &summary); err != nil {
-		t.Fatal(err)
+	for line := range strings.Lines(output.String()) {
+		if err := json.Unmarshal([]byte(line), &summary); err != nil {
+			t.Fatal(err)
+		}
+		if summary.Message == "media cleanup summary" {
+			break
+		}
 	}
-	if summary.Failed != 1 {
-		t.Fatalf("failed_operations = %d, want 1", summary.Failed)
+	if summary.Message != "media cleanup summary" || summary.Failed != 1 {
+		t.Fatalf("summary = %+v, want failed_operations 1", summary)
 	}
 }

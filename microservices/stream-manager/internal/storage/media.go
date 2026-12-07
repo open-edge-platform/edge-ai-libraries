@@ -234,7 +234,6 @@ func (s *MediaStore) ListMedia(ctx context.Context) (map[string]string, error) {
 			continue
 		}
 		if _, err := s.root.Lstat(filepath.Join(entry.Name(), "media.ts")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			slog.ErrorContext(ctx, "could not inspect recording media directory", "recording_id", entry.Name(), "error", err)
 			listErr = errors.Join(listErr, fmt.Errorf("inspect recording media %s: %w", entry.Name(), err))
 			continue
 		}

@@ -16,10 +16,7 @@ import (
 	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/storage"
 )
 
-const (
-	batchSize        = 100
-	maxSummaryErrors = 10
-)
+const batchSize = 100
 
 // MediaRemover lists and removes recording media directories.
 type MediaRemover interface {
@@ -200,9 +197,6 @@ func (s *Service) sweep(ctx context.Context, now time.Time) (freed int64, result
 			"bytes_freed", stats.freed,
 			"busy_skips", stats.busy, "failed_operations", stats.failed,
 		}
-		if result != nil {
-			attrs = append(attrs, "error", boundError(result, maxSummaryErrors))
-		}
 		slog.Log(ctx, level, "media cleanup summary", attrs...)
 	}()
 	handled := make(map[string]struct{})
@@ -212,10 +206,7 @@ func (s *Service) sweep(ctx context.Context, now time.Time) (freed int64, result
 	}
 	directories, err := s.media.ListMedia(ctx)
 	if err != nil {
-		if ctx.Err() == nil {
-			stats.failed++
-		}
-		result = errors.Join(result, fmt.Errorf("list orphan candidates: %w", err))
+		result = errors.Join(result, stats.fail(ctx, fmt.Errorf("list orphan candidates: %w", err)))
 	}
 	if ctx.Err() == nil {
 		for id, uri := range directories {
@@ -228,10 +219,8 @@ func (s *Service) sweep(ctx context.Context, now time.Time) (freed int64, result
 			if _, err := s.metadata.GetMetadataByRecordingID(ctx, id); err == nil {
 				continue
 			} else if !errors.Is(err, storage.ErrNotFound) {
-				if ctx.Err() == nil {
-					stats.failed++
-				}
-				result = errors.Join(result, fmt.Errorf("read recording %s for cleanup: %w", id, err))
+				result = errors.Join(result, stats.fail(ctx,
+					fmt.Errorf("read recording %s for cleanup: %w", id, err), "recording_id", id, "reason", "orphan"))
 				continue
 			}
 			result = errors.Join(result, s.cleanupOrphan(ctx, id, uri, stats))
@@ -247,10 +236,7 @@ func (s *Service) expireRecordings(ctx context.Context, now time.Time, stats *sw
 		records, next, err := s.metadata.ListMetadata(ctx,
 			model.RecordingFilter{ExpiryTS: now, Limit: batchSize, Cursor: cursor})
 		if err != nil {
-			if ctx.Err() == nil {
-				stats.failed++
-			}
-			return errors.Join(result, fmt.Errorf("list expired recordings: %w", err))
+			return errors.Join(result, stats.fail(ctx, fmt.Errorf("list expired recordings: %w", err)))
 		}
 		for _, rec := range records {
 			if err := ctx.Err(); err != nil {
@@ -266,15 +252,11 @@ func (s *Service) expireRecordings(ctx context.Context, now time.Time, stats *sw
 	}
 }
 
-func (s *Service) cleanupExpired(ctx context.Context, rec model.Recording, now time.Time, stats *sweepStats) (result error) {
-	defer func() {
-		if result != nil && ctx.Err() == nil {
-			stats.failed++
-		}
-	}()
+func (s *Service) cleanupExpired(ctx context.Context, rec model.Recording, now time.Time, stats *sweepStats) error {
 	deleted, err := s.metadata.DeleteExpiredMetadata(ctx, rec.RecordingID, now)
 	if err != nil {
-		return fmt.Errorf("delete expired recording metadata %s: %w", rec.RecordingID, err)
+		return stats.fail(ctx, fmt.Errorf("delete expired recording metadata %s: %w", rec.RecordingID, err),
+			"recording_id", rec.RecordingID, "reason", "expired")
 	}
 	if !deleted {
 		return nil
@@ -285,7 +267,8 @@ func (s *Service) cleanupExpired(ctx context.Context, rec model.Recording, now t
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("delete expired recording media %s: %w", rec.RecordingID, err)
+		return stats.fail(ctx, fmt.Errorf("delete expired recording media %s: %w", rec.RecordingID, err),
+			"recording_id", rec.RecordingID, "reason", "expired")
 	}
 	stats.deleted++
 	stats.freed += freed
@@ -293,12 +276,7 @@ func (s *Service) cleanupExpired(ctx context.Context, rec model.Recording, now t
 	return nil
 }
 
-func (s *Service) cleanupOrphan(ctx context.Context, id, uri string, stats *sweepStats) (result error) {
-	defer func() {
-		if result != nil && ctx.Err() == nil {
-			stats.failed++
-		}
-	}()
+func (s *Service) cleanupOrphan(ctx context.Context, id, uri string, stats *sweepStats) error {
 	freed, deleted, err := s.media.DeleteMediaIfEligibleFreed(ctx, uri, func() (bool, error) {
 		_, err := s.metadata.GetMetadataByRecordingID(ctx, id)
 		if errors.Is(err, storage.ErrNotFound) {
@@ -314,7 +292,7 @@ func (s *Service) cleanupOrphan(ctx context.Context, id, uri string, stats *swee
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("clean orphan media %s: %w", id, err)
+		return stats.fail(ctx, fmt.Errorf("clean orphan media %s: %w", id, err), "recording_id", id, "reason", "orphan")
 	}
 	if deleted {
 		stats.deleted++
@@ -324,32 +302,14 @@ func (s *Service) cleanupOrphan(ctx context.Context, id, uri string, stats *swee
 	return nil
 }
 
-func boundError(err error, limit int) error {
-	if err == nil {
-		return nil
+// fail counts and logs a failed cleanup operation and returns err. Failures caused
+// by cancellation are neither counted nor logged.
+func (st *sweepStats) fail(ctx context.Context, err error, attrs ...any) error {
+	if ctx.Err() == nil {
+		st.failed++
+		slog.ErrorContext(ctx, "cleanup operation failed", append(attrs, "error", err)...)
 	}
-	var flat []error
-	var flatten func(error)
-	flatten = func(e error) {
-		if e == nil {
-			return
-		}
-		if joined, ok := e.(interface{ Unwrap() []error }); ok {
-			for _, sub := range joined.Unwrap() {
-				flatten(sub)
-			}
-			return
-		}
-		flat = append(flat, e)
-	}
-	flatten(err)
-	if len(flat) > limit {
-		flat = flat[:limit]
-	}
-	if len(flat) == 1 {
-		return flat[0]
-	}
-	return errors.Join(flat...)
+	return err
 }
 
 func (s *Service) Close() error {
