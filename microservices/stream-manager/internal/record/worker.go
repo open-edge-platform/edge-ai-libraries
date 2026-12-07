@@ -44,7 +44,7 @@ func (s *Service) writeMedia(j *job) (start, end time.Time, size int64, codec st
 	cmd := exec.CommandContext(ctx, s.ffmpeg,
 		"-hide_banner", "-loglevel", "error", "-nostdin", "-n",
 		"-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0", "-an", "-c:v", "copy",
-		"-copyts", "-start_at_zero", "-mpegts_copyts", "1", "-f", "mpegts", j.filename)
+		"-copyts", "-start_at_zero", "-mpegts_copyts", "1", "-flush_packets", "1", "-f", "mpegts", j.filename)
 	cmd.Stdin = reader
 	var diagnostics limitedOutput
 	cmd.Stderr = &diagnostics
