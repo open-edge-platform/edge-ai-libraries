@@ -4,7 +4,7 @@ description: >
   Deploy and operate DL Streamer Pipeline Server — a microservice that wraps
   DL Streamer pipelines behind a REST API for containerized, no-code operation.
   Use this skill whenever a user wants to: deploy the pipeline server via
-  Docker Compose or Helm; start, stop, or monitor pipeline instances through
+  Docker Compose; start, stop, or monitor pipeline instances through
   the REST API; configure pipeline definitions in config.json; publish inference
   metadata over MQTT, OPC UA, InfluxDB, S3, or ROS2; set up GPU/NPU device
   access for the container; troubleshoot service-level issues (container startup,
@@ -25,7 +25,7 @@ the REST API.
 
 ## When to Use
 
-- User wants to deploy the pipeline server container (Docker Compose or Helm)
+- User wants to deploy the pipeline server container (Docker Compose)
 - User needs to start/stop/monitor pipeline instances via the REST API
 - User wants to configure pipeline definitions in `config.json`
 - User needs to set up GPU/NPU device access for the container (`RENDER_GID`, device plugins)
