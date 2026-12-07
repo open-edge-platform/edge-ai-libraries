@@ -162,7 +162,7 @@ volumes:
 | Variable | Purpose |
 |----------|---------|
 | `BUILD_TARGET` | `dlstreamer-pipeline-server` (optimized) or `dlstreamer-pipeline-server-extended` |
-| `BASE_IMAGE` | Base DL Streamer image (e.g. `intel/dlstreamer:2026.1.0-ubuntu24`) |
+| `BASE_IMAGE` | Base DL Streamer image (e.g. `intel/dlstreamer:2026.3.0-ubuntu24`) |
 | `DLSTREAMER_PIPELINE_SERVER_IMAGE` | Full image name for build/run |
 
 ### Miscellaneous

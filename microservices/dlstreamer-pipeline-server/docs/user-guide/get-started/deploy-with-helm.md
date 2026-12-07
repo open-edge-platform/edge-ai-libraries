@@ -1,5 +1,8 @@
 # Deploy with Helm
 
+> [!WARNING]
+> Helm chart deployment is deprecated starting with release 2026.3.0 and is no longer actively maintained or supported. The instructions below are kept for reference only and apply to the last supported Helm chart version (2026.2.0-helm).
+
 - **Time to Complete:** 5 - 15 minutes
 - **Programming Language:** Python 3
 

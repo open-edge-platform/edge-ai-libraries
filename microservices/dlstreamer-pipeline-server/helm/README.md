@@ -1,5 +1,8 @@
 # Helm chart for Deep Learning Streamer Pipeline Server
 
+> [!WARNING]
+> Helm chart deployment is deprecated starting with release 2026.3.0 and is no longer actively maintained or supported.
+
 ## Steps to deploy the helm chart:
 
 - Note: Incase you do not have a k8s cluster, then please follow the steps mentioned in 'Setup k8s cluster' below before deploying the helm chart.

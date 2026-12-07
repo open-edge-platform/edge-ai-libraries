@@ -15,6 +15,14 @@ For more details on deployment, refer to the [documentation](https://docs.opened
 ## Supported versions
 ---
 
+2026.3.0
+
+2026.2.0
+
+2026.1.0
+
+2026.0.0
+
 2025.2.0
 
 3.1.0
