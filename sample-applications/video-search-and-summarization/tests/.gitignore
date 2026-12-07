@@ -1,0 +1,9 @@
+.venv/
+logs/
+reports/
+__pycache__/
+.pytest_cache/
+ui/fixtures/files/car-detection-60s.mp4
+reports/
+logs/
+.venv/

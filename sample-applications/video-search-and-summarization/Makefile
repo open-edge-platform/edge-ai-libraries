@@ -151,7 +151,7 @@ ALL_IMAGES  := $(DEP_IMAGES) $(APP_IMAGES)
 
 TEST_TARGETS := $(addprefix test-,$(TEST_COMPONENTS))
 
-.PHONY: build build-deps build-mcp push check-docker test clean help list \
+.PHONY: build build-deps build-mcp push check-docker test clean help list logs \
         shellcheck pylint eslint \
         trivy-scan trivy-scan-fs trivy-scan-image trivy-scan-config \
         clamav-scan bandit-scan gitleaks-scan codeql-scan \
@@ -313,6 +313,19 @@ setenv:
 
 health-check:
 	@bash scripts/vss.sh health-check
+
+# Prints status and logs of every container in this app's compose project
+# (plus vss-* containers such as the MCP server). Safe to run after a failed deploy.
+logs:
+	@ids="$$( { docker ps -aq --filter "label=com.docker.compose.project.working_dir=$(CURDIR)/docker"; \
+	            docker ps -aq --filter "name=vss-"; } | sort -u )"; \
+	if [ -z "$$ids" ]; then echo "No VSS containers found."; exit 0; fi; \
+	for id in $$ids; do \
+	  echo "=============================================================="; \
+	  echo ">>> $$(docker inspect -f '{{.Name}} [{{.State.Status}}, exit={{.State.ExitCode}}]' $$id)"; \
+	  echo "=============================================================="; \
+	  docker logs --tail "$${LOG_TAIL:-500}" $$id 2>&1 || true; \
+	done
 
 
 # ==============================================================================
