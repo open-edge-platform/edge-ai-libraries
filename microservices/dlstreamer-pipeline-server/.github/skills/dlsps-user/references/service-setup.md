@@ -176,48 +176,6 @@ volumes:
 
 ---
 
-## Helm Deployment
-
-For Kubernetes deployments see the Helm chart at `helm/`.
-
-```bash
-cd edge-ai-libraries/microservices/dlstreamer-pipeline-server/helm
-
-# Edit values.yaml for your environment, then:
-helm install dlsps . -n apps --create-namespace
-```
-
-### Key Helm Values
-
-```yaml
-namespace: apps
-env:
-  LOG_LEVEL: "INFO"
-  REST_SERVER_PORT: "8080"
-  ENABLE_RTSP: "true"
-
-gpu:
-  enabled: false          # true if K8s GPU device plugin installed
-  type: "gpu.intel.com/i915"
-  count: 1
-
-npu:
-  enabled: false          # true if K8s NPU device plugin installed
-  count: 1
-
-config:
-  dlstreamer_pipeline_server:
-    ext:
-      rest_api_port: "30007"
-      rtsp_output_port: "30025"
-```
-
-- **With GPU K8s Extension:** set `gpu.enabled: true`
-- **Without GPU K8s Extension:** set `privileged_access_required: true`
-- Same pattern applies for NPU
-
----
-
 ## Access Points
 
 | Service | URL |

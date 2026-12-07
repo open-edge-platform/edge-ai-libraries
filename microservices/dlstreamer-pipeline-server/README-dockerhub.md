@@ -8,10 +8,6 @@ Video analytics involves the conversion of video streams into valuable insights 
 ---
 For more details on deployment, refer to the [documentation](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer-pipeline-server/get-started.html).
 
-## Deploy using Kubernetes Charts
----
-For more details on deployment, refer to the [documentation](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer-pipeline-server/get-started/deploy-with-helm.html).
-
 ## Supported versions
 ---
 
