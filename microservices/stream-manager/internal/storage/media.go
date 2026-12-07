@@ -545,7 +545,7 @@ func (s *MediaStore) OpenDerived(ctx context.Context, uri, name string) (*os.Fil
 	return s.openDerived(ctx, filepath.Join(dir, name), name)
 }
 
-// OpenDerivedByID opens retained media independently of recording metadata.
+// OpenDerivedByID opens a frame or clip by recording ID and file name.
 func (s *MediaStore) OpenDerivedByID(ctx context.Context, id, name string) (*os.File, error) {
 	if !validRecordingID(id) || !derivedName.MatchString(name) {
 		return nil, fs.ErrNotExist
