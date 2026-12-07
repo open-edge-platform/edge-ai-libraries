@@ -122,7 +122,7 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 		return Media{}, ErrFrameNotFound
 	}
 	name := fmt.Sprintf("frame-%d.%s", frameTS.Sub(rec.StartTS).Nanoseconds(), format)
-	path, _, err := s.derive(ctx, rec, tl, name, func(dst string) []string {
+	path, err := s.derive(ctx, rec, tl, name, func(dst string) []string {
 		codec := []string{"-c:v", "mjpeg", "-q:v", "2"}
 		if format == "png" {
 			codec = []string{"-c:v", "png"}
@@ -174,7 +174,7 @@ func (s *Service) Clip(ctx context.Context, id string, start time.Time, duration
 	}
 	clipStart := tl.wall(keyframe.PTS)
 	name := fmt.Sprintf("clip-%d-%d.mp4", clipStart.Sub(rec.StartTS).Nanoseconds(), end.Sub(rec.StartTS).Nanoseconds())
-	path, _, err := s.derive(ctx, rec, tl, name, func(dst string) []string {
+	path, err := s.derive(ctx, rec, tl, name, func(dst string) []string {
 		seek, length := tl.cut(keyframe.PTS, end)
 		return []string{"-ss", seek, "-i", tl.path, "-t", length, "-map", "0:v:0", "-c", "copy",
 			"-movflags", "+faststart", "-f", "mp4", dst}
@@ -272,35 +272,34 @@ func (s *Service) openTimeline(ctx context.Context, rec model.Recording) (*timel
 
 // derive returns the cached file called name, otherwise
 // cuts it again with the FFmpeg arguments built for a destination path.
-func (s *Service) derive(ctx context.Context, rec model.Recording, tl *timeline, name string, args func(dst string) []string) (string, time.Time, error) {
-	path, mtime, err := s.cachedDerived(ctx, rec, name)
+func (s *Service) derive(ctx context.Context, rec model.Recording, tl *timeline, name string, args func(dst string) []string) (string, error) {
+	path, err := s.cachedDerived(ctx, rec, name)
 	if err != nil || path != "" {
-		return path, mtime, err
+		return path, err
 	}
-	path, mtime, err = s.media.PutDerived(ctx, rec.RecordingPath, name, func(dst string) error {
+	path, _, err = s.media.PutDerived(ctx, rec.RecordingPath, name, func(dst string) error {
 		return runFFmpeg(ctx, s.ffmpeg, tl.path, ffmpegArgs(args(dst))...)
 	})
 	if errors.Is(err, storage.ErrEmptyMedia) {
-		return "", time.Time{}, fmt.Errorf("%w: %w", ErrExtraction, err)
+		return "", fmt.Errorf("%w: %w", ErrExtraction, err)
 	}
-	return path, mtime, err
+	return path, err
 }
 
-// cachedDerived returns the path and modification time of the file called
-// name, or an empty path when it is missing.
-func (s *Service) cachedDerived(ctx context.Context, rec model.Recording, name string) (string, time.Time, error) {
+// cachedDerived returns the path of the file called name, or an empty path
+// when it is missing.
+func (s *Service) cachedDerived(ctx context.Context, rec model.Recording, name string) (string, error) {
 	file, err := s.media.OpenDerived(ctx, rec.RecordingPath, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", time.Time{}, nil
+		return "", nil
 	}
 	if err != nil {
-		return "", time.Time{}, err
+		return "", err
 	}
-	info, err := file.Stat()
-	if err := errors.Join(err, file.Close()); err != nil {
-		return "", time.Time{}, err
+	if err := file.Close(); err != nil {
+		return "", err
 	}
-	return file.Name(), info.ModTime(), nil
+	return file.Name(), nil
 }
 
 // ffmpegArgs prefixes the shared FFmpeg flags.
