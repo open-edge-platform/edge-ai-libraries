@@ -859,8 +859,10 @@ type emptyMedia struct{ MediaRemover }
 func (emptyMedia) ListMedia(context.Context) (map[string]string, error) { return nil, nil }
 
 func TestScheduleEmptyAndInvalid(t *testing.T) {
-	if _, err := NewService(&emptyMetadata{}, emptyMedia{}, "@daily"); err == nil {
-		t.Fatal("expected error for invalid schedule")
+	for _, schedule := range []string{"@daily", "   "} {
+		if _, err := NewService(&emptyMetadata{}, emptyMedia{}, schedule); err == nil {
+			t.Fatalf("expected error for invalid schedule %q", schedule)
+		}
 	}
 
 	synctest.Test(t, func(t *testing.T) {

@@ -280,13 +280,6 @@ func TestLoadRecordingStorageLimits(t *testing.T) {
 		`{"RecordingStorageSize": 17179869184}`,
 		`{"RetentionDays": -1}`,
 		`{"RetentionDays": ` + strconv.Itoa(MaxRetentionDays+1) + `}`,
-		`{"CleanupSchedule": "@daily"}`,
-		`{"CleanupSchedule": "@every 1h"}`,
-		`{"CleanupSchedule": "TZ=UTC 0 3 * * *"}`,
-		`{"CleanupSchedule": "0 0 3 * * *"}`,
-		`{"CleanupSchedule": "0 0 30 2 *"}`,
-		`{"CleanupSchedule": "   "}`,
-		`{"CleanupSchedule": "invalid"}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, DefaultConfigFile), []byte(body), 0o600); err != nil {
 			t.Fatal(err)

@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/cleanup"
 )
 
 const (
@@ -99,11 +97,7 @@ func Load() (Config, error) {
 	if cfg.RetentionDays < 0 || cfg.RetentionDays > MaxRetentionDays {
 		return Config{}, fmt.Errorf("retention days must be between 0 and %d", MaxRetentionDays)
 	}
-	if cfg.CleanupSchedule != "" {
-		if _, err := cleanup.ParseSchedule(cfg.CleanupSchedule); err != nil {
-			return Config{}, fmt.Errorf("invalid cleanup schedule: %w", err)
-		}
-	} else if cfg.RetentionDays > 0 {
+	if cfg.CleanupSchedule == "" && cfg.RetentionDays > 0 {
 		slog.Warn("RetentionDays is set but CleanupSchedule is empty. Expired recordings are not deleted and keep using storage quota.",
 			"retention_days", cfg.RetentionDays)
 	}

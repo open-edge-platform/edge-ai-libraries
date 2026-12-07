@@ -76,7 +76,7 @@ func NewService(metadata storage.MetadataHandler, media MediaRemover, schedule s
 	}
 	sched, err := ParseSchedule(schedule)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid cleanup schedule: %w", err)
 	}
 	next, err := sched.Next(time.Now().UTC())
 	if err != nil {
