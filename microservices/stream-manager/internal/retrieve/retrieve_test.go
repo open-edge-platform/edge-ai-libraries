@@ -33,8 +33,6 @@ const (
 	fixtureGOP    = 45
 	// sparseFixtureFrames is 6.5 minutes at 1 fps.
 	sparseFixtureFrames = 390
-	// testDerivedTTL differs from the disabled default to show the setting is used.
-	testDerivedTTL = 7 * time.Minute
 )
 
 var (
@@ -130,7 +128,7 @@ func newEnvWithMedia(t *testing.T, media string) testEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = mediaStore.Close() })
-	svc, err := NewService(metadataStore, mediaStore, testDerivedTTL)
+	svc, err := NewService(metadataStore, mediaStore)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,21 +396,8 @@ func modTime(t *testing.T, path string) time.Time {
 	return info.ModTime()
 }
 
-func TestNewServiceRejectsNegativeTTL(t *testing.T) {
-	for _, ttl := range []time.Duration{-time.Minute} {
-		if _, err := NewService(nil, nil, ttl); !errors.Is(err, ErrInvalidRequest) {
-			t.Fatalf("TTL %v: got %v, want ErrInvalidRequest", ttl, err)
-		}
-	}
-}
-
-func TestDerivedTTLDisabled(t *testing.T) {
+func TestDerivedMediaDoesNotExpire(t *testing.T) {
 	env := newEnv(t, 0)
-	svc, err := NewService(env.metadataStore, env.mediaStore, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.svc = svc
 	rec := env.addRecording(t, func(r *model.Recording) { r.ExpiryTS = nil })
 	ctx := context.Background()
 
@@ -472,7 +457,7 @@ func TestDerivedTTLDisabled(t *testing.T) {
 	_ = file.Close()
 }
 
-func TestDerivedTTL(t *testing.T) {
+func TestDerivedCacheRetained(t *testing.T) {
 	env := newEnv(t, 0)
 	rec := env.addRecording(t)
 	ctx := context.Background()
@@ -482,8 +467,8 @@ func TestDerivedTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	created := modTime(t, first.Path)
-	if first.Result.ExpiryTS == nil || !first.Result.ExpiryTS.Equal(created.Add(testDerivedTTL)) {
-		t.Fatalf("expiry %v, want mtime+%v = %v", first.Result.ExpiryTS, testDerivedTTL, created.Add(testDerivedTTL))
+	if first.Result.ExpiryTS != nil {
+		t.Fatalf("expiry %v, want null", first.Result.ExpiryTS)
 	}
 
 	// A fresh file is reused as is.
@@ -495,9 +480,8 @@ func TestDerivedTTL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.Path != first.Path || !modTime(t, again.Path).Equal(old) || again.Result.ExpiryTS == nil ||
-		!again.Result.ExpiryTS.Equal(old.Add(testDerivedTTL).UTC()) {
-		t.Fatal("cached frame was not reused with its original TTL")
+	if again.Path != first.Path || !modTime(t, again.Path).Equal(old) || again.Result.ExpiryTS != nil {
+		t.Fatal("cached frame was not reused without expiry")
 	}
 
 	file, info, err := env.svc.OpenMedia(ctx, rec.RecordingID, first.Name)
@@ -505,24 +489,25 @@ func TestDerivedTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = file.Close()
-	if info.ContentType != "image/jpeg" || info.ExpiryTS == nil || !info.ExpiryTS.Equal(*again.Result.ExpiryTS) {
+	if info.ContentType != "image/jpeg" || info.ExpiryTS != nil {
 		t.Fatalf("unexpected media info %+v", info)
 	}
 
-	// An expired file is refused, then cut again with a new TTL.
-	stale := time.Now().Add(-testDerivedTTL - time.Second)
+	stale := time.Now().Add(-48 * time.Hour)
 	if err := os.Chtimes(first.Path, stale, stale); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.svc.OpenMedia(ctx, rec.RecordingID, first.Name); !errors.Is(err, ErrMediaNotFound) {
-		t.Fatalf("expired media: got %v, want ErrMediaNotFound", err)
+	file, _, err = env.svc.OpenMedia(ctx, rec.RecordingID, first.Name)
+	if err != nil {
+		t.Fatalf("old derived media unavailable: %v", err)
 	}
+	_ = file.Close()
 	renewed, err := env.svc.Frame(ctx, rec.RecordingID, frameTS(30), "jpeg", "nearest")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !modTime(t, renewed.Path).After(stale.Add(testDerivedTTL)) {
-		t.Fatal("expired frame was not cut again")
+	if !modTime(t, renewed.Path).Equal(stale) {
+		t.Fatal("retained frame was unnecessarily regenerated")
 	}
 
 	// Unknown names, traversal and media.ts itself are not served.
@@ -533,7 +518,7 @@ func TestDerivedTTL(t *testing.T) {
 	}
 }
 
-func TestDerivedTTLIndependentOfRecordingExpiry(t *testing.T) {
+func TestRecordingExpiryPreservesDerivedMedia(t *testing.T) {
 	env := newEnv(t, 0)
 	soon := time.Now().Add(2 * time.Minute).UTC()
 	rec := env.addRecording(t, func(r *model.Recording) { r.ExpiryTS = &soon })
@@ -543,25 +528,24 @@ func TestDerivedTTLIndependentOfRecordingExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantExpiry := modTime(t, media.Path).Add(testDerivedTTL).UTC()
-	if media.Result.ExpiryTS == nil || !media.Result.ExpiryTS.Equal(wantExpiry) {
-		t.Fatalf("expiry %v, want derived TTL %v", media.Result.ExpiryTS, wantExpiry)
+	if media.Result.ExpiryTS != nil {
+		t.Fatalf("expiry %v, want null", media.Result.ExpiryTS)
 	}
 	file, info, err := env.svc.OpenMedia(ctx, rec.RecordingID, media.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if body, _ := io.ReadAll(file); len(body) == 0 || info.ContentType != "video/mp4" ||
-		info.ExpiryTS == nil || !info.ExpiryTS.Equal(wantExpiry) {
+		info.ExpiryTS != nil {
 		t.Fatalf("unexpected media %+v (%d bytes)", info, len(body))
 	}
 	_ = file.Close()
 
-	// The recording expires first, but the clip remains available until its TTL.
+	// Recording expiry blocks new extraction, not existing derived URLs.
 	env.svc.now = func() time.Time { return soon }
-	file, info, err = env.svc.OpenMedia(ctx, rec.RecordingID, media.Name)
-	if err != nil || info.ExpiryTS == nil || !info.ExpiryTS.Equal(wantExpiry) {
-		t.Fatalf("derived media unavailable at recording expiry: %+v %v", info, err)
+	file, _, err = env.svc.OpenMedia(ctx, rec.RecordingID, media.Name)
+	if err != nil {
+		t.Fatalf("recording expiry blocked derived media: %v", err)
 	}
 	_ = file.Close()
 	if _, err := env.svc.Clip(ctx, rec.RecordingID, fixtureStart, time.Second, "mp4"); !errors.Is(err, ErrNotFound) {

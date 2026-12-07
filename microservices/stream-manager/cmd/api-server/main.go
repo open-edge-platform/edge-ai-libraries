@@ -69,7 +69,7 @@ func run() (errResult error) {
 		return err
 	}
 	defer func() { errResult = errors.Join(errResult, recordings.Close()) }()
-	retrievals, err := retrieve.NewService(metadata, media, 0)
+	retrievals, err := retrieve.NewService(metadata, media)
 	if err != nil {
 		return err
 	}
