@@ -46,7 +46,11 @@ Cleanup never deletes:
 
 A recording expires `RetentionDays` days after it ends. Its frames and clips expire at the same time. The `expiry_ts` field shows the expiry time. If a recording does not expire, `expiry_ts` is `null`.
 
-After a recording expires, requests for the recording, its frames, and its clips return `404`. The files use storage until the next cleanup run deletes them.
+After a recording expires, until a cleanup run or `DELETE /records/{id}` deletes it:
+
+- Frame, clip, and media requests (`/retrieve` and `/media`) return `404`.
+- `GET /records/{id}` returns the record.
+- The files use storage.
 
 Failed recordings always expire so `error_detail` stays available before cleanup deletes them:
 
