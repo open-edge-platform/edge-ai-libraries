@@ -117,6 +117,15 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 		return Media{}, err
 	}
 	defer releaseMedia()
+	if rec.State == "recording" {
+		hasLaterFrame, err := tl.hasFrameAfter(ctx, ts)
+		if err != nil {
+			return Media{}, err
+		}
+		if !hasLaterFrame {
+			return Media{}, ErrNotCovered
+		}
+	}
 	frame, keyframe, err := tl.nearestFrame(ctx, ts)
 	if err != nil {
 		return Media{}, err

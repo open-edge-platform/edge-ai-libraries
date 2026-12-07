@@ -290,6 +290,9 @@ func TestFrameLiveRecording(t *testing.T) {
 	if _, err := env.svc.Frame(context.Background(), rec.RecordingID, fixtureEnd, "jpeg", "nearest"); !errors.Is(err, ErrNotCovered) {
 		t.Fatalf("frame beyond live coverage: got %v, want ErrNotCovered", err)
 	}
+	if _, err := env.svc.Frame(context.Background(), rec.RecordingID, fixtureEnd.Add(time.Hour), "jpeg", "nearest"); !errors.Is(err, ErrNotCovered) {
+		t.Fatalf("frame far beyond live coverage: got %v, want ErrNotCovered", err)
+	}
 }
 
 func TestBusy(t *testing.T) {
