@@ -127,7 +127,7 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 		if err != nil {
 			return Media{}, err
 		}
-		if !hasLaterFrame && !frameTS.Equal(ts) {
+		if !hasLaterFrame {
 			return Media{}, ErrNotCovered
 		}
 	}

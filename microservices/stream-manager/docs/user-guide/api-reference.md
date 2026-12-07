@@ -829,7 +829,7 @@ The `/media` endpoint serves the file referenced by a JSON response.
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `recording-id` | path | string | yes | The recording, e.g. `rec-2`. |
-| `timestamp` | query | date-time | yes | Time wanted; must fall inside available coverage. For a closed record this is `[start_ts, end_ts)`; for an open record it cannot be later than the latest available frame. |
+| `timestamp` | query | date-time | yes | Time wanted; must fall inside available coverage. For a closed record this is `[start_ts, end_ts)`; for an open record a complete frame after the requested time must also be available. |
 | `format` | query | string | no | Optional image format: `jpeg` or `png`. JSON links default to JPEG. For binary responses, `Accept` selects the format when this parameter is absent. A conflict with an explicit format returns `406`. |
 | `match` | query | string | no | `nearest` (default, ties go to the earlier frame) or `exact` (404 if the nearest frame differs from the requested time by more than 1 ms). |
 

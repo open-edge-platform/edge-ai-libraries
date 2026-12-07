@@ -400,6 +400,53 @@ func TestClipLiveRecording(t *testing.T) {
 	}
 }
 
+// truncatedFixture copies the first part of the fixture, ending inside a TS
+// packet, like a recording that FFmpeg is still writing.
+func truncatedFixture(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(fixture(t, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "media.ts")
+	if err := os.WriteFile(path, data[:len(data)*6/10+100], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLiveRecordingTruncatedTail(t *testing.T) {
+	env := newEnvWithMedia(t, truncatedFixture(t))
+	rec := env.addRecording(t, func(r *model.Recording) { r.State, r.EndTS = "recording", nil })
+	tl, err := newTimeline(context.Background(), env.svc.ffprobe, env.media, fixtureStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packets, err := tl.window(context.Background(), fixtureStart, fixtureEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastTS := tl.wall(packets[len(packets)-1].PTS)
+	lastIndex := int((lastTS.Sub(fixtureStart)*fixtureFPS + time.Second/2) / time.Second)
+
+	if _, err := env.svc.Frame(context.Background(), rec.RecordingID, lastTS, "png", "nearest"); !errors.Is(err, ErrNotCovered) {
+		t.Fatalf("frame %d at the truncated tail: got %v, want ErrNotCovered", lastIndex, err)
+	}
+	media, err := env.svc.Frame(context.Background(), rec.RecordingID, frameTS(lastIndex-1), "png", "exact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pixels(t, media.Path, "") != referenceFrame(t, fixture(t, 0), lastIndex-1) {
+		t.Fatalf("frame %d before the truncated tail is corrupt", lastIndex-1)
+	}
+	if _, err := env.svc.Frame(context.Background(), rec.RecordingID, frameTS(fixtureFrames-1), "png", "nearest"); !errors.Is(err, ErrNotCovered) {
+		t.Fatalf("frame beyond the truncated tail: got %v, want ErrNotCovered", err)
+	}
+	if _, err := env.svc.Clip(context.Background(), rec.RecordingID, frameTS(0), lastTS.Sub(frameTS(0)), "mp4"); !errors.Is(err, ErrNotCovered) {
+		t.Fatalf("clip ending at the truncated tail: got %v, want ErrNotCovered", err)
+	}
+}
+
 // TestSearchLimit shows that a frame or clip whose keyframe lies more than
 // SearchLimit before it fails fast instead of reading from the recording start.
 func TestSearchLimit(t *testing.T) {
