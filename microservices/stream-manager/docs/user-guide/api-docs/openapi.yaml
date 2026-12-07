@@ -29,7 +29,7 @@ paths:
     get:
       tags: [Service]
       summary: Service status
-      description: Reports service status and the running build's version, build number, and build date.
+      description: Returns service health, build details, and cleanup status.
       responses:
         '200':
           description: Service status and build details.
@@ -475,7 +475,7 @@ paths:
     delete:
       tags: [Recording Storage APIs]
       summary: Delete a record
-      description: Deletes metadata first, then attempts media deletion. Metadata deletion failure returns 503 and keeps the media. Media deletion failure or an active extraction still returns 200. Deleting again, or reading a deleted record, returns 404.
+      description: Deletes metadata first, then attempts media deletion, including frames and clips. Metadata deletion failure returns 503 and keeps the media. Media deletion failure or an active extraction still returns 200. Deleting again, or reading a deleted record, returns 404.
       parameters:
         - $ref: '#/components/parameters/RecordingId'
       responses:
@@ -803,7 +803,7 @@ paths:
     get:
       tags: [Retrieval APIs]
       summary: Gets a produced frame or clip
-      description: Serves a derived frame or clip. Derived media does not expire. Recording expiry does not affect it, but deleting the recording removes it. expiry_ts is always null.
+      description: Serves a frame or clip. Recording expiry and deletion remove its frames and clips. expiry_ts is null when the recording has no expiry.
       parameters:
         - $ref: '#/components/parameters/RecordingId'
         - name: file
@@ -817,7 +817,11 @@ paths:
           description: The frame or clip bytes.
           headers:
             Cache-Control:
-              description: Always private, no-cache.
+              description: private, max-age=<seconds until expiry_ts>; private, no-cache when there is no expiry.
+              schema:
+                type: string
+            Expires:
+              description: The recording's expiry_ts in HTTP date format. Omitted when the recording has no expiry.
               schema:
                 type: string
             X-Content-Type-Options:
@@ -838,7 +842,7 @@ paths:
                 type: string
                 format: binary
         '404':
-          description: The recording is unknown, or the frame or clip file is missing. Missing frame files return frame_not_found; missing clip files return clip_not_found.
+          description: The recording is missing or past its expiry_ts, or the frame or clip file is missing. Missing or expired recordings return recording_not_found; missing frame files return frame_not_found; missing clip files return clip_not_found.
           content:
             application/json:
               schema:
@@ -1080,7 +1084,7 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: When retrieval becomes unavailable. It is null unless the deployment sets an expiry.
+          description: Time when the recording expires. Set when the recording ends, or null if it does not expire.
         error_detail:
           type: string
           nullable: true
@@ -1129,12 +1133,12 @@ components:
           description: The exclusive end bound of the requested clip interval (requested_start_ts plus duration), not the last frame timestamp; null for a single frame.
         url:
           type: string
-          description: An origin-relative path that serves the produced file via GET /media/{recording-id}/{file}. It never points at the original recording.
+          description: An origin-relative path that serves the produced file via GET /media/{recording-id}/{file} until expiry_ts. It never points at the original recording.
         expiry_ts:
           type: string
           format: date-time
           nullable: true
-          description: Always null. Frames and clips do not expire. Deleting the recording removes them.
+          description: Time when url stops working, matching the recording's expiry_ts. Null when the recording has no expiry.
       example:
         recording_id: rec-2
         sensor_id: cam-07
@@ -1252,6 +1256,34 @@ components:
         id: rec-2
         deleted: true
 
+    CleanupStatus:
+      type: object
+      required: [enabled, next_run, last_run, last_bytes_freed]
+      properties:
+        enabled:
+          type: boolean
+          description: True when cleanup has a schedule, false when off.
+        next_run:
+          type: string
+          format: date-time
+          nullable: true
+          description: Next run time in UTC, or null when off or stopped.
+        last_run:
+          type: string
+          format: date-time
+          nullable: true
+          description: Start time of the last finished run in UTC, or null before the first run finishes or when off.
+        last_bytes_freed:
+          type: integer
+          format: int64
+          nullable: true
+          description: Storage freed (in bytes) by the last finished run, or null before the first run finishes or when off.
+      example:
+        enabled: true
+        next_run: '2026-09-17T03:00:00Z'
+        last_run: '2026-09-16T03:00:00Z'
+        last_bytes_freed: 10485760
+
     Status:
       type: object
       properties:
@@ -1263,8 +1295,15 @@ components:
           type: string
         build_date:
           type: string
+        cleanup:
+          $ref: '#/components/schemas/CleanupStatus'
       example:
         status: ok
         version: v0.1.0
         build_number: '42'
         build_date: '2026-09-16T00:00:00+0000'
+        cleanup:
+          enabled: true
+          next_run: '2026-09-17T03:00:00Z'
+          last_run: '2026-09-16T03:00:00Z'
+          last_bytes_freed: 10485760

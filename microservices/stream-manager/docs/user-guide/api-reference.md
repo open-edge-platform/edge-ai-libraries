@@ -150,7 +150,7 @@ One record is one recording of one sensor.
 | `size_bytes` | integer, nullable | Size of the finished media; `null` until `ready`. |
 | `metadata` | object | Whatever metadata the caller supplied, or `{}` if none was. |
 | `creation_ts` | string (date-time) | Record creation time. |
-| `expiry_ts` | string (date-time), nullable | When retrieval becomes unavailable. It is `null` unless the deployment sets an expiry. |
+| `expiry_ts` | string (date-time), nullable | Time when the recording expires. Set when the recording ends, or `null` if it does not expire. See [Recording Cleanup](./cleanup.md). |
 | `error_detail` | string, nullable | A short reason. It is present when `state` is `failed`. It is also present when `state` is `ready` and the storage quota stopped the recording early. |
 
 ```json
@@ -182,8 +182,8 @@ media.
 | `requested_end_ts` | string (date-time), nullable | Requested end time (exclusive); `null` for a single frame. |
 | `start_ts` | string (date-time) | Actual time of the returned frame, or first frame of the clip. It can be earlier than `requested_start_ts` because clips start at a keyframe. |
 | `end_ts` | string (date-time), nullable | Exclusive end bound of the requested clip interval (`requested_start_ts` + duration); it is not the timestamp of the last frame. `null` for a single frame. |
-| `url` | string | Origin-relative path that serves the file via [`GET /media/{recording-id}/{file}`](#get-produced-media). |
-| `expiry_ts` | string (date-time), nullable | Always `null`. Frames and clips do not expire. Deleting the recording removes them. |
+| `url` | string | Origin-relative path that serves the file via [`GET /media/{recording-id}/{file}`](#get-produced-media) until `expiry_ts`. |
+| `expiry_ts` | string (date-time), nullable | Time when `url` stops working, matching the recording's `expiry_ts`. `null` when the recording has no expiry. |
 
 ### Deletion
 
@@ -207,7 +207,18 @@ Returned by `DELETE /streams/{stream-id}` and `DELETE /records/{recording-id}`.
 
 `GET /status`
 
-Reports service status and the running build's version, build number, and build date.
+Returns service health, build details, and cleanup status.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `status` | string | Service health status (`ok`). |
+| `version` | string | Build version. |
+| `build_number` | string | Build number. |
+| `build_date` | string | Build timestamp. |
+| `cleanup.enabled` | boolean | `true` when cleanup has a schedule, `false` when off. |
+| `cleanup.next_run` | string (date-time), nullable | Next run time in UTC, or `null` when off or stopped. |
+| `cleanup.last_run` | string (date-time), nullable | Start time of the last finished run in UTC, or `null` before the first run finishes or when off. |
+| `cleanup.last_bytes_freed` | integer, nullable | Storage freed (in bytes) by the last finished run, or `null` before the first run finishes or when off. |
 
 ```bash
 curl -i http://localhost:8080/v1/status
@@ -221,7 +232,13 @@ Content-Type: application/json
   "status": "ok",
   "version": "v0.1.0",
   "build_number": "42",
-  "build_date": "2026-09-16T00:00:00+0000"
+  "build_date": "2026-09-16T00:00:00+0000",
+  "cleanup": {
+    "enabled": true,
+    "next_run": "2026-09-17T03:00:00Z",
+    "last_run": "2026-09-16T03:00:00Z",
+    "last_bytes_freed": 10485760
+  }
 }
 ```
 
@@ -764,7 +781,7 @@ Content-Type: application/json
   "size_bytes": null,
   "metadata": {},
   "creation_ts": "2026-09-16T09:12:03.600000000Z",
-  "expiry_ts": null,
+  "expiry_ts": "2026-09-23T09:12:03.600000000Z",
   "error_detail": "recording interrupted by service restart"
 }
 ```
@@ -778,7 +795,7 @@ Content-Type: application/json
 
 `DELETE /records/{recording-id}`
 
-Deletes the record's metadata first, then attempts to delete its media. If metadata
+Deletes the record's metadata first, then attempts to delete its media, including its frames and clips. If metadata
 deletion fails, the request returns `503` and the media stays unchanged.
 If media deletion fails or an extraction still uses the media, the request returns
 `200`. Deleting again, or reading the deleted recording, returns `404`.
@@ -951,7 +968,10 @@ curl "http://localhost:8080/v1/retrieve/rec-2/clip?start_ts=2026-09-16T09:12:00.
 
 `GET /media/{recording-id}/{file}`
 
-Serves a derived frame or clip. Derived media does not expire. Recording expiry does not affect it, but deleting the recording removes it. `expiry_ts` is always `null`.
+Serves the bytes of a frame or clip named by a `MediaResult`'s `url`. The file stays
+available until its recording expires or is deleted. Recording expiry and deletion
+remove its frames and clips. `expiry_ts` is `null` when the recording has no expiry.
+See [Recording Cleanup](./cleanup.md).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -972,7 +992,7 @@ X-Content-Type-Options: nosniff
 | Status | `error_code` | Meaning |
 | --- | --- | --- |
 | 200 | — | The frame or clip bytes (`image/jpeg`, `image/png`, or `video/mp4`). |
-| 404 | `recording_not_found` / `frame_not_found` / `clip_not_found` | Unknown recording, or the frame or clip file is missing. |
+| 404 | `recording_not_found` / `frame_not_found` / `clip_not_found` | Unknown or expired recording, or the frame or clip file is missing. |
 
 ---
 
@@ -984,7 +1004,7 @@ X-Content-Type-Options: nosniff
 | `invalid_selector` | 400 | `stream_id` in `POST /records/start` is missing or malformed. |
 | `invalid_timestamp` | 400 | A timestamp is malformed or out of range. A `start_ts` in `POST /records/start` that is in the future according to the server clock also uses this code. A missing `start_ts` there returns `invalid_request`. |
 | `stream_not_found` | 404 | The stream is unknown or has been detached. |
-| `recording_not_found` | 404 | The recording is unknown or has been deleted. |
+| `recording_not_found` | 404 | The recording is unknown, expired, or deleted. |
 | `frame_not_found` | 404 | The requested frame is not covered, no frame is within 1 ms of the requested time (`match=exact`), no decodable frame is available for the requested time, or a frame file is missing. |
 | `clip_not_found` | 404 | The requested clip interval is not covered, no clip is available for the requested interval, or a clip file is missing. |
 | `not_acceptable` | 406 | The `Accept` header cannot be satisfied. |
