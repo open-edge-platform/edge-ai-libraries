@@ -410,9 +410,6 @@ func TestDeleteExpiredMetadata(t *testing.T) {
 			t.Fatalf("DeleteExpiredMetadata(%s) = (%v, %v), want (false, nil)", id, deleted, err)
 		}
 	}
-	if deleted, err := metadata.DeleteExpiredMetadata(ctx, expiredReady.RecordingID, time.Time{}); err != nil || deleted {
-		t.Fatalf("zero now: (%v, %v), want (false, nil)", deleted, err)
-	}
 	for _, rec := range []model.Recording{expiredReady, expiredExact} {
 		deleted, err := metadata.DeleteExpiredMetadata(ctx, rec.RecordingID, now)
 		if err != nil || !deleted {

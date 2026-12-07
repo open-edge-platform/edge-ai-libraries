@@ -186,9 +186,6 @@ func (s *MetadataStore) DeleteMetadata(ctx context.Context, id string) error {
 // DeleteExpiredMetadata deletes a finished recording row if it has expired.
 // It reports whether a row was deleted.
 func (s *MetadataStore) DeleteExpiredMetadata(ctx context.Context, id string, now time.Time) (bool, error) {
-	if now.IsZero() {
-		return false, nil
-	}
 	result := s.db.WithContext(ctx).
 		Where("recording_id = ? AND state NOT IN ('recording', 'finalizing') AND expiry_ts IS NOT NULL AND expiry_ts <= ?", id, now.UnixNano()).
 		Delete(&model.Recording{})
