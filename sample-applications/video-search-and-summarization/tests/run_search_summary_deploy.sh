@@ -39,6 +39,7 @@ export POSTGRES_USER="${POSTGRES_USER:-postgres}"
 export RABBITMQ_USER="${RABBITMQ_USER:-rabbitmq}"
 export CONFIRM="${CONFIRM:-yes}"
 
+
 export HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-300}"
 
 # Order matters: clean first, create .env, build images, then deploy and verify.
