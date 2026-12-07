@@ -882,15 +882,7 @@ func TestScheduleEmptyAndInvalid(t *testing.T) {
 	})
 }
 
-func setMinimumClock(t *testing.T, tm time.Time) {
-	t.Helper()
-	prev := minimumClock
-	minimumClock = tm
-	t.Cleanup(func() { minimumClock = prev })
-}
-
 func TestCronScheduleAndShutdown(t *testing.T) {
-	setMinimumClock(t, time.Date(1999, 1, 1, 0, 0, 0, 0, time.UTC))
 	synctest.Test(t, func(t *testing.T) {
 		metadata := &emptyMetadata{}
 		svc, err := NewService(metadata, emptyMedia{}, "0 3 * * *")
@@ -932,7 +924,6 @@ func TestCronScheduleAndShutdown(t *testing.T) {
 }
 
 func TestCronOverlapSkip(t *testing.T) {
-	setMinimumClock(t, time.Date(1999, 1, 1, 0, 0, 0, 0, time.UTC))
 	var output bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
@@ -980,7 +971,6 @@ func TestCronOverlapSkip(t *testing.T) {
 }
 
 func TestCronLateStartWarning(t *testing.T) {
-	setMinimumClock(t, time.Date(1999, 1, 1, 0, 0, 0, 0, time.UTC))
 	var output bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
@@ -1012,13 +1002,9 @@ func TestCronLateStartWarning(t *testing.T) {
 	}
 }
 
-func TestClockGuardSkipsRun(t *testing.T) {
-	setMinimumClock(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	var output bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
-	defer slog.SetDefault(previous)
-
+// TestUnsyncedClockStillDeletesExpired covers a device whose clock never syncs and
+// still reads 2000: recordings that really expired are deleted on schedule.
+func TestUnsyncedClockStillDeletesExpired(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "storage")
 		metadata, err := storage.OpenMetadataStore(dir)
@@ -1061,17 +1047,13 @@ func TestClockGuardSkipsRun(t *testing.T) {
 		time.Sleep(time.Minute)
 		synctest.Wait()
 
-		if _, err := metadata.GetMetadataByRecordingID(ctx, id); err != nil {
-			t.Fatalf("clock-guarded run deleted metadata: %v", err)
+		if _, err := metadata.GetMetadataByRecordingID(ctx, id); !errors.Is(err, storage.ErrNotFound) {
+			t.Fatalf("expired metadata remained: %v", err)
 		}
-		if _, err := os.Stat(filename); err != nil {
-			t.Fatalf("clock-guarded run deleted media: %v", err)
+		if _, err := os.Stat(filename); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expired media remained: %v", err)
 		}
 	})
-
-	if !strings.Contains(output.String(), "skipping cleanup run: system clock is earlier than minimum date") {
-		t.Fatalf("expected clock guard warning log, got: %s", output.String())
-	}
 }
 
 func TestServiceStatus(t *testing.T) {
@@ -1088,35 +1070,9 @@ func TestServiceStatus(t *testing.T) {
 		}
 	})
 
-	// Clock-guard skip advances next_run without changing last_run or last_bytes_freed.
-	setMinimumClock(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	synctest.Test(t, func(t *testing.T) {
-		svc, err := NewService(&emptyMetadata{}, emptyMedia{}, "0 3 * * *")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = svc.Close() }()
-
-		initial := svc.Status()
-		wantFirstNext := time.Date(2000, 1, 1, 3, 0, 0, 0, time.UTC)
-		if !initial.Enabled || initial.NextRun == nil || !initial.NextRun.Equal(wantFirstNext) ||
-			initial.LastRun != nil || initial.LastBytesFreed != nil {
-			t.Fatalf("unexpected initial status: %+v", initial)
-		}
-
-		time.Sleep(3 * time.Hour)
-		synctest.Wait()
-		skipped := svc.Status()
-		wantSecondNext := time.Date(2000, 1, 2, 3, 0, 0, 0, time.UTC)
-		if !skipped.Enabled || skipped.NextRun == nil || !skipped.NextRun.Equal(wantSecondNext) ||
-			skipped.LastRun != nil || skipped.LastBytesFreed != nil {
-			t.Fatalf("clock-guard skip altered last_run/last_bytes_freed: %+v", skipped)
-		}
-	})
-
 	// Enabled schedule after a real run reports last_run, last_bytes_freed, and next_run.
 	synctest.Test(t, func(t *testing.T) {
-		// Advance past minimumClock (2026-01-01 UTC) before starting the service.
+		// Start at 2026-06-01 UTC so the expected run times are easy to read.
 		time.Sleep(time.Until(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)))
 
 		dir := filepath.Join(t.TempDir(), "storage")
@@ -1200,45 +1156,31 @@ func TestServiceStatus(t *testing.T) {
 }
 
 func TestSchedulerStopsWhenNextRunIsUnreachable(t *testing.T) {
-	cases := []struct {
-		name         string
-		minimumClock time.Time
-		wantSweeps   int64
-	}{
-		{name: "after sweep", minimumClock: time.Date(1999, 1, 1, 0, 0, 0, 0, time.UTC), wantSweeps: 1},
-		{name: "after clock guard skip", minimumClock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			setMinimumClock(t, tc.minimumClock)
-			synctest.Test(t, func(t *testing.T) {
-				metadata := &emptyMetadata{}
-				ctx, cancel := context.WithCancel(context.Background())
-				next := time.Now().Add(time.Minute)
-				svc := &Service{
-					metadata: metadata, media: emptyMedia{}, schedule: Schedule{expr: "0 0 30 2 *"},
-					cancel: cancel, done: make(chan struct{}), enabled: true, nextRun: &next,
-				}
-				go svc.run(ctx, next)
-				defer func() { _ = svc.Close() }()
+	synctest.Test(t, func(t *testing.T) {
+		metadata := &emptyMetadata{}
+		ctx, cancel := context.WithCancel(context.Background())
+		next := time.Now().Add(time.Minute)
+		svc := &Service{
+			metadata: metadata, media: emptyMedia{}, schedule: Schedule{expr: "0 0 30 2 *"},
+			cancel: cancel, done: make(chan struct{}), enabled: true, nextRun: &next,
+		}
+		go svc.run(ctx, next)
+		defer func() { _ = svc.Close() }()
 
-				time.Sleep(time.Minute)
-				synctest.Wait()
-				select {
-				case <-svc.done:
-				default:
-					t.Fatal("scheduler kept running without a next run time")
-				}
-				if got := metadata.calls.Load(); got != tc.wantSweeps {
-					t.Fatalf("sweeps = %d, want %d", got, tc.wantSweeps)
-				}
-				st := svc.Status()
-				if st.NextRun != nil || (st.LastRun != nil) != (tc.wantSweeps > 0) {
-					t.Fatalf("unexpected status after stop: %+v", st)
-				}
-			})
-		})
-	}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		select {
+		case <-svc.done:
+		default:
+			t.Fatal("scheduler kept running without a next run time")
+		}
+		if got := metadata.calls.Load(); got != 1 {
+			t.Fatalf("sweeps = %d, want 1", got)
+		}
+		if st := svc.Status(); st.NextRun != nil || st.LastRun == nil {
+			t.Fatalf("unexpected status after stop: %+v", st)
+		}
+	})
 }
 
 type partialListMedia struct{ emptyMedia }

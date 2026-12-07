@@ -286,7 +286,7 @@ func TestStreamRoutes(t *testing.T) {
 func TestScheduledCleanupViaRouter(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	synctest.Test(t, func(t *testing.T) {
-		// Advance past minimumClock (2026-01-01 UTC) so the scheduled run is not skipped.
+		// Start at 2026-06-01 UTC so the expected run times are easy to read.
 		time.Sleep(time.Until(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)))
 		storageDir := filepath.Join(t.TempDir(), "recordings")
 		metadata, err := storage.OpenMetadataStore(storageDir)

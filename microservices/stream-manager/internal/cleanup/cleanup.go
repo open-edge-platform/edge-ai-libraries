@@ -21,9 +21,6 @@ const (
 	maxSummaryErrors = 10
 )
 
-// minimumClock is the earliest wall-clock time allowed for scheduled cleanup runs.
-var minimumClock = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-
 // MediaRemover lists and removes recording media directories.
 type MediaRemover interface {
 	ListMedia(ctx context.Context) (map[string]string, error)
@@ -136,25 +133,16 @@ func (s *Service) run(ctx context.Context, next time.Time) {
 		case <-timer.C:
 		}
 		started := time.Now().UTC()
-		var lastRun *time.Time
-		var lastBytesFreed *int64
+		freed, _ := s.sweep(ctx, started)
+		if ctx.Err() != nil {
+			return
+		}
 		var missed time.Time
 		var err error
-		if started.Before(minimumClock) {
-			slog.WarnContext(ctx, "skipping cleanup run: system clock is earlier than minimum date",
-				"now", started, "minimum_clock", minimumClock)
-			next, _, err = s.nextAfter(next, started)
-		} else {
-			freed, _ := s.sweep(ctx, started)
-			if ctx.Err() != nil {
-				return
-			}
-			lastRun, lastBytesFreed = &started, &freed
-			next, missed, err = s.nextAfter(next, time.Now().UTC())
-		}
+		next, missed, err = s.nextAfter(next, time.Now().UTC())
 		if err != nil {
 			slog.ErrorContext(ctx, "stopping scheduled cleanup: cannot find next run time", "error", err)
-			s.updateStatus(nil, lastRun, lastBytesFreed)
+			s.updateStatus(nil, started, freed)
 			return
 		}
 		switch {
@@ -166,7 +154,7 @@ func (s *Service) run(ctx context.Context, next time.Time) {
 			slog.WarnContext(ctx, "cleanup run started late; skipping missed schedule",
 				"started", started, "missed_run", missed, "next_run", next)
 		}
-		s.updateStatus(&next, lastRun, lastBytesFreed)
+		s.updateStatus(&next, started, freed)
 		timer.Reset(time.Until(next))
 	}
 }
@@ -183,15 +171,13 @@ func (s *Service) nextAfter(previous, now time.Time) (next, missed time.Time, er
 	return next, missed, err
 }
 
-// updateStatus stores the next run time (nil when scheduling stopped) and,
-// when lastRun is not nil, the completed run summary in one update.
-func (s *Service) updateStatus(next, lastRun *time.Time, lastBytesFreed *int64) {
+// updateStatus stores the completed run summary and the next run time (nil when
+// scheduling stopped) in one update.
+func (s *Service) updateStatus(next *time.Time, lastRun time.Time, lastBytesFreed int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.nextRun = copyTimePtr(next)
-	if lastRun != nil {
-		s.lastRun, s.lastBytesFreed = lastRun, lastBytesFreed
-	}
+	s.lastRun, s.lastBytesFreed = &lastRun, &lastBytesFreed
 }
 
 func (s *Service) sweep(ctx context.Context, now time.Time) (freed int64, result error) {
