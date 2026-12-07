@@ -87,7 +87,7 @@ func TestSweepSummary(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
 			defer slog.SetDefault(previous)
 
-			err := e.service.sweep(ctx, now)
+			_, err := e.service.sweep(ctx, now)
 			if (err != nil) != (tc.failed > 0 || tc.status == "cancelled") {
 				t.Fatalf("unexpected sweep error: %v", err)
 			}
@@ -330,7 +330,7 @@ func TestCleanupProtectsRecordingCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(filename)); err != nil {
@@ -342,14 +342,14 @@ func TestCleanupProtectsRecordingCreation(t *testing.T) {
 	if _, _, err := e.media.PutMedia(ctx, uri); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filename); err != nil {
 		t.Fatalf("unfinished recording source was deleted: %v", err)
 	}
 	release()
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(filename)); !errors.Is(err, os.ErrNotExist) {
@@ -361,7 +361,7 @@ func TestCleanupProtectsRecordingCreation(t *testing.T) {
 		if _, err := e.metadata.UpdateMetadata(ctx, rec.RecordingID, rec); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.service.sweep(ctx, now); err != nil {
+		if _, err := e.service.sweep(ctx, now); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(file); err != nil {
@@ -401,7 +401,7 @@ func TestLegacyDerivedOrphanRemovedAfterRestart(t *testing.T) {
 		media:    &testMedia{MediaStore: media},
 		service:  &Service{metadata: metadata, media: media},
 	}
-	if err := reopened.service.sweep(ctx, now.Add(30*24*time.Hour)); err != nil {
+	if _, err := reopened.service.sweep(ctx, now.Add(30*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(filename)); !errors.Is(err, os.ErrNotExist) {
@@ -441,7 +441,7 @@ func TestCleanupRechecksOrphanCandidate(t *testing.T) {
 		}
 		release()
 	}
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filename); err != nil {
@@ -472,7 +472,7 @@ func TestCleanupExpiryAndQuota(t *testing.T) {
 	if err := e.metadata.DeleteMetadata(ctx, orphan.RecordingID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	for _, rec := range expired {
@@ -498,7 +498,7 @@ func TestCleanupExpiryAndQuota(t *testing.T) {
 	if got := e.media.UsedBytes(); got != wantUsage {
 		t.Fatalf("expired and orphan quota not reclaimed: got %d, want %d", got, wantUsage)
 	}
-	if err := e.service.sweep(ctx, now.Add(7*24*time.Hour)); err != nil {
+	if _, err := e.service.sweep(ctx, now.Add(7*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	e.assertDerivedAvailable(t, forever.RecordingID)
@@ -519,7 +519,7 @@ func TestCleanupRetries(t *testing.T) {
 	keptDerived := e.derived(t, forever, now.Add(-48*time.Hour))
 
 	e.metadata.deleteErr = errors.New("metadata unavailable")
-	if err := e.service.sweep(ctx, now); !errors.Is(err, e.metadata.deleteErr) {
+	if _, err := e.service.sweep(ctx, now); !errors.Is(err, e.metadata.deleteErr) {
 		t.Fatalf("metadata failure not reported: %v", err)
 	}
 	if _, err := e.metadata.GetMetadataByRecordingID(ctx, expired.RecordingID); err != nil {
@@ -538,7 +538,7 @@ func TestCleanupRetries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.metadata.GetMetadataByRecordingID(ctx, expired.RecordingID); !errors.Is(err, storage.ErrNotFound) {
@@ -550,7 +550,7 @@ func TestCleanupRetries(t *testing.T) {
 		}
 	}
 	release()
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{filename, derived} {
@@ -564,7 +564,7 @@ func TestCleanupRetries(t *testing.T) {
 	expired2, filename2 := e.seed(t, &now)
 	derived2 := e.derived(t, expired2, now)
 	e.media.deleteErr = errors.New("media unavailable")
-	if err := e.service.sweep(ctx, now); !errors.Is(err, e.media.deleteErr) {
+	if _, err := e.service.sweep(ctx, now); !errors.Is(err, e.media.deleteErr) {
 		t.Fatalf("media failure not reported: %v", err)
 	}
 	if _, err := e.metadata.GetMetadataByRecordingID(ctx, expired2.RecordingID); !errors.Is(err, storage.ErrNotFound) {
@@ -576,7 +576,7 @@ func TestCleanupRetries(t *testing.T) {
 		}
 	}
 	e.media.deleteErr = nil
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.metadata.GetMetadataByRecordingID(ctx, expired2.RecordingID); !errors.Is(err, storage.ErrNotFound) {
@@ -633,7 +633,7 @@ func TestOrphanCleanupFailsClosed(t *testing.T) {
 	e := newTestEnv(t)
 	rec, filename := e.seed(t, nil)
 	e.metadata.readErr = errors.New("metadata unavailable")
-	if err := e.service.sweep(context.Background(), time.Now()); !errors.Is(err, e.metadata.readErr) {
+	if _, err := e.service.sweep(context.Background(), time.Now()); !errors.Is(err, e.metadata.readErr) {
 		t.Fatalf("lookup error not reported: %v", err)
 	}
 	if _, err := os.Stat(filename); err != nil {
@@ -645,7 +645,7 @@ func TestOrphanCleanupFailsClosed(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := e.service.sweep(ctx, time.Now()); !errors.Is(err, context.Canceled) {
+	if _, err := e.service.sweep(ctx, time.Now()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation not reported: %v", err)
 	}
 }
@@ -665,7 +665,7 @@ func TestOrphanPassSkipsKnownRecordingsBeforeLock(t *testing.T) {
 	future := now.Add(time.Hour)
 	e.seed(t, &future)
 
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if e.media.eligibleCalls != 0 {
@@ -676,7 +676,7 @@ func TestOrphanPassSkipsKnownRecordingsBeforeLock(t *testing.T) {
 	if err := e.metadata.DeleteMetadata(ctx, orphan.RecordingID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.service.sweep(ctx, now); err != nil {
+	if _, err := e.service.sweep(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if e.media.eligibleCalls != 1 {
@@ -749,7 +749,7 @@ func TestOrphanSweepIsolatesBadDirectoriesAndSymlinks(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(badDir, 0o700) })
 	}
 
-	err := e.service.sweep(ctx, now)
+	_, err := e.service.sweep(ctx, now)
 	if badID != "" {
 		if err == nil || !strings.Contains(err.Error(), badID) {
 			t.Fatalf("expected error naming unreadable dir %s, got %v", badID, err)
@@ -779,7 +779,7 @@ func TestOrphanSweepIsolatesBadDirectoriesAndSymlinks(t *testing.T) {
 		if err := os.Chmod(badDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.service.sweep(ctx, now); err != nil {
+		if _, err := e.service.sweep(ctx, now); err != nil {
 			t.Fatalf("sweep after fixing permissions failed: %v", err)
 		}
 		if _, err := os.Stat(badDir); !errors.Is(err, os.ErrNotExist) {
@@ -802,7 +802,7 @@ func TestSweepSummaryBoundsErrors(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
 	defer slog.SetDefault(previous)
 
-	if err := e.service.sweep(ctx, now); err == nil {
+	if _, err := e.service.sweep(ctx, now); err == nil {
 		t.Fatal("expected sweep error")
 	}
 	type logSummary struct {

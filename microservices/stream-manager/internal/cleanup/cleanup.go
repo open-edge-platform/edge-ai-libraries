@@ -145,7 +145,7 @@ func (s *Service) run(ctx context.Context, next time.Time) {
 				"now", started, "minimum_clock", minimumClock)
 			next, _, err = s.nextAfter(next, started)
 		} else {
-			freed, _ := s.runSweep(ctx, started)
+			freed, _ := s.sweep(ctx, started)
 			if ctx.Err() != nil {
 				return
 			}
@@ -194,12 +194,7 @@ func (s *Service) updateStatus(next, lastRun *time.Time, lastBytesFreed *int64) 
 	}
 }
 
-func (s *Service) sweep(ctx context.Context, now time.Time) error {
-	_, err := s.runSweep(ctx, now)
-	return err
-}
-
-func (s *Service) runSweep(ctx context.Context, now time.Time) (freed int64, result error) {
+func (s *Service) sweep(ctx context.Context, now time.Time) (freed int64, result error) {
 	started := time.Now()
 	stats := &sweepStats{}
 	defer func() {
