@@ -2668,8 +2668,11 @@ configure_realsense ()
             noble)
                 rs_ros_package=ros-jazzy-librealsense2
             ;;
+            resolute)
+                rs_ros_package=ros-lyrical-librealsense2
+            ;;
             *)
-                echo "RealSense ROS support requires Ubuntu jammy or noble." 1>&2;
+                echo "RealSense ROS support requires Ubuntu jammy, noble, or resolute." 1>&2;
                 return 3
             ;;
         esac;
@@ -3948,7 +3951,7 @@ debian_55_remove_realsense ()
 { 
     configure_realsense;
     local package owned_packages=();
-    for package in librealsense2 librealsense2-dkms librealsense2-utils librealsense2-dev librealsense2-gl librealsense2-udev-rules ros-humble-librealsense2 ros-jazzy-librealsense2;
+    for package in librealsense2 librealsense2-dkms librealsense2-utils librealsense2-dev librealsense2-gl librealsense2-udev-rules ros-humble-librealsense2 ros-jazzy-librealsense2 ros-lyrical-librealsense2;
     do
         if [ "$(ensure_prop get "installed/realsense/packages/$package")" = true ]; then
             owned_packages+=("$package");
