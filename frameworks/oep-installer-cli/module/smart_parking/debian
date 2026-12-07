@@ -74,6 +74,7 @@ debian_90_start_smart_parking () {
   [[ " ${*,,} " != *" --$device "* ]] || echo "$device" > "$workspace"/.device
 
   cd "$workspace"/metro-vision-ai-app-recipe
+  echo "@@STEP Starting Smart Parking"
   docker compose up -d
 
   local start_time=$SECONDS elapsed

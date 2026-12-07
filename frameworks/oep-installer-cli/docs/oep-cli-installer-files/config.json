@@ -242,6 +242,17 @@
           "remove": true
         },
         {
+          "label": "Enterprise Data Intelligence",
+          "value": "enterprise_data_intelligence",
+          "supports": {
+            "PROFILE": [
+              "metro_ai_suite"
+            ]
+          },
+          "startStop": true,
+          "remove": true
+        },
+        {
           "label": "Image Based Video Search",
           "value": "image_based_video_search",
           "supports": {
@@ -331,6 +342,17 @@
             "--cpu",
             "--npu"
           ]
+        },
+        {
+          "label": "Smart Corridor",
+          "value": "smart_corridor",
+          "supports": {
+            "PROFILE": [
+              "metro_ai_suite"
+            ]
+          },
+          "startStop": true,
+          "remove": true
         },
         {
           "label": "Smart Intersection",
@@ -1207,6 +1229,10 @@
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-metro/agentic-smart-community/index.html"
             },
             {
+              "text": "Enterprise Data Intelligence",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/enterprise-data-intelligence/index.html"
+            },
+            {
               "text": "Image Based Video Search",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/image-based-video-search/index.html"
             },
@@ -1229,6 +1255,10 @@
             {
               "text": "Loitering Detection",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/loitering-detection/index.html"
+            },
+            {
+              "text": "Smart Corridor",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-corridor/index.html"
             },
             {
               "text": "Smart Intersection",
@@ -1279,6 +1309,10 @@
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-metro/agentic-smart-community/index.html"
             },
             {
+              "text": "Enterprise Data Intelligence",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/enterprise-data-intelligence/index.html"
+            },
+            {
               "text": "Image Based Video Search",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/image-based-video-search/index.html"
             },
@@ -1301,6 +1335,10 @@
             {
               "text": "Loitering Detection",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/loitering-detection/index.html"
+            },
+            {
+              "text": "Smart Corridor",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/smart-corridor/index.html"
             },
             {
               "text": "Smart Intersection",

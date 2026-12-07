@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function TestNodejsVersion {
+    param([string]$Details)
+
+    if ($Details -notmatch '^(\d+)\.(\d+)\.(\d+) x64$') { return $false }
+    $major = [int]$Matches[1]
+    $minor = [int]$Matches[2]
+    return ($major -eq 20 -and $minor -ge 19) -or ($major -eq 22 -and $minor -ge 12) -or $major -gt 22
+}
+
+function GetNodejsInstallation {
+    $candidates = @()
+    $installation = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Node.js' -Name InstallPath -ErrorAction SilentlyContinue
+    if ($null -ne $installation -and -not [string]::IsNullOrWhiteSpace($installation.InstallPath)) {
+        $candidates += Join-Path $installation.InstallPath 'node.exe'
+    }
+    $command = Get-Command node.exe -ErrorAction SilentlyContinue
+    if ($null -ne $command) { $candidates += $command.Source }
+    foreach ($executable in @($candidates | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { continue }
+        $details = @(& $executable --print 'process.versions.node + " " + process.arch' 2>&1)
+        if ($LASTEXITCODE -ne 0 -or ($details -join '').Trim() -notmatch '^(\d+)\.(\d+)\.(\d+) (x64|ia32|arm64)$') { continue }
+        $compatible = TestNodejsVersion -Details ($details -join '').Trim()
+        $npmPath = Join-Path (Split-Path -Parent $executable) 'npm.cmd'
+        return [pscustomobject]@{
+            Executable = $executable
+            Compatible = $compatible -and (Test-Path -LiteralPath $npmPath -PathType Leaf)
+        }
+    }
+    return $null
+}
+
+function Windows05InstallNodejs {
+    param(
+        [string[]]$Arguments
+    )
+
+    $installation = GetNodejsInstallation
+    $wasInstalled = $null -ne $installation
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    if ($wasInstalled -and $installation.Compatible -and -not $reinstall) {
+        Write-Output 'Compatible Node.js (64-bit) and npm are already installed. Skipping...'
+    }
+    else {
+        if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            throw 'winget is not available. Install or update Windows App Installer and retry installing nodejs.'
+        }
+        Write-Output '@@HIGHLIGHT Installing Node.js LTS 26.14.0 (64-bit) and npm'
+        $wingetArguments = @('install', '--id', 'OpenJS.NodeJS.LTS', '--exact', '--version', '26.14.0', '--architecture', 'x64', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        if ($reinstall) { $wingetArguments += '--force' }
+        if (-not $wasInstalled) {
+            EnsureProp -Operation Set -Key 'installed/nodejs/owned' -Value 'true'
+        }
+        $result = EnsureWinget -Elevated -ArgumentList $wingetArguments
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        if ($result.ExitCode -ne 0) {
+            throw ('winget failed to install Node.js LTS with exit code {0}.' -f $result.ExitCode)
+        }
+        $installation = GetNodejsInstallation
+        if ($null -eq $installation -or -not $installation.Compatible) {
+            throw 'winget completed but compatible Node.js (64-bit) and npm were not detected.'
+        }
+    }
+    $nodeDirectory = Split-Path -Parent $installation.Executable
+    $env:Path = (@($nodeDirectory) + @($env:Path -split ';' | Where-Object { $_ -and $_ -ne $nodeDirectory })) -join ';'
+}
+
+function Windows05RemoveNodejs {
+    param(
+        [string[]]$Arguments
+    )
+
+    if ((EnsureProp -Operation Get -Key 'installed/nodejs/owned') -ne 'true') {
+        Write-Output 'Node.js was not installed by nodejs. Leaving it unchanged.'
+        return
+    }
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        throw 'winget is not available; cannot remove Node.js installed by nodejs.'
+    }
+    $result = EnsureWinget -Elevated -ArgumentList @('uninstall', '--id', 'OpenJS.NodeJS.LTS', '--exact', '--scope', 'machine', '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
+    foreach ($line in $result.Output) { Write-Output ([string]$line) }
+    if ($result.ExitCode -ne 0) {
+        throw ('winget failed to remove Node.js LTS with exit code {0}.' -f $result.ExitCode)
+    }
+    EnsureProp -Operation Remove -Key 'installed/nodejs/owned'
+}
+
+function Windows05SbomNodejs {
+    param(
+        [string[]]$Arguments
+    )
+
+    EnsureSbomFormat -Key 'component' -Values @('nodejs')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('OpenJS.NodeJS.LTS')
+}

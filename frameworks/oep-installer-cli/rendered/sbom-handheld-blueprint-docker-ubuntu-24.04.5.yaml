@@ -1,7 +1,7 @@
 "schema-version": "1"
-"cli-version": "9a71a503844c0f6a4809450ad851397f55c141a9"
-"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/9a71a503844c0f6a4809450ad851397f55c141a9/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
-"cli-sha256": "f6a0e8f06984afa75ae562d228fb751adbed5a928d6f0579f8a82c41a7a06650"
+"cli-version": "7311ce39b8e73cd965f94c0dc6f9334526276730"
+"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/7311ce39b8e73cd965f94c0dc6f9334526276730/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
+"cli-sha256": "3ed6db60e40ff55f4d0cec685ba3cc7290c19e5f1a432f7cb3c820b1284813a3"
 "install-cmdline": ["openedge-cli","install","handheld_blueprint","--edgepack","--docker"]
 "module-list": ["handheld_blueprint"]
 ---

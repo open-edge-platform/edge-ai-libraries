@@ -56,6 +56,7 @@ debian_90_start_smart_nvr () {
   cd "$workspace"/smart-nvr
   ensure_container_namespace start smart_nvr $(ensure_container_parse_yaml docker/compose.yaml)
 
+  echo "@@STEP Starting Smart NVR"
   . setup.sh start
 
   ensure_prop set started/smart_nvr/stops "video_search_and_summarization"

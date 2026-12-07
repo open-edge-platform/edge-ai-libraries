@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+configure_smart_corridor () {
+  workspace="$(ensure_project_path)/smart-corridor"
+  version="$(ensure_parse_value_option version --version=release-2026.3.0 "$@")"
+  repository="https://github.com/open-edge-platform/metro-ai-suite.git"
+  used_ports=(80 443 1883 5432 8086 8888)
+  wait_timeout=300
+}
+
+verify_smart_corridor () {
+  local recipe="$workspace/metro-vision-ai-app-recipe"
+  local sample="$recipe/smart-corridor"
+  local video
+
+  grep -qx 'TOTAL_REMOTE_CHILD=0' "$recipe/.env" || {
+    echo "Smart Corridor is not configured for a single-machine deployment." >&2
+    return 1
+  }
+
+  [ -L "$sample/src/dlstreamer-pipeline-server/config.json" ] &&
+    [ "$(readlink "$sample/src/dlstreamer-pipeline-server/config.json")" = "config_sn_parent.json" ] || {
+      echo "Missing single-machine pipeline configuration." >&2
+      return 1
+    }
+
+  for video in \
+    intersection_4_1.ts intersection_4_2.ts intersection_4_3.ts intersection_4_4.ts \
+    intersection_5_1.ts intersection_5_2.ts intersection_5_3.ts intersection_5_4.ts; do
+    [ -s "$sample/src/dlstreamer-pipeline-server/videos/$video" ] || {
+      echo "Missing $video" >&2
+      return 1
+    }
+  done
+
+  for file in \
+    "$sample/src/dlstreamer-pipeline-server/models/intersection/openvino.xml" \
+    "$sample/src/dlstreamer-pipeline-server/models/intersection/openvino.bin" \
+    "$sample/src/secrets/supass"; do
+    [ -s "$file" ] || {
+      echo "Missing ${file##*/}" >&2
+      return 1
+    }
+  done
+}
+
+debian_90_profile_smart_corridor () {
+  echo "git curl gawk jq unzip edge_base docker_io"
+}
+
+debian_90_install_smart_corridor () {
+  configure_smart_corridor "$@"
+  if verify_smart_corridor && ! ensure_parse_reinstall "$@"; then
+    echo "Smart Corridor is installed." >&2
+  else
+    ensure_disk_size 10000
+    ensure_ports_open install smart_corridor "${used_ports[@]}"
+    ensure_git_export "$workspace" "$version" "$repository" metro-vision-ai-app-recipe
+
+    local recipe="$workspace/metro-vision-ai-app-recipe"
+    cd "$recipe"
+    if grep -q '^TOTAL_REMOTE_CHILD=' .env; then
+      sed -i 's/^TOTAL_REMOTE_CHILD=.*/TOTAL_REMOTE_CHILD=0/' .env
+    else
+      printf '\nTOTAL_REMOTE_CHILD=0\n' >> .env
+    fi
+
+    echo "@@STEP Setting up single-machine Smart Corridor"
+    ./install.sh smart-corridor "$(ensure_ip)"
+    verify_smart_corridor
+  fi
+
+  echo "@@HIGHLIGHT workspace: ${workspace/#"$HOME"/"~"}"
+  echo "@@HIGHLIGHT next: $installer_name start"
+}
+
+debian_90_start_smart_corridor () {
+  configure_smart_corridor "$@"
+  verify_smart_corridor || return 1
+  ensure_ports_open start smart_corridor "${used_ports[@]}"
+
+  local recipe="$workspace/metro-vision-ai-app-recipe"
+  ensure_container_namespace start smart_corridor $(ensure_container_parse_yaml "$recipe/docker-compose.yml")
+
+  cd "$recipe"
+  export SUPASS="$(< smart-corridor/src/secrets/supass)"
+  echo "@@STEP Starting Smart Corridor"
+  docker compose up -d
+
+  local start_time=$SECONDS ready=0
+  while (( SECONDS - start_time < wait_timeout )); do
+    if curl -kfsS https://localhost/api/pipelines/status -H "accept: application/json" >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    echo "Waiting for Smart Corridor services...elapsed $(( SECONDS - start_time )) seconds" >&2
+    sleep 5
+  done
+
+  if (( ready == 0 )); then
+    echo "Timed out waiting for Smart Corridor services." >&2
+    return 3
+  fi
+
+  echo "@@HIGHLIGHT URL: https://$(ensure_ip)"
+  echo "@@HIGHLIGHT admin password: $SUPASS"
+}
+
+debian_90_stop_smart_corridor () {
+  configure_smart_corridor "$@"
+  local recipe="$workspace/metro-vision-ai-app-recipe"
+  [ -f "$recipe/docker-compose.yml" ] || return 0
+
+  cd "$recipe" && {
+    docker compose down --remove-orphans || true
+    ensure_container_cleanup $(ensure_container_parse_yaml docker-compose.yml)
+  } || true
+}
+
+debian_90_remove_smart_corridor () {
+  configure_smart_corridor "$@"
+  local recipe="$workspace/metro-vision-ai-app-recipe"
+  if [ -f "$recipe/docker-compose.yml" ]; then
+    cd "$recipe"
+    docker compose down -v --remove-orphans || true
+    ensure_container_cleanup $(ensure_container_parse_yaml docker-compose.yml) || true
+  fi
+  ensure_rm "$workspace"
+}
