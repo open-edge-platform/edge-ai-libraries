@@ -66,7 +66,10 @@ vippet/
 ├── images.py             # Image set management
 ├── models.py             # In-memory read cache of the models/model_variants DB tables
 ├── orm_models.py         # SQLAlchemy ORM models (pipelines, benchmarks, models)
-├── database.py           # Async SQLAlchemy engine/session setup, schema creation
+├── database.py           # Async SQLAlchemy engine/session setup, init_db()
+├── db_migrations.py      # Startup migration: upgrade, adopt 2026.3 DBs, or back up and recreate
+├── alembic.ini           # Alembic configuration
+├── migrations/           # Alembic env.py, script template and versions/ (one file per migration)
 ├── db_seed.py            # Startup DB seeding from pipelines/*.yaml, benchmarks/*.yaml, models/*.yaml
 ├── resources.py          # Shared resource managers (labels, scripts, model-procs)
 ├── utils.py              # Generic helpers (ids, timestamps, slugify, ...)
@@ -112,6 +115,10 @@ A few invariants worth knowing:
   Adding or editing a model file therefore requires an image rebuild
   (`make build`) unless you are running with `compose.dev.yml`, which
   bind-mounts the whole `vippet/` source tree (a restart is then enough).
+- The database schema is managed by Alembic migrations, applied at startup.
+  Every change to `orm_models.py` needs a migration
+  (`make db-migration NAME="..."`); `make test` fails without one. See
+  [Database migrations](./database-migrations.md).
 
 ## Tech stack
 
@@ -151,6 +158,7 @@ Useful targets while iterating:
 | `make shell-model-download`  | Shell in `model-download`.                                  |
 | `make shell-metrics-manager` | Shell in `metrics-manager`.                                 |
 | `make generate_openapi`      | Regenerate the OpenAPI schema after changing routes/models. |
+| `make db-migration NAME=...` | Create a database migration after changing `orm_models.py`. |
 
 The API is exposed at `http://localhost:7860/api/v1/` and the
 auto-generated Swagger UI at `http://localhost:7860/docs`.
@@ -358,4 +366,5 @@ change, the most common cause is that one of these two steps was skipped.
 
 - [How to add a new pipeline](./new-pipeline.md)
 - [How to add a new element](./new-element.md)
+- [Database migrations](./database-migrations.md)
 - [ViPPET Backend architecture](../architecture/vippet-be.md)

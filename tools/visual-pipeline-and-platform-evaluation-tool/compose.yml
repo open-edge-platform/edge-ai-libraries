@@ -89,7 +89,9 @@ x-vippet: &vippet
     # sensor-manager runs with host networking (ONVIF WS-Discovery), so it is
     # reached through the host gateway instead of the compose network.
     SENSOR_MANAGER_URL: ${SENSOR_MANAGER_URL:-http://host.docker.internal:${SENSOR_MANAGER_PORT:-8090}}
-    # Database configuration (SQLite)
+    # Database configuration (SQLite). The schema is migrated on startup; a
+    # database that cannot be migrated is moved to shared/db/app.db.bak-* and
+    # recreated (docs/user-guide/developer-guide/contributing/database-migrations.md).
     DATABASE_URL: "sqlite+aiosqlite:////db/app.db"
     DB_ECHO: "false"
     http_proxy: ${http_proxy}

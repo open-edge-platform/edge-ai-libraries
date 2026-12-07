@@ -98,9 +98,11 @@ RUN --mount=type=cache,target=/tmp/pip-cache,mode=0777,sharing=locked \
 # Copy the Python scripts and configuration files into the container
 COPY --chown=dlstreamer:dlstreamer \
     vippet/*.py \
+    vippet/alembic.ini \
     vippet/entrypoint.sh \
     /home/dlstreamer/vippet/
 
+COPY --chown=dlstreamer:dlstreamer vippet/migrations/ /home/dlstreamer/vippet/migrations
 COPY --chown=dlstreamer:dlstreamer vippet/pipelines/ /home/dlstreamer/vippet/pipelines
 COPY --chown=dlstreamer:dlstreamer vippet/benchmarks/ /home/dlstreamer/vippet/benchmarks
 COPY --chown=dlstreamer:dlstreamer vippet/models/ /home/dlstreamer/vippet/models

@@ -1,36 +1,51 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
 """
 Database configuration and initialization for ViPPET backend.
 
 Handles SQLAlchemy async engine setup, session factory, and database lifecycle.
+The schema is managed by Alembic migrations (see db_migrations.py and
+migrations/), applied by init_db() at startup.
 """
 
 import logging
 import os
 from pathlib import Path
 from typing import Any, AsyncGenerator
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 
+from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import (
     create_async_engine,
     AsyncSession,
     async_sessionmaker,
 )
 from sqlalchemy.orm import declarative_base
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import NullPool, StaticPool
+
+from db_migrations import migrate_to_head
 
 logger = logging.getLogger(__name__)
 
-# Increment this manually whenever the DB schema changes.
-DB_SCHEMA_VERSION = 3
+# Constraint names generated for every table. Stable names let Alembic batch
+# migrations on SQLite find and change constraints. Migrations keep their own
+# copy of this dict, so changing it here needs a migration that renames
+# existing constraints.
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_N_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
 
 # Base class for all ORM models
-Base = declarative_base()
+Base = declarative_base(metadata=MetaData(naming_convention=NAMING_CONVENTION))
 
-# Database URL from environment or default
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "sqlite+aiosqlite:///:memory:",  # In-memory SQLite for development
-)
+# Database URL from environment. The default is the container path that
+# compose mounts from shared/db. Unit tests use their own temporary file or
+# "sqlite+aiosqlite:///:memory:".
+DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite+aiosqlite:////db/app.db")
 
 # SQLAlchemy async engine configuration
 engine = None
@@ -46,6 +61,19 @@ def _load_orm_models() -> None:
     import orm_models  # noqa: F401
 
 
+def _database_file(url: URL) -> Path | None:
+    """Return the file of a file-based SQLite database, else None."""
+    if url.get_backend_name() != "sqlite":
+        return None
+    if not url.database or url.database == ":memory:":
+        return None
+    return Path(url.database).expanduser()
+
+
+def _is_in_memory_sqlite(url: URL) -> bool:
+    return url.get_backend_name() == "sqlite" and _database_file(url) is None
+
+
 def _ensure_sqlite_database_path() -> None:
     """
     Ensure the parent directory exists for file-based SQLite databases.
@@ -53,14 +81,11 @@ def _ensure_sqlite_database_path() -> None:
     Raises:
         PermissionError: If the database directory exists but is not writable.
     """
-    if "sqlite" not in DATABASE_URL:
+    db_file = _database_file(make_url(DATABASE_URL))
+    if db_file is None:
         return
 
-    db_path = make_url(DATABASE_URL).database
-    if not db_path or db_path == ":memory:":
-        return
-
-    db_dir = Path(db_path).expanduser().parent
+    db_dir = db_file.parent
     db_dir.mkdir(parents=True, exist_ok=True)
 
     if not os.access(db_dir, os.W_OK):
@@ -82,8 +107,13 @@ def _get_engine_kwargs() -> dict[str, Any]:
         "future": True,
     }
 
-    # Use NullPool for SQLite (avoids locking issues)
-    if "sqlite" in DATABASE_URL:
+    url = make_url(DATABASE_URL)
+    if _is_in_memory_sqlite(url):
+        # Each connection to ":memory:" gets its own empty database, so every
+        # session must share the one connection that holds the schema.
+        engine_kwargs["poolclass"] = StaticPool
+    elif url.get_backend_name() == "sqlite":
+        # Use NullPool for SQLite files (avoids locking issues)
         engine_kwargs["poolclass"] = NullPool
     else:
         # For production databases (PostgreSQL, MySQL, etc.)
@@ -99,36 +129,25 @@ def _get_engine_kwargs() -> dict[str, Any]:
     return engine_kwargs
 
 
-async def _upsert_schema_version(
-    session_maker: async_sessionmaker,
-) -> None:
-    from sqlalchemy import select
-    from orm_models import Metadata
-
-    async with session_maker() as session:
-        row = await session.scalar(select(Metadata))
-        if row is None:
-            session.add(Metadata(id=1, db_schema_version=DB_SCHEMA_VERSION))
-            await session.commit()
-            logger.info("DB schema version initialized to %d", DB_SCHEMA_VERSION)
-        else:
-            logger.info("DB schema version is %d", row.db_schema_version)
-
-
 async def init_db() -> None:
     """
     Initialize database engine and session factory.
+
+    Brings the schema to the latest Alembic revision first: see
+    db_migrations.migrate_to_head() for how existing databases are upgraded,
+    adopted, or backed up and recreated.
 
     Call this during FastAPI startup to set up the database connection.
     """
     global engine, async_session_maker
 
-    logger.info(f"Initializing database: {DATABASE_URL}")
+    url = make_url(DATABASE_URL)
+    logger.info("Initializing database: %s", url.render_as_string(hide_password=True))
 
     # For file-based SQLite, ensure the DB directory exists before connecting.
     _ensure_sqlite_database_path()
 
-    # Ensure ORM models are imported before creating metadata-driven tables.
+    # Ensure ORM models are imported so migrations can compare against them.
     _load_orm_models()
 
     # Create async engine
@@ -137,6 +156,8 @@ async def init_db() -> None:
         **_get_engine_kwargs(),
     )
 
+    await migrate_to_head(engine, _database_file(url))
+
     # Create async session factory
     async_session_maker = async_sessionmaker(
         engine,
@@ -144,12 +165,6 @@ async def init_db() -> None:
         expire_on_commit=False,
         autoflush=False,
     )
-
-    # Create tables if they don't exist
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    await _upsert_schema_version(async_session_maker)
 
     # Seed startup data in an idempotent way.
     if os.environ.get("DB_SEED_ON_STARTUP", "true").lower() == "true":
