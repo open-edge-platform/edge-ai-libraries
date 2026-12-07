@@ -117,28 +117,16 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 		return Media{}, err
 	}
 	defer releaseMedia()
-	if rec.State == "recording" {
-		hasLaterFrame, err := tl.hasFrameAfter(ctx, ts)
-		if err != nil {
-			return Media{}, err
-		}
-		if !hasLaterFrame {
-			return Media{}, ErrNotCovered
-		}
+	if err := requireLaterFrame(ctx, tl, rec, ts); err != nil {
+		return Media{}, err
 	}
 	frame, keyframe, err := tl.nearestFrame(ctx, ts)
 	if err != nil {
 		return Media{}, err
 	}
 	frameTS := tl.wall(frame.PTS)
-	if rec.State == "recording" {
-		hasLaterFrame, err := tl.hasFrameAfter(ctx, frameTS)
-		if err != nil {
-			return Media{}, err
-		}
-		if !hasLaterFrame {
-			return Media{}, ErrNotCovered
-		}
+	if err := requireLaterFrame(ctx, tl, rec, frameTS); err != nil {
+		return Media{}, err
 	}
 	exact := absDuration(frameTS.Sub(ts)) <= exactTolerance
 	if match == "exact" && !exact {
@@ -190,14 +178,8 @@ func (s *Service) Clip(ctx context.Context, id string, start time.Time, duration
 		return Media{}, err
 	}
 	defer releaseMedia()
-	if rec.State == "recording" {
-		hasLaterFrame, err := tl.hasFrameAfter(ctx, end)
-		if err != nil {
-			return Media{}, err
-		}
-		if !hasLaterFrame {
-			return Media{}, ErrNotCovered
-		}
+	if err := requireLaterFrame(ctx, tl, rec, end); err != nil {
+		return Media{}, err
 	}
 	keyframe, err := tl.keyframeAtOrBefore(ctx, start, nil)
 	if err != nil {
@@ -271,6 +253,22 @@ func (s *Service) retrievableRecording(ctx context.Context, id string) (model.Re
 		return model.Recording{}, ErrNotReady
 	}
 	return rec, nil
+}
+
+// requireLaterFrame rejects a live recording with no frame after ts, which
+// may still be partly written.
+func requireLaterFrame(ctx context.Context, tl *timeline, rec model.Recording, ts time.Time) error {
+	if rec.State != "recording" {
+		return nil
+	}
+	hasLaterFrame, err := tl.hasFrameAfter(ctx, ts)
+	if err != nil {
+		return err
+	}
+	if !hasLaterFrame {
+		return ErrNotCovered
+	}
+	return nil
 }
 
 func (s *Service) acquire() (func(), error) {
