@@ -198,7 +198,9 @@ machine. For runner-variable and security setup, see the
 The IDs below are catalogue references, not executable selectors. Each row is
 a separately registered top-level case, except that final cleanup is registered
 by the exit handler. Security cases run before owned uninstall and cleanup;
-the suite stops at the first failure.
+all security probes run independently and their failures are aggregated. The
+suite continues through owned cleanup and subsequent lifecycle checks unless a
+later non-security gate itself fails; any failed case makes the final suite fail.
 
 | ID | Registered case / source function | Objective and expected result |
 |---|---|---|

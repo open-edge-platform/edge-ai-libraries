@@ -69,9 +69,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 gate() {
+  local failures_before="$TEST_FAILURES"
   run_case "$@"
-  # Live cases have dependencies; stop at the first failure and let EXIT clean up.
-  [[ "$TEST_FAILURES" == 0 ]] || exit 1
+  # Stop on this case's failure; earlier independent security failures are reported at the end.
+  [[ "$TEST_FAILURES" == "$failures_before" ]] || exit 1
+}
+security_gate() {
+  run_case "$@"
 }
 profile_name() {
   node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).name)' \
@@ -1177,16 +1181,6 @@ hermes_pty() {
 }
 
 gate 'prepared gateway and loopback inference are healthy' preflight
-gate 'LIVE-32 OpenClaw sandbox blocks SSRF metadata destinations' ssrf_metadata_denied
-gate 'LIVE-33 OpenClaw sandbox egress follows live policy updates' egress_dynamic_policy
-gate 'LIVE-34 OpenClaw sandbox egress follows a static allowlist' egress_static_policy
-gate 'LIVE-35 OpenClaw agent tool follows sandbox egress policy' egress_dynamic_policy 1
-gate 'LIVE-36 OpenClaw cannot access backend credentials' credential_boundary
-gate 'LIVE-37 OpenClaw requires and enforces Landlock policy' landlock_policy_active
-gate 'LIVE-39 OpenClaw workload and agent use host UID 1500' openclaw_uid_boundary
-gate 'LIVE-40 OpenClaw resource limits bound tasks and open files' resource_limits_openclaw
-gate 'LIVE-41 OpenClaw cannot execute restricted tools' restricted_tool_surface_openclaw
-gate 'LIVE-38 OpenClaw system paths use read-only mounts' system_mounts_readonly
 
 for agent in openclaw deepagents-code hermes; do
   gate "$agent installation and native inference" install_agent "$agent"
@@ -1199,6 +1193,17 @@ for agent in openclaw deepagents-code hermes; do
   fi
   gate "$agent stop/start retains config, workspace and inference" restart_persistence "$agent"
 done
+security_gate 'LIVE-32 OpenClaw sandbox blocks SSRF metadata destinations' ssrf_metadata_denied
+security_gate 'LIVE-33 OpenClaw sandbox egress follows live policy updates' egress_dynamic_policy
+security_gate 'LIVE-34 OpenClaw sandbox egress follows a static allowlist' egress_static_policy
+security_gate 'LIVE-35 OpenClaw agent tool follows sandbox egress policy' egress_dynamic_policy 1
+security_gate 'LIVE-36 OpenClaw cannot access backend credentials' credential_boundary
+security_gate 'LIVE-37 OpenClaw requires and enforces Landlock policy' landlock_policy_active
+security_gate 'LIVE-38 OpenClaw system paths use read-only mounts' system_mounts_readonly
+security_gate 'LIVE-39 OpenClaw workload and agent use host UID 1500' openclaw_uid_boundary
+security_gate 'LIVE-40 OpenClaw resource limits bound tasks and open files' resource_limits_openclaw
+security_gate 'LIVE-41 OpenClaw cannot execute restricted tools' restricted_tool_surface_openclaw
+
 gate 'built image applies Qwen defaults and Hermes request overrides offline' local_model_defaults
 gate 'Deep Agents Code can allocate sandbox-local PTYs' dcode_pty
 gate 'Hermes browser terminal can allocate sandbox-local PTYs' hermes_pty
