@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+configure_factory_defects_inspector_agent () {
+  workspace="$(ensure_project_path)/factory-defects-inspector-agent"
+  version="$(ensure_parse_value_option version --version=ee54092232ee18e87f1f5f6b5174e4a2c15da27b "$@")"
+  repository="https://github.com/open-edge-platform/manufacturing-ai-suite.git"
+  factory_hermes_home="${HERMES_HOME:-$HOME/.hermes}"
+}
+
+verify_factory_defects_inspector_agent () {
+  [ -f "$workspace/factory-defects-inspector-agent/fleet-setup.sh" ] &&
+  [ -f "$workspace/factory-defects-inspector-agent/hermes-webui.sh" ] &&
+  [ -f "$workspace/factory-defects-inspector-agent/SOUL.md" ]
+}
+
+debian_90_profile_factory_defects_inspector_agent () {
+  echo "git curl python3_venv python3_yaml"
+}
+
+debian_90_install_factory_defects_inspector_agent () {
+  configure_factory_defects_inspector_agent "$@"
+  ensure_agent_configured hermes "$factory_hermes_home/config.yaml" || return $?
+
+  if verify_factory_defects_inspector_agent && ! ensure_parse_reinstall "$@"; then
+    echo "Factory defects inspector agent source is already present." >&2
+  else
+    echo "@@STEP Cloning repository"
+    ensure_git_export "$workspace" "$version" "$repository" factory-defects-inspector-agent || return $?
+    verify_factory_defects_inspector_agent || return 1
+  fi
+
+  if [ ! -e "$factory_hermes_home/SOUL.md" ] && [ ! -L "$factory_hermes_home/SOUL.md" ]; then
+    echo "@@STEP Installing Hermes persona"
+    ( umask 077; set -o noclobber; cat "$workspace/factory-defects-inspector-agent/SOUL.md" > "$factory_hermes_home/SOUL.md" ) || return 1
+  else
+    echo "Keeping the existing Hermes persona at $factory_hermes_home/SOUL.md."
+  fi
+
+  local agent_dir="$workspace/factory-defects-inspector-agent"
+  if [ "$(ensure_prop get installed/factory_defects_inspector_agent/fleet_configured)" != "true" ]; then
+    if ! python3 -c '
+import sys, yaml
+try:
+    with open(sys.argv[1]) as stream:
+        inventory = yaml.safe_load(stream)
+    nodes = inventory.get("nodes") if isinstance(inventory, dict) else None
+    if not isinstance(nodes, list) or not nodes or any(
+        not isinstance(node, dict) or not isinstance(node.get("host"), str)
+        or not node["host"].strip() or node["host"].lower().rstrip(".").endswith(".invalid")
+        for node in nodes
+    ):
+        sys.exit(1)
+except (OSError, yaml.YAMLError):
+    sys.exit(1)
+' "$agent_dir/hosts.yaml"; then
+      echo "@@ATTENTION FLEET INVENTORY REQUIRED"
+      echo "@@ATTENTION Configure $agent_dir/hosts.yaml, then run $installer_name resume"
+      echo "Review the fleet inventory and replace the example hosts before continuing." >&2
+      return 3
+    fi
+
+    echo "@@STEP Validating fleet inventory"
+    ( cd "$agent_dir" && bash ./fleet-setup.sh --list ) || {
+      echo "Correct the fleet inventory, then run $installer_name resume." >&2
+      return 3
+    }
+    echo "Fleet deployment may replace managed remote checkouts; review the inventory before continuing."
+    echo "@@STEP Installing Hermes WebUI and deploying fleet"
+    (
+      cd "$agent_dir" || exit $?
+      if { : < /dev/tty; } 2>/dev/null; then exec < /dev/tty; fi
+      bash ./hermes-webui.sh start && bash ./fleet-setup.sh
+    ) || return $?
+    ensure_prop set installed/factory_defects_inspector_agent/fleet_configured true --create || return $?
+  fi
+
+  echo "@@HIGHLIGHT workspace: $workspace/factory-defects-inspector-agent"
+  echo "@@HIGHLIGHT Hermes WebUI: https://127.0.0.1:${HERMES_WEBUI_PORT:-8787}"
+}
+
+debian_90_remove_factory_defects_inspector_agent () {
+  configure_factory_defects_inspector_agent "$@"
+  ensure_rm "$workspace"
+}
