@@ -120,13 +120,15 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 	if err := requireLaterFrame(ctx, tl, rec, ts); err != nil {
 		return Media{}, err
 	}
-	frame, keyframe, err := tl.nearestFrame(ctx, ts)
+	frame, keyframe, laterFrameSeen, err := tl.nearestFrame(ctx, ts)
 	if err != nil {
 		return Media{}, err
 	}
 	frameTS := tl.wall(frame.PTS)
-	if err := requireLaterFrame(ctx, tl, rec, frameTS); err != nil {
-		return Media{}, err
+	if !laterFrameSeen {
+		if err := requireLaterFrame(ctx, tl, rec, frameTS); err != nil {
+			return Media{}, err
+		}
 	}
 	exact := absDuration(frameTS.Sub(ts)) <= exactTolerance
 	if match == "exact" && !exact {

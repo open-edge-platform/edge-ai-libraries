@@ -35,6 +35,9 @@ var keyframeWindows = []time.Duration{2 * time.Second, 10 * time.Second, time.Mi
 // nearestWindows are the half-widths searched around a frame request, widest last.
 var nearestWindows = []time.Duration{nearestWindow, 10 * nearestWindow, SearchLimit}
 
+// laterFrameWindows are how far after a time a later frame is looked for.
+var laterFrameWindows = []time.Duration{nearestWindow, SearchLimit}
+
 type packet struct {
 	PTS int64
 	Key bool
@@ -95,13 +98,13 @@ func (tl *timeline) window(ctx context.Context, from, to time.Time) ([]packet, e
 	return packets, err
 }
 
-// nearestFrame finds the frame closest to ts, the earlier one on a tie, and
-// the keyframe it decodes from.
-func (tl *timeline) nearestFrame(ctx context.Context, ts time.Time) (packet, packet, error) {
+// nearestFrame finds the frame closest to ts, the earlier one on a tie, the
+// keyframe it decodes from, and whether the searched window holds a later frame.
+func (tl *timeline) nearestFrame(ctx context.Context, ts time.Time) (packet, packet, bool, error) {
 	for i, half := range nearestWindows {
 		packets, err := tl.window(ctx, ts.Add(-half), ts.Add(half))
 		if err != nil {
-			return packet{}, packet{}, err
+			return packet{}, packet{}, false, err
 		}
 		best, found := packet{}, false
 		for _, p := range packets {
@@ -117,14 +120,15 @@ func (tl *timeline) nearestFrame(ctx context.Context, ts time.Time) (packet, pac
 			continue
 		}
 		keyframe, err := tl.keyframeAtOrBefore(ctx, tl.wall(best.PTS), packets)
-		return best, keyframe, err
+		hasLaterFrame := packets[len(packets)-1].PTS > best.PTS
+		return best, keyframe, hasLaterFrame, err
 	}
-	return packet{}, packet{}, fmt.Errorf("%w: no frame", ErrBeyondSearchLimit)
+	return packet{}, packet{}, false, fmt.Errorf("%w: no frame", ErrBeyondSearchLimit)
 }
 
 // hasFrameAfter reports whether any frame exists strictly after ts within SearchLimit.
 func (tl *timeline) hasFrameAfter(ctx context.Context, ts time.Time) (bool, error) {
-	for _, window := range nearestWindows {
+	for _, window := range laterFrameWindows {
 		packets, err := tl.window(ctx, ts, ts.Add(window))
 		if err != nil {
 			return false, err
