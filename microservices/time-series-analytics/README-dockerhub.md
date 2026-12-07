@@ -7,7 +7,7 @@ It is a powerful, flexible solution for real-time analysis of time series data. 
 > [!NOTE]
 > The tags suffixed with `-weekly` and `-rcX` are developmental builds that may not be stable.
 
-### [2026.3.0](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/time-series-analytics/release-notes.html#version-2026-3)
+### [2026.3.0](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/time-series-analytics/release-notes.html#version-2026-3-0)
 
 #### Deploy using Docker Compose
 ---
