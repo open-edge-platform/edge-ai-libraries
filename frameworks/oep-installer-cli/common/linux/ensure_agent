@@ -20,9 +20,6 @@ ensure_agent_configured () {
     echo "@@ATTENTION @@BR"
     echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s "
     echo "@@ATTENTION @@BR"
-    for config_file in "${missing_configs[@]}"; do
-      echo "$agent configuration not found: $config_file" >&2
-    done
     sleep $delay
     return 3
   fi
