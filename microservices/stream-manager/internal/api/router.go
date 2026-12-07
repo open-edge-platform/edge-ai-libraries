@@ -15,13 +15,15 @@ import (
 
 // NewRouter builds the HTTP engine with the API mounted under /v1. version,
 // buildNumber, and buildDate are reported by the Service status API.
-func NewRouter(buffers stream.Bufferer, recordings *record.Service, retrievals retrieve.Retriever, version, buildNumber, buildDate string) *gin.Engine {
+func NewRouter(buffers stream.Bufferer, recordings *record.Service, retrievals retrieve.Retriever, cleanupStatus handler.CleanupStatusProvider, version, buildNumber, buildDate string) *gin.Engine {
 	router := gin.New()
 	// adding global middlewares
 	router.Use(gin.Logger(), common.Recovery(), common.BodyLimit())
 	v1 := router.Group("/v1")
 
-	status := handler.StatusHandler{Version: version, BuildNumber: buildNumber, BuildDate: buildDate}
+	status := handler.StatusHandler{
+		Version: version, BuildNumber: buildNumber, BuildDate: buildDate, Cleanup: cleanupStatus,
+	}
 	v1.GET("/status", status.Status)
 
 	streams := handler.StreamHandler{Buffers: buffers}

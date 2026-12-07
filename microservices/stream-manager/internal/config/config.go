@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/cleanup"
 )
 
 const (
@@ -26,6 +28,7 @@ const (
 	DefaultStorageSize int64 = 10 << 30  // ~10 GiB
 	MinStorageSize           = 5 << 30   // ~5 GiB
 	MaxStorageSize           = 100 << 40 // ~100 TiB
+	MaxRetentionDays         = 30
 )
 
 type Config struct {
@@ -34,7 +37,9 @@ type Config struct {
 	BufferDir            string
 	StorageDir           string // Override via config.json or SM_DATA_DIR if set.
 	ConcurrentRecorders  int
-	RecordingStorageSize int64 // Bytes allocated to recordings and derived media.
+	RecordingStorageSize int64  // Bytes allocated to recordings and derived media.
+	RetentionDays        int    // Days before finished recordings expire; 0 keeps ready recordings until deleted.
+	CleanupSchedule      string // 5-field UTC CRON expression; empty disables scheduled cleanup.
 }
 
 // Load reads the configuration from config.json (or the file named by SM_CONFIG_FILE),
@@ -90,6 +95,17 @@ func Load() (Config, error) {
 	}
 	if cfg.RecordingStorageSize < MinStorageSize || cfg.RecordingStorageSize > MaxStorageSize {
 		return Config{}, fmt.Errorf("recording storage size must be between %d and %d GB", MinStorageSize>>30, MaxStorageSize>>30)
+	}
+	if cfg.RetentionDays < 0 || cfg.RetentionDays > MaxRetentionDays {
+		return Config{}, fmt.Errorf("retention days must be between 0 and %d", MaxRetentionDays)
+	}
+	if cfg.CleanupSchedule != "" {
+		if _, err := cleanup.ParseSchedule(cfg.CleanupSchedule); err != nil {
+			return Config{}, fmt.Errorf("invalid cleanup schedule: %w", err)
+		}
+	} else if cfg.RetentionDays > 0 {
+		slog.Warn("RetentionDays is set but CleanupSchedule is empty. Expired recordings are not deleted and keep using storage quota.",
+			"retention_days", cfg.RetentionDays)
 	}
 
 	if storageDir, err := expandHome(cfg.StorageDir); err == nil {
