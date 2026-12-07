@@ -69,6 +69,7 @@ debian_90_start_digital_signage () {
   ensure_container_namespace start digital_signage $(ensure_container_parse_yaml "$workspace"/docker-compose.yml)
 
   cd "$workspace"
+  echo "@@STEP Starting Digital Signage"
   make up
 
   echo "@@HIGHLIGHT UI: https://$(ensure_ip):${used_ports[0]}"

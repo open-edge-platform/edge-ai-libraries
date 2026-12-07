@@ -16,19 +16,7 @@ debian_90_profile_teacher_assistant_claw_demo () {
 }
 
 debian_90_install_teacher_assistant_claw_demo () {
-  command -v openclaw > /dev/null 2>&1 || {
-    local delay=30
-    echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION OPENCLAW INSTALLATION REQUIRED"
-    echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION Install and configure openclaw and"
-    echo "@@ATTENTION RUN $installer_name resume"
-    echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s "
-    echo "@@ATTENTION @@BR"
-    sleep $delay
-    return 3
-  }
+  ensure_agent_configured openclaw
 
   configure_teacher_assistant_claw_demo "$@"
   if verify_teacher_assistant_claw_demo && ! ensure_parse_reinstall "$@"; then

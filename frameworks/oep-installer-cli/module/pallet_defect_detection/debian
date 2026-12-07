@@ -47,6 +47,7 @@ S3_STORAGE_USERNAME=$(cat /dev/random | tr -dc a-z | head -c 5)$(cat /dev/random
 S3_STORAGE_PASSWORD=$(cat /dev/random | tr -dc a-z | head -c 5)$(cat /dev/random | tr -dc 0-9 | head -c 5)
 EOF
     sed -i 's|curl |curl -f |' apps/pallet-defect-detection/setup.sh
+    echo "@@STEP Setting up Pallet Defect Detection"
     ./setup.sh
     verify_pallet_defect_detection
   fi
@@ -69,6 +70,7 @@ debian_90_start_pallet_defect_detection () {
   [[ " ${*,,} " != *" --$device "* ]] || echo "_$device" > "$workspace"/.device
 
   cd "$workspace"/industrial-edge-insights-vision
+  echo "@@STEP Starting Pallet Defect Detection"
   docker compose up -d
 
   local start_time=$SECONDS elapsed

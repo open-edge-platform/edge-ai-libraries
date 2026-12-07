@@ -49,6 +49,7 @@ debian_90_install_multi_modal_patient_monitoring () {
     cd "$workspace"/multi_modal_patient_monitoring
 
     # download models
+    echo "@@STEP Downloading models"
     mkdir -p models/downloads/rppg
     ensure_fetch https://github.com/xliucs/MTTS-CAN/raw/main/mtts_can.hdf5 models/downloads/rppg/mtts_can.hdf5
 
@@ -88,6 +89,7 @@ debian_90_start_multi_modal_patient_monitoring () {
     sed -i "s|^$d=.*|$d=$device|" configs/device.env
   done
 
+  echo "@@STEP Starting patient monitoring"
   make run
 
   echo "@@HIGHLIGHT UI: http://$(ensure_ip):${used_ports[0]}"

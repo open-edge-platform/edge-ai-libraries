@@ -1,0 +1,17 @@
+
+ensure_agent_configured () {
+  local agent="$1"
+  command -v "$agent" > /dev/null 2>&1 || {
+    local delay=30
+    echo "@@ATTENTION @@BR"
+    echo "@@ATTENTION ${agent^^} INSTALLATION REQUIRED"
+    echo "@@ATTENTION @@BR"
+    echo "@@ATTENTION Install and configure $agent and"
+    echo "@@ATTENTION RUN $installer_name resume"
+    echo "@@ATTENTION @@BR"
+    echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s "
+    echo "@@ATTENTION @@BR"
+    sleep $delay
+    return 3
+  }
+}

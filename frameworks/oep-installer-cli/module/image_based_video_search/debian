@@ -42,11 +42,13 @@ debian_90_install_image_based_video_search () {
     MODELS_PATH="$(pwd)/models"
     mkdir -p "$MODELS_PATH"
 
+    echo "@@STEP Downloading ResNet model"
     docker run --rm --user=root -e http_proxy -e https_proxy -e no_proxy -v "$MODELS_PATH:/output" \
         openvino/ubuntu24_dev:2024.6.0 bash -c "omz_downloader --name resnet-50-pytorch --output_dir models && \
         omz_converter --name resnet-50-pytorch --download_dir models --output_dir models && \
         cp -r ./models/public/resnet-50-pytorch /output && chown -R $(id -u):$(id -g) /output"
     
+    echo "@@STEP Downloading YOLO model"
     docker run --rm --user=root -e http_proxy -e https_proxy -e no_proxy -v "$MODELS_PATH:/output" \
         intel/dlstreamer:2026.2.0-ubuntu24 bash -c "$(cat <<EOF
 mkdir -p src/dlstreamer-pipeline-server/models/public
@@ -80,6 +82,7 @@ debian_90_start_image_based_video_search () {
   ensure_container_namespace start image_based_video_search $(ensure_container_parse_yaml "$workspace"/image-based-video-search/compose.yml)
 
   cd "$workspace"/image-based-video-search
+  echo "@@STEP Starting video search"
   docker compose up -d
 
   echo "@@HIGHLIGHT URL: https://$(ensure_ip):${used_ports[0]}"

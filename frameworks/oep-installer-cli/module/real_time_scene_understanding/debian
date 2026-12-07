@@ -14,6 +14,7 @@ configure_real_time_scene_understanding_device () {
   sed -i "s|^DEEP_ANALYZER_DEVICE=.*|DEEP_ANALYZER_DEVICE=$device|" .env
   
   local precision="int4"
+  echo "@@STEP Downloading models"
   ./model_download_scripts/download_models.sh --model $(. .env;echo "${ALERT_VLM_MODEL/*Qwen3/"Qwen/Qwen3"}") --type vlm --weight-format $precision --device $device
   ./model_download_scripts/download_models.sh --model $(. .env;echo "${DEEP_ANALYZER_MODEL/*Qwen3/"Qwen/Qwen3"}") --type vlm --weight-format $precision --device $device
 }
@@ -44,6 +45,7 @@ debian_90_install_real_time_scene_understanding () {
     sed -i "s|^HUGGINGFACEHUB_API_TOKEN=.*|HUGGINGFACEHUB_API_TOKEN=$HF_TOKEN|" .env.example
     bash scripts/setup_env.sh
 
+    echo "@@STEP Pulling service images"
     docker compose -f compose.yaml pull || docker compose -f compose.yaml build
     verify_real_time_scene_understanding
   fi
@@ -66,6 +68,7 @@ debian_90_start_real_time_scene_understanding () {
   [[ " ${*,,} " != *" --$device "* ]] || configure_real_time_scene_understanding_device "${device^^}"
 
   cd "$workspace"/live-video-analysis/real-time-scene-understanding
+  echo "@@STEP Starting scene understanding"
   docker compose -f compose.yaml up -d
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"

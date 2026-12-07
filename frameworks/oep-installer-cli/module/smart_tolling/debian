@@ -34,7 +34,7 @@ debian_90_install_smart_tolling () {
     echo "@@ATTENTION @@BR"
     echo "@@ATTENTION Install videos and scenes following document:"
     echo "@@ATTENTION ${repository%.git}/"
-    echo "@@ATTENTION blob/main/metro-vision-ai-app-recipe/smart-tolling/"
+    echo "@@ATTENTION blob/$version/metro-vision-ai-app-recipe/smart-tolling/"
     echo "@@ATTENTION docs/user-guide/get-started/bring-your-own-data.md"
     echo "@@ATTENTION @@BR"
     echo "@@ATTENTION RUN '$installer_name start' to resume setup."
@@ -69,11 +69,13 @@ debian_90_start_smart_tolling () {
       echo "Install videos and scenes and rerun ${installer_name} start" >&2
       return 3
     fi
+    echo "@@STEP Setting up Smart Tolling"
     yes | ./install.sh smart-tolling $(ensure_ip)
     touch .inited
   fi
 
   export SUPASS="$(cat /dev/random | tr -dc a-z | head -c 5)"
+  echo "@@STEP Starting Smart Tolling"
   docker compose up -d
 
   echo "@@HIGHLIGHT URL: https://$(ensure_ip):${used_ports[0]}"

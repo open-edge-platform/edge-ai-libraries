@@ -1,0 +1,140 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function ConfigureNpuAccel {
+    param(
+        [string[]]$Arguments
+    )
+
+    $version = EnsureParseValueOption -Name 'version' -DefaultValue '32.0.100.5600' -Arguments $Arguments
+    if ($version -ne '32.0.100.5600') {
+        throw ('Intel NPU driver {0} has no verified Windows package. Supported version: 32.0.100.5600.' -f $version)
+    }
+
+    return [pscustomobject]@{
+        Version = $version
+        OwnershipKey = 'installed/npu_accel/owned'
+        InstallerUrl = 'https://downloadmirror.intel.com/933079/npu_win_32.0.100.5600.exe'
+        InstallerSha512 = 'ae4d0a1823c3de78bca6b048fe44db3afda8be1a73e2d60a0d2a91ebc1646c88b33b4f99a5016fb72cc08aefd516db59980b7b088369b55150a90e30adca6a07'
+    }
+}
+
+function VerifyNpuAccel {
+    param(
+        $Package
+    )
+
+    $drivers = @(Get-CimInstance -ClassName Win32_PnPSignedDriver -ErrorAction Stop | Where-Object {
+        ($_.Manufacturer -match 'Intel') -and
+        ($_.DeviceName -match '\bNPU\b|Neural Processing|AI Boost|\bVPU\b')
+    })
+    foreach ($driver in $drivers) {
+        $installedVersion = $null
+        if ([version]::TryParse([string]$driver.DriverVersion, [ref]$installedVersion) -and
+            ($installedVersion -ge [version]$Package.Version) -and $driver.IsSigned) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Windows40InstallNpuAccel {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureNpuAccel -Arguments $Arguments
+    if ((VerifyNpuAccel -Package $package) -and -not (EnsureParseReinstall -Arguments $Arguments)) {
+        Write-Output ('Intel NPU driver {0} or newer is already installed. Skipping...' -f $package.Version)
+        return
+    }
+
+    EnsureDiskSpace -MinimumGigabytes 2 | Out-Null
+    $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'npu_accel' -AllowAdministrators
+    try {
+        $installerPath = Join-Path $temporaryDirectory ('npu_win_{0}.exe' -f $package.Version)
+        Write-Output ('@@STEP 10 Downloading Intel NPU driver {0}' -f $package.Version)
+        $previousProgressPreference = $ProgressPreference
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri $package.InstallerUrl -OutFile $installerPath -UseBasicParsing -ErrorAction Stop
+        }
+        finally {
+            $ProgressPreference = $previousProgressPreference
+        }
+        $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA512 -ErrorAction Stop).Hash.ToLowerInvariant()
+        if ($actualHash -ne $package.InstallerSha512) {
+            throw ('Intel NPU driver installer SHA-512 mismatch. Expected {0}, got {1}.' -f $package.InstallerSha512, $actualHash)
+        }
+
+        Write-Output ('@@STEP 45 Installing Intel NPU driver {0}' -f $package.Version)
+        EnsureProp -Operation Set -Key $package.OwnershipKey -Value 'true'
+        $installerResult = EnsureSudo -FilePath $installerPath -ArgumentList @('-s')
+        foreach ($line in $installerResult.Output) { Write-Output ([string]$line) }
+        if ($installerResult.ExitCode -notin @(0, 3010)) {
+            throw ('Intel NPU driver installer failed with exit code {0}.' -f $installerResult.ExitCode)
+        }
+        if ($installerResult.ExitCode -eq 3010) {
+            throw 'Intel NPU driver installation requires a restart. Restart Windows and rerun the install command before continuing with dependent modules.'
+        }
+        Write-Output '@@STEP 85 Verifying Intel NPU driver installation'
+        if (-not (VerifyNpuAccel -Package $package)) {
+            throw ('Intel NPU driver {0} or newer was not detected. A supported Intel NPU and a Windows restart may be required. Restart and rerun the install command.' -f $package.Version)
+        }
+        Write-Output '@@STEP 100 Intel NPU driver installation complete'
+    }
+    finally {
+        EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null
+    }
+}
+
+function Windows40RemoveNpuAccel {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureNpuAccel -Arguments $Arguments
+    if ((EnsureProp -Operation Get -Key $package.OwnershipKey) -ne 'true') {
+        Write-Output 'Intel NPU driver was not installed by npu_accel. Leaving it unchanged.'
+        return
+    }
+
+    $drivers = @(Get-CimInstance -ClassName Win32_PnPSignedDriver -ErrorAction Stop | Where-Object {
+        ($_.Manufacturer -match 'Intel') -and
+        ($_.DeviceName -match '\bNPU\b|Neural Processing|AI Boost|\bVPU\b') -and
+        ($_.DriverVersion -eq $package.Version) -and $_.IsSigned
+    })
+    $infNames = @($drivers | Select-Object -ExpandProperty InfName -Unique)
+    if ($infNames.Count -eq 0) {
+        Write-Output ('No owned Intel NPU driver {0} is currently bound to a device. Other driver versions and the ownership marker were left unchanged.' -f $package.Version)
+        return
+    }
+    foreach ($infName in $infNames) {
+        if ($infName -notmatch '^oem[0-9]+\.inf$') {
+            throw ('Unexpected Intel NPU driver INF name: {0}' -f $infName)
+        }
+    }
+    foreach ($infName in $infNames) {
+        $result = EnsureSudo -FilePath (Join-Path $env:SystemRoot 'System32/pnputil.exe') -ArgumentList @('/delete-driver', $infName, '/uninstall')
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        if ($result.ExitCode -notin @(0, 3010)) {
+            throw ('Intel NPU driver removal failed with exit code {0}.' -f $result.ExitCode)
+        }
+        if ($result.ExitCode -eq 3010) {
+            Write-Output '@@HIGHLIGHT Restart Windows to complete Intel NPU driver removal.'
+        }
+    }
+    EnsureProp -Operation Remove -Key $package.OwnershipKey
+    Write-Output ('Intel NPU driver {0} removed.' -f $package.Version)
+}
+
+function Windows40SbomNpuAccel {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureNpuAccel -Arguments $Arguments
+    EnsureSbomFormat -Key 'component' -Values @('npu_accel')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('npu_win_{0}.exe' -f $package.Version)
+}
