@@ -1,7 +1,7 @@
 "schema-version": "1"
-"cli-version": "0917870ba4cfa670ca780458d81a4a46074276be"
-"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/0917870ba4cfa670ca780458d81a4a46074276be/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
-"cli-sha256": "f2d5dcd7a41d80de6ca411cd6e05ee17b86f757acadeb0e1257700da97df6783"
+"cli-version": "fdc3bc0e154059a46fef944888ac2b4183e3adcc"
+"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/fdc3bc0e154059a46fef944888ac2b4183e3adcc/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
+"cli-sha256": "dc4f6f651e79e422f245be1b7e863daa371b81e3dfe500e5abff13a7089efef3"
 "install-cmdline": ["openedge-cli","install","mission_sensing_service_blueprint","--edgepack","--docker"]
 "module-list": ["mission_sensing_service_blueprint"]
 ---
