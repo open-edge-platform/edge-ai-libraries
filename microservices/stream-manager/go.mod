@@ -6,6 +6,7 @@ module github.com/open-edge-platform/edge-ai-libraries/microservices/stream-mana
 go 1.26.11
 
 require (
+	github.com/adhocore/gronx v1.20.14
 	github.com/bluenviron/gortsplib/v5 v5.6.6
 	github.com/bluenviron/mediacommon/v2 v2.9.5
 	github.com/gin-gonic/gin v1.12.0
