@@ -444,6 +444,14 @@ publishing. Automatic stale-acceptance retries are limited to two; after that,
 the publisher fails closed. If a relevant change races with branch creation,
 cleanup deletes only the temporary branch if it still points at this run's own
 pin commit; it never deletes a branch that another actor has advanced.
+Upgrade publication uses a dedicated fork and GitHub App installation tokens.
+Configure the repository variable `OPENSHELL_UPGRADE_FORK_OWNER`, and Actions
+secrets `OPENSHELL_UPGRADE_APP_ID` and `OPENSHELL_UPGRADE_APP_PRIVATE_KEY`.
+Install the App on upstream with contents read, pull requests write and Actions
+write; install it on the bot-owned fork with contents write. The workflow token
+is read-only in the publisher job; short-lived App tokens perform fork writes,
+upstream PR creation and stale-validation dispatch. Fork writes are rejected
+unless GitHub reports the configured repository as a fork of this upstream.
 
 The schedule then runs without manual intervention. GitHub scheduling can be
 delayed; public-repository schedules can also be disabled after prolonged
