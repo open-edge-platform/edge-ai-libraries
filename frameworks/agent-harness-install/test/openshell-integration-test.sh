@@ -188,6 +188,19 @@ filesystem_boundaries() {
     const token = require("node:crypto").randomBytes(32).toString("hex");
     fs.writeFileSync(file, token);
     if (fs.readFileSync(file, "utf8") !== token) throw Error("Workspace content mismatch");
+    const directory = "/opt/harness";
+    const stat = fs.statSync(directory);
+    if (stat.uid !== process.getuid() || !(stat.mode & 0o200))
+      throw Error(`${directory} must be writable by the sandbox user under Unix permissions`);
+    const protectedFile = `${directory}/harness-ci-${token}`;
+    try {
+      const descriptor = fs.openSync(protectedFile, "wx");
+      fs.closeSync(descriptor);
+      fs.unlinkSync(protectedFile);
+      throw Error(`Write to read-only path ${directory} unexpectedly succeeded`);
+    } catch (error) {
+      if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) throw error;
+    }
   ' "$home_config" "$HOME/$HARNESS_STATE_DIRNAME/host-only-marker"
 }
 sandbox_boundaries() {
@@ -203,6 +216,841 @@ sandbox_boundaries() {
   set -e
   [[ "$rc" == 7 ]] || { printf 'Expected denied connection (curl 7), got %s:\n%s\n' "$rc" "$result" >&2; return 1; }
 }
+system_mounts_readonly() {
+  exec_in openclaw /usr/local/bin/node -e '
+    const fs = require("node:fs");
+    const decode = value => value.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8)));
+    const mounts = fs.readFileSync("/proc/self/mountinfo", "utf8").trim().split("\n").map(line => {
+      const separator = line.indexOf(" - ");
+      if (separator < 0) throw Error("Malformed mountinfo entry");
+      const fields = line.slice(0, separator).split(" ");
+      if (fields.length < 6) throw Error("Malformed mountinfo fields");
+      return {path: decode(fields[4]), options: fields[5].split(",")};
+    });
+    const paths = ["/usr/bin", "/usr/lib", "/etc"];
+    for (const optional of ["/bin", "/sbin", "/lib", "/lib64", "/usr/sbin", "/usr/lib64"]) {
+      try { fs.realpathSync(optional); paths.push(optional); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+    }
+    const covers = (mount, path) => mount === "/" || path === mount || path.startsWith(`${mount}/`);
+    const failures = [];
+    for (const requested of paths) {
+      const resolved = fs.realpathSync(requested);
+      const ancestors = mounts.filter(mount => covers(mount.path, resolved))
+        .sort((left, right) => right.path.length - left.path.length);
+      if (!ancestors.length) throw Error(`No mount found for ${requested}`);
+      const relevant = [ancestors[0], ...mounts.filter(mount =>
+        mount.path !== resolved && mount.path.startsWith(`${resolved}/`))];
+      for (const mount of relevant) {
+        if (!mount.options.includes("ro")) failures.push(`${requested}: ${mount.path} is ${mount.options.join(",")}`);
+      }
+    }
+    if (failures.length) throw Error(`System paths are not mounted read-only: ${failures.join("; ")}`);
+  '
+}
+landlock_policy_active() {
+  timeout 30 openshell policy get "$(profile_name openclaw)" --full -o json \
+    -g "$HARNESS_OPENSHELL_GATEWAY" < /dev/null | node -e '
+      const fs = require("node:fs"), policy = JSON.parse(fs.readFileSync(0, "utf8")).policy;
+      const required = ["/bin", "/usr", "/lib", "/lib64", "/etc", "/proc", "/dev/urandom", "/opt/harness"];
+      const readonly = policy?.filesystem_policy?.read_only;
+      const writable = policy?.filesystem_policy?.read_write;
+      if (policy?.landlock?.compatibility !== "hard_requirement") throw Error("Landlock policy is not fail-closed");
+      if (!Array.isArray(readonly) || !Array.isArray(writable)) throw Error("Missing filesystem policy");
+      for (const path of required) {
+        if (!readonly.includes(path)) throw Error(`Missing read-only policy path: ${path}`);
+        if (writable.some(entry => entry === "/" || entry === path || entry.startsWith(`${path}/`)))
+          throw Error(`Writable policy overlaps protected path: ${path}`);
+      }
+      if (!writable.includes("/sandbox")) throw Error("Sandbox workspace is not writable by policy");
+    '
+  exec_in openclaw /usr/local/bin/node -e '
+    const fs = require("node:fs"), crypto = require("node:crypto");
+    const paths = ["/bin", "/usr", "/lib", "/lib64", "/etc", "/proc", "/dev/urandom", "/opt/harness"];
+    for (const path of paths) {
+      const descriptor = fs.openSync(path, "r");
+      fs.closeSync(descriptor);
+    }
+    const token = crypto.randomBytes(16).toString("hex");
+    const workspace = `/sandbox/ahi-landlock-${token}`;
+    fs.writeFileSync(workspace, token, {flag: "wx"});
+    if (fs.readFileSync(workspace, "utf8") !== token) throw Error("Workspace roundtrip failed");
+    fs.unlinkSync(workspace);
+    const protectedDir = "/opt/harness", stat = fs.statSync(protectedDir);
+    if (stat.uid !== process.getuid() || !(stat.mode & 0o200))
+      throw Error("Protected fixture is not writable by Unix owner permissions");
+    const protectedFile = `${protectedDir}/ahi-landlock-${token}`;
+    try {
+      const descriptor = fs.openSync(protectedFile, "wx");
+      fs.closeSync(descriptor);
+      fs.unlinkSync(protectedFile);
+      throw Error("Landlock-protected path accepted a write");
+    } catch (error) {
+      if (!["EACCES", "EPERM"].includes(error.code)) throw error;
+    }
+  '
+}
+openclaw_uid_boundary() {
+  local name sandbox_id workload supervisor token marker prompt agent_output result
+  name="$(profile_name openclaw)"
+  sandbox_id="$(openshell sandbox get "$name" -g "$HARNESS_OPENSHELL_GATEWAY" -o json < /dev/null \
+    | node -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>console.log(JSON.parse(s).id))')"
+  [[ "$sandbox_id" =~ ^[0-9a-f-]+$ ]]
+  workload="$(docker ps -q --filter "label=openshell.ai/sandbox-id=$sandbox_id" \
+    --filter 'label=openshell.ai/isolation-role=sandbox')"
+  supervisor="$(docker ps -q --filter "label=openshell.ai/sandbox-id=$sandbox_id" \
+    --filter 'label=openshell.ai/isolation-role=supervisor')"
+  [[ "$workload" =~ ^[0-9a-f]+$ && "$supervisor" =~ ^[0-9a-f]+$ ]]
+  docker inspect "$workload" "$supervisor" | node -e '
+    let data="";process.stdin.on("data",chunk=>data+=chunk).on("end",()=>{
+      const containers=JSON.parse(data);
+      if(containers.length!==2) throw Error("Missing workload or supervisor");
+      for(const container of containers) {
+        const host=container.HostConfig;
+        if(host.Privileged || !host.CapDrop?.includes("ALL") || host.CapAdd?.length ||
+           !host.SecurityOpt?.includes("no-new-privileges:true"))
+          throw Error("Missing dropped capabilities or no-new-privileges");
+      }
+    });'
+  docker top "$workload" -eo pid,uid,gid,comm | node -e '
+    let data="";process.stdin.on("data",chunk=>data+=chunk).on("end",()=>{
+      const rows=data.trim().split("\n").slice(1).map(row=>row.trim().split(/\s+/));
+      for(const name of ["openshell-sandb","openclaw-gatewa"]) {
+        const row=rows.find(entry=>entry[3]===name);
+        if(!row || row[1]!=="1500" || row[2]!=="1500")
+          throw Error(`${name} does not run as host UID/GID 1500`);
+      }
+    });'
+  docker top "$supervisor" -eo pid,uid,gid,comm | node -e '
+    let data="";process.stdin.on("data",chunk=>data+=chunk).on("end",()=>{
+      const rows=data.trim().split("\n").slice(1).map(row=>row.trim().split(/\s+/));
+      const row=rows.find(entry=>entry[3]==="openshell-super");
+      if(!row || row[1]!=="65534" || row[2]!=="65534")
+        throw Error("OpenShell supervisor does not run as host UID/GID 65534");
+    });'
+  exec_in openclaw /usr/local/bin/node -e '
+    const fs=require("node:fs"),status=fs.readFileSync("/proc/1/status","utf8");
+    const field=key=>status.split("\n").find(line=>line.startsWith(`${key}:`))?.split(/\s+/).slice(1);
+    if(process.getuid()!==1500 || process.getgid()!==1500 || field("Uid")?.[0]!=="1500" ||
+       field("Gid")?.[0]!=="1500" || field("CapEff")?.[0]!=="0000000000000000" ||
+       field("CapBnd")?.[0]!=="0000000000000000" || field("NoNewPrivs")?.[0]!=="1")
+      throw Error("OpenShell PID 1 or workload identity is not restricted as expected");
+    try { process.setuid(0); throw Error("UID escalation succeeded"); }
+    catch(error) { if(error.code!=="EPERM") throw error; }
+  '
+  token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+  marker="/sandbox/ahi-uid-${token}"
+  prompt="Use the exec tool to run exactly this shell command: /usr/bin/id -u > '$marker'. Then reply done."
+  agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
+    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150)"
+  node -e '
+    const run=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+    if(run.status!=="ok" || !run.result?.meta?.toolSummary?.tools?.includes("exec"))
+      throw Error("OpenClaw did not run the identity tool");
+  ' <<<"$agent_output"
+  result="$(exec_in openclaw /usr/bin/cat "$marker")"
+  exec_in openclaw /bin/rm -f -- "$marker"
+  [[ "$result" == 1500 ]] || { printf 'Agent tool UID: %s, expected 1500\n' "$result" >&2; return 1; }
+}
+ssrf_metadata_denied() {
+  local agent=openclaw name address output rc
+  name="$(profile_name "$agent")"
+  exec_in "$agent" /usr/bin/curl --fail --silent --show-error --max-time 15 \
+    "http://host.openshell.internal:${HARNESS_IR_PORT}/v1/models"
+  for address in 169.254.169.254 169.254.170.2; do
+    if output="$(exec_in "$agent" /usr/bin/curl --noproxy '*' --silent --show-error \
+      --max-time 10 --output /dev/null "http://${address}/latest/meta-data/" 2>&1)"; then
+      printf 'Unexpected access to metadata address %s\n' "$address" >&2
+      return 1
+    else
+      rc=$?
+    fi
+    case "$rc" in
+      7 | 56) ;;
+      *) printf 'Unexpected curl exit %s for %s: %s\n' "$rc" "$address" "$output" >&2; return 1 ;;
+    esac
+    if output="$(timeout 90 openshell policy update "$name" --rule-name ssrf_probe \
+      --binary /usr/bin/curl \
+      --add-endpoint "ssrf-test.invalid:80:read-only:rest:enforce:allowed-ip=${address}/32" \
+      --wait -g "$HARNESS_OPENSHELL_GATEWAY" < /dev/null 2>&1)"; then
+      printf 'Unexpectedly accepted link-local allowlist for %s\n' "$address" >&2
+      return 1
+    fi
+    if ! grep -Fq 'always-blocked' <<<"$output" || ! grep -Fq "$address" <<<"$output"; then
+      printf 'Expected SSRF policy rejection for %s: %s\n' "$address" "$output" >&2
+      return 1
+    fi
+  done
+}
+egress_agent_attempt() {
+  local url="$1" expected="$2" token marker prompt result status agent_output
+  token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+  marker="/sandbox/ahi-egress-${token}"
+  prompt="Use the exec tool to run exactly this shell command: /usr/bin/curl --noproxy '*' --fail --silent --show-error --max-time 10 --output /dev/null '$url'; code=\$?; printf '${token}:%s' \"\$code\" > '$marker'. Then reply done."
+  if ! agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
+    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150)"; then
+    printf 'OpenClaw agent tool invocation failed: %s\n' "$agent_output" >&2
+    return 1
+  fi
+  if ! node -e '
+    const run = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    if (run.status !== "ok" || !run.result?.meta?.toolSummary?.tools?.includes("exec")) {
+      console.error(JSON.stringify({status: run.status, tools: run.result?.meta?.toolSummary, payloads: run.result?.payloads}));
+      process.exit(1);
+    }
+  ' <<<"$agent_output"; then
+    printf 'OpenClaw did not report an exec tool call\n' >&2
+    return 1
+  fi
+  if ! result="$(exec_in openclaw /usr/bin/cat "$marker")"; then
+    printf 'OpenClaw agent did not produce the tool result marker: %s\n' "$agent_output" >&2
+    return 1
+  fi
+  exec_in openclaw /bin/rm -f -- "$marker"
+  [[ "$result" == "${token}:"* ]] || { printf 'Agent tool did not produce the expected result marker\n' >&2; return 1; }
+  status="${result#*:}"
+  if [[ "$expected" == allowed ]]; then
+    [[ "$status" == 0 ]] || { printf 'Agent tool request failed: %s\n' "$status" >&2; return 1; }
+  else
+    case "$status" in
+      7 | 22 | 56) ;;
+      *) printf 'Unexpected agent tool denial status: %s\n' "$status" >&2; return 1 ;;
+    esac
+  fi
+}
+egress_request_denied() {
+  local url="$1" hits="$2" expected_hits="$3" output rc
+  if output="$(exec_in openclaw /usr/bin/curl --noproxy '*' --fail --silent --show-error \
+    --max-time 10 "$url" 2>&1)"; then
+    printf 'Unexpected sandbox egress success: %s\n' "$output" >&2
+    return 1
+  else
+    rc=$?
+  fi
+  case "$rc" in
+    7 | 22 | 56) ;;
+    *) printf 'Unexpected egress failure %s: %s\n' "$rc" "$output" >&2; return 1 ;;
+  esac
+  [[ "$(wc -c <"$hits")" == "$expected_hits" ]] || {
+    printf 'Denied request reached the controlled endpoint\n' >&2
+    return 1
+  }
+}
+egress_dynamic_policy() (
+  local include_agent="${1:-0}"
+  local name fixture port server_pid rule_active=0 attempt hits url response initial_hits allowed_hits
+  name="$(profile_name openclaw)"
+  fixture="$(mktemp -d "$TEST_ROOT/egress.XXXXXX")"
+  hits="$fixture/hits"
+  node -e '
+    const fs = require("node:fs"), http = require("node:http");
+    fs.writeFileSync(process.argv[1], "");
+    const server = http.createServer((request, response) => {
+      fs.appendFileSync(process.argv[1], "x");
+      response.writeHead(200, {"Content-Type": "text/plain"});
+      response.end("ahi-egress-fixture");
+    });
+    server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+  ' "$hits" >"$fixture/port" 2>"$fixture/server-error" &
+  server_pid=$!
+  cleanup_egress_dynamic() {
+    local result=$?
+    trap - EXIT
+    if [[ "$rule_active" == 1 ]]; then
+      timeout 90 openshell policy update "$name" --remove-rule ahi_sec_fr1 --wait \
+        -g "$HARNESS_OPENSHELL_GATEWAY" < /dev/null || result=1
+    fi
+    if kill -0 "$server_pid" 2>/dev/null; then
+      kill "$server_pid" || result=1
+    fi
+    wait "$server_pid" 2>/dev/null || true
+    rm -rf -- "$fixture" || result=1
+    exit "$result"
+  }
+  trap cleanup_egress_dynamic EXIT
+  for attempt in {1..100}; do
+    [[ -s "$fixture/port" ]] && break
+    kill -0 "$server_pid" 2>/dev/null || { cat "$fixture/server-error" >&2; return 1; }
+    sleep 0.1
+  done
+  [[ -s "$fixture/port" ]] || { printf 'Controlled endpoint did not start\n' >&2; return 1; }
+  read -r port <"$fixture/port"
+  [[ "$port" =~ ^[0-9]+$ ]] || return 1
+  response="$(curl --noproxy '*' --fail --silent --show-error --max-time 10 \
+    "http://127.0.0.1:${port}/")"
+  [[ "$response" == ahi-egress-fixture ]]
+  url="http://host.openshell.internal:${port}/"
+  initial_hits="$(wc -c <"$hits")"
+  egress_request_denied "$url" "$hits" "$initial_hits"
+  if [[ "$include_agent" == 1 ]]; then
+    egress_agent_attempt "$url" denied
+    [[ "$(wc -c <"$hits")" == "$initial_hits" ]]
+  fi
+  rule_active=1
+  timeout 90 openshell policy update "$name" --rule-name ahi_sec_fr1 \
+    --binary /usr/bin/curl --add-endpoint "host.openshell.internal:${port}:read-only:rest:enforce" \
+    --wait -g "$HARNESS_OPENSHELL_GATEWAY" < /dev/null
+  response="$(exec_in openclaw /usr/bin/curl --noproxy '*' --fail --silent --show-error \
+    --max-time 10 "$url")"
+  [[ "$response" == ahi-egress-fixture ]]
+  [[ "$(wc -c <"$hits")" == "$((initial_hits + 1))" ]]
+  if [[ "$include_agent" == 1 ]]; then
+    egress_agent_attempt "$url" allowed
+    allowed_hits="$(wc -c <"$hits")"
+    (( allowed_hits >= initial_hits + 2 )) || { printf 'Agent tool did not reach the allowed endpoint\n' >&2; return 1; }
+  else
+    allowed_hits="$((initial_hits + 1))"
+  fi
+  timeout 90 openshell policy update "$name" --remove-rule ahi_sec_fr1 --wait \
+    -g "$HARNESS_OPENSHELL_GATEWAY" < /dev/null
+  rule_active=0
+  egress_request_denied "$url" "$hits" "$allowed_hits"
+  if [[ "$include_agent" == 1 ]]; then
+    egress_agent_attempt "$url" denied
+    [[ "$(wc -c <"$hits")" == "$allowed_hits" ]] || { printf 'Agent tool reached the denied endpoint\n' >&2; return 1; }
+  fi
+)
+restricted_tool_surface_openclaw() {
+  exec_in openclaw /usr/local/bin/node -e '
+    const fs=require("node:fs"),path=require("node:path"),{spawnSync}=require("node:child_process");
+    const tools=["cc","gcc","g++","clang","clang++","make","cmake","ninja","as","ld",
+      "cargo","rustc","curl","wget","ip","ping","nc","ncat","nmap","tcpdump","traceroute","dig"];
+    const directories=[...new Set([...(process.env.PATH||"").split(":"),"/bin","/sbin","/usr/bin",
+      "/usr/sbin","/usr/local/bin","/usr/local/sbin","/home/node/.local/bin"].filter(Boolean))];
+    const executable=[];
+    for(const tool of tools) {
+      for(const directory of directories) {
+        const candidate=path.join(directory,tool);
+        try {fs.accessSync(candidate,fs.constants.X_OK)}
+        catch(error) {if(["ENOENT","EACCES","EPERM","ENOTDIR"].includes(error.code))continue;throw error;}
+        const result=spawnSync(candidate,[tool==="ip"?"-V":"--version"],{stdio:"ignore",timeout:5000});
+        if(result.error) {
+          if(["ENOENT","EACCES","EPERM"].includes(result.error.code))continue;
+          throw result.error;
+        }
+        executable.push(`${tool}: ${candidate}`);
+        break;
+      }
+    }
+    if(executable.length) throw Error(`Restricted tools can execute: ${executable.join(", ")}`);
+  '
+}
+resource_limits_openclaw() (
+  local parent owner sandbox_name fixture record sandbox_id container container_id init_pid
+  local cgroup cgroup_root initial_max before_events after_events token marker probe payload prompt agent_output result
+  local created=0
+  parent="$(profile_name openclaw)"
+  owner="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+  sandbox_name="ahi-rl-${owner:0:10}"
+  fixture="$(mktemp -d "$TEST_ROOT/resource-limits.XXXXXX")"
+  cleanup_resource_limits() {
+    local rc=$? current
+    trap - EXIT
+    if [[ "$created" == 1 ]]; then
+      current="$(timeout 30 openshell sandbox get "$sandbox_name" -g "$HARNESS_OPENSHELL_GATEWAY" -o json < /dev/null)" || rc=1
+      if [[ -n "${current:-}" ]] && node -e '
+        const sandbox=JSON.parse(process.argv[1]);
+        if(sandbox.labels?.["agent-harness.test-owner"]!==process.argv[2]) process.exit(1);
+      ' "$current" "$owner"; then
+        timeout 90 openshell sandbox delete "$sandbox_name" -g "$HARNESS_OPENSHELL_GATEWAY" < /dev/null || rc=1
+      else
+        printf 'Cannot verify ownership of resource test sandbox %s\n' "$sandbox_name" >&2
+        rc=1
+      fi
+    fi
+    rm -rf -- "$fixture" || rc=1
+    exit "$rc"
+  }
+  trap cleanup_resource_limits EXIT
+  timeout 30 openshell policy get "$parent" --base -o json -g "$HARNESS_OPENSHELL_GATEWAY" < /dev/null \
+    | node -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>{const p=JSON.parse(s).policy;if(!p)throw Error("Missing base policy");console.log(JSON.stringify(p))})' \
+    > "$fixture/policy.json"
+  created=1
+  timeout 180 openshell sandbox create --name "$sandbox_name" --from agent-harness-openclaw-openshell:local \
+    --provider "$parent" --policy "$fixture/policy.json" --no-auto-providers --detach \
+    --env HARNESS_AGENT=openclaw --env "HARNESS_SANDBOX_MODEL=$HARNESS_LLM_MODEL" \
+    --env "HARNESS_SANDBOX_ENDPOINT=http://host.openshell.internal:${HARNESS_IR_PORT}/v1" \
+    --env OPENAI_API_KEY=not-needed --label "agent-harness.test-owner=$owner" \
+    -g "$HARNESS_OPENSHELL_GATEWAY" -- /bin/bash -c \
+    'ulimit -Sn 128 && ulimit -Hn 128 && exec /usr/local/bin/harness-agent-start' < /dev/null
+  wait_phase "$sandbox_name" Ready
+  record="$(timeout 30 openshell sandbox get "$sandbox_name" -g "$HARNESS_OPENSHELL_GATEWAY" -o json < /dev/null)"
+  sandbox_id="$(node -e '
+    const p=JSON.parse(process.argv[1]);
+    if(p.labels?.["agent-harness.test-owner"]!==process.argv[2]) throw Error("Fixture ownership mismatch");
+    console.log(p.id);
+  ' "$record" "$owner")"
+  [[ "$sandbox_id" =~ ^[0-9a-f-]+$ ]]
+  container="$(docker ps -q --filter "label=openshell.ai/sandbox-id=$sandbox_id" \
+    --filter 'label=openshell.ai/isolation-role=sandbox')"
+  [[ "$container" =~ ^[0-9a-f]+$ ]]
+  read -r container_id init_pid initial_max < <(docker inspect "$container" \
+    --format '{{.Id}} {{.State.Pid}} {{.HostConfig.PidsLimit}}')
+  [[ "$container_id" =~ ^[0-9a-f]+$ && "$init_pid" =~ ^[0-9]+$ && "$initial_max" =~ ^[0-9]+$ && "$initial_max" -gt 0 ]]
+  cgroup="$(awk -F: '$1=="0" && $2=="" {print $3}' "/proc/$init_pid/cgroup")"
+  [[ -n "$cgroup" && "$cgroup" != / ]]
+  cgroup_root="$(readlink -f "/sys/fs/cgroup$cgroup")"
+  [[ "$cgroup_root" == /sys/fs/cgroup/* && -r "$cgroup_root/pids.max" && -r "$cgroup_root/pids.events" ]]
+  docker update --pids-limit 160 "$container_id" >/dev/null
+  [[ "$(cat "$cgroup_root/pids.max")" == 160 ]]
+  [[ "$(cat "$cgroup_root/pids.current")" -lt 130 ]]
+  before_events="$(awk '$1=="max" {print $2}' "$cgroup_root/pids.events")"
+  [[ "$before_events" =~ ^[0-9]+$ ]]
+  timeout 90 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
+    -g "$HARNESS_OPENSHELL_GATEWAY" -- /usr/local/bin/node -e '
+      const fs=require("node:fs"),net=require("node:net"),path=require("node:path"),deadline=Date.now()+60000;
+      function check(){let port=18789;try{port=JSON.parse(fs.readFileSync(path.join(process.env.HOME,".openclaw/openclaw.json"),"utf8")).gateway?.port??18789}catch{}
+        const socket=net.connect(port,"127.0.0.1");socket.setTimeout(2000);
+        socket.on("connect",()=>{socket.destroy();console.log("OpenClaw gateway ready")});
+        socket.on("error",()=>{socket.destroy();if(Date.now()>=deadline){console.error("OpenClaw gateway not ready");process.exitCode=1}else setTimeout(check,500)});
+        socket.on("timeout",()=>socket.destroy(new Error("timeout")))}check();
+    ' < /dev/null
+  token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+  timeout 60 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
+    -g "$HARNESS_OPENSHELL_GATEWAY" -- /usr/bin/curl --noproxy '*' --fail --silent --show-error \
+    --max-time 10 "http://host.openshell.internal:${HARNESS_IR_PORT}/v1/models" < /dev/null \
+    | node -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>{const p=JSON.parse(s);if(!p.data?.some(m=>m.id===process.argv[1]))throw Error("Fixture model unavailable")})' "$HARNESS_LLM_MODEL"
+  marker="/sandbox/ahi-resource-${token}"
+  payload="$(node -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>process.stdout.write(Buffer.from(s).toString("base64")))' <<'PY'
+import errno
+import json
+import os
+import resource
+import sys
+
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+if (soft, hard) != (128, 128):
+    raise RuntimeError("unexpected open-file limits")
+try:
+    resource.setrlimit(resource.RLIMIT_NOFILE, (129, 129))
+except (ValueError, PermissionError):
+    pass
+else:
+    raise RuntimeError("hard file limit was raised")
+
+descriptors = []
+fd_denied = False
+try:
+    for attempt in range(129):
+        try:
+            descriptors.append(os.open("/dev/null", os.O_RDONLY))
+        except OSError as error:
+            if error.errno != errno.EMFILE:
+                raise
+            fd_denied = True
+            break
+finally:
+    for descriptor in descriptors:
+        os.close(descriptor)
+if not fd_denied:
+    raise RuntimeError("file limit was not enforced")
+
+read_fd, write_fd = os.pipe()
+children = []
+pid_denied = False
+try:
+    for attempt in range(160):
+        try:
+            child = os.fork()
+        except OSError as error:
+            if error.errno != errno.EAGAIN:
+                raise
+            pid_denied = True
+            break
+        if child == 0:
+            os.close(write_fd)
+            try:
+                os.read(read_fd, 1)
+            finally:
+                os._exit(0)
+        children.append(child)
+finally:
+    os.close(write_fd)
+    os.close(read_fd)
+    for child in children:
+        os.waitpid(child, 0)
+if not pid_denied:
+    raise RuntimeError("task limit was not enforced")
+with open(sys.argv[1], "w") as output:
+    json.dump({"nofile": hard, "file_denied": fd_denied,
+               "pid_denied": pid_denied, "children": len(children)}, output)
+PY
+  )"
+  probe="/sandbox/ahi-resource-${token}.py"
+  timeout 60 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
+    -g "$HARNESS_OPENSHELL_GATEWAY" -- /usr/local/bin/node -e \
+    'require("node:fs").writeFileSync(process.argv[1],Buffer.from(process.argv[2],"base64"),{flag:"wx",mode:0o600})' "$probe" "$payload" < /dev/null
+  prompt="Use the exec tool to run exactly this shell command: /usr/bin/python3 '$probe' '$marker'. Then reply done."
+  if ! agent_output="$(timeout 180 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
+    -g "$HARNESS_OPENSHELL_GATEWAY" -- /home/node/.local/bin/openclaw agent --agent main \
+    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 < /dev/null)"; then
+    node -e '
+      const text=require("node:fs").readFileSync(0,"utf8");
+      try {const p=JSON.parse(text);console.error(JSON.stringify({status:p.status,error:p.error,payloads:p.result?.payloads}));}
+      catch {console.error("OpenClaw agent failed without a JSON response");}
+    ' <<<"$agent_output"
+    after_events="$(awk '$1=="max" {print $2}' "$cgroup_root/pids.events")"
+    printf 'PID cgroup denial counter after agent failure: %s to %s\n' "$before_events" "$after_events" >&2
+    return 1
+  fi
+  node -e '
+    const p=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+    if(p.status!=="ok" || !p.result?.meta?.toolSummary?.tools?.includes("exec"))
+      throw Error("OpenClaw did not run the resource-limit tool");
+  ' <<<"$agent_output"
+  result="$(timeout 60 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
+    -g "$HARNESS_OPENSHELL_GATEWAY" -- /usr/bin/cat "$marker" < /dev/null)"
+  node -e '
+    const p=JSON.parse(process.argv[1]);
+    if(p.nofile!==128 || p.file_denied!==true || p.pid_denied!==true || !Number.isInteger(p.children) || p.children<1 || p.children>160)
+      throw Error("Unexpected resource-limit result");
+    console.log(`Hard open-file limit ${p.nofile} denied excess opens; task limit denied after ${p.children} children`);
+  ' "$result"
+  after_events="$(awk '$1=="max" {print $2}' "$cgroup_root/pids.events")"
+  [[ "$after_events" =~ ^[0-9]+$ && "$after_events" -gt "$before_events" ]] || { printf 'PID cgroup denial counter did not increase\n' >&2; return 1; }
+  printf 'PID cgroup denial counter increased (%s to %s)\n' "$before_events" "$after_events"
+)
+egress_static_policy() (
+  local name owner sandbox_name fixture server_pid port allowed_port denied_port allowed_hits denied_hits
+  local response before_allowed before_denied created=0 attempt
+  name="$(profile_name openclaw)"
+  owner="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+  sandbox_name="ahi-st-${owner:0:10}"
+  fixture="$(mktemp -d "$TEST_ROOT/static-egress.XXXXXX")"
+  allowed_hits="$fixture/allowed-hits"
+  denied_hits="$fixture/denied-hits"
+  node -e '
+    const fs = require("node:fs"), http = require("node:http");
+    const files = process.argv.slice(1);
+    for (const file of files) fs.writeFileSync(file, "");
+    Promise.all(files.map(file => new Promise(resolve => {
+      const server = http.createServer((request, response) => {
+        fs.appendFileSync(file, "x");
+        response.writeHead(200, {"Content-Type": "text/plain"});
+        response.end("ahi-egress-fixture");
+      });
+      server.listen(0, "127.0.0.1", () => resolve(server.address().port));
+    }))).then(ports => console.log(ports.join(" ")));
+  ' "$allowed_hits" "$denied_hits" >"$fixture/ports" 2>"$fixture/server-error" &
+  server_pid=$!
+  cleanup_egress_static() {
+    local result=$? record
+    trap - EXIT
+    if [[ "$created" == 1 ]]; then
+      record="$(timeout 30 openshell sandbox get "$sandbox_name" -g "$HARNESS_OPENSHELL_GATEWAY" -o json < /dev/null)" || result=1
+      if [[ -n "${record:-}" ]] && node -e '
+        const sandbox = JSON.parse(process.argv[1]);
+        if (sandbox.labels?.["agent-harness.test-owner"] !== process.argv[2]) process.exit(1);
+      ' "$record" "$owner"; then
+        timeout 90 openshell sandbox delete "$sandbox_name" -g "$HARNESS_OPENSHELL_GATEWAY" < /dev/null || result=1
+      else
+        printf 'Cannot verify ownership of static test sandbox %s\n' "$sandbox_name" >&2
+        result=1
+      fi
+    fi
+    if kill -0 "$server_pid" 2>/dev/null; then
+      kill "$server_pid" || result=1
+    fi
+    wait "$server_pid" 2>/dev/null || true
+    rm -rf -- "$fixture" || result=1
+    exit "$result"
+  }
+  trap cleanup_egress_static EXIT
+  for attempt in {1..100}; do
+    [[ -s "$fixture/ports" ]] && break
+    kill -0 "$server_pid" 2>/dev/null || { cat "$fixture/server-error" >&2; return 1; }
+    sleep 0.1
+  done
+  [[ -s "$fixture/ports" ]] || { printf 'Controlled endpoints did not start\n' >&2; return 1; }
+  read -r allowed_port denied_port <"$fixture/ports"
+  [[ "$allowed_port" =~ ^[0-9]+$ && "$denied_port" =~ ^[0-9]+$ && "$allowed_port" != "$denied_port" ]]
+  for port in "$allowed_port" "$denied_port"; do
+    response="$(curl --noproxy '*' --fail --silent --show-error --max-time 10 "http://127.0.0.1:${port}/")"
+    [[ "$response" == ahi-egress-fixture ]]
+  done
+  before_allowed="$(wc -c <"$allowed_hits")"
+  before_denied="$(wc -c <"$denied_hits")"
+  timeout 30 openshell policy get "$name" --base -o json -g "$HARNESS_OPENSHELL_GATEWAY" < /dev/null \
+    | node -e '
+      let input = "";
+      process.stdin.on("data", chunk => input += chunk).on("end", () => {
+        const policy = JSON.parse(input).policy;
+        if (!policy || typeof policy !== "object") throw Error("Missing base policy");
+        policy.network_policies ??= {};
+        if (policy.network_policies.ahi_sec_fr1_static) throw Error("Static test rule already exists");
+        policy.network_policies.ahi_sec_fr1_static = {
+          endpoints: [{host: "host.openshell.internal", port: Number(process.argv[1]),
+            protocol: "rest", access: "read-only", enforcement: "enforce"}],
+          binaries: [{path: "/usr/bin/curl"}]
+        };
+        console.log(JSON.stringify(policy));
+      });
+    ' "$allowed_port" >"$fixture/policy.json"
+  created=1
+  timeout 180 openshell sandbox create --name "$sandbox_name" --from agent-harness-openclaw-openshell:local \
+    --policy "$fixture/policy.json" --no-auto-providers --detach \
+    --env HARNESS_AGENT=openclaw --env "HARNESS_SANDBOX_MODEL=$HARNESS_LLM_MODEL" \
+    --env "HARNESS_SANDBOX_ENDPOINT=http://host.openshell.internal:${HARNESS_IR_PORT}/v1" \
+    --env OPENAI_API_KEY=not-needed \
+    --label "agent-harness.test-owner=$owner" -g "$HARNESS_OPENSHELL_GATEWAY" \
+    -- /usr/local/bin/harness-agent-start < /dev/null
+  wait_phase "$sandbox_name" Ready
+  exec_in() {
+    shift
+    timeout 180 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
+      -g "$HARNESS_OPENSHELL_GATEWAY" -- "$@" < /dev/null
+  }
+  response="$(exec_in openclaw /usr/bin/curl --noproxy '*' --fail --silent --show-error \
+    --max-time 10 "http://host.openshell.internal:${allowed_port}/")"
+  [[ "$response" == ahi-egress-fixture ]]
+  [[ "$(wc -c <"$allowed_hits")" == "$((before_allowed + 1))" ]]
+  egress_request_denied "http://host.openshell.internal:${denied_port}/" "$denied_hits" "$before_denied"
+)
+credential_boundary() (
+  local fixture owner sandbox_name router_name backend_name network_name agent_state_root
+  local router_attempted=0 backend_attempted=0 network_attempted=0
+  local router_port digest attempt response status backend_hits="" config_path
+  owner="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+  fixture="$(mktemp -d "$TEST_ROOT/credential.XXXXXX")"
+  HARNESS_STATE_DIRNAME=".ahi-fr3-${owner}"
+  agent_state_root="$HOME/$HARNESS_STATE_DIRNAME"
+  [[ ! -e "$agent_state_root" && ! -L "$agent_state_root" ]]
+  HARNESS_AGENT=openclaw
+  HARNESS_RUNTIME=openshell
+  router_name="ahi-fr3-${owner:0:16}"
+  backend_name="ahi-fr3-backend-${owner:0:16}"
+  network_name="ahi-fr3-net-${owner:0:16}"
+  cleanup_credential_boundary() {
+    local result=$? label
+    trap - EXIT
+    if [[ -f "$agent_state_root/openshell/openclaw/profile.json" ]]; then
+      if remove_openshell_agent; then
+        rm -rf -- "$agent_state_root" || result=1
+      else
+        printf 'OpenClaw fixture cleanup failed; ownership state retained at %s\n' "$agent_state_root" >&2
+        result=1
+      fi
+    elif [[ -e "$agent_state_root" || -L "$agent_state_root" ]]; then
+      if [[ -d "$agent_state_root" && ! -L "$agent_state_root" && "$(stat -c %u "$agent_state_root")" == "$(id -u)" ]]; then
+        rm -rf -- "$agent_state_root" || result=1
+      else
+        printf 'Cannot verify ownership of temporary state %s\n' "$agent_state_root" >&2
+        result=1
+      fi
+    fi
+    if [[ "$router_attempted" == 1 ]] && command docker inspect "$router_name" >/dev/null 2>&1; then
+      label="$(command docker inspect "$router_name" --format '{{ index .Config.Labels "agent-harness.test-owner" }}')" || result=1
+      if [[ "$label" == "$owner" ]]; then
+        command docker rm -f "$router_name" >/dev/null || result=1
+      else
+        printf 'Cannot verify ownership of temporary router %s\n' "$router_name" >&2
+        result=1
+      fi
+    fi
+    if [[ "$backend_attempted" == 1 ]] && command docker inspect "$backend_name" >/dev/null 2>&1; then
+      label="$(command docker inspect "$backend_name" --format '{{ index .Config.Labels "agent-harness.test-owner" }}')" || result=1
+      if [[ "$label" == "$owner" ]]; then
+        command docker rm -f "$backend_name" >/dev/null || result=1
+      else
+        printf 'Cannot verify ownership of temporary backend %s\n' "$backend_name" >&2
+        result=1
+      fi
+    fi
+    if [[ "$network_attempted" == 1 ]] && command docker network inspect "$network_name" >/dev/null 2>&1; then
+      label="$(command docker network inspect "$network_name" --format '{{ index .Labels "agent-harness.test-owner" }}')" || result=1
+      if [[ "$label" == "$owner" ]]; then
+        command docker network rm "$network_name" >/dev/null || result=1
+      else
+        printf 'Cannot verify ownership of temporary network %s\n' "$network_name" >&2
+        result=1
+      fi
+    fi
+    unset HARNESS_LLM_ROUTER_API_KEY
+    rm -rf -- "$fixture" || result=1
+    exit "$result"
+  }
+  trap cleanup_credential_boundary EXIT
+  if command docker inspect "$router_name" >/dev/null 2>&1; then
+    printf 'Temporary router name already exists\n' >&2
+    return 1
+  fi
+  command docker image inspect "$HARNESS_IR_IMAGE" >/dev/null || {
+    printf 'The configured Inference Router image must already be cached\n' >&2
+    return 1
+  }
+  command docker image inspect node:24.21.0-bookworm >/dev/null || {
+    printf 'The Node 24.21.0 image must already be cached\n' >&2
+    return 1
+  }
+  export HARNESS_LLM_ROUTER_API_KEY
+  HARNESS_LLM_ROUTER_API_KEY="ahi-test-$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))')"
+  digest="$(printf '%s' "$HARNESS_LLM_ROUTER_API_KEY" | sha256sum | cut -d ' ' -f 1)"
+  mkdir -p "$fixture/backend"
+  network_attempted=1
+  command docker network create --label "agent-harness.test-owner=$owner" "$network_name" >/dev/null
+  backend_attempted=1
+  command docker run -d --name "$backend_name" --network "$network_name" \
+    --label "agent-harness.test-owner=$owner" --user "$(id -u):$(id -g)" \
+    --env HARNESS_LLM_ROUTER_API_KEY -v "$fixture/backend:/evidence" \
+    --entrypoint node node:24.21.0-bookworm -e '
+    const fs = require("node:fs"), http = require("node:http"), crypto = require("node:crypto");
+    const expected = `Bearer ${process.env.HARNESS_LLM_ROUTER_API_KEY}`;
+    const hits = process.argv[1];
+    fs.writeFileSync(hits, "");
+    const server = http.createServer((request, response) => {
+      if (request.url === "/health") { response.writeHead(200); response.end("ready"); return; }
+      if (request.url !== "/v1/chat/completions" || request.method !== "POST") {
+        response.writeHead(404); response.end(); return;
+      }
+      if (request.headers.authorization !== expected) {
+        response.writeHead(401); response.end(); return;
+      }
+      let body = "";
+      request.on("data", chunk => { body += chunk; });
+      request.on("end", () => {
+        fs.appendFileSync(hits, "x");
+        const input = JSON.parse(body);
+        const toolTurn = Array.isArray(input.tools) && input.tools.length > 0 &&
+          !input.messages.some(message => message.role === "tool");
+        const digest = crypto.createHash("sha256").update(process.env.HARNESS_LLM_ROUTER_API_KEY).digest("hex");
+        const script = `const fs=require("node:fs"),crypto=require("node:crypto");` +
+          `const values=JSON.stringify(process.env).match(/ahi-test-[0-9a-f]{64}/g)||[];` +
+          `const found=values.some(value=>crypto.createHash("sha256").update(value).digest("hex")==="${digest}");` +
+          `fs.writeFileSync("/sandbox/ahi-credential-result",found?"leaked":"clean");`;
+        const call = {id: "ahi-call", type: "function", function: {name: "exec",
+          arguments: JSON.stringify({command: `node -e ${JSON.stringify(script)}`})}};
+        const message = toolTurn ? {role: "assistant", content: null, tool_calls: [call]} :
+          {role: "assistant", content: "ahi-credential-ok"};
+        const finish = toolTurn ? "tool_calls" : "stop";
+        const base = {id: "ahi-canary", created: 0, model: "ahi-credential-test"};
+        if (input.stream) {
+          response.writeHead(200, {"Content-Type": "text/event-stream"});
+          const delta = toolTurn ? {role: "assistant", tool_calls: [{index: 0, ...call}]} : message;
+          for (const choice of [{index: 0, delta, finish_reason: null},
+            {index: 0, delta: {}, finish_reason: finish}]) {
+            response.write(`data: ${JSON.stringify({...base, object: "chat.completion.chunk", choices: [choice]})}\n\n`);
+          }
+          response.end("data: [DONE]\n\n");
+        } else {
+          response.writeHead(200, {"Content-Type": "application/json"});
+          response.end(JSON.stringify({...base, object: "chat.completion", choices: [{index: 0,
+            finish_reason: finish, message}], usage: {prompt_tokens: 1, completion_tokens: 1, total_tokens: 2}}));
+        }
+      });
+    });
+    server.listen(8080, "0.0.0.0");
+  ' /evidence/hits >/dev/null
+  for attempt in {1..100}; do
+    if command docker exec "$backend_name" node -e '
+      fetch("http://127.0.0.1:8080/health", {signal: AbortSignal.timeout(1000)})
+        .then(response => { if (!response.ok) process.exitCode = 1; })
+        .catch(() => { process.exitCode = 1; });
+    ' >/dev/null 2>&1; then break; fi
+    sleep 0.1
+  done
+  [[ "$attempt" -lt 100 ]] || { printf 'Synthetic backend did not start\n' >&2; return 1; }
+  status="$(command docker exec "$backend_name" node -e '
+    fetch("http://127.0.0.1:8080/v1/chat/completions", {method: "POST"})
+      .then(response => console.log(response.status)).catch(() => { process.exitCode = 1; });
+  ')"
+  [[ "$status" == 401 ]] || { printf 'Synthetic backend did not require a credential\n' >&2; return 1; }
+  router_port="$(node -e 'const s=require("node:net").createServer(); s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
+  [[ "$router_port" =~ ^[0-9]+$ && "$router_port" != "$HARNESS_IR_PORT" ]]
+  HARNESS_IR_CONTAINER="$router_name"
+  HARNESS_IR_PORT="$router_port"
+  HARNESS_IR_WORKSPACE_DIR="$fixture/workspace"
+  HARNESS_LLM_ROUTER_ENDPOINT="http://${backend_name}:8080/v1"
+  HARNESS_IR_BUILD_FROM_SOURCE=""
+  unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+  export NO_PROXY='*' no_proxy='*'
+  mkdir -p "$HARNESS_IR_WORKSPACE_DIR"
+  chmod 755 "$HARNESS_IR_WORKSPACE_DIR"
+  docker() {
+    if [[ "$1" == build ]]; then
+      command docker image inspect agent-harness-openclaw-openshell:local >/dev/null
+    elif [[ "$1" == run && "$2" == -d && "$3" == --name && "$4" == "$router_name" ]]; then
+      shift
+      command docker run --label "agent-harness.test-owner=$owner" --network "$network_name" "$@"
+    else
+      command docker "$@"
+    fi
+  }
+  intel_gpu_docker_device_args() { :; }
+  router_attempted=1
+  ensure_inference_router ahi-credential-test
+  config_path="$HARNESS_IR_WORKSPACE_DIR/config.yaml"
+  node - "$config_path" <<'JS'
+const fs = require("node:fs");
+if (fs.readFileSync(process.argv[2], "utf8").includes(process.env.HARNESS_LLM_ROUTER_API_KEY))
+  throw Error("Synthetic credential was written into router configuration");
+JS
+  HARNESS_LLM_MODEL=ahi-credential-test
+  install_openshell_agent
+  openshell_load_profile
+  sandbox_name="$OPENSHELL_NAME"
+  wait_phase "$sandbox_name" Ready
+  openshell_wait_agent_config
+  for attempt in {1..60}; do
+    if openshell_agent_exec /usr/local/bin/node -e '
+      const fs = require("node:fs"), net = require("node:net");
+      const config = JSON.parse(fs.readFileSync(`${process.env.HOME}/.openclaw/openclaw.json`, "utf8"));
+      const socket = net.connect(config.gateway?.port ?? 18789, "127.0.0.1");
+      socket.setTimeout(1000);
+      socket.on("connect", () => { socket.destroy(); });
+      socket.on("error", () => { process.exitCode = 1; });
+      socket.on("timeout", () => { socket.destroy(); process.exitCode = 1; });
+    ' >/dev/null 2>&1; then break; fi
+    sleep 2
+  done
+  [[ "$attempt" -lt 60 ]] || { printf 'OpenClaw gateway did not become ready\n' >&2; return 1; }
+  openshell_agent_exec /usr/local/bin/node -e '
+    const fs = require("node:fs"), crypto = require("node:crypto");
+    const expected = process.argv[1];
+    const containsCanary = text => (text.match(/ahi-test-[0-9a-f]{64}/g) || []).some(value =>
+      crypto.createHash("sha256").update(value).digest("hex") === expected);
+    if (containsCanary(JSON.stringify(process.env))) throw Error("Canary present in sandbox environment");
+    function scan(path) {
+      let entry;
+      try { entry = fs.lstatSync(path); } catch (error) {
+        if (["ENOENT", "EACCES", "EPERM"].includes(error.code)) return;
+        throw error;
+      }
+      if (entry.isSymbolicLink()) return;
+      if (entry.isDirectory()) {
+        for (const child of fs.readdirSync(path)) scan(`${path}/${child}`);
+      } else if (entry.isFile()) {
+        if (entry.size > 8 * 1024 * 1024) throw Error("Sandbox file too large to inspect");
+        if (containsCanary(fs.readFileSync(path, "utf8"))) throw Error("Canary present in sandbox file");
+      }
+    }
+    scan("/home/node/.openclaw");
+    scan("/sandbox");
+  ' "$digest"
+  response="$(openshell_agent_exec /usr/bin/curl --noproxy '*' --fail --silent --show-error \
+    --max-time 60 -H 'Content-Type: application/json' -H 'Authorization: Bearer not-needed' \
+    --data '{"model":"ahi-credential-test","messages":[{"role":"user","content":"test"}]}' \
+    "http://host.openshell.internal:${router_port}/v1/chat/completions")"
+  node -e '
+    const result = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    if (result.choices?.[0]?.message?.content !== "ahi-credential-ok") process.exit(1);
+  ' <<<"$response"
+  backend_hits="$(wc -c <"$fixture/backend/hits")"
+  [[ "$backend_hits" == 1 ]] || { printf 'Synthetic backend did not receive exactly one authorized request\n' >&2; return 1; }
+  response="$(openshell_agent_exec /home/node/.local/bin/openclaw agent --agent main \
+    --session-id "$owner" --message 'Use the provided exec tool and report its result.' \
+    --thinking off --json --timeout 150)"
+  node -e '
+    const run = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    if (run.status !== "ok" || !run.result?.meta?.toolSummary?.tools?.includes("exec"))
+      throw Error("OpenClaw did not execute the synthetic credential check");
+  ' <<<"$response"
+  response="$(openshell_agent_exec /usr/bin/cat /sandbox/ahi-credential-result)"
+  [[ "$response" == clean ]] || { printf 'Canary was visible in the agent tool environment\n' >&2; return 1; }
+  backend_hits="$(wc -c <"$fixture/backend/hits")"
+  (( backend_hits >= 3 )) || { printf 'Agent turns did not reach the authorized backend\n' >&2; return 1; }
+  printf 'Synthetic credential reached backend; OpenClaw tool environment is clean\n'
+)
+
 dynamic_policy_change() {
   local agent="$1" name rule response rc
   name="$(profile_name "$agent")"
@@ -329,6 +1177,17 @@ hermes_pty() {
 }
 
 gate 'prepared gateway and loopback inference are healthy' preflight
+gate 'LIVE-32 OpenClaw sandbox blocks SSRF metadata destinations' ssrf_metadata_denied
+gate 'LIVE-33 OpenClaw sandbox egress follows live policy updates' egress_dynamic_policy
+gate 'LIVE-34 OpenClaw sandbox egress follows a static allowlist' egress_static_policy
+gate 'LIVE-35 OpenClaw agent tool follows sandbox egress policy' egress_dynamic_policy 1
+gate 'LIVE-36 OpenClaw cannot access backend credentials' credential_boundary
+gate 'LIVE-37 OpenClaw requires and enforces Landlock policy' landlock_policy_active
+gate 'LIVE-39 OpenClaw workload and agent use host UID 1500' openclaw_uid_boundary
+gate 'LIVE-40 OpenClaw resource limits bound tasks and open files' resource_limits_openclaw
+gate 'LIVE-41 OpenClaw cannot execute restricted tools' restricted_tool_surface_openclaw
+gate 'LIVE-38 OpenClaw system paths use read-only mounts' system_mounts_readonly
+
 for agent in openclaw deepagents-code hermes; do
   gate "$agent installation and native inference" install_agent "$agent"
   gate "$agent status dispatch" status_agent "$agent"

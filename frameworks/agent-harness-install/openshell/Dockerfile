@@ -13,6 +13,10 @@ RUN apt-get update \
        curl ca-certificates git iproute2 python3 python3-venv build-essential pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o node -g node /sandbox /opt/harness
+RUN if [ "$HARNESS_AGENT" = openclaw ]; then \
+      /usr/sbin/groupmod -g 1500 node && /usr/sbin/usermod -u 1500 -g 1500 node \
+      && chown -R node:node /home/node /sandbox /opt/harness; \
+    fi
 COPY scripts/lib/colors.sh scripts/lib/verify.sh scripts/lib/state.sh scripts/lib/sudo.sh scripts/lib/shim.sh scripts/lib/nodejs.sh scripts/lib/agents.sh /opt/harness/lib/
 USER node
 ENV NPM_CONFIG_PREFIX=/home/node/.local

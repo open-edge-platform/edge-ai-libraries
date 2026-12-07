@@ -195,9 +195,10 @@ machine. For runner-variable and security setup, see the
 
 ## Individual cases and objectives
 
-The IDs below are catalogue references, not executable selectors. They follow
-the source registration order. Each row is a separately registered top-level
-case, except that final cleanup is registered by the exit handler.
+The IDs below are catalogue references, not executable selectors. Each row is
+a separately registered top-level case, except that final cleanup is registered
+by the exit handler. Security cases run before owned uninstall and cleanup;
+the suite stops at the first failure.
 
 | ID | Registered case / source function | Objective and expected result |
 |---|---|---|
@@ -232,6 +233,16 @@ case, except that final cleanup is registered by the exit handler.
 | LIVE-29 | Fresh Hermes installation can be removed (`remove_agent hermes`) | Verify the reinstalled sandbox/provider can also be removed and archived. |
 | LIVE-30 | Shared inference containers, bindings and model remain unchanged (`inference_unchanged`) | Compare before/after container IDs, start times and bindings; revalidate shared inference and the selected model. |
 | LIVE-31 | Final owned-resource cleanup (`on_exit` / `cleanup_resources`) | Attempt scoped cleanup of remaining recorded test sandboxes and the host marker on exit, including after ordinary failure or interruption; report cleanup failure as a failed case. |
+| LIVE-32 | OpenClaw sandbox SSRF metadata destinations are denied by default (`ssrf_metadata_denied`) | From the OpenClaw sandbox, check that `curl` cannot reach `169.254.169.254` or `169.254.170.2` and that the gateway rejects an allowlist entry for each address. The suite's permitted IR endpoint is a positive connectivity control. |
+| LIVE-33 | OpenClaw sandbox egress changes with operator policy updates (`egress_dynamic_policy`) | From the OpenClaw sandbox, check a controlled endpoint is denied by default, becomes reachable after an operator adds an allow rule, and is denied again when the rule is removed. Verify endpoint hit counts and remove the test rule on exit. |
+| LIVE-34 | OpenClaw sandbox egress follows a static allowlist (`egress_static_policy`) | Create a disposable sandbox running OpenClaw with a policy file that permits one controlled endpoint; verify it is reachable and a second reachable endpoint is denied. |
+| LIVE-35 | OpenClaw agent tool follows sandbox egress policy (`egress_dynamic_policy 1`) | Ask the sandboxed OpenClaw agent to run its `exec` tool against a controlled endpoint before allowance, after allowance and after removal. Verify the tool trace, result markers and endpoint hit counts rather than trusting the agent's response. |
+| LIVE-36 | OpenClaw synthetic-credential boundary (`credential_boundary`) | Provision an isolated OpenClaw sandbox and AHI-configured router with a synthetic backend credential. Check selected sandbox environment/files and an OpenClaw `exec` tool environment for the canary, and verify the controlled backend receives authenticated requests. |
+| LIVE-37 | OpenClaw requires and enforces Landlock policy (`landlock_policy_active`) | Check the effective OpenClaw policy requires Landlock, lists the required paths read-only and has no overlapping writable entries. Verify the paths are accessible, the workspace is writable and an agent-owned policy-protected path rejects writes. |
+| LIVE-38 | OpenClaw system paths use read-only mounts (`system_mounts_readonly`) | Inspect the effective mount flags for system binary, library and configuration paths, including resolved aliases and nested mounts; fail if any are writable. |
+| LIVE-39 | OpenClaw workload and agent use host UID 1500 (`openclaw_uid_boundary`) | On Docker, inspect host UIDs for OpenShell PID 1, OpenClaw gateway and supervisor; verify dropped capabilities and no-new-privileges, deny a UID 0 transition, and ask an OpenClaw agent tool to report its UID. This case runs before LIVE-38. |
+| LIVE-40 | OpenClaw resource limits bound tasks and open files (`resource_limits_openclaw`) | Use a disposable OpenClaw sandbox on Docker/cgroup v2 with a test-only 160-task cgroup limit and 128-descriptor hard limit for the agent process. The agent's `exec` tool verifies excess opens fail with `EMFILE`, excess forks fail with `EAGAIN`, and the PID cgroup denial counter increases. The case runs before LIVE-38. |
+| LIVE-41 | OpenClaw cannot execute restricted tools (`restricted_tool_surface_openclaw`) | Attempt harmless version commands for representative compiler, build and network-utility candidates in common executable paths; fail if any start, even if they exit nonzero. No network request or installation is attempted. The candidate list requires requirement-owner agreement. This case runs before LIVE-38. |
 
 ### What the boundary checks establish
 
@@ -241,12 +252,78 @@ For each agent, the script checks:
 - The supplied host agent-home path, host-only marker and Docker socket are not
   visible at their tested paths.
 - A random token written directly to `/sandbox` is read back exactly.
+- A write to the agent-owned, policy-protected `/opt/harness` path is denied.
 - IR access succeeds before checking that the direct OVMS-port connection fails
   with curl exit code 7.
 
 These are targeted observations, not proof of complete isolation. In particular,
 the failed OVMS connection alone does not distinguish policy enforcement from
 every possible service-side cause, and it does not test all external egress.
+
+## OEP Security Requirement Mapping
+
+This maps the requirements to tests in this checkout, not to compliance status.
+OEP security qualification uses OpenClaw live cases only. Offline cases use
+OpenClaw-configured mocks and are supporting evidence, not live qualification.
+LIVE cases require a prepared runner; an unexecuted case is not evidence that
+the deployment passed.
+
+Earlier targeted checks on the pre-port branch used OpenShell 0.1.5 with the
+Docker compute driver on Linux. Selected network, credential and Landlock
+checks passed; the read-only mount check failed. A fresh UID 1500 image and the
+migrated OpenClaw deployment passed the targeted identity check. A disposable
+fixture with lower test-only resource limits passed the resource check, while
+the restricted-tool check failed on the deployed image. These observations are
+specific to those tested environments; they are not a complete suite pass. The
+build used host networking because the host's default Docker bridge was
+unavailable.
+
+The security cases have not yet been rerun on this current-main port. Historical
+observations do not establish that the port or a different deployment passed.
+
+Qualification treats OpenShell as an existing third-party security component:
+it relies on the applicable upstream assurance rather than exhaustively retesting
+its internals. OpenClaw is the representative agent for the shared OpenShell
+gateway, supervisor and sandbox boundary. Applying that result to Hermes and
+Deep Agents Code assumes the same trusted OpenShell components and equivalent
+security-relevant configuration; review their policies, provider rules, image
+contents and runtime settings for differences. This assumption does not itself
+prove either agent's effective configuration or application-specific behavior.
+
+The source attachment uses `SEC-FR17` twice: P2 for PII protection and P1 for
+platform mTLS. Both are retained below with descriptive labels; the owner must
+confirm the intended identifiers.
+
+| Requirement | Priority | Description | Existing test evidence | Missing acceptance validation |
+|---|---|---|---|---|
+| SEC-FR1 | P0 | Network egress from the agent process must be deny-by-default. Only explicitly configured allow-listed endpoints should be reachable. The policy should be configurable both statically (config file) and dynamically (live operator approve/deny). | OpenClaw LIVE-33 checks default deny and live rule add/remove against a host-reachable controlled endpoint. LIVE-34 checks a static allowlist in a new OpenClaw sandbox. LIVE-35 repeats dynamic checks through OpenClaw `exec` tool calls. LIVE-06 provides a narrower connectivity check; `provider_inference_boundary` provides mocked supporting evidence. | No additional exhaustive OpenShell engine tests are required under the stated third-party assumption. Confirm the full qualification run and review agent-specific configurations; validate a separate interactive approval workflow only if it is in scope. |
+| SEC-FR2 | P0 | The egress boundary must block SSRF-class destinations by default. | OpenClaw LIVE-32 checks two metadata addresses and rejection of link-local allowlist submissions. LIVE-33 checks default denial of a reachable host-local endpoint, explicit allowance and denial after rule removal. | Run and retain the complete qualification results; confirm the deployed OpenShell version and configuration match the applicable upstream SSRF assurance. LIVE-32 alone does not prove a reachable metadata service was blocked. |
+| SEC-FR3 | P0 | The agent harness should not have access to Provider or API credentials. The credentials should be stored in an agent non-accessible privileged broker/gateway which substitutes the credentials into outbound requests at egress. | OpenClaw LIVE-36 uses a synthetic external-backend credential with an isolated AHI-configured Inference Router, verifies authenticated delivery to the controlled backend and checks selected sandbox files and agent/tool environments for the canary. `provider_inference_boundary` provides mocked supporting evidence. | Run and retain the complete qualification results; confirm the deployed credential path and configuration match the tested integration and applicable upstream OpenShell assurance. The test does not exhaustively inspect every path or directly exercise OpenShell provider-placeholder substitution. |
+| SEC-FR4 | P0 | System binaries, libraries, and OS configuration must be mounted read-only to the agent process. | OpenClaw LIVE-38 checks effective system mount flags; LIVE-06 separately checks a policy-protected write. | Not qualified as written: on the inspected OpenShell Docker configuration, system paths use an `rw` overlay and some mounts under `/etc` are writable. The strict Landlock policy provides OS-level access restrictions, supported by the SEC-FR5 LIVE-37 check, but is not a read-only mount and does not mediate every filesystem operation. Read-only mounts add an independent layer, including protection against metadata changes through those mounts; they complement rather than replace Landlock. Ask the requirement owner whether literal read-only mounts are mandatory or whether an explicitly approved alternative is acceptable. If mounts are mandatory, provide read-only system and nested mounts and rerun LIVE-38. |
+| SEC-FR5 | P0 | Filesystem access control should be enforced by an OS-level mandatory access control mechanism, not container path mounts alone, to resist privilege-escalation bypasses. | OpenClaw LIVE-37 checks the effective `hard_requirement` policy, required-path accessibility and representative write denial; LIVE-06 is supporting evidence. The targeted strict-policy check passed on the inspected Docker configuration using a freshly built image. | Retain a complete qualification run and confirm the deployed sandbox was created with the new strict policy. Reliance on Landlock activation follows upstream `hard_requirement` semantics; a direct activation event was not verified. |
+| SEC-FR6 | P0 | The agent and gateway/broker processes must run as distinct, non-root, least-privilege identities, with Linux capabilities dropped to the minimum required set. | LIVE-39 passed on the migrated Docker sandbox: workload PID 1 and OpenClaw gateway mapped to host UID/GID 1500, the supervisor to 65534, and an OpenClaw agent tool reported UID 1500. The workload and supervisor dropped all capabilities and used no-new-privileges; workload PID 1 had empty effective and bounding sets and an attempted `setuid(0)` was denied. The inspected host OpenShell gateway was UID 1000 with no effective capabilities. | Not yet qualified as written: OpenShell workload PID 1, OpenClaw gateway and agent tool share one identity; confirm with the requirement owner whether distinct identities are required between these components. Review the host gateway's capability bounding set and Docker socket access, retain deployment-specific evidence and rerun required qualification using the deployed configuration. Rely on applicable upstream OpenShell assurances rather than exhaustively testing its internals. |
+| SEC-FR7 | P0 | Process-level resource limits must bound the number of processes and open file descriptors a sandboxed agent can create. | OpenClaw LIVE-40 passed on a disposable Docker/cgroup-v2 sandbox with a test-only 160-task cgroup limit and a 128-descriptor hard limit inherited by the agent tool. Excess opens returned `EMFILE`; forks returned `EAGAIN` after 60 children, and the cgroup's denial counter increased from 0 to 1. The inspected live Docker workload had a 2048-task limit, while its OpenClaw gateway had an open-file soft and hard limit of 524288. | The fixture explicitly lowers the task limit with Docker and the agent's file limit at launch; it does not prove that the deployed defaults are appropriately sized or that all sandbox exec paths inherit the same file limit. Define acceptable deployment ceilings, verify effective hard limits and inheritance for the deployed OpenClaw processes, and retain qualification evidence for the deployed configuration. Rely on applicable upstream OpenShell and Linux assurances rather than exhaustively testing their internals. |
+| SEC-FR8 | P1 | Agent harness should not be provided with access to build toolchains and network probing utilities to minimize attack surface. | OpenClaw LIVE-41 checks representative executables without network requests and fails on the current deployment: `cc`, `gcc`, `g++`, `make`, `as`, `ld`, `curl`, `wget` and `ip` could be started. The sandbox Dockerfile installs `build-essential`, `curl` and `iproute2`. | Not qualified: agree the prohibited-tool list with the requirement owner, including whether general transfer utilities such as `curl` and `wget` are prohibited. Remove or restrict the agreed tools, test that they cannot be installed or invoked through other paths, and rerun LIVE-41. Existing integration checks use `curl` and will need an appropriate permitted connectivity probe if it is prohibited. |
+| SEC-FR9 | P1 | The system must define an explicit boundary between trusted and untrusted components, inputs and operators. Any change should require focused security review. | Ownership and profile tests check selected identity and state validation; no complete trust-boundary review test. | Document trusted and untrusted components, inputs and operators; require a focused security review for changes and test representative boundary crossings. |
+| SEC-FR10 | P0 | Traffic to inference servings must itself be covered by the same authentication and TLS-termination boundary as general network egress. | OpenClaw LIVE-02 and LIVE-06 exercise inference connectivity; offline publication checks reject LAN bindings. | Verify inference traverses the same authenticated TLS boundary as other egress, including invalid credentials and certificate rejection. Default IR access is HTTP. |
+| SEC-FR11 | P1 | Data held in system memory while the agent runtime, inference serving, or KV-cache tiering/offload path is running must be encrypted at the hardware level, transparent to software, to protect against physical memory-extraction attacks (cold-boot attacks). | No dedicated hardware memory-encryption test. | Verify supported hardware encryption is enabled while agent, inference and KV-cache workloads run; record platform evidence and verify transparency to software. |
+| SEC-FR12 | P1 | Where multiple tenants, sandboxes, or trust domains share a host (e.g., multiple agent sandboxes, or a sandbox co-located with the inference serving), each should be isolable with its own memory-encryption key rather than one shared platform-wide key. | No per-tenant memory-key isolation test. | On supported multi-key hardware, verify separate keys isolate co-resident tenants and attempt cross-domain memory access; distinguish isolation from a single platform-wide key. |
+| SEC-FR13 | P1 | Memory-encryption keys must be ephemeral (freshly generated at each boot) and must never be exposed to or extractable by software. | No memory-key lifecycle test. | Verify keys are regenerated at boot and unavailable to software using platform evidence and appropriate security testing; do not expose key material in test logs. |
+| SEC-FR14 | P1 | Persistent storage holding agent state, credential material, model weights, KV-cache offload tiers, and logs must be protected by full-disk encryption (FDE) so the data is unreadable if the physical drive or a host image/snapshot is extracted or stolen. | No full-disk encryption test. | Verify all relevant persistent volumes and snapshots are encrypted and test offline access without keys using a disposable encrypted fixture. |
+| SEC-FR15 | P2 | FDE key material should be sealed to the platform's hardware root of trust (e.g., a TPM/fTPM) rather than stored alongside the encrypted volume. | No FDE key-sealing test. | Verify key material is sealed to the platform TPM or equivalent hardware root of trust; test unseal failure on a controlled changed-platform fixture. |
+| SEC-FR16 | P2 | Disk encryption/decryption should use hardware-accelerated cryptography so FDE does not impose a material throughput penalty on model-weight loading, KV-cache tier reads/writes, or logging. | No hardware-accelerated disk encryption performance test. | Verify hardware cryptographic acceleration and benchmark model loading, KV-cache reads/writes and logging with FDE on and off against agreed thresholds. |
+| SEC-FR17 (PII) | P2 | The system shall support policy based masking, redaction, tokenization, blocking of PII before such data is pushed to persistent or transmitted locally or remotely, or displayed. | No PII masking, redaction, tokenization or blocking test in this AHI sandbox integration. | Test policy-controlled PII handling before persistence, transmission and display, including failure behavior and all relevant data paths. AHI's sandbox integration does not itself implement PII masking. |
+| SEC-FR18 | P1 | The system must support protection against attack vectors such as prompt injections and supply chain attacks. This is addition to the attack vectors listed in earlier requirements. | Download verification uses pinned digests for some installer inputs; no complete prompt-injection or supply-chain protection test. | Exercise prompt-injection defenses and tool-use restrictions; test tampered packages, scripts and images, provenance and dependency controls. AHI sandboxing alone does not provide prompt protection. |
+| SEC-NFR1 | P0 | Security controls must default to the most restrictive setting out of the box (deny-by-default, read-only-by-default). | `runtime_default`, `provider_inference_boundary` and policy selection tests describe defaults. | Test a fresh install for restrictive runtime, network and filesystem defaults and fail-closed behavior; host runtime currently defaults on. |
+| SEC-NFR2 | P0 | Security-relevant configuration that is "locked" (requires sandbox/image re-creation) must be clearly distinguished from hot-reloadable controls to help deployers know which changes take effect immediately vs. only after a rebuild. | OpenClaw LIVE-33 exercises live network rule changes and LIVE-34 exercises a policy supplied at sandbox creation. | Verify startup-only filesystem/process changes require recreation and check operator-facing documentation. |
+| SEC-NFR3 | P0 | No Agent specific attribute or agent-controlled state or configuration should be treated as trust anchor. | `unowned`, `unavailable`, `profile_invalid` and symlink tests reject selected invalid identity/state. | Tamper with agent-controlled attributes and configuration and demonstrate they cannot authorize access or control ownership. |
+| SEC-NFR4 | P0 | Security documentation must explicitly scope what is not protected. | No dedicated documentation-scope test. | Review documented threat model, exclusions and assumptions against the deployed security boundary. |
+| SEC-NFR5 | P0 | Enabling hardware memory/disk encryption must not require application-level code changes. | No hardware encryption test. | Enable TME/FDE at infrastructure level and verify the same application image and configuration operate unchanged. |
+| SEC-NFR6 | P0 | The performance impact of TME and FDE must be measured for the specific workload (inference serving, KV-cache tiering) rather than assumed negligible. | No encryption performance benchmark. | Measure representative inference and KV-cache tiering with encryption on and off, recording hardware, workload, latency and throughput. |
+| SEC-FR17 (mTLS) | P1 | Data in transit protection should be provided by using platform level mTLS. | No platform-wide mTLS acceptance test; inference connectivity tests do not establish mTLS. | Inventory in-scope service paths and verify mutual certificate authentication, certificate validation and rejection of missing, expired or untrusted certificates. Default sandbox-to-IR access is HTTP. |
+
+Missing acceptance validations are proposed work, not automated passing tests.
+Some require product changes or suitable infrastructure before they can pass.
 
 ## Cleanup and operational safety
 

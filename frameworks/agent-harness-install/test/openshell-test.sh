@@ -461,6 +461,36 @@ JS
     ! grep -Fq 'PYTHON_GRPC_BIND_HOST=' "$TEST_ROOT/sandbox-create-args"
   fi
 }
+build_network_case() {
+  local mode="$1" expected="$2" args_file="$TEST_ROOT/build-args"
+  docker() { printf '%s\n' "$@" >"$args_file"; }
+  if [[ "$mode" == unset ]]; then unset HARNESS_OPENSHELL_BUILD_NETWORK; else HARNESS_OPENSHELL_BUILD_NETWORK="$mode"; fi
+  openshell_build_image openclaw test-image --build-arg HERMES_OTEL_PLUGIN=test-plugin
+  grep -Fxq -- HERMES_OTEL_PLUGIN=test-plugin "$args_file"
+  if [[ "$expected" == host ]]; then
+    grep -Fxq -- --network "$args_file"
+    grep -Fxq -- host "$args_file"
+  else
+    ! grep -Fxq -- --network "$args_file"
+  fi
+}
+
+provider_inference_boundary() {
+  export HOME
+  HOME="$(mktemp -d "$TEST_ROOT/provider.XXXXXX")"
+  profile_creation_persists_workspace
+  node - "$(openshell_profile_dir)/provider.json" "$HARNESS_IR_PORT" <<'JS'
+const assert = require("node:assert/strict");
+const provider = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
+assert.deepEqual(provider.credentials, []);
+assert.deepEqual(provider.endpoints, [{
+  host: "host.openshell.internal", port: Number(process.argv[3]), protocol: "rest",
+  access: "read-write", enforcement: "enforce"
+}]);
+assert.ok(provider.binaries.includes("/usr/local/bin/node"));
+JS
+}
+
 profile_invalid() {
   write_profile "$1"
   expect_failure 'Could not read the OpenShell ownership profile' openshell_load_profile
@@ -707,6 +737,10 @@ run_case 'valid persisted profile loads' profile_valid
 run_case 'saved workspace overrides caller defaults for OpenShell commands' profile_workspace
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
 run_case 'new ownership profiles persist the selected workspace' profile_creation_persists_workspace
+run_case 'Docker build uses default networking by default' build_network_case unset default
+run_case 'Docker build can opt in to host networking' build_network_case host host
+run_case 'Docker build rejects invalid networking mode' expect_failure 'HARNESS_OPENSHELL_BUILD_NETWORK must be default or host' build_network_case invalid default
+run_case 'inference provider has one enforced endpoint and no credentials' provider_inference_boundary
 run_case 'Deep Agents Code sandbox uses Python in-memory runtime and native loopback' profile_creation_persists_workspace deepagents-code
 # Each test gets a subshell, but fixtures on disk must also be reset between cases.
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
@@ -779,13 +813,15 @@ if [[ "${HARNESS_TEST_SKIP_NESTED:-0}" != 1 ]]; then
   run_case 'model switch and complete uninstall regression suite' bash "$SCRIPT_DIR/test/model-lifecycle-test.sh"
   run_case 'Qwen local-model defaults regression suite' node --test "$SCRIPT_DIR/test/model-defaults-test.mjs"
 fi
-run_case 'interactive policy adds only sandbox-local PTY paths to the base policy' node -e '
+run_case 'interactive policy differs only in PTY paths and OpenClaw identity' node -e '
   const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
   const normalize=s=>s.split("\n").filter(x=>x.trim()&&!x.trim().startsWith("#")).join("\n");
   const base=fs.readFileSync(`${root}/openshell/policy.yaml`,"utf8");
   const interactive=fs.readFileSync(`${root}/openshell/interactive-policy.yaml`,"utf8");
   for(const p of ["/dev/ptmx","/dev/pts"]) assert.equal(interactive.split(`    - ${p}\n`).length,2);
-  assert.equal(normalize(interactive.replace("    - /dev/ptmx\n","").replace("    - /dev/pts\n","")),normalize(base));
+  const identity="process:\n  run_as_user: \"1500\"\n  run_as_group: \"1500\"";
+  assert.ok(base.includes(identity));
+  assert.equal(normalize(interactive.replace("    - /dev/ptmx\n","").replace("    - /dev/pts\n","")),normalize(base.replace(identity,"")));
 ' "$SCRIPT_DIR"
 policy_paths() {
   [[ "$(openshell_policy_path openclaw)" == "$1/openshell/policy.yaml" ]]
@@ -793,6 +829,20 @@ policy_paths() {
   [[ "$(openshell_policy_path hermes)" == "$1/openshell/interactive-policy.yaml" ]]
 }
 run_case 'OpenClaw uses base policy and interactive agents use PTY policy' policy_paths "$SCRIPT_DIR"
+run_case 'OpenClaw image selects UID 1500 without changing interactive agents' node -e '
+  const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
+  const dockerfile=fs.readFileSync(`${root}/openshell/Dockerfile`,"utf8");
+  assert.match(dockerfile,/if \[ "\$HARNESS_AGENT" = openclaw \]/);
+  assert.match(dockerfile,/groupmod -g 1500 node.*usermod -u 1500 -g 1500 node/);
+' "$SCRIPT_DIR"
+run_case 'sandbox policies require Landlock enforcement' node -e '
+  const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
+  for(const file of ["policy.yaml","interactive-policy.yaml"]) {
+    const policy=fs.readFileSync(`${root}/openshell/${file}`,"utf8");
+    assert.match(policy,/^landlock:\s*\n  compatibility: hard_requirement\s*$/m);
+    assert.doesNotMatch(policy,/^  compatibility: best_effort\s*$/m);
+  }
+' "$SCRIPT_DIR"
 run_case 'sandbox policy docs cover static and live updates' bash -c '
   doc="$1/docs/user-guide/agentic-ai-security/agent-sandboxing.md"
   grep -Fq "openshell/policy.yaml" "$doc"

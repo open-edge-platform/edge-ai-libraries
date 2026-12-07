@@ -106,8 +106,11 @@ Working LLM inference does not establish external web-tool connectivity.
 The host `mcp`/`skill` helpers reject OpenShell mode rather than modifying the
 wrong agent.
 
-OpenShell applies Landlock with `best_effort` compatibility; enforcement may
-vary with the host kernel. Desktop/computer-use workflows are not enabled.
+The default policies require Landlock enforcement with `hard_requirement`.
+Sandbox startup fails if OpenShell cannot enforce the filesystem rules, though
+individual unavailable paths may be skipped. Existing sandboxes retain their
+creation policy and must be recreated to apply a changed filesystem policy.
+Desktop/computer-use workflows are not enabled.
 
 ## Prerequisites
 
@@ -127,6 +130,12 @@ vary with the host kernel. Desktop/computer-use workflows are not enabled.
 machine the checksum-pinned upstream installer provisions the CLI and local
 gateway. Existing gateways must already be configured and authenticated.
 
+When Docker's default build network is unavailable, an operator may set
+`HARNESS_OPENSHELL_BUILD_NETWORK=host` for sandbox image builds. This uses the
+host network during build steps, with less network isolation than the default.
+It does not change the OpenShell workload's runtime network policy. Unset the
+variable, or set it to `default`, to use Docker's default build network.
+
 See [Get Started](../get-started.md) for general installer
 prerequisites. Run the commands below from the Agent Harness Installer component
 directory.
@@ -144,6 +153,8 @@ policy authoring is required, but the prerequisites above still apply.
   which also permits sandbox-local pseudo-terminal (PTY) devices for their terminal
   interfaces. The policies allow writes to the sandbox home, `/sandbox`, `/tmp`,
   and `/dev/null`; they do not mount the host home or Docker socket.
+- **OpenClaw identity:** Its image and policy select UID/GID 1500 for the workload.
+  Back up and recreate existing OpenClaw sandboxes to apply this change.
 - **Inference access:** A separate attached provider policy permits access to
   the shared Inference Router. This is not general internet access: web search,
   external browsing, MCP, and messaging require additional policy, dependencies,
@@ -394,8 +405,8 @@ browser dashboard. Stop all three commands when finished.
 
 Hermes and Deep Agents Code use [an interactive policy](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/openshell/interactive-policy.yaml)
 matching the [base agent policy](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/openshell/policy.yaml) except for writable
-`/dev/ptmx` and `/dev/pts`. These sandbox-local pseudo-terminal devices are
-needed by their terminal interfaces; OpenClaw's policy is unchanged. This does
+`/dev/ptmx` and `/dev/pts` and the OpenClaw-specific UID/GID selector. These
+sandbox-local pseudo-terminal devices are needed by their terminal interfaces. This does
 not grant host filesystem, Docker socket, or additional network access. Existing
 sandboxes must be recreated with the new policy after backing up needed data.
 

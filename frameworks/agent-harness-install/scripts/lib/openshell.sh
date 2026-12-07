@@ -539,6 +539,20 @@ JS
   fi
 }
 
+openshell_build_image() {
+  local agent="$1" image="$2"
+  shift 2
+  local -a network_args=()
+  case "${HARNESS_OPENSHELL_BUILD_NETWORK:-default}" in
+    default) ;;
+    host) network_args=(--network host) ;;
+    *) error "HARNESS_OPENSHELL_BUILD_NETWORK must be default or host." ;;
+  esac
+  docker build "${network_args[@]}" --build-arg "HARNESS_AGENT=$agent" "$@" \
+    --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg http_proxy --build-arg https_proxy \
+    -f "${SCRIPT_DIR}/openshell/Dockerfile" -t "$image" "$SCRIPT_DIR"
+}
+
 install_openshell_agent() {
   # Serialize one agent's provisioning without blocking installation of the other agent.
   with_state_lock "openshell-$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" _install_openshell_agent
@@ -602,9 +616,7 @@ _install_openshell_agent() {
     pin_args+=(--build-arg "HERMES_OTEL_PLUGIN=${HARNESS_HERMES_OTEL_PLUGIN:-hermes_otel}"
       --build-arg "HERMES_OTEL_REF=${otel_ref}")
   fi
-  docker build --build-arg "HARNESS_AGENT=$agent" "${pin_args[@]}" \
-    --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg http_proxy --build-arg https_proxy \
-    -f "${SCRIPT_DIR}/openshell/Dockerfile" -t "$image" "$SCRIPT_DIR" \
+  openshell_build_image "$agent" "$image" "${pin_args[@]}" \
     || error "Could not build the ${agent} sandbox image. Ownership record retained at ${dir}."
   local provider policy
   local -a agent_env
