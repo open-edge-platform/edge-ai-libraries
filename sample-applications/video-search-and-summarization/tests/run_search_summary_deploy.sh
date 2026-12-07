@@ -40,7 +40,7 @@ export RABBITMQ_USER="${RABBITMQ_USER:-rabbitmq}"
 export CONFIRM="${CONFIRM:-yes}"
 
 # Single proxy used consistently for host, docker builds and containers.
-PROXY_URL="${PROXY_URL:-http://proxy-chain.intel.com:912}"
+
 NO_PROXY_LIST="${NO_PROXY_LIST:-localhost,127.0.0.1,::1,intel.com,.intel.com,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,134.134.0.0/16,.local}"
 export http_proxy="${PROXY_URL}" https_proxy="${PROXY_URL}" \
        HTTP_PROXY="${PROXY_URL}" HTTPS_PROXY="${PROXY_URL}" \
