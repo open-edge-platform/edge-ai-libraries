@@ -567,7 +567,7 @@ func TestRecordingExpiryBlocksDerivedMedia(t *testing.T) {
 		t.Fatalf("got %v, want ErrNotFound", err)
 	}
 	deleteAlways := func() (bool, error) { return true, nil }
-	if _, err := env.mediaStore.DeleteMediaIfEligible(ctx, rec.RecordingPath, deleteAlways); err != nil {
+	if _, _, err := env.mediaStore.DeleteMediaIfEligibleFreed(ctx, rec.RecordingPath, deleteAlways); err != nil {
 		t.Fatal(err)
 	}
 	if err := env.metadataStore.DeleteMetadata(ctx, rec.RecordingID); err != nil {

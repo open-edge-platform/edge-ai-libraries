@@ -33,11 +33,11 @@ func TestDeleteMediaEligibility(t *testing.T) {
 		}
 		return true, nil
 	}
-	if deleted, err := media.DeleteMediaIfEligible(ctx, uri, eligible); deleted || !errors.Is(err, ErrMediaBusy) || called {
+	if _, deleted, err := media.DeleteMediaIfEligibleFreed(ctx, uri, eligible); deleted || !errors.Is(err, ErrMediaBusy) || called {
 		t.Fatalf("active recording eligibility: deleted=%v error=%v checked=%v", deleted, err, called)
 	}
 	release()
-	if deleted, err := media.DeleteMediaIfEligible(ctx, uri, nil); deleted || err == nil {
+	if _, deleted, err := media.DeleteMediaIfEligibleFreed(ctx, uri, nil); deleted || err == nil {
 		t.Fatalf("missing eligibility check: deleted=%v error=%v", deleted, err)
 	}
 	lookupErr := errors.New("metadata unavailable")
@@ -51,7 +51,7 @@ func TestDeleteMediaEligibility(t *testing.T) {
 		{name: "eligible", allowed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			deleted, err := media.DeleteMediaIfEligible(ctx, uri, func() (bool, error) {
+			_, deleted, err := media.DeleteMediaIfEligibleFreed(ctx, uri, func() (bool, error) {
 				_, _ = eligible()
 				return tc.allowed, tc.err
 			})
@@ -84,13 +84,13 @@ func TestDeleteMediaByID(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"", ".", "..", "../" + rec.RecordingID, rec.RecordingID + "/derived", uuid.NewString()} {
-		if err := media.DeleteMediaByID(ctx, id); !errors.Is(err, os.ErrNotExist) {
+		if _, err := media.deleteMediaByID(ctx, id); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("invalid or missing ID %q: %v", id, err)
 		}
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := media.DeleteMediaByID(cancelled, rec.RecordingID); !errors.Is(err, context.Canceled) {
+	if _, err := media.deleteMediaByID(cancelled, rec.RecordingID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled deletion: %v", err)
 	}
 	release, err := media.AcquireMedia(ctx, rec.RecordingPath)
@@ -98,17 +98,17 @@ func TestDeleteMediaByID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if err := media.DeleteMediaByID(ctx, rec.RecordingID); !errors.Is(err, ErrMediaBusy) {
+	if _, err := media.deleteMediaByID(ctx, rec.RecordingID); !errors.Is(err, ErrMediaBusy) {
 		t.Fatalf("leased directory was not protected: %v", err)
 	}
 	release()
-	if err := media.DeleteMediaByID(ctx, rec.RecordingID); err != nil {
+	if _, err := media.deleteMediaByID(ctx, rec.RecordingID); err != nil {
 		t.Fatal(err)
 	}
 	if got := media.UsedBytes(); got != 0 {
 		t.Fatalf("derived quota was not released: %d", got)
 	}
-	if err := media.DeleteMediaByID(ctx, rec.RecordingID); !errors.Is(err, os.ErrNotExist) {
+	if _, err := media.deleteMediaByID(ctx, rec.RecordingID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("repeated ID deletion should report not found: %v", err)
 	}
 	if err := media.DeleteMedia(ctx, rec.RecordingPath); err != nil {
@@ -141,7 +141,7 @@ func TestPrepareMediaLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if _, err := media.DeleteMediaIfEligible(ctx, uri, alwaysEligible); !errors.Is(err, ErrMediaBusy) {
+	if _, _, err := media.DeleteMediaIfEligibleFreed(ctx, uri, alwaysEligible); !errors.Is(err, ErrMediaBusy) {
 		t.Fatalf("new recording directory was not protected: %v", err)
 	}
 	if err := os.WriteFile(filename, []byte("source"), 0o600); err != nil {
@@ -155,7 +155,7 @@ func TestPrepareMediaLease(t *testing.T) {
 	}
 	release()
 	release()
-	if _, err := media.DeleteMediaIfEligible(ctx, uri, alwaysEligible); err != nil {
+	if _, _, err := media.DeleteMediaIfEligibleFreed(ctx, uri, alwaysEligible); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(filename)); !errors.Is(err, os.ErrNotExist) {

@@ -31,8 +31,6 @@ type MediaHandler interface {
 	PutMedia(ctx context.Context, uri string) (string, int64, error)
 	OpenMedia(ctx context.Context, uri string) (string, error)
 	DeleteMedia(ctx context.Context, uri string) error
-	DeleteMediaByID(ctx context.Context, recordingID string) error
-	DeleteMediaIfEligible(ctx context.Context, uri string, eligible func() (bool, error)) (bool, error)
 	PutDerived(ctx context.Context, uri, name string, write func(path string) error) (string, time.Time, error)
 	OpenDerived(ctx context.Context, uri, name string) (*os.File, error)
 	OpenDerivedByID(ctx context.Context, recordingID, name string) (*os.File, error)
@@ -367,12 +365,8 @@ func (s *MediaStore) DeleteMedia(ctx context.Context, uri string) error {
 	return err
 }
 
-// DeleteMediaByID removes all media, including retained files without metadata.
-func (s *MediaStore) DeleteMediaByID(ctx context.Context, dir string) error {
-	_, err := s.deleteMediaByID(ctx, dir)
-	return err
-}
-
+// deleteMediaByID removes a recording directory and all derived files, and
+// returns the quota bytes freed.
 func (s *MediaStore) deleteMediaByID(ctx context.Context, dir string) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -430,8 +424,7 @@ func (s *MediaStore) removeMediaDirectory(dir string) (int64, error) {
 }
 
 // DeleteMediaIfEligibleFreed removes a recording and all derived files if eligible,
-// returning the quota bytes freed. Use this variant when you need the freed size.
-// It checks eligibility under the lease mutex before reserving deletion.
+// returning the quota bytes freed. It checks eligibility under the lease mutex before reserving deletion.
 // eligible must not call back into the media store.
 func (s *MediaStore) DeleteMediaIfEligibleFreed(ctx context.Context, uri string, eligible func() (bool, error)) (int64, bool, error) {
 	if err := ctx.Err(); err != nil {
@@ -459,14 +452,6 @@ func (s *MediaStore) DeleteMediaIfEligibleFreed(ctx context.Context, uri string,
 	s.mu.Unlock()
 	freed, err := s.removeMediaDirectory(dir)
 	return freed, err == nil, err
-}
-
-// DeleteMediaIfEligible removes a recording and all derived files if eligible.
-// It checks eligibility under the lease mutex before reserving deletion.
-// eligible must not call back into the media store.
-func (s *MediaStore) DeleteMediaIfEligible(ctx context.Context, uri string, eligible func() (bool, error)) (bool, error) {
-	_, deleted, err := s.DeleteMediaIfEligibleFreed(ctx, uri, eligible)
-	return deleted, err
 }
 
 // relativeDerived returns the directory, relative to the root, that holds the

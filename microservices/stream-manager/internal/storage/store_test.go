@@ -164,7 +164,7 @@ func TestDeleteMediaIfEligibleRemovesDerived(t *testing.T) {
 	if _, _, err := media.PutMedia(ctx, rec.RecordingPath); err != nil {
 		t.Fatal(err)
 	}
-	if deleted, err := media.DeleteMediaIfEligible(ctx, rec.RecordingPath, func() (bool, error) {
+	if _, deleted, err := media.DeleteMediaIfEligibleFreed(ctx, rec.RecordingPath, func() (bool, error) {
 		return false, nil
 	}); err != nil || deleted {
 		t.Fatalf("ineligible deletion: deleted=%v error=%v", deleted, err)
@@ -177,7 +177,7 @@ func TestDeleteMediaIfEligibleRemovesDerived(t *testing.T) {
 		t.Fatalf("ineligible derived media removed: %v", err)
 	}
 	_ = file.Close()
-	if deleted, err := media.DeleteMediaIfEligible(ctx, rec.RecordingPath, alwaysEligible); err != nil || !deleted {
+	if _, deleted, err := media.DeleteMediaIfEligibleFreed(ctx, rec.RecordingPath, alwaysEligible); err != nil || !deleted {
 		t.Fatalf("eligible deletion: deleted=%v error=%v", deleted, err)
 	}
 	if _, err := os.Stat(filepath.Dir(source)); !errors.Is(err, os.ErrNotExist) {
@@ -189,7 +189,7 @@ func TestDeleteMediaIfEligibleRemovesDerived(t *testing.T) {
 	if media.UsedBytes() != 0 {
 		t.Fatalf("used bytes = %d, want zero", media.UsedBytes())
 	}
-	if deleted, err := media.DeleteMediaIfEligible(ctx, rec.RecordingPath, alwaysEligible); err != nil || !deleted {
+	if _, deleted, err := media.DeleteMediaIfEligibleFreed(ctx, rec.RecordingPath, alwaysEligible); err != nil || !deleted {
 		t.Fatalf("repeated deletion: deleted=%v error=%v", deleted, err)
 	}
 }
