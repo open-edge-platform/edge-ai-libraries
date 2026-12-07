@@ -16,13 +16,13 @@
     }
   ],
   "install": {
-    "text": "wget -qO- https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install my_ai_suite"
+    "text": "wget -qO- https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install my_ai_suite"
   },
   "getStarted": {
     "text": "Get Started",
-    "link": "https://docs.openedgeplatform.intel.com/dev/ai-suite-example.html"
+    "link": "https://docs.openedgeplatform.intel.com/2026.3/ai-suite-example.html"
   },
   "resources": [
-    { "text": "My Module", "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/my-module/index.html" }
+    { "text": "My Module", "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/my-module/index.html" }
   ]
 }
