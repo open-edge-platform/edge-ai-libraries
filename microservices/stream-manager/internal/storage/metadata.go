@@ -34,6 +34,7 @@ type MetadataHandler interface {
 	ListMetadata(ctx context.Context, recordingFilter model.RecordingFilter) ([]model.Recording, string, error)
 	UpdateMetadata(ctx context.Context, recordingID string, metadata model.Recording) (model.Recording, error)
 	DeleteMetadata(ctx context.Context, recordingID string) error
+	DeleteExpiredMetadata(ctx context.Context, recordingID string, now time.Time) (bool, error)
 }
 
 var (
@@ -180,6 +181,21 @@ func (s *MetadataStore) DeleteMetadata(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// DeleteExpiredMetadata deletes a finished recording row if it has expired.
+// It reports whether a row was deleted.
+func (s *MetadataStore) DeleteExpiredMetadata(ctx context.Context, id string, now time.Time) (bool, error) {
+	if now.IsZero() {
+		return false, nil
+	}
+	result := s.db.WithContext(ctx).
+		Where("recording_id = ? AND state NOT IN ('recording', 'finalizing') AND expiry_ts IS NOT NULL AND expiry_ts <= ?", id, now.UnixNano()).
+		Delete(&model.Recording{})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected > 0, nil
 }
 
 func (s *MetadataStore) ListMetadata(ctx context.Context, filter model.RecordingFilter) ([]model.Recording, string, error) {

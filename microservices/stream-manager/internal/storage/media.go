@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -26,10 +27,12 @@ import (
 type MediaHandler interface {
 	ListMedia(ctx context.Context) (map[string]string, error)
 	PrepareMedia(ctx context.Context, recordingID string) (filename, uri string, err error)
+	PrepareMediaWithLease(ctx context.Context, recordingID string) (filename, uri string, release func(), err error)
 	PutMedia(ctx context.Context, uri string) (string, int64, error)
 	OpenMedia(ctx context.Context, uri string) (string, error)
 	DeleteMedia(ctx context.Context, uri string) error
-	DeleteSourceMedia(ctx context.Context, uri string) error
+	DeleteMediaByID(ctx context.Context, recordingID string) error
+	DeleteMediaIfEligible(ctx context.Context, uri string, eligible func() (bool, error)) (bool, error)
 	PutDerived(ctx context.Context, uri, name string, write func(path string) error) (string, time.Time, error)
 	OpenDerived(ctx context.Context, uri, name string) (*os.File, error)
 	OpenDerivedByID(ctx context.Context, recordingID, name string) (*os.File, error)
@@ -190,6 +193,10 @@ func (s *MediaStore) AcquireMedia(ctx context.Context, uri string) (func(), erro
 	if _, err := s.root.Lstat(dir); err != nil {
 		return nil, err
 	}
+	return s.acquireLocked(dir), nil
+}
+
+func (s *MediaStore) acquireLocked(dir string) func() {
 	s.readers[dir]++
 	var once sync.Once
 	return func() {
@@ -200,7 +207,7 @@ func (s *MediaStore) AcquireMedia(ctx context.Context, uri string) (func(), erro
 				delete(s.readers, dir)
 			}
 		})
-	}, nil
+	}
 }
 
 // UsedBytes returns the bytes charged to all recordings.
@@ -213,8 +220,7 @@ func (s *MediaStore) UsedBytes() int64 {
 // Derived media names carry offsets in nanoseconds from the recording start.
 var derivedName = regexp.MustCompile(`^(frame-[0-9]+\.(jpeg|png)|clip-[0-9]+-[0-9]+\.mp4)$`)
 
-// ListMedia maps source media and empty orphan directories to their media URIs.
-// Directories with retained derived media are excluded from orphan cleanup.
+// ListMedia maps recording directories, including derived-only orphans, to their media URIs.
 func (s *MediaStore) ListMedia(ctx context.Context) (map[string]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -224,28 +230,31 @@ func (s *MediaStore) ListMedia(ctx context.Context) (map[string]string, error) {
 		return nil, err
 	}
 	media := make(map[string]string)
+	var listErr error
 	for _, entry := range entries {
 		if !entry.IsDir() || !validRecordingID(entry.Name()) {
 			continue
 		}
-		info, err := s.root.Lstat(filepath.Join(entry.Name(), "media.ts"))
-		if errors.Is(err, fs.ErrNotExist) {
-			derived, derivedErr := fs.ReadDir(s.root.FS(), filepath.Join(entry.Name(), derivedDir))
-			if derivedErr == nil && len(derived) > 0 {
-				continue
-			}
-			if derivedErr != nil && !errors.Is(derivedErr, fs.ErrNotExist) {
-				return nil, derivedErr
-			}
-		} else if err != nil {
-			return nil, err
-		} else if !info.Mode().IsRegular() {
-			return nil, errors.New("recording media is not a regular file")
+		if _, err := s.root.Lstat(filepath.Join(entry.Name(), "media.ts")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.ErrorContext(ctx, "could not inspect recording media directory", "recording_id", entry.Name(), "error", err)
+			listErr = errors.Join(listErr, fmt.Errorf("inspect recording media %s: %w", entry.Name(), err))
+			continue
 		}
 		path := filepath.Join(s.root.Name(), entry.Name(), "media.ts")
 		media[entry.Name()] = (&url.URL{Scheme: "file", Path: path}).String()
 	}
-	return media, nil
+	return media, listErr
+}
+
+// PrepareMediaWithLease protects a new recording before its metadata exists.
+func (s *MediaStore) PrepareMediaWithLease(ctx context.Context, id string) (string, string, func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	filename, uri, err := s.PrepareMedia(ctx, id)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return filename, uri, s.acquireLocked(id), nil
 }
 
 // PrepareMedia reserves a private UUID directory. FFmpeg creates media.ts there.
@@ -336,22 +345,69 @@ func (s *MediaStore) OpenMedia(ctx context.Context, uri string) (string, error) 
 	return filepath.Join(s.root.Name(), relative), nil
 }
 
-func (s *MediaStore) DeleteMedia(ctx context.Context, uri string) error {
+// DeleteMediaFreed removes a recording directory and returns the quota bytes freed.
+// Use DeleteMediaFreed instead of DeleteMedia when you need the freed size.
+func (s *MediaStore) DeleteMediaFreed(ctx context.Context, uri string) (int64, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	relative, err := s.relativeMedia(uri)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	dir := filepath.Dir(relative)
+	freed, err := s.deleteMediaByID(ctx, filepath.Dir(relative))
+	if errors.Is(err, fs.ErrNotExist) {
+		return freed, nil
+	}
+	return freed, err
+}
+
+func (s *MediaStore) DeleteMedia(ctx context.Context, uri string) error {
+	_, err := s.DeleteMediaFreed(ctx, uri)
+	return err
+}
+
+// DeleteMediaByID removes all media, including retained files without metadata.
+func (s *MediaStore) DeleteMediaByID(ctx context.Context, dir string) error {
+	_, err := s.deleteMediaByID(ctx, dir)
+	return err
+}
+
+func (s *MediaStore) deleteMediaByID(ctx context.Context, dir string) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if !validRecordingID(dir) {
+		return 0, fs.ErrNotExist
+	}
 	s.mu.Lock()
 	if s.readers[dir] > 0 || s.deleting[dir] {
 		s.mu.Unlock()
-		return ErrMediaBusy
+		return 0, ErrMediaBusy
+	}
+	info, err := s.root.Lstat(dir)
+	if err != nil {
+		var freed int64
+		if errors.Is(err, fs.ErrNotExist) {
+			freed = s.usage[dir]
+			s.used -= freed
+			delete(s.usage, dir)
+		}
+		s.mu.Unlock()
+		return freed, err
+	}
+	if !info.IsDir() {
+		s.mu.Unlock()
+		return 0, errors.New("recording media is not a directory")
 	}
 	s.deleting[dir] = true
 	s.mu.Unlock()
+	return s.removeMediaDirectory(dir)
+}
+
+// removeMediaDirectory completes a deletion reserved under the lease mutex and
+// returns the quota bytes freed.
+func (s *MediaStore) removeMediaDirectory(dir string) (int64, error) {
 	removeErr := s.root.RemoveAll(dir)
 	if errors.Is(removeErr, os.ErrNotExist) {
 		removeErr = nil
@@ -361,73 +417,56 @@ func (s *MediaStore) DeleteMedia(ctx context.Context, uri string) error {
 	defer s.mu.Unlock()
 	delete(s.deleting, dir)
 	if sizeErr != nil {
-		return errors.Join(removeErr, sizeErr)
+		return 0, errors.Join(removeErr, sizeErr)
 	}
-	s.used += remaining - s.usage[dir]
+	previous := s.usage[dir]
+	s.used += remaining - previous
 	if remaining == 0 {
 		delete(s.usage, dir)
 	} else {
 		s.usage[dir] = remaining
 	}
-	return removeErr
+	return max(previous-remaining, 0), removeErr
 }
 
-// DeleteSourceMedia removes a recording while retaining its derived files.
-func (s *MediaStore) DeleteSourceMedia(ctx context.Context, uri string) error {
+// DeleteMediaIfEligibleFreed removes a recording and all derived files if eligible,
+// returning the quota bytes freed. Use this variant when you need the freed size.
+// It checks eligibility under the lease mutex before reserving deletion.
+// eligible must not call back into the media store.
+func (s *MediaStore) DeleteMediaIfEligibleFreed(ctx context.Context, uri string, eligible func() (bool, error)) (int64, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, false, err
+	}
+	if eligible == nil {
+		return 0, false, errors.New("media deletion requires an eligibility check")
 	}
 	relative, err := s.relativeMedia(uri)
 	if err != nil {
-		return err
+		return 0, false, err
 	}
 	dir := filepath.Dir(relative)
 	s.mu.Lock()
 	if s.readers[dir] > 0 || s.deleting[dir] {
 		s.mu.Unlock()
-		return ErrMediaBusy
+		return 0, false, ErrMediaBusy
+	}
+	allowed, err := eligible()
+	if err != nil || !allowed {
+		s.mu.Unlock()
+		return 0, false, err
 	}
 	s.deleting[dir] = true
 	s.mu.Unlock()
+	freed, err := s.removeMediaDirectory(dir)
+	return freed, err == nil, err
+}
 
-	removeErr := s.root.Remove(relative)
-	if errors.Is(removeErr, fs.ErrNotExist) {
-		removeErr = nil
-	}
-	if removeErr == nil {
-		derivedPath := filepath.Join(dir, derivedDir)
-		derived, err := fs.ReadDir(s.root.FS(), derivedPath)
-		if errors.Is(err, fs.ErrNotExist) {
-			removeErr = s.root.Remove(dir)
-			if errors.Is(removeErr, fs.ErrNotExist) {
-				removeErr = nil
-			}
-		} else if err != nil {
-			removeErr = err
-		} else if len(derived) == 0 {
-			removeErr = s.root.Remove(derivedPath)
-			if removeErr == nil || errors.Is(removeErr, fs.ErrNotExist) {
-				removeErr = s.root.Remove(dir)
-			}
-			if errors.Is(removeErr, fs.ErrNotExist) {
-				removeErr = nil
-			}
-		}
-	}
-	remaining, sizeErr := s.dirSize(dir)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.deleting, dir)
-	if sizeErr != nil {
-		return errors.Join(removeErr, sizeErr)
-	}
-	s.used += remaining - s.usage[dir]
-	if remaining == 0 {
-		delete(s.usage, dir)
-	} else {
-		s.usage[dir] = remaining
-	}
-	return removeErr
+// DeleteMediaIfEligible removes a recording and all derived files if eligible.
+// It checks eligibility under the lease mutex before reserving deletion.
+// eligible must not call back into the media store.
+func (s *MediaStore) DeleteMediaIfEligible(ctx context.Context, uri string, eligible func() (bool, error)) (bool, error) {
+	_, deleted, err := s.DeleteMediaIfEligibleFreed(ctx, uri, eligible)
+	return deleted, err
 }
 
 // relativeDerived returns the directory, relative to the root, that holds the
@@ -522,15 +561,12 @@ func (s *MediaStore) OpenDerived(ctx context.Context, uri, name string) (*os.Fil
 	return s.openDerived(ctx, filepath.Join(dir, name), name)
 }
 
-// OpenDerivedByID opens a retained frame or clip without recording metadata.
-func (s *MediaStore) OpenDerivedByID(ctx context.Context, recordingID, name string) (*os.File, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !validRecordingID(recordingID) || !derivedName.MatchString(name) {
+// OpenDerivedByID opens retained media independently of recording metadata.
+func (s *MediaStore) OpenDerivedByID(ctx context.Context, id, name string) (*os.File, error) {
+	if !validRecordingID(id) || !derivedName.MatchString(name) {
 		return nil, fs.ErrNotExist
 	}
-	return s.openDerived(ctx, filepath.Join(recordingID, derivedDir, name), name)
+	return s.openDerived(ctx, filepath.Join(id, derivedDir, name), name)
 }
 
 func (s *MediaStore) openDerived(ctx context.Context, path, name string) (*os.File, error) {
