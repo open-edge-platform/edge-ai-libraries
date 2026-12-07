@@ -337,18 +337,17 @@ function ActGetSavedModules {
 function ActGetInstalledParents {
     param(
         $Context,
-        [string]$ModuleName,
-        [string[]]$RemovalSet
+        [string]$ModuleName
     )
 
     $parents = New-Object System.Collections.ArrayList
     foreach ($installedName in @(ActGetStateNames -Context $Context -StateName 'installed')) {
-        if (($RemovalSet -contains $installedName) -or (-not $Context.Functions.ContainsKey('remove_' + $installedName))) {
+        if (-not $Context.Functions.ContainsKey('remove_' + $installedName)) {
             continue
         }
 
         $dependencies = @(ActExpandModules -Context $Context -ActName 'install' -Modules @($installedName) -Arguments @())
-        if (($dependencies -contains $ModuleName) -and (-not $parents.Contains($installedName))) {
+        if (($installedName -ne $ModuleName) -and ($dependencies -contains $ModuleName) -and (-not $parents.Contains($installedName))) {
             [void]$parents.Add($installedName)
         }
     }
@@ -468,9 +467,6 @@ function ActResolveArgs {
             }
             else {
                 foreach ($name in @(ActGetSavedModules -Context $Context)) { [void]$resolvedArgs.Add($name) }
-                if ($resolvedArgs.Count -eq 0) {
-                    foreach ($name in @(ActGetStateNames -Context $Context -StateName 'started')) { [void]$resolvedArgs.Add($name) }
-                }
             }
         }
         default {
@@ -503,6 +499,7 @@ function ActHelper {
         }
         if ($actName -eq 'remove') {
             Write-Output '  --remove-all    remove all previously installed components'
+            Write-Output '  --remove-me     remove the openedge-cli installation'
         }
         elseif ($actName -eq 'stop') {
             Write-Output '  --stop-all      stop all previously started components'
@@ -527,8 +524,8 @@ function ActHelper {
         Names = @($Context.Names)
     }
     $requestedNames = @(ActGetExplicitNames -Context $Context -Arguments $resolvedArguments)
-    $removeAll = ($actName -eq 'remove') -and ($Arguments -contains '--remove-all')
-    $stopAll = ($actName -eq 'stop') -and ($Arguments -contains '--stop-all')
+    $removeAll = ($actName -eq 'remove') -and ($Arguments -contains '--remove-all') -and ($explicitNames.Count -eq 0)
+    $stopAll = ($actName -eq 'stop') -and ($Arguments -contains '--stop-all') -and ($explicitNames.Count -eq 0)
 
     $handles = @(ActFindDeps -Context $Context -ActName $actName -Names $requestedNames -Arguments $resolvedArguments)
     if ($handles.Count -eq 0) {
@@ -569,8 +566,6 @@ function ActHelper {
             }
         }
     }
-    $removalSet = @(ActExpandModules -Context $Context -ActName 'remove' -Modules $requestedNames -Arguments $resolvedArguments)
-
     $continueOnError = $resolvedArguments -contains '--continue'
     $dryRun = $resolvedArguments -contains '--dry-run'
     $projectPath = EnsureProjectPath
@@ -592,7 +587,7 @@ function ActHelper {
             $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($resolvedModuleNames) -Arguments $resolvedArguments
             $invokeArgs = @($argumentSplit.GlobalArgs + @($resolvedModuleNames) + '--' + $argumentSplit.ModuleArgs)
             if (($actName -eq 'remove') -and (-not $removeAll)) {
-                $installedParents = @(ActGetInstalledParents -Context $Context -ModuleName $moduleName -RemovalSet $removalSet)
+                $installedParents = @(ActGetInstalledParents -Context $Context -ModuleName $moduleName)
                 if ($installedParents.Count -gt 0) {
                     Write-Output ('@@COMP {0}' -f $moduleName)
                     [Console]::Error.WriteLine('Required by {0}. Remove the dependent components in the same command, or use --remove-all.' -f ($installedParents -join ', '))
@@ -612,6 +607,9 @@ function ActHelper {
 
             if ($actName -eq 'start') {
                 EnsureProp -Operation 'Create' -Key ('started/{0}/' -f $moduleName)
+            }
+            if ($actName -eq 'install') {
+                EnsureProp -Operation 'Create' -Key ('installed/{0}/' -f $moduleName)
             }
 
             Write-Output ('@@COMP {0}' -f $moduleName)
@@ -633,9 +631,6 @@ function ActHelper {
                     throw ('Component handler exited with code {0}.' -f $handlerExitCode)
                 }
                 $handlerSucceeded = $true
-                if ($actName -eq 'install') {
-                    EnsureProp -Operation 'Create' -Key ('installed/{0}/' -f $moduleName)
-                }
                 Write-Output ('@@OK {0}' -f $moduleName)
             }
             catch {

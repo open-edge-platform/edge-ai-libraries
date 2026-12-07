@@ -50,6 +50,23 @@ function SubcommandInstall {
     return (ActHelper -Context $Context -ActDescriptor 'install,Installation,Installing,Installed' -SortOption '' -Arguments @($normalizedArguments))
 }
 
+function RemoveInstallerDirectory {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $directory = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (-not $directory.PSIsContainer -or ($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        throw ('Refusing to recursively remove a non-directory or linked path: {0}' -f $Path)
+    }
+    foreach ($item in Get-ChildItem -LiteralPath $Path -Force -Recurse -ErrorAction Stop) {
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw ('Refusing to recursively remove a directory containing a linked path: {0}' -f $item.FullName)
+        }
+    }
+    Remove-Item -LiteralPath $Path -Force -Recurse -ErrorAction Stop
+}
+
 function SubcommandRemove {
     param(
         $Context,
@@ -59,11 +76,90 @@ function SubcommandRemove {
     if ($Arguments -contains '--help') {
         return (ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $Arguments)
     }
-    $resolvedArguments = @(ActResolveArgs -Context $Context -ActName 'remove' -Arguments $Arguments)
-    if (-not ($resolvedArguments -contains '--continue')) {
-        $resolvedArguments += '--continue'
+    $removeMe = $Arguments -contains '--remove-me'
+    $operationArguments = @($Arguments | Where-Object { $_ -ne '--remove-me' })
+    if (-not ($operationArguments -contains '--continue')) {
+        $operationArguments += '--continue'
     }
-    return (ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $resolvedArguments)
+    if (-not $removeMe) {
+        return (ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $operationArguments)
+    }
+
+    $operationResults = @(ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $operationArguments)
+    $result = 0
+    $outputCount = $operationResults.Count
+    if (($outputCount -gt 0) -and (($operationResults[-1] -is [int]) -or ($operationResults[-1] -is [long]))) {
+        $result = [int]$operationResults[-1]
+        $outputCount--
+    }
+    for ($index = 0; $index -lt $outputCount; $index++) {
+        if ($null -ne $operationResults[$index]) {
+            Write-Output ([string]$operationResults[$index])
+        }
+    }
+
+    if ($removeMe) {
+        $localAppData = $env:LOCALAPPDATA
+        if ([string]::IsNullOrEmpty($localAppData)) {
+            $localAppData = Join-Path $env:HOME '.local/share'
+        }
+        $installerDirectory = Join-Path $localAppData 'Programs/openedge-cli'
+        $userProfile = $env:USERPROFILE
+        if ([string]::IsNullOrEmpty($userProfile)) { $userProfile = $HOME }
+        $skillDirectory = Join-Path (Join-Path $userProfile '.agents/skills') 'openedge-cli-windows'
+        $cleanupFailed = $false
+        foreach ($path in @($installerDirectory, $skillDirectory)) {
+            try {
+                RemoveInstallerDirectory -Path $path
+            }
+            catch {
+                [Console]::Error.WriteLine('Could not remove {0}: {1}' -f $path, $_.Exception.Message)
+                $cleanupFailed = $true
+            }
+        }
+
+        $normalizedInstallerDirectory = $installerDirectory.TrimEnd([char[]]@('\', '/'))
+        foreach ($scope in @('User', 'Process')) {
+            $pathValue = [Environment]::GetEnvironmentVariable('PATH', $scope)
+            if ([string]::IsNullOrEmpty($pathValue)) { continue }
+            $removedPath = $false
+            $pathEntries = @($pathValue -split ';' | Where-Object {
+                if (-not [string]::IsNullOrWhiteSpace($_) -and [string]::Equals($_.TrimEnd([char[]]@('\', '/')), $normalizedInstallerDirectory, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $removedPath = $true
+                    return $false
+                }
+                return $true
+            })
+            if ($removedPath) {
+                try {
+                    [Environment]::SetEnvironmentVariable('PATH', ($pathEntries -join ';'), $scope)
+                }
+                catch {
+                    [Console]::Error.WriteLine('Could not update the {0} PATH: {1}' -f $scope, $_.Exception.Message)
+                    $cleanupFailed = $true
+                }
+            }
+        }
+
+        Write-Output 'openedge-cli removed'
+        $projectPath = EnsureProjectPath
+        if ($Arguments -contains '--remove-all') {
+            try {
+                RemoveInstallerDirectory -Path $projectPath
+            }
+            catch {
+                [Console]::Error.WriteLine('Could not remove installer state {0}: {1}' -f $projectPath, $_.Exception.Message)
+                $cleanupFailed = $true
+            }
+            Write-Output 'openedge-cli state removed'
+        }
+        else {
+            Write-Output ('openedge-cli state left unchanged at {0}' -f $projectPath)
+        }
+        if ($cleanupFailed -and ($result -eq 0)) { $result = 1 }
+    }
+
+    return $result
 }
 
 function SubcommandStart {
@@ -85,11 +181,11 @@ function SubcommandStop {
         return (ActHelper -Context $Context -ActDescriptor 'stop,Stop,Stopping,Stopped' -SortOption '-r' -Arguments $Arguments)
     }
 
-    $resolvedArguments = @(ActResolveArgs -Context $Context -ActName 'stop' -Arguments $Arguments)
-    if (-not ($resolvedArguments -contains '--continue')) {
-        $resolvedArguments += '--continue'
+    $operationArguments = @($Arguments)
+    if (-not ($operationArguments -contains '--continue')) {
+        $operationArguments += '--continue'
     }
-    return (ActHelper -Context $Context -ActDescriptor 'stop,Stop,Stopping,Stopped' -SortOption '-r' -Arguments $resolvedArguments)
+    return (ActHelper -Context $Context -ActDescriptor 'stop,Stop,Stopping,Stopped' -SortOption '-r' -Arguments $operationArguments)
 }
 
 function SubcommandResume {
@@ -250,7 +346,7 @@ function SubcommandList {
             'install' { $flags = '--continue --dry-run --reinstall --validate' }
             'start' { $flags = '--continue --dry-run'; $state = 'installed' }
             'stop' { $flags = '--dry-run --stop-all'; $state = 'started' }
-            'remove' { $flags = '--dry-run --remove-all'; $state = 'installed' }
+            'remove' { $flags = '--dry-run --remove-all --remove-me'; $state = 'installed' }
             'list' { $flags = '--sbom --test-coverage --cli-version --auto-completion' }
             default { $flags = '--continue --dry-run' }
         }
