@@ -136,6 +136,13 @@ host network during build steps, with less network isolation than the default.
 It does not change the OpenShell workload's runtime network policy. Unset the
 variable, or set it to `default`, to use Docker's default build network.
 
+For a TLS-inspecting build proxy, set `HARNESS_OPENSHELL_BUILD_CA_CERT` to a
+regular PEM file containing the organization-approved proxy root. The build
+passes it only as a BuildKit secret, combines it with the image's standard CA
+bundle for dependency downloads, keeps certificate verification enabled, and
+removes the temporary bundle before the image layer is committed. Obtain the
+root through the organization's trusted certificate-distribution process.
+
 See [Get Started](../get-started.md) for general installer
 prerequisites. Run the commands below from the Agent Harness Installer component
 directory.

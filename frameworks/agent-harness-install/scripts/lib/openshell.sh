@@ -548,7 +548,12 @@ openshell_build_image() {
     host) network_args=(--network host) ;;
     *) error "HARNESS_OPENSHELL_BUILD_NETWORK must be default or host." ;;
   esac
-  docker build "${network_args[@]}" --build-arg "HARNESS_AGENT=$agent" "$@" \
+  if [[ -n "${HARNESS_OPENSHELL_BUILD_CA_CERT:-}" ]]; then
+    [[ -f "$HARNESS_OPENSHELL_BUILD_CA_CERT" && -r "$HARNESS_OPENSHELL_BUILD_CA_CERT" && ! -L "$HARNESS_OPENSHELL_BUILD_CA_CERT" ]] \
+      || error "HARNESS_OPENSHELL_BUILD_CA_CERT must name a readable regular file, not a symlink."
+    ca_args=(--secret "id=harness-build-ca,src=$HARNESS_OPENSHELL_BUILD_CA_CERT")
+  fi
+  docker build "${network_args[@]}" "${ca_args[@]}" --build-arg "HARNESS_AGENT=$agent" "$@" \
     --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg http_proxy --build-arg https_proxy \
     -f "${SCRIPT_DIR}/openshell/Dockerfile" -t "$image" "$SCRIPT_DIR"
 }

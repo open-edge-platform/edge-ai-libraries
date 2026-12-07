@@ -22,7 +22,17 @@ USER node
 ENV NPM_CONFIG_PREFIX=/home/node/.local
 ENV PATH=/home/node/.local/bin:/usr/local/bin:/usr/bin:/bin
 # Reuse host-mode version pins and installer verification instead of maintaining separate pins.
-RUN bash -euc 'for lib in colors verify state sudo shim nodejs agents; do source /opt/harness/lib/$lib.sh; done; \
+RUN --mount=type=secret,id=harness-build-ca,target=/run/secrets/harness-build-ca,required=false,mode=0444 \
+    bash -euc 'ca_bundle=""; \
+    if [[ -s /run/secrets/harness-build-ca ]]; then \
+      ca_bundle="$(mktemp)"; \
+      cat /etc/ssl/certs/ca-certificates.crt /run/secrets/harness-build-ca >"$ca_bundle"; \
+      chmod 644 "$ca_bundle"; \
+      export CURL_CA_BUNDLE="$ca_bundle" SSL_CERT_FILE="$ca_bundle" \
+        REQUESTS_CA_BUNDLE="$ca_bundle" NODE_EXTRA_CA_CERTS="$ca_bundle" GIT_SSL_CAINFO="$ca_bundle"; \
+      trap '\''rm -f -- "$ca_bundle"'\'' EXIT; \
+    fi; \
+    for lib in colors verify state sudo shim nodejs agents; do source /opt/harness/lib/$lib.sh; done; \
     case "$1" in openclaw) install_openclaw ;; deepagents-code) install_dcode ;; hermes) install_hermes ;; *) error "Unsupported sandbox agent" ;; esac' \
     _ "$HARNESS_AGENT"
 # The default sandbox policy denies registry egress, so OpenClaw's exporter plugin is fetched at build time; agent-start.sh links it into the sandbox home.

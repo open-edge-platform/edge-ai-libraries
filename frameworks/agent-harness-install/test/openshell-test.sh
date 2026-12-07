@@ -462,9 +462,18 @@ JS
   fi
 }
 build_network_case() {
-  local mode="$1" expected="$2" args_file="$TEST_ROOT/build-args"
+  local mode="$1" expected="$2" ca_mode="${3:-none}" args_file="$TEST_ROOT/build-args"
+  local cert_file="$TEST_ROOT/build-ca.pem"
   docker() { printf '%s\n' "$@" >"$args_file"; }
   if [[ "$mode" == unset ]]; then unset HARNESS_OPENSHELL_BUILD_NETWORK; else HARNESS_OPENSHELL_BUILD_NETWORK="$mode"; fi
+  if [[ "$ca_mode" == enabled ]]; then
+    printf 'test CA material\n' >"$cert_file"
+    HARNESS_OPENSHELL_BUILD_CA_CERT="$cert_file"
+  elif [[ "$ca_mode" == invalid ]]; then
+    HARNESS_OPENSHELL_BUILD_CA_CERT="$TEST_ROOT/missing-ca.pem"
+  else
+    unset HARNESS_OPENSHELL_BUILD_CA_CERT
+  fi
   openshell_build_image openclaw test-image --build-arg HERMES_OTEL_PLUGIN=test-plugin
   grep -Fxq -- HERMES_OTEL_PLUGIN=test-plugin "$args_file"
   if [[ "$expected" == host ]]; then
@@ -472,6 +481,12 @@ build_network_case() {
     grep -Fxq -- host "$args_file"
   else
     ! grep -Fxq -- --network "$args_file"
+  fi
+  if [[ "$ca_mode" == enabled ]]; then
+    grep -Fxq -- --secret "$args_file"
+    grep -Fxq -- "id=harness-build-ca,src=$cert_file" "$args_file"
+  else
+    ! grep -Fxq -- --secret "$args_file"
   fi
 }
 
@@ -740,6 +755,8 @@ run_case 'new ownership profiles persist the selected workspace' profile_creatio
 run_case 'Docker build uses default networking by default' build_network_case unset default
 run_case 'Docker build can opt in to host networking' build_network_case host host
 run_case 'Docker build rejects invalid networking mode' expect_failure 'HARNESS_OPENSHELL_BUILD_NETWORK must be default or host' build_network_case invalid default
+run_case 'Docker build passes optional CA only as BuildKit secret' build_network_case unset default enabled
+run_case 'Docker build rejects an invalid optional CA path' expect_failure 'HARNESS_OPENSHELL_BUILD_CA_CERT must name a readable regular file' build_network_case unset default invalid
 run_case 'inference provider has one enforced endpoint and no credentials' provider_inference_boundary
 run_case 'Deep Agents Code sandbox uses Python in-memory runtime and native loopback' profile_creation_persists_workspace deepagents-code
 # Each test gets a subshell, but fixtures on disk must also be reset between cases.
@@ -864,4 +881,11 @@ run_case 'OpenClaw smoke checks disable thinking' bash -c '
   grep -Fq -- "--thinking off" "$1"
   grep -Fq -- "--thinking off" "$2"
 ' _ "$SCRIPT_DIR/scripts/lib/agents.sh" "$SCRIPT_DIR/scripts/lib/openshell.sh"
+run_case 'sandbox image build CA is optional and not persisted' node -e '
+  const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
+  const dockerfile=fs.readFileSync(`${root}/openshell/Dockerfile`,"utf8");
+  assert.match(dockerfile,/RUN --mount=type=secret,id=harness-build-ca/);
+  assert.match(dockerfile,/CURL_CA_BUNDLE="\$ca_bundle"/);
+  assert.match(dockerfile,/trap .*rm -f -- "\$ca_bundle"/);
+' "$SCRIPT_DIR"
 finish_tests

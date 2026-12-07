@@ -176,7 +176,7 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 ```
 
 The command above retains the all-in-one local behavior. In CI, named steps
-run each suite once: the core suite uses `HARNESS_TEST_SKIP_NESTED=1` (84 direct
+run each suite once: the core suite uses `HARNESS_TEST_SKIP_NESTED=1` (87 direct
 cases), followed by managed inference (33), lifecycle/CLI (40), telemetry (63
 unit cases plus 9 CLI entry-point cases in a separate step), and model
 defaults (7 executed offline cases; two explicit Hermes image-required skips). A separate
@@ -199,7 +199,7 @@ reported separately and are not counted as test cases.
 | Version pin | Exact OpenShell version accepted; incompatible version rejected |
 | Inference boundary | Invalid ports, LAN/IPv6/mismatched/missing Docker publication and missing IR rejection |
 | Provider configuration | One enforced IR endpoint and an empty credential list in the generated provider profile (mocked install) |
-| Build networking | Default and opt-in host networking, invalid mode rejection, and forwarding of image build arguments |
+| Build networking and CA trust | Default/host network selection, invalid settings, forwarding of image arguments, and an optional verified CA passed as an ephemeral BuildKit secret |
 | Model discovery | Exact served model accepted; unserved model, HTTP error and malformed JSON rejected |
 | Deep Agents Code inference diagnostics | A failed native inference command retains its captured output and original exit status while onboarding still fails |
 | Deep Agents Code transport compatibility | New dcode sandboxes select LangGraph's Python in-memory fallback and native IPv6 loopback; other agents do not receive these settings |
@@ -268,7 +268,8 @@ bash test/openshell-integration-test.sh | tee openshell-integration.tap
 
 Optional settings: `HARNESS_OPENSHELL_GATEWAY`, `HARNESS_IR_CONTAINER`,
 `HARNESS_IR_PORT`, `HARNESS_OVMS_CONTAINER`, `HARNESS_OVMS_REST_PORT`,
-`HARNESS_OPENSHELL_BUILD_NETWORK` (`default` or `host`, build steps only).
+`HARNESS_OPENSHELL_BUILD_NETWORK` (`default` or `host`, build steps only),
+`HARNESS_OPENSHELL_BUILD_CA_CERT` (optional trusted PEM file, build steps only).
 The IR and denied direct-OVMS ports must differ.
 
 | Area | Automated assertions |
