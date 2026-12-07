@@ -1,14 +1,10 @@
 
 ensure_agent_configured () {
-  local agent="$1" config_file
-  local missing=0 missing_configs=()
+  local agent="$1" config_file missing=0
   shift
   command -v "$agent" > /dev/null 2>&1 || missing=1
   for config_file in "$@"; do
-    if [ ! -f "$config_file" ]; then
-      missing=1
-      missing_configs+=("$config_file")
-    fi
+    [ -f "$config_file" ] || missing=1
   done
   if [ "$missing" -ne 0 ]; then
     local delay=30
@@ -20,9 +16,6 @@ ensure_agent_configured () {
     echo "@@ATTENTION @@BR"
     echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s "
     echo "@@ATTENTION @@BR"
-    for config_file in "${missing_configs[@]}"; do
-      echo "$agent configuration not found: $config_file" >&2
-    done
     sleep $delay
     return 3
   fi
