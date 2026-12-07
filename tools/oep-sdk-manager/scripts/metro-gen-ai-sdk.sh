@@ -20,18 +20,18 @@
 
 # Array of repositories to clone: "url|branch|directory"
 repositories=(
-  "https://github.com/open-edge-platform/edge-ai-libraries|main|edge-ai-libraries"
-  "https://github.com/open-edge-platform/metro-ai-suite|main|metro-ai-suite"
+  "https://github.com/open-edge-platform/edge-ai-libraries|v2026.3.0-rc3|edge-ai-libraries"
+  "https://github.com/open-edge-platform/metro-ai-suite|v2026.3.0-rc3|metro-ai-suite"
 )
 
 images=(
-  "intel/audio-analyzer:2026.3.0-rc1"
-  "intel/document-ingestion:2026.3.0-rc1"
-  "intel/multimodal-embedding-serving:2026.3.0-rc1"
-  "intel/multimodal-dataprep:2026.3.0-rc1"
-  "intel/model-download:2026.3.0-rc1"
-  "intel/chatqna:core_2026.3.0-rc1"
-  "intel/chatqna-ui:core_2026.3.0-rc1"
+  "intel/audio-analyzer:2026.3.0-rc3"
+  "intel/document-ingestion:2026.3.0-rc2"
+  "intel/multimodal-embedding-serving:2026.3.0-rc3"
+  "intel/multimodal-dataprep:2026.3.0-rc3"
+  "intel/model-download:2026.3.0-rc3"
+  "intel/chatqna:core_2026.3.0-rc3"
+  "intel/chatqna-ui:core_2026.3.0-rc3"
 )
 NAME="Metro Gen AI SDK"
 
@@ -432,7 +432,7 @@ clone_repository() {
         info "Repository ${target_dir} already exists, updating to branch ${branch}..."
 
         # Update the repository
-        (cd "${full_path}" && git fetch origin && git checkout "${branch}" && git pull origin "${branch}") >/dev/null 2>&1 || {
+        (cd "${full_path}" && git fetch --tags origin && git checkout "${branch}" && git pull origin "${branch}") >/dev/null 2>&1 || {
           warn "Failed to update repository, removing and re-cloning..."
           rm -rf "${full_path}"
           clone_repository "$1" "$2" "$3"

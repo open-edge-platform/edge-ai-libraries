@@ -1,6 +1,6 @@
 #!/bin/bash
 
-main () {
+main () {(
   if [ -z "$HOME" ]; then
     echo "\$HOME must be set" >&2
     return 3
@@ -14,6 +14,7 @@ main () {
   installer_family="$(x="${ID_LIKE:-$ID}";x="${x##* }";echo "${x//[^a-zA-Z0-9]/}")"
 
   local _globals=() _cmds=() _args=() cur=-1 v
+  local -a _option_scope_args=()
   for v in "$@"; do
     case $v in
     --help)
@@ -54,11 +55,23 @@ main () {
     return 0
   fi
 
+  local _run_lock_fd="" _CURRENT_LOG_INITIALIZED=""
+  if declare -F ensure_project_path >/dev/null && command -v flock >/dev/null 2>&1; then
+    local _lock_dir="$(ensure_project_path)"
+    mkdir -p "$_lock_dir" || return 1
+    exec {_run_lock_fd}<"$_lock_dir" || return 1
+    if ! flock -n "$_run_lock_fd"; then
+      echo "Another $installer_name operation is already running." >&2
+      return 1
+    fi
+  fi
+
   # initialize act cache
   declare -F act_get > /dev/null && act_get init
 
   local _i _rc=0
   for ((_i=0;_i<${#_cmds[*]};_i++)); do
+    _option_scope_args=("${_globals[@]}" ${_args[$_i]})
     case "${_cmds[$_i]}" in
     setup|list|bootstrap|sbom|resume)
       subcommand_${_cmds[$_i]} ${_globals[*]} ${_args[$_i]}
@@ -85,6 +98,7 @@ main () {
           else
             _resolved=($(act_resolve_args ${_cmds[$_j]} ${_globals[*]} ${_args[$_j]}))
           fi
+	  _option_scope_args=("${_resolved[@]}")
 	  _deps=($(act_find_deps install ${_resolved[*]}))
           for _dep in ${_deps[*]}; do
             _gf=${_dep/_install_/_group_}
@@ -94,6 +108,7 @@ main () {
             done
           done
         done
+        _option_scope_args=("${_globals[@]}" ${_args[$_i]})
 
         [ ${#_groups[*]} -eq 0 ] || ensure_group_add ${!_groups[*]} || {
           echo -e "${red}Failed to acquire required groups; aborting.${reset}" 1>&2
@@ -132,6 +147,7 @@ main () {
               printf "export %s=%q\n" "$e" "${!e}"
             done > "$_sdir_secrets"
           ) || { echo "Failed to write secrets" >&2; return 3; }
+          if [[ -n $_run_lock_fd ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
           ensure_sudo setpriv --reuid "$(id -u)" --regid "$(id -g)" --groups "$(id -G "$(id -un)" | tr ' ' ',')" \
             --inh-caps=-all bash -c '
 secrets="$1"; installer_bin="$2"; shift 2
@@ -148,7 +164,7 @@ exec "$installer_bin" "$@"
     [ $_rc -eq 0 ] || [[ " ${_globals[*]} " = *" --continue "* ]] || break
   done
   return $_rc
-}
+)}
 
 #### COLLECTION OF MODULES ####
 

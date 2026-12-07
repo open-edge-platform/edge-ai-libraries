@@ -1,0 +1,434 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+configure_enterprise_data_intelligence () {
+  workspace="$(ensure_project_path)/enterprise-data-intelligence"
+  version="$(ensure_parse_value_option version --version=release-2026.3.0 "$@")"
+  metro_repository="https://github.com/open-edge-platform/metro-ai-suite.git"
+  image_version="${version#release-}"
+  metro_workspace="$workspace/metro-ai-suite"
+  demo="$metro_workspace/enterprise-data-intelligence"
+  router_workspace="$workspace/router"
+  engine_workspace="$workspace/data-intelligence-engine"
+  engine_models="$engine_workspace/workspace/models"
+  engine_compose="$engine_workspace/docker-compose.yaml"
+  ui_compose_override="$workspace/ui-compose.override.yaml"
+  router_image="intel/inference-router:$image_version"
+  engine_image="intel/data-intelligence-engine:$image_version"
+  compressor_image="intel/adaptive-compress-server-ov:$image_version"
+  ui_image="opea/enterprise-data-intelligence-ui:$image_version"
+  models="$workspace/models"
+  llm_model="Qwen/Qwen3.5-35B-A3B"
+  llm_image="intel/llm-scaler-vllm:0.21.0-b1"
+  router_model="$models/Qwen3.5-2B-FP16"
+  compress_volume="adaptive-compress-server-models"
+  used_ports=(7000 8000 8001 8086 9091 16022 19530)
+}
+
+verify_enterprise_data_intelligence () {
+  [ -e "$demo/README.md" ] &&
+  [ -e "$demo/ui/docker/compose.yaml" ] &&
+  [ -s "$models/$llm_model/config.json" ] &&
+  [ -s "$router_model/openvino_model.xml" ] &&
+  [ -s "$engine_models/gme-Qwen2-VL-2B-Instruct-OV/gme_openvino_config.json" ] &&
+  [ -s "$engine_compose" ] &&
+  [ -f "$workspace/.compress-server-model-ready" ] &&
+  [ -f "$workspace/.install-complete" ] &&
+  docker image inspect "$llm_image" >/dev/null 2>&1 &&
+  docker image inspect "$router_image" >/dev/null 2>&1 &&
+  docker image inspect "$engine_image" >/dev/null 2>&1 &&
+  docker image inspect "$compressor_image" >/dev/null 2>&1 &&
+  docker image inspect "$ui_image" >/dev/null 2>&1
+}
+
+debian_90_profile_enterprise_data_intelligence () {
+  echo "git curl jq python3_venv docker_io edge_base"
+}
+
+configure_enterprise_data_intelligence_vite_auth_token () {
+  local token_path="installed/enterprise_data_intelligence/vite_auth_token"
+  if [ -n "${VITE_AUTH_TOKEN:-}" ]; then
+    ensure_prop set "$token_path" "$VITE_AUTH_TOKEN"
+  else
+    VITE_AUTH_TOKEN="$(ensure_prop get "$token_path")"
+    if [ -z "$VITE_AUTH_TOKEN" ]; then
+      ensure_prop set "$token_path" "" --prompt "Enter the OpenClaw gateway token configured as gateway.auth.token"
+      VITE_AUTH_TOKEN="$(ensure_prop get "$token_path")"
+    fi
+  fi
+  [ -n "$VITE_AUTH_TOKEN" ] || {
+    echo "An OpenClaw gateway token is required to build and start the UI." >&2
+    return 1
+  }
+  export VITE_AUTH_TOKEN
+}
+
+configure_enterprise_data_intelligence_router () {
+  mkdir -p "$router_workspace/logs"
+  if [ ! -e "$router_workspace/config.yaml" ]; then
+    cat > "$router_workspace/config.yaml" <<EOF
+log_level: "INFO"
+providers:
+  - name: "vllm"
+    type: "hosted_vllm"
+    model: "$llm_model"
+    enabled: true
+    fallback: true
+    metadata:
+      labels: ["local", "planning", "data-analysis"]
+      cost: 0
+      performance: 0.85
+      capability:
+        complexity: 0.75
+    settings:
+      endpoint: "http://localhost:8086/v1"
+      timeout: 1500.0
+      auth:
+        scheme: "none"
+        api_key: null
+        custom_headers: {}
+plugins:
+  prerouting: []
+  postrouting:
+    - name: "compressor_harness"
+      node: "compressor"
+      enabled: true
+      settings:
+        type: "harness"
+        profile: "openclaw"
+        compress_server_url: "http://localhost:8001/compress"
+        compress_rate: 0.5
+        compress_min_chars: 200
+        timeout: 60.0
+        enable_quantum_lock: false
+  postresponse: []
+routing:
+  policy: "Balanced"
+telemetry:
+  backend: "memory"
+  enabled: true
+  file_path: null
+EOF
+  fi
+}
+
+configure_enterprise_data_intelligence_compose () {
+  local render_gid video_gid
+  render_gid="$(getent group render | cut -d: -f3)"
+  video_gid="$(getent group video | cut -d: -f3)"
+  mkdir -p "$engine_workspace/workspace"/{models,uploads,configs,content,milvus/etcd,milvus/minio,milvus/db}
+  if [ ! -e "$engine_compose" ]; then
+    cat > "$engine_compose" <<EOF
+name: enterprise-data-intelligence
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.5
+    container_name: edi-milvus-etcd
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    volumes:
+      - "$engine_workspace/workspace/milvus/etcd:/etcd"
+    command: ["etcd", "-advertise-client-urls=http://etcd:2379", "-listen-client-urls", "http://0.0.0.0:2379", "--data-dir", "/etcd"]
+    healthcheck:
+      test: ["CMD", "etcdctl", "--endpoints=http://localhost:2379", "endpoint", "health"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+  minio-init:
+    image: milvusdb/milvus:v2.4.6
+    container_name: edi-minio-init
+    user: "0:0"
+    volumes:
+      - "$engine_workspace/workspace/milvus/minio:/minio_data"
+    entrypoint: ["chown"]
+    command: ["-R", "65532:65532", "/minio_data"]
+    restart: "no"
+  minio:
+    image: chainguard/minio@sha256:cb84dfa704c648c4b14858aa288576bb1cf756a9b326112a0934db00e87d0bb8
+    container_name: edi-milvus-minio
+    user: "65532:65532"
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      MC_HOST_local: http://localhost:9000
+    volumes:
+      - "$engine_workspace/workspace/milvus/minio:/minio_data"
+    command: ["server", "/minio_data", "--address", ":9000", "--console-address", ":9001"]
+    healthcheck:
+      test: ["CMD", "mc", "--config-dir", "/tmp/.mc", "ready", "local"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+  milvus-standalone:
+    image: milvusdb/milvus:v2.4.6
+    container_name: edi-milvus-standalone
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: minioadmin
+      MINIO_SECRET_ACCESS_KEY: minioadmin
+    volumes:
+      - "$engine_workspace/workspace/milvus/db:/var/lib/milvus"
+    ports:
+      - "19530:19530"
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 90s
+  engine:
+    image: $engine_image
+    container_name: data-intelligence-engine
+    user: "$(id -u):$(id -g)"
+    environment:
+      ENGINE_HOST: 0.0.0.0
+      ENGINE_PORT: 16022
+      ENGINE_WORKSPACE: /workspace
+      ENGINE_UPLOAD_DIR: /workspace/uploads
+      ENGINE_MODEL_ROOT_PATH: /workspace/models
+      ENGINE_DOC_EMBEDDING_BACKEND: local_openvino
+      ENGINE_DOC_EMBEDDING_MODEL_ID: gme-Qwen2-VL-2B-Instruct-OV
+      ENGINE_DOC_EMBEDDING_DEVICE: GPU
+      ENGINE_IMAGE_EMBEDDING_BACKEND: local_openvino
+      ENGINE_IMAGE_EMBEDDING_MODEL_ID: gme-Qwen2-VL-2B-Instruct-OV
+      ENGINE_IMAGE_EMBEDDING_DEVICE: GPU
+      ENGINE_NO_PROXY: localhost,127.0.0.1,etcd,minio,milvus-standalone,engine,172.16.0.0/12,192.168.0.0/16
+      no_proxy: localhost,127.0.0.1,etcd,minio,milvus-standalone,engine,172.16.0.0/12,192.168.0.0/16
+      NO_PROXY: localhost,127.0.0.1,etcd,minio,milvus-standalone,engine,172.16.0.0/12,192.168.0.0/16
+    volumes:
+      - "$engine_workspace/workspace:/workspace"
+    devices:
+      - "/dev/dri:/dev/dri"
+    group_add:
+      - "${render_gid:-992}"
+      - "${video_gid:-44}"
+    ports:
+      - "16022:16022"
+    depends_on:
+      milvus-standalone:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:16022/health"]
+      interval: 10s
+      start_period: 30s
+      timeout: 5s
+      retries: 10
+EOF
+  fi
+
+  if [ ! -e "$ui_compose_override" ]; then
+    cat > "$ui_compose_override" <<'EOF'
+services:
+  enterprise-data-intelligence-ui:
+    environment:
+      VITE_AUTH_TOKEN: ${VITE_AUTH_TOKEN}
+EOF
+  fi
+}
+
+start_enterprise_data_intelligence_router () {
+  docker rm -f inference-router >/dev/null 2>&1 || true
+  local render_gid="$(getent group render | cut -d: -f3)"
+  docker run -d --name inference-router --restart unless-stopped --network host \
+    --device /dev/dri:/dev/dri --group-add "${render_gid:-993}" \
+    -v "$router_workspace/config.yaml:/app/config.yaml:ro" \
+    -v "$router_workspace/logs:/app/logs" \
+    -v "$router_model:/models/ov-classifier:ro" \
+    -e GATEWAY_CONFIG=/app/config.yaml -e GATEWAY_LOG_DIR=/app/logs \
+    -e IR_OV_MODEL=/models/ov-classifier -e IR_BACKBONE=qwen35-2b \
+    -e IR_DEVICE=GPU -e IR_BIND_HOST=127.0.0.1 -e ROUTER_PORT=8000 \
+    --entrypoint /bin/sh "$router_image" \
+    -c 'uvicorn src.main:app --host 127.0.0.1 --port 8000'
+}
+
+debian_90_install_enterprise_data_intelligence () {
+  ensure_agent_configured openclaw
+
+  configure_enterprise_data_intelligence "$@"
+  configure_enterprise_data_intelligence_vite_auth_token
+  if verify_enterprise_data_intelligence && ! ensure_parse_reinstall "$@"; then
+    echo "Enterprise Data Intelligence is installed." >&2
+  else
+    ensure_disk_size 128000
+    ensure_ram_size 65011712 33554432
+    ensure_ports_open install enterprise_data_intelligence "${used_ports[@]}"
+
+    echo "@@STEP Cloning Enterprise Data Intelligence"
+    ensure_git_export "$metro_workspace" "$version" "$metro_repository" enterprise-data-intelligence
+
+    echo "@@STEP Pulling service images"
+    docker pull "$router_image"
+    docker pull "$engine_image"
+    docker pull "$compressor_image"
+    docker pull "$ui_image"
+    docker pull "$llm_image"
+
+    configure_enterprise_data_intelligence_router
+    configure_enterprise_data_intelligence_compose
+    ( cd "$engine_workspace" && docker compose -f "$engine_compose" pull )
+
+    mkdir -p "$models/$llm_model"
+    python3 -m venv "$workspace/model-download-venv"
+    "$workspace/model-download-venv/bin/pip" install --upgrade modelscope huggingface_hub
+
+    echo "@@STEP Downloading Qwen model"
+    if [ ! -s "$models/$llm_model/config.json" ]; then
+      "$workspace/model-download-venv/bin/modelscope" download --model "$llm_model" --local_dir "$models/$llm_model"
+    fi
+    echo "@@STEP Downloading router model"
+    if [ ! -s "$router_model/openvino_model.xml" ]; then
+      "$workspace/model-download-venv/bin/hf" download OpenVINO/Qwen3.5-2B-fp16-ov --local-dir "$router_model"
+    fi
+
+    local gme_hf="$engine_workspace/hf_models/gme-Qwen2-VL-2B-Instruct"
+    mkdir -p "$gme_hf" "$engine_models"
+    echo "@@STEP Downloading GME model"
+    if [ ! -d "$engine_models/gme-Qwen2-VL-2B-Instruct-OV" ]; then
+      "$workspace/model-download-venv/bin/hf" download Alibaba-NLP/gme-Qwen2-VL-2B-Instruct \
+        --revision 9cfa6413f704a7c1cf5064d240748e10c876b286 \
+        --include '*.json' --include '*.safetensors' --include merges.txt \
+        --local-dir "$gme_hf"
+      echo "@@STEP Exporting GME model"
+      docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+        -v "$gme_hf:/hf/gme" -v "$engine_models:/ov" \
+        --entrypoint /bin/bash "$engine_image" -c \
+        'set -e; pip install --user -q --no-warn-script-location transformers==5.10.4; cd /app/engine; PYTHONPATH=src python scripts/export_gme_ov.py --checkpoint /hf/gme --precision int8 --output-dir /ov/gme-Qwen2-VL-2B-Instruct-OV'
+    fi
+
+    echo "@@STEP Preparing compression service"
+    docker volume create "$compress_volume" >/dev/null
+    docker run --rm -v "$compress_volume:/home/user/.cache/huggingface" \
+      --entrypoint python "$compressor_image" -c \
+      "from huggingface_hub import snapshot_download; snapshot_download('microsoft/llmlingua-2-bert-base-multilingual-cased-meetingbank')"
+    touch "$workspace/.compress-server-model-ready"
+
+    touch "$workspace/.install-complete"
+    verify_enterprise_data_intelligence
+  fi
+
+  echo "@@HIGHLIGHT workspace: ${workspace/#"$HOME"/~}"
+  echo "@@HIGHLIGHT setup guide: $demo/docs/user-guide/get-started.md"
+  echo "@@HIGHLIGHT $installer_name start|stop|remove"
+}
+
+debian_90_start_enterprise_data_intelligence () {
+  configure_enterprise_data_intelligence "$@"
+  verify_enterprise_data_intelligence || {
+    echo "Enterprise Data Intelligence is not installed. Run install first." >&2
+    return 1
+  }
+  configure_enterprise_data_intelligence_vite_auth_token
+  configure_enterprise_data_intelligence_router
+  configure_enterprise_data_intelligence_compose
+
+  ensure_ports_open start enterprise_data_intelligence "${used_ports[@]}"
+  ensure_container_namespace start enterprise_data_intelligence \
+    $(ensure_container_parse_yaml "$engine_compose") \
+    $(ensure_container_parse_yaml "$demo/ui/docker/compose.yaml") \
+    name:vllm-serving name:inference-router name:adaptive-compress-server-ov "vol:$compress_volume"
+
+  if docker inspect vllm-serving >/dev/null 2>&1; then
+    if [ "$(docker inspect -f '{{.State.Running}}' vllm-serving)" != "true" ]; then
+      docker start vllm-serving >/dev/null
+    fi
+  else
+    local render_gid="$(getent group render | cut -d: -f3)"
+    docker run -d --name vllm-serving --restart unless-stopped \
+      --device /dev/dri:/dev/dri --group-add "${render_gid:-992}" \
+      -p 8086:8086 -v "$models:/workspace/vllm/models" \
+      -e LLM_MODEL="$llm_model" -e ZE_AFFINITY_MASK=0 \
+      --entrypoint /bin/bash "$llm_image" \
+      -c 'cd /workspace/vllm/models && VLLM_OFFLOAD_WEIGHTS_BEFORE_QUANT=0 TORCH_LLM_ALLREDUCE=1 VLLM_USE_V1=1 CCL_ZE_IPC_EXCHANGE=pidfd VLLM_ALLOW_LONG_MAX_MODEL_LEN=1 VLLM_WORKER_MULTIPROC_METHOD=spawn python3 -m vllm.entrypoints.openai.api_server --model "$LLM_MODEL" --dtype float16 --enforce-eager --port 8086 --trust-remote-code --disable-sliding-window --gpu-memory-util 0.8 --no-enable-prefix-caching --max-num-batched-tokens 8192 --max-model-len 49152 --block-size 64 --quantization fp8 --max-num-seqs 128 -tp=1 -dp=1 --enable_prefix_caching True --enable-auto-tool-choice --tool-call-parser qwen3_coder'
+  fi
+  for _ in $(seq 1 120); do
+    curl -fsS http://localhost:8086/v1/models >/dev/null 2>&1 && break
+    sleep 5
+  done
+  curl -fsS http://localhost:8086/v1/models >/dev/null
+
+  ( cd "$engine_workspace" && docker compose -f "$engine_compose" up -d )
+  local engine_url="http://localhost:16022"
+  for _ in $(seq 1 60); do
+    curl -fsS "$engine_url/health" >/dev/null 2>&1 && break
+    sleep 5
+  done
+  curl -fsS "$engine_url/health" >/dev/null
+  curl -fsS "$engine_url/v1/databases/local-milvus" >/dev/null 2>&1 || \
+    curl -fsS -X POST "$engine_url/v1/databases" -H 'Content-Type: application/json' \
+      -d '{"id":"local-milvus","type":"vector","backend":"milvus","options":{"uri":"http://milvus-standalone:19530"}}' >/dev/null
+  curl -fsS -X POST "$engine_url/v1/databases/local-milvus/check" | jq -e '.reachable' >/dev/null
+
+  local library_id source_id
+  library_id="$(curl -fsS "$engine_url/v1/libraries" | jq -r '.[] | select(.name == "enterprise-kb") | .id' | head -n 1)"
+  if [ -z "$library_id" ]; then
+    curl -fsS -X POST "$engine_url/v1/libraries" -H 'Content-Type: application/json' \
+      -d '{"name":"enterprise-kb"}' >/dev/null
+    library_id="$(curl -fsS "$engine_url/v1/libraries" | jq -r '.[] | select(.name == "enterprise-kb") | .id' | head -n 1)"
+  fi
+  [ -n "$library_id" ]
+  local source_url="$engine_url/v1/libraries/$library_id/sources"
+  source_id="$(curl -fsS "$source_url" | jq -r '.[] | select(.name == "docs") | .id' | head -n 1)"
+  if [ -z "$source_id" ]; then
+    curl -fsS -X POST "$source_url" -H 'Content-Type: application/json' \
+      -d '{"name":"docs","database_id":"local-milvus","collection_name":"enterprise_kb_docs"}' >/dev/null
+    source_id="$(curl -fsS "$source_url" | jq -r '.[] | select(.name == "docs") | .id' | head -n 1)"
+  fi
+  [ -n "$source_id" ]
+  local pools_url="$engine_url/v1/libraries/$library_id/asset_pools"
+  if ! curl -fsS "$pools_url" | jq -e 'any(.[]; .id == "documents" or .name == "Documents")' >/dev/null; then
+    curl -fsS -X POST "$pools_url" -H 'Content-Type: application/json' \
+      -d "{\"id\":\"documents\",\"name\":\"Documents\",\"sources\":[\"$source_id\"]}" >/dev/null
+  fi
+
+  local render_gid="$(getent group render | cut -d: -f3)"
+  if ! docker inspect adaptive-compress-server-ov >/dev/null 2>&1; then
+    docker run -d --name adaptive-compress-server-ov --restart unless-stopped \
+      --device /dev/dri:/dev/dri --group-add "${render_gid:-992}" \
+      -p 127.0.0.1:8001:8001 -v "$compress_volume:/home/user/.cache/huggingface" \
+      -e COMPRESS_SERVER_RUNTIME=ov -e COMPRESS_SERVER_DEVICE=gpu \
+      "$compressor_image"
+  elif [ "$(docker inspect -f '{{.State.Running}}' adaptive-compress-server-ov)" != "true" ]; then
+    docker start adaptive-compress-server-ov >/dev/null
+  fi
+
+  start_enterprise_data_intelligence_router
+
+  cd "$demo/ui/docker"
+  export REGISTRY=opea
+  export TAG="$image_version"
+  export VITE_AUTH_TOKEN
+  docker compose -f compose.yaml -f "$ui_compose_override" up -d
+
+  echo "@@HIGHLIGHT UI: http://$(ensure_ip):${used_ports[0]}"
+  echo "@@HIGHLIGHT $installer_name stop|remove"
+}
+
+debian_90_stop_enterprise_data_intelligence () {
+  configure_enterprise_data_intelligence "$@"
+  configure_enterprise_data_intelligence_compose
+  cd "$demo/ui/docker" && {
+    docker compose -f compose.yaml down || true
+    ensure_container_cleanup $(ensure_container_parse_yaml compose.yaml)
+  } || true
+  docker rm -f inference-router adaptive-compress-server-ov >/dev/null 2>&1 || true
+  ( cd "$engine_workspace" && docker compose -f "$engine_compose" down --remove-orphans ) || true
+  docker rm -f vllm-serving >/dev/null 2>&1 || true
+}
+
+debian_90_remove_enterprise_data_intelligence () {
+  debian_90_stop_enterprise_data_intelligence "$@" || true
+  ensure_rm "$workspace"
+}

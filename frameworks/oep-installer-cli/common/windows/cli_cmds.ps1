@@ -3,10 +3,68 @@ Set-StrictMode -Version 2.0
 function SubcommandInstall {
     param(
         $Context,
-        [string[]]$Arguments
+        [string[]]$Arguments = @()
     )
 
-    return (ActHelper -Context $Context -ActDescriptor 'install,Installation,Installing,Installed' -SortOption '' -Arguments $Arguments)
+    if (($Arguments -contains '--help') -or ($Arguments -notcontains '--reinstall')) {
+        return (ActHelper -Context $Context -ActDescriptor 'install,Installation,Installing,Installed' -SortOption '' -Arguments $Arguments)
+    }
+
+    $normalizedArguments = New-Object System.Collections.ArrayList
+    $reinstallTargets = New-Object System.Collections.ArrayList
+    $reinstallProfiles = New-Object System.Collections.ArrayList
+    $globalReinstall = $false
+    $scoped = $false
+    foreach ($argument in @($Arguments)) {
+        if ($argument.StartsWith('--') -and ($Context.Names -contains $argument.Substring(2))) {
+            $scoped = $true
+        }
+        elseif (-not $scoped) {
+            if ($argument -eq '--reinstall') {
+                $globalReinstall = $true
+                continue
+            }
+            if (-not $argument.StartsWith('-') -and $Context.Functions.ContainsKey('install_' + $argument) -and -not $reinstallTargets.Contains($argument)) {
+                [void]$reinstallTargets.Add($argument)
+            }
+            elseif (-not $argument.StartsWith('-') -and ($Context.Names -contains $argument) -and -not $Context.Functions.ContainsKey('install_' + $argument)) {
+                [void]$reinstallProfiles.Add($argument)
+            }
+        }
+        [void]$normalizedArguments.Add($argument)
+    }
+    foreach ($profile in $reinstallProfiles) {
+        [Console]::Error.WriteLine("note: --reinstall skipped for profile '{0}'" -f $profile)
+    }
+    if ($globalReinstall -and ($reinstallTargets.Count -eq 0)) {
+        [Console]::Error.WriteLine('--reinstall requires at least one explicitly named component')
+        return 3
+    }
+    if ($globalReinstall) {
+        foreach ($target in $reinstallTargets) {
+            [void]$normalizedArguments.Add('--' + $target)
+            [void]$normalizedArguments.Add('--reinstall')
+        }
+    }
+
+    return (ActHelper -Context $Context -ActDescriptor 'install,Installation,Installing,Installed' -SortOption '' -Arguments @($normalizedArguments))
+}
+
+function RemoveInstallerDirectory {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $directory = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (-not $directory.PSIsContainer -or ($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        throw ('Refusing to recursively remove a non-directory or linked path: {0}' -f $Path)
+    }
+    foreach ($item in Get-ChildItem -LiteralPath $Path -Force -Recurse -ErrorAction Stop) {
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw ('Refusing to recursively remove a directory containing a linked path: {0}' -f $item.FullName)
+        }
+    }
+    Remove-Item -LiteralPath $Path -Force -Recurse -ErrorAction Stop
 }
 
 function SubcommandRemove {
@@ -18,11 +76,90 @@ function SubcommandRemove {
     if ($Arguments -contains '--help') {
         return (ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $Arguments)
     }
-    $resolvedArguments = @(ActResolveArgs -Context $Context -ActName 'remove' -Arguments $Arguments)
-    if (-not ($resolvedArguments -contains '--continue')) {
-        $resolvedArguments += '--continue'
+    $removeMe = $Arguments -contains '--remove-me'
+    $operationArguments = @($Arguments | Where-Object { $_ -ne '--remove-me' })
+    if (-not ($operationArguments -contains '--continue')) {
+        $operationArguments += '--continue'
     }
-    return (ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $resolvedArguments)
+    if (-not $removeMe) {
+        return (ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $operationArguments)
+    }
+
+    $operationResults = @(ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $operationArguments)
+    $result = 0
+    $outputCount = $operationResults.Count
+    if (($outputCount -gt 0) -and (($operationResults[-1] -is [int]) -or ($operationResults[-1] -is [long]))) {
+        $result = [int]$operationResults[-1]
+        $outputCount--
+    }
+    for ($index = 0; $index -lt $outputCount; $index++) {
+        if ($null -ne $operationResults[$index]) {
+            Write-Output ([string]$operationResults[$index])
+        }
+    }
+
+    if ($removeMe) {
+        $localAppData = $env:LOCALAPPDATA
+        if ([string]::IsNullOrEmpty($localAppData)) {
+            $localAppData = Join-Path $env:HOME '.local/share'
+        }
+        $installerDirectory = Join-Path $localAppData 'Programs/openedge-cli'
+        $userProfile = $env:USERPROFILE
+        if ([string]::IsNullOrEmpty($userProfile)) { $userProfile = $HOME }
+        $skillDirectory = Join-Path (Join-Path $userProfile '.agents/skills') 'openedge-cli-windows'
+        $cleanupFailed = $false
+        foreach ($path in @($installerDirectory, $skillDirectory)) {
+            try {
+                RemoveInstallerDirectory -Path $path
+            }
+            catch {
+                [Console]::Error.WriteLine('Could not remove {0}: {1}' -f $path, $_.Exception.Message)
+                $cleanupFailed = $true
+            }
+        }
+
+        $normalizedInstallerDirectory = $installerDirectory.TrimEnd([char[]]@('\', '/'))
+        foreach ($scope in @('User', 'Process')) {
+            $pathValue = [Environment]::GetEnvironmentVariable('PATH', $scope)
+            if ([string]::IsNullOrEmpty($pathValue)) { continue }
+            $removedPath = $false
+            $pathEntries = @($pathValue -split ';' | Where-Object {
+                if (-not [string]::IsNullOrWhiteSpace($_) -and [string]::Equals($_.TrimEnd([char[]]@('\', '/')), $normalizedInstallerDirectory, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $removedPath = $true
+                    return $false
+                }
+                return $true
+            })
+            if ($removedPath) {
+                try {
+                    [Environment]::SetEnvironmentVariable('PATH', ($pathEntries -join ';'), $scope)
+                }
+                catch {
+                    [Console]::Error.WriteLine('Could not update the {0} PATH: {1}' -f $scope, $_.Exception.Message)
+                    $cleanupFailed = $true
+                }
+            }
+        }
+
+        Write-Output 'openedge-cli removed'
+        $projectPath = EnsureProjectPath
+        if ($Arguments -contains '--remove-all') {
+            try {
+                RemoveInstallerDirectory -Path $projectPath
+            }
+            catch {
+                [Console]::Error.WriteLine('Could not remove installer state {0}: {1}' -f $projectPath, $_.Exception.Message)
+                $cleanupFailed = $true
+            }
+            Write-Output 'openedge-cli state removed'
+        }
+        else {
+            Write-Output ('openedge-cli state left unchanged at {0}' -f $projectPath)
+        }
+        if ($cleanupFailed -and ($result -eq 0)) { $result = 1 }
+    }
+
+    return $result
 }
 
 function SubcommandStart {
@@ -44,11 +181,11 @@ function SubcommandStop {
         return (ActHelper -Context $Context -ActDescriptor 'stop,Stop,Stopping,Stopped' -SortOption '-r' -Arguments $Arguments)
     }
 
-    $resolvedArguments = @(ActResolveArgs -Context $Context -ActName 'stop' -Arguments $Arguments)
-    if (-not ($resolvedArguments -contains '--continue')) {
-        $resolvedArguments += '--continue'
+    $operationArguments = @($Arguments)
+    if (-not ($operationArguments -contains '--continue')) {
+        $operationArguments += '--continue'
     }
-    return (ActHelper -Context $Context -ActDescriptor 'stop,Stop,Stopping,Stopped' -SortOption '-r' -Arguments $resolvedArguments)
+    return (ActHelper -Context $Context -ActDescriptor 'stop,Stop,Stopping,Stopped' -SortOption '-r' -Arguments $operationArguments)
 }
 
 function SubcommandResume {
@@ -134,6 +271,7 @@ function SubcommandList {
     }
 
     $selectedNames = New-Object System.Collections.ArrayList
+    $globalArguments = New-Object System.Collections.ArrayList
     $componentArguments = New-Object System.Collections.ArrayList
     $currentComponent = ''
     $sbom = $false
@@ -178,13 +316,16 @@ function SubcommandList {
             if (-not [string]::IsNullOrEmpty($currentComponent)) {
                 [void]$componentArguments.Add($argument)
             }
+            else {
+                [void]$globalArguments.Add($argument)
+            }
             continue
         }
         elseif (-not [string]::IsNullOrEmpty($currentComponent)) {
             [void]$componentArguments.Add($argument)
         }
         else {
-            [Console]::Error.WriteLine('Unknown component: {0}' -f $argument)
+            ActReportUnknownModule -Context $Context -Name $argument
             return 3
         }
     }
@@ -205,7 +346,7 @@ function SubcommandList {
             'install' { $flags = '--continue --dry-run --reinstall --validate' }
             'start' { $flags = '--continue --dry-run'; $state = 'installed' }
             'stop' { $flags = '--dry-run --stop-all'; $state = 'started' }
-            'remove' { $flags = '--dry-run --remove-all'; $state = 'installed' }
+            'remove' { $flags = '--dry-run --remove-all --remove-me'; $state = 'installed' }
             'list' { $flags = '--sbom --test-coverage --cli-version --auto-completion' }
             default { $flags = '--continue --dry-run' }
         }
@@ -215,7 +356,7 @@ function SubcommandList {
             Write-Output ('active {0}' -f ((ActGetStateNames -Context $Context -StateName 'installed') -join ' '))
         }
         elseif ($state -eq 'started') {
-            Write-Output ('active {0}' -f ((ActGetStateNames -Context $Context -StateName 'states') -join ' '))
+            Write-Output ('active {0}' -f ((ActGetStateNames -Context $Context -StateName 'started') -join ' '))
         }
         foreach ($name in $allNames) {
             if ($completionCommand -eq 'list') {
@@ -249,7 +390,9 @@ function SubcommandList {
     }
 
     if ($sbom) {
-        $handles = @(ActFindDeps -Context $Context -ActName 'install' -Names $requestedNames -Arguments $componentArgumentArray)
+        $sbomArguments = @($globalArguments) + @($requestedNames) + $componentArgumentArray
+        $openEdgeOptionScope = @{ Arguments = @($sbomArguments); Names = @($Context.Names) }
+        $handles = @(ActFindDeps -Context $Context -ActName 'install' -Names $requestedNames -Arguments $sbomArguments)
         if ($handles.Count -eq 0) {
             [Console]::Error.WriteLine('No installable components from {0}' -f ($requestedNames -join ' '))
             return 3
@@ -267,7 +410,7 @@ function SubcommandList {
         if (-not [string]::IsNullOrEmpty($cliVersion)) {
             EnsureSbomFormat -Key 'cli-version' -Values @($cliVersion)
         }
-        EnsureSbomFormat -Key 'install-cmdline' -Values (@('openedge-cli', 'install') + $requestedNames + $componentArgumentArray)
+        EnsureSbomFormat -Key 'install-cmdline' -Values (@('openedge-cli', 'install') + $sbomArguments)
         EnsureSbomFormat -Key 'module-list' -Values @($requestedNames)
         Write-Output '---'
         foreach ($handler in @($handles | Sort-Object)) {
@@ -275,7 +418,8 @@ function SubcommandList {
                 $name = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
                 $sbomKey = 'sbom_' + $name
                 if ($Context.Functions.ContainsKey($sbomKey)) {
-                    $handlerArguments = @($installNames) + '--' + $componentArgumentArray
+                    $parts = ActExtractArgs -Context $Context -ActName 'sbom' -ModuleName $name -ResolvedModules @($installNames) -Arguments $sbomArguments
+                    $handlerArguments = @($parts.GlobalArgs) + @($parts.Modules) + @('--') + @($parts.ModuleArgs)
                     foreach ($line in @(& ([string]$Context.Functions[$sbomKey]) -Arguments $handlerArguments)) {
                         if ($null -ne $line) { Write-Output ([string]$line) }
                     }
@@ -560,17 +704,13 @@ $completeOpenEdge = {
         $file = Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue
         if ($null -ne $file) { '{0}|{1}|{2}' -f $file.FullName, $file.LastWriteTimeUtc.Ticks, $file.Length }
     }) -join '|'
-    $stateRoot = $env:LOCALAPPDATA
-    if ([string]::IsNullOrEmpty($stateRoot)) { $stateRoot = Join-Path $env:HOME '.local/share' }
-    $stateRoot = Join-Path (Join-Path $stateRoot 'open-edge-platform') 'openedge-cli'
-    $stateSignature = foreach ($stateName in @('installed', 'states')) {
-        $statePath = Join-Path $stateRoot $stateName
-        $names = @(Get-ChildItem -LiteralPath $statePath -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
+    $stateSignature = foreach ($stateName in @('installed', 'started')) {
+        $names = @(EnsureProp -Operation 'Find' -Key ($stateName + '/*') | Sort-Object)
         '{0}={1}' -f $stateName, ($names -join ',')
     }
     $readMetadata = {
         param([string]$option)
-        $cacheKey = '{0}|{1}|{2}|{3}' -f $sourceSignature, $stateRoot, ($stateSignature -join '|'), $option
+        $cacheKey = '{0}|{1}|{2}' -f $sourceSignature, ($stateSignature -join '|'), $option
         if ($cacheable -and $metadataCache.ContainsKey($cacheKey)) { return $metadataCache[$cacheKey] }
         if ($cacheable -and ($option -eq '--auto-completion=install') -and ($null -ne $prefetch) -and (-not $prefetch.Used)) {
             $currentFile = Get-Item -LiteralPath $prefetch.Path -ErrorAction SilentlyContinue

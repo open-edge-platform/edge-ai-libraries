@@ -1,10 +1,27 @@
 Set-StrictMode -Version 2.0
 
+function EnsureParseModuleOptions {
+    param([string]$Module, [string[]]$Arguments = @())
+
+    $prefix = New-Object System.Collections.ArrayList
+    foreach ($argument in $Arguments) {
+        if ($argument -eq '--') { break }
+        [void]$prefix.Add($argument)
+    }
+    $scope = Get-Variable -Name 'openEdgeOptionScope' -ValueOnly -ErrorAction SilentlyContinue
+    $moduleArguments = @()
+    if ($null -ne $scope) {
+        $parts = ActExtractArgs -Context $scope -ModuleName $Module -ResolvedModules @() -Arguments @($scope.Arguments)
+        $moduleArguments = @($parts.ModuleArgs)
+    }
+    return @($prefix) + @('--') + @($moduleArguments)
+}
+
 function EnsureParseOption {
     param(
         [Parameter(Mandatory = $true)]
         [string]$Option,
-        [string[]]$Arguments
+        [string[]]$Arguments = @()
     )
 
     return (@($Arguments) -contains $Option)
@@ -16,7 +33,7 @@ function EnsureParseValueOption {
         [string]$Name,
         [Parameter(Mandatory = $true)]
         [string]$DefaultValue,
-        [string[]]$Arguments
+        [string[]]$Arguments = @()
     )
 
     $option = if ($Name.StartsWith('--')) { $Name } else { '--{0}' -f $Name }

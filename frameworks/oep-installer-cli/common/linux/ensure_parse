@@ -1,18 +1,38 @@
+# obtain module arguments for a specific module
+ensure_parse_module_options () {
+  local module="$1"; shift
+  local -a prefix=() options=()
+  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+    prefix+=("$1")
+    shift
+  done
+  options=($(act_extract_args "${act_name:-}" "$module" "" "${_option_scope_args[@]}"))
+  local index=0
+  while [ "$index" -lt "${#options[@]}" ] && [ "${options[$index]}" != -- ]; do
+    index=$((index+1))
+  done
+  [ "$index" -ge "${#options[@]}" ] || index=$((index+1))
+  echo "${prefix[*]} -- ${options[*]:$index}"
+}
 
-# --reinstall "$@"
+# check if an option is present.
+# <option> ...
 ensure_parse_option () {
   local option="$1"; shift
   [[ " $* " = *" $option "* ]]
 }
 
+# check if the reinstall option is present.   
+# --reinstall ...
 ensure_parse_reinstall () {
   ensure_parse_option --reinstall "$@"
 }
 
-# version --version=2026.2.0 "$@"
+# parse value option for a specific key.  
+# <key> --<key>=<value> ...
 ensure_parse_value_option () {
   local key="$1"; shift
-  local v v1 value=""
+  local v v1="" value=""
   for v in "$@"; do
     case "$v" in
     "--$key="*)

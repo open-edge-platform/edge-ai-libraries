@@ -1,0 +1,131 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function ConfigureSmartClassroom {
+    param([string[]]$Arguments)
+
+    $version = EnsureParseValueOption -Name 'version' -DefaultValue '2026.3.0-rc3' -Arguments $Arguments
+    if ($version -ne '2026.3.0-rc3') { throw 'No verified Windows Smart Classroom installer is configured for this version. Supported version: 2026.3.0-rc3.' }
+    $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs/Smart Classroom'
+    return [pscustomobject]@{
+        Version = $version
+        ApplicationVersion = '2026.3.0'
+        InstallerUrl = 'https://github.com/open-edge-platform/education-ai-suite/releases/download/v2026.3.0-rc3/SmartClassroom-2026.3.0-rc3-setup.exe'
+        InstallerSha256 = 'ff49a6afb4be547fe57c2aa236839d4240da03aef37760cc18a4884aa31e3695'
+        InstallDirectory = $installDirectory
+        Executable = Join-Path $installDirectory 'Smart Classroom.exe'
+        Uninstaller = Join-Path $installDirectory 'Uninstall Smart Classroom.exe'
+    }
+}
+
+function VerifySmartClassroom {
+    param($Package)
+
+    if (-not (Test-Path -LiteralPath $Package.Executable -PathType Leaf)) { return $false }
+    $version = (Get-Item -LiteralPath $Package.Executable -ErrorAction Stop).VersionInfo.ProductVersion
+    return ([string]$version -split '\+')[0] -in @($Package.Version, $Package.ApplicationVersion)
+}
+
+function GetSmartClassroomProcess {
+    $state = EnsureProp -Operation Get -Key 'states/smart_classroom/process'
+    if ([string]::IsNullOrWhiteSpace($state)) { return $null }
+    $identity = $state | ConvertFrom-Json -ErrorAction Stop
+    $processId = [int]$identity.Id
+    if ($processId -le 0) { throw 'Invalid saved Smart Classroom process ID.' }
+    $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    if ($null -ne $process -and $process.StartTime.ToUniversalTime().Ticks -eq [long]$identity.Started) {
+        return $process
+    }
+    EnsureProp -Operation Remove -Key 'states/smart_classroom/process'
+    return $null
+}
+
+function Windows90ProfileSmartClassroom {
+    param([string]$ActName, [string[]]$Arguments)
+
+    Write-Output @('edge_base', 'python3', 'ffmpeg')
+}
+
+function Windows90InstallSmartClassroom {
+    param([string[]]$Arguments)
+
+    $package = ConfigureSmartClassroom -Arguments $Arguments
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    $wasInstalled = Test-Path -LiteralPath $package.Executable -PathType Leaf
+    if ((VerifySmartClassroom -Package $package) -and -not $reinstall) {
+        Write-Output 'Smart Classroom is installed.'
+    }
+    else {
+        if ($null -ne (GetSmartClassroomProcess)) { throw 'Stop Smart Classroom before installing or reinstalling it.' }
+        EnsureDiskSpace -Drive $package.InstallDirectory -MinimumGigabytes 50 | Out-Null
+        EnsureRamSize -MinimumGigabytes 30 | Out-Null
+        $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'smart_classroom'
+        try {
+            $installerPath = Join-Path $temporaryDirectory ('SmartClassroom-{0}-setup.exe' -f $package.Version)
+            Write-Output ('@@STEP 10 Downloading Smart Classroom {0}' -f $package.Version)
+            $previousProgressPreference = $ProgressPreference
+            try {
+                $ProgressPreference = 'SilentlyContinue'
+                Invoke-WebRequest -Uri $package.InstallerUrl -OutFile $installerPath -UseBasicParsing -ErrorAction Stop
+            }
+            finally { $ProgressPreference = $previousProgressPreference }
+            $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            if ($actualHash -ne $package.InstallerSha256) { throw 'Smart Classroom installer SHA-256 mismatch.' }
+            Write-Output '@@STEP 45 Installing Smart Classroom for the current user'
+            if (-not $wasInstalled) { EnsureProp -Operation Set -Key 'installed/smart_classroom/owned' -Value 'true' }
+            $result = Start-Process -FilePath $installerPath -ArgumentList @('/S', '/currentuser') -Wait -PassThru -ErrorAction Stop
+            if ($result.ExitCode -ne 0) { throw ('Smart Classroom installer failed with exit code {0}.' -f $result.ExitCode) }
+            if (-not (VerifySmartClassroom -Package $package)) { throw 'Smart Classroom installation verification failed.' }
+        }
+        finally { EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null }
+        Write-Output '@@STEP 100 Smart Classroom installation complete'
+    }
+    Write-Output '@@HIGHLIGHT First launch prepares the Python environment and models. Complete any remaining actions in the app Setup screen.'
+    Write-Output '@@HIGHLIGHT start smart_classroom'
+}
+
+function Windows90StartSmartClassroom {
+    param([string[]]$Arguments)
+
+    $package = ConfigureSmartClassroom -Arguments $Arguments
+    if ($null -ne (GetSmartClassroomProcess)) { Write-Output 'Smart Classroom is already running.'; return }
+    if (-not (VerifySmartClassroom -Package $package)) {
+        throw 'Install Smart Classroom before starting it.'
+    }
+    Write-Output '@@STEP Starting Smart Classroom desktop and backend services'
+    $process = Start-Process -FilePath $package.Executable -WorkingDirectory $package.InstallDirectory -PassThru -ErrorAction Stop
+    $identity = @{ Id = $process.Id; Started = $process.StartTime.ToUniversalTime().Ticks } | ConvertTo-Json -Compress
+    EnsureProp -Operation Set -Key 'states/smart_classroom/process' -Value $identity
+    Write-Output '@@HIGHLIGHT Smart Classroom desktop launched; services are managed by the app.'
+    Write-Output '@@HIGHLIGHT stop smart_classroom | remove smart_classroom'
+}
+
+function Windows90StopSmartClassroom {
+    param([string[]]$Arguments)
+
+    $process = GetSmartClassroomProcess
+    if ($null -eq $process) { Write-Output 'Smart Classroom is not running.'; return }
+    & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to stop the Smart Classroom process tree.' }
+    EnsureProp -Operation Remove -Key 'states/smart_classroom/process'
+}
+
+function Windows90RemoveSmartClassroom {
+    param([string[]]$Arguments)
+
+    $package = ConfigureSmartClassroom -Arguments $Arguments
+    if ((EnsureProp -Operation Get -Key 'installed/smart_classroom/owned') -ne 'true') {
+        Write-Output 'Smart Classroom was not installed by this module. Leaving it unchanged.'
+        return
+    }
+    Windows90StopSmartClassroom -Arguments $Arguments
+    if (-not (Test-Path -LiteralPath $package.Uninstaller -PathType Leaf)) { throw 'Smart Classroom uninstaller was not found.' }
+    $result = Start-Process -FilePath $package.Uninstaller -ArgumentList @('/S', '/currentuser') -Wait -PassThru -ErrorAction Stop
+    if ($result.ExitCode -ne 0) { throw ('Smart Classroom uninstaller failed with exit code {0}.' -f $result.ExitCode) }
+    if (Test-Path -LiteralPath $package.Executable -PathType Leaf) {
+        throw 'Smart Classroom is still installed. Ownership was retained for retry.'
+    }
+    EnsureProp -Operation Remove -Key 'installed/smart_classroom/owned'
+    Write-Output 'Smart Classroom removed. User settings, models, and sessions were preserved.'
+}
