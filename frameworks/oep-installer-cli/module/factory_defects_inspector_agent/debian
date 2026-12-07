@@ -33,13 +33,16 @@ factory_register_local_mcp () {
     ensure_prop set installed/factory_defects_inspector_agent/mcp_owned true --create || return $?
   fi
   (
-    local temporary_cert
-    temporary_cert="$(mktemp "$workspace/mcp-cert.XXXXXX")" || exit $?
-    trap 'rm -f -- "$temporary_cert"' EXIT
+    local temporary_dir temporary_cert
+    umask 077
+    ensure_tmpdir create temporary_dir factory-mcp "$workspace" || exit $?
+    [ -n "$temporary_dir" ] && [ -d "$temporary_dir" ] || exit 1
+    temporary_cert="$temporary_dir/mcp-cert.pem"
     for attempt in {1..60}; do
       if docker exec nginx_proxy cat /opt/nginx/certs/cert.pem > "$temporary_cert" 2>/dev/null &&
          openssl x509 -in "$temporary_cert" -noout >/dev/null 2>&1; then
         mv -f "$temporary_cert" "$cert" || exit $?
+        ensure_tmpdir destroy "$temporary_dir" || exit $?
         exit 0
       fi
       sleep 5
@@ -61,27 +64,6 @@ factory_register_local_mcp () {
     echo "The local Hermes MCP connection did not become ready." >&2
     exit 1
   )
-}
-
-factory_cleanup_legacy_fleet () {
-  [ "$(ensure_prop get installed/factory_defects_inspector_agent/fleet_configured)" = "true" ] || return 0
-  local agent_dir="$workspace/factory-defects-inspector-agent" unit_state
-  ensure_prop set installed/multimodal_weld_defect_detection/legacy_fleet true --create || return $?
-  unit_state="$(systemctl --user show -p LoadState --value fleet-tunnel@factory_local.service)" || return $?
-  if [ "$unit_state" != not-found ]; then
-    systemctl --user disable --now fleet-tunnel@factory_local.service || return $?
-  fi
-  (
-    log () { printf '%s\n' "$*" >&2; }
-    die () { echo "$*" >&2; exit 1; }
-    source "$agent_dir/agents/hermes.sh"
-    agent_mcp_unregister factory_local || exit $?
-    agent_context_delete factory-local || exit $?
-    agent_env_unset FACTORY_LOCAL_MCP_BASIC
-  ) || return $?
-  rm -f -- "$HOME/.config/fleet-tunnels/factory_local.env" "$HOME/.hermes/certs/factory_local.pem" \
-    "$HOME/.hermes/certs/factory_local.pem.tmp" "$HOME/.hermes/logs/fleet/factory_local.deploy.log" || return $?
-  ensure_prop remove installed/factory_defects_inspector_agent/fleet_configured
 }
 
 debian_95_install_factory_defects_inspector_agent () {
@@ -108,8 +90,6 @@ debian_95_install_factory_defects_inspector_agent () {
     ensure_git_export "$workspace" "$version" "$repository" factory-defects-inspector-agent || return $?
     verify_factory_defects_inspector_agent || return 1
   fi
-  factory_cleanup_legacy_fleet || return $?
-
   if [ ! -e "$factory_hermes_home/SOUL.md" ] && [ ! -L "$factory_hermes_home/SOUL.md" ]; then
     echo "@@STEP Installing Hermes persona"
     ( umask 077; set -o noclobber; cat "$workspace/factory-defects-inspector-agent/SOUL.md" > "$factory_hermes_home/SOUL.md" ) || return 1
@@ -118,18 +98,16 @@ debian_95_install_factory_defects_inspector_agent () {
     echo "Keeping the existing Hermes persona at $factory_hermes_home/SOUL.md."
   fi
 
-  if [ "$(ensure_prop get installed/multimodal_weld_defect_detection/owned)" = "true" ]; then
-    ensure_prop set installed/factory_defects_inspector_agent/removes multimodal_weld_defect_detection --create || return $?
-  fi
   echo "@@HIGHLIGHT $installer_name start factory_defects_inspector_agent"
 }
 
 debian_95_start_factory_defects_inspector_agent () {
+  configure_multimodal_weld_defect_detection || return $?
+  [ -f "$weld_env_file" ] || { echo "Missing weld environment: $weld_env_file" >&2; return 1; }
   configure_factory_defects_inspector_agent "$@"
   ensure_agent_configured hermes "$factory_hermes_home/config.yaml" || return $?
   [ "$factory_hermes_home" = "$HOME/.hermes" ] || return 3
   verify_factory_defects_inspector_agent || return 1
-  load_multimodal_weld_defect_detection_environment || return $?
   if [ "$(ensure_prop get started/factory_defects_inspector_agent/ready)" = "true" ]; then
     echo "Factory defects inspector agent is already started."
     return 0
@@ -146,7 +124,25 @@ debian_95_start_factory_defects_inspector_agent () {
   fi
   if [ -n "$(ensure_prop get installed/factory_defects_inspector_agent/webui_path)" ]; then
     echo "@@STEP Starting Hermes WebUI"
-    ( cd "$workspace/factory-defects-inspector-agent" && HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh start ) || return $?
+    (
+      local temporary_dir output status=0
+      umask 077
+      ensure_tmpdir create temporary_dir factory-webui || exit $?
+      [ -n "$temporary_dir" ] && [ -d "$temporary_dir" ] || exit 1
+      output="$temporary_dir/webui.log"
+      cd "$workspace/factory-defects-inspector-agent" || exit $?
+      (
+        local fd
+        for fd in /proc/$BASHPID/fd/*; do
+          fd=${fd##*/}
+          if (( fd > 2 )); then eval "exec $fd>&-"; fi
+        done
+        HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh start
+      ) < /dev/null > "$output" 2>&1 || status=$?
+      cat "$output"
+      ensure_tmpdir destroy "$temporary_dir" || { [ "$status" -ne 0 ] || status=1; }
+      exit "$status"
+    ) || return $?
   else
     echo "Existing Hermes WebUI left unchanged."
   fi
@@ -157,7 +153,6 @@ debian_95_start_factory_defects_inspector_agent () {
 
 debian_95_stop_factory_defects_inspector_agent () {
   configure_factory_defects_inspector_agent "$@"
-  factory_cleanup_legacy_fleet || return $?
   local webui_dir="$(ensure_prop get installed/factory_defects_inspector_agent/webui_path)"
   if [ -n "$webui_dir" ] && [ -x "$webui_dir/ctl.sh" ] && [ -f "$workspace/factory-defects-inspector-agent/hermes-webui.sh" ]; then
     ( cd "$workspace/factory-defects-inspector-agent" && HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh stop ) || return $?
