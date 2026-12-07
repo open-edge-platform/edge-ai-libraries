@@ -42,7 +42,6 @@ type Service struct {
 	closeOnce sync.Once
 
 	mu             sync.Mutex
-	enabled        bool
 	nextRun        *time.Time
 	lastRun        *time.Time
 	lastBytesFreed *int64
@@ -84,7 +83,6 @@ func NewService(metadata storage.MetadataHandler, media MediaRemover, schedule s
 		schedule: sched,
 		cancel:   cancel,
 		done:     make(chan struct{}),
-		enabled:  true,
 		nextRun:  &nextCopy,
 	}
 	go s.run(ctx, next)
@@ -96,7 +94,7 @@ func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Status{
-		Enabled:        s.enabled,
+		Enabled:        s.schedule.expr != "",
 		NextRun:        copyTimePtr(s.nextRun),
 		LastRun:        copyTimePtr(s.lastRun),
 		LastBytesFreed: copyInt64Ptr(s.lastBytesFreed),

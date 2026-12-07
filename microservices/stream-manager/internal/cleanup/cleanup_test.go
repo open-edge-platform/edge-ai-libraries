@@ -994,7 +994,7 @@ func TestCronLateStartWarning(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		svc := &Service{
 			metadata: metadata, media: emptyMedia{}, schedule: Schedule{expr: "0 * * * *"},
-			cancel: cancel, done: make(chan struct{}), enabled: true,
+			cancel: cancel, done: make(chan struct{}),
 		}
 		// The host wakes at 02:30Z, after the 00:00Z run and the 01:00Z and 02:00Z runs were due.
 		time.Sleep(150 * time.Minute)
@@ -1121,7 +1121,7 @@ func TestSchedulerStopsWhenNextRunIsUnreachable(t *testing.T) {
 		next := time.Now().Add(time.Minute)
 		svc := &Service{
 			metadata: metadata, media: emptyMedia{}, schedule: Schedule{expr: "0 0 30 2 *"},
-			cancel: cancel, done: make(chan struct{}), enabled: true, nextRun: &next,
+			cancel: cancel, done: make(chan struct{}), nextRun: &next,
 		}
 		go svc.run(ctx, next)
 		defer func() { _ = svc.Close() }()
