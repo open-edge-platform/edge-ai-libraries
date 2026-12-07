@@ -1240,3 +1240,31 @@ func TestSchedulerStopsWhenNextRunIsUnreachable(t *testing.T) {
 		})
 	}
 }
+
+type partialListMedia struct{ emptyMedia }
+
+func (partialListMedia) ListMedia(context.Context) (map[string]string, error) {
+	return nil, errors.Join(errors.New("bad dir a"), errors.New("bad dir b"))
+}
+
+func TestListMediaErrorCountsAsOneFailure(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	defer slog.SetDefault(previous)
+
+	svc := &Service{metadata: &emptyMetadata{}, media: partialListMedia{}}
+	if _, err := svc.sweep(context.Background(), time.Now()); err == nil ||
+		!strings.Contains(err.Error(), "bad dir a") || !strings.Contains(err.Error(), "bad dir b") {
+		t.Fatalf("sweep error = %v, want both listing errors", err)
+	}
+	var summary struct {
+		Failed int `json:"failed_operations"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Failed != 1 {
+		t.Fatalf("failed_operations = %d, want 1", summary.Failed)
+	}
+}

@@ -226,20 +226,10 @@ func (s *Service) sweep(ctx context.Context, now time.Time) (freed int64, result
 	}
 	directories, err := s.media.ListMedia(ctx)
 	if err != nil {
-		if u, ok := err.(interface{ Unwrap() []error }); ok {
-			subErrs := u.Unwrap()
-			if ctx.Err() == nil {
-				stats.failed += len(subErrs)
-			}
-			for _, sub := range subErrs {
-				result = errors.Join(result, fmt.Errorf("list orphan candidates: %w", sub))
-			}
-		} else {
-			if ctx.Err() == nil {
-				stats.failed++
-			}
-			result = errors.Join(result, fmt.Errorf("list orphan candidates: %w", err))
+		if ctx.Err() == nil {
+			stats.failed++
 		}
+		result = errors.Join(result, fmt.Errorf("list orphan candidates: %w", err))
 	}
 	if ctx.Err() == nil {
 		for id, uri := range directories {
