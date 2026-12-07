@@ -26,7 +26,7 @@ test("GitHub discovery supports tokenless reads and reports HTTP and write-token
   try {
     assert.deepEqual(await githubRequest("GET", "/repos/ai-openshell/openshell/releases/latest"), {tag_name: "v0.1.10"});
     assert.equal(Object.hasOwn(requests[0].options.headers, "Authorization"), false);
-    await assert.rejects(githubRequest("POST", "/repos/example/repo/pulls", {}), /GH_TOKEN is required/);
+    await assert.rejects(githubRequest("POST", "/repos/example/repo/pulls", {}), /GitHub token is required/);
     globalThis.fetch = async () => ({ok: false, status: 403});
     await assert.rejects(githubRequest("GET", "/repos/ai-openshell/openshell/releases/latest"), /GitHub API GET .* failed: 403/);
     process.env.GH_TOKEN = "test-token";
@@ -34,6 +34,12 @@ test("GitHub discovery supports tokenless reads and reports HTTP and write-token
       errors: [{resource: "Reference", code: "already_exists"}]})});
     await assert.rejects(githubRequest("POST", "/repos/example/repo/git/refs", {}),
       /failed: 422: Validation Failed; Reference already_exists/);
+    globalThis.fetch = async (url, options) => {
+      requests.push({url, options});
+      return {ok: true, status: 201, json: async () => ({created: true})};
+    };
+    assert.deepEqual(await githubRequest("POST", "/repos/example/repo/git/refs", {}, false, "app-token"), {created: true});
+    assert.equal(requests.at(-1).options.headers.Authorization, "Bearer app-token");
   } finally {
     globalThis.fetch = previousFetch;
     if (previousToken === undefined) delete process.env.GH_TOKEN;
@@ -159,7 +165,48 @@ test("upgrade publisher creates a pin commit and PR with acceptance evidence", a
   assert.match(pr.body.body, /actions\/runs\/123/);
   assert.match(pr.body.body, new RegExp(`Upgrade branch base: ${input.baseCommit}`));
   assert.match(pr.body.body, /not independently authenticated/);
-  assert.equal(pr.body.head, "automation/openshell-0.1.10");
+  assert.equal(pr.body.head, "example:automation/openshell-0.1.10");
+});
+
+test("upgrade publisher writes to the configured fork and opens the PR upstream", async () => {
+  const input = {...upgradeFixture(), forkRepository: "bot/repo"};
+  const upstreamCalls = [], forkCalls = [];
+  const pinCommit = "c".repeat(40);
+  const result = await publishOpenShellUpgrade(input, async (method, resource, body) => {
+    upstreamCalls.push({method, resource, body});
+    if (resource.includes("/pulls?")) return [];
+    if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: input.baseCommit}};
+    if (resource.endsWith("/pulls")) return {html_url: "https://github.com/example/repo/pull/12"};
+    return {};
+  }, async (method, resource, body) => {
+    forkCalls.push({method, resource, body});
+    if (resource === "/repos/bot/repo")
+      return {full_name: "bot/repo", fork: true, owner: {login: "bot"}, parent: {full_name: "example/repo"}};
+    if (resource.endsWith("/git/ref/heads/automation/openshell-0.1.10")) return null;
+    if (method === "PUT") return {commit: {sha: pinCommit}};
+    return {};
+  });
+  assert.deepEqual(result, {existing: false, url: "https://github.com/example/repo/pull/12"});
+  assert.ok(forkCalls.some(call => call.method === "POST" && call.resource === "/repos/bot/repo/git/refs"));
+  assert.ok(forkCalls.some(call => call.method === "PUT" && call.resource.startsWith("/repos/bot/repo/contents/")));
+  const pr = upstreamCalls.find(call => call.method === "POST" && call.resource.endsWith("/pulls"));
+  assert.equal(pr.body.head, "bot:automation/openshell-0.1.10");
+  assert.ok(upstreamCalls.some(call => call.method === "POST" && call.resource.endsWith("/pulls")));
+  assert.equal(upstreamCalls.some(call => call.resource === "/repos/bot/repo/git/refs"), false);
+});
+
+test("upgrade publisher rejects a configured repository that is not an upstream fork", async () => {
+  const input = {...upgradeFixture(), forkRepository: "bot/repo"};
+  const forkCalls = [];
+  await assert.rejects(publishOpenShellUpgrade(input, async (method, resource) => {
+    if (resource.includes("/pulls?")) return [];
+    if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: input.baseCommit}};
+    return {};
+  }, async (method, resource) => {
+    forkCalls.push({method, resource});
+    return {full_name: "bot/repo", fork: false, owner: {login: "bot"}};
+  }), /not a fork of the upstream/);
+  assert.equal(forkCalls.some(call => call.method === "POST"), false);
 });
 
 test("upgrade publisher tolerates unrelated main advances", async () => {
