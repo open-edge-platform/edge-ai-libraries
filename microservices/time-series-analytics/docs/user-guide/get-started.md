@@ -86,45 +86,86 @@ To push images to a Docker registry:
    docker compose push
    ```
 
-## Standalone Docker Deployment
+## Configuration Details
 
-The Compose stack runs the FastAPI service and InfluxDB 3 Core together in one
-container. The API is available on port `5000`; Core is internal to the
-container on port `8181`. An initializer creates the Core admin token and
-prepares persistent data and secret volumes.
+> [!NOTE]
+> For the default deployment, no need to change anything in the configuration.
 
-The shipped `config.json` selects the built-in plugin in `plugin/__init__.py`.
-It processes the `point_data` measurement and logs temperatures outside the
-inclusive 20–25 range. No model or extra Python package is needed.
+**Time Series Analytics Microservice** uses the User Defined Function(UDF) deployment package(TICK Scripts, UDFs, Models) which is already built-in to the container image.
+By default, we have a simple UDF python script at `edge-ai-libraries/microservices/time-series-analytics/udfs/temperature_classifier.py` which does not use any model file for
+inferencing, it just does a simple check to filter the temperature points which are less than 20 OR greater than 25.
+The corresponding tick script is available at `edge-ai-libraries/microservices/time-series-analytics/tick_scripts/temperature_classifier.tick`.
+
+The microservice directory (`edge-ai-libraries/microservices/time-series-analytics/`) contains the following:
+
+### `config.json`
+
+| Key    | Description                                          | Example Value          |
+| ------ | ---------------------------------------------------- | ---------------------- |
+| `udfs` | Configuration for the User-Defined Functions (UDFs). | See below for details. |
+
+**UDFs Configuration**:
+
+The `udfs` section specifies the details of the UDFs used in the task.
+
+| Key    | Description                 | Example Value              |
+| ------ | --------------------------- | -------------------------- |
+| `name` | The name of the UDF script. | `"temperature_classifier"` |
+
+> [!NOTE]
+> The maximum allowed size for `config.json` is 5 KB.
+
+**Alerts Configuration**: \<Optional>
+
+The `alerts` section defines the settings for alerting mechanisms, such as MQTT protocol.
+Please note the MQTT broker needs to be available.
+
+**MQTT Configuration**:
+
+The `mqtt` section specifies the MQTT broker details for sending alerts.
+
+| Key                | Description                                    | Example Value      |
+| ------------------ | ---------------------------------------------- | ------------------ |
+| `mqtt_broker_host` | The hostname or IP address of the MQTT broker. | `"ia-mqtt-broker"` |
+| `mqtt_broker_port` | The port number of the MQTT broker.            | `1883`             |
+| `name`             | The name of the MQTT broker configuration.     | `"my_mqtt_broker"` |
+
+### `config/`
+
+`kapacitor_devmode.conf` would be updated as per the above `config.json` at runtime for usage.
+
+### `udfs/`
+
+Contains the Python script to process the incoming data.
+
+### `tick_scripts/`
+
+The TICKScript `temperature_classifier.tick` determines processing of the input data coming in.
+Mainly, has the details on execution of the UDF file and publishing of alerts.
 
 ## Deploy with Docker Compose
 
-From `microservices/time-series-analytics/docker/`, start the standalone stack:
+From the `edge-ai-libraries/microservices/time-series-analytics/docker` directory, start the Docker container:
 
 ```bash
 docker compose up -d
-docker compose ps
 ```
 
-The API becomes available at `http://localhost:5000`. Core remains internal to
-the container; the host maps `127.0.0.1:8181` for local CLI access.
+## Upload the `temperature_classifier` UDF
 
-## Upload the Temperature Plugin
-
-From the `docker/` directory, move to the microservice root, package the built-in
-plugin, and upload it:
+Run the following commands to package and upload the `temperature_classifier` UDF deployment package to the microservice:
 
 ```bash
 cd edge-ai-libraries/microservices/time-series-analytics/ # path relative to git clone folder
 rm -f temperature_classifier.tar
-tar --exclude='__pycache__' --exclude='*.pyc' -cf temperature_classifier.tar plugin/
-curl -X POST http://localhost:5000/plugin/package \
+tar cf temperature_classifier.tar udfs/ tick_scripts/
+curl -X POST http://localhost:5000/udfs/package \
   -F "file=@temperature_classifier.tar"
 ```
 
-## Activate the Plugin
+## Activate the UDF Deployment Package
 
-Post the shipped `config.json` to configure the Core trigger:
+Run the following command to apply the configuration and activate the uploaded UDF:
 
 ```bash
 cd edge-ai-libraries/microservices/time-series-analytics/ # path relative to git clone folder
@@ -135,10 +176,9 @@ curl -s -X POST http://localhost:5000/config \
   -d @config.json
 ```
 
-## Ingest Temperature Data
+## Ingesting Temperature Data into the Time Series Analytics Microservice
 
-The simulator sends points to `point_data`, which is the built-in plugin's
-input measurement:
+Run the following script to ingest temperature data into the Time Series Analytics Microservice:
 
 ```bash
 cd edge-ai-libraries/microservices/time-series-analytics/ # path relative to git clone folder
@@ -148,9 +188,9 @@ pip3 install -r simulator/requirements.txt
 python3 simulator/temperature_input.py --port 5000
 ```
 
-## Verify the Temperature Plugin
+## Verify the Temperature Classifier Results
 
-The plugin logs temperatures outside the configured range:
+Run the following commands to see the filtered temperature results:
 
 ```bash
 docker logs -f ia-time-series-analytics-microservice
@@ -166,11 +206,8 @@ Please refer [API documentation](./how-to-access-api.md).
 From the `edge-ai-libraries/microservices/time-series-analytics/docker` directory, stop and remove the containers and volumes:
 
 ```sh
-cd docker && docker compose down
+docker compose down -v
 ```
-
-This preserves the persistent Core data and token volumes. Add `-v` only when
-you also intend to delete those volumes.
 
 ## Troubleshooting
 
@@ -180,7 +217,9 @@ you also intend to delete those volumes.
   docker logs -f ia-time-series-analytics-microservice
   docker logs -f ia-time-series-analytics-microservice | grep -i error
 
-  docker logs ia-time-series-analytics-microservice | grep -i error
+  # Debugging UDF errors if container is not restarting and providing expected results
+  docker exec -it ia-time-series-analytics-microservice bash
+  $ cat /tmp/log/kapacitor/kapacitor.log | grep -i error
   ```
 
 ## Supporting Resources

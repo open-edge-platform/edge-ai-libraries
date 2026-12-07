@@ -5,65 +5,52 @@
 #
 version: '3.6'
 services:
-  ia-influxdb3-data-init:
-    image: ${DOCKER_REGISTRY}${TIME_SERIES_ANALYTICS_IMAGE}:${IMAGE_SUFFIX:-latest}${WEEKLY_BUILD_DATE:+-${WEEKLY_BUILD_DATE}}${WEEKLY_BUILD_DATE:+-weekly}
-    user: "0:0"
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - |
-        if [ ! -s /run/secrets/admin-token ]; then
-          influxdb3 create token --admin --offline --output-file /run/secrets/admin-token
-        fi
-        chown -R ${TIMESERIES_UID}:${TIMESERIES_UID} /var/lib/influxdb3/data
-        chown 0:1500 /run/secrets/admin-token
-        chmod 440 /run/secrets/admin-token
-    restart: "no"
-    volumes:
-      - vol_influxdb3_data:/var/lib/influxdb3/data
-      - vol_influxdb3_secrets:/run/secrets
-
   ia-time-series-analytics-microservice:
     build:
       context: $PWD/../
       dockerfile: $PWD/../Dockerfile
       args:
+        KAPACITOR_VERSION: 1.8.7
         TIMESERIES_UID: ${TIMESERIES_UID}
         TIMESERIES_USER_NAME: ${TIMESERIES_USER_NAME}
+        PYTHON_VERSION: "3.14"
+        no_proxy: ${timeseries_no_proxy}
+        INSTALL_SOURCES: "no"
     container_name: ia-time-series-analytics-microservice
     hostname: ia-time-series-analytics-microservice
     image: ${DOCKER_REGISTRY}${TIME_SERIES_ANALYTICS_IMAGE}:${IMAGE_SUFFIX:-latest}${WEEKLY_BUILD_DATE:+-${WEEKLY_BUILD_DATE}}${WEEKLY_BUILD_DATE:+-weekly}
     restart: unless-stopped
-    depends_on:
-      ia-influxdb3-data-init:
-        condition: service_completed_successfully
     security_opt:
     - no-new-privileges
     read_only: true
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/openapi.json', timeout=3)"]
+      test: ["CMD-SHELL", "curl -f http://localhost:9092/kapacitor/v1/ping"]
       interval: 10s
       timeout: 5s
       retries: 20
     environment:
-      no_proxy: "ia-time-series-analytics-microservice,localhost,127.0.0.1"
-      NO_PROXY: "ia-time-series-analytics-microservice,localhost,127.0.0.1"
+      no_proxy: "ia-time-series-analytics-microservice,ia-influxdb,ia-mqtt-broker,ia-opcua-server,localhost"
+      NO_PROXY: "ia-time-series-analytics-microservice,ia-influxdb,ia-mqtt-broker,ia-opcua-server,localhost"
+      KAPACITOR_PORT: ${KAPACITOR_PORT}
+      INFLUX_SERVER: ""
+      KAPACITOR_INFLUXDB_0_USERNAME: ""
+      KAPACITOR_INFLUXDB_0_PASSWORD: ""
       PROFILING_MODE: "false"
-      INFLUXDB3_URL: http://localhost:8181
-      INFLUXDB3_ADMIN_TOKEN_FILE: /run/secrets/admin-token
-      LOG_LEVEL: ${LOG_LEVEL}
+      KAPACITOR_URL: http://ia-time-series-analytics-microservice:$KAPACITOR_PORT/
+      KAPACITOR_UNSAFE_SSL: "true"
+      KAPACITOR_INFLUXDB_0_URLS_0: ""
+      INFLUXDB_PORT: 
+      KAPACITOR_LOGGING_LEVEL: ${LOG_LEVEL}
       INFLUXDB_DBNAME: datain
       PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: python
-      PLUGIN_MAX_FILE_SIZE_MB: 100
+      UDF_MAX_FILE_SIZE_MB: 100
       SSL_CERT_FILE: /run/secrets/ca_certificate.pem
     networks:
     - timeseries_network
     ports:
     - 5000:5000
-    - "127.0.0.1:8181:8181"
     volumes:
     - "vol_temp_time_series_analytics_microservice:/tmp/"
-    - vol_influxdb3_data:/var/lib/influxdb3/data
-    - vol_influxdb3_secrets:/run/secrets:ro
     - /dev/dri:/dev/dri:ro
     - "/run/udev:/run/udev:ro"
     devices:
@@ -77,8 +64,6 @@ services:
     - "110"
     # render group ID for ubuntu 24.04 host OS
     - "992"
-    # group ID used for the read-only Core admin-token file
-    - "1500"
     # render group ID for ubuntu 26.04 host OS
     - "990"
 
@@ -87,12 +72,6 @@ networks:
     driver: bridge
 
 volumes:
-  vol_influxdb3_data:
-    name: tsam_standalone_influxdb3_data
-    driver: local
-  vol_influxdb3_secrets:
-    name: tsam_standalone_influxdb3_secrets
-    driver: local
   vol_temp_time_series_analytics_microservice:
     driver: local
     driver_opts:

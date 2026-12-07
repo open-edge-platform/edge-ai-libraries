@@ -4,42 +4,120 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-FROM influxdb:3.12.0-core
+ARG PYTHON_VERSION
 
-USER root
+FROM quay.io/influxdb/cross-builder:go1.27.3-latest AS kapacitor-build
 
-ARG TIMESERIES_UID=2999
-ARG TIMESERIES_USER_NAME=timeseries_user
+ARG KAPACITOR_VERSION
+RUN git clone --depth 1 --branch v${KAPACITOR_VERSION} \
+    https://github.com/influxdata/kapacitor.git /tmp/kapacitor && \
+    cd /tmp/kapacitor && \
+    go get github.com/prometheus/client_golang@v1.11.1 && \
+    go mod edit -replace=github.com/prometheus/common@v0.26.0=github.com/prometheus/common@v0.20.0 && \
+    go get \
+        golang.org/x/crypto@v0.58.0 \
+        golang.org/x/net@v0.62.0 \
+        github.com/go-jose/go-jose/v4@v4.1.6 \
+        github.com/klauspost/compress@v1.18.7 \
+        go.opentelemetry.io/otel/sdk@v1.45.0 && \
+    go mod tidy && \
+    python3 build.py --no-get --platform linux --arch amd64 \
+        --version "${KAPACITOR_VERSION}" --outdir /tmp/kapacitor-bin && \
+    strip --strip-unneeded /tmp/kapacitor-bin/kapacitord /tmp/kapacitor-bin/kapacitor
 
-RUN groupadd --gid "${TIMESERIES_UID}" "${TIMESERIES_USER_NAME}" && \
-    useradd --no-log-init --system --uid "${TIMESERIES_UID}" \
-        --gid "${TIMESERIES_UID}" --create-home "${TIMESERIES_USER_NAME}"
+FROM python:${PYTHON_VERSION}-slim as runtime
 
-ARG INSTALL_DRIVER_VERSION="26.27.39122"
-ENV INSTALL_DRIVER_VERSION=${INSTALL_DRIVER_VERSION}
+# Security upgrades for known CVEs
+RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends \
+        libsystemd0 libudev1 libcap2 \
+        libc6 libc-bin \
+        curl libcurl4t64 \
+        libglib2.0-0t64 \
+        sed && \
+    apt-get install -y --no-install-recommends --only-upgrade zlib1g libc-bin libc6 && \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
+# Install necessary runtime packages
 RUN apt-get update && \
-    apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
-    python3 python3-venv python3-pip wget intel-gpu-tools libgomp1 && \
+    intel-gpu-tools libgomp1 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /root/.cache/pip
 
-COPY scripts/install_gpu_drivers.sh /tmp/install_gpu_drivers.sh
-RUN chmod +x /tmp/install_gpu_drivers.sh && \
-    /tmp/install_gpu_drivers.sh && \
-    apt-get clean && rm -rf /tmp/install_gpu_drivers.sh && rm -rf /var/lib/apt/lists/* && rm -rf /tmp/*
+# Install the Kapacitor daemon and CLI without the Debian package
+COPY --from=kapacitor-build /tmp/kapacitor-bin/kapacitord /tmp/kapacitor-bin/kapacitor /usr/bin/
+
+# Copy the Python UDF agent from the Kapacitor source used for the binaries
+COPY --from=kapacitor-build /tmp/kapacitor/udf/agent/py /app/kapacitor_python
+
+# Install the Intel GPU driver stack from pinned .deb URLs (compute-runtime
+# 26.27.39122 + matching IGC/libigdgmm releases). Bump all four version
+# variables together when upgrading the driver.
+RUN IGC_RELEASE_TAG="v2.38.2" && \
+    IGC_DEB_VERSION="2.38.2+22051" && \
+    COMPUTE_RUNTIME_RELEASE_TAG="26.27.39122.11" && \
+    LIBIGDGMM_DEB_VERSION="22.10.0" && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends libnuma1 ocl-icd-libopencl1 && \
+    rm -rf /var/lib/apt/lists/* && \
+    mkdir /tmp/gpu_deps && cd /tmp/gpu_deps && \
+    curl --fail -L -O "https://github.com/intel/intel-graphics-compiler/releases/download/${IGC_RELEASE_TAG}/intel-igc-core-2_${IGC_DEB_VERSION}_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/intel-graphics-compiler/releases/download/${IGC_RELEASE_TAG}/intel-igc-opencl-2_${IGC_DEB_VERSION}_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/intel-ocloc_${COMPUTE_RUNTIME_RELEASE_TAG}-0_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/intel-opencl-icd_${COMPUTE_RUNTIME_RELEASE_TAG}-0_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/libigdgmm12_${LIBIGDGMM_DEB_VERSION}_amd64.deb" && \
+    curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/libze-intel-gpu1_${COMPUTE_RUNTIME_RELEASE_TAG}-0_amd64.deb" && \
+    dpkg -i ./*.deb && rm -rf /tmp/gpu_deps && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/*
+
+ARG TIMESERIES_UID
+ARG TIMESERIES_USER_NAME
+
+# Create non-root user and group in a single layer for smaller image and better caching
+RUN groupadd --gid $TIMESERIES_UID $TIMESERIES_USER_NAME && \
+    useradd --no-log-init --system --uid $TIMESERIES_UID --gid $TIMESERIES_UID --create-home $TIMESERIES_USER_NAME
 
 COPY ./requirements.txt .
 
-RUN python3 -m venv /opt/tsam-venv && \
-    /opt/tsam-venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/tsam-venv/bin/pip install --no-cache-dir -r requirements.txt
-ENV PATH="/opt/tsam-venv/bin:${PATH}"
+# Cleanup must happen in this same layer to actually reduce image size.
+# Wheels ship soname aliases as full copies; hardlink stores them once.
+#
+# The oneAPI/DPC++ runtime wheels pulled in by scikit-learn-intelex-gpu also
+# bundle components that duplicate the GPU driver stack installed above via
+# the pinned .deb install above (intel-igc-core/opencl, intel-opencl-icd,
+# libze-intel-gpu1), or that oneDAL/oneMKL GPU execution never exercises:
+#   - intel_opencl_rt's CPU OpenCL runtime (libintelocl*) - GPU OpenCL ICD
+#     already comes from the system driver; CPU paths use daal directly.
+#   - the OpenMP GPU-offload runtime (libomptarget*, libpstloffload*) - GPU
+#     offload here goes through SYCL/Level-Zero, not OpenMP `target` offload.
+#   - the online JIT/AOT SYCL kernel compiler (libsycl-jit*, libcommon_clang*,
+#     icx-lto.so, clbltfn*.rtl, libocl_svml_*, clang resource headers) -
+#     oneDAL/oneMKL GPU kernels ship precompiled; the real device compiler
+#     (intel-igc-*) is already installed system-wide.
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt && \
+    find /usr/local/lib -maxdepth 1 \( \
+        -name 'libintelocl.so*' -o \
+        -name 'libomptarget.so*' -o -name 'libomptarget.sycl.wrap.so*' -o -name 'libpstloffload.so*' -o \
+        -name 'libsycl-jit.so*' -o -name 'libcommon_clang.so*' -o -name 'icx-lto.so*' -o \
+        -name 'clbltfn*.rtl' -o -name 'libocl_svml_*.so*' \
+    \) -delete && \
+    rm -rf /usr/local/lib/clang /usr/local/opt/compiler/lib/libomptarget-opencl*.bc && \
+    hardlink --ignore-time /usr/local/lib && \
+    find /usr/local/lib -maxdepth 1 -type f \( -name '*.dbg' -o -name '*.a' -o -name '*-gdb.py' \) -delete && \
+    rm -rf /usr/local/lib/__pycache__
 
-COPY ./src/opcua_alerts.py ./src/influxdb3_backend.py ./src/main.py /app/
+# Set environment variables in a single ENV instruction for better layer caching
+ENV PYTHONPATH="$PYTHONPATH:/tmp/py_package:/app/kapacitor_python/"
+
+# Adding classifier program
+# Copy Python source files in a single layer for better caching
+COPY ./src/classifier_startup.py ./src/opcua_alerts.py ./src/main.py ./src/common_utils.py /app/
+
+COPY ./config/kapacitor*.conf /app/config/
 
 #Copying for Core Pinning
 COPY ./docker/run.sh /app/
@@ -83,10 +161,61 @@ WORKDIR /app
 # Remove git and clean up to reduce image size
 # Clean up without breaking Intel GPU packages
 RUN rm -rf /var/lib/apt/lists/* \
-           /root/.cache/pip
+           /tmp/* \
+           /var/tmp/* \
+           /root/.cache/pip \
+           /timeseries_user/.cache/pip || true
 
-RUN chown -R "${TIMESERIES_USER_NAME}:${TIMESERIES_USER_NAME}" /app
-USER ${TIMESERIES_USER_NAME}
+RUN python - <<'PY'
+import json
+import shutil
+import sys
+import sysconfig
+from pathlib import Path
+from zipfile import ZipFile
+import pip
+
+if sys.version_info < (3, 14):
+    raise SystemExit("Removing pip's legacy metadata backend requires Python 3.14+")
+
+legacy_requirement = "setuptools==70.3.0"
+legacy_purl = "pkg:pypi/setuptools@70.3.0"
+vendor = Path(pip.__file__).parent / "_vendor"
+vendor_manifest = vendor / "vendor.txt"
+requirements = vendor_manifest.read_text().splitlines(keepends=True)
+
+if any(line.strip() == legacy_requirement for line in requirements):
+    shutil.rmtree(vendor / "pkg_resources")
+    vendor_manifest.write_text(
+        "".join(
+            line for line in requirements if line.strip() != legacy_requirement
+        )
+    )
+    sbom_path = vendor / "bom.cdx.json"
+    sbom = json.loads(sbom_path.read_text())
+    sbom["components"] = [
+        component for component in sbom["components"] if component.get("purl") != legacy_purl
+    ]
+    sbom["dependencies"] = [
+        dependency for dependency in sbom["dependencies"] if dependency["ref"] != legacy_purl
+    ]
+    for dependency in sbom["dependencies"]:
+        if "dependsOn" in dependency:
+            dependency["dependsOn"] = [ref for ref in dependency["dependsOn"] if ref != legacy_purl]
+    sbom_path.write_text(json.dumps(sbom, indent=2) + "\n")
+
+bundled = Path(sysconfig.get_path("stdlib")) / "ensurepip" / "_bundled"
+for wheel_path in bundled.glob("pip-*.whl"):
+    with ZipFile(wheel_path) as wheel:
+        requirements = wheel.read("pip/_vendor/vendor.txt").decode().splitlines()
+    if legacy_requirement in requirements:
+        wheel_path.unlink()
+PY
+
+RUN chown -R $TIMESERIES_USER_NAME:$TIMESERIES_USER_NAME /app
+
+# Switch to non-root user for security
+USER $TIMESERIES_USER_NAME
 
 
 
@@ -103,4 +232,3 @@ HEALTHCHECK --interval=5m CMD exit 0
 # The run.sh script uses detect-cores.sh together with CORE_PINNING (if set)
 # to determine and apply the appropriate core affinity at container startup.
 ENTRYPOINT ["./run.sh"]
-CMD []
