@@ -90,45 +90,6 @@ inference latency.
 
 ---
 
-## Helm / Kubernetes Deployment
-
-### Deploying with Intel GPU K8s Extension
-
-Set in `helm/values.yaml`:
-
-```yaml
-gpu:
-  enabled: true
-  type: "gpu.intel.com/i915"    # For PTL GPU: "gpu.intel.com/xe"
-  count: 1
-```
-
-### Deploying without Intel GPU K8s Extension
-
-```yaml
-privileged_access_required: true
-gpu:
-  enabled: false
-```
-
-### Deploying with Intel NPU K8s Extension
-
-```yaml
-npu:
-  enabled: true
-  count: 1
-```
-
-### Deploying without Intel NPU K8s Extension
-
-```yaml
-privileged_access_required: true
-npu:
-  enabled: false
-```
-
----
-
 ## Prometheus / Telemetry
 
 ### Time Sync Warning in Prometheus
