@@ -383,6 +383,23 @@ function SubcommandInstall {
     return (ActHelper -Context $Context -ActDescriptor 'install,Installation,Installing,Installed' -SortOption '' -Arguments @($normalizedArguments))
 }
 
+function RemoveInstallerDirectory {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $directory = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if (-not $directory.PSIsContainer -or ($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        throw ('Refusing to recursively remove a non-directory or linked path: {0}' -f $Path)
+    }
+    foreach ($item in Get-ChildItem -LiteralPath $Path -Force -Recurse -ErrorAction Stop) {
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw ('Refusing to recursively remove a directory containing a linked path: {0}' -f $item.FullName)
+        }
+    }
+    Remove-Item -LiteralPath $Path -Force -Recurse -ErrorAction Stop
+}
+
 function SubcommandRemove {
     param(
         $Context,
@@ -392,11 +409,90 @@ function SubcommandRemove {
     if ($Arguments -contains '--help') {
         return (ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $Arguments)
     }
-    $resolvedArguments = @(ActResolveArgs -Context $Context -ActName 'remove' -Arguments $Arguments)
-    if (-not ($resolvedArguments -contains '--continue')) {
-        $resolvedArguments += '--continue'
+    $removeMe = $Arguments -contains '--remove-me'
+    $operationArguments = @($Arguments | Where-Object { $_ -ne '--remove-me' })
+    if (-not ($operationArguments -contains '--continue')) {
+        $operationArguments += '--continue'
     }
-    return (ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $resolvedArguments)
+    if (-not $removeMe) {
+        return (ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $operationArguments)
+    }
+
+    $operationResults = @(ActHelper -Context $Context -ActDescriptor 'remove,Removal,Removing,Removed' -SortOption '-r' -Arguments $operationArguments)
+    $result = 0
+    $outputCount = $operationResults.Count
+    if (($outputCount -gt 0) -and (($operationResults[-1] -is [int]) -or ($operationResults[-1] -is [long]))) {
+        $result = [int]$operationResults[-1]
+        $outputCount--
+    }
+    for ($index = 0; $index -lt $outputCount; $index++) {
+        if ($null -ne $operationResults[$index]) {
+            Write-Output ([string]$operationResults[$index])
+        }
+    }
+
+    if ($removeMe) {
+        $localAppData = $env:LOCALAPPDATA
+        if ([string]::IsNullOrEmpty($localAppData)) {
+            $localAppData = Join-Path $env:HOME '.local/share'
+        }
+        $installerDirectory = Join-Path $localAppData 'Programs/openedge-cli'
+        $userProfile = $env:USERPROFILE
+        if ([string]::IsNullOrEmpty($userProfile)) { $userProfile = $HOME }
+        $skillDirectory = Join-Path (Join-Path $userProfile '.agents/skills') 'openedge-cli-windows'
+        $cleanupFailed = $false
+        foreach ($path in @($installerDirectory, $skillDirectory)) {
+            try {
+                RemoveInstallerDirectory -Path $path
+            }
+            catch {
+                [Console]::Error.WriteLine('Could not remove {0}: {1}' -f $path, $_.Exception.Message)
+                $cleanupFailed = $true
+            }
+        }
+
+        $normalizedInstallerDirectory = $installerDirectory.TrimEnd([char[]]@('\', '/'))
+        foreach ($scope in @('User', 'Process')) {
+            $pathValue = [Environment]::GetEnvironmentVariable('PATH', $scope)
+            if ([string]::IsNullOrEmpty($pathValue)) { continue }
+            $removedPath = $false
+            $pathEntries = @($pathValue -split ';' | Where-Object {
+                if (-not [string]::IsNullOrWhiteSpace($_) -and [string]::Equals($_.TrimEnd([char[]]@('\', '/')), $normalizedInstallerDirectory, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $removedPath = $true
+                    return $false
+                }
+                return $true
+            })
+            if ($removedPath) {
+                try {
+                    [Environment]::SetEnvironmentVariable('PATH', ($pathEntries -join ';'), $scope)
+                }
+                catch {
+                    [Console]::Error.WriteLine('Could not update the {0} PATH: {1}' -f $scope, $_.Exception.Message)
+                    $cleanupFailed = $true
+                }
+            }
+        }
+
+        Write-Output 'openedge-cli removed'
+        $projectPath = EnsureProjectPath
+        if ($Arguments -contains '--remove-all') {
+            try {
+                RemoveInstallerDirectory -Path $projectPath
+            }
+            catch {
+                [Console]::Error.WriteLine('Could not remove installer state {0}: {1}' -f $projectPath, $_.Exception.Message)
+                $cleanupFailed = $true
+            }
+            Write-Output 'openedge-cli state removed'
+        }
+        else {
+            Write-Output ('openedge-cli state left unchanged at {0}' -f $projectPath)
+        }
+        if ($cleanupFailed -and ($result -eq 0)) { $result = 1 }
+    }
+
+    return $result
 }
 
 function SubcommandStart {
@@ -418,11 +514,11 @@ function SubcommandStop {
         return (ActHelper -Context $Context -ActDescriptor 'stop,Stop,Stopping,Stopped' -SortOption '-r' -Arguments $Arguments)
     }
 
-    $resolvedArguments = @(ActResolveArgs -Context $Context -ActName 'stop' -Arguments $Arguments)
-    if (-not ($resolvedArguments -contains '--continue')) {
-        $resolvedArguments += '--continue'
+    $operationArguments = @($Arguments)
+    if (-not ($operationArguments -contains '--continue')) {
+        $operationArguments += '--continue'
     }
-    return (ActHelper -Context $Context -ActDescriptor 'stop,Stop,Stopping,Stopped' -SortOption '-r' -Arguments $resolvedArguments)
+    return (ActHelper -Context $Context -ActDescriptor 'stop,Stop,Stopping,Stopped' -SortOption '-r' -Arguments $operationArguments)
 }
 
 function SubcommandResume {
@@ -583,7 +679,7 @@ function SubcommandList {
             'install' { $flags = '--continue --dry-run --reinstall --validate' }
             'start' { $flags = '--continue --dry-run'; $state = 'installed' }
             'stop' { $flags = '--dry-run --stop-all'; $state = 'started' }
-            'remove' { $flags = '--dry-run --remove-all'; $state = 'installed' }
+            'remove' { $flags = '--dry-run --remove-all --remove-me'; $state = 'installed' }
             'list' { $flags = '--sbom --test-coverage --cli-version --auto-completion' }
             default { $flags = '--continue --dry-run' }
         }
@@ -3160,18 +3256,17 @@ function ActGetSavedModules {
 function ActGetInstalledParents {
     param(
         $Context,
-        [string]$ModuleName,
-        [string[]]$RemovalSet
+        [string]$ModuleName
     )
 
     $parents = New-Object System.Collections.ArrayList
     foreach ($installedName in @(ActGetStateNames -Context $Context -StateName 'installed')) {
-        if (($RemovalSet -contains $installedName) -or (-not $Context.Functions.ContainsKey('remove_' + $installedName))) {
+        if (-not $Context.Functions.ContainsKey('remove_' + $installedName)) {
             continue
         }
 
         $dependencies = @(ActExpandModules -Context $Context -ActName 'install' -Modules @($installedName) -Arguments @())
-        if (($dependencies -contains $ModuleName) -and (-not $parents.Contains($installedName))) {
+        if (($installedName -ne $ModuleName) -and ($dependencies -contains $ModuleName) -and (-not $parents.Contains($installedName))) {
             [void]$parents.Add($installedName)
         }
     }
@@ -3291,9 +3386,6 @@ function ActResolveArgs {
             }
             else {
                 foreach ($name in @(ActGetSavedModules -Context $Context)) { [void]$resolvedArgs.Add($name) }
-                if ($resolvedArgs.Count -eq 0) {
-                    foreach ($name in @(ActGetStateNames -Context $Context -StateName 'started')) { [void]$resolvedArgs.Add($name) }
-                }
             }
         }
         default {
@@ -3326,6 +3418,7 @@ function ActHelper {
         }
         if ($actName -eq 'remove') {
             Write-Output '  --remove-all    remove all previously installed components'
+            Write-Output '  --remove-me     remove the openedge-cli installation'
         }
         elseif ($actName -eq 'stop') {
             Write-Output '  --stop-all      stop all previously started components'
@@ -3350,8 +3443,8 @@ function ActHelper {
         Names = @($Context.Names)
     }
     $requestedNames = @(ActGetExplicitNames -Context $Context -Arguments $resolvedArguments)
-    $removeAll = ($actName -eq 'remove') -and ($Arguments -contains '--remove-all')
-    $stopAll = ($actName -eq 'stop') -and ($Arguments -contains '--stop-all')
+    $removeAll = ($actName -eq 'remove') -and ($Arguments -contains '--remove-all') -and ($explicitNames.Count -eq 0)
+    $stopAll = ($actName -eq 'stop') -and ($Arguments -contains '--stop-all') -and ($explicitNames.Count -eq 0)
 
     $handles = @(ActFindDeps -Context $Context -ActName $actName -Names $requestedNames -Arguments $resolvedArguments)
     if ($handles.Count -eq 0) {
@@ -3392,8 +3485,6 @@ function ActHelper {
             }
         }
     }
-    $removalSet = @(ActExpandModules -Context $Context -ActName 'remove' -Modules $requestedNames -Arguments $resolvedArguments)
-
     $continueOnError = $resolvedArguments -contains '--continue'
     $dryRun = $resolvedArguments -contains '--dry-run'
     $projectPath = EnsureProjectPath
@@ -3415,7 +3506,7 @@ function ActHelper {
             $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($resolvedModuleNames) -Arguments $resolvedArguments
             $invokeArgs = @($argumentSplit.GlobalArgs + @($resolvedModuleNames) + '--' + $argumentSplit.ModuleArgs)
             if (($actName -eq 'remove') -and (-not $removeAll)) {
-                $installedParents = @(ActGetInstalledParents -Context $Context -ModuleName $moduleName -RemovalSet $removalSet)
+                $installedParents = @(ActGetInstalledParents -Context $Context -ModuleName $moduleName)
                 if ($installedParents.Count -gt 0) {
                     Write-Output ('@@COMP {0}' -f $moduleName)
                     [Console]::Error.WriteLine('Required by {0}. Remove the dependent components in the same command, or use --remove-all.' -f ($installedParents -join ', '))
@@ -3435,6 +3526,9 @@ function ActHelper {
 
             if ($actName -eq 'start') {
                 EnsureProp -Operation 'Create' -Key ('started/{0}/' -f $moduleName)
+            }
+            if ($actName -eq 'install') {
+                EnsureProp -Operation 'Create' -Key ('installed/{0}/' -f $moduleName)
             }
 
             Write-Output ('@@COMP {0}' -f $moduleName)
@@ -3456,9 +3550,6 @@ function ActHelper {
                     throw ('Component handler exited with code {0}.' -f $handlerExitCode)
                 }
                 $handlerSucceeded = $true
-                if ($actName -eq 'install') {
-                    EnsureProp -Operation 'Create' -Key ('installed/{0}/' -f $moduleName)
-                }
                 Write-Output ('@@OK {0}' -f $moduleName)
             }
             catch {
@@ -5778,7 +5869,7 @@ function Windows99ProfileEducationAiSuite {
 
 $script:__openEdgeCliCompletionOptions = @{'Windows05InstallGit'=@('--reinstall');'Windows05InstallNodejs'=@('--reinstall');'Windows05InstallPython3'=@('--reinstall');'Windows05RemoveGit'=@();'Windows05RemoveNodejs'=@();'Windows05RemovePython3'=@();'Windows29InstallReboot'=@();'Windows40InstallNpuAccel'=@('--reinstall','--version','@value:--version');'Windows40RemoveNpuAccel'=@('--version','@value:--version');'Windows70InstallFfmpeg'=@('--reinstall');'Windows70InstallOpenvino'=@('--reinstall','--version','@value:--version');'Windows70RemoveFfmpeg'=@();'Windows70RemoveOpenvino'=@('--version','@value:--version');'Windows75InstallDlstreamer'=@('--reinstall','--validate','--version','@value:--version');'Windows75RemoveDlstreamer'=@('--version','@value:--version');'Windows90InstallSmartClassroom'=@('--reinstall','--version','@value:--version');'Windows90RemoveSmartClassroom'=@('--version','@value:--version');'Windows90StartSmartClassroom'=@('--version','@value:--version');'Windows90StopSmartClassroom'=@()}
 $script:__openEdgeCliWindowsSkillBase64 = 'LS0tDQpuYW1lOiBvcGVuZWRnZS1jbGktd2luZG93cw0KZGVzY3JpcHRpb246ICJVc2Ugb25seSBvbiBuYXRpdmUgV2luZG93cyB0byBsaXN0LCBpbnN0YWxsLCBzdGFydCwgc3RvcCwgb3IgcmVtb3ZlIHN1cHBvcnRlZCBPcGVuIEVkZ2UgUGxhdGZvcm0gY29tcG9uZW50cyB3aXRoIHRoZSBXaW5kb3dzIG9wZW5lZGdlLWNsaSBpbnN0YWxsZXIsIGluY2x1ZGluZyBPcGVuVklOTyBhbmQgREwgU3RyZWFtZXIuIEZvciBMaW51eCBvciBXU0wsIHVzZSB0aGUgTGludXggb3BlbmVkZ2UtY2xpIHNraWxsIGluc3RlYWQuIg0KbGljZW5zZTogQXBhY2hlLTIuMA0KLS0tDQoNCjwhLS0NClNQRFgtRmlsZUNvcHlyaWdodFRleHQ6IChDKSAyMDI2IEludGVsIENvcnBvcmF0aW9uDQpTUERYLUxpY2Vuc2UtSWRlbnRpZmllcjogQXBhY2hlLTIuMA0KLS0+DQoNCiMgT3BlbiBFZGdlIFBsYXRmb3JtIENMSSBJbnN0YWxsZXIgZm9yIFdpbmRvd3MNCg0KVXNlIHRoaXMgc2tpbGwgb25seSBpbiBuYXRpdmUgV2luZG93cyBQb3dlclNoZWxsLiBGb3IgTGludXggb3IgV1NMLCB1c2UgdGhlDQpMaW51eCBgb3BlbmVkZ2UtY2xpYCBza2lsbCBhbmQgaXRzIGluc3RhbGxlciBpbnN0ZWFkLg0KDQojIyBXb3JrZmxvdw0KDQoxLiBMb2NhdGUgdGhlIGluc3RhbGxlZCBgb3BlbmVkZ2UtY2xpYCBjb21tYW5kIHdpdGggYEdldC1Db21tYW5kIG9wZW5lZGdlLWNsaWAuDQogICBJZiBpdCBpcyB1bmF2YWlsYWJsZSwgb2J0YWluIGBmcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL29wZW5lZGdlLWNsaS5wczFgDQogICBmcm9tIHRoZSBvZmZpY2lhbCBgb3Blbi1lZGdlLXBsYXRmb3JtL2VkZ2UtYWktbGlicmFyaWVzYCByZXBvc2l0b3J5IG92ZXIgSFRUUFMuDQogICBVc2UgYSBzcGVjaWZpZWQgcmVsZWFzZSBvciBjb21taXQgd2hlbiByZXF1aXJlZDsgZG8gbm90IGRlc2NyaWJlIHRoZSBkb3dubG9hZA0KICAgYXMgY3J5cHRvZ3JhcGhpY2FsbHkgdmVyaWZpZWQgdW5sZXNzIGEgdHJ1c3RlZCBjaGVja3N1bSBvciBzaWduYXR1cmUgd2FzIGNoZWNrZWQuDQogICBSdW4gdGhlIGRvd25sb2FkZWQgc2NyaXB0IHdpdGggYHNldHVwYCB0byBpbnN0YWxsIHRoZSBjb21tYW5kOyBzZXR1cCB1cGRhdGVzDQogICB0aGUgdXNlciBQQVRIIGFuZCBQb3dlclNoZWxsIGNvbXBsZXRpb24gcHJvZmlsZXMuIERvIG5vdCBieXBhc3MgZXhlY3V0aW9uDQogICBwb2xpY2llcyBvciBvcmdhbml6YXRpb25hbCBjb250cm9scy4NCjIuIFJ1biBgb3BlbmVkZ2UtY2xpIGxpc3RgIGFuZCBjaG9vc2UgYW4gZXhhY3Qgc3VwcG9ydGVkIGNvbXBvbmVudCBvciBwcm9maWxlLg0KICAgRG8gbm90IGFzc3VtZSBMaW51eCBjb21wb25lbnRzIGFyZSBhdmFpbGFibGUgb24gV2luZG93cy4NCjMuIFNob3cgdGhlIGV4YWN0IGNvbW1hbmQgYW5kIHNjb3BlIGJlZm9yZSBhIHN0YXRlLWNoYW5naW5nIG9wZXJhdGlvbiBhbmQgb2J0YWluDQogICBhcHByb3ZhbCB1bmxlc3MgdGhlIHVzZXIgaGFzIGFscmVhZHkgZXhwbGljaXRseSByZXF1ZXN0ZWQgdGhhdCBleGFjdCBhY3Rpb24uDQogICBBbHdheXMgZXhwbGFpbiB0aGUgc2NvcGUgYW5kIGdldCBleHBsaWNpdCBjb25maXJtYXRpb24gZm9yIGByZW1vdmUgLS1yZW1vdmUtYWxsYC4NCiAgIFJ1biBhcyB0aGUgY3VycmVudCB1c2VyOyBpZiBlbGV2YXRpb24gaXMgcmVxdWVzdGVkLCBnZXQgYXBwcm92YWwgYmVmb3JlIHByb2NlZWRpbmcuDQo0LiBJbnN0YWxsIHdpdGggYG9wZW5lZGdlLWNsaSBpbnN0YWxsIDxjb21wb25lbnQ+YCBhbmQgcGFzcyBjb21wb25lbnQtc3BlY2lmaWMNCiAgIG9wdGlvbnMgYWZ0ZXIgYC0tPGNvbXBvbmVudD5gLiBVc2UgYC0tZHJ5LXJ1bmAgdG8gaW5zcGVjdCB0aGUgcGxhbiBmaXJzdC4NCjUuIENoZWNrIHRoZSBjb21tYW5kIHJlc3VsdCBhbmQsIHdoZW4gYXBwbGljYWJsZSwgcnVuDQogICBgb3BlbmVkZ2UtY2xpIGxpc3QgLS1zYm9tIDxjb21wb25lbnQ+YC4gUmVwb3J0IHRoZSByZXN1bHQgYW5kIHJlbGV2YW50IHBhdGhzLg0KDQojIyBDb21tYW5kcw0KDQpgYGBwb3dlcnNoZWxsDQpvcGVuZWRnZS1jbGkgbGlzdA0Kb3BlbmVkZ2UtY2xpIGluc3RhbGwgb3BlbnZpbm8gLS1vcGVudmlubyAtLXZlcnNpb24gMjAyNi4zLjANCm9wZW5lZGdlLWNsaSBpbnN0YWxsIGRsc3RyZWFtZXIgLS1kbHN0cmVhbWVyIC0tdmFsaWRhdGUNCm9wZW5lZGdlLWNsaSBzdGFydCBzbWFydF9jbGFzc3Jvb20NCm9wZW5lZGdlLWNsaSBzdG9wIHNtYXJ0X2NsYXNzcm9vbQ0Kb3BlbmVkZ2UtY2xpIHN0b3AgLS1zdG9wLWFsbA0Kb3BlbmVkZ2UtY2xpIHJlbW92ZSBvcGVudmlubw0KYGBgDQoNClVzZSBgbGlzdGAgYW5kIHRoZSBjb21wb25lbnQgZG9jdW1lbnRhdGlvbiB0byB2ZXJpZnkgYXZhaWxhYmxlIHZlcnNpb25zIGFuZA0Kb3B0aW9ucy4gV2luZG93cyBPcGVuVklOTyBkb2VzIG5vdCBwcm92aWRlIGAtLXZhbGlkYXRlYCB0aHJvdWdoIHRoaXMgaW5zdGFsbGVyLg0KUmVtb3ZhbCBkb2VzIG5vdCBhdXRvbWF0aWNhbGx5IHJlbW92ZSBhIGNvbXBvbmVudCdzIGRlcGVuZGVuY2llcy4gV2luZG93cyBhbHNvDQpyZWZ1c2VzIHRvIHJlbW92ZSBhIGNvbXBvbmVudCB0aGF0IGlzIHN0aWxsIHJlcXVpcmVkIGJ5IGluc3RhbGxlZCBhcHBzOyBpbmNsdWRlDQp0aG9zZSBkZXBlbmRlbnQgYXBwcyBpbiB0aGUgc2FtZSBgcmVtb3ZlYCBjb21tYW5kLCBvciB1c2UgYC0tcmVtb3ZlLWFsbGAgb25seQ0KYWZ0ZXIgZXhwbGFpbmluZyBpdHMgc2NvcGUgYW5kIGdldHRpbmcgZXhwbGljaXQgY29uZmlybWF0aW9uLiBgc3RvcCAtLXN0b3AtYWxsYA0Kc3RvcHMgYWxsIHByZXZpb3VzbHkgc3RhcnRlZCBjb21wb25lbnRzLg0KDQojIyBMb2NhdGlvbnMgYW5kIHRyb3VibGVzaG9vdGluZw0KDQotIEluc3RhbGxlciBzdGF0ZSBhbmQgbG9nczogYCRlbnY6TE9DQUxBUFBEQVRBXG9wZW4tZWRnZS1wbGF0Zm9ybVxvcGVuZWRnZS1jbGlgLiAgIA0KLSBDdXJyZW50IGludm9jYXRpb24gbG9nOiBgJGVudjpMT0NBTEFQUERBVEFcb3Blbi1lZGdlLXBsYXRmb3JtXG9wZW5lZGdlLWNsaVxjdXJyZW50LmxvZ3NgLiAgIA0KLSBMYXRlc3Qgb3BlcmF0aW9uIHJlc3VsdHM6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cb3BlbmVkZ2UtY2xpXHN0YXR1cy5qc29uYC4gICANCi0gQ29tcG9uZW50IHdvcmtzcGFjZXM6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cPGNvbXBvbmVudD5gLiAgIA0KLSBJbnN0YWxsZWQgQ0xJOiBgJGVudjpMT0NBTEFQUERBVEFcUHJvZ3JhbXNcb3BlbmVkZ2UtY2xpYC4gICANCiAgRG8gbm90IHJldHJ5IHdpdGggYWRkaXRpb25hbCBmbGFncyB3aXRob3V0IGFwcHJvdmFsLg0KLSBEbyBub3QgYnlwYXNzIFBvd2VyU2hlbGwgZXhlY3V0aW9uIHBvbGljaWVzIG9yIG9yZ2FuaXphdGlvbmFsIGNvbnRyb2xzLg0KDQpTZWUgdGhlIGNvbXBvbmVudCBSRUFETUUgZm9yIGN1cnJlbnQgcmVxdWlyZW1lbnRzIGFuZCBzdXBwb3J0ZWQgb3B0aW9ucy4gIA0K'
-$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLevenshtein','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActReportUnknownModule','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActSuggestModules','ActValidateModules','ActWriteStateArray','ConfigureDlstreamer','ConfigureNpuAccel','ConfigureOpenVino','ConfigureReboot','ConfigureSmartClassroom','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureDiskSpace','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseModuleOptions','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsurePortsOpen','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTrap','EnsureWinget','EnsureWingetGetInstalledScope','EnsureWingetRefreshPath','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','GetFfmpegDirectory','GetNodejsInstallation','GetPython3Executable','GetSmartClassroomProcess','InitializeActProgressWindow','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','NewActProgressSnapshot','Show-MainHelp','StartActProgressWindow','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestDlstreamerPipeline','TestNodejsVersion','UpdateActProgressWindow','VerifyDlstreamer','VerifyNpuAccel','VerifyOpenVino','VerifySmartClassroom','Windows05InstallGit','Windows05InstallNodejs','Windows05InstallPython3','Windows05RemoveGit','Windows05RemoveNodejs','Windows05RemovePython3','Windows05SbomGit','Windows05SbomNodejs','Windows05SbomPython3','Windows29InstallReboot','Windows40InstallNpuAccel','Windows40RemoveNpuAccel','Windows40SbomNpuAccel','Windows70InstallFfmpeg','Windows70InstallOpenvino','Windows70RemoveFfmpeg','Windows70RemoveOpenvino','Windows70SbomFfmpeg','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows90InstallSmartClassroom','Windows90ProfileSmartClassroom','Windows90RemoveSmartClassroom','Windows90StartSmartClassroom','Windows90StopSmartClassroom','Windows99ProfileComputerVision','Windows99ProfileEdgeBase','Windows99ProfileEducationAiSuite')
+$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLevenshtein','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActReportUnknownModule','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActSuggestModules','ActValidateModules','ActWriteStateArray','ConfigureDlstreamer','ConfigureNpuAccel','ConfigureOpenVino','ConfigureReboot','ConfigureSmartClassroom','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureDiskSpace','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseModuleOptions','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsurePortsOpen','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTrap','EnsureWinget','EnsureWingetGetInstalledScope','EnsureWingetRefreshPath','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','GetFfmpegDirectory','GetNodejsInstallation','GetPython3Executable','GetSmartClassroomProcess','InitializeActProgressWindow','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','NewActProgressSnapshot','RemoveInstallerDirectory','Show-MainHelp','StartActProgressWindow','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestDlstreamerPipeline','TestNodejsVersion','UpdateActProgressWindow','VerifyDlstreamer','VerifyNpuAccel','VerifyOpenVino','VerifySmartClassroom','Windows05InstallGit','Windows05InstallNodejs','Windows05InstallPython3','Windows05RemoveGit','Windows05RemoveNodejs','Windows05RemovePython3','Windows05SbomGit','Windows05SbomNodejs','Windows05SbomPython3','Windows29InstallReboot','Windows40InstallNpuAccel','Windows40RemoveNpuAccel','Windows40SbomNpuAccel','Windows70InstallFfmpeg','Windows70InstallOpenvino','Windows70RemoveFfmpeg','Windows70RemoveOpenvino','Windows70SbomFfmpeg','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows90InstallSmartClassroom','Windows90ProfileSmartClassroom','Windows90RemoveSmartClassroom','Windows90StartSmartClassroom','Windows90StopSmartClassroom','Windows99ProfileComputerVision','Windows99ProfileEdgeBase','Windows99ProfileEducationAiSuite')
 $__openEdgeCliInvocationPath = $null
 if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path']) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }
 $__openEdgeCliEnableImplicitDefaults = [string]::IsNullOrEmpty($__openEdgeCliInvocationPath)
