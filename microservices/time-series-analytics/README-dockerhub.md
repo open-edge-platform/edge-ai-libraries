@@ -7,7 +7,8 @@ It provides a FastAPI control and ingestion API for InfluxDB 3 Core. Core stores
 > [!NOTE]
 > The tags suffixed with `-weekly` and `-rcX` are developmental builds that may not be stable.
 
-### [2026.3.0](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/time-series-analytics/release-notes.html#version-2026-3)
+### [2026.3.0](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/time-series-analytics/release-notes.html#version-2026-3-0)
+
 
 #### Deploy using Docker Compose
 ---
