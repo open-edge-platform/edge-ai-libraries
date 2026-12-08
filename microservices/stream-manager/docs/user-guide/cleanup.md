@@ -70,6 +70,23 @@ Failed recordings always expire so `error_detail` stays available before cleanup
 
 For an example response, see [Service status](./api-reference.md#service-status).
 
+## When storage is full
+
+Requests return `507` (`storage_full`) when recordings, frames, and clips use all of `RecordingStorageSize`. Stream Manager does not delete recordings to make space.
+
+To make space now:
+
+1. Find expired recordings with `GET /records?expiry_ts=<current UTC time>`.
+2. Delete the expired recordings and other recordings that you do not need with `DELETE /records/{id}`.
+
+To prevent full storage:
+
+- Set `CleanupSchedule` if cleanup is off.
+- Decrease `RetentionDays`.
+- Increase `RecordingStorageSize`.
+
+Restart Stream Manager after you change `config.json`.
+
 ## Notes and cautions
 
 > [!CAUTION]

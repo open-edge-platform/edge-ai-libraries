@@ -36,7 +36,7 @@ Stream Manager counts the bytes of each recording and of its frames and clips.
 
 When the quota is full:
 
-- New recording, frame, and clip requests return `507` (`storage_full`).
+- New recording, frame, and clip requests return `507` (`storage_full`). See [When storage is full](../cleanup.md#when-storage-is-full).
 - A running recording with saved video stops early as `ready` and notes the quota limit in `error_detail`.
 - A running recording with no saved video stops as `failed`, and Stream Manager deletes its files.
 
