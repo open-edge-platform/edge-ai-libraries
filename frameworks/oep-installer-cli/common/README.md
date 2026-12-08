@@ -45,7 +45,7 @@ This directory contains shared helpers for OEP installer components. Refer to th
 | [`EnsureParseModuleOptions`, `EnsureParseOption`, `EnsureParseValueOption`, `EnsureParseReinstall`, `EnsureParseDevice`](windows/ensure_parse.ps1) | Parse arguments and select devices. |
 | [`EnsureProjectPath`](windows/ensure_project_path.ps1), [`EnsureProp`](windows/ensure_prop.ps1) | Manage component paths and properties. |
 | [`EnsureSudo`](windows/ensure_sudo.ps1) | Run commands with elevation. |
-| [`EnsureTmpdir`](windows/ensure_tmpdir.ps1), [`EnsureTrap`](windows/ensure_trap.ps1) | Manage temporary files and cleanup. |
+| [`EnsureTmpdir`, `EnsureTmpfile`](windows/ensure_tmp.ps1), [`EnsureTrap`](windows/ensure_trap.ps1) | Manage temporary files and cleanup. |
 | [`EnsureWinget`, `EnsureWingetGetInstalledScope`, `EnsureWingetRefreshPath`](windows/ensure_winget.ps1) | Run Winget and manage its installation scope and PATH. |
 
 
