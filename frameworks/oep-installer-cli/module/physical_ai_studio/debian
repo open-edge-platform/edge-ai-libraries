@@ -96,7 +96,7 @@ debian_90_start_physical_ai_studio () {
   # step capturing them) open after start returns
   (
     set +e
-    ensure_service_close_fds || exit $?
+    ensure_service_close_fds
     exec setsid nohup "$pais_bin" serve --port "${used_ports[0]}" > "$pais_log_file" 2>&1 < /dev/null
   ) &
   echo $! > "$pais_pid_file"

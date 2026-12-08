@@ -1,8 +1,8 @@
 ensure_service_close_fds () {
+  [ -d "/proc/$BASHPID/fd" ] || return 0
   local fd
-  [ -d "/proc/$BASHPID/fd" ] || return 1
   for fd in /proc/$BASHPID/fd/*; do
     fd=${fd##*/}
-    if (( fd > 2 )); then eval "exec $fd>&-"; fi
-  done
+    (( fd > 2 )) && eval "exec $fd>&-" || true
+  done > /dev/null 2>&1
 }
