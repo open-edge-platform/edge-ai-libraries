@@ -8603,11 +8603,7 @@ debian_90_start_edge_workloads_and_benchmarks ()
     ensure_sudo make report;
     echo "@@STEP Serving report";
     local host_ip="$(ensure_ip)";
-    ( for fd in /proc/$BASHPID/fd/*;
-    do
-        fd=${fd##*/};
-        (( fd > 2 )) && eval "exec $fd>&-";
-    done 2> /dev/null;
+    ( ensure_service_close_fds;
     cd tools/html;
     python3 -u -m http.server ${used_ports[0]} --bind $host_ip > serve.log 2>&1 ) < /dev/null > /dev/null 2>&1 & disown;
     echo "@@HIGHLIGHT URL: http://$host_ip:${used_ports[0]}";
@@ -9059,11 +9055,7 @@ debian_90_start_physical_ai_studio ()
     fi;
     mkdir -p "$pais_run_dir";
     ( set +e;
-    for fd in /proc/$BASHPID/fd/*;
-    do
-        fd=${fd##*/};
-        (( fd > 2 )) && eval "exec $fd>&-";
-    done 2> /dev/null;
+    ensure_service_close_fds;
     exec setsid nohup "$pais_bin" serve --port "${used_ports[0]}" > "$pais_log_file" 2>&1 < /dev/null ) & echo $! > "$pais_pid_file";
     disown $! 2> /dev/null || true;
     local pid i code ready=0;
@@ -9137,11 +9129,7 @@ debian_90_start_smart_classroom ()
     docker compose --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.gpu.yml up -d --wait --wait-timeout=$health_timeout;
     echo "@@STEP Starting UI";
     local host_ip=$(ensure_ip);
-    ( for fd in /proc/$BASHPID/fd/*;
-    do
-        fd=${fd##*/};
-        (( fd > 2 )) && eval "exec $fd>&-";
-    done 2> /dev/null;
+    ( ensure_service_close_fds;
     cd ui;
     ./node_modules/.bin/vite --host $host_ip --port ${used_ports[0]} --strictPort > vite-dev.logs 2>&1 ) < /dev/null > /dev/null 2>&1 & disown;
     echo "@@HIGHLIGHT http://$host_ip:${used_ports[0]}";
@@ -10103,14 +10091,7 @@ debian_95_start_factory_defects_inspector_agent ()
         [ -n "$temporary_dir" ] && [ -d "$temporary_dir" ] || exit 1;
         output="$temporary_dir/webui.log";
         cd "$workspace/factory-defects-inspector-agent" || exit $?;
-        ( local fd;
-        for fd in /proc/$BASHPID/fd/*;
-        do
-            fd=${fd##*/};
-            if (( fd > 2 )); then
-                eval "exec $fd>&-";
-            fi;
-        done;
+        ( ensure_service_close_fds;
         HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh start ) < /dev/null > "$output" 2>&1 || status=$?;
         cat "$output";
         ensure_tmpdir destroy "$temporary_dir" || { 
@@ -12405,6 +12386,16 @@ ensure_sbom_format ()
         ;;
     esac
 }
+ensure_service_close_fds () 
+{ 
+    [ -d "/proc/$BASHPID/fd" ] || return 0;
+    local fd;
+    for fd in /proc/$BASHPID/fd/*;
+    do
+        fd=${fd##*/};
+        (( fd > 2 )) && eval "exec $fd>&-" || true;
+    done > /dev/null 2>&1
+}
 ensure_skills () 
 { 
     local op="$1";
@@ -12455,11 +12446,7 @@ ensure_sudo ()
             if [ -z "$pid" ] || ! kill -0 "$pid" 2> /dev/null; then
                 ( set +e;
                 trap - ERR EXIT INT TERM;
-                for fd in /proc/$BASHPID/fd/*;
-                do
-                    fd=${fd##*/};
-                    (( fd > 2 )) && eval "exec $fd>&-";
-                done 2> /dev/null;
+                ensure_service_close_fds;
                 while kill -0 $ppid 2> /dev/null; do
                     sudo -n -v < /dev/null > /dev/null 2>&1 || sudo -n true < /dev/null > /dev/null 2>&1 || break;
                     sleep 60;

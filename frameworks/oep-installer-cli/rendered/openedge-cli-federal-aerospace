@@ -4361,11 +4361,7 @@ debian_90_start_edge_workloads_and_benchmarks ()
     ensure_sudo make report;
     echo "@@STEP Serving report";
     local host_ip="$(ensure_ip)";
-    ( for fd in /proc/$BASHPID/fd/*;
-    do
-        fd=${fd##*/};
-        (( fd > 2 )) && eval "exec $fd>&-";
-    done 2> /dev/null;
+    ( ensure_service_close_fds;
     cd tools/html;
     python3 -u -m http.server ${used_ports[0]} --bind $host_ip > serve.log 2>&1 ) < /dev/null > /dev/null 2>&1 & disown;
     echo "@@HIGHLIGHT URL: http://$host_ip:${used_ports[0]}";
@@ -6717,6 +6713,16 @@ ensure_sbom_format ()
         ;;
     esac
 }
+ensure_service_close_fds () 
+{ 
+    [ -d "/proc/$BASHPID/fd" ] || return 0;
+    local fd;
+    for fd in /proc/$BASHPID/fd/*;
+    do
+        fd=${fd##*/};
+        (( fd > 2 )) && eval "exec $fd>&-" || true;
+    done > /dev/null 2>&1
+}
 ensure_skills () 
 { 
     local op="$1";
@@ -6767,11 +6773,7 @@ ensure_sudo ()
             if [ -z "$pid" ] || ! kill -0 "$pid" 2> /dev/null; then
                 ( set +e;
                 trap - ERR EXIT INT TERM;
-                for fd in /proc/$BASHPID/fd/*;
-                do
-                    fd=${fd##*/};
-                    (( fd > 2 )) && eval "exec $fd>&-";
-                done 2> /dev/null;
+                ensure_service_close_fds;
                 while kill -0 $ppid 2> /dev/null; do
                     sudo -n -v < /dev/null > /dev/null 2>&1 || sudo -n true < /dev/null > /dev/null 2>&1 || break;
                     sleep 60;
