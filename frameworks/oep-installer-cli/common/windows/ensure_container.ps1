@@ -17,7 +17,15 @@ function EnsureContainerNamespace {
     }
 
     $state = if ($Operation -eq 'install') { 'installed' } else { 'started' }
-    EnsureProp -Operation 'Set' -Key ('{0}/{1}/containers' -f $state, $Name) -Value ($Resources -join ' ')
+    $property = '{0}/{1}/containers' -f $state, $Name
+    $existing = [string](EnsureProp -Operation 'Get' -Key $property)
+    $registered = @($existing -split '\s+' | Where-Object { $_ })
+    foreach ($resource in $Resources) {
+        if ($registered -notcontains $resource) {
+            $registered += $resource
+        }
+    }
+    EnsureProp -Operation 'Set' -Key $property -Value ($registered -join ' ')
 
     if ($null -eq $Resources -or $Resources.Count -eq 0) {
         return $true

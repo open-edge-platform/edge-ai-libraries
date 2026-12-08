@@ -13,10 +13,18 @@ ensure_container_namespace () {
     fi
   done
 
+  local property resources
   case "$act_name" in
-  install) ensure_prop set installed/$name/containers "$*" ;;
-  start) ensure_prop set started/$name/containers "$*" ;;
+  install) property="installed/$name/containers" ;;
+  start) property="started/$name/containers" ;;
   esac
+  if [ -n "$property" ]; then
+    resources="$(ensure_prop get "$property")" || return 1
+    for c in "$@"; do
+      [[ " $resources " = *" $c "* ]] || resources="${resources:+$resources }$c"
+    done
+    ensure_prop set "$property" "$resources" || return 1
+  fi
 
   local container_resources=(
     $(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true)
