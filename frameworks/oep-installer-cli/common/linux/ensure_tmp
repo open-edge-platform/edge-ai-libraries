@@ -18,14 +18,16 @@ ensure_tmp_init () {
 # create a temporary directory within the installer temporary directory
 # [prefix for temporary directory]
 ensure_tmp_dir () {
-  mktemp -d "${installer_tmp_root:?}/openedge-cli-${1:-}.XXXXXX"
+  local tmpdir
+  tmpdir="$(mktemp -d "${installer_tmp_root:?}/${1:-tmp}.XXXXXX")" || return 1
+  printf '%s\n' "$tmpdir"
 }
 
 # create a temporary file within the installer temporary directory
 # [prefix for temporary file] [optional suffix for temporary file]  
 ensure_tmp_file () {
   local tmpfile
-  tmpfile="$(mktemp --suffix="${2:-}" "${installer_tmp_root:?}/openedge-cli-${1:-}.XXXXXX")" || return 1
+  tmpfile="$(mktemp --suffix="${2:-tmp}" "${installer_tmp_root:?}/${1:-tmp}.XXXXXX")" || return 1
   chmod 600 -- "$tmpfile" || { rm -f -- "$tmpfile"; return 1; }
   printf '%s\n' "$tmpfile"
 }
