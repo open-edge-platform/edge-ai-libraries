@@ -838,28 +838,28 @@
             "PROFILE": "computer_vision",
             "OP_SYSTEM": "UBUNTU_24_04"
           },
-          "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision"
+          "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision"
         },
         {
           "when": {
             "PROFILE": "computer_vision",
             "OP_SYSTEM": "UBUNTU_26_04"
           },
-          "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision"
+          "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision"
         },
         {
           "when": {
             "PROFILE": "inferencing",
             "OP_SYSTEM": "UBUNTU_24_04"
           },
-          "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install inferencing"
+          "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install inferencing"
         },
         {
           "when": {
             "PROFILE": "inferencing",
             "OP_SYSTEM": "UBUNTU_26_04"
           },
-          "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install inferencing"
+          "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install inferencing"
         },
         {
           "when": {
@@ -907,13 +907,13 @@
           "when": {
             "OP_SYSTEM": "UBUNTU_24_04"
           },
-          "text": "curl -sSfL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install {{MODULE}}"
+          "text": "curl -sSfL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install {{MODULE}}"
         },
         {
           "when": {
             "OP_SYSTEM": "UBUNTU_26_04"
           },
-          "text": "curl -sSfL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install {{MODULE}}"
+          "text": "curl -sSfL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install {{MODULE}}"
         }
       ]
     },
@@ -1050,7 +1050,7 @@
             "OP_SYSTEM": "UBUNTU_24_04"
           },
           "text": "Get Started",
-          "link": "https://docs.openedgeplatform.intel.com/2026.3/ai-suite-robotics.html"
+          "link": "https://developer.robotics.intel.com/development-stack/ai-suite-robotics/index.html"
         },
         {
           "when": {
@@ -1058,7 +1058,7 @@
             "OP_SYSTEM": "UBUNTU_26_04"
           },
           "text": "Get Started",
-          "link": "https://docs.openedgeplatform.intel.com/2026.3/ai-suite-robotics.html"
+          "link": "https://developer.robotics.intel.com/development-stack/ai-suite-robotics/index.html"
         },
         {
           "when": {
@@ -1531,15 +1531,15 @@
           "links": [
             {
               "text": "Autonomous Mobile Robot",
-              "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/robotics-ai-suite/robotics/index.html"
+              "url": "https://developer.robotics.intel.com/development-stack/hardware_blueprints/amr/index.html"
             },
             {
               "text": "Stationary Robot Vision",
-              "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/robotics-ai-suite/rvc/index.html"
+              "url": "https://developer.robotics.intel.com/development-stack/hardware_blueprints/stationary_arm/index.html"
             },
             {
               "text": "Humanoid Imitation Learning",
-              "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/robotics-ai-suite/embodied/sample_pipelines/imitation_learning_act.html"
+              "url": "https://developer.robotics.intel.com/development-stack/software_references/humanoid/sample_pipelines/imitation_learning_act/index.html"
             },
             {
               "text": "Physical AI Framework",
@@ -1559,15 +1559,15 @@
           "links": [
             {
               "text": "Autonomous Mobile Robot",
-              "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/robotics-ai-suite/robotics/index.html"
+              "url": "https://developer.robotics.intel.com/development-stack/hardware_blueprints/amr/index.html"
             },
             {
               "text": "Stationary Robot Vision",
-              "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/robotics-ai-suite/rvc/index.html"
+              "url": "https://developer.robotics.intel.com/development-stack/hardware_blueprints/stationary_arm/index.html"
             },
             {
               "text": "Humanoid Imitation Learning",
-              "url": "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-suites/robotics-ai-suite/embodied/sample_pipelines/imitation_learning_act.html"
+              "url": "https://developer.robotics.intel.com/development-stack/software_references/humanoid/sample_pipelines/imitation_learning_act/index.html"
             },
             {
               "text": "Physical AI Framework",

@@ -33,7 +33,7 @@ Execute the automated installation script to configure the complete development 
 The installer clones [Metro AI Suite](https://github.com/open-edge-platform/metro-ai-suite) into `~/oep/metro-ai-suite`, plus Edge AI Libraries and Scenescape, all from `main`.
 
 ```bash
-curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/metro-vision-ai-sdk.sh | bash
+curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/metro-vision-ai-sdk.sh | bash
 ```
 
 

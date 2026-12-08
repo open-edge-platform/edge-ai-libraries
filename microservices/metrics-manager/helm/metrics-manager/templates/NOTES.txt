@@ -34,4 +34,4 @@ For RC validation set image.tag=2026.3.0-rc2 or 2026.3.0-extended-rc2.
    and base units; follow the migration guide before upgrading dashboards.
 
 For the full reference, see:
-  https://github.com/open-edge-platform/edge-ai-libraries/blob/main/microservices/metrics-manager/docs/user-guide/get-started/deploy-with-helm.md
+  https://github.com/open-edge-platform/edge-ai-libraries/blob/release-2026.3.0/microservices/metrics-manager/docs/user-guide/get-started/deploy-with-helm.md

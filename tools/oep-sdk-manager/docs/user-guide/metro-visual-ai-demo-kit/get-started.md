@@ -35,7 +35,7 @@ Execute the automated installation script to configure the complete development 
 The installer clones [Metro AI Suite](https://github.com/open-edge-platform/metro-ai-suite) from `main` into `~/oep/metro-ai-suite`.
 
 ```bash
-curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/metro-visual-ai-demo-kit.sh | bash
+curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/metro-visual-ai-demo-kit.sh | bash
 ```
 
 ![Metro Visual AI Demo Kit Installation](images/metro-visual-ai-demo-kit-install.png)

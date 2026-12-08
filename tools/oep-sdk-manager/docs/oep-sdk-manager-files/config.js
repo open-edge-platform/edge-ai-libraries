@@ -383,7 +383,7 @@ const CONFIG = {
             VERSION: "2026.2"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-vision-ai-sdk/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.2/OEP-articles/oep-sdk-manager/oep-vision-ai-sdk/get-started.html`
         },
         {
           when: {
@@ -392,7 +392,7 @@ const CONFIG = {
             VERSION: "2026.2"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-gen-ai-sdk/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.2/OEP-articles/oep-sdk-manager/oep-gen-ai-sdk/get-started.html`
         },
         {
           when: {
@@ -401,7 +401,7 @@ const CONFIG = {
             VERSION: "2026.2"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-visual-ai-demo-kit/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.2/OEP-articles/oep-sdk-manager/visual-ai-demo-kit/get-started.html`
         },
         {
           when: {
@@ -410,7 +410,7 @@ const CONFIG = {
             VERSION: "2026.1"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-vision-ai-sdk/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.1/OEP-articles/oep-sdk-manager/oep-vision-ai-sdk/get-started.html`
         },
         {
           when: {
@@ -419,7 +419,7 @@ const CONFIG = {
             VERSION: "2026.1"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-gen-ai-sdk/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.1/OEP-articles/oep-sdk-manager/oep-gen-ai-sdk/get-started.html`
         },
         {
           when: {
@@ -428,7 +428,7 @@ const CONFIG = {
             VERSION: "2026.1"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-visual-ai-demo-kit/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.1/OEP-articles/oep-sdk-manager/visual-ai-demo-kit/get-started.html`
         },
         {
           when: {
@@ -464,7 +464,7 @@ const CONFIG = {
             VERSION: "2026.2"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/uav-mission-compute-sdk/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.2/OEP-articles/oep-sdk-manager/uav-mission-compute-sdk/get-started.html`
         },
         {
           when: {
@@ -493,7 +493,7 @@ const CONFIG = {
             { text: "DL Streamer Pipeline Server", url: "https://docs.openedgeplatform.intel.com/2026.2/edge-ai-libraries/dlstreamer-pipeline-server/index.html" },
             { text: "OpenVINO", url: "https://docs.openvino.ai/2026/get-started.html" },
             { text: "OpenVINO Model Server", url: "https://docs.openvino.ai/2026/model-server/ovms_what_is_openvino_model_server.html" },
-            { text: "Scenescape", url: "https://github.com/open-edge-platform/scenescape" },
+            { text: "Scenescape", url: "https://docs.openedgeplatform.intel.com/2026.2/scenescape/index.html" },
             { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.2/ai-libraries.html"},
             { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.2/ai-suite-metro.html"}
           ]
@@ -508,7 +508,7 @@ const CONFIG = {
             { text: "Audio Analyzer", url: "https://docs.openedgeplatform.intel.com/2026.2/edge-ai-libraries/audio-analyzer/index.html" },
             { text: "Document Ingestion - pgvector", url: "https://docs.openedgeplatform.intel.com/2026.2/edge-ai-libraries/pgvector/index.html" },
             { text: "Multimodal Embedding Serving", url: "https://docs.openedgeplatform.intel.com/2026.2/edge-ai-libraries/multimodal-embedding-serving/index.html" },
-            { text: "Multimodal Data Preparation", url: "https://github.com/open-edge-platform/edge-ai-libraries/blob/release-2026.2.0/microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/docs/user-guide/index.md" },
+            { text: "Multimodal Data Preparation", url: "https://docs.openedgeplatform.intel.com/2026.2/edge-ai-libraries/multimodal-data-preparation/index.html" },
             { text: "Chat Q&A Core", url: "http://docs.openedgeplatform.intel.com/2026.2/edge-ai-libraries/chat-question-and-answer-core/index.html" },
             { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.2/ai-libraries.html"},
             { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.2/ai-suite-metro.html"}
@@ -538,7 +538,7 @@ const CONFIG = {
             { text: "DL Streamer Pipeline Server", url: "https://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/dlstreamer-pipeline-server/index.html" },
             { text: "OpenVINO", url: "https://docs.openvino.ai/2026/get-started.html" },
             { text: "OpenVINO Model Server", url: "https://docs.openvino.ai/2026/model-server/ovms_what_is_openvino_model_server.html" },
-            { text: "Scenescape", url: "https://github.com/open-edge-platform/scenescape" },
+            { text: "Scenescape", url: "https://docs.openedgeplatform.intel.com/2026.1/scenescape/index.html" },
             { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.1/ai-libraries.html"},
             { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.1/ai-suite-metro.html"}
           ]
@@ -585,7 +585,7 @@ const CONFIG = {
             { text: "DL Streamer Pipeline Server", url: "https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer-pipeline-server/index.html" },
             { text: "OpenVINO", url: "https://docs.openvino.ai/2026/get-started.html" },
             { text: "OpenVINO Model Server", url: "https://docs.openvino.ai/2026/model-server/ovms_what_is_openvino_model_server.html" },
-            { text: "Scenescape", url: "https://github.com/open-edge-platform/scenescape" },
+            { text: "Scenescape", url: "https://docs.openedgeplatform.intel.com/dev/scenescape/index.html" },
             { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/dev/ai-libraries.html"},
             { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/dev/ai-suite-metro.html"}
           ]
@@ -600,7 +600,7 @@ const CONFIG = {
             { text: "Audio Analyzer", url: "https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/audio-analyzer/index.html" },
             { text: "Document Ingestion - pgvector", url: "https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/pgvector/index.html" },
             { text: "Multimodal Embedding Serving", url: "https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/index.html" },
-            { text: "Visual Data Preparation For Retrieval", url: "https://github.com/open-edge-platform/edge-ai-libraries/blob/main/microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/docs/user-guide/index.md" },
+            { text: "Multimodal Data Preparation", url: "https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-data-preparation/index.html" },
             { text: "Chat Q&A Core", url: "http://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/chat-question-and-answer-core/index.html" },
             { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/dev/ai-libraries.html"},
             { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/dev/ai-suite-metro.html"}
@@ -628,7 +628,7 @@ const CONFIG = {
           links: [
             { text: "OpenVINO", url: "https://docs.openvino.ai/2026/get-started.html" },
             { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.2/ai-libraries.html"},
-            { text: "Federal and Aerospace AI Suite", url: "https://github.com/open-edge-platform/federal-and-aerospace-ai-suite"}
+            { text: "Federal and Aerospace AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.2/ai-suite-fed-aero.html"}
           ]
         },
         {
@@ -640,7 +640,7 @@ const CONFIG = {
           links: [
             { text: "OpenVINO", url: "https://docs.openvino.ai/2026/get-started.html" },
             { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/dev/ai-libraries.html"},
-            { text: "Federal and Aerospace AI Suite", url: "https://github.com/open-edge-platform/federal-and-aerospace-ai-suite"}
+            { text: "Federal and Aerospace AI Suite", url: "https://docs.openedgeplatform.intel.com/dev/ai-suite-fed-aero.html"}
           ]
         }
       ]

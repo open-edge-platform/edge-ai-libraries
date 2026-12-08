@@ -1,7 +1,7 @@
 #   Ubuntu 22.04 (jammy) -> ROS 2 Humble
 #   Ubuntu 24.04 (noble) -> ROS 2 Jazzy
 #   Ubuntu 26.04 (resolute) -> ROS 2 Lyrical
-# https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/robotics-ai-suite/robotics/gsg_robot/index.html
+# https://developer.robotics.intel.com/development-stack/platform_foundation/getting_started/index.html
 configure_ros2 () {
   case "$VERSION_CODENAME" in
   jammy) ros_distro=humble ;;
