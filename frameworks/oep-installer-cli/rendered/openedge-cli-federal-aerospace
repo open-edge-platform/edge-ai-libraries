@@ -4092,7 +4092,7 @@ debian_90_install_edge_workloads_and_benchmarks ()
     if verify_edge_workloads_and_benchmarks && ! ensure_parse_reinstall "$@"; then
         echo "Edge-workloads-and-benchmarks is installed." 1>&2;
     else
-        ensure_ports_open install edge_workloads_and_benchmarks "${used_ports[@]}";
+        ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
         ensure_disk_size 16000;
         ensure_ram_size 14680064;
         echo "@@STEP Cloning repository";
@@ -4128,10 +4128,9 @@ debian_90_install_handheld_multi_modal ()
     else
         ensure_disk_size 45000;
         echo "@@STEP Removing conflicting app";
-        ensure_container_namespace install handheld_multi_modal name:handheld-multi-modal-model-downloader-1 || true;
-        ensure_ports_open install handheld_multi_modal "${used_ports[@]}" || { 
+        ensure_container_namespace install handheld_multi_modal "${used_ports[@]/#/port:}" name:handheld-multi-modal-model-downloader-1 || { 
             docker rm -f handheld-multi-modal-model-downloader-1 || true;
-            ensure_ports_open install handheld_multi_modal "${used_ports[@]}"
+            ensure_container_namespace install handheld_multi_modal "${used_ports[@]/#/port:}" name:handheld-multi-modal-model-downloader-1
         };
         echo "@@STEP Cloning repository";
         ensure_git_clone "$workspace" $version $repository handheld-multi-modal;
@@ -4202,14 +4201,14 @@ debian_90_install_uncrewed_aerial_vehicle_vision_analytics ()
     sed -i "s|^HOST_IP=.*|HOST_IP=$(ensure_ip)|" .env || return $?;
     local used_ports=();
     resolve_uncrewed_aerial_vehicle_vision_analytics_ports || return $?;
-    ensure_ports_open install uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]}" || return $?;
+    ensure_container_namespace install uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]/#/port:}" || return $?;
     local detection="$app_dir/resources/models/yolo11s/yolo11s_openvino_model/yolo11s";
     local caption="$app_dir/resources/ov_models/gpu/InternVL2-1B";
     if [[ ! -f "$detection.xml" || ! -f "$detection.bin" ]]; then
         make model ACCEPT_LICENSE=y || return $?;
     fi;
     if ! compgen -G "$caption/*.xml" > /dev/null || ! compgen -G "$caption/*.bin" > /dev/null; then
-        ensure_container_namespace install uncrewed_aerial_vehicle_vision_analytics "name:${MODEL_DOWNLOAD_EPHEMERAL_CONTAINER_NAME:-model-download-ephemeral}" || true;
+        ensure_container_namespace install uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]/#/port:}" "name:${MODEL_DOWNLOAD_EPHEMERAL_CONTAINER_NAME:-model-download-ephemeral}" || true;
         make vlm-model VLM_DEVICE=GPU ACCEPT_LICENSE=y || return $?;
     fi;
     if ! verify_uncrewed_aerial_vehicle_vision_analytics_models; then
@@ -4233,7 +4232,7 @@ debian_90_install_vippet ()
     if verify_vippet && ! ensure_parse_reinstall "$@"; then
         echo "Vipet is installed." 1>&2;
     else
-        ensure_ports_open install vippet "${used_ports[@]}";
+        ensure_container_namespace install vippet "${used_ports[@]/#/port:}";
         ensure_git_clone "$workspace" $version $repository tools/visual-pipeline-and-platform-evaluation-tool;
         cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool";
         make env-setup;
@@ -4331,7 +4330,7 @@ debian_90_remove_vippet ()
 debian_90_start_edge_workloads_and_benchmarks () 
 { 
     configure_edge_workloads_and_benchmarks "$@";
-    ensure_ports_open start edge_workloads_and_benchmarks "${used_ports[@]}";
+    ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
     cd "$workspace";
     echo "@@STEP Downloading collateral";
     local mode=media-benchmarks;
@@ -4374,9 +4373,9 @@ debian_90_start_edge_workloads_and_benchmarks ()
 debian_90_start_handheld_multi_modal () 
 { 
     configure_handheld_multi_modal "$@";
-    ensure_ports_open start handheld_multi_modal "${used_ports[@]}";
+    ensure_container_namespace start handheld_multi_modal "${used_ports[@]/#/port:}";
     cd "$workspace"/handheld-multi-modal;
-    ensure_container_namespace start handheld_multi_modal $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true;
+    ensure_container_namespace start handheld_multi_modal "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true;
     make demo-up CONFIRM=yes || return $?;
     local start_time=$SECONDS ready=0;
     while (( SECONDS - start_time < wait_timeout )); do
@@ -4422,11 +4421,11 @@ debian_90_start_uncrewed_aerial_vehicle_ground_station ()
                 fi;
             fi;
         done <<< "$config";
-        ensure_ports_open install uncrewed_aerial_vehicle_ground_station "${used_ports[@]}" || return $?;
+        ensure_container_namespace install uncrewed_aerial_vehicle_ground_station "${used_ports[@]/#/port:}" || return $?;
     else
         read -r -a used_ports <<< "$(ensure_prop get started/uncrewed_aerial_vehicle_ground_station/ports)";
     fi;
-    ensure_container_namespace start uncrewed_aerial_vehicle_ground_station $(ensure_container_parse_yaml docker-compose.yml docker-compose-mediamtx.yml) || true;
+    ensure_container_namespace start uncrewed_aerial_vehicle_ground_station "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml docker-compose.yml docker-compose-mediamtx.yml) || true;
     make up-vss || return $?;
     local attempt ready=0;
     for ((attempt=0; attempt<24; attempt++))
@@ -4469,8 +4468,7 @@ debian_90_start_uncrewed_aerial_vehicle_vision_analytics ()
     else
         resolve_uncrewed_aerial_vehicle_vision_analytics_ports || return $?;
     fi;
-    ensure_ports_open start uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]}" || return $?;
-    ensure_container_namespace start uncrewed_aerial_vehicle_vision_analytics $(ensure_container_parse_yaml docker-compose-pymavlink.yml) || true;
+    ensure_container_namespace start uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml docker-compose-pymavlink.yml) || return $?;
     make pymav-up || return $?;
     local check attempt ready;
     for check in services pipelines;
@@ -4505,8 +4503,7 @@ debian_90_start_uncrewed_aerial_vehicle_vision_analytics ()
 debian_90_start_vippet () 
 { 
     configure_vippet "$@";
-    ensure_ports_open start vippet "${used_ports[@]}";
-    ensure_container_namespace start vippet $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml);
+    ensure_container_namespace start vippet "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml);
     cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool";
     echo "@@STEP Starting Vippet";
     make run-prebuilt;
@@ -4987,15 +4984,20 @@ ensure_container_namespace ()
     local act_name="${1:?}";
     local name="${2:?}";
     shift 2;
+    local property;
     case "$act_name" in 
         install)
-            ensure_prop set installed/$name/containers "$*"
+            property="installed/$name/containers"
         ;;
         start)
-            ensure_prop set started/$name/containers "$*"
+            property="started/$name/containers"
+        ;;
+        *)
+            printf "${red}Unsupported operation: %s${reset}\n" "$act_name" 1>&2;
+            return 1
         ;;
     esac;
-    local container_resources=($(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/') $(docker network ls --format '{{.Name}}' | sed 's/^/net:/') $(docker volume ls --format '{{.Name}}' | sed 's/^/vol:/') $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}'));
+    local container_resources=($(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true) $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true) $(docker volume ls --format '{{.Name}}' 2> /dev/null | sed 's/^/vol:/' || true) $(ss -Hltun 2> /dev/null | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true));
     local c stopper mname mpath;
     for c in "$@";
     do
@@ -5012,11 +5014,17 @@ ensure_container_namespace ()
             ( set -e;
             $stopper "$mname" -- ) 1>&2 || true;
         done;
-        container_resources=($(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/') $(docker network ls --format '{{.Name}}' | sed 's/^/net:/') $(docker volume ls --format '{{.Name}}' | sed 's/^/vol:/') $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}'));
+        container_resources=($(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true) $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true) $(docker volume ls --format '{{.Name}}' 2> /dev/null | sed 's/^/vol:/' || true) $(ss -Hltun 2> /dev/null | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true));
         [[ " ${container_resources[*]} " = *" $c "* ]] || continue;
         printf "${red}%s is occupied${reset}\n%s\n" "$c" "${container_resources[*]}" 1>&2;
         return 3;
-    done
+    done;
+    local resources="$(ensure_prop get "$property")";
+    for c in "$@";
+    do
+        [[ " $resources " = *" $c "* ]] || resources="${resources:+$resources }$c";
+    done;
+    ensure_prop set "$property" "$resources"
 }
 ensure_container_parse_yaml () 
 { 
@@ -6558,47 +6566,6 @@ ensure_parse_value_option ()
         v1="$v";
     done;
     echo "$value"
-}
-ensure_ports_open () 
-{ 
-    local act_name="${1:?}";
-    local name="${2:?}";
-    shift 2;
-    case "$act_name" in 
-        install)
-            ensure_prop set installed/$name/ports "$*"
-        ;;
-        start)
-            ensure_prop set started/$name/ports "$*"
-        ;;
-    esac;
-    if command -v ss > /dev/null; then
-        local port out stopper mname mpath;
-        for port in $*;
-        do
-            out="$(ss -Hltun "sport = :$port")";
-            [ -n "$out" ] || continue;
-            printf "${red}Port %s is occupied${reset}\n" "$port" 1>&2;
-            for mpath in $(ensure_prop find "installed/*/ports") $(ensure_prop find "started/*/ports");
-            do
-                [[ " $(ensure_prop get $mpath) " = *" $port "* ]] || continue;
-                mname="${mpath#*/}";
-                mname="${mname%/*}";
-                stopper="${_act_cache_functions[stop_$mname]:-}";
-                [ -n "$stopper" ] || continue;
-                printf "${red}Stopping $mname to release port %s${reset}\n" "$port" 1>&2;
-                ( set -e;
-                $stopper "$mname" -- ) 1>&2 || true;
-            done;
-            out="$(ss -Hltun "sport = :$port")";
-            [ -n "$out" ] || continue;
-            printf "${red}Port %s is occupied${reset}\n%s\n" "$port" "$out" 1>&2;
-            return 3;
-        done;
-    else
-        printf "${red}Missing ss on the system${reset}\n" 1>&2;
-        return 1;
-    fi
 }
 ensure_project_path () 
 { 
