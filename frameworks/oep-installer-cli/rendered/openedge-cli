@@ -14258,7 +14258,7 @@ verify_smart_parking ()
     for i in 1 2 3 4;
     do
         [ -e "$workspace"/metro-vision-ai-app-recipe/smart-parking/src/dlstreamer-pipeline-server/videos/new_video_$i.mp4 ] || { 
-            echo "Missing new_video_$1.mp4" 1>&2;
+            echo "Missing new_video_$i.mp4" 1>&2;
             return 1
         };
     done;
