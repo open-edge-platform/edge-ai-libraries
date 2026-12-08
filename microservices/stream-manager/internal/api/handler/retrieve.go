@@ -223,7 +223,7 @@ func writeRetrieveError(c *gin.Context, err error, clip bool) {
 	case errors.Is(err, retrieve.ErrBusy):
 		common.WriteError(c, http.StatusTooManyRequests, "capacity_exhausted", "extraction capacity reached, retry later")
 	case errors.Is(err, storage.ErrStorageFull):
-		common.WriteError(c, http.StatusInsufficientStorage, "storage_full", "recording storage quota reached")
+		common.WriteError(c, http.StatusInsufficientStorage, "storage_full", storageFullDetail)
 	case errors.Is(err, retrieve.ErrInvalidRequest):
 		common.WriteError(c, http.StatusBadRequest, "invalid_request", "invalid retrieve request")
 	case errors.Is(err, context.Canceled):

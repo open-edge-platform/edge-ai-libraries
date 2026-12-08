@@ -21,6 +21,7 @@ import (
 
 const (
 	maxPreEventDuration = 300
+	storageFullDetail   = "recording storage quota reached"
 )
 
 // recordingResponse is the API view of a recording.
@@ -180,7 +181,7 @@ func writeRecordError(c *gin.Context, err error) {
 	case errors.Is(err, record.ErrCapacity):
 		common.WriteError(c, http.StatusTooManyRequests, "capacity_exhausted", "recording capacity reached")
 	case errors.Is(err, storage.ErrStorageFull):
-		common.WriteError(c, http.StatusInsufficientStorage, "storage_full", "recording storage quota reached")
+		common.WriteError(c, http.StatusInsufficientStorage, "storage_full", storageFullDetail)
 	case errors.Is(err, record.ErrCleanup):
 		common.WriteError(c, http.StatusServiceUnavailable, "storage_unavailable", "recording cleanup failed; retry later")
 	default:
