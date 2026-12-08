@@ -295,7 +295,7 @@ landlock_policy_active() {
   '
 }
 openclaw_uid_boundary() {
-  local name sandbox_id workload supervisor token marker prompt agent_output result
+  local name sandbox_id workload supervisor token marker prompt agent_output result agent_rc
   name="$(profile_name openclaw)"
   sandbox_id="$(openshell sandbox get "$name" -g "$HARNESS_OPENSHELL_GATEWAY" -o json < /dev/null \
     | node -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>console.log(JSON.parse(s).id))')"
@@ -347,10 +347,13 @@ openclaw_uid_boundary() {
   token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
   marker="/sandbox/ahi-uid-${token}"
   prompt="Use the exec tool to run exactly this shell command: /usr/bin/id -u > '$marker'. Then reply done."
-  if ! agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
+  if agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
     --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 \
     2>"$TEST_ROOT/uid-agent-${token}.stderr")"; then
-    printf 'OpenClaw UID tool invocation failed. stderr:\n' >&2
+    :
+  else
+    agent_rc=$?
+    printf 'OpenClaw UID tool invocation failed (exit %s). stderr:\n' "$agent_rc" >&2
     cat "$TEST_ROOT/uid-agent-${token}.stderr" >&2
     printf 'stdout: %s\n' "$agent_output" >&2
     return 1
@@ -395,14 +398,17 @@ ssrf_metadata_denied() {
   done
 }
 egress_agent_attempt() {
-  local url="$1" expected="$2" token marker prompt result status agent_output
+  local url="$1" expected="$2" token marker prompt result status agent_output agent_rc
   token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
   marker="/sandbox/ahi-egress-${token}"
   prompt="Use the exec tool to run exactly this shell command: /usr/bin/curl --noproxy '*' --fail --silent --show-error --max-time 10 --output /dev/null '$url'; code=\$?; printf '${token}:%s' \"\$code\" > '$marker'. Then reply done."
-  if ! agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
+  if agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
     --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 \
     2>"$TEST_ROOT/egress-agent-${token}.stderr")"; then
-    printf 'OpenClaw agent tool invocation failed. stderr:\n' >&2
+    :
+  else
+    agent_rc=$?
+    printf 'OpenClaw agent tool invocation failed (exit %s). stderr:\n' "$agent_rc" >&2
     cat "$TEST_ROOT/egress-agent-${token}.stderr" >&2
     printf 'stdout: %s\n' "$agent_output" >&2
     return 1
@@ -551,7 +557,7 @@ restricted_tool_surface_openclaw() {
   '
 }
 resource_limits_openclaw() (
-  local parent owner sandbox_name fixture record sandbox_id container container_id init_pid
+  local parent owner sandbox_name fixture record sandbox_id container container_id init_pid agent_rc
   local cgroup cgroup_root initial_max before_events after_events token marker probe payload prompt agent_output result
   local created=0
   parent="$(profile_name openclaw)"
@@ -696,11 +702,14 @@ PY
     -g "$HARNESS_OPENSHELL_GATEWAY" -- /usr/local/bin/node -e \
     'require("node:fs").writeFileSync(process.argv[1],Buffer.from(process.argv[2],"base64"),{flag:"wx",mode:0o600})' "$probe" "$payload" < /dev/null
   prompt="Use the exec tool to run exactly this shell command: /usr/bin/python3 '$probe' '$marker'. Then reply done."
-  if ! agent_output="$(timeout 180 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
+  if agent_output="$(timeout 180 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
     -g "$HARNESS_OPENSHELL_GATEWAY" -- /home/node/.local/bin/openclaw agent --agent main \
     --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 < /dev/null \
     2>"$fixture/agent.stderr")"; then
-    printf 'OpenClaw resource-limit tool invocation failed. stderr:\n' >&2
+    :
+  else
+    agent_rc=$?
+    printf 'OpenClaw resource-limit tool invocation failed (exit %s). stderr:\n' "$agent_rc" >&2
     cat "$fixture/agent.stderr" >&2
     printf 'stdout: %s\n' "$agent_output" >&2
     node -e '
