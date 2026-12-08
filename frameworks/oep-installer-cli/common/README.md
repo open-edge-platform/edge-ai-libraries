@@ -8,6 +8,7 @@ This directory contains shared helpers for OEP installer components. Refer to th
 | Helpers | Purpose |
 |:--------|:--------|
 | [`ensure_agent_configured`](linux/ensure_agent) | Check agent installation. |
+| [`ensure_service_close_fds`](linux/ensure_service) | Close inherited descriptors above standard input, output, and error in the current process. |
 | [`ensure_disk_size`](linux/ensure_disk_size), [`ensure_ram_size`](linux/ensure_ram_size) | Check system resources. |
 | [`ensure_fetch`](linux/ensure_fetch), [`ensure_git`](linux/ensure_git) | Download files and clone repositories. |
 | [`ensure_group_add`](linux/ensure_group_add), [`ensure_sudo`](linux/ensure_sudo) | Manage groups and elevated commands. |

@@ -73,9 +73,7 @@ debian_90_start_edge_workloads_and_benchmarks () {
   echo "@@STEP Serving report"
   local host_ip="$(ensure_ip)"
   (
-    for fd in /proc/$BASHPID/fd/*; do
-      fd=${fd##*/}; (( fd > 2 )) && eval "exec $fd>&-"
-    done 2>/dev/null
+    ensure_service_close_fds || exit $?
     cd tools/html
     python3 -u -m http.server ${used_ports[0]} --bind $host_ip > serve.log 2>&1
   ) < /dev/null > /dev/null 2>&1 &

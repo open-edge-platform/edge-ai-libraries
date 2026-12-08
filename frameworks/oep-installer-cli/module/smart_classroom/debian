@@ -67,9 +67,7 @@ debian_90_start_smart_classroom () {
   echo "@@STEP Starting UI"
   local host_ip=$(ensure_ip)
   (
-    for fd in /proc/$BASHPID/fd/*; do
-      fd=${fd##*/}; (( fd > 2 )) && eval "exec $fd>&-"
-    done 2>/dev/null
+    ensure_service_close_fds || exit $?
 
     cd ui
     ./node_modules/.bin/vite --host $host_ip --port ${used_ports[0]} --strictPort > vite-dev.logs 2>&1
