@@ -16,21 +16,6 @@ function EnsureContainerNamespace {
         }
     }
 
-    $state = if ($Operation -eq 'install') { 'installed' } else { 'started' }
-    $property = '{0}/{1}/containers' -f $state, $Name
-    $existing = [string](EnsureProp -Operation 'Get' -Key $property)
-    $registered = @($existing -split '\s+' | Where-Object { $_ })
-    foreach ($resource in $Resources) {
-        if ($registered -notcontains $resource) {
-            $registered += $resource
-        }
-    }
-    EnsureProp -Operation 'Set' -Key $property -Value ($registered -join ' ')
-
-    if ($null -eq $Resources -or $Resources.Count -eq 0) {
-        return $true
-    }
-
     $getOccupiedPorts = {
         $occupiedPorts = @{}
         foreach ($listener in @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue)) {
@@ -42,7 +27,10 @@ function EnsureContainerNamespace {
         return $occupiedPorts
     }
 
-    $occupiedPorts = & $getOccupiedPorts
+    $occupiedPorts = @{}
+    if ($null -ne $Resources -and $Resources.Count -gt 0) {
+        $occupiedPorts = & $getOccupiedPorts
+    }
     foreach ($resource in $Resources) {
         $port = [int]$resource.Substring(5)
         if (-not $occupiedPorts.ContainsKey($port)) {
@@ -76,6 +64,17 @@ function EnsureContainerNamespace {
             throw ('Port {0} is occupied.' -f $port)
         }
     }
+
+    $state = if ($Operation -eq 'install') { 'installed' } else { 'started' }
+    $property = '{0}/{1}/containers' -f $state, $Name
+    $existing = [string](EnsureProp -Operation 'Get' -Key $property)
+    $registered = @($existing -split '\s+' | Where-Object { $_ })
+    foreach ($resource in $Resources) {
+        if ($registered -notcontains $resource) {
+            $registered += $resource
+        }
+    }
+    EnsureProp -Operation 'Set' -Key $property -Value ($registered -join ' ')
 
     return $true
 }
