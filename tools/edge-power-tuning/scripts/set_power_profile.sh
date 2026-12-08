@@ -38,8 +38,10 @@
 #   2. Explicit targets (--pkgWatt / --sysWatt) for fine-grained control:
 #
 #          --pkgWatt W    package (PkgWatt) PL1 target: 0.125 W .. cTDP Level 2
-#                         (default: Nominal TDP, e.g. 25 W)
+#                         (with --profile Custom and no --pkgWatt: Nominal TDP, e.g. 25 W)
 #          --sysWatt W    psys/platform (SysWatt) cap (default: same as pkgWatt)
+#
+#   With neither --profile nor --pkgWatt, the BalancedHigh profile is applied.
 #
 # Usage:
 #   sudo ./set_power_profile.sh --profile <name> [--sysWatt W] [--burstRatio R]
@@ -132,7 +134,9 @@ Profile mode:
                   it the SysWatt cap tracks the profile PkgWatt.
 
 Explicit-target mode:
-  --pkgWatt W     Package (PkgWatt) PL1 sustained target in watts. Default:
+  --pkgWatt W     Package (PkgWatt) PL1 sustained target in watts. Without
+                  --profile or --pkgWatt, the BalancedHigh profile is applied.
+                  With '--profile Custom' and no --pkgWatt, the target is the
                   Nominal TDP (the CPU's rated sustained power, e.g. 25 W).
                   Clamped to [0.125, cTDP Level 2] and snapped to the RAPL
                   power-unit granularity (0.125 W). Level 2 = max configurable
@@ -162,6 +166,7 @@ Environment:
   LPMD_CONTROL    intel_lpmd control command (default intel_lpmd_control).
 
 Examples:
+  sudo $0                                          # no profile given: BalancedHigh (20 W, burst 1.18)
   sudo $0 --profile Performance
   sudo $0 --profile MaxPerformance --burstRatio 1.4
   $0 --profile Performance --dry-run
@@ -206,8 +211,9 @@ profile_index() {
 	return 1
 }
 
-# Defaults (Intel out-of-box): pkgWatt = Nominal TDP (resolved after the MSR
-# read below), burstRatio 1.25, pl1Tau 28 s, sysWatt = pkgWatt.
+# Defaults: with neither --profile nor --pkgWatt the BalancedHigh profile is
+# used (20 W, burst ratio 1.18). Otherwise burstRatio 1.25, pl1Tau 28 s and
+# sysWatt = pkgWatt.
 PROFILE=""
 WATTS=""
 RATIO="1.25"
@@ -219,7 +225,7 @@ DRY_RUN=0
 # Preserve the original command line before the parse loop consumes it with
 # 'shift'. The sudo self-elevation below re-execs the script and must forward
 # these; using "$@" after parsing would pass an empty argument list, silently
-# dropping --profile/--pkgWatt/etc. and falling back to the Nominal TDP default.
+# dropping --profile/--pkgWatt/etc. and falling back to the default profile.
 ORIG_ARGS=("$@")
 
 while [[ $# -gt 0 ]]; do
@@ -248,6 +254,11 @@ while [[ $# -gt 0 ]]; do
 		*) echo "Error: unknown option '$1'" >&2; usage >&2; exit 1 ;;
 	esac
 done
+
+if [[ -z "$PROFILE" && -z "$WATTS" ]]; then
+	PROFILE="BalancedHigh"
+	echo "No profile or --pkgWatt given; defaulting to profile BalancedHigh."
+fi
 
 # ---- Resolve a named profile (if given) ------------------------------------
 # A named preset sets the package (PkgWatt) target, so it cannot be combined

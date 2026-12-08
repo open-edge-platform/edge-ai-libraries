@@ -38,11 +38,11 @@ help:
 
 build-deps:
 	if [[ $$EUID -ne 0 ]]; then
-		echo "ERROR: the build-deps target must be run as root (e.g. sudo make build-deps)." >&2
+		echo "ERROR: the build-deps target must be run as root" >&2
 		exit 1
 	fi
 	apt-get update
-	apt-get install -y $(LPMD_BUILD_DEPS)
+	apt-get install -y $(LPMD_BUILD_DEPS) lintian
 
 lint:
 	shellcheck -S warning $(SCRIPTS) $(MAINT_SCRIPTS)
@@ -89,6 +89,18 @@ deb: lpmd
 	# Maintainer scripts
 	install -m 0755 $(MAINT_SCRIPTS) $(STAGE)/DEBIAN/
 
+	# Debian docs: copyright and changelog
+	mkdir -p $(STAGE)/usr/share/doc/$(PKG_NAME)
+	install -m 0644 packaging/copyright $(STAGE)/usr/share/doc/$(PKG_NAME)/copyright
+	printf '%s\n' \
+		"$(PKG_NAME) ($(VERSION)-$(REVISION)) UNRELEASED; urgency=medium" \
+		"" \
+		"  * Power and thermal tuning toolset for Intel edge platforms." \
+		"" \
+		" -- $(MAINTAINER)  $$(date -R)" \
+		| gzip -9n > $(STAGE)/usr/share/doc/$(PKG_NAME)/changelog.Debian.gz
+	chmod 0644 $(STAGE)/usr/share/doc/$(PKG_NAME)/changelog.Debian.gz
+
 	# Normalize modes
 	find $(STAGE) -type d -exec chmod 0755 {} +
 	find $(STAGE)$(INSTALL_DIR)/.agents -type f -exec chmod 0644 {} +
@@ -107,6 +119,7 @@ deb: lpmd
 		"Package: $(PKG_NAME)" \
 		"Version: $(VERSION)-$(REVISION)" \
 		"Maintainer: $(MAINTAINER)" \
+		"Section: utils" \
 		"Priority: optional" \
 		"Architecture: $(ARCH)" \
 		"Depends: thermald, dbus, $$SHLIBS" \
@@ -126,7 +139,7 @@ check-deb:
 	dpkg-deb --info dist/$(DEB)
 	dpkg-deb --contents dist/$(DEB)
 
-	lintian --suppress-tags dir-or-file-in-opt dist/$(DEB) || true
+	lintian --suppress-tags dir-or-file-in-opt,maintainer-script-calls-systemctl,dbus-policy-in-etc,no-manual-page dist/$(DEB)
 
 clean:
 	rm -rf build dist
