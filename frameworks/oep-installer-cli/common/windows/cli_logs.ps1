@@ -1,10 +1,18 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 Set-StrictMode -Version 2.0
-$script:ActLoggerConsoleState = $null
-$script:ActLoggerInterrupted = $false
-$script:ActDashboardHeartbeatType = $null
-$script:ActProgressWindowType = $null
+
+function InitializeActLoggerState {
+    if ($null -eq (Get-Variable -Name ActLoggerConsoleState -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:ActLoggerConsoleState = $null
+    }
+    if ($null -eq (Get-Variable -Name ActLoggerInterrupted -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:ActLoggerInterrupted = $false
+    }
+    if ($null -eq (Get-Variable -Name ActDashboardHeartbeatType -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:ActDashboardHeartbeatType = $null
+    }
+}
 
 function NewActProgressSnapshot {
     param(
@@ -507,6 +515,7 @@ function UpdateActProgressWindow {
 }
 
 function InitializeDashboardHeartbeat {
+    InitializeActLoggerState
     if ($null -ne $script:ActDashboardHeartbeatType) { return }
 
     $source = @'
@@ -842,6 +851,7 @@ function ActLoggerShowInterrupted {
         [string]$ProjectPath
     )
 
+    InitializeActLoggerState
     $terminalState = $script:ActLoggerConsoleState
     if ($null -ne $script:ActDashboardHeartbeatType) {
         $script:ActDashboardHeartbeatType::Stop()
@@ -938,6 +948,7 @@ function ActSequentialLogs {
     )
 
     begin {
+        InitializeActLoggerState
         if (-not (Test-Path -LiteralPath $ProjectPath)) {
             [void](New-Item -ItemType Directory -Path $ProjectPath -Force)
         }

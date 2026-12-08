@@ -1,5 +1,4 @@
 Set-StrictMode -Version 2.0
-$script:EnsureTmpRootPath = $null
 
 function EnsureTmpSetAccess {
     param(
@@ -69,6 +68,9 @@ function EnsureTmpfile {
 }
 
 function EnsureTmpInit {
+    if ($null -eq (Get-Variable -Name EnsureTmpRootPath -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:EnsureTmpRootPath = $null
+    }
     if (-not [string]::IsNullOrEmpty($script:EnsureTmpRootPath) -and (Test-Path -LiteralPath $script:EnsureTmpRootPath)) {
         return $script:EnsureTmpRootPath
     }

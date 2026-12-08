@@ -488,6 +488,7 @@ function ActHelper {
         [string[]]$Arguments
     )
 
+    InitializeActLoggerState
     $parts = $ActDescriptor.Split(',')
     $actName = $parts[0]
 
