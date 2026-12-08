@@ -31,4 +31,4 @@ export APP_BACKEND_URL="http://video-summary-accuracy-analyzer:9000/v1/eval"
 
 # Container image coordinates. Override REGISTRY/TAG to pull different images.
 export REGISTRY="${REGISTRY:-intel/}"
-export TAG="${TAG:-latest}"
+export TAG="${TAG:-2026.3.0}"
