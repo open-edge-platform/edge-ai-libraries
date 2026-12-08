@@ -20,8 +20,8 @@ debian_90_install_edge_workloads_and_benchmarks () {
     echo "Edge-workloads-and-benchmarks is installed." >&2
   else
     ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}"
-    ensure_disk_size 16000  # 16 GB
     ensure_ram_size 14680064  # 14 GiB
+    ensure_disk_size 16000  # 16 GB
 
     echo "@@STEP Cloning repository"
     ensure_git_clone "$workspace" $version $repository

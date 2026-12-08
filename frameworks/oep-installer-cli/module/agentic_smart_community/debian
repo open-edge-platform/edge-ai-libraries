@@ -32,8 +32,8 @@ debian_90_install_agentic_smart_community () {
   if verify_agentic_smart_community && ! ensure_parse_reinstall "$@"; then
     echo "Agentic Smart Community is installed." 1>&2
   else
-    ensure_disk_size 2000
     ensure_ram_size 65011712 33554432 # 62 GiB and 32 GiB
+    ensure_disk_size 2000
     ensure_container_namespace install agentic_smart_community "${used_ports[@]/#/port:}"
 
     ensure_git_export "$workspace" "$version" "$repository" agentic-smart-community
