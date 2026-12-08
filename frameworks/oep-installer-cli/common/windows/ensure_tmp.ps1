@@ -31,16 +31,23 @@ function EnsureTmpSetAccess {
 
 function EnsureTmpdir {
     param(
+        [Parameter(Position = 0)]
         [string]$Prefix,
-        [switch]$AllowAdministrators
+        [Parameter(Position = 1)]
+        [switch]$AllowAdministrators,
+        [Parameter(Position = 2)]
+        [string]$ParentPath
     )
 
-    $basePath = EnsureTmpInit
+    if ([string]::IsNullOrWhiteSpace($ParentPath)) {
+        $ParentPath = Join-Path (EnsureProjectPath) 'tmp'
+    }
+    [void](New-Item -ItemType Directory -Path $ParentPath -Force -ErrorAction Stop)
     $leafName = 'openedge-cli'
     if (-not [string]::IsNullOrEmpty($Prefix)) {
         $leafName = '{0}-{1}' -f $leafName, $Prefix
     }
-    $targetPath = Join-Path $basePath ('{0}-{1}' -f $leafName, [guid]::NewGuid().ToString('N'))
+    $targetPath = Join-Path $ParentPath ('{0}-{1}' -f $leafName, [guid]::NewGuid().ToString('N'))
     [void](New-Item -ItemType Directory -Path $targetPath -Force)
     EnsureTmpSetAccess -Path $targetPath -Directory -AllowAdministrators:$AllowAdministrators
     return $targetPath
@@ -48,14 +55,22 @@ function EnsureTmpdir {
 
 function EnsureTmpfile {
     param(
+        [Parameter(Position = 0)]
         [string]$Prefix,
+        [Parameter(Position = 1)]
         [string]$Suffix,
-        [switch]$AllowAdministrators
+        [Parameter(Position = 2)]
+        [switch]$AllowAdministrators,
+        [Parameter(Position = 3)]
+        [string]$ParentPath
     )
 
-    $basePath = EnsureTmpInit
+    if ([string]::IsNullOrWhiteSpace($ParentPath)) {
+        $ParentPath = Join-Path (EnsureProjectPath) 'tmp'
+    }
+    [void](New-Item -ItemType Directory -Path $ParentPath -Force -ErrorAction Stop)
     $leafName = 'openedge-cli-{0}' -f $Prefix
-    $targetPath = Join-Path $basePath ('{0}.{1}{2}' -f $leafName, [guid]::NewGuid().ToString('N'), $Suffix)
+    $targetPath = Join-Path $ParentPath ('{0}.{1}{2}' -f $leafName, [guid]::NewGuid().ToString('N'), $Suffix)
     [void](New-Item -ItemType File -Path $targetPath)
     try {
         EnsureTmpSetAccess -Path $targetPath -AllowAdministrators:$AllowAdministrators
@@ -63,30 +78,6 @@ function EnsureTmpfile {
     }
     catch {
         Remove-Item -LiteralPath $targetPath -Force -ErrorAction SilentlyContinue
-        throw
-    }
-}
-
-function EnsureTmpInit {
-    if ($null -eq (Get-Variable -Name EnsureTmpRootPath -Scope Script -ErrorAction SilentlyContinue)) {
-        $script:EnsureTmpRootPath = $null
-    }
-    if (-not [string]::IsNullOrEmpty($script:EnsureTmpRootPath) -and (Test-Path -LiteralPath $script:EnsureTmpRootPath)) {
-        return $script:EnsureTmpRootPath
-    }
-
-    $tmpParent = Join-Path (EnsureProjectPath) 'tmp'
-    [void](New-Item -ItemType Directory -Path $tmpParent -Force -ErrorAction Stop)
-    $targetPath = Join-Path $tmpParent ('run.{0}' -f [guid]::NewGuid().ToString('N'))
-    [void](New-Item -ItemType Directory -Path $targetPath -ErrorAction Stop)
-    try {
-        EnsureTmpSetAccess -Path $targetPath -Directory
-        EnsureTrap -CleanupPath $targetPath | Out-Null
-        $script:EnsureTmpRootPath = $targetPath
-        return $targetPath
-    }
-    catch {
-        Remove-Item -LiteralPath $targetPath -Force -Recurse -ErrorAction SilentlyContinue
         throw
     }
 }

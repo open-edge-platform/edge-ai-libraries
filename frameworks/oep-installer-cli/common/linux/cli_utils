@@ -94,7 +94,6 @@ act_find_deps () {
 }
 
 act_helper () {
-  ensure_tmp_init || return 1
   local act_name=${1%%,*}
   local act_text="${1#*,}"
   local sort_options="$2"

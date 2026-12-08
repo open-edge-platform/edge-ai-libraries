@@ -105,7 +105,7 @@ debian_50_install_ros2 () {
     # bootstrap the ROS 2 apt repository via the ros2-apt-source package,
     # which self-configures the apt source list and signing key
     local tmpfile rc=0
-    tmpfile="$(ensure_tmp_file ros2 .deb)" || return 1
+    tmpfile="$(ensure_tmp_file ros2 --suffix=.deb)" || return 1
     ensure_fetch "$ros_deb_src" "$tmpfile" &&
       ensure_apt install -y "$tmpfile" || rc=$?
     rm -f -- "$tmpfile" || { [ "$rc" -ne 0 ] || rc=1; }
