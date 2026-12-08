@@ -39,10 +39,11 @@ def compile_properties() -> dict:
 
 
 from components.tts.kokoro import kokoro_tts  # noqa: E402
+from components.tts.phonon import phonon_tts  # noqa: E402
 from components.tts.openvino import parler_tts, qwen_tts, speecht5  # noqa: E402
 
-# Kokoro runs on onnxruntime (CPU) and is runtime-independent, so it is offered
-# under both runtime lists and selected purely by model name.
-IMPLEMENTATIONS = [kokoro_tts, qwen_tts, parler_tts, speecht5]
+# Kokoro (onnxruntime) and Phonon (ptts) run on the CPU and are runtime-independent,
+# so they are offered under both runtime lists and selected purely by model name.
+IMPLEMENTATIONS = [kokoro_tts, phonon_tts, qwen_tts, parler_tts, speecht5]
 
 __all__ = ["IMPLEMENTATIONS", "compile_properties", "normalize_device"]

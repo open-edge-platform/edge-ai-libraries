@@ -101,6 +101,10 @@ def ensure_model() -> None:
         from utils.ensure_kokoro import ensure_kokoro
         ensure_kokoro()
         return
+    if _is_model(_model_name(), "phonon"):
+        from utils.ensure_phonon import ensure_phonon
+        ensure_phonon(config.models.tts.default_speaker)
+        return
 
     runtime = _runtime()
 
@@ -131,6 +135,9 @@ def get_tts_model_path() -> str:
     if _is_model(_model_name(), "kokoro"):
         from utils.ensure_kokoro import model_dir
         return model_dir()
+    if _is_model(_model_name(), "phonon"):
+        from utils.ensure_phonon import base_dir
+        return base_dir()
     runtime = _runtime()
     safe_name = _model_name().replace("/", "_")
     if runtime == "openvino":
@@ -143,6 +150,9 @@ def resolve_tts_model_source() -> str:
         from utils.ensure_kokoro import model_dir, model_exists
         directory = model_dir()
         return directory if model_exists(directory) else _model_name()
+    if _is_model(_model_name(), "phonon"):
+        from utils.ensure_phonon import model_dir, model_exists
+        return model_dir() if model_exists() else _model_name()
     output_dir = get_tts_model_path()
     runtime = _runtime()
     if runtime == "openvino" and _openvino_model_exists(output_dir):

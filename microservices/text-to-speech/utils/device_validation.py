@@ -24,6 +24,11 @@ def resolve_tts_device(runtime: str, model_name: str, requested_device: str) -> 
             raise ValueError("The configured Kokoro model supports only CPU inference.")
         return device
 
+    if "phonon" in normalized_model:
+        if device != "CPU":
+            raise ValueError("The configured Phonon model supports only CPU inference.")
+        return device
+
     if normalized_runtime == "openvino":
         try:
             import openvino as ov
