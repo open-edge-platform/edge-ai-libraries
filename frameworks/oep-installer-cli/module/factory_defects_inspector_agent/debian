@@ -33,22 +33,21 @@ factory_register_local_mcp () {
     ensure_prop set installed/factory_defects_inspector_agent/mcp_owned true --create || return $?
   fi
   (
-    local temporary_dir temporary_cert
+    local temporary_dir temporary_cert status=1
     umask 077
-    ensure_tmpdir create temporary_dir factory-mcp "$workspace" || exit $?
-    [ -n "$temporary_dir" ] && [ -d "$temporary_dir" ] || exit 1
+    temporary_dir="$(ensure_tmp_dir factory-mcp)" || exit $?
     temporary_cert="$temporary_dir/mcp-cert.pem"
     for attempt in {1..60}; do
       if docker exec nginx_proxy cat /opt/nginx/certs/cert.pem > "$temporary_cert" 2>/dev/null &&
          openssl x509 -in "$temporary_cert" -noout >/dev/null 2>&1; then
-        mv -f "$temporary_cert" "$cert" || exit $?
-        ensure_tmpdir destroy "$temporary_dir" || exit $?
-        exit 0
+        mv -f "$temporary_cert" "$cert" && status=0 || status=$?
+        break
       fi
       sleep 5
     done
-    echo "The local MCP certificate was not available." >&2
-    exit 1
+    [ "$status" -eq 0 ] || echo "The local MCP certificate was not available." >&2
+    rm -rf -- "$temporary_dir" || { [ "$status" -ne 0 ] || status=1; }
+    exit "$status"
   ) || return $?
   (
     source "$agent_dir/agents/hermes.sh"
@@ -125,18 +124,18 @@ debian_95_start_factory_defects_inspector_agent () {
   if [ -n "$(ensure_prop get installed/factory_defects_inspector_agent/webui_path)" ]; then
     echo "@@STEP Starting Hermes WebUI"
     (
-      local temporary_dir output status=0
+      local output status=0
       umask 077
-      ensure_tmpdir create temporary_dir factory-webui || exit $?
-      [ -n "$temporary_dir" ] && [ -d "$temporary_dir" ] || exit 1
-      output="$temporary_dir/webui.log"
-      cd "$workspace/factory-defects-inspector-agent" || exit $?
-      (
-        ensure_service_close_fds
-        HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh start
-      ) < /dev/null > "$output" 2>&1 || status=$?
+      output="$(ensure_tmp_file factory-webui)" || exit $?
+      cd "$workspace/factory-defects-inspector-agent" || status=$?
+      if [ "$status" -eq 0 ]; then
+        (
+          ensure_service_close_fds
+          HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh start
+        ) < /dev/null > "$output" 2>&1 || status=$?
+      fi
       cat "$output"
-      ensure_tmpdir destroy "$temporary_dir" || { [ "$status" -ne 0 ] || status=1; }
+      rm -f -- "$output" || { [ "$status" -ne 0 ] || status=1; }
       exit "$status"
     ) || return $?
   else

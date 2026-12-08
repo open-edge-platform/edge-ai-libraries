@@ -137,16 +137,16 @@ main () {(
             return 3
           }
 
-          local _sdir="" _sdir_secrets
-          ensure_tmpdir create _sdir secrets /dev/shm
-          local _sdir_secrets="$_sdir"/secrets
+          local _sdir_secrets
+          ensure_tmp_init /dev/shm || return 1
+          _sdir_secrets="$(ensure_tmp_file secrets)" || return 1
           (
             umask 077;
             export OEP_GROUP_REEXEC=1
             for e in $(compgen -e | grep -Ev '^BASH_FUNC_|^(SHELLOPTS|BASHOPTS|BASH_ENV|ENV)$'); do
               printf "export %s=%q\n" "$e" "${!e}"
             done > "$_sdir_secrets"
-          ) || { echo "Failed to write secrets" >&2; return 3; }
+          ) || { rm -f -- "$_sdir_secrets"; echo "Failed to write secrets" >&2; return 3; }
           if [[ -n $_run_lock_fd ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
           ensure_sudo setpriv --reuid "$(id -u)" --regid "$(id -g)" --groups "$(id -G "$(id -un)" | tr ' ' ',')" \
             --inh-caps=-all bash -c '
@@ -155,7 +155,7 @@ secrets="$1"; installer_bin="$2"; shift 2
 exec "$installer_bin" "$@"
 ' bash "$_sdir_secrets" "$installer_bin" "${_rest_args[@]}" "${_globals[@]}"
           _rc=$?
-          ensure_tmpdir destroy "$_sdir"
+          rm -f -- "$_sdir_secrets"
           return $_rc
         fi
       fi

@@ -1,0 +1,31 @@
+
+# initialize temporary directory for installer
+# [temporary root directory for installer]
+ensure_tmp_init () {
+  if [ -n "${installer_tmpdir:-}" ] && [ -d "$installer_tmpdir" ] && { [ "$#" -eq 0 ] || [ "${installer_tmpdir%/*}" = "${1%/}" ]; }; then
+    return 0
+  fi
+
+  local tmp_parent tmp_cleanup tmpdir
+  tmp_parent="${1:-$(ensure_project_path)/${installer_name:?}/tmp}"
+  ( umask 077; mkdir -p -- "$tmp_parent" ) || return 1
+  tmpdir="$(mktemp -d "${tmp_parent%/}/run.XXXXXX")" || return 1
+  printf -v tmp_cleanup 'rm -rf -- %q || ensure_sudo rm -rf -- %q' "$tmpdir" "$tmpdir"
+  ensure_trap "$tmp_cleanup" SIGINT EXIT
+  installer_tmpdir="$tmpdir"
+}
+
+# create a temporary directory within the installer temporary directory
+# [prefix for temporary directory]
+ensure_tmp_dir () {
+  mktemp -d "${installer_tmpdir:?}/openedge-cli-${1:-}.XXXXXX"
+}
+
+# create a temporary file within the installer temporary directory
+# [prefix for temporary file] [optional suffix for temporary file]  
+ensure_tmp_file () {
+  local tmpfile
+  tmpfile="$(mktemp --suffix="${2:-}" "${installer_tmpdir:?}/openedge-cli-${1:-}.XXXXXX")" || return 1
+  chmod 600 -- "$tmpfile" || { rm -f -- "$tmpfile"; return 1; }
+  printf '%s\n' "$tmpfile"
+}
