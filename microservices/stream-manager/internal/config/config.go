@@ -35,6 +35,7 @@ type Config struct {
 	StorageDir           string // Override via config.json or SM_DATA_DIR if set.
 	ConcurrentRecorders  int
 	RecordingStorageSize int64 // Bytes allocated to recordings and derived media.
+	FlushRecordedPackets bool  // Write each packet to disk as it is recorded. Turn off to reduce write calls on slow storage.
 }
 
 // Load reads the configuration from config.json (or the file named by SM_CONFIG_FILE),
@@ -46,6 +47,7 @@ func Load() (Config, error) {
 		StorageDir:           DefaultStorageDir,
 		ConcurrentRecorders:  ConcurrentRecorders,
 		RecordingStorageSize: DefaultStorageSize,
+		FlushRecordedPackets: true,
 	}
 
 	// look for config file provided via env var

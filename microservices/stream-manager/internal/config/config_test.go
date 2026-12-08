@@ -47,6 +47,7 @@ func TestLoadDefaults(t *testing.T) {
 		StorageDir:           filepath.Join(home, ".local/share/stream-manager"),
 		ConcurrentRecorders:  15,
 		RecordingStorageSize: int64(DefaultStorageSize),
+		FlushRecordedPackets: true,
 	}
 	if cfg != want {
 		t.Fatalf("defaults: got %+v, want %+v", cfg, want)
@@ -102,7 +103,8 @@ func TestLoadFromConfigFile(t *testing.T) {
 		"BufferLength": 60,
 		"StorageDir": "/srv/sm-storage",
 		"ConcurrentRecorders": 4,
-		"RecordingStorageSize": 6000
+		"RecordingStorageSize": 6000,
+		"FlushRecordedPackets": false
 	}`
 	if err := os.WriteFile(filepath.Join(dir, DefaultConfigFile), []byte(body), 0o600); err != nil {
 		t.Fatal(err)

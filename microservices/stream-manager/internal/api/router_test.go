@@ -61,7 +61,7 @@ func TestStreamRoutes(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	recordings, err := record.NewService(service, metadata, media, 64, 0)
+	recordings, err := record.NewService(service, metadata, media, 64, 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -64,7 +64,7 @@ func run() (errResult error) {
 		return err
 	}
 	defer func() { errResult = errors.Join(errResult, buffers.Close()) }()
-	recordings, err := record.NewService(buffers, metadata, media, cfg.ConcurrentRecorders, 0)
+	recordings, err := record.NewService(buffers, metadata, media, cfg.ConcurrentRecorders, 0, cfg.FlushRecordedPackets)
 	if err != nil {
 		return err
 	}
