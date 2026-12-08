@@ -25,7 +25,7 @@ dependencies = ["numpy>=1.24"]
 
 [project.urls]
 Homepage = "https://github.com/open-edge-platform/edge-ai-libraries"
-Documentation = "https://github.com/open-edge-platform/edge-ai-libraries/tree/main/libraries/sift-extractor"
+Documentation = "https://github.com/open-edge-platform/edge-ai-libraries/tree/release-2026.3.0/libraries/sift-extractor"
 
 [tool.setuptools]
 packages = ["sift_extractor"]

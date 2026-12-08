@@ -5,7 +5,7 @@
 
 # Agent Harness Installer (AHI)
 
-Agent Harness Installer (AHI) is the recommended reference Agent runtime installer which sets up an optimized execution environment for autonomous agents on Intel hardware. AHI installs the chosen Agent harness, sets up the Routing capability, provides Observability options, and the configured Security capabilities. AHI is used across all Agentic blueprint applications in Open Edge Platform with notable examples being [Virtual Security Guard Agent](https://github.com/open-edge-platform/metro-ai-suite/tree/main/virtual-security-guard-agent) in **Metro Suite**, [QSR Store Agent](https://github.com/intel-retail/qsr-agent/tree/main) in **Retail Suite**, and [Factory Defects Inspector Agent](https://github.com/open-edge-platform/manufacturing-ai-suite/tree/main/factory-defects-inspector-agent) in **Manufacturing Suite**.
+Agent Harness Installer (AHI) is the recommended reference Agent runtime installer which sets up an optimized execution environment for autonomous agents on Intel hardware. AHI installs the chosen Agent harness, sets up the Routing capability, provides Observability options, and the configured Security capabilities. AHI is used across all Agentic blueprint applications in Open Edge Platform with notable examples being [Virtual Security Guard Agent](https://github.com/open-edge-platform/metro-ai-suite/tree/release-2026.3.0/virtual-security-guard-agent) in **Metro Suite**, [QSR Store Agent](https://github.com/intel-retail/qsr-agent/tree/release-2026.3.0/) in **Retail Suite**, and [Factory Defects Inspector Agent](https://github.com/open-edge-platform/manufacturing-ai-suite/tree/release-2026.3.0/factory-defects-inspector-agent) in **Manufacturing Suite**.
 
 The following sections provide overview of the major features offered. In addition to the listed features, AHI provides mechanisms to register MCP tools backed with relevant Skills.
 
@@ -15,7 +15,7 @@ AHI offers ease-of-deployment by providing support to deploy one of the followin
 
 | Agent Framework | Verified package |
 | --- | --- |
-| [`openclaw`](https://github.com/openclaw/openclaw) | npm `openclaw`  |
+| [`openclaw`](https://github.com/openclaw/openclaw) | npm `openclaw` |
 | [`hermes`](https://github.com/nousresearch/hermes-agent) | Nous Research's official installer from its repo (pinned installer script from the repo, not npm) |
 | [`deepagents-code`](https://github.com/langchain-ai/deepagents) | `dcode` (Deep Agents Code) in its repo |
 

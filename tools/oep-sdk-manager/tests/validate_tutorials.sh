@@ -364,7 +364,7 @@ echo ""
 # ───────────────────────────────────────────
 echo -e "${CYAN}[9] Selector targets${NC}"
 CONFIG_JS="${DOCS_DIR}/oep-sdk-manager-files/config.js"
-INSTALL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/"
+INSTALL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/"
 EXPECTED_INSTALLERS=(
   "metro-gen-ai-sdk.sh"
   "metro-vision-ai-sdk.sh"

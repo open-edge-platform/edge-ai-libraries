@@ -113,7 +113,7 @@ An empty field is left out, so DL Streamer uses its default, shown as the field 
 
 Keys that the panel does not list are kept when you edit the other fields. The initial variants of
 predefined pipelines are read only, so save your changes as a new variant. See the
-[DL Streamer object tracking guide](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/dev_guide/object_tracking.html)
+[DL Streamer object tracking guide](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer/dev_guide/object_tracking.html)
 for details on each parameter.
 
 ## Step 3. Run in ViPPET
