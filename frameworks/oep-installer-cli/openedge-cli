@@ -137,9 +137,10 @@ main () {(
             return 3
           }
 
-          local _sdir_secrets
-          ensure_tmp_init /dev/shm || return 1
-          _sdir_secrets="$(ensure_tmp_file secrets)" || return 1
+          local _sdir_secrets _sdir_secrets_cleanup
+          _sdir_secrets="$(ensure_tmp_file secrets --parent=/dev/shm)" || return 1
+          printf -v _sdir_secrets_cleanup 'rm -f -- %q' "$_sdir_secrets"
+          ensure_trap "$_sdir_secrets_cleanup" SIGINT EXIT
           (
             umask 077;
             export OEP_GROUP_REEXEC=1
