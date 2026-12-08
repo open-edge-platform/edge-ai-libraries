@@ -132,11 +132,7 @@ debian_95_start_factory_defects_inspector_agent () {
       output="$temporary_dir/webui.log"
       cd "$workspace/factory-defects-inspector-agent" || exit $?
       (
-        local fd
-        for fd in /proc/$BASHPID/fd/*; do
-          fd=${fd##*/}
-          if (( fd > 2 )); then eval "exec $fd>&-"; fi
-        done
+        ensure_service_close_fds
         HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh start
       ) < /dev/null > "$output" 2>&1 || status=$?
       cat "$output"
