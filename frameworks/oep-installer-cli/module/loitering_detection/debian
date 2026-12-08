@@ -28,7 +28,7 @@ debian_90_install_loitering_detection () {
     echo "Loitering detection is installed." >&2
   else
     ensure_disk_size 10000
-    ensure_ports_open install loitering_detection "${used_ports[@]}"
+    ensure_container_namespace install loitering_detection "${used_ports[@]/#/port:}"
 
     # clone the repository
     ensure_git_export "$workspace" $version $repository metro-vision-ai-app-recipe
@@ -36,6 +36,7 @@ debian_90_install_loitering_detection () {
     # setup
     cd "$workspace/metro-vision-ai-app-recipe"
     sed -i 's|curl |curl -f |' loitering-detection/install.sh
+    echo "@@STEP Setting up Loitering Detection"
     ./install.sh loitering-detection-ui $(ensure_ip)
     verify_loitering_detection
   fi
@@ -50,13 +51,13 @@ debian_90_install_loitering_detection () {
 
 debian_90_start_loitering_detection () {
   configure_loitering_detection "$@"
-  ensure_ports_open start loitering_detection "${used_ports[@]}"
-  ensure_container_namespace start loitering_detection $(ensure_container_parse_yaml "$workspace"/metro-vision-ai-app-recipe/docker-compose.yml)
+  ensure_container_namespace start loitering_detection "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/metro-vision-ai-app-recipe/docker-compose.yml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || echo "$device" > "$workspace"/.device
 
   cd "$workspace"/metro-vision-ai-app-recipe
+  echo "@@STEP Starting Loitering Detection"
   docker compose up -d
 
   local start_time=$SECONDS elapsed

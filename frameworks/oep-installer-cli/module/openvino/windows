@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function ConfigureOpenVino {
+    param(
+        [string[]]$Arguments
+    )
+
+    $version = EnsureParseValueOption -Name 'version' -DefaultValue '2026.3.0' -Arguments $Arguments
+
+    if ($version -notmatch '^\d{4}\.\d+\.\d+$') {
+        throw 'OpenVINO version must have the form YYYY.MM.PATCH.'
+    }
+
+    return [pscustomobject]@{
+        Version = $version
+        WingetVersion = '{0}.0' -f $version
+        Id = 'Intel.OpenVINOToolkit.{0}' -f $version
+        OwnershipKey = 'installed/openvino/{0}/owned' -f $version
+    }
+}
+
+function VerifyOpenVino {
+    param(
+        $Package
+    )
+
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        return $false
+    }
+
+    $result = EnsureWinget -ArgumentList @('list', '--id', $Package.Id, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+    if ($result.ExitCode -ne 0) {
+        return $false
+    }
+    return (($result.Output -join "`n") -match [regex]::Escape($Package.Id))
+}
+
+function Windows70InstallOpenvino {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureOpenVino -Arguments $Arguments
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        throw 'winget is not available; install or update App Installer and retry.'
+    }
+
+    Write-Output '@@STEP 5 Checking installed OpenVINO version'
+    $wasInstalled = VerifyOpenVino -Package $package
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    if ($wasInstalled -and -not $reinstall) {
+        Write-Output ('OpenVINO {0} is already installed. Skipping...' -f $package.Version)
+        Write-Output '@@STEP 10 Existing installation found'
+    }
+    else {
+        Write-Output ('@@HIGHLIGHT Installing OpenVINO {0} via Winget' -f $package.Version)
+        $wingetArguments = @('install', '--id', $package.Id, '--exact', '--version', $package.WingetVersion, '--scope', 'user', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        if ($reinstall) {
+            $wingetArguments += '--force'
+        }
+        Write-Output ('@@STEP 20 Installing OpenVINO {0} with Winget' -f $package.Version)
+        if (-not $wasInstalled) {
+            EnsureProp -Operation Set -Key $package.OwnershipKey -Value $package.Id
+        }
+        $result = EnsureWinget -ArgumentList $wingetArguments
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        $installExitCode = $result.ExitCode
+        if ($installExitCode -ne 0) {
+            throw ('Winget failed to install OpenVINO {0}.' -f $package.Version)
+        }
+        Write-Output '@@STEP 60 Verifying OpenVINO installation'
+        if (-not (VerifyOpenVino -Package $package)) {
+            throw ('Winget completed but OpenVINO {0} was not detected.' -f $package.Version)
+        }
+        Write-Output ('OpenVINO {0} installed successfully.' -f $package.Version)
+    }
+    Write-Output '@@STEP 100 Installation complete'
+}
+
+function Windows70RemoveOpenvino {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureOpenVino -Arguments $Arguments
+    if ((EnsureProp -Operation Get -Key $package.OwnershipKey) -ne $package.Id) {
+        Write-Output ('OpenVINO {0} was not installed by the OEP installer. Leaving it unchanged.' -f $package.Version)
+        return
+    }
+    if (-not (VerifyOpenVino -Package $package)) {
+        EnsureProp -Operation Remove -Key $package.OwnershipKey
+        Write-Output ('OpenVINO {0} is already absent.' -f $package.Version)
+        return
+    }
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        throw 'winget is not available; cannot remove OpenVINO installed by the OEP installer.'
+    }
+
+    $wingetArguments = @('uninstall', '--id', $package.Id, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+    $result = EnsureWinget -ArgumentList $wingetArguments
+    foreach ($line in $result.Output) {
+        if ($null -ne $line) { Write-Output ([string]$line) }
+    }
+    if ($result.ExitCode -ne 0) {
+        throw ('Winget failed to remove OpenVINO {0}.' -f $package.Version)
+    }
+    EnsureProp -Operation Remove -Key $package.OwnershipKey
+}
+
+function Windows70SbomOpenvino {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureOpenVino -Arguments $Arguments
+    EnsureSbomFormat -Key 'component' -Values @('openvino')
+    EnsureSbomFormat -Key 'pkg-list' -Values @($package.Id)
+}

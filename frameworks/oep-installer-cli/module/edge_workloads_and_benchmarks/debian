@@ -19,7 +19,7 @@ debian_90_install_edge_workloads_and_benchmarks () {
   if verify_edge_workloads_and_benchmarks && ! ensure_parse_reinstall "$@"; then
     echo "Edge-workloads-and-benchmarks is installed." >&2
   else
-    ensure_ports_open install edge_workloads_and_benchmarks "${used_ports[@]}"
+    ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}"
     ensure_disk_size 16000  # 16 GB
     ensure_ram_size 14680064  # 14 GiB
 
@@ -43,7 +43,7 @@ debian_90_install_edge_workloads_and_benchmarks () {
 
 debian_90_start_edge_workloads_and_benchmarks () {
   configure_edge_workloads_and_benchmarks "$@"
-  ensure_ports_open start edge_workloads_and_benchmarks "${used_ports[@]}"
+  ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}"
 
   cd "$workspace"
 
@@ -73,9 +73,7 @@ debian_90_start_edge_workloads_and_benchmarks () {
   echo "@@STEP Serving report"
   local host_ip="$(ensure_ip)"
   (
-    for fd in /proc/$BASHPID/fd/*; do
-      fd=${fd##*/}; (( fd > 2 )) && eval "exec $fd>&-"
-    done 2>/dev/null
+    ensure_service_close_fds
     cd tools/html
     python3 -u -m http.server ${used_ports[0]} --bind $host_ip > serve.log 2>&1
   ) < /dev/null > /dev/null 2>&1 &

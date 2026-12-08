@@ -36,7 +36,7 @@ debian_90_install_digital_signage () {
   else
     ensure_disk_size 25000
     echo "@@STEP Stopping conflict apps"
-    ensure_ports_open install digital_signage "${used_ports[@]}"
+    ensure_container_namespace install digital_signage "${used_ports[@]/#/port:}"
 
     echo "@@STEP Cloning repository"
     ensure_git_export "$workspace" "$version" "$repository"
@@ -65,10 +65,10 @@ EOF
 
 debian_90_start_digital_signage () {
   configure_digital_signage "$@"
-  ensure_ports_open start digital_signage "${used_ports[@]}"
-  ensure_container_namespace start digital_signage $(ensure_container_parse_yaml "$workspace"/docker-compose.yml)
+  ensure_container_namespace start digital_signage "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/docker-compose.yml)
 
   cd "$workspace"
+  echo "@@STEP Starting Digital Signage"
   make up
 
   echo "@@HIGHLIGHT UI: https://$(ensure_ip):${used_ports[0]}"

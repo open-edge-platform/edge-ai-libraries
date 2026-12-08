@@ -23,9 +23,10 @@ metadata:
 data:
   init-script.sh: |-
     #!/bin/bash
+    set -e
     model=$0
     weight_format=$1
-    pip3 install -r https://raw.githubusercontent.com/openvinotoolkit/model_server/refs/heads/releases/2026/3/demos/common/export_models/requirements.txt
+    pip3 install "jinja2==3.1.6" -r https://raw.githubusercontent.com/openvinotoolkit/model_server/refs/heads/releases/2026/5/demos/common/export_models/requirements.txt
     
     # Log in to Hugging Face using the provided token
     hf auth login --token $2
@@ -36,7 +37,7 @@ data:
     else
         echo "Failed to log in to Hugging Face. Please check your token and try again."
     fi
-    curl https://raw.githubusercontent.com/openvinotoolkit/model_server/refs/heads/releases/2026/3/demos/common/export_models/export_model.py -o export_model.py
+    curl https://raw.githubusercontent.com/openvinotoolkit/model_server/refs/heads/releases/2026/5/demos/common/export_models/export_model.py -o export_model.py
     mkdir models
     python export_model.py text_generation --source_model "${model}" --weight-format "${weight_format}" --config_file_path models/config.json --model_repository_path models --target_device CPU
     
@@ -62,7 +63,7 @@ spec:
         fsGroup: 0
       initContainers:
         - name: init-script
-          image: "python:3.10.12"
+          image: "python:3.11.18"
           command:
               - /bin/sh
               - -c

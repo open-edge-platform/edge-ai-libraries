@@ -1,0 +1,280 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function ConfigureDlstreamer {
+    param(
+        [string[]]$Arguments
+    )
+
+    $version = EnsureParseValueOption -Name 'version' -DefaultValue '2026.2.0' -Arguments $Arguments
+    $releases = @{
+        '2026.2.0' = @{
+            Url = 'https://github.com/open-edge-platform/dlstreamer/releases/download/v2026.2.0/dlstreamer-2026.2.0-win64.exe'
+            Sha256 = 'b9ac4401682b71f330aa48e73044b768e5d7f4d12ccc096a7f080a88f15118f6'
+        }
+    }
+    if (-not $releases.ContainsKey($version)) {
+        throw ('DL Streamer {0} has no verified Windows release asset. Supported versions: {1}' -f $version, (($releases.Keys | Sort-Object) -join ', '))
+    }
+
+    return [pscustomobject]@{
+        Version = $version
+        InstallerUrl = $releases[$version].Url
+        InstallerSha256 = $releases[$version].Sha256
+        InstallDirectory = Join-Path $env:ProgramFiles 'Intel/dlstreamer'
+        OwnershipKey = 'installed/dlstreamer/{0}/owned' -f $version
+        ModelRepo = 'https://raw.githubusercontent.com/dlstreamer/pipeline-zoo-models/ee73878abc6fb6d864e59a5cd80016de4fc1d194'
+        ObjectDetectionModel = 'yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8'
+        ObjectDetectionModelProc = 'yolov5m-640_INT8/yolo-v5.json'
+        ObjectClassificationModel = 'efficientnet-b0_INT8/FP16-INT8/efficientnet-b0'
+    }
+}
+
+function VerifyDlstreamer {
+    param(
+        $Package
+    )
+
+    $registryPath = 'HKLM:\SOFTWARE\Intel\dlstreamer'
+    if (-not (Test-Path -LiteralPath $registryPath)) {
+        return $false
+    }
+
+    try {
+        $installed = Get-ItemProperty -LiteralPath $registryPath -ErrorAction Stop
+    }
+    catch {
+        return $false
+    }
+
+    if ([string]$installed.Version -ne $Package.Version) {
+        return $false
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$installed.InstallDir)) {
+        return $false
+    }
+
+    $Package.InstallDirectory = [string]$installed.InstallDir
+    return (Test-Path -LiteralPath (Join-Path $Package.InstallDirectory 'scripts/setup_dls_env.ps1') -PathType Leaf)
+}
+
+function TestDlstreamerPipeline {
+    param(
+        [string[]]$Arguments,
+        $Package
+    )
+
+    if (-not (EnsureParseOption -Option '--validate' -Arguments $Arguments)) {
+        return
+    }
+    if (-not (VerifyDlstreamer -Package $Package)) {
+        throw ('DL Streamer {0} must be installed before validation.' -f $Package.Version)
+    }
+
+    $gstreamerRoot = [Environment]::GetEnvironmentVariable('GSTREAMER_1_0_ROOT_MSVC_X86_64', 'Process')
+    if ([string]::IsNullOrWhiteSpace($gstreamerRoot)) {
+        $gstreamerRoot = [Environment]::GetEnvironmentVariable('GSTREAMER_1_0_ROOT_MSVC_X86_64', 'Machine')
+    }
+    if ([string]::IsNullOrWhiteSpace($gstreamerRoot)) {
+        $gstreamerRoot = [Environment]::GetEnvironmentVariable('GSTREAMER_1_0_ROOT_MSVC_X86_64', 'User')
+    }
+    if ([string]::IsNullOrWhiteSpace($gstreamerRoot)) {
+        $gstreamerRegistryPath = 'HKLM:\SOFTWARE\GStreamer1.0\x86_64'
+        if (Test-Path -LiteralPath $gstreamerRegistryPath) {
+            $gstreamerRoot = [string](Get-ItemProperty -LiteralPath $gstreamerRegistryPath -Name InstallDir -ErrorAction SilentlyContinue).InstallDir
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($gstreamerRoot)) {
+        throw 'GStreamer MSVC x64 was not found. Reinstall DL Streamer with the GStreamer component enabled.'
+    }
+
+    $gstreamerBin = Join-Path $gstreamerRoot 'bin'
+    $dlstreamerBin = Join-Path $Package.InstallDirectory 'bin'
+    $gstLaunch = Join-Path $gstreamerBin 'gst-launch-1.0.exe'
+    if (-not (Test-Path -LiteralPath $gstLaunch -PathType Leaf)) {
+        throw ('GStreamer launcher not found: {0}' -f $gstLaunch)
+    }
+
+    $env:DLSTREAMER_DIR = $Package.InstallDirectory
+    $env:GST_PLUGIN_PATH = $dlstreamerBin
+    $env:PATH = (@($dlstreamerBin, $gstreamerBin) + @($env:PATH -split ';' | Where-Object { $_ })) -join ';'
+
+    $workspace = EnsureProjectPath -Name 'dlstreamer'
+    $modelsRoot = Join-Path $workspace 'models'
+    $objectDetectionModel = $Package.ObjectDetectionModel -replace '/', [System.IO.Path]::DirectorySeparatorChar
+    $objectClassificationModel = $Package.ObjectClassificationModel -replace '/', [System.IO.Path]::DirectorySeparatorChar
+    $objectDetectionPath = Join-Path $modelsRoot $objectDetectionModel
+    $objectDetectionProcPath = '{0}.json' -f $objectDetectionPath
+    $objectClassificationPath = Join-Path $modelsRoot $objectClassificationModel
+    $objectDetectionPipelinePath = $objectDetectionPath -replace '\\', '/'
+    $objectDetectionProcPipelinePath = $objectDetectionProcPath -replace '\\', '/'
+    $objectClassificationPipelinePath = $objectClassificationPath -replace '\\', '/'
+
+    $modelFiles = @(
+        [pscustomobject]@{ RelativeUrl = 'storage/yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8.bin'; Destination = '{0}.bin' -f $objectDetectionPath },
+        [pscustomobject]@{ RelativeUrl = 'storage/yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8.xml'; Destination = '{0}.xml' -f $objectDetectionPath },
+        [pscustomobject]@{ RelativeUrl = 'storage/yolov5m-640_INT8/yolo-v5.json'; Destination = $objectDetectionProcPath },
+        [pscustomobject]@{ RelativeUrl = 'storage/efficientnet-b0_INT8/FP16-INT8/efficientnet-b0.bin'; Destination = '{0}.bin' -f $objectClassificationPath },
+        [pscustomobject]@{ RelativeUrl = 'storage/efficientnet-b0_INT8/FP16-INT8/efficientnet-b0.xml'; Destination = '{0}.xml' -f $objectClassificationPath }
+    )
+
+    $modelProgress = 10
+    foreach ($modelFile in $modelFiles) {
+        if (Test-Path -LiteralPath $modelFile.Destination -PathType Leaf) { continue }
+        [void](New-Item -ItemType Directory -Path (Split-Path -Parent $modelFile.Destination) -Force)
+        Write-Output ('@@STEP {0} Downloading {1}' -f $modelProgress, (Split-Path -Leaf $modelFile.Destination))
+        $previousProgressPreference = $ProgressPreference
+        try {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri ('{0}/{1}' -f $Package.ModelRepo, $modelFile.RelativeUrl) -OutFile $modelFile.Destination -UseBasicParsing -ErrorAction Stop
+        }
+        finally {
+            $ProgressPreference = $previousProgressPreference
+        }
+        if (-not (Test-Path -LiteralPath $modelFile.Destination -PathType Leaf) -or ((Get-Item -LiteralPath $modelFile.Destination).Length -eq 0)) {
+            throw ('Failed to download DL Streamer validation asset: {0}' -f $modelFile.RelativeUrl)
+        }
+        $modelProgress = [Math]::Min(40, $modelProgress + 6)
+    }
+
+    $devices = New-Object System.Collections.ArrayList
+    [void]$devices.Add('CPU')
+    if (@(EnsureParseDevice -Pattern 'Intel').Count -gt 0) {
+        [void]$devices.Add('GPU')
+    }
+    if (@(Get-CimInstance -ClassName Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\bNPU\b|AI Boost|Neural Processing' }).Count -gt 0) {
+        [void]$devices.Add('NPU')
+    }
+
+    $validated = New-Object System.Collections.ArrayList
+    for ($deviceIndex = 0; $deviceIndex -lt $devices.Count; $deviceIndex++) {
+        $device = [string]$devices[$deviceIndex]
+        $deviceProgress = 45 + [int][Math]::Floor(50 * $deviceIndex / $devices.Count)
+        Write-Output ('@@STEP {0} Validating pipeline on {1}' -f $deviceProgress, $device)
+        Write-Output ('Validating DL Streamer detection and classification on {0}...' -f $device)
+        $pipelineArguments = @(
+            '-e',
+            'videotestsrc', 'num-buffers=150', '!',
+            'video/x-raw,format=BGRx,width=640,height=640', '!',
+            'gvadetect', ('model={0}.xml' -f $objectDetectionPipelinePath), ('model_proc={0}' -f $objectDetectionProcPipelinePath), ('device={0}' -f $device), '!',
+            'gvainference', ('model={0}.xml' -f $objectClassificationPipelinePath), ('device={0}' -f $device), '!',
+            'gvafpscounter', '!', 'fakesink', 'sync=false'
+        )
+        $pipelineState = [pscustomobject]@{ SawFps = $false }
+        & $gstLaunch @pipelineArguments 2>&1 | ForEach-Object {
+            $line = [string]$_
+            if ($line -match 'FpsCounter\(last.*sec\): total=') { $pipelineState.SawFps = $true }
+            Write-Output $line
+        }
+        $pipelineExitCode = $LASTEXITCODE
+        if (($pipelineExitCode -eq 0) -and $pipelineState.SawFps) {
+            [void]$validated.Add(('{0} ok' -f $device))
+        }
+        else {
+            [void]$validated.Add(('{0} failed' -f $device))
+        }
+    }
+
+    Write-Output ('@@HIGHLIGHT Validation: {0}' -f ($validated -join ' '))
+    if (@($validated | Where-Object { $_ -like '* failed' }).Count -gt 0) {
+        throw 'DL Streamer pipeline validation failed on one or more devices.'
+    }
+    Write-Output '@@STEP 100 Validation complete'
+}
+
+function Windows75InstallDlstreamer {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureDlstreamer -Arguments $Arguments
+    EnsureDiskSpace -MinimumGigabytes 15 | Out-Null
+    $wasInstalled = VerifyDlstreamer -Package $package
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+
+    if ($wasInstalled -and -not $reinstall) {
+        Write-Output ('DL Streamer {0} is already installed. Skipping...' -f $package.Version)
+    }
+    else {
+        $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'dlstreamer' -AllowAdministrators
+        try {
+            $installerPath = Join-Path $temporaryDirectory ('dlstreamer-{0}-win64.exe' -f $package.Version)
+            Write-Output ('@@HIGHLIGHT Installing DL Streamer {0} from the official release' -f $package.Version)
+            Write-Output ('@@STEP 10 Downloading DL Streamer {0}' -f $package.Version)
+            $previousProgressPreference = $ProgressPreference
+            try {
+                $ProgressPreference = 'SilentlyContinue'
+                Invoke-WebRequest -Uri $package.InstallerUrl -OutFile $installerPath -UseBasicParsing -ErrorAction Stop
+            }
+            finally {
+                $ProgressPreference = $previousProgressPreference
+            }
+            if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+                throw 'DL Streamer installer download did not produce a file.'
+            }
+            $actualHash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            if ($actualHash -ne $package.InstallerSha256) {
+                throw ('DL Streamer installer SHA-256 mismatch. Expected {0}, got {1}.' -f $package.InstallerSha256, $actualHash)
+            }
+
+            Write-Output ('@@STEP 45 Installing DL Streamer {0}' -f $package.Version)
+            $installerArguments = @('/S', '/TYPE=Typical', ('/D={0}' -f $package.InstallDirectory))
+            EnsureProp -Operation Set -Key $package.OwnershipKey -Value $package.InstallDirectory
+            $installerResult = EnsureSudo -FilePath $installerPath -ArgumentList $installerArguments
+            foreach ($line in $installerResult.Output) { Write-Output ([string]$line) }
+            if ($installerResult.ExitCode -ne 0) {
+                throw ('DL Streamer installer failed with exit code {0}.' -f $installerResult.ExitCode)
+            }
+            Write-Output '@@STEP 85 Verifying DL Streamer installation'
+            if (-not (VerifyDlstreamer -Package $package)) {
+                throw ('DL Streamer {0} did not register a valid installation.' -f $package.Version)
+            }
+        }
+        finally {
+            EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null
+        }
+        Write-Output ('DL Streamer {0} installed successfully.' -f $package.Version)
+    }
+
+    TestDlstreamerPipeline -Arguments $Arguments -Package $package
+    if (-not (EnsureParseOption -Option '--validate' -Arguments $Arguments)) {
+        Write-Output '@@STEP 100 Installation complete'
+    }
+    Write-Output ('@@HIGHLIGHT shell env @{0}/scripts/setup_dls_env.ps1' -f $package.InstallDirectory)
+    Write-Output ('@@HIGHLIGHT samples @{0}/samples' -f $package.InstallDirectory)
+}
+
+function Windows75RemoveDlstreamer {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureDlstreamer -Arguments $Arguments
+    $ownedInstallDirectory = EnsureProp -Operation Get -Key $package.OwnershipKey
+    if ([string]::IsNullOrWhiteSpace($ownedInstallDirectory)) {
+        Write-Output ('DL Streamer {0} was not installed by the OEP installer. Leaving it unchanged.' -f $package.Version)
+        return
+    }
+
+    $uninstallerPath = Join-Path $ownedInstallDirectory 'Uninstall.exe'
+    if (-not (Test-Path -LiteralPath $uninstallerPath -PathType Leaf)) {
+        throw ('DL Streamer uninstaller was not found: {0}' -f $uninstallerPath)
+    }
+    $uninstallerResult = EnsureSudo -FilePath $uninstallerPath -ArgumentList @('/S')
+    foreach ($line in $uninstallerResult.Output) { Write-Output ([string]$line) }
+    if ($uninstallerResult.ExitCode -ne 0) {
+        throw ('DL Streamer uninstaller failed with exit code {0}.' -f $uninstallerResult.ExitCode)
+    }
+    EnsureProp -Operation Remove -Key $package.OwnershipKey
+}
+
+function Windows75SbomDlstreamer {
+    param(
+        [string[]]$Arguments
+    )
+
+    $package = ConfigureDlstreamer -Arguments $Arguments
+    EnsureSbomFormat -Key 'component' -Values @('dlstreamer')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('dlstreamer-{0}-win64.exe' -f $package.Version)
+}
