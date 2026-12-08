@@ -48,8 +48,5 @@ This directory contains shared helpers for OEP installer components. Refer to th
 | [`EnsureTmpdir`](windows/ensure_tmpdir.ps1), [`EnsureTrap`](windows/ensure_trap.ps1) | Manage temporary files and cleanup. |
 | [`EnsureWinget`, `EnsureWingetGetInstalledScope`, `EnsureWingetRefreshPath`](windows/ensure_winget.ps1) | Run Winget and manage its installation scope and PATH. |
 
-`EnsureContainerNamespace -Operation start -Name my_component -Resources @('port:80', 'port:443')` records resources and stops known conflicting modules before rechecking the ports. Windows currently supports only `port:` resources.
-
-
 
 
