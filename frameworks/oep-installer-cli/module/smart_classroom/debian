@@ -55,11 +55,9 @@ debian_90_install_smart_classroom () {
 
 debian_90_start_smart_classroom () {
   configure_smart_classroom "$@"
-  ensure_ports_open start smart_classroom "${used_ports[@]}"
-
   echo "@@STEP Checking for conflict"
   cd "$workspace"/smart-classroom/Linux
-  ensure_container_namespace start smart_classroom $(ensure_container_parse_yaml --project=smart-classroom docker/docker-compose.yml docker/docker-compose.gpu.yml)
+  ensure_container_namespace start smart_classroom "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml --project=smart-classroom docker/docker-compose.yml docker/docker-compose.gpu.yml)
 
   echo "@@STEP Starting app"
   docker compose --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.gpu.yml up -d --wait --wait-timeout=$health_timeout

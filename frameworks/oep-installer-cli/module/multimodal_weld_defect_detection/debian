@@ -78,7 +78,7 @@ debian_90_install_multimodal_weld_defect_detection () {
       ensure_disk_size 15000
       ensure_ram_size 14680064 # 14 GiB
     fi
-    ensure_ports_open install multimodal_weld_defect_detection "${used_ports[@]}"
+    ensure_container_namespace install multimodal_weld_defect_detection "${used_ports[@]/#/port:}"
 
     ensure_git_export "$workspace" "$version" "$repository" industrial-edge-insights-multimodal
     cd "$workspace"/industrial-edge-insights-multimodal
@@ -116,8 +116,7 @@ debian_90_start_multimodal_weld_defect_detection () {
   if [ "$weld_mcp" = true ]; then
     [ -f "$weld_env_file" ] || { echo "Missing weld environment: $weld_env_file" >&2; return 1; }
   fi
-  ensure_ports_open start multimodal_weld_defect_detection "${used_ports[@]}" || return $?
-  ensure_container_namespace start multimodal_weld_defect_detection $(ensure_container_parse_yaml "$workspace"/industrial-edge-insights-multimodal/docker-compose*.yml) || return $?
+  ensure_container_namespace start multimodal_weld_defect_detection "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/industrial-edge-insights-multimodal/docker-compose*.yml) || return $?
 
   local device="$(ensure_parse_device --devices=cpu,gpu "$@")"
   [[ " ${*,,} " != *" --${device} "* ]] || configure_multimodal_weld_defect_detection_device $device

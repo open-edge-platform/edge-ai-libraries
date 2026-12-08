@@ -5,18 +5,26 @@ ensure_container_namespace () {
   local name="${2:?}"
   shift 2
 
+  local c
+  for c in "$@"; do
+    if [[ "$c" == port:* ]] && ! command -v ss > /dev/null; then
+      printf "${red}Missing ss on the system${reset}\n" >&2
+      return 1
+    fi
+  done
+
   case "$act_name" in
   install) ensure_prop set installed/$name/containers "$*" ;;
   start) ensure_prop set started/$name/containers "$*" ;;
   esac
 
   local container_resources=(
-    $(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/')
-    $(docker network ls --format '{{.Name}}' | sed 's/^/net:/')
-    $(docker volume ls --format '{{.Name}}'  | sed 's/^/vol:/')
-    $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}')
+    $(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true)
+    $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true)
+    $(docker volume ls --format '{{.Name}}'  2> /dev/null | sed 's/^/vol:/' || true)
+    $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true)
   )
-  local c stopper mname mpath
+  local stopper mname mpath
   for c in "$@"; do
     [[ " ${container_resources[*]} " = *" $c "* ]] || continue
 
@@ -31,10 +39,10 @@ ensure_container_namespace () {
     done
 
     container_resources=(
-      $(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/')
-      $(docker network ls --format '{{.Name}}' | sed 's/^/net:/')
-      $(docker volume ls --format '{{.Name}}'  | sed 's/^/vol:/')
-      $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}')
+      $(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true)
+      $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true)
+      $(docker volume ls --format '{{.Name}}'  2> /dev/null | sed 's/^/vol:/' || true)
+      $(ss -Hltun 2> /dev/null | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true)
     )
     [[ " ${container_resources[*]} " = *" $c "* ]] || continue
 
