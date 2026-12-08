@@ -36,7 +36,7 @@ You can either build on host or build a container image:
 To build the application, you need to run the build command with some linker flags for smaller binaries and to set some essential build-time variables:
 
 ```bash
-go build -ldflags "-s -w -X main.Version=$(git describe --tags) -X main.BuildNumber=$(git rev-list --count HEAD -- .) -X main.BuildDate=$(date +%Y-%m-%dT%H:%M:%S%z)" -o ./bin/stream-manager ./cmd/api-server
+go build -ldflags "-s -w -X main.Version=2026.3.0 -X main.BuildNumber=$(git rev-list --count HEAD -- .) -X main.BuildDate=$(date +%Y-%m-%dT%H:%M:%S%z)" -o ./bin/stream-manager ./cmd/api-server
 ```
 
 This is should build the application binary in ./bin/stream-manager.
@@ -49,7 +49,7 @@ There is a `Dockerfile` provided for building the Docker container image in root
 2. Build the docker image using the provided name and tag and the required build args:
 
 ```bash
-docker build --build-arg VERSION=$(git describe --tags) --build-arg BUILD_NUMBER=$(git rev-list --count HEAD -- .) -t <image-name>:<tag> .
+docker build --build-arg VERSION=2026.3.0 --build-arg BUILD_NUMBER=$(git rev-list --count HEAD -- .) -t <image-name>:<tag> .
 ```
 
 This should build the Docker image with the specified name and tag.
@@ -207,7 +207,7 @@ Following is the guidelines regarding the directory structure of the documentati
 #### Get started Guide
 
 - This file `get-started.md` lives in `docs/user-guide` directory.
-- It tells you all possible details of setting up and using the application, like a simple user manual of an appliance. This does not include the building guidelines and assumes that application is present as an image in a public repository `intel/stream-manager:2026.3.0-rc1`. Use this information to instruct user to pull and use this image to run the application. Add details about overriding `config.json` and using volume mount or bind-mount for letting the application persist media and database files.
+- It tells you all possible details of setting up and using the application, like a simple user manual of an appliance. This does not include the building guidelines and assumes that application is present as an image in a public repository `intel/stream-manager:2026.3.0`. Use this information to instruct user to pull and use this image to run the application. Add details about overriding `config.json` and using volume mount or bind-mount for letting the application persist media and database files.
 
 #### API Reference Guide
 

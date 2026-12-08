@@ -12,11 +12,10 @@ and build records for FFmpeg dependencies and the base image.
 Use the source image for your application release.
 
 > [!NOTE]
-> Replace `RELEASE_TAG` with the application release tag.
 > Use the same release tag for the source image and the application image.
 
 ```bash
-source_image_tag='RELEASE_TAG'
+source_image_tag='2026.3.0'
 docker pull "intel/stream-manager-sources:$source_image_tag"
 cid=$(docker create --platform linux/amd64 "intel/stream-manager-sources:$source_image_tag" /not-executed)
 mkdir -p stream-manager-sources
