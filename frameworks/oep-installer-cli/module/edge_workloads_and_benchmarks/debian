@@ -19,9 +19,9 @@ debian_90_install_edge_workloads_and_benchmarks () {
   if verify_edge_workloads_and_benchmarks && ! ensure_parse_reinstall "$@"; then
     echo "Edge-workloads-and-benchmarks is installed." >&2
   else
-    ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}"
     ensure_ram_size 14680064  # 14 GiB
     ensure_disk_size 16000  # 16 GB
+    ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}"
 
     echo "@@STEP Cloning repository"
     ensure_git_clone "$workspace" $version $repository
@@ -43,8 +43,6 @@ debian_90_install_edge_workloads_and_benchmarks () {
 
 debian_90_start_edge_workloads_and_benchmarks () {
   configure_edge_workloads_and_benchmarks "$@"
-  ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}"
-
   cd "$workspace"
 
   echo "@@STEP Downloading collateral"
@@ -62,6 +60,7 @@ debian_90_start_edge_workloads_and_benchmarks () {
       ensure_disk_size 128000 || return $?
     }
   fi
+  ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}"
   echo "@@STEP Downloading for $mode"
   cd "$workspace/workloads/$mode"
   make collateral
