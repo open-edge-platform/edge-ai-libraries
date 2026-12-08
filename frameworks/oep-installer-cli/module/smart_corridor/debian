@@ -55,7 +55,7 @@ debian_90_install_smart_corridor () {
     echo "Smart Corridor is installed." >&2
   else
     ensure_disk_size 10000
-    ensure_ports_open install smart_corridor "${used_ports[@]}"
+    ensure_container_namespace install smart_corridor "${used_ports[@]/#/port:}"
     ensure_git_export "$workspace" "$version" "$repository" metro-vision-ai-app-recipe
 
     local recipe="$workspace/metro-vision-ai-app-recipe"
@@ -78,10 +78,8 @@ debian_90_install_smart_corridor () {
 debian_90_start_smart_corridor () {
   configure_smart_corridor "$@"
   verify_smart_corridor || return 1
-  ensure_ports_open start smart_corridor "${used_ports[@]}"
-
   local recipe="$workspace/metro-vision-ai-app-recipe"
-  ensure_container_namespace start smart_corridor $(ensure_container_parse_yaml "$recipe/docker-compose.yml")
+  ensure_container_namespace start smart_corridor "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$recipe/docker-compose.yml")
 
   cd "$recipe"
   export SUPASS="$(< smart-corridor/src/secrets/supass)"

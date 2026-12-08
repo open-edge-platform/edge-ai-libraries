@@ -2568,11 +2568,17 @@ configure_uv ()
 }
 ensure_agent_configured () 
 { 
-    local agent="$1";
-    command -v "$agent" > /dev/null 2>&1 || { 
+    local agent="$1" config_file missing=0;
+    shift;
+    command -v "$agent" > /dev/null 2>&1 || missing=1;
+    for config_file in "$@";
+    do
+        [ -f "$config_file" ] || missing=1;
+    done;
+    if [ "$missing" -ne 0 ]; then
         local delay=30;
         echo "@@ATTENTION @@BR";
-        echo "@@ATTENTION ${agent^^} INSTALLATION REQUIRED";
+        echo "@@ATTENTION ${agent^^} SETUP REQUIRED";
         echo "@@ATTENTION @@BR";
         echo "@@ATTENTION Install and configure $agent and";
         echo "@@ATTENTION RUN $installer_name resume";
@@ -2580,8 +2586,8 @@ ensure_agent_configured ()
         echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s ";
         echo "@@ATTENTION @@BR";
         sleep $delay;
-        return 3
-    }
+        return 3;
+    fi
 }
 ensure_columns () 
 { 
@@ -2625,15 +2631,20 @@ ensure_container_namespace ()
     local act_name="${1:?}";
     local name="${2:?}";
     shift 2;
+    local property;
     case "$act_name" in 
         install)
-            ensure_prop set installed/$name/containers "$*"
+            property="installed/$name/containers"
         ;;
         start)
-            ensure_prop set started/$name/containers "$*"
+            property="started/$name/containers"
+        ;;
+        *)
+            printf "${red}Unsupported operation: %s${reset}\n" "$act_name" 1>&2;
+            return 1
         ;;
     esac;
-    local container_resources=($(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/') $(docker network ls --format '{{.Name}}' | sed 's/^/net:/') $(docker volume ls --format '{{.Name}}' | sed 's/^/vol:/') $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}'));
+    local container_resources=($(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true) $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true) $(docker volume ls --format '{{.Name}}' 2> /dev/null | sed 's/^/vol:/' || true) $(ss -Hltun 2> /dev/null | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true));
     local c stopper mname mpath;
     for c in "$@";
     do
@@ -2650,11 +2661,17 @@ ensure_container_namespace ()
             ( set -e;
             $stopper "$mname" -- ) 1>&2 || true;
         done;
-        container_resources=($(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/') $(docker network ls --format '{{.Name}}' | sed 's/^/net:/') $(docker volume ls --format '{{.Name}}' | sed 's/^/vol:/') $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}'));
+        container_resources=($(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true) $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true) $(docker volume ls --format '{{.Name}}' 2> /dev/null | sed 's/^/vol:/' || true) $(ss -Hltun 2> /dev/null | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true));
         [[ " ${container_resources[*]} " = *" $c "* ]] || continue;
         printf "${red}%s is occupied${reset}\n%s\n" "$c" "${container_resources[*]}" 1>&2;
         return 3;
-    done
+    done;
+    local resources="$(ensure_prop get "$property")";
+    for c in "$@";
+    do
+        [[ " $resources " = *" $c "* ]] || resources="${resources:+$resources }$c";
+    done;
+    ensure_prop set "$property" "$resources"
 }
 ensure_container_parse_yaml () 
 { 
@@ -3140,47 +3157,6 @@ ensure_parse_value_option ()
     done;
     echo "$value"
 }
-ensure_ports_open () 
-{ 
-    local act_name="${1:?}";
-    local name="${2:?}";
-    shift 2;
-    case "$act_name" in 
-        install)
-            ensure_prop set installed/$name/ports "$*"
-        ;;
-        start)
-            ensure_prop set started/$name/ports "$*"
-        ;;
-    esac;
-    if command -v ss > /dev/null; then
-        local port out stopper mname mpath;
-        for port in $*;
-        do
-            out="$(ss -Hltun "sport = :$port")";
-            [ -n "$out" ] || continue;
-            printf "${red}Port %s is occupied${reset}\n" "$port" 1>&2;
-            for mpath in $(ensure_prop find "installed/*/ports") $(ensure_prop find "started/*/ports");
-            do
-                [[ " $(ensure_prop get $mpath) " = *" $port "* ]] || continue;
-                mname="${mpath#*/}";
-                mname="${mname%/*}";
-                stopper="${_act_cache_functions[stop_$mname]:-}";
-                [ -n "$stopper" ] || continue;
-                printf "${red}Stopping $mname to release port %s${reset}\n" "$port" 1>&2;
-                ( set -e;
-                $stopper "$mname" -- ) 1>&2 || true;
-            done;
-            out="$(ss -Hltun "sport = :$port")";
-            [ -n "$out" ] || continue;
-            printf "${red}Port %s is occupied${reset}\n%s\n" "$port" "$out" 1>&2;
-            return 3;
-        done;
-    else
-        printf "${red}Missing ss on the system${reset}\n" 1>&2;
-        return 1;
-    fi
-}
 ensure_project_path () 
 { 
     echo "$HOME/.local/open-edge-platform"
@@ -3294,6 +3270,16 @@ ensure_sbom_format ()
         ;;
     esac
 }
+ensure_service_close_fds () 
+{ 
+    [ -d "/proc/$BASHPID/fd" ] || return 0;
+    local fd;
+    for fd in /proc/$BASHPID/fd/*;
+    do
+        fd=${fd##*/};
+        (( fd > 2 )) && eval "exec $fd>&-" || true;
+    done > /dev/null 2>&1
+}
 ensure_skills () 
 { 
     local op="$1";
@@ -3344,11 +3330,7 @@ ensure_sudo ()
             if [ -z "$pid" ] || ! kill -0 "$pid" 2> /dev/null; then
                 ( set +e;
                 trap - ERR EXIT INT TERM;
-                for fd in /proc/$BASHPID/fd/*;
-                do
-                    fd=${fd##*/};
-                    (( fd > 2 )) && eval "exec $fd>&-";
-                done 2> /dev/null;
+                ensure_service_close_fds;
                 while kill -0 $ppid 2> /dev/null; do
                     sudo -n -v < /dev/null > /dev/null 2>&1 || sudo -n true < /dev/null > /dev/null 2>&1 || break;
                     sleep 60;
@@ -3976,7 +3958,7 @@ install_geti ()
     else
         ensure_disk_size 20000;
         ensure_ram_size 14680064;
-        ensure_ports_open install geti "${used_ports[@]}";
+        ensure_container_namespace install geti "${used_ports[@]/#/port:}";
         echo "@@STEP Pulling image";
         docker pull $image_name;
         echo "@@STEP Installing skills";
@@ -4090,8 +4072,7 @@ remove_geti ()
 start_geti () 
 { 
     configure_geti "$@";
-    ensure_ports_open start geti "${used_ports[@]}";
-    ensure_container_namespace start geti geti-app;
+    ensure_container_namespace start geti "${used_ports[@]/#/port:}" name:geti-app;
     mkdir -p "$workspace"/geti-data;
     docker run --rm --name geti-app -d -v "$workspace"/geti-data:/application/data:rw -e HOST=0.0.0.0 -e PORT=${used_ports[0]} -p ${used_ports[0]}:${used_ports[0]} -e http_proxy -e https_proxy -e no_proxy -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY $([ ! -d /dev/dri ] || echo "--device /dev/dri:/dev/dri") --group-add $(getent group render | cut -d: -f3 || echo 992) --group-add $(id -g) --shm-size 8g $image_name;
     echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}";

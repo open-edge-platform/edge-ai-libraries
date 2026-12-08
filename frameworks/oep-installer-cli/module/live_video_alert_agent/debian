@@ -43,7 +43,7 @@ debian_90_install_live_video_alert_agent () {
     echo "Live Video Alert Agent is installed." >&2
   else
     ensure_disk_size 15000
-    ensure_ports_open install live_video_alert_agent "${used_ports[@]}"
+    ensure_container_namespace install live_video_alert_agent "${used_ports[@]/#/port:}"
 
     # clone the repository
     ensure_git_clone "$workspace" $version $repository live-video-analysis/live-video-alert-agent
@@ -60,8 +60,7 @@ debian_90_install_live_video_alert_agent () {
 
 debian_90_start_live_video_alert_agent () {
   configure_live_video_alert_agent "$@"
-  ensure_ports_open start live_video_alert_agent "${used_ports[@]}"
-  ensure_container_namespace start live_video_alert_agent $(ensure_container_parse_yaml "$workspace"/live-video-analysis/live-video-alert-agent/docker/*.yml)
+  ensure_container_namespace start live_video_alert_agent "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/live-video-analysis/live-video-alert-agent/docker/*.yml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_live_video_alert_agent_device "${device^^}"

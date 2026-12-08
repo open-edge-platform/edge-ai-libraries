@@ -104,14 +104,14 @@ debian_90_install_uncrewed_aerial_vehicle_vision_analytics () {
   sed -i "s|^HOST_IP=.*|HOST_IP=$(ensure_ip)|" .env || return $?
   local used_ports=()
   resolve_uncrewed_aerial_vehicle_vision_analytics_ports || return $?
-  ensure_ports_open install uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]}" || return $?
+  ensure_container_namespace install uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]/#/port:}" || return $?
   local detection="$app_dir/resources/models/yolo11s/yolo11s_openvino_model/yolo11s"
   local caption="$app_dir/resources/ov_models/gpu/InternVL2-1B"
   if [[ ! -f "$detection.xml" || ! -f "$detection.bin" ]]; then
     make model ACCEPT_LICENSE=y || return $?
   fi
   if ! compgen -G "$caption/*.xml" >/dev/null || ! compgen -G "$caption/*.bin" >/dev/null; then
-    ensure_container_namespace install uncrewed_aerial_vehicle_vision_analytics "name:${MODEL_DOWNLOAD_EPHEMERAL_CONTAINER_NAME:-model-download-ephemeral}" || true
+    ensure_container_namespace install uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]/#/port:}" "name:${MODEL_DOWNLOAD_EPHEMERAL_CONTAINER_NAME:-model-download-ephemeral}" || true
     make vlm-model VLM_DEVICE=GPU ACCEPT_LICENSE=y || return $?
   fi
   if ! verify_uncrewed_aerial_vehicle_vision_analytics_models; then
@@ -188,8 +188,7 @@ debian_90_start_uncrewed_aerial_vehicle_vision_analytics () {
   else
     resolve_uncrewed_aerial_vehicle_vision_analytics_ports || return $?
   fi
-  ensure_ports_open start uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]}" || return $?
-  ensure_container_namespace start uncrewed_aerial_vehicle_vision_analytics $(ensure_container_parse_yaml docker-compose-pymavlink.yml) || true
+  ensure_container_namespace start uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml docker-compose-pymavlink.yml) || return $?
   make pymav-up || return $?
   local check attempt ready
   for check in services pipelines; do

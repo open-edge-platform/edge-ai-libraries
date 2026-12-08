@@ -1,11 +1,13 @@
 #   Ubuntu 22.04 (jammy) -> ROS 2 Humble
 #   Ubuntu 24.04 (noble) -> ROS 2 Jazzy
+#   Ubuntu 26.04 (resolute) -> ROS 2 Lyrical
 # https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/robotics-ai-suite/robotics/gsg_robot/index.html
 configure_ros2 () {
   case "$VERSION_CODENAME" in
   jammy) ros_distro=humble ;;
   noble) ros_distro=jazzy ;;
-  *)     ros_distro=jazzy ;;
+  resolute) ros_distro=lyrical ;;
+  *) echo "ROS 2 is not supported on $VERSION_CODENAME" >&2; return 3 ;;
   esac
 }
 
@@ -41,19 +43,31 @@ configure_osrf_gazebo_ros2 () {
   osrf_key=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg
   osrf_entry="deb [signed-by=$osrf_key] https://$osrf_name/gazebo/$ID-stable $VERSION_CODENAME main"
   osrf_list=/etc/apt/sources.list.d/gazebo-stable.list
+  osrf_gz_pkg=
+  [ "$ros_distro" != jazzy ] || osrf_gz_pkg=gz-harmonic
+  [ "$ros_distro" != lyrical ] || osrf_gz_pkg=gz-jetty
+  osrf_humble_ppa=ppa:openrobotics/gazebo11-gz-cli
 }
 
 ensure_osrf_gazebo_ros2 () {
   configure_osrf_gazebo_ros2
+  if [ "$ros_distro" = humble ] && ! grep -rqs "openrobotics/gazebo11-gz-cli" /etc/apt/sources.list.d/; then
+    ensure_prop set installed/ros2/gazebo11_ppa/owned true
+    ensure_apt_add_repository "$osrf_humble_ppa"
+  fi
   ensure_apt_key "$osrf_key" "$osrf_key_url"
   ensure_apt_source "$osrf_list" "$osrf_entry"
   ensure_apt update -y
-  [ "$ros_distro" != jazzy ] || ensure_apt install -y gz-harmonic || true
+  [ -z "$osrf_gz_pkg" ] || ensure_apt install -y --allow-downgrades "$osrf_gz_pkg" || true
 }
 
 remove_osrf_gazebo_ros2 () {
   configure_osrf_gazebo_ros2
   ensure_rm "$osrf_list" "$osrf_key"
+  if [ "$(ensure_prop get installed/ros2/gazebo11_ppa/owned)" = "true" ]; then
+    ensure_sudo add-apt-repository -y -r "$osrf_humble_ppa" || true
+    ensure_prop remove installed/ros2/gazebo11_ppa/owned
+  fi
 }
 
 sbom_osrf_gazebo_ros2 () {
@@ -63,7 +77,8 @@ sbom_osrf_gazebo_ros2 () {
   ensure_sbom_format key-file "$osrf_key"
   ensure_sbom_format apt-source "$osrf_entry"
   ensure_sbom_format apt-list-file "$osrf_list"
-  ensure_sbom_format pkg-list curl lsb-release gnupg $([ "$ros_distro" != jazzy ] || echo gz-harmonic)
+  [ "$ros_distro" != humble ] || ensure_sbom_format apt-repository "$osrf_humble_ppa"
+  [ -z "$osrf_gz_pkg" ] || ensure_sbom_format pkg-list "$osrf_gz_pkg"
 }
 
 debian_50_profile_ros2 () {

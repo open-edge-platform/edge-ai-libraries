@@ -36,7 +36,7 @@ debian_90_install_live_video_captioning_rag () {
     echo "Live Video Captioning RAG is installed." >&2
   else
     ensure_disk_size 20000
-    ensure_ports_open install live_video_captioning_rag "${used_ports[@]}"
+    ensure_container_namespace install live_video_captioning_rag "${used_ports[@]/#/port:}"
 
     # clone the repository
     ensure_git_clone "$workspace" $version $repository live-video-analysis/live-video-captioning live-video-analysis/live-video-captioning-rag
@@ -65,8 +65,7 @@ debian_90_install_live_video_captioning_rag () {
 
 debian_90_start_live_video_captioning_rag () {
   configure_live_video_captioning_rag "$@"
-  ensure_ports_open start live_video_captioning_rag "${used_ports[@]}"
-  ensure_container_namespace start live_video_captioning_rag $(ensure_container_parse_yaml "$workspace"/live-video-analysis/live-video-captioning-rag/compose.yaml)
+  ensure_container_namespace start live_video_captioning_rag "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/live-video-analysis/live-video-captioning-rag/compose.yaml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_live_video_captioning_rag_device "${device^^}"

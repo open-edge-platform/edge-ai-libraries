@@ -23,7 +23,7 @@ debian_90_install_teacher_assistant_claw_demo () {
     echo "Teacher assistant claw demo is installed." >&2
   else
     ensure_disk_size 10000
-    ensure_ports_open install teacher_assistant_claw_demo "${used_ports[@]}"
+    ensure_container_namespace install teacher_assistant_claw_demo "${used_ports[@]/#/port:}"
 
     # clone the repository
     echo "@@STEP Cloning repository"
