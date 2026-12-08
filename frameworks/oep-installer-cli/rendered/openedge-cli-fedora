@@ -3978,8 +3978,8 @@ install_geti ()
     if verify_geti && ! ensure_parse_reinstall "$@"; then
         echo "Geti is installed." 1>&2;
     else
-        ensure_disk_size 20000;
         ensure_ram_size 14680064;
+        ensure_disk_size 20000;
         ensure_container_namespace install geti "${used_ports[@]/#/port:}";
         echo "@@STEP Pulling image";
         docker pull $image_name;

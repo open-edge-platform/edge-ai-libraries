@@ -6668,8 +6668,8 @@ debian_90_install_agentic_smart_community ()
     if verify_agentic_smart_community && ! ensure_parse_reinstall "$@"; then
         echo "Agentic Smart Community is installed." 1>&2;
     else
-        ensure_disk_size 2000;
         ensure_ram_size 65011712 33554432;
+        ensure_disk_size 2000;
         ensure_container_namespace install agentic_smart_community "${used_ports[@]/#/port:}";
         ensure_git_export "$workspace" "$version" "$repository" agentic-smart-community;
         mkdir -p "${mlvu_workspace%/*}";
@@ -6786,9 +6786,9 @@ debian_90_install_edge_workloads_and_benchmarks ()
     if verify_edge_workloads_and_benchmarks && ! ensure_parse_reinstall "$@"; then
         echo "Edge-workloads-and-benchmarks is installed." 1>&2;
     else
-        ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
-        ensure_disk_size 16000;
         ensure_ram_size 14680064;
+        ensure_disk_size 16000;
+        ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
         echo "@@STEP Cloning repository";
         ensure_git_clone "$workspace" $version $repository;
         cd "$workspace";
@@ -6811,11 +6811,11 @@ debian_90_install_enterprise_data_intelligence ()
     if verify_enterprise_data_intelligence && ! ensure_parse_reinstall "$@"; then
         echo "Enterprise Data Intelligence is installed." 1>&2;
     else
+        ensure_ram_size 65011712 33554432;
         ensure_disk_size 128000 || { 
             ensure_rm "$workspace" || return $?;
             ensure_disk_size 128000 || return $?
         };
-        ensure_ram_size 65011712 33554432;
         ensure_container_namespace install enterprise_data_intelligence "${used_ports[@]/#/port:}";
         echo "@@STEP Cloning Enterprise Data Intelligence";
         ensure_git_export "$metro_workspace" "$version" "$metro_repository" enterprise-data-intelligence;
@@ -7153,14 +7153,14 @@ debian_90_install_multimodal_weld_defect_detection ()
         echo "Multimodal weld defect detection is installed." 1>&2;
     else
         if [ "$weld_mcp" = true ]; then
+            ensure_ram_size 50331648;
             ensure_disk_size 128000 || { 
                 ensure_rm "$workspace" || return $?;
                 ensure_disk_size 128000 || return $?
             };
-            ensure_ram_size 50331648;
         else
-            ensure_disk_size 15000;
             ensure_ram_size 14680064;
+            ensure_disk_size 15000;
         fi;
         ensure_container_namespace install multimodal_weld_defect_detection "${used_ports[@]/#/port:}";
         ensure_git_export "$workspace" "$version" "$repository" industrial-edge-insights-multimodal;
@@ -7388,8 +7388,8 @@ debian_90_install_real_time_scene_understanding ()
     if verify_real_time_scene_understanding && ! ensure_parse_reinstall "$@"; then
         echo "Live Video Captioning is installed." 1>&2;
     else
-        ensure_disk_size 64000;
         ensure_ram_size 14680064;
+        ensure_disk_size 64000;
         ensure_container_namespace install real_time_scene_understanding "${used_ports[@]/#/port:}";
         ensure_git_clone "$workspace" $version $repository live-video-analysis/real-time-scene-understanding;
         cd "$workspace"/live-video-analysis/real-time-scene-understanding;
@@ -7432,8 +7432,8 @@ debian_90_install_smart_classroom ()
     if verify_smart_classroom && ! ensure_parse_reinstall "$@"; then
         echo "Smart classroom is installed" 1>&2;
     else
-        ensure_disk_size 50000;
         ensure_ram_size 31457280;
+        ensure_disk_size 50000;
         echo "@@STEP Cloning Repository";
         ensure_git_export "$workspace" "$version" "$repository" smart-classroom/Linux;
         ensure_git_export "$workspace/smart-classroom/Linux/edge-ai-libraries" "$version_libs" "$repository_libs" microservices/audio-analyzer microservices/model-download;
@@ -7620,8 +7620,8 @@ debian_90_install_smart_traffic_intersection_agent ()
     if verify_smart_traffic_intersection_agent && ! ensure_parse_reinstall "$@"; then
         echo "Smart Traffic Intersection Agent is installed." 1>&2;
     else
-        ensure_disk_size 16000;
         ensure_ram_size 52428800;
+        ensure_disk_size 16000;
         ensure_container_namespace install smart_traffic_intersection_agent "${used_ports[@]/#/port:}";
         ensure_git_export "$workspace" "$version" "$repository" smart-traffic-intersection-agent;
         cd "$workspace"/smart-traffic-intersection-agent;
@@ -7782,8 +7782,8 @@ debian_90_install_uav_mission_compute_sdk ()
             echo "UAV Mission Compute SDK requires Ubuntu 24.04." 1>&2;
             return 3;
         fi;
-        ensure_disk_size 20000 || return $?;
         ensure_ram_size 14680064 || return $?;
+        ensure_disk_size 20000 || return $?;
         uav_mission_compute_sdk_checkout || return $?;
         local source_commit;
         source_commit="$(git -C "$source_path" rev-parse HEAD)" || return $?;
@@ -7953,8 +7953,8 @@ debian_90_install_wind_turbine_anomaly_detection ()
     if verify_wind_turbine_anomaly_detection && ! ensure_parse_reinstall "$@"; then
         echo "Wind turbine anomaly detection is installed." 1>&2;
     else
-        ensure_disk_size 64000;
         ensure_ram_size 14680064;
+        ensure_disk_size 64000;
         ensure_container_namespace install wind_turbine_anomaly_detection "${used_ports[@]/#/port:}";
         ensure_git_export "$workspace" "$version" "$repository" industrial-edge-insights-time-series;
         cd "$workspace"/industrial-edge-insights-time-series;
@@ -8575,7 +8575,6 @@ debian_90_start_dine_in ()
 debian_90_start_edge_workloads_and_benchmarks () 
 { 
     configure_edge_workloads_and_benchmarks "$@";
-    ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
     cd "$workspace";
     echo "@@STEP Downloading collateral";
     local mode=media-benchmarks;
@@ -8598,6 +8597,7 @@ debian_90_start_edge_workloads_and_benchmarks ()
             fi;
         fi;
     fi;
+    ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
     echo "@@STEP Downloading for $mode";
     cd "$workspace/workloads/$mode";
     make collateral;
@@ -12581,8 +12581,8 @@ install_geti ()
     if verify_geti && ! ensure_parse_reinstall "$@"; then
         echo "Geti is installed." 1>&2;
     else
-        ensure_disk_size 20000;
         ensure_ram_size 14680064;
+        ensure_disk_size 20000;
         ensure_container_namespace install geti "${used_ports[@]/#/port:}";
         echo "@@STEP Pulling image";
         docker pull $image_name;
