@@ -120,13 +120,14 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 	if err := requireLaterFrame(ctx, tl, rec, ts); err != nil {
 		return Media{}, err
 	}
-	frame, keyframe, laterFrameSeen, err := tl.nearestFrame(ctx, ts)
+	frame, keyframe, windowPackets, err := tl.nearestFrame(ctx, ts)
 	if err != nil {
 		return Media{}, err
 	}
 	frameTS := tl.wall(frame.PTS)
-	if !laterFrameSeen {
-		if err := requireLaterFrame(ctx, tl, rec, frameTS); err != nil {
+	farthestCandidate := ts.Add(absDuration(frameTS.Sub(ts)))
+	if !tl.decodedAfter(windowPackets, farthestCandidate) {
+		if err := requireLaterFrame(ctx, tl, rec, farthestCandidate); err != nil {
 			return Media{}, err
 		}
 	}
@@ -257,8 +258,8 @@ func (s *Service) retrievableRecording(ctx context.Context, id string) (model.Re
 	return rec, nil
 }
 
-// requireLaterFrame rejects a live recording with no frame after ts, which
-// may still be partly written.
+// requireLaterFrame rejects a live recording that has no packet decoded after
+// ts, because frames up to ts may be missing or partly written.
 func requireLaterFrame(ctx context.Context, tl *timeline, rec model.Recording, ts time.Time) error {
 	if rec.State != "recording" {
 		return nil

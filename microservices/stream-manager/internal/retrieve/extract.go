@@ -38,8 +38,11 @@ var nearestWindows = []time.Duration{nearestWindow, 10 * nearestWindow, SearchLi
 // laterFrameWindows are how far after a time a later frame is looked for.
 var laterFrameWindows = []time.Duration{nearestWindow, SearchLimit}
 
+// packet holds the display time (PTS) and decode time (DTS) of a frame. Frames
+// are written in DTS order, so with B-frames a later PTS can be written first.
 type packet struct {
 	PTS int64
+	DTS int64
 	Key bool
 }
 
@@ -99,12 +102,12 @@ func (tl *timeline) window(ctx context.Context, from, to time.Time) ([]packet, e
 }
 
 // nearestFrame finds the frame closest to ts, the earlier one on a tie, the
-// keyframe it decodes from, and whether the searched window holds a later frame.
-func (tl *timeline) nearestFrame(ctx context.Context, ts time.Time) (packet, packet, bool, error) {
+// keyframe it decodes from, and the packets of the window it searched.
+func (tl *timeline) nearestFrame(ctx context.Context, ts time.Time) (packet, packet, []packet, error) {
 	for i, half := range nearestWindows {
 		packets, err := tl.window(ctx, ts.Add(-half), ts.Add(half))
 		if err != nil {
-			return packet{}, packet{}, false, err
+			return packet{}, packet{}, nil, err
 		}
 		best, found := packet{}, false
 		for _, p := range packets {
@@ -120,23 +123,26 @@ func (tl *timeline) nearestFrame(ctx context.Context, ts time.Time) (packet, pac
 			continue
 		}
 		keyframe, err := tl.keyframeAtOrBefore(ctx, tl.wall(best.PTS), packets)
-		hasLaterFrame := packets[len(packets)-1].PTS > best.PTS
-		return best, keyframe, hasLaterFrame, err
+		return best, keyframe, packets, err
 	}
-	return packet{}, packet{}, false, fmt.Errorf("%w: no frame", ErrBeyondSearchLimit)
+	return packet{}, packet{}, nil, fmt.Errorf("%w: no frame", ErrBeyondSearchLimit)
 }
 
-// hasFrameAfter reports whether any frame exists strictly after ts within SearchLimit.
+// decodedAfter reports whether a packet was decoded after ts. Every frame shown
+// up to ts was written before it, so none of them is missing or half written.
+func (tl *timeline) decodedAfter(packets []packet, ts time.Time) bool {
+	return slices.ContainsFunc(packets, func(p packet) bool { return tl.wall(p.DTS).After(ts) })
+}
+
+// hasFrameAfter reports whether a packet decoded after ts exists within SearchLimit.
 func (tl *timeline) hasFrameAfter(ctx context.Context, ts time.Time) (bool, error) {
 	for _, window := range laterFrameWindows {
 		packets, err := tl.window(ctx, ts, ts.Add(window))
 		if err != nil {
 			return false, err
 		}
-		for _, p := range packets {
-			if tl.wall(p.PTS).After(ts) {
-				return true, nil
-			}
+		if tl.decodedAfter(packets, ts) {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -189,7 +195,7 @@ func (tl *timeline) probe(ctx context.Context, interval string) ([]packet, strin
 	//nolint:gosec
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, tl.ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", interval,
-		"-show_entries", "packet=pts,flags:stream=time_base", "-of", "json", tl.path)
+		"-show_entries", "packet=pts,dts,flags:stream=time_base", "-of", "json", tl.path)
 	var stdout bytes.Buffer
 	stderr := &limitedOutput{}
 	cmd.Stdout, cmd.Stderr = &stdout, stderr
@@ -199,6 +205,7 @@ func (tl *timeline) probe(ctx context.Context, interval string) ([]packet, strin
 	var out struct {
 		Packets []struct {
 			PTS   *int64 `json:"pts"`
+			DTS   *int64 `json:"dts"`
 			Flags string `json:"flags"`
 		} `json:"packets"`
 		Streams []struct {
@@ -211,7 +218,8 @@ func (tl *timeline) probe(ctx context.Context, interval string) ([]packet, strin
 	packets := make([]packet, 0, len(out.Packets))
 	for _, p := range out.Packets {
 		if p.PTS != nil {
-			packets = append(packets, packet{PTS: *p.PTS, Key: strings.HasPrefix(p.Flags, "K")})
+			dts := cmp.Or(p.DTS, p.PTS)
+			packets = append(packets, packet{PTS: *p.PTS, DTS: *dts, Key: strings.HasPrefix(p.Flags, "K")})
 		}
 	}
 	return packets, out.Streams[0].TimeBase, nil

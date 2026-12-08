@@ -403,23 +403,53 @@ func TestClipLiveRecording(t *testing.T) {
 	}
 }
 
-// truncatedFixture copies the first part of the fixture, ending inside a TS
-// packet, like a recording that FFmpeg is still writing.
-func truncatedFixture(t *testing.T) string {
+// truncatedFixture copies the first limit bytes of the fixture, like a
+// recording that FFmpeg is still writing.
+func truncatedFixture(t *testing.T, bFrames, limit int) string {
 	t.Helper()
-	data, err := os.ReadFile(fixture(t, 0))
+	data, err := os.ReadFile(fixture(t, bFrames))
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "media.ts")
-	if err := os.WriteFile(path, data[:len(data)*6/10+100], 0o600); err != nil {
+	if err := os.WriteFile(path, data[:limit], 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
 }
 
+// midPacketCut is a byte limit that ends inside a TS packet.
+func midPacketCut(t *testing.T, bFrames, percent int) int {
+	t.Helper()
+	info, err := os.Stat(fixture(t, bFrames))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int(info.Size())*percent/100 + 100
+}
+
+// beforeBFramesCut is a byte limit that holds a frame but not the earlier
+// frames that follow it in the file.
+func beforeBFramesCut(t *testing.T, bFrames int) int {
+	t.Helper()
+	out := strings.Fields(string(run(t, "ffprobe", "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "packet=pts,pos", "-of", "csv=p=0", fixture(t, bFrames))))
+	newestPTS := int64(-1)
+	for i, line := range out {
+		fields := strings.Split(line, ",")
+		pts, _ := strconv.ParseInt(fields[0], 10, 64)
+		pos, _ := strconv.Atoi(fields[1])
+		if i > 60 && pts < newestPTS {
+			return pos
+		}
+		newestPTS = max(newestPTS, pts)
+	}
+	t.Fatal("fixture has no B-frames")
+	return 0
+}
+
 func TestLiveRecordingTruncatedTail(t *testing.T) {
-	env := newEnvWithMedia(t, truncatedFixture(t))
+	env := newEnvWithMedia(t, truncatedFixture(t, 0, midPacketCut(t, 0, 60)))
 	rec := env.addRecording(t, func(r *model.Recording) { r.State, r.EndTS = "recording", nil })
 	tl, err := newTimeline(context.Background(), env.svc.ffprobe, env.media, fixtureStart)
 	if err != nil {
@@ -450,6 +480,84 @@ func TestLiveRecordingTruncatedTail(t *testing.T) {
 	}
 	if _, err := env.svc.Clip(context.Background(), rec.RecordingID, frameTS(0), lastTS.Sub(frameTS(0)), "mp4"); !errors.Is(err, ErrNotCovered) {
 		t.Fatalf("clip ending at the truncated tail: got %v, want ErrNotCovered", err)
+	}
+}
+
+// TestLiveMatchesFinished checks that anything served from a growing file is
+// the same as what the finished file serves, with and without B-frames.
+func TestLiveMatchesFinished(t *testing.T) {
+	ctx := context.Background()
+	cuts := []struct {
+		name    string
+		bFrames int
+		limit   func(t *testing.T) int
+	}{
+		{"bframes=0 mid packet 40%", 0, func(t *testing.T) int { return midPacketCut(t, 0, 40) }},
+		{"bframes=2 mid packet 70%", 2, func(t *testing.T) int { return midPacketCut(t, 2, 70) }},
+		{"bframes=2 before the B-frames", 2, func(t *testing.T) int { return beforeBFramesCut(t, 2) }},
+	}
+	for _, cut := range cuts {
+		{
+			bFrames := cut.bFrames
+			t.Run(cut.name, func(t *testing.T) {
+				finished := newEnv(t, bFrames)
+				finishedRec := finished.addRecording(t)
+				live := newEnvWithMedia(t, truncatedFixture(t, bFrames, cut.limit(t)))
+				liveRec := live.addRecording(t, func(r *model.Recording) { r.State, r.EndTS = "recording", nil })
+				tl, err := newTimeline(ctx, live.svc.ffprobe, live.media, fixtureStart)
+				if err != nil {
+					t.Fatal(err)
+				}
+				packets, err := tl.window(ctx, fixtureStart, fixtureEnd)
+				if err != nil {
+					t.Fatal(err)
+				}
+				present := map[int]bool{}
+				lastIndex := 0
+				for _, p := range packets {
+					n := int((tl.wall(p.PTS).Sub(fixtureStart)*fixtureFPS + time.Second/2) / time.Second)
+					present[n] = true
+					lastIndex = max(lastIndex, n)
+				}
+				served, missing := 0, 0
+				for n := lastIndex - 10; n <= lastIndex+1; n++ {
+					if !present[n] {
+						missing++
+					}
+					edge := frameTS(n)
+					for _, offset := range []time.Duration{-10 * time.Millisecond, 0, 10 * time.Millisecond} {
+						ts := edge.Add(offset)
+						got, err := live.svc.Frame(ctx, liveRec.RecordingID, ts, "jpeg", "nearest")
+						if err != nil {
+							continue
+						}
+						served++
+						want, err := finished.svc.Frame(ctx, finishedRec.RecordingID, ts, "jpeg", "nearest")
+						if err != nil {
+							t.Fatal(err)
+						}
+						if !got.Result.StartTS.Equal(want.Result.StartTS) {
+							t.Errorf("frame at %s: live served %s, finished serves %s", ts.Format("05.000"),
+								got.Result.StartTS.Format("05.000"), want.Result.StartTS.Format("05.000"))
+						}
+					}
+					start := frameTS(0)
+					got, err := live.svc.Clip(ctx, liveRec.RecordingID, start, edge.Sub(start), "mp4")
+					if err != nil {
+						continue
+					}
+					served++
+					want, err := finished.svc.Clip(ctx, finishedRec.RecordingID, start, edge.Sub(start), "mp4")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if g, w := probeClip(t, got.Path).frames, probeClip(t, want.Path).frames; g != w {
+						t.Errorf("clip to %s: live has %d frames, finished has %d", edge.Format("05.000"), g, w)
+					}
+				}
+				t.Logf("served %d live requests; %d of the checked frame positions were not yet written", served, missing)
+			})
+		}
 	}
 }
 
