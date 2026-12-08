@@ -21,7 +21,7 @@ import (
 
 const (
 	maxPreEventDuration = 300
-	storageFullDetail   = "recording storage quota reached"
+	storageFullDetail   = "recording storage quota reached; delete recordings or set up scheduled cleanup (see the Recording Cleanup guide)"
 )
 
 // recordingResponse is the API view of a recording.

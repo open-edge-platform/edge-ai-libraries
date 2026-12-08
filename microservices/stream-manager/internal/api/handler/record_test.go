@@ -4,8 +4,10 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -32,6 +34,28 @@ func TestRecordErrors(t *testing.T) {
 		writeRecordError(c, tc.err)
 		if rec.Code != tc.status || errorCode(t, rec) != tc.code {
 			t.Fatalf("%v: got %d %s, want %d %s", tc.err, rec.Code, rec.Body, tc.status, tc.code)
+		}
+	}
+}
+
+func TestStorageFullDetailGivesNextSteps(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for name, write := range map[string]func(*gin.Context){
+		"record":   func(c *gin.Context) { writeRecordError(c, storage.ErrStorageFull) },
+		"retrieve": func(c *gin.Context) { writeRetrieveError(c, storage.ErrStorageFull, false) },
+	} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		write(c)
+		var body struct {
+			Detail string `json:"error_detail"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusInsufficientStorage || !strings.Contains(body.Detail, "delete recordings") ||
+			!strings.Contains(body.Detail, "Recording Cleanup") {
+			t.Fatalf("%s: got %d %q, want 507 with next steps", name, rec.Code, body.Detail)
 		}
 	}
 }

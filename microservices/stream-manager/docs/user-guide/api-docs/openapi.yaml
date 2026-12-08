@@ -310,7 +310,7 @@ paths:
               example:
                 status: 507
                 error_code: storage_full
-                error_detail: recording storage quota reached
+                error_detail: 'recording storage quota reached; delete recordings or set up scheduled cleanup (see the Recording Cleanup guide)'
 
   /records/stop:
     post:
@@ -640,7 +640,7 @@ paths:
               example:
                 status: 507
                 error_code: storage_full
-                error_detail: recording storage quota reached
+                error_detail: 'recording storage quota reached; delete recordings or set up scheduled cleanup (see the Recording Cleanup guide)'
         '503':
           description: Extraction or storage failure.
           content:
@@ -787,7 +787,7 @@ paths:
               example:
                 status: 507
                 error_code: storage_full
-                error_detail: recording storage quota reached
+                error_detail: 'recording storage quota reached; delete recordings or set up scheduled cleanup (see the Recording Cleanup guide)'
         '503':
           description: Extraction or storage failure.
           content:
