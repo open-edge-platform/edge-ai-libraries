@@ -137,9 +137,10 @@ main () {(
             return 3
           }
 
-          local _sdir_secrets
-          ensure_tmp_init /dev/shm || return 1
-          _sdir_secrets="$(ensure_tmp_file secrets)" || return 1
+          local _sdir_secrets _sdir_secrets_cleanup
+          _sdir_secrets="$(ensure_tmp_file secrets --parent=/dev/shm)" || return 1
+          printf -v _sdir_secrets_cleanup 'rm -f -- %q' "$_sdir_secrets"
+          ensure_trap "$_sdir_secrets_cleanup" SIGINT EXIT
           (
             umask 077;
             export OEP_GROUP_REEXEC=1
@@ -413,7 +414,6 @@ act_get ()
 }
 act_helper () 
 { 
-    ensure_tmp_init || return 1;
     local act_name=${1%%,*};
     local act_text="${1#*,}";
     local sort_options="$2";
@@ -6785,35 +6785,31 @@ ensure_sudo ()
 }
 ensure_tmp_dir () 
 { 
-    local tmpdir;
-    tmpdir="$(mktemp -d "${installer_tmp_root:?}/${1:-tmp}.XXXXXX")" || return 1;
+    local prefix="${1:-tmp}" tmp_root tmpdir;
+    shift || true;
+    tmp_root="$(ensure_parse_value_option parent "$@")";
+    tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}";
+    ( umask 077;
+    mkdir -p -- "$tmp_root" ) || return 1;
+    tmpdir="$(mktemp -d "${tmp_root%/}/${prefix}.XXXXXX")" || return 1;
     printf '%s\n' "$tmpdir"
 }
 ensure_tmp_file () 
 { 
-    local tmpfile;
-    tmpfile="$(mktemp --suffix="${2:-tmp}" "${installer_tmp_root:?}/${1:-tmp}.XXXXXX")" || return 1;
+    local prefix="${1:-tmp}" tmp_root suffix tmpfile;
+    shift || true;
+    tmp_root="$(ensure_parse_value_option parent "$@")";
+    tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}";
+    suffix="$(ensure_parse_value_option suffix "$@")";
+    suffix="${suffix:-tmp}";
+    ( umask 077;
+    mkdir -p -- "$tmp_root" ) || return 1;
+    tmpfile="$(mktemp --suffix="$suffix" "${tmp_root%/}/${prefix}.XXXXXX")" || return 1;
     chmod 600 -- "$tmpfile" || { 
         rm -f -- "$tmpfile";
         return 1
     };
     printf '%s\n' "$tmpfile"
-}
-ensure_tmp_init () 
-{ 
-    if [ -n "${installer_tmp_root:-}" ] && [ -d "$installer_tmp_root" ] && { 
-        [ "$#" -eq 0 ] || [ "${installer_tmp_root%/*}" = "${1%/}" ]
-    }; then
-        return 0;
-    fi;
-    local tmp_parent tmp_cleanup tmpdir;
-    tmp_parent="${1:-$(ensure_project_path)/${installer_name:?}/tmp}";
-    ( umask 077;
-    mkdir -p -- "$tmp_parent" ) || return 1;
-    tmpdir="$(mktemp -d "${tmp_parent%/}/run.XXXXXX")" || return 1;
-    printf -v tmp_cleanup 'rm -rf -- %q || ensure_sudo rm -rf -- %q' "$tmpdir" "$tmpdir";
-    ensure_trap "$tmp_cleanup" SIGINT EXIT;
-    installer_tmp_root="$tmpdir"
 }
 ensure_trap () 
 { 
@@ -7256,7 +7252,6 @@ subcommand_list ()
         set -- "${args[@]}";
     fi;
     if [ $sbom -eq 1 ]; then
-        ensure_tmp_init || return 1;
         local -a _option_scope_args=("$@");
         local handles=($(act_find_deps install "$@"));
         if [ ${#handles[*]} -eq 0 ]; then
