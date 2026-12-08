@@ -137,16 +137,16 @@ main () {(
             return 3
           }
 
-          local _sdir="" _sdir_secrets
-          ensure_tmpdir create _sdir secrets /dev/shm
-          local _sdir_secrets="$_sdir"/secrets
+          local _sdir_secrets
+          ensure_tmp_init /dev/shm || return 1
+          _sdir_secrets="$(ensure_tmp_file secrets)" || return 1
           (
             umask 077;
             export OEP_GROUP_REEXEC=1
             for e in $(compgen -e | grep -Ev '^BASH_FUNC_|^(SHELLOPTS|BASHOPTS|BASH_ENV|ENV)$'); do
               printf "export %s=%q\n" "$e" "${!e}"
             done > "$_sdir_secrets"
-          ) || { echo "Failed to write secrets" >&2; return 3; }
+          ) || { rm -f -- "$_sdir_secrets"; echo "Failed to write secrets" >&2; return 3; }
           if [[ -n $_run_lock_fd ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
           ensure_sudo setpriv --reuid "$(id -u)" --regid "$(id -g)" --groups "$(id -G "$(id -un)" | tr ' ' ',')" \
             --inh-caps=-all bash -c '
@@ -155,7 +155,7 @@ secrets="$1"; installer_bin="$2"; shift 2
 exec "$installer_bin" "$@"
 ' bash "$_sdir_secrets" "$installer_bin" "${_rest_args[@]}" "${_globals[@]}"
           _rc=$?
-          ensure_tmpdir destroy "$_sdir"
+          rm -f -- "$_sdir_secrets"
           return $_rc
         fi
       fi
@@ -413,6 +413,7 @@ act_get ()
 }
 act_helper () 
 { 
+    ensure_tmp_init || return 1;
     local act_name=${1%%,*};
     local act_text="${1#*,}";
     local sort_options="$2";
@@ -2877,9 +2878,8 @@ ensure_dnf_remove_package ()
 ensure_fetch () 
 { 
     local url="$1" dest="${2:-?}" html="${3:-}";
-    local rc=1 first tmp_dir i;
-    ensure_tmpdir create tmp_dir fetch || return 1;
-    local tmp_file="$tmp_dir/download";
+    local rc=1 first tmp_file i;
+    tmp_file="$(ensure_tmp_file fetch)" || return 1;
     for i in {1..5};
     do
         [ $i -eq 1 ] || sleep 5;
@@ -2929,7 +2929,7 @@ PY
     else
         echo "ensure_fetch: giving up on $url" 1>&2;
     fi;
-    ensure_tmpdir destroy "$tmp_dir" || true;
+    rm -f -- "$tmp_file" || true;
     return "$rc"
 }
 ensure_git_clone () 
@@ -3297,15 +3297,22 @@ ensure_skills ()
             else
                 local repository="${3:?}";
                 shift 3;
-                local tmpdir p name;
-                ensure_tmpdir create tmpdir skills;
-                ensure_git_export "$tmpdir" "$version" "$repository" "$@";
-                for p in "$@";
-                do
-                    ensure_rm "$HOME/.agents/skills/${p##*/}";
-                    cp -r "$tmpdir/$p" "$HOME"/.agents/skills;
-                done;
-                ensure_tmpdir destroy "$tmpdir";
+                local tmpdir p name rc=0;
+                tmpdir="$(ensure_tmp_dir skills)" || return 1;
+                ensure_git_export "$tmpdir" "$version" "$repository" "$@" || rc=$?;
+                if [ "$rc" -eq 0 ]; then
+                    for p in "$@";
+                    do
+                        ensure_rm "$HOME/.agents/skills/${p##*/}" && cp -r "$tmpdir/$p" "$HOME"/.agents/skills || { 
+                            rc=$?;
+                            break
+                        };
+                    done;
+                fi;
+                rm -rf -- "$tmpdir" || { 
+                    [ "$rc" -ne 0 ] || rc=1
+                };
+                return "$rc";
             fi
         ;;
         remove)
@@ -3366,18 +3373,37 @@ ensure_sudo ()
         fi;
     fi
 }
-ensure_tmpdir () 
+ensure_tmp_dir () 
 { 
-    case "$1" in 
-        create)
-            printf -v $2 "%s" $(mktemp -d ${4:-/tmp}/openedge-cli-${3:-}.XXXXXX);
-            ensure_trap "rm -rf ${!2} || ensure_sudo rm -rf ${!2}" SIGINT EXIT
-        ;;
-        destroy)
-            rm -rf "$2";
-            ensure_trap - SIGINT EXIT
-        ;;
-    esac
+    local tmpdir;
+    tmpdir="$(mktemp -d "${installer_tmp_root:?}/${1:-tmp}.XXXXXX")" || return 1;
+    printf '%s\n' "$tmpdir"
+}
+ensure_tmp_file () 
+{ 
+    local tmpfile;
+    tmpfile="$(mktemp --suffix="${2:-tmp}" "${installer_tmp_root:?}/${1:-tmp}.XXXXXX")" || return 1;
+    chmod 600 -- "$tmpfile" || { 
+        rm -f -- "$tmpfile";
+        return 1
+    };
+    printf '%s\n' "$tmpfile"
+}
+ensure_tmp_init () 
+{ 
+    if [ -n "${installer_tmp_root:-}" ] && [ -d "$installer_tmp_root" ] && { 
+        [ "$#" -eq 0 ] || [ "${installer_tmp_root%/*}" = "${1%/}" ]
+    }; then
+        return 0;
+    fi;
+    local tmp_parent tmp_cleanup tmpdir;
+    tmp_parent="${1:-$(ensure_project_path)/${installer_name:?}/tmp}";
+    ( umask 077;
+    mkdir -p -- "$tmp_parent" ) || return 1;
+    tmpdir="$(mktemp -d "${tmp_parent%/}/run.XXXXXX")" || return 1;
+    printf -v tmp_cleanup 'rm -rf -- %q || ensure_sudo rm -rf -- %q' "$tmpdir" "$tmpdir";
+    ensure_trap "$tmp_cleanup" SIGINT EXIT;
+    installer_tmp_root="$tmpdir"
 }
 ensure_trap () 
 { 
@@ -4209,6 +4235,7 @@ subcommand_list ()
         set -- "${args[@]}";
     fi;
     if [ $sbom -eq 1 ]; then
+        ensure_tmp_init || return 1;
         local -a _option_scope_args=("$@");
         local handles=($(act_find_deps install "$@"));
         if [ ${#handles[*]} -eq 0 ]; then
