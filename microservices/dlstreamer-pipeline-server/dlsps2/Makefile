@@ -16,6 +16,8 @@ RUN_IN_IMAGE = docker run --rm --user root --entrypoint /bin/bash \
 	$(IMAGE) -c
 
 DLSPS_BASE_URL ?= http://localhost:8080
+# Test files or directories run by test-functional
+FUNCTIONAL_TESTS ?= tests/functional
 # Host interpreter with pytest and httpx installed
 PYTHON ?= python3
 
@@ -37,7 +39,7 @@ test:
 
 test-functional:
 	@# Help: Runs functional tests from the host against a deployed server (DLSPS_BASE_URL, default http://localhost:8080)
-	DLSPS_BASE_URL=$(DLSPS_BASE_URL) $(PYTHON) -m pytest tests/functional -q -p no:cacheprovider --tb=short
+	DLSPS_BASE_URL=$(DLSPS_BASE_URL) $(PYTHON) -m pytest $(FUNCTIONAL_TESTS) -q -p no:cacheprovider --tb=short
 
 coverage:
 	@# Help: Runs the unit tests with coverage for src, emitting an HTML report to /tmp/htmlcov-dlsps2

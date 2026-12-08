@@ -13,6 +13,10 @@ import httpx
 import pytest
 
 BASE_URL = os.environ.get("DLSPS_BASE_URL", "http://localhost:8080").rstrip("/")
+# Metrics export tests need the server deployed with telemetry pointing at a Metrics Manager.
+METRICS_URL = os.environ.get("DLSPS_METRICS_URL", "http://localhost:9090").rstrip("/")
+# Must match OTEL_EXPORT_INTERVAL_MILLIS of the deployed server, in seconds.
+METRICS_EXPORT_INTERVAL = float(os.environ.get("DLSPS_METRICS_EXPORT_INTERVAL", "10"))
 
 # Runs until stopped; sync=true paces fakesink at the stream framerate.
 LONG_RUNNING_PIPELINE = "videotestsrc ! fakesink sync=true"
@@ -38,6 +42,32 @@ def client():
 @pytest.fixture
 def unknown_id():
     return str(uuid.uuid4())
+
+
+@pytest.fixture(scope="session")
+def metrics_client():
+    with httpx.Client(base_url=METRICS_URL, timeout=30, trust_env=False) as c:
+        try:
+            c.get("/health").raise_for_status()
+        except httpx.HTTPError as exc:
+            message = f"Metrics Manager is not reachable at {METRICS_URL}: {exc}"
+            # CI sets DLSPS_METRICS_REQUIRED so a broken metrics stack fails the run instead of skipping.
+            if os.environ.get("DLSPS_METRICS_REQUIRED"):
+                pytest.fail(message)
+            pytest.skip(message)
+        yield c
+
+
+@pytest.fixture
+def exported_metric(metrics_client):
+    """Return the points Metrics Manager holds for one pipeline instance and metric, oldest first."""
+
+    def _points(instance_id, name):
+        response = metrics_client.get("/api/v1/metrics", params={"name": name})
+        assert response.status_code == 200, response.text
+        return [m for m in response.json()["metrics"] if m["tags"].get("pipeline_id") == instance_id]
+
+    return _points
 
 
 def wait_for(poll, predicate, timeout=30.0, interval=0.5):

@@ -164,6 +164,75 @@ jobs:
         path: /tmp/dlsps2-compose-${{ matrix.ubuntu_version }}.log
         if-no-files-found: ignore
 
+    # ---------------------------------------- METRICS EXPORT FUNCTIONAL TESTS ---------------------------------
+    - name: Pull Metrics Manager image
+      run: |
+        cd edge-ai-libraries-repo/${{ env.DLSPS2_PATH }}/docker
+        export DLSTREAMER_PIPELINE_SERVER_IMAGE="${DLSPS2_IMAGE}"
+        docker compose --env-file .env --env-file .env.metrics pull metrics-manager
+
+    - name: Start dlsps2 with Metrics Manager
+      env:
+        # The runner has no GPU or NPU: skip hardware telemetry and run unprivileged
+        HARDWARE_TELEMETRY_ENABLED: "false"
+        PRIVILEGED: "false"
+      run: |
+        cd edge-ai-libraries-repo/${{ env.DLSPS2_PATH }}/docker
+        export DLSTREAMER_PIPELINE_SERVER_IMAGE="${DLSPS2_IMAGE}"
+        # /dev/dri does not exist on the runner, and compose refuses to start a container that maps it
+        cat > "${RUNNER_TEMP}/no-gpu.yml" <<'EOF'
+        services:
+          metrics-manager:
+            devices: !reset []
+        EOF
+        docker compose --env-file .env --env-file .env.metrics -f docker-compose.yml -f "${RUNNER_TEMP}/no-gpu.yml" up -d --no-build
+        for _ in $(seq 1 90); do
+          if curl -sf --noproxy '*' http://localhost:8080/openapi.json > /dev/null \
+            && curl -sf --noproxy '*' http://localhost:9090/health > /dev/null; then
+            echo "dlsps2 and Metrics Manager are up"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "dlsps2 or Metrics Manager did not become ready in time" >&2
+        docker compose --env-file .env --env-file .env.metrics -f docker-compose.yml -f "${RUNNER_TEMP}/no-gpu.yml" logs
+        exit 1
+
+    - name: Metrics Export Test dlsps2
+      env:
+        # Fail instead of skip when Metrics Manager cannot be reached
+        DLSPS_METRICS_REQUIRED: "1"
+      run: |
+        cd edge-ai-libraries-repo/${{ env.DLSPS2_PATH }}
+        make test-functional PYTHON=/tmp/dlsps2-func-venv/bin/python FUNCTIONAL_TESTS=tests/functional/test_metrics_export.py | tee /tmp/pytest_metrics_output-dlsps2-${{ matrix.ubuntu_version }}.txt
+
+    - name: Create Metrics Export Test Summary
+      if: always()
+      run: |
+        pytest_output=$(cat /tmp/pytest_metrics_output-dlsps2-${{ matrix.ubuntu_version }}.txt 2>/dev/null || true)
+        summary_line=$(echo "$pytest_output" | grep -E '[0-9]+ (passed|failed|error)' | tail -1 || true)
+        echo "### DLSPS-2.0 Metrics Export Test Completed for commit id ${{ github.sha }} (${{ matrix.ubuntu_version }})" >> $GITHUB_STEP_SUMMARY
+        echo "### Pytest Summary" >> "$GITHUB_STEP_SUMMARY"
+        echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+        echo "${summary_line:-no summary line found in pytest output}" >> "$GITHUB_STEP_SUMMARY"
+        echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Collect dlsps2 and Metrics Manager logs
+      if: always()
+      run: |
+        cd edge-ai-libraries-repo/${{ env.DLSPS2_PATH }}/docker
+        export DLSTREAMER_PIPELINE_SERVER_IMAGE="${DLSPS2_IMAGE}"
+        docker compose --env-file .env --env-file .env.metrics logs --no-color > /tmp/dlsps2-metrics-compose-${{ matrix.ubuntu_version }}.log 2>&1 || true
+        docker compose --env-file .env --env-file .env.metrics down --volumes || true
+
+    - name: Upload dlsps2 and Metrics Manager logs to Github
+      if: always()
+      uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+      with:
+        name: DLSPS2_metrics-logs-${{ matrix.ubuntu_version }}
+        path: /tmp/dlsps2-metrics-compose-${{ matrix.ubuntu_version }}.log
+        if-no-files-found: ignore
+
     # ------------------------------------------------- SCANS -------------------------------------------------
     - name: Scan Docker image with Trivy
       if: always()
