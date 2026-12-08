@@ -4346,7 +4346,10 @@ debian_90_start_edge_workloads_and_benchmarks ()
             else
                 if ensure_parse_option --genai "$@"; then
                     mode="genai-benchmarks";
-                    ensure_disk_size 128000;
+                    ensure_disk_size 128000 || { 
+                        ensure_rm "$workspace/collateral/models/genai" || return $?;
+                        ensure_disk_size 128000 || return $?
+                    };
                 fi;
             fi;
         fi;
