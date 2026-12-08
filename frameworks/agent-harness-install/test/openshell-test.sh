@@ -758,6 +758,7 @@ run_case 'Docker build rejects invalid networking mode' expect_failure 'HARNESS_
 run_case 'Docker build passes optional CA only as BuildKit secret' build_network_case unset default enabled
 run_case 'Docker build rejects an invalid optional CA path' expect_failure 'HARNESS_OPENSHELL_BUILD_CA_CERT must name a readable regular file' build_network_case unset default invalid
 run_case 'inference provider has one enforced endpoint and no credentials' provider_inference_boundary
+run_case 'live credential fixture reuses the already-built OpenClaw image' node -e 'const fs=require("node:fs"),assert=require("node:assert/strict");const s=fs.readFileSync(process.argv[1],"utf8");assert.match(s,/fixture_image=agent-harness-openclaw-openshell:local/);assert.match(s,/--entrypoint node "\$fixture_image"/);assert.doesNotMatch(s,/node:24\.21\.0-bookworm/)' "$SCRIPT_DIR/test/openshell-integration-test.sh"
 run_case 'Deep Agents Code sandbox uses Python in-memory runtime and native loopback' profile_creation_persists_workspace deepagents-code
 # Each test gets a subshell, but fixtures on disk must also be reset between cases.
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"

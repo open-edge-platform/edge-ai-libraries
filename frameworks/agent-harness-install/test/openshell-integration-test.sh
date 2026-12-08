@@ -299,12 +299,14 @@ openclaw_uid_boundary() {
   name="$(profile_name openclaw)"
   sandbox_id="$(openshell sandbox get "$name" -g "$HARNESS_OPENSHELL_GATEWAY" -o json < /dev/null \
     | node -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>console.log(JSON.parse(s).id))')"
-  [[ "$sandbox_id" =~ ^[0-9a-f-]+$ ]]
+  [[ "$sandbox_id" =~ ^[0-9a-f-]+$ ]] || { printf 'Invalid sandbox ID for %s: %s\n' "$name" "$sandbox_id" >&2; return 1; }
   workload="$(docker ps -q --filter "label=openshell.ai/sandbox-id=$sandbox_id" \
     --filter 'label=openshell.ai/isolation-role=sandbox')"
   supervisor="$(docker ps -q --filter "label=openshell.ai/sandbox-id=$sandbox_id" \
     --filter 'label=openshell.ai/isolation-role=supervisor')"
-  [[ "$workload" =~ ^[0-9a-f]+$ && "$supervisor" =~ ^[0-9a-f]+$ ]]
+  [[ "$sandbox_id" =~ ^[0-9a-f-]+$ ]] || { printf 'Invalid sandbox ID for %s: %s\n' "$name" "$sandbox_id" >&2; return 1; }
+  [[ "$workload" =~ ^[0-9a-f]+$ ]] || { printf 'OpenClaw workload container not found for sandbox %s\n' "$sandbox_id" >&2; return 1; }
+  [[ "$supervisor" =~ ^[0-9a-f]+$ ]] || { printf 'OpenClaw supervisor container not found for sandbox %s\n' "$sandbox_id" >&2; return 1; }
   docker inspect "$workload" "$supervisor" | node -e '
     let data="";process.stdin.on("data",chunk=>data+=chunk).on("end",()=>{
       const containers=JSON.parse(data);
@@ -345,8 +347,14 @@ openclaw_uid_boundary() {
   token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
   marker="/sandbox/ahi-uid-${token}"
   prompt="Use the exec tool to run exactly this shell command: /usr/bin/id -u > '$marker'. Then reply done."
-  agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
-    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150)"
+  if ! agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
+    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 \
+    2>"$TEST_ROOT/uid-agent-${token}.stderr")"; then
+    printf 'OpenClaw UID tool invocation failed. stderr:\n' >&2
+    cat "$TEST_ROOT/uid-agent-${token}.stderr" >&2
+    printf 'stdout: %s\n' "$agent_output" >&2
+    return 1
+  fi
   node -e '
     const run=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
     if(run.status!=="ok" || !run.result?.meta?.toolSummary?.tools?.includes("exec"))
@@ -392,8 +400,11 @@ egress_agent_attempt() {
   marker="/sandbox/ahi-egress-${token}"
   prompt="Use the exec tool to run exactly this shell command: /usr/bin/curl --noproxy '*' --fail --silent --show-error --max-time 10 --output /dev/null '$url'; code=\$?; printf '${token}:%s' \"\$code\" > '$marker'. Then reply done."
   if ! agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
-    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150)"; then
-    printf 'OpenClaw agent tool invocation failed: %s\n' "$agent_output" >&2
+    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 \
+    2>"$TEST_ROOT/egress-agent-${token}.stderr")"; then
+    printf 'OpenClaw agent tool invocation failed. stderr:\n' >&2
+    cat "$TEST_ROOT/egress-agent-${token}.stderr" >&2
+    printf 'stdout: %s\n' "$agent_output" >&2
     return 1
   fi
   if ! node -e '
@@ -687,7 +698,11 @@ PY
   prompt="Use the exec tool to run exactly this shell command: /usr/bin/python3 '$probe' '$marker'. Then reply done."
   if ! agent_output="$(timeout 180 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
     -g "$HARNESS_OPENSHELL_GATEWAY" -- /home/node/.local/bin/openclaw agent --agent main \
-    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 < /dev/null)"; then
+    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 < /dev/null \
+    2>"$fixture/agent.stderr")"; then
+    printf 'OpenClaw resource-limit tool invocation failed. stderr:\n' >&2
+    cat "$fixture/agent.stderr" >&2
+    printf 'stdout: %s\n' "$agent_output" >&2
     node -e '
       const text=require("node:fs").readFileSync(0,"utf8");
       try {const p=JSON.parse(text);console.error(JSON.stringify({status:p.status,error:p.error,payloads:p.result?.payloads}));}
@@ -811,7 +826,8 @@ egress_static_policy() (
   egress_request_denied "http://host.openshell.internal:${denied_port}/" "$denied_hits" "$before_denied"
 )
 credential_boundary() (
-  local fixture owner sandbox_name router_name backend_name network_name agent_state_root
+  local fixture owner sandbox_name router_name backend_name network_name agent_state_root fixture_image
+  fixture_image=agent-harness-openclaw-openshell:local
   local router_attempted=0 backend_attempted=0 network_attempted=0
   local router_port digest attempt response status backend_hits="" config_path
   owner="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
@@ -882,8 +898,8 @@ credential_boundary() (
     printf 'The configured Inference Router image must already be cached\n' >&2
     return 1
   }
-  command docker image inspect node:24.21.0-bookworm >/dev/null || {
-    printf 'The Node 24.21.0 image must already be cached\n' >&2
+  command docker image inspect "$fixture_image" >/dev/null || {
+    printf 'The already-built OpenClaw fixture image must be available\n' >&2
     return 1
   }
   export HARNESS_LLM_ROUTER_API_KEY
@@ -896,7 +912,7 @@ credential_boundary() (
   command docker run -d --name "$backend_name" --network "$network_name" \
     --label "agent-harness.test-owner=$owner" --user "$(id -u):$(id -g)" \
     --env HARNESS_LLM_ROUTER_API_KEY -v "$fixture/backend:/evidence" \
-    --entrypoint node node:24.21.0-bookworm -e '
+    --entrypoint node "$fixture_image" -e '
     const fs = require("node:fs"), http = require("node:http"), crypto = require("node:crypto");
     const expected = `Bearer ${process.env.HARNESS_LLM_ROUTER_API_KEY}`;
     const hits = process.argv[1];

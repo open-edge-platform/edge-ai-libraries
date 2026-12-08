@@ -31,7 +31,7 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 bash test/installer-runtime-test.sh | tee installer-runtime.tap
 ```
 
-The outer suite currently reports 90 cases. Three are wrapper cases that run
+The outer suite currently reports 91 cases. Three are wrapper cases that run
 the managed-inference, lifecycle and model-default suites below. Their case
 counts must not be added to the outer count as independent top-level results.
 
@@ -40,7 +40,7 @@ counts must not be added to the outer count as independent top-level results.
 | Scope | Command | Current cases |
 |---|---|---|
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 90, including three nested-suite wrappers |
+| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 91, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
@@ -65,8 +65,8 @@ Both relevant PRs and relevant pushes to `main` run the same offline coverage in
 the [quality-gates workflow](../../../.github/workflows/agent-harness-openshell.yml).
 CI separates the suites into named steps and TAP artifacts rather than invoking
 the nested wrappers: `HARNESS_TEST_SKIP_NESTED=1 bash test/openshell-test.sh`
-runs the 87 direct cases; the other five suites run once in their own steps.
-The all-in-one local command still runs 90 outer registrations as documented
+runs the 88 direct cases; the other five suites run once in their own steps.
+The all-in-one local command still runs 91 outer registrations as documented
 above. CI additionally runs the reporting-helper tests described below.
 CI triggers, syntax checks and prepared-runner instructions are described in
 the [test README](README.md).
@@ -151,6 +151,7 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `profile_creation_persists_workspace` | New profile creation | Persist the selected workspace for later operations. |
 | `provider_inference_boundary` | Generated inference provider | Assert exactly one enforced IR endpoint and an empty credentials list using a mocked install. |
 | `build_network_case` | Image build networking and proxy CA | Verify default and host network modes, rejected invalid values, forwarded build arguments, optional CA secret forwarding and invalid CA paths. |
+| live credential fixture reuses the already-built OpenClaw image | Live-fixture isolation | Run the synthetic backend with the image built by this suite instead of requiring a separately cached Node tag. |
 | `profile_missing` | Missing profile | Fail explicitly rather than fabricate deployment identity. |
 | `profile_symlink` | Symlinked profile | Reject an unexpected state-file target. |
 | `profile_invalid` (malformed JSON) | Invalid profile syntax | Reject malformed persisted JSON. |
