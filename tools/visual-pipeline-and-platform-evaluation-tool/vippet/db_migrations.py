@@ -118,7 +118,12 @@ def _baseline_signature() -> dict[str, Any]:
 
 def _is_release_2026_3_database(connection: Connection) -> bool:
     """True for a database created by release 2026.3, before Alembic."""
-    if "metadata" not in inspect(connection).get_table_names():
+    insp = inspect(connection)
+    if "metadata" not in insp.get_table_names():
+        return False
+    # Check the column first: querying a missing one would abort startup
+    # instead of backing the database up as legacy.
+    if "db_schema_version" not in {c["name"] for c in insp.get_columns("metadata")}:
         return False
     versions = connection.execute(text("SELECT db_schema_version FROM metadata"))
     if [tuple(row) for row in versions] != [(_BASELINE_SCHEMA_VERSION,)]:
@@ -145,29 +150,42 @@ def _unused_path(path: Path) -> Path:
     return candidate
 
 
+def _with_suffix(path: Path, suffix: str) -> Path:
+    return path.with_name(path.name + suffix)
+
+
+def _sidecars(db_file: Path) -> list[str]:
+    """Suffixes of the SQLite sidecar files that exist next to ``db_file``."""
+    return [s for s in _SQLITE_SIDECARS if _with_suffix(db_file, s).exists()]
+
+
 def _copy_before_migration(db_file: Path, target: str) -> Path:
     copy = _unused_path(
         db_file.with_name(f"{db_file.name}.pre-{target}-{_timestamp()}")
     )
     shutil.copy2(db_file, copy)
-    for suffix in _SQLITE_SIDECARS:
-        sidecar = db_file.with_name(db_file.name + suffix)
-        if sidecar.exists():
-            shutil.copy2(sidecar, copy.with_name(copy.name + suffix))
+    for suffix in _sidecars(db_file):
+        shutil.copy2(_with_suffix(db_file, suffix), _with_suffix(copy, suffix))
     return copy
 
 
-def _remove_copy(copy: Path) -> None:
+def _remove_copy(copy: Path) -> bool:
     """Delete a pre-migration copy (and its SQLite sidecars) after an upgrade.
 
-    A copy that cannot be deleted is left in place with a warning: the
+    A file that cannot be deleted is left in place with a warning: the
     database itself is already migrated, so startup carries on.
+
+    Returns:
+        True when every file was deleted.
     """
-    for path in [copy, *(copy.with_name(copy.name + s) for s in _SQLITE_SIDECARS)]:
+    removed = True
+    for path in [copy, *(_with_suffix(copy, s) for s in _sidecars(copy))]:
         try:
             path.unlink(missing_ok=True)
         except OSError as e:
             logger.warning("Could not delete %s after the migration: %s", path, e)
+            removed = False
+    return removed
 
 
 def _move_aside(db_file: Path, reason: str) -> Path:
@@ -175,18 +193,30 @@ def _move_aside(db_file: Path, reason: str) -> Path:
     backup = _unused_path(
         db_file.with_name(f"{db_file.name}.bak-{_timestamp()}-{reason}")
     )
+    sidecars = _sidecars(db_file)
     os.replace(db_file, backup)
-    for suffix in _SQLITE_SIDECARS:
-        sidecar = db_file.with_name(db_file.name + suffix)
-        if sidecar.exists():
-            os.replace(sidecar, backup.with_name(backup.name + suffix))
+    for suffix in sidecars:
+        os.replace(_with_suffix(db_file, suffix), _with_suffix(backup, suffix))
     return backup
 
 
 def _restore_hint(backup: Path, db_file: Path) -> str:
+    """Steps to put ``backup`` (and its sidecars) back in place of ``db_file``.
+
+    Uses file names only: the log comes from inside the container, where the
+    database folder has a different path than on the host.
+    """
+    renames = [f"{backup.name} to {db_file.name}"] + [
+        f"{backup.name}{s} to {db_file.name}{s}" for s in _sidecars(backup)
+    ]
+    *others, last = [db_file.name + s for s in _SQLITE_SIDECARS]
     return (
-        f"To restore it, stop ViPPET, copy {backup} over {db_file}"
-        " and start a ViPPET version that supports it."
+        "To restore it: stop ViPPET; in the database folder (shared/db on the"
+        f" host with the default compose setup), move {db_file.name} and any"
+        f" {', '.join(others)} and {last} files aside; rename"
+        f" {' and '.join(renames)}; start a ViPPET version that supports it."
+        " See docs/user-guide/developer-guide/contributing/database-migrations.md,"
+        ' "Restoring a backup".'
     )
 
 
@@ -229,7 +259,7 @@ def _read_state(connection: Connection, known: frozenset[str]) -> _DbState:
     return _DbState(
         incompatible="legacy",
         details="it was created by a ViPPET version older than 2026.3 or its"
-        " schema was changed by hand, so it cannot be migrated",
+        " schema was changed by hand",
     )
 
 
@@ -324,8 +354,7 @@ async def migrate_to_head(engine: AsyncEngine, db_file: Path | None) -> None:
         )
         await _upgrade(engine)
     else:
-        if copy is not None:
-            _remove_copy(copy)
+        if copy is not None and _remove_copy(copy):
             logger.info("Migration succeeded; deleted the copy %s", copy)
 
     logger.info("Database at head revision %s", head)

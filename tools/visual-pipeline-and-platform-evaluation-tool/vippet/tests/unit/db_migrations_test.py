@@ -400,6 +400,30 @@ class TestInitDbExistingDatabase(_InitDbTestCase):
         self.assertEqual(self._revision(), _head())
         self.assertEqual(self._files("app.db.pre-*"), [])
 
+    async def test_copy_that_cannot_be_deleted_is_kept_with_a_warning(self) -> None:
+        _load_dump(self.db_path)
+        real_unlink = Path.unlink
+
+        def unlink_except_copies(path: Path, missing_ok: bool = False) -> None:
+            if ".pre-" in path.name:
+                raise PermissionError("simulated: cannot delete")
+            real_unlink(path, missing_ok=missing_ok)
+
+        with (
+            mock.patch.object(Path, "unlink", unlink_except_copies),
+            self.assertLogs(level=logging.INFO) as logs,
+        ):
+            await database.init_db()
+
+        self.assertEqual(self._revision(), _head())
+        self.assertEqual(len(self._files("app.db.pre-*")), 1)
+        messages = [r.getMessage() for r in logs.records]
+        warnings = [
+            r.getMessage() for r in logs.records if r.levelno == logging.WARNING
+        ]
+        self.assertTrue(any("Could not delete" in m for m in warnings), warnings)
+        self.assertFalse(any("deleted the copy" in m for m in messages), messages)
+
     def _dump_copy(self) -> Path:
         """A 2026.3 database outside self.tmpdir's app.db* names."""
         path = self.tmpdir / "fixture-2026.3.db"
@@ -451,6 +475,36 @@ class TestInitDbIncompatibleDatabase(_InitDbTestCase):
         logs = await self._init_db_logs()
 
         self.assertBackedUpAndRecreated("legacy", logs, logging.WARNING)
+
+    async def test_missing_schema_version_column_is_backed_up(self) -> None:
+        _load_dump(self.db_path)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "ALTER TABLE metadata RENAME COLUMN db_schema_version TO version"
+            )
+        conn.close()
+
+        logs = await self._init_db_logs()
+
+        self.assertBackedUpAndRecreated("legacy", logs, logging.WARNING)
+
+    async def test_sqlite_side_files_move_with_the_backup(self) -> None:
+        _load_dump(self.db_path)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE metadata SET db_schema_version = 2")
+        conn.close()
+        # An empty journal is not "hot", so SQLite leaves it alone.
+        (self.tmpdir / "app.db-journal").write_bytes(b"")
+
+        logs = await self._init_db_logs()
+
+        backup = self.assertBackedUpAndRecreated("legacy", logs, logging.WARNING)
+        self.assertTrue(backup.with_name(backup.name + "-journal").exists())
+        warnings = [r.getMessage() for r in logs if r.levelno == logging.WARNING]
+        self.assertTrue(
+            any(f"{backup.name}-journal to app.db-journal" in m for m in warnings),
+            warnings,
+        )
 
     async def test_schema_that_differs_from_2026_3_is_backed_up(self) -> None:
         _load_dump(self.db_path)

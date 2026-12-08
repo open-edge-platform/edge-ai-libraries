@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: (C) 2026 Intel Corporation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Database migrations
 
 The ViPPET backend stores benchmark suites and their runs, the model catalog
@@ -74,11 +77,31 @@ Seeding (`db_seed.py`) runs after the migrations.
 
 ### Restoring a backup
 
+The log line of a backup gives these steps with the actual file names. The
+database folder is `shared/db` on the host (`/db` in the container).
+
 1. Stop ViPPET: `make stop`.
-1. Replace the database with the backup, for example
-   `cp shared/db/app.db.bak-20270115T101500Z-newer shared/db/app.db`.
+1. Move the current database aside: `app.db` and any `app.db-journal`,
+   `app.db-wal` and `app.db-shm` files next to it. Moving rather than
+   deleting keeps whatever was written to the new database.
+1. Copy the backup to `app.db`, together with its sidecar files under the
+   matching names. A sidecar can hold data the database needs, so copy it
+   whenever it exists. For example:
+
+   ```bash
+   cd shared/db
+   mkdir -p replaced
+   mv app.db replaced/
+   # Also move app.db-journal, app.db-wal and app.db-shm, if they exist.
+   cp app.db.bak-20270115T101500Z-newer app.db
+   # Only if it exists:
+   cp app.db.bak-20270115T101500Z-newer-journal app.db-journal
+   ```
+
 1. Start a ViPPET version that supports it: `make run`. For a `newer`
-   backup, that is the version that created it.
+   backup, that is the version that created it. For a `failed` migration,
+   restore the `app.db.pre-*` copy named in the log instead: it is the
+   database as it was before the migration.
 
 ## Changing the schema
 
