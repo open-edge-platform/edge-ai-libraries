@@ -44,5 +44,5 @@ gpu:
 image:
   registry: intel/
   tags:
-    openvino: core_2026.3.0-rc3
+    openvino: core_2026.3.0
 ```
