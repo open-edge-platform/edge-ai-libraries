@@ -72,8 +72,8 @@ debian_90_install_multimodal_weld_defect_detection () {
     echo "Multimodal weld defect detection is installed." >&2
   else
     if [ "$weld_mcp" = true ]; then
-      ensure_disk_size 128000 || return $?
-      ensure_ram_size 50331648 || return $?
+      ensure_disk_size 128000
+      ensure_ram_size 50331648 # 48 GiB
     else
       ensure_disk_size 15000
       ensure_ram_size 14680064 # 14 GiB
