@@ -262,11 +262,11 @@ debian_90_install_enterprise_data_intelligence () {
   if verify_enterprise_data_intelligence && ! ensure_parse_reinstall "$@"; then
     echo "Enterprise Data Intelligence is installed." >&2
   else
+    ensure_ram_size 65011712 33554432
     ensure_disk_size 128000 || {
       ensure_rm "$workspace" || return $?
       ensure_disk_size 128000 || return $?
     }
-    ensure_ram_size 65011712 33554432
     ensure_container_namespace install enterprise_data_intelligence "${used_ports[@]/#/port:}"
 
     echo "@@STEP Cloning Enterprise Data Intelligence"
