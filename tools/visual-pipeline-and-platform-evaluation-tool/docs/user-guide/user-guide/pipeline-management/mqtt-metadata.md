@@ -159,4 +159,4 @@ subscribe to `#` to see every topic.
 silently. Raising **Max Connect Attempts** only delays the failure, because the retry backoff blocks the
 pipeline while it waits.
 
-[gvametapublish]: https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/elements/gvametapublish.html
+[gvametapublish]: https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer/elements/gvametapublish.html

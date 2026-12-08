@@ -32,7 +32,7 @@ debian_90_install_stationary_robot_vision () {
     ensure_osrf_gazebo_ros2
     ensure_apt install --allow-downgrades -y "${rvc_pkgs[@]}" || {
       echo "Could not install RVC packages (${rvc_pkgs[*]})." 1>&2
-      echo "Confirm the exact package names at https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/robotics-ai-suite/rvc/index.html" 1>&2
+      echo "Confirm the exact package names at https://developer.robotics.intel.com/development-stack/hardware_blueprints/stationary_arm/index.html" 1>&2
       return 3
     }
 
@@ -41,7 +41,7 @@ debian_90_install_stationary_robot_vision () {
 
   echo "@@HIGHLIGHT Stationary Robot Vision & Control installed for ROS 2 $ros_distro"
   echo "@@HIGHLIGHT shell env @source /opt/ros/$ros_distro/setup.bash"
-  echo "@@HIGHLIGHT docs @https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/robotics-ai-suite/rvc/index.html"
+  echo "@@HIGHLIGHT docs @https://developer.robotics.intel.com/development-stack/hardware_blueprints/stationary_arm/index.html"
 }
 
 debian_90_remove_stationary_robot_vision () {

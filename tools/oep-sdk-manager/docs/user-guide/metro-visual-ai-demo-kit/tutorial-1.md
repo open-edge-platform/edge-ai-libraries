@@ -428,4 +428,4 @@ After successfully setting up the AI Tolling system, consider these enhancements
 ## Supporting Resources
 
 - [DL Streamer Documentation](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer/index.html)
-- [Metro AI Solutions](https://github.com/open-edge-platform/metro-ai-suite/tree/main)
+- [Metro AI Solutions](https://github.com/open-edge-platform/metro-ai-suite/tree/release-2026.3.0/)

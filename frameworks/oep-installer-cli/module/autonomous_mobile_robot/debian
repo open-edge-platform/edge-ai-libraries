@@ -74,7 +74,7 @@ debian_90_install_autonomous_mobile_robot () {
 
   echo "@@HIGHLIGHT Autonomous Mobile Robot ($amr_sdk_pkg${amr_slam_pkg:+, $amr_slam_pkg}) installed for ROS 2 $ros_distro"
   echo "@@HIGHLIGHT shell env @source /opt/ros/$ros_distro/setup.bash"
-  echo "@@HIGHLIGHT tutorials @https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/robotics-ai-suite/robotics/dev_guide/index_tutorials.html"
+  echo "@@HIGHLIGHT tutorials @https://developer.robotics.intel.com/development-stack/software_references/amr/index.html"
   echo "@@HIGHLIGHT $installer_name install [--complete] [--gpu|cpu]"
   echo "@@HIGHLIGHT $installer_name remove"
 }

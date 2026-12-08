@@ -59,7 +59,7 @@ debian_90_install_humanoid_imitation_learning () {
 
   echo "@@HIGHLIGHT Humanoid - Imitation Learning image built: $humanoid_sample_image"
   echo "@@HIGHLIGHT run @cd $container_dir && ./run.sh   # select humanoid-imitation-learning / $humanoid_sample"
-  echo "@@HIGHLIGHT docs @https://docs.openedgeplatform.intel.com/dev/ai-suite-robotics.html"
+  echo "@@HIGHLIGHT docs @https://developer.robotics.intel.com/development-stack/ai-suite-robotics/index.html"
   echo "@@HIGHLIGHT $installer_name install [--pi05-rtc-ov]"
   echo "@@HIGHLIGHT $installer_name remove"
 }

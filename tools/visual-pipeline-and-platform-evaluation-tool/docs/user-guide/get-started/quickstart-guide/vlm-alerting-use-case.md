@@ -144,7 +144,7 @@ the VLM answer for that frame.
 To adapt the pipeline to another scenario, change the detection model, the two classes and the
 prompt together, and save the result as a new variant. The element works with any detection model
 whose labels match `class-a` and `class-b`. To add your own custom element, see the
-[custom GStreamer plugins README](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/gst_plugins/README.md).
+[custom GStreamer plugins README](https://github.com/open-edge-platform/edge-ai-libraries/blob/release-2026.3.0/tools/visual-pipeline-and-platform-evaluation-tool/vippet/gst_plugins/README.md).
 
 ## Interpreting the results
 
