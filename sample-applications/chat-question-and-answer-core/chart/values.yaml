@@ -2,8 +2,8 @@ image:
   registry: "intel/"
   pullPolicy: IfNotPresent
   tags:
-    openvino: "core_gpu_2026.2.0-rc2"
-    ollama: "core_ollama_2026.2.0-rc2"
+    openvino: "core_2026.3.0-rc3"
+    ollama: "core_ollama_2026.3.0-rc3"
 
 configmap:
   enabled: true  # Set to `false` to use default model config in the application
@@ -30,6 +30,7 @@ chatqna:
   - 109  # render (Ubuntu 20.04)
   - 110  # render (Ubuntu 22.04)
   - 992  # render (Ubuntu 24.04)
+  - 990  # render (Ubuntu 26.04)
   readinessProbe:
     httpGet:
       path: /v1/chatqna/health

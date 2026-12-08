@@ -49,6 +49,8 @@ test("all SDK/version combinations retain their install and tutorial rules", () 
             };
             const path = version === "latest"
               ? "edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/" + latestNames[sdk.value]
+              : version === "2026.3.0"
+              ? "edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/" + latestNames[sdk.value]
               : "edge-ai-suites/refs/heads/release-" + version + ".0/metro-ai-suite/metro-sdk-manager/scripts/" + releaseNames[sdk.value];
             if (rule.text !== "curl -fsS https://raw.githubusercontent.com/open-edge-platform/" + path + " | bash") return false;
           }
@@ -58,7 +60,43 @@ test("all SDK/version combinations retain their install and tutorial rules", () 
     }
     return combinations;
   })()`, context);
-  assert.equal(result, 11);
+  assert.equal(result, 12);
+});
+
+test("SDK installers pin the 2026.3.0-rc3 component images", () => {
+  const expectedImages = {
+    "metro-vision-ai-sdk.sh": [
+      "openvino/model_server:2026.5.0",
+      "openvino/ubuntu24_dev:2026.5.0",
+      "intel/dlstreamer:2026.3.0-ubuntu24-rc3",
+      "intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-rc3",
+      "intel/scenescape-manager:2026.3.0-rc3",
+      "intel/scenescape-controller:2026.3.0-rc3",
+      "intel/scenescape-autocalibration:2026.3.0-rc3",
+    ],
+    "metro-gen-ai-sdk.sh": [
+      "intel/audio-analyzer:2026.3.0-rc3",
+      "intel/document-ingestion:2026.3.0-rc2",
+      "intel/multimodal-embedding-serving:2026.3.0-rc3",
+      "intel/multimodal-dataprep:2026.3.0-rc3",
+      "intel/model-download:2026.3.0-rc3",
+      "intel/chatqna:core_2026.3.0-rc3",
+      "intel/chatqna-ui:core_2026.3.0-rc3",
+    ],
+    "metro-visual-ai-demo-kit.sh": [
+      "intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-rc3",
+    ],
+    "uav-mission-compute-sdk.sh": [
+      "intel/metrics-manager:2026.3.0-rc2",
+    ],
+  };
+
+  for (const [installer, images] of Object.entries(expectedImages)) {
+    const source = readFileSync(join(__dirname, "../scripts", installer), "utf8");
+    for (const image of images) {
+      assert.ok(source.includes(image), `${installer} is missing ${image}`);
+    }
+  }
 });
 
 test("incompatible versions stay disabled and invalid shared selections are repaired", () => {

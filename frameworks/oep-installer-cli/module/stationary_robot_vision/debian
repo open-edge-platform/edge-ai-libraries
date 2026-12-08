@@ -1,16 +1,7 @@
 configure_stationary_robot_vision () {
-  case "$VERSION_CODENAME" in
-  jammy) ros_distro=humble ;;
-  noble) ros_distro=jazzy ;;
-  *)     ros_distro=jazzy ;;
-  esac
+  configure_ros2
   rvc_pkgs=("ros-$ros_distro-rvc-simulation")
-  rvc_ffmpeg_pref_file=/etc/apt/preferences.d/oep-rvc-ffmpeg
-  rvc_ffmpeg_pref=(
-    "Package: libavutil-dev libpostproc-dev"
-    "Pin: release o=Ubuntu"
-    "Pin-Priority: 1001"
-  )
+  rvc_remove_pkgs=("${rvc_pkgs[@]}" ros-$ros_distro-rvc ros-$ros_distro-robot-config ros-$ros_distro-robot-config-plugins)
 }
 
 debian_90_profile_stationary_robot_vision () {
@@ -25,18 +16,21 @@ verify_stationary_robot_vision () {
 debian_90_install_stationary_robot_vision () {
   configure_stationary_robot_vision
 
-  if verify_stationary_robot_vision && [[ " $* " != *" --reinstall "* ]]; then
+  if verify_stationary_robot_vision && ! ensure_parse_reinstall "$@"; then
     echo "Stationary Robot Vision & Control is installed." >&2
+    if [ "$(ensure_prop get installed/stationary_robot_vision/owned)" != "true" ] && \
+       [ "$(ensure_prop get installed/autonomous_mobile_robot/rvc_pulled)" = "true" ]; then
+      ensure_sudo apt-mark manual "${rvc_pkgs[@]}" > /dev/null
+      ensure_prop set installed/stationary_robot_vision/owned true
+      ensure_prop remove installed/autonomous_mobile_robot/rvc_pulled
+    fi
   else
     ensure_disk_size 15000
     ensure_prop set installed/stationary_robot_vision/owned true
 
-    ensure_oneapi_ros_openvino
-    # Keep FFmpeg development libraries on Ubuntu's version instead of PPA FFmpeg 8.
-    ensure_apt_preference "$rvc_ffmpeg_pref_file" "${rvc_ffmpeg_pref[@]}"
     ensure_apt update -y
     ensure_osrf_gazebo_ros2
-    ensure_apt install -y "${rvc_pkgs[@]}" || {
+    ensure_apt install --allow-downgrades -y "${rvc_pkgs[@]}" || {
       echo "Could not install RVC packages (${rvc_pkgs[*]})." 1>&2
       echo "Confirm the exact package names at https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/robotics-ai-suite/rvc/index.html" 1>&2
       return 3
@@ -56,25 +50,22 @@ debian_90_remove_stationary_robot_vision () {
 
   configure_stationary_robot_vision
   if ensure_apt_is_installed ros-$ros_distro-rvc-simulation || ensure_apt_is_installed ros-$ros_distro-rvc; then
-    ensure_apt purge --auto-remove -y ros-$ros_distro-rvc-simulation ros-$ros_distro-rvc \
-      ros-$ros_distro-robot-config ros-$ros_distro-robot-config-plugins
+    if apt-get -s remove "${rvc_remove_pkgs[@]}" 2> /dev/null | grep -q "^Remv ros-$ros_distro-robotics-sdk"; then
+      echo "RVC packages are still required by the Robotics SDK. Keeping them" >&2
+      ensure_sudo apt-mark auto "${rvc_pkgs[@]}" > /dev/null
+      ensure_prop set installed/autonomous_mobile_robot/rvc_pulled true
+    else
+      ensure_apt remove -y "${rvc_remove_pkgs[@]}"
+    fi
     verify_robotics_in_use_ros_openvino || remove_osrf_gazebo_ros2
-    remove_oneapi_ros_openvino
   else
     echo "Stationary Robot Vision & Control already removed. Skipping"
   fi
-  ensure_rm "$rvc_ffmpeg_pref_file"
 }
 
 debian_90_sbom_stationary_robot_vision () {
   configure_stationary_robot_vision
-  sbom_oneapi_ros_openvino
-  echo "---"
   sbom_osrf_gazebo_ros2
-  echo "---"
-  ensure_sbom_format apt-pref "${rvc_ffmpeg_pref[@]}"
-  ensure_sbom_format apt-pref-file "$rvc_ffmpeg_pref_file"
-  ensure_sbom_format pkg-list libavutil-dev libpostproc-dev
   echo "---"
   ensure_sbom_format pkg-list "${rvc_pkgs[@]}"
 }

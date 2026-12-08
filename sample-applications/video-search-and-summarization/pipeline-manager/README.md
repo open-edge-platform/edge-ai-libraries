@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Pipeline Manager Service is a core component of the Intel EGAI Video Summary application. It manages the video processing pipeline, coordinating various services to generate video summaries.
+The Pipeline Manager Service is a core component of the Video Search and Summarization application. It manages the video processing pipeline, coordinating various services to generate video summaries.
 
 ## Features
 
@@ -15,6 +15,11 @@ The Pipeline Manager Service is a core component of the Intel EGAI Video Summary
 - Send Chunks to LLM Service for Chunk Captioning
 - Send Chunk Captions to LLM Service for Video Summarization.
 - Handles video uploads and state management
+
+Pipeline Manager uses the AWS SDK for S3 to access the existing MinIO object
+store. It uses the configured MinIO endpoint and credentials; the storage
+service and object paths are unchanged. As before, newly created buckets grant
+anonymous read access to their objects for playback.
 
 ## Prerequisites
 

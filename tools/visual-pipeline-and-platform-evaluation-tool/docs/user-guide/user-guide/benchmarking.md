@@ -14,7 +14,9 @@ ViPPET provides two benchmarking modes for evaluating AI inference pipeline perf
 
   Both modes share a common execution configuration and report results through the same job management system.
 
-- **Benchmark Suites** - Run prepared suites containing set of performance tests of predefined pipelines.
+- **Benchmark Suites** - Run prepared suites containing set of performance tests of predefined pipelines. Each test
+  reports FPS, resource usage, power and, by default, end-to-end pipeline latency (max, avg, min, with standard
+  deviations).
 
 For detailed instructions, see:
 
@@ -33,12 +35,12 @@ For detailed instructions, see:
 | **Stream Rate**     | Percentage of total streams allocated to each pipeline in classic density mode (must sum to 100%)           |
 | **Fixed Streams**   | Pinned stream count for one pipeline in mixed density mode; the other pipeline is incremented by the search |
 | **Output Mode**     | Controls whether output video is saved to file, streamed live, or disabled                                  |
-| **Latency Metrics** | Optional end-to-end pipeline latency measurement (avg/min/max) reported per interval                        |
+| **Latency Metrics** | End-to-end latency (avg/min/max); optional in tests, collected by default in benchmark suites               |
 
 ## Workflow overview
 
 1. **Configure** — Select pipelines, set stream counts or density parameters, and choose output options.
-1. **Run** — Start the test; ViPPET creates a job and begins executing pipelines as subprocesses.
+1. **Run** — Start the test; ViPPET creates a job and runs the pipelines on DL Streamer Pipeline Server 2.0.
 1. **Monitor** — Real-time system metrics (CPU, GPU, NPU, memory, power) and pipeline metrics (FPS)
    are displayed in the dashboard while the job runs.
 1. **Review results** — When the job completes, view final FPS and output videos in the job detail view.

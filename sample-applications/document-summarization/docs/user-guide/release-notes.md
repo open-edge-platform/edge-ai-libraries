@@ -1,5 +1,16 @@
 # Release Notes: Document Summarization Sample Application
 
+## Version 2026.3.0
+
+**Release Date**: December 7, 2026
+
+**Improved**:
+
+- **OpenVINO™ Model Server Upgrade**: upgraded Docker Compose, Helm, and model-export setup to OpenVINO™ Model Server 2026.5.0.
+- **Default LLM Model**: changed the default LLM from microsoft/Phi-4 to Qwen/Qwen3-4B-Instruct-2507 in the Makefile, Helm values, and documentation.
+- **Security**: updated package versions and the container image to address known security vulnerabilities.
+- **Documentation**: standardized admonitions and updated references and branch checkout instructions in the user guide.
+
 ## Version 2026.1.0
 
 **Release Date:** June 17, 2026

@@ -1,10 +1,29 @@
 # Release Notes: Intel® OEP SDK Manager
 
+## Intel® OEP SDK Manager 2026.3.0 Release
+
+**New**:
+
+- **Latest Available Components**
+  - Added a 2026.3.0 selector option for all SDKs while retaining the 2026.1 and 2026.2 selections.
+  - Updated Docker images to the 2026.3.0 tags on Docker Hub where available.
+  - Installer source clones pinned to the 2026.3.0 git release tags instead of `main`.
+- **Component Version Updates**
+  - DL Streamer and DL Streamer Pipeline Server updated to 2026.3.0 Ubuntu 24 tags.
+  - OpenVINO Model Server and OpenVINO development image updated to 2026.5.0, matching the OpenVINO version in DL Streamer and enabling NPU benchmarking on newer platforms.
+  - Scenescape components updated to 2026.3.0.
+- **Gen AI SDK Enhancements**
+  - Audio Analyzer, Multimodal Embedding Serving, Multimodal Data Preparation, and Model Download updated to 2026.3.0.
+  - Document Ingestion updated to 2026.3.0.
+  - Chat Q&A Core and Chat Q&A UI updated to 2026.3.0.
+- **UAV Mission Compute SDK**
+  - Metrics Manager updated to 2026.3.0.
+- **Updated Documentation**
+  - Tutorials updated with the 2026.3.0 DL Streamer, OpenVINO, and Chat Q&A Core image references.
+
 ## Intel® OEP SDK Manager 2026.2.0 Release
 
 **Release Date**: September 10, 2026
-
-**New**:
 
 - **Latest Available Components**
   - Updated Docker images to the 2026.2.0 tags on Docker Hub where available.

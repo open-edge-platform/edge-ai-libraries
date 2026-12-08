@@ -39,8 +39,8 @@ ovms:
   name: ovms
   image:
     repository: openvino/model_server
-    tag: "2026.1"
-    Gputag: "2026.1-gpu"
+    tag: "2026.5.0"
+    Gputag: "2026.5.0-gpu"
     pullPolicy: IfNotPresent
 
   containerPort: 8300   # Port on which container application listens internally
@@ -57,6 +57,15 @@ ovms:
     # If not set, auto-detected based on device (GPU/NPU → int4, CPU → int8)
     LLM_WEIGHT_FORMAT: ""
     VLM_WEIGHT_FORMAT: ""
+    # OVMS continuous-batching sequence cap written to graph.pbtxt (default 16).
+    # Keep >= pipelinemanager VLM_CONCURRENT + LLM_CONCURRENT.
+    OVMS_MAX_NUM_SEQS: ""
+    # OVMS KV cache size in GB written to graph.pbtxt. Empty = model-download
+    # default (0, dynamic allocation).
+    OVMS_CACHE_SIZE_GB: ""
+    # NPU LLM token limits written to graph.pbtxt plugin_config (empty = 8192 / 1024).
+    OVMS_NPU_MAX_PROMPT_LEN: ""
+    OVMS_NPU_MIN_RESPONSE_LEN: ""
     ALLOWED_MEDIA_DOMAINS: "minio-server,localhost"
     model_directory_name: "converted_model"
 
@@ -68,21 +77,20 @@ livenessProbe:
   periodSeconds: 20
   failureThreshold: 3
 
+# Readiness and startup probes check /v2/models/<name>/ready for every configured
+# model (set in the template); only the timing fields below are configurable.
 readinessProbe:
-  httpGet:
-    path: /v2/health/ready
-    port: ovms-port
   initialDelaySeconds: 5
   periodSeconds: 10
+  timeoutSeconds: 20
   failureThreshold: 6
 
-# Wait for startup till max ~ 50Mins
+# Wait up to ~17 min (2m + 30 x 30s) for all models to load/compile.
 startupProbe:
-  tcpSocket:
-    port: ovms-port
-  initialDelaySeconds: 10
-  periodSeconds: 10
-  failureThreshold: 300
+  initialDelaySeconds: 120
+  periodSeconds: 30
+  timeoutSeconds: 20
+  failureThreshold: 30
 
 # Node affinity to schedule pods on specific nodes only
 nodeAffinity: {}

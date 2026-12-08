@@ -1,36 +1,73 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for the optional FunASR Paraformer provider (Chinese/English ASR).
+"""Tests for the FunASR Paraformer provider (Chinese/English ASR).
 
-These assert the provider is genuinely opt-in: the module imports cleanly
-without ``funasr``/``modelscope`` installed, and the download/instantiation
-guards raise actionable errors. This protects existing Whisper/OpenVINO
-consumers from being affected by the new provider.
+The provider also supports images built without ``funasr``: the module imports
+cleanly and the instantiation guard raises an actionable error.
 """
 import sys
 import types
 import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import yaml
 
 
-class ModelDownloadHelperTests(unittest.TestCase):
-    def test_missing_modelscope_raises_actionable_error(self):
-        from utils.model_download_helper import get_or_download_model_dir
+class FunASRBuildDefaultsTests(unittest.TestCase):
+    def test_dockerfile_and_compose_enable_funasr_by_default(self):
+        root = Path(__file__).resolve().parents[1]
+        dockerfile = (root / "docker/Dockerfile").read_text(encoding="utf-8")
+        compose = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
 
-        # modelscope is an optional (requirements-cjk.txt) dependency.
-        if "modelscope" in sys.modules:
-            self.skipTest("modelscope is installed; opt-in guard not exercised")
-        with self.assertRaises(RuntimeError) as ctx:
-            get_or_download_model_dir("iic/whatever", hub="ms")
-        self.assertIn("modelscope", str(ctx.exception).lower())
+        self.assertIn('ARG INSTALL_CJK="true"', dockerfile.splitlines())
+        self.assertEqual(
+            compose["services"]["audio-analyzer"]["build"]["args"]["INSTALL_CJK"],
+            "${INSTALL_CJK:-true}",
+        )
 
-    def test_rejects_unknown_hub(self):
-        from utils.model_download_helper import get_or_download_model_dir
+    def test_cjk_requirements_are_pinned_and_constrained(self):
+        root = Path(__file__).resolve().parents[1]
+        dockerfile = (root / "docker/Dockerfile").read_text(encoding="utf-8")
+        requirements = [line.strip() for line in (root / "requirements-cjk.txt").read_text(
+            encoding="utf-8"
+        ).splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        constraints = set((root / "requirements-lock.txt").read_text(encoding="utf-8").splitlines())
 
-        with self.assertRaises(ValueError):
-            get_or_download_model_dir("iic/whatever", hub="bogus")  # type: ignore[arg-type]
+        self.assertIn("install -r requirements-cjk.txt -c requirements-lock.txt", dockerfile)
+        for requirement in requirements:
+            self.assertRegex(requirement, r"^[A-Za-z0-9._-]+==[^=<>!~\s]+$")
+            self.assertIn(requirement, constraints)
 
 
 class ParaformerProviderTests(unittest.TestCase):
+    def test_transcription_requests_token_and_sentence_timestamps(self):
+        import components.asr.funasr.paraformer as pf
+
+        provider = object.__new__(pf.Paraformer)
+        provider.language = "zh"
+        provider.model = MagicMock()
+        provider.model.generate.return_value = [{
+            "text": "test",
+            "sentence_info": [{"start": 100, "end": 900, "text": "test"}],
+        }]
+        result = provider.transcribe("recording.wav")
+        provider.model.generate.assert_called_once_with(
+            input="recording.wav", pred_timestamp=True,
+            sentence_timestamp=True, batch_size_s=300,
+        )
+        self.assertEqual(result["segments"], [{"start": 0.1, "end": 0.9, "text": "test"}])
+
+    def test_transcription_errors_are_not_returned_as_empty_success(self):
+        import components.asr.funasr.paraformer as pf
+
+        provider = object.__new__(pf.Paraformer)
+        provider.language = "zh"
+        provider.model = MagicMock()
+        provider.model.generate.side_effect = KeyError("timestamp")
+        with self.assertRaises(KeyError):
+            provider.transcribe("recording.wav")
+
     def test_module_imports_without_funasr(self):
         # The whole point of the lazy import: this must not require funasr.
         import components.asr.funasr.paraformer as pf
@@ -42,10 +79,51 @@ class ParaformerProviderTests(unittest.TestCase):
         self.assertEqual(pf._MODEL_LANGUAGE["paraformer-zh"], "zh")
         self.assertEqual(pf._MODEL_LANGUAGE["paraformer-en"], "en")
 
-    def test_default_hub_is_modelscope(self):
+    def test_loads_all_three_provisioned_snapshots_locally(self):
         import components.asr.funasr.paraformer as pf
 
-        self.assertEqual(pf._resolve_hub(), "ms")
+        fake_funasr = types.ModuleType("funasr")
+        fake_funasr.AutoModel = MagicMock()
+        with patch.dict(sys.modules, {"funasr": fake_funasr}), \
+             patch.object(pf, "get_local_model", side_effect=["asr", "vad", "punc"]) as download:
+            pf.Paraformer("paraformer-zh")
+        self.assertEqual(download.call_count, 3)
+        self.assertEqual(download.call_args_list[0].args, (pf.FUNASR_MODEL_MAP["paraformer-zh"], "v2.0.4"))
+        self.assertEqual(download.call_args_list[1].args, (pf.FUNASR_VAD_MODEL, "v2.0.4"))
+        self.assertEqual(download.call_args_list[2].args, (pf.FUNASR_PUNC_MODEL, "v2.0.4"))
+        for call in download.call_args_list:
+            self.assertEqual(call.kwargs, {
+                "hub": "modelscope", "required_files": ["config.yaml", "model.pt"],
+            })
+        fake_funasr.AutoModel.assert_called_once_with(
+            model="asr", vad_model="vad", punc_model="punc",
+            device="cpu", disable_update=True,
+        )
+
+    def test_revision_override_only_changes_asr_snapshot(self):
+        import components.asr.funasr.paraformer as pf
+
+        fake_funasr = types.ModuleType("funasr")
+        fake_funasr.AutoModel = MagicMock()
+        with patch.dict(sys.modules, {"funasr": fake_funasr}), \
+             patch.object(pf, "get_local_model", return_value="local") as download:
+            pf.Paraformer("paraformer-zh", revision="custom-commit")
+        self.assertEqual(download.call_args_list[0].args[1], "custom-commit")
+        self.assertEqual(download.call_args_list[1].args[1], pf._MODEL_REVISIONS[pf.VAD_MODEL])
+        self.assertEqual(download.call_args_list[2].args[1], pf._MODEL_REVISIONS[pf.PUNC_MODEL])
+
+    def test_custom_companions_do_not_inherit_default_repository_revisions(self):
+        import components.asr.funasr.paraformer as pf
+
+        fake_funasr = types.ModuleType("funasr")
+        fake_funasr.AutoModel = MagicMock()
+        with patch.dict(sys.modules, {"funasr": fake_funasr}), \
+             patch.object(pf, "VAD_MODEL", "custom/vad"), \
+             patch.object(pf, "PUNC_MODEL", "custom/punc"), \
+             patch.object(pf, "get_local_model", return_value="local") as download:
+            pf.Paraformer("paraformer-zh")
+        self.assertEqual(download.call_args_list[1].args, ("custom/vad", None))
+        self.assertEqual(download.call_args_list[2].args, ("custom/punc", None))
 
     def test_invalid_model_name_raises_value_error(self):
         import components.asr.funasr.paraformer as pf
@@ -56,9 +134,7 @@ class ParaformerProviderTests(unittest.TestCase):
     def test_valid_model_without_funasr_raises_runtime_error(self):
         import components.asr.funasr.paraformer as pf
 
-        if "funasr" in sys.modules:
-            self.skipTest("funasr is installed; opt-in guard not exercised")
-        with self.assertRaises(RuntimeError) as ctx:
+        with patch.dict(sys.modules, {"funasr": None}), self.assertRaises(RuntimeError) as ctx:
             pf.Paraformer("paraformer-zh")
         self.assertIn("requirements-cjk.txt", str(ctx.exception))
 

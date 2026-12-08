@@ -1,7 +1,7 @@
 
 configure_smart_intersection () {
   workspace="$(ensure_project_path)/smart-intersection"
-  version="$(ensure_parse_value_option version --version=release-2026.2.0 "$@")"
+  version="$(ensure_parse_value_option version --version=release-2026.3.0 "$@")"
   repository="https://github.com/open-edge-platform/metro-ai-suite.git"
   used_ports=(443)
 }
@@ -47,17 +47,18 @@ debian_90_profile_smart_intersection () {
 
 debian_90_install_smart_intersection () {
   configure_smart_intersection "$@"
-  if verify_smart_intersection && [[ " $* " != *" --reinstall "* ]]; then
+  if verify_smart_intersection && ! ensure_parse_reinstall "$@"; then
     echo "Smart intersection is installed." >&2
   else
     ensure_disk_size 1500
-    ensure_ports_open install smart_intersection "${used_ports[@]}"
+    ensure_container_namespace install smart_intersection "${used_ports[@]/#/port:}"
     ensure_git_export "$workspace" $version $repository metro-vision-ai-app-recipe
 
     # setup
     cd "$workspace/metro-vision-ai-app-recipe"
     sed -i 's|sudo chown|#sudo chown|' smart-intersection/install.sh
     sed -i 's|curl -k |curl -f |' smart-intersection/init.sh
+    echo "@@STEP Setting up Smart Intersection"
     ./install.sh smart-intersection $(ensure_ip)
     verify_smart_intersection
   fi
@@ -72,12 +73,13 @@ debian_90_install_smart_intersection () {
 
 debian_90_start_smart_intersection () {
   configure_smart_intersection "$@"
-  ensure_ports_open start smart_intersection "${used_ports[@]}"
+  ensure_container_namespace start smart_intersection "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/metro-vision-ai-app-recipe/docker-compose.yml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_smart_intersection_device "$device"
 
   cd "$workspace"/metro-vision-ai-app-recipe
+  echo "@@STEP Starting Smart Intersection"
   export SUPASS=$(cat smart-intersection/src/secrets/supass)
   docker compose up -d 
 
@@ -89,7 +91,10 @@ debian_90_start_smart_intersection () {
 
 debian_90_stop_smart_intersection () {
   configure_smart_intersection "$@"
-  cd "$workspace"/metro-vision-ai-app-recipe && docker compose -f compose-scenescape.yml down -v --remove-orphans || true
+  cd "$workspace"/metro-vision-ai-app-recipe && {
+    docker compose down -v --remove-orphans || true
+    ensure_container_cleanup $(ensure_container_parse_yaml docker-compose.yml)
+  } || true
 }
 
 debian_90_remove_smart_intersection () {

@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function Windows99ProfileEducationAiSuite {
+    param(
+        [string]$ActName,
+        [string[]]$Arguments
+    )
+
+    if ($ActName -ne 'start') {
+        Write-Output 'smart_classroom'
+    }
+}

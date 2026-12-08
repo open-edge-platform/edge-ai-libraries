@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Image-set storage and validation.
 
@@ -51,10 +54,8 @@ logger = logging.getLogger("images")
 
 # Default location of the uploaded image sets on disk. Matches the shared
 # volume layout declared in compose.yml.
-_UPLOADED_IMAGES_DIR = "/images/input/uploaded"
-
 UPLOADED_IMAGES_DIR: str = os.path.normpath(
-    os.environ.get("UPLOADED_IMAGES_DIR", _UPLOADED_IMAGES_DIR)
+    os.environ.get("UPLOADED_IMAGES_DIR", "/images/input/uploaded")
 )
 
 # Supported archive extensions (lowercase, no leading dot). Multipart
@@ -371,14 +372,9 @@ class ImagesManager:
     def ensure_root_dir() -> None:
         """
         Create ``UPLOADED_IMAGES_DIR`` with mode 0o755 if missing.
-
-        ``os.makedirs`` is subject to the process umask and leaves an
-        existing directory's permissions untouched, so we follow up with
-        an explicit ``os.chmod`` to guarantee the mode in every case.
         """
         try:
             os.makedirs(UPLOADED_IMAGES_DIR, mode=0o755, exist_ok=True)
-            os.chmod(UPLOADED_IMAGES_DIR, 0o755)
         except OSError as exc:
             raise RuntimeError(
                 f"Failed to create image set root '{UPLOADED_IMAGES_DIR}': {exc}"

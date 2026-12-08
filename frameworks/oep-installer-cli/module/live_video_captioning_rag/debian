@@ -1,7 +1,7 @@
 
 configure_live_video_captioning_rag () {
   workspace="$(ensure_project_path)/live-video-captioning-rag"
-  version="$(ensure_parse_value_option version --version=release-2026.2.0 "$@")"
+  version="$(ensure_parse_value_option version --version=release-2026.3.0 "$@")"
   repository="https://github.com/open-edge-platform/metro-ai-suite.git"
   used_ports=(4173 4172 8040 1883 9090 8889 9273 8556)
   get_model_script="https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/tags/2026.2.1/microservices/model-download/scripts/get_model.sh"
@@ -14,6 +14,7 @@ configure_live_video_captioning_rag_device () {
   cd "$workspace/live-video-analysis/live-video-captioning-rag"
   export MODEL_DOWNLOAD_EPHEMERAL_SCRIPT_URL="$get_model_script"
   rm -rf ov_detection_models ov_models llm_models 
+  echo "@@STEP Downloading models"
   ./model_download_scripts/download_models.sh --model ${models[0]} --type vlm --weight-format int8 --device ${device}
   ./model_download_scripts/download_models.sh --model ${models[1]} --type llm --weight-format int8 --device ${device}
   ./model_download_scripts/download_models.sh --model yolov8s --type vision --device ${device}
@@ -31,11 +32,11 @@ debian_90_profile_live_video_captioning_rag () {
 
 debian_90_install_live_video_captioning_rag () {
   configure_live_video_captioning_rag "$@"
-  if verify_live_video_captioning_rag && [[ " $* " != *" --reinstall "* ]]; then
+  if verify_live_video_captioning_rag && ! ensure_parse_reinstall "$@"; then
     echo "Live Video Captioning RAG is installed." >&2
   else
     ensure_disk_size 20000
-    ensure_ports_open install live_video_captioning_rag "${used_ports[@]}"
+    ensure_container_namespace install live_video_captioning_rag "${used_ports[@]/#/port:}"
 
     # clone the repository
     ensure_git_clone "$workspace" $version $repository live-video-analysis/live-video-captioning live-video-analysis/live-video-captioning-rag
@@ -48,6 +49,7 @@ debian_90_install_live_video_captioning_rag () {
     sed -i "s|^HUGGINGFACEHUB_API_TOKEN=.*|HUGGINGFACEHUB_API_TOKEN=$HF_TOKEN|" .env.example
 
     bash scripts/setup_env.sh
+    echo "@@STEP Pulling service images"
     docker compose -f compose.yaml pull || docker compose -f compose.yaml build
 
     verify_live_video_captioning_rag
@@ -63,12 +65,13 @@ debian_90_install_live_video_captioning_rag () {
 
 debian_90_start_live_video_captioning_rag () {
   configure_live_video_captioning_rag "$@"
-  ensure_ports_open start live_video_captioning_rag "${used_ports[@]}"
+  ensure_container_namespace start live_video_captioning_rag "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/live-video-analysis/live-video-captioning-rag/compose.yaml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_live_video_captioning_rag_device "${device^^}"
 
   cd "$workspace"/live-video-analysis/live-video-captioning-rag
+  echo "@@STEP Starting captioning services"
   docker compose -f compose.yaml up -d
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"
@@ -77,8 +80,10 @@ debian_90_start_live_video_captioning_rag () {
 
 debian_90_stop_live_video_captioning_rag () {
   configure_live_video_captioning_rag "$@"
-  cd "$workspace"/live-video-analysis/live-video-captioning-rag && 
-  docker compose -f compose.yaml down -v --remove-orphans || true
+  cd "$workspace"/live-video-analysis/live-video-captioning-rag && {
+    docker compose -f compose.yaml down -v --remove-orphans || true
+    ensure_container_cleanup $(ensure_container_parse_yaml compose.yaml)
+  } || true
 }
 
 debian_90_remove_live_video_captioning_rag () {

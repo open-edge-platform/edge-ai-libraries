@@ -1,8 +1,38 @@
+# obtain module arguments for a specific module
+ensure_parse_module_options () {
+  local module="$1"; shift
+  local -a prefix=() options=()
+  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+    prefix+=("$1")
+    shift
+  done
+  options=($(act_extract_args "${act_name:-}" "$module" "" "${_option_scope_args[@]}"))
+  local index=0
+  while [ "$index" -lt "${#options[@]}" ] && [ "${options[$index]}" != -- ]; do
+    index=$((index+1))
+  done
+  [ "$index" -ge "${#options[@]}" ] || index=$((index+1))
+  echo "${prefix[*]} -- ${options[*]:$index}"
+}
 
-# version --version=2026.2.0
+# check if an option is present.
+# <option> ...
+ensure_parse_option () {
+  local option="$1"; shift
+  [[ " $* " = *" $option "* ]]
+}
+
+# check if the reinstall option is present.   
+# --reinstall ...
+ensure_parse_reinstall () {
+  ensure_parse_option --reinstall "$@"
+}
+
+# parse value option for a specific key.  
+# <key> --<key>=<value> ...
 ensure_parse_value_option () {
   local key="$1"; shift
-  local v v1 value=""
+  local v v1="" value=""
   for v in "$@"; do
     case "$v" in
     "--$key="*)
@@ -23,15 +53,21 @@ ensure_parse_value_option () {
 
 # select --gpu/--npu from command line arguments
 # default to best device for init and "" for start
+# select devices: --devices=gpu,npu
 ensure_parse_device () {
-  local device="cpu"
-  # Match device flags case-insensitively so both --gpu and --GPU are accepted.
-  local args_uc=" ${*^^} "
-  [ ! -e /dev/accel/accel0 ] || device="npu"
-  [ ! -e /dev/dri/renderD128 ] || device="gpu"
-  [[ "$args_uc" != *" --CPU "* ]] || device="cpu"
-  [[ "$args_uc" != *" --NPU "* ]] || [ ! -e /dev/accel/accel0 ] || device="npu"
-  [[ "$args_uc" != *" --GPU "* ]] || [ ! -e /dev/dri/renderD128 ] || device="gpu"
-  echo $device
+  local devices=($(ensure_parse_value_option devices --devices=cpu,gpu,npu "$@" | tr ',' ' '))
+  local device=""
+  ! ensure_parse_option cpu "${devices[@]}" || device=cpu
+  [ ! -e /dev/accel/accel0 ] || ! ensure_parse_option npu "${devices[@]}" || device="npu"
+  [ ! -e /dev/dri/renderD128 ] || ! ensure_parse_option gpu "${devices[@]}" || device="gpu"
+  [ -n "$device" ] || {
+    echo "No acceptable device device" >&2
+    return 3
+  }
+  for d in "${devices[@]}"; do
+    ! ensure_parse_option --$d "${@,,}" || device="$d"
+  done
+  echo "$device"
 }
+
 

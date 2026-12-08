@@ -1,12 +1,19 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 import logging
 import time
+from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 import api.api_schemas as schemas
+from api.dependencies.audio_jobs import get_audio_pipeline_job_manager
+from audio_errors import AudioJobNotFoundError, AudioJobNotRunningError
 from graph import Graph
 from internal_types import (
+    InternalAudioPipelineJob,
     InternalBenchmarkJobStatus,
     InternalBenchmarkJobSummary,
     InternalDensityJobStatus,
@@ -23,6 +30,7 @@ from internal_types import (
     InternalValidationJobSummary,
 )
 from managers.benchmark_manager import BenchmarkManager
+from managers.audio_pipeline_job_manager import AudioPipelineJobManager
 from managers.metadata_manager import MetadataManager
 from managers.model_manager import ModelManager
 from managers.optimization_manager import OptimizationManager
@@ -34,6 +42,42 @@ METADATA_SNAPSHOT_LIMIT = 1000
 
 router = APIRouter()
 logger = logging.getLogger("api.routes.jobs")
+
+AudioJobManagerDependency = Annotated[
+    AudioPipelineJobManager,
+    Depends(get_audio_pipeline_job_manager),
+]
+
+
+def _audio_job_to_api_summary(job: InternalAudioPipelineJob) -> schemas.AudioJobSummary:
+    return schemas.AudioJobSummary(
+        id=job.id,
+        pipeline_id=job.pipeline_id,
+        pipeline_name=job.pipeline_name,
+        operation=job.operation.value,
+        variant_id=job.variant_id,
+        variant_name=job.variant_name,
+        device=job.device,
+        state=schemas.AudioJobState(job.status.value),
+        created_at=job.created_at,
+        modified_at=job.modified_at,
+        service_round_trip_ms=job.service_round_trip_ms,
+        artifact_available=job.artifact_path is not None,
+        error=job.error,
+    )
+
+
+def _audio_job_to_api_status(job: InternalAudioPipelineJob) -> schemas.AudioJobStatus:
+    summary = _audio_job_to_api_summary(job)
+    return schemas.AudioJobStatus(
+        **summary.model_dump(),
+        transcript=job.transcript,
+        artifact_url=(
+            f"/api/v1/voice/jobs/{job.id}/artifact"
+            if job.artifact_path is not None
+            else None
+        ),
+    )
 
 
 def get_test_job_status(job_id: str, job_type: str):
@@ -140,6 +184,151 @@ def stop_benchmark_job_handler(job_id: str):
 
 
 @router.get(
+    "/audio/status",
+    operation_id="get_audio_statuses",
+    response_model=list[schemas.AudioJobSummary],
+    responses={200: {"content": {"application/json": {"example": []}}}},
+)
+async def get_audio_statuses(
+    manager: AudioJobManagerDependency,
+) -> list[schemas.AudioJobSummary]:
+    """
+    # List Audio Job Statuses
+
+    ## Operation
+    Return job summaries without transcripts or internal artifact paths.
+
+    ## Example
+    `GET /api/v1/jobs/audio/status` returns `[]` when no audio jobs have been started.
+
+    ## Response Codes
+    | Code | Description |
+    |------|-------------|
+    | 200 | Audio job summaries, possibly empty |
+    | 503 | Voice initialization failed |
+    """
+    return [_audio_job_to_api_summary(job) for job in await manager.list_jobs()]
+
+
+@router.get(
+    "/audio/{job_id}/status",
+    operation_id="get_audio_job_status",
+    response_model=schemas.AudioJobStatus,
+    responses={
+        200: {
+            "content": {
+                "application/json": {
+                    "example": {
+                        "id": "audio-job-123",
+                        "pipeline_id": "speech-to-text",
+                        "pipeline_name": "Speech to Text",
+                        "operation": "speech_to_text",
+                        "variant_id": "cpu",
+                        "variant_name": "CPU",
+                        "device": "CPU",
+                        "state": "COMPLETED",
+                        "created_at": "2026-11-27T12:00:00Z",
+                        "modified_at": "2026-11-27T12:00:01Z",
+                        "service_round_trip_ms": 125.0,
+                        "artifact_available": False,
+                        "error": None,
+                        "transcript": "Hello world",
+                        "artifact_url": None,
+                    }
+                }
+            }
+        }
+    },
+)
+async def get_audio_job_status(
+    job_id: str,
+    manager: AudioJobManagerDependency,
+) -> schemas.AudioJobStatus:
+    """
+    # Get Audio Job Status
+
+    ## Parameters
+    - `job_id`: ID returned when starting an audio pipeline run.
+
+    ## Example
+    `GET /api/v1/jobs/audio/audio-job-123/status` returns the job state and, on successful transcription, `transcript: "Hello world"`.
+
+    ## Response Codes
+    | Code | Description |
+    |------|-------------|
+    | 200 | Job state, transcript, and public artifact URL when available |
+    | 404 | Job does not exist |
+    | 503 | Voice initialization failed |
+    """
+    job = await manager.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Audio pipeline job not found.")
+    return _audio_job_to_api_status(job)
+
+
+@router.delete(
+    "/audio/{job_id}",
+    operation_id="stop_audio_job",
+    summary="Stop a running audio job",
+    response_model=None,
+    responses={
+        200: {
+            "description": "Successful Response",
+            "model": schemas.MessageResponse,
+            "content": {
+                "application/json": {
+                    "example": {"message": "Job audio-job-123 stopped"}
+                }
+            },
+        },
+        404: {
+            "description": "Audio job not found",
+            "model": schemas.MessageResponse,
+        },
+        409: {
+            "description": "Audio job not running",
+            "model": schemas.MessageResponse,
+        },
+    },
+)
+async def stop_audio_job(
+    job_id: str,
+    manager: AudioJobManagerDependency,
+) -> schemas.MessageResponse | JSONResponse:
+    """
+    # Stop Audio Job
+
+    ## Operation
+    Request cancellation of a running speech-to-text or text-to-speech job.
+    A cancelled job completes without a transcript or audio artifact.
+
+    ## Example
+    `DELETE /api/v1/jobs/audio/audio-job-123` returns:
+    ```json
+    {"message": "Job audio-job-123 stopped"}
+    ```
+
+    ## Response Codes
+    | Code | Description |
+    |------|-------------|
+    | 200 | Cancellation completed |
+    | 404 | Job does not exist |
+    | 409 | Job is no longer running |
+    | 503 | Voice initialization failed |
+    """
+    try:
+        await manager.cancel_job(job_id)
+    except (AudioJobNotFoundError, AudioJobNotRunningError) as exc:
+        message = str(exc)
+        logger.warning("Failed to stop audio job %s: %s", job_id, message)
+        return JSONResponse(
+            content=schemas.MessageResponse(message=message).model_dump(),
+            status_code=404 if isinstance(exc, AudioJobNotFoundError) else 409,
+        )
+    return schemas.MessageResponse(message=f"Job {job_id} stopped")
+
+
+@router.get(
     "/tests/performance/status",
     operation_id="get_performance_statuses",
     summary="List all performance test jobs",
@@ -185,6 +374,7 @@ def get_performance_statuses():
         "details": [],
         "total_fps": 480.0,
         "per_stream_fps": 30.0,
+        "min_stream_fps": 27.5,
         "total_streams": 16,
         "streams_per_pipeline": [
           {"id": "pipeline-1", "streams": 8},
@@ -261,6 +451,7 @@ def get_performance_job_status(job_id: str):
       "details": ["Pipeline completed successfully"],
       "total_fps": 480.0,
       "per_stream_fps": 30.0,
+      "min_stream_fps": 27.5,
       "total_streams": 16,
       "streams_per_pipeline": [
         {"id": "pipeline-1", "streams": 8},
@@ -651,6 +842,7 @@ def get_density_statuses():
         "details": [],
         "total_fps": null,
         "per_stream_fps": 28.5,
+        "min_stream_fps": 25.1,
         "total_streams": 32,
         "streams_per_pipeline": [
           {"id": "pipeline-1", "streams": 16},
@@ -1106,6 +1298,55 @@ def get_optimization_job_status(job_id: str):
     return _optimization_job_to_api_status(internal_status)
 
 
+@router.delete(
+    "/optimization/{job_id}",
+    operation_id="stop_optimization_job",
+    summary="Cancel a running optimization job",
+    responses={
+        200: {
+            "description": "Cancellation requested",
+            "model": schemas.MessageResponse,
+        },
+        404: {
+            "description": "Optimization job not found",
+            "model": schemas.MessageResponse,
+        },
+        409: {
+            "description": "Optimization job not running",
+            "model": schemas.MessageResponse,
+        },
+    },
+)
+def stop_optimization_job(job_id: str):
+    """
+    **Cancel a running optimization job.**
+
+    ## Operation
+
+    Cancels the job's optimizer run on DL Streamer Pipeline Server. The job
+    then ends as `FAILED` with the detail `Cancelled by user`; the
+    candidates evaluated so far are discarded.
+
+    ## Path Parameters
+
+    - `job_id`: Identifier of the optimization job to cancel
+
+    ## Response Codes
+
+    | Code | Description |
+    |------|-------------|
+    | 200  | Job was RUNNING and cancellation was requested |
+    | 404  | Job does not exist |
+    | 409  | Job exists but is not RUNNING |
+    """
+    success, message = OptimizationManager().cancel_job(job_id)
+    response = schemas.MessageResponse(message=message)
+    if success:
+        return response
+    status_code = 404 if "not found" in message.lower() else 409
+    return JSONResponse(content=response.model_dump(), status_code=status_code)
+
+
 @router.get(
     "/validation/status",
     operation_id="get_validation_statuses",
@@ -1381,6 +1622,7 @@ def _performance_job_to_api_status(
         details=list(job.details),
         total_fps=job.total_fps,
         per_stream_fps=job.per_stream_fps,
+        min_stream_fps=job.min_stream_fps,
         total_streams=job.total_streams,
         streams_per_pipeline=_convert_streams_per_pipeline(job.streams_per_pipeline),
         video_output_paths=job.video_output_paths,
@@ -1433,6 +1675,7 @@ def _density_job_to_api_status(
         details=list(job.details),
         total_fps=job.total_fps,
         per_stream_fps=job.per_stream_fps,
+        min_stream_fps=job.min_stream_fps,
         total_streams=job.total_streams,
         streams_per_pipeline=_convert_streams_per_pipeline(job.streams_per_pipeline),
         video_output_paths=job.video_output_paths,

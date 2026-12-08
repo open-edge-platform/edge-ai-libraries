@@ -1,8 +1,10 @@
 
 configure_multimodal_weld_defect_detection () {
   workspace="$(ensure_project_path)/multimodal-weld-defect-detection"
-  version="$(ensure_parse_value_option version --version=release-2026.2.0 "$@")"
+  version="$(ensure_parse_value_option version --version=release-2026.3.0 "$@")"
   repository="https://github.com/open-edge-platform/manufacturing-ai-suite.git"
+  weld_env_file="$workspace/industrial-edge-insights-multimodal/.env"
+  ensure_parse_option factory_defects_inspector_agent "$@" && weld_mcp=true || weld_mcp=false
   tsam_config="configs/time-series-analytics-microservice/config.json"
   pipeline_config="configs/dlstreamer-pipeline-server/config.json"
   pipeline_request="configs/dlstreamer-pipeline-server/pipeline-request-cpu.json"
@@ -12,6 +14,23 @@ configure_multimodal_weld_defect_detection () {
   duration=1800
   nstreams=1
   npoints=500
+
+  local key value
+  local -A values=()
+  if [ -e "$weld_env_file" ] || [ -L "$weld_env_file" ]; then
+    [ -f "$weld_env_file" ] && [ ! -L "$weld_env_file" ] || return 1
+    while IFS='=' read -r key value; do
+      case "$key" in
+        MCP_USERNAME|MCP_PASSWORD|GRAFANA_PORT)
+          value="${value%$'\r'}"
+          case "$value" in \"*\"|\'*\') value="${value:1:${#value}-2}" ;; esac
+          values[$key]="$value" ;;
+      esac
+    done < "$weld_env_file"
+  fi
+  MCP_USERNAME="${values[MCP_USERNAME]:-}"
+  MCP_PASSWORD="${values[MCP_PASSWORD]:-}"
+  GRAFANA_PORT="${used_ports[0]}"
 }
 
 configure_multimodal_weld_defect_detection_device () {
@@ -40,7 +59,7 @@ verify_multimodal_weld_defect_detection () {
     echo "Missing good_weld_02-16-23-0081-00.csv" >&2
     return 1
   }
-  [ -n "$(grep -E ^VISUALIZER_GRAFANA_PASSWORD= "$workspace"/industrial-edge-insights-multimodal/.env 2> /dev/null | tail -n1 | cut -f2 -d=)" ]
+  [ -n "$(grep -E ^VISUALIZER_GRAFANA_PASSWORD= "$weld_env_file" 2> /dev/null | tail -n1 | cut -f2 -d=)" ]
 }
 
 debian_90_profile_multimodal_weld_defect_detection () {
@@ -49,27 +68,42 @@ debian_90_profile_multimodal_weld_defect_detection () {
 
 debian_90_install_multimodal_weld_defect_detection () {
   configure_multimodal_weld_defect_detection "$@"
-  if verify_multimodal_weld_defect_detection && [[ " $* " != *" --reinstall "* ]]; then
+  if verify_multimodal_weld_defect_detection "$@" && ! ensure_parse_reinstall "$@"; then
     echo "Multimodal weld defect detection is installed." >&2
   else
-    ensure_disk_size 15000
-    ensure_ram_size 16777216 # 16 GiB
-    ensure_ports_open install multimodal_weld_defect_detection "${used_ports[@]}"
+    if [ "$weld_mcp" = true ]; then
+      ensure_disk_size 128000
+      ensure_ram_size 50331648 # 48 GiB
+    else
+      ensure_disk_size 15000
+      ensure_ram_size 14680064 # 14 GiB
+    fi
+    ensure_container_namespace install multimodal_weld_defect_detection "${used_ports[@]/#/port:}"
 
     ensure_git_export "$workspace" "$version" "$repository" industrial-edge-insights-multimodal
     cd "$workspace"/industrial-edge-insights-multimodal
+    [ -f .env ] && [ ! -L .env ] || return 1
+    chmod 600 .env || return $?
     cat >> .env <<EOF
 INFLUXDB_USERNAME=$(cat /dev/urandom | tr -dc a-z | head -c 10)
 INFLUXDB_PASSWORD=$(cat /dev/urandom | tr -dc a-z | head -c 5)$(cat /dev/urandom | tr -dc 0-9 | head -c 5)
 VISUALIZER_GRAFANA_USER=$(cat /dev/urandom | tr -dc a-z | head -c 10)
 VISUALIZER_GRAFANA_PASSWORD=$(cat /dev/urandom | tr -dc a-z | head -c 5)$(cat /dev/urandom | tr -dc 0-9 | head -c 5)
+SEAWEEDFS_WEB_AUTH_USER=$(cat /dev/urandom | tr -dc a-z | head -c 10)
+SEAWEEDFS_WEB_AUTH_PASSWORD=$(cat /dev/urandom | tr -dc a-z | head -c 5)$(cat /dev/urandom | tr -dc 0-9 | head -c 5)
+MTX_WEBRTCICESERVERS2_0_USERNAME=$(cat /dev/urandom | tr -dc a-z | head -c 10)
+MTX_WEBRTCICESERVERS2_0_PASSWORD=$(cat /dev/urandom | tr -dc a-z | head -c 5)$(cat /dev/urandom | tr -dc 0-9 | head -c 5)
+S3_STORAGE_USERNAME=$(cat /dev/urandom | tr -dc a-z | head -c 10)
+S3_STORAGE_PASSWORD=$(cat /dev/urandom | tr -dc a-z | head -c 5)$(cat /dev/urandom | tr -dc 0-9 | head -c 5)
+MCP_USERNAME=$(cat /dev/urandom | tr -dc a-z | head -c 10)
+MCP_PASSWORD=$(cat /dev/urandom | tr -dc a-z | head -c 5)$(cat /dev/urandom | tr -dc 0-9 | head -c 5)
 HOST_IP=$(ensure_ip)
 EOF
 
-    verify_multimodal_weld_defect_detection
+    verify_multimodal_weld_defect_detection "$@"
   fi
 
-  local device=$(ensure_parse_device "$@")
+  local device=$(ensure_parse_device --devices=cpu,gpu "$@")
   configure_multimodal_weld_defect_detection_device "$device"
 
   echo "@@HIGHLIGHT workspace: ${workspace/#"$HOME"/"~"}"
@@ -78,14 +112,23 @@ EOF
 }
 
 debian_90_start_multimodal_weld_defect_detection () {
-  configure_multimodal_weld_defect_detection "$@"
-  ensure_ports_open start multimodal_weld_defect_detection "${used_ports[@]}"
+  configure_multimodal_weld_defect_detection "$@" || return $?
+  if [ "$weld_mcp" = true ]; then
+    [ -f "$weld_env_file" ] || { echo "Missing weld environment: $weld_env_file" >&2; return 1; }
+  fi
+  ensure_container_namespace start multimodal_weld_defect_detection "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/industrial-edge-insights-multimodal/docker-compose*.yml) || return $?
 
-  local device="$(ensure_parse_device "$@")"
+  local device="$(ensure_parse_device --devices=cpu,gpu "$@")"
   [[ " ${*,,} " != *" --${device} "* ]] || configure_multimodal_weld_defect_detection_device $device
 
   cd "$workspace"/industrial-edge-insights-multimodal
   export TELEGRAF_INPUT_PLUGIN=mqtt_consumer
+  if [ "$weld_mcp" = true ]; then
+    echo "@@STEP Starting local weld MCP application"
+    make -o down up_agentic MCP=true HOST_IP=127.0.0.1 || return $?
+    echo "@@HIGHLIGHT MCP URL: https://$(ensure_ip):$GRAFANA_PORT/mcp"
+    return 0
+  fi
   make -o check_env_variables up
 
   echo "@@HIGHLIGHT Grafana URL: https://$(ensure_ip):${used_ports[0]}"
@@ -152,8 +195,15 @@ END {
 }
 
 debian_90_stop_multimodal_weld_defect_detection () {
-  configure_multimodal_weld_defect_detection "$@"
-  cd "$workspace"/industrial-edge-insights-multimodal && make down || true
+  configure_multimodal_weld_defect_detection "$@" || return $?
+  cd "$workspace"/industrial-edge-insights-multimodal && {
+    if [ "$weld_mcp" = true ]; then
+      make down MCP=true || true
+    else
+      make down || true
+    fi
+    ensure_container_cleanup $(ensure_container_parse_yaml docker-compose*.yml)
+  } || true
 }
 
 debian_90_remove_multimodal_weld_defect_detection () {
