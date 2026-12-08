@@ -52,7 +52,7 @@ debian_90_install_nicu_warmer () {
     echo "NICU Warmer is installed." >&2
   else
     ensure_disk_size 15000
-    ensure_ports_open install nicu_warmer "${used_ports[@]}"
+    ensure_container_namespace install nicu_warmer "${used_ports[@]/#/port:}"
 
     # clone the repository
     ensure_git_clone "$workspace" $version $repository NICU-Warmer
@@ -90,8 +90,7 @@ debian_90_install_nicu_warmer () {
 
 debian_90_start_nicu_warmer () {
   configure_nicu_warmer "$@"
-  ensure_ports_open start nicu_warmer "${used_ports[@]}"
-  ensure_container_namespace start nicu_warmer $(ensure_container_parse_yaml "$workspace"/NICU-Warmer/docker-compose.yaml)
+  ensure_container_namespace start nicu_warmer "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/NICU-Warmer/docker-compose.yaml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_nicu_warmer_device "$device"

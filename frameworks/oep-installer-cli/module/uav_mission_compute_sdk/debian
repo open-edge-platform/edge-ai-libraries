@@ -118,8 +118,7 @@ debian_90_start_uav_mission_compute_sdk () {
     echo "Mission Compute SDK HOST_IP is missing from $sdk_path/.env. Run install to repair it." >&2
     return 1
   fi
-  ensure_ports_open start uav_mission_compute_sdk "${used_ports[@]}" || return $?
-  ensure_container_namespace start uav_mission_compute_sdk $(ensure_container_parse_yaml docker-compose.yml) || true
+  ensure_container_namespace start uav_mission_compute_sdk "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml docker-compose.yml) || return $?
   if make up-sim-camera; then
     :
   else
