@@ -166,7 +166,7 @@ func seconds(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), '
 func (tl *timeline) probe(ctx context.Context, interval string) ([]packet, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	// nolint:gosec
+	//nolint:gosec
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, tl.ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", interval,
 		"-show_entries", "packet=pts,flags:stream=time_base", "-of", "json", tl.path)
@@ -208,7 +208,7 @@ func failure(ctx context.Context, tool, path string, err error, stderr *limitedO
 }
 
 func runFFmpeg(ctx context.Context, ffmpeg, path string, args ...string) error {
-	// nolint:gosec
+	//nolint:gosec
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	stderr := &limitedOutput{}

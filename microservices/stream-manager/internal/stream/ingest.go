@@ -69,7 +69,7 @@ func runIngest(ctx context.Context, executable, source string, buffer *RollingBu
 		return fmt.Errorf("open FFmpeg segment report pipe: %w", err)
 	}
 	defer func() { result = errors.Join(result, reader.Close()) }()
-	// nolint:gosec
+	//nolint:gosec
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, executable, ffmpegArgs(input.relay.url())...)
 	cmd.Dir = buffer.root.Name()

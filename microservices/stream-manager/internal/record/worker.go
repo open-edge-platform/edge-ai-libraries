@@ -39,7 +39,7 @@ func (s *Service) writeMedia(j *job) (start, end time.Time, size int64, codec st
 		return start, end, 0, "", err
 	}
 
-	// nolint:gosec
+	//nolint:gosec
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, s.ffmpeg,
 		"-hide_banner", "-loglevel", "error", "-nostdin", "-n",
@@ -139,7 +139,7 @@ func (s *Service) writeMedia(j *job) (start, end time.Time, size int64, codec st
 	}
 	probeCtx, stop := context.WithTimeout(j.ctx, 10*time.Second)
 	defer stop()
-	// nolint:gosec
+	//nolint:gosec
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	probe := exec.CommandContext(probeCtx, s.ffprobe, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", "stream=codec_name", "-of", "json", j.filename)
