@@ -162,6 +162,8 @@ subcommand_list () {
   fi
 
   if [ $sbom -eq 1 ]; then
+    ensure_tmp_init || return 1
+    
     local -a _option_scope_args=("$@")
     # scan for dependencies
     local handles=($(act_find_deps install "$@"))

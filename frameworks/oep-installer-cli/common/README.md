@@ -16,7 +16,7 @@ This directory contains shared helpers for OEP installer components. Refer to th
 | [`ensure_ip`](linux/ensure_ip), [`ensure_container_namespace`](linux/ensure_container) | Inspect network addresses and check container resources and ports. |
 | [`ensure_parse_module_options`, `ensure_parse_option`, `ensure_parse_value_option`, `ensure_parse_device`](linux/ensure_parse) | Parse component arguments. |
 | [`ensure_project_path`](linux/ensure_project_path), [`ensure_prop`](linux/ensure_prop) | Manage component paths and properties. |
-| [`ensure_rm`](linux/ensure_rm), [`ensure_tmpdir`](linux/ensure_tmpdir), [`ensure_trap`](linux/ensure_trap) | Manage temporary files and cleanup. |
+| [`ensure_rm`](linux/ensure_rm), [`ensure_tmp_dir`](linux/ensure_tmp), [`ensure_tmp_file`](linux/ensure_tmp), [`ensure_trap`](linux/ensure_trap) | Manage temporary files and cleanup. |
 | [`ensure_sbom_format`](linux/ensure_sbom), [`ensure_skills`](linux/ensure_skills) | Format SBOM data and manage skills. |
 
 ### Debian
@@ -45,7 +45,7 @@ This directory contains shared helpers for OEP installer components. Refer to th
 | [`EnsureParseModuleOptions`, `EnsureParseOption`, `EnsureParseValueOption`, `EnsureParseReinstall`, `EnsureParseDevice`](windows/ensure_parse.ps1) | Parse arguments and select devices. |
 | [`EnsureProjectPath`](windows/ensure_project_path.ps1), [`EnsureProp`](windows/ensure_prop.ps1) | Manage component paths and properties. |
 | [`EnsureSudo`](windows/ensure_sudo.ps1) | Run commands with elevation. |
-| [`EnsureTmpdir`](windows/ensure_tmpdir.ps1), [`EnsureTrap`](windows/ensure_trap.ps1) | Manage temporary files and cleanup. |
+| [`EnsureTmpdir`, `EnsureTmpfile`](windows/ensure_tmp.ps1), [`EnsureTrap`](windows/ensure_trap.ps1) | Manage temporary files and cleanup. |
 | [`EnsureWinget`, `EnsureWingetGetInstalledScope`, `EnsureWingetRefreshPath`](windows/ensure_winget.ps1) | Run Winget and manage its installation scope and PATH. |
 
 

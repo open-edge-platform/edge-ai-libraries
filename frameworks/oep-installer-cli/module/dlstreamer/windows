@@ -197,7 +197,7 @@ function Windows75InstallDlstreamer {
         Write-Output ('DL Streamer {0} is already installed. Skipping...' -f $package.Version)
     }
     else {
-        $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'dlstreamer' -AllowAdministrators
+        $temporaryDirectory = EnsureTmpdir -Prefix 'dlstreamer' -AllowAdministrators
         try {
             $installerPath = Join-Path $temporaryDirectory ('dlstreamer-{0}-win64.exe' -f $package.Version)
             Write-Output ('@@HIGHLIGHT Installing DL Streamer {0} from the official release' -f $package.Version)
@@ -232,7 +232,7 @@ function Windows75InstallDlstreamer {
             }
         }
         finally {
-            EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null
+            Remove-Item -LiteralPath $temporaryDirectory -Force -Recurse -ErrorAction SilentlyContinue
         }
         Write-Output ('DL Streamer {0} installed successfully.' -f $package.Version)
     }
