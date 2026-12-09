@@ -49,6 +49,7 @@
 #   sudo ./set_power_profile.sh [--pkgWatt W] [--sysWatt W] [--burstRatio R]
 #                               [--pl1Tau S] [--dry-run]
 #   ./set_power_profile.sh --list
+#   ./set_power_profile.sh --show
 #
 # Tuned for Intel Panther Lake (Core Ultra, family 6 model 204). The Config-TDP
 # levels (Nominal / Level 1 / Level 2) are read from the CPU's RAPL MSRs at
@@ -61,7 +62,8 @@
 # What it does:
 #   * CPUs : generates a single-state intel_lpmd config with EPP/EPB interpolated
 #            for the target wattage and then biased toward performance by the
-#            PL2/PL1 ratio, installs it, restarts the daemon and puts it in AUTO
+#            PL2/PL1 ratio, installs it, enables intel_lpmd for the current boot
+#            only, restarts it and puts it in AUTO
 #            so the state is applied to all CPUs.
 #   * GPU  : the RAPL "package" domain includes the integrated GPU (uncore), so
 #            the package cap below bounds CPU + iGPU power together.
@@ -94,6 +96,8 @@ if [[ -z "${LPMD_CONF_DIR:-}" ]]; then
 fi
 LPMD_CONF_FILE="$LPMD_CONF_DIR/intel_lpmd_config.xml"
 LPMD_CONTROL="${LPMD_CONTROL:-intel_lpmd_control}"
+CPU_FAMILY=$(awk -F: '{k=$1; gsub(/[ \t]/, "", k); if (k=="cpufamily") {v=$2; gsub(/ /,"",v); print v; exit}}' /proc/cpuinfo)
+CPU_MODEL=$(awk -F: '{k=$1; gsub(/[ \t]/, "", k); if (k=="model") {v=$2; gsub(/ /,"",v); print v; exit}}' /proc/cpuinfo)
 
 # ---- Profile table (name -> PkgWatt, default burst ratio) -----------------
 # Ordered lowest-to-highest package budget. Profiles are expressed as PkgWatt
@@ -112,6 +116,7 @@ usage() {
 Usage: $0 --profile <name> [--sysWatt W] [--burstRatio R] [--pl1Tau S] [--dry-run]
        $0 [--pkgWatt W] [--sysWatt W] [--burstRatio R] [--pl1Tau S] [--dry-run]
        $0 --list
+       $0 --show
        $0 --help
 
 Set an intel_lpmd power profile and enforce it with a hard RAPL power cap
@@ -158,6 +163,9 @@ Common options:
   --dry-run       Resolve and print the plan (and the effective explicit-target
                   command line) without applying anything.
   --list          List the available profiles and exit.
+  --show          Show the current configuration (applied profile, RAPL power
+                  limits) and exit. To watch the actual power draw live, use 
+				  pt_mon.sh from the same directory.
   -h, --help      Show this help and exit.
 
 Environment:
@@ -177,7 +185,7 @@ Examples:
   sudo $0 --pkgWatt 30 --sysWatt 65 --burstRatio 1.25 --pl1Tau 28
 
 Note: needs root (re-runs itself with sudo) and the 'msr' module + msr-tools.
-The RAPL cap is applied at runtime and does not persist across reboot.
+The RAPL cap and intel_lpmd are active until reboot only; re-run after a reboot.
 EOF
 }
 
@@ -221,6 +229,7 @@ RATIO_SET=0
 TAU_S="28"
 PSYS_REQ=""
 DRY_RUN=0
+SHOW=0
 
 # Preserve the original command line before the parse loop consumes it with
 # 'shift'. The sudo self-elevation below re-execs the script and must forward
@@ -232,6 +241,7 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 		-h|--help) usage; exit 0 ;;
 		--list) list_profiles; exit 0 ;;
+		--show) SHOW=1; shift ;;
 		--dry-run) DRY_RUN=1; shift ;;
 		--profile|--pkgWatt|--sysWatt|--burstRatio|--pl1Tau)
 			if [[ $# -lt 2 ]]; then
@@ -255,7 +265,7 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
-if [[ -z "$PROFILE" && -z "$WATTS" ]]; then
+if [[ "$SHOW" -eq 0 && -z "$PROFILE" && -z "$WATTS" ]]; then
 	PROFILE="BalancedHigh"
 	echo "No profile or --pkgWatt given; defaulting to profile BalancedHigh."
 fi
@@ -271,6 +281,7 @@ fi
 # --pkgWatt/--sysWatt/--burstRatio/--pl1Tau flags straight through.
 PROFILE_MODE=0
 PROFILE_PKG_W=""
+PROFILE_LABEL="Custom"
 PROFILE_LC="$(printf '%s' "$PROFILE" | tr '[:upper:]' '[:lower:]')"
 if [[ -n "$PROFILE" && "$PROFILE_LC" != "custom" ]]; then
 	PROFILE_MODE=1
@@ -284,6 +295,7 @@ if [[ -n "$PROFILE" && "$PROFILE_LC" != "custom" ]]; then
 		exit 1
 	fi
 	PROFILE_PKG_W="${PROFILE_WATTS[$PROFILE_IDX]}"
+	PROFILE_LABEL="${PROFILE_NAMES[$PROFILE_IDX]}"
 	# Use the profile's default burst ratio unless the user supplied one.
 	if [[ "$RATIO_SET" -eq 0 ]]; then
 		RATIO="${PROFILE_RATIOS[$PROFILE_IDX]}"
@@ -343,6 +355,77 @@ if command -v rdmsr >/dev/null 2>&1 && command -v wrmsr >/dev/null 2>&1; then
 		# bits 19:16 = time unit exponent; second = 1/2^bits.
 		TU_BITS=$(( (0x$pu_raw >> 16) & 0xF ))
 	fi
+fi
+
+# ---- Report -----------------------------------
+# print_pl <label> <msr>: print PL1/PL2, burst ratio and PL1 time window of a
+# RAPL power-limit MSR, or why it can't.
+print_pl() {
+	local label="$1" reg="$2" reg_hex pl1 pl2 tau ratio
+	if ! reg_hex=$(rdmsr -0 "$reg" 2>/dev/null); then
+		echo "  ${label}: unavailable (cannot read MSR ${reg})"
+		return 0
+	fi
+	if [[ "$(( 0x$reg_hex ))" -eq 0 ]]; then
+		echo "  ${label}: not set on this platform"
+		return 0
+	fi
+	pl1=$(awk "BEGIN{print $(( 0x$reg_hex & 0x7FFF ))/(2^$PU_BITS)}")
+	pl2=$(awk "BEGIN{print $(( (0x$reg_hex >> 32) & 0x7FFF ))/(2^$PU_BITS)}")
+	tau=$(awk -v y=$(( (0x$reg_hex >> 17) & 0x1F )) -v z=$(( (0x$reg_hex >> 22) & 0x3 )) -v tu="$TU_BITS" 'BEGIN{ printf "%.4g", (2^y)*(1+z/4)/(2^tu) }')
+	ratio=$(awk -v a="$pl1" -v b="$pl2" 'BEGIN{ if (a > 0) printf "%.2f", b/a; else printf "-" }')
+	echo "  ${label}: PL1=${pl1}W, PL2=${pl2}W (effective ratio ${ratio}), tau=${tau}s"
+}
+
+# report <title>: print the applied profile, intel_lpmd state, CPU tuning and
+# the RAPL limits currently programmed in the MSRs.
+report() {
+	local conf="$LPMD_CONF_DIR/intel_lpmd_config_F${CPU_FAMILY}_M${CPU_MODEL}.xml" meta watts itmt="?" lpmd epp epb cpuset
+	
+	echo "=== $1 ==="
+
+	# intel_lpmd loads the model-specific config if there is one.
+	[[ -r "$conf" ]] || conf="$LPMD_CONF_FILE"
+	if [[ -r "$conf" ]]; then
+		meta=$(sed -n 's/.*Auto-generated by set_power_profile\.sh: \(.*\) -->.*/\1/p' "$conf" | head -n1)
+		if [[ -n "$meta" ]]; then
+			itmt=$(sed -n 's:.*<ITMTState> *\([^< ]*\) *</ITMTState>.*:\1:p' "$conf" | head -n1)
+		else
+			watts=$(sed -n 's/.*<Name> *POWER_\([0-9.]*\)W *<\/Name>.*/\1/p' "$conf" | head -n1)
+			meta="unknown${watts:+ (pkgWatt=${watts})}"
+		fi
+	else
+		meta="none ($conf not found)"
+	fi
+	echo "  Applied profile  : $meta"
+
+	lpmd=$(systemctl is-active intel_lpmd.service 2>/dev/null || true)
+	if [[ "$lpmd" == "active" ]]; then
+		lpmd=$("$LPMD_CONTROL" STATUS 2>/dev/null || echo active)
+	else
+		lpmd="${lpmd:-not running}"
+	fi
+	echo "  intel_lpmd state : $lpmd"
+
+	epp=$(cat /sys/devices/system/cpu/cpu[0-9]*/cpufreq/energy_performance_preference 2>/dev/null | sort -u | paste -sd, || true)
+	epb=$(cat /sys/devices/system/cpu/cpu[0-9]*/power/energy_perf_bias 2>/dev/null | sort -u | paste -sd, || true)
+	cpuset=$(cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective 2>/dev/null || echo "?")
+	echo "  CPU tuning       : EPP=${epp:-?} EPB=${epb:-?} ITMT=${itmt:-?} cpuset=${cpuset} ($(nproc --all) CPUs)"
+
+	if [[ "$HAVE_MSR" -eq 1 ]]; then
+		print_pl "Package (PkgWatt)" 0x610
+		print_pl "psys (SysWatt)   " 0x65C
+	else
+		echo "  Power limits     : unable to read"
+	fi
+
+	echo -e "\nThese are the configured limits. To watch the actual power draw and temperature, run:"
+	echo "  sudo $(dirname "$0")/pt_mon.sh"
+}
+
+if [[ "$SHOW" -eq 1 ]]; then
+	report "Current power configuration"
+	exit 0
 fi
 
 # msr_tdp_w <reg>: print the PKG_TDP / thermal-spec field [14:0] of <reg> in
@@ -551,8 +634,6 @@ EOF
 EPP=$(awk -v e="$EPP" -v r="$RATIO_EFF" 'BEGIN{ v=int(e/r + 0.5); if(v<0)v=0; if(v>255)v=255; print v }')
 EPB=$(awk -v b="$EPB" -v r="$RATIO_EFF" 'BEGIN{ v=int(b/r + 0.5); if(v<0)v=0; if(v>15)v=15; print v }')
 
-NCPU=$(nproc)
-
 echo "Target: PL1=${PL1_W}W PL2=${PL2_W}W (ratio ${RATIO_EFF})  ->  EPP=$EPP EPB=$EPB ITMT=$ITMT ActiveCPUs=$ACTIVE_CPUS"
 if [[ "$PSYS_W" != "$PL1_W" ]]; then
 	echo "psys (SysWatt) target: PL1=${PSYS_W}W PL2=${PSYS_PL2_W}W"
@@ -572,7 +653,7 @@ mkdir -p "$LPMD_CONF_DIR"
 tmp_cfg="$(mktemp)"
 cat > "$tmp_cfg" <<EOF
 <?xml version="1.0"?>
-<!-- Auto-generated by set_power_profile.sh for ~${WATTS}W. Pinned single state. -->
+<!-- Auto-generated by set_power_profile.sh: profile=${PROFILE_LABEL} pkgWatt=${WATTS} sysWatt=${PSYS_W} burstRatio=${RATIO} pl1Tau=${TAU_S} -->
 <Configuration>
 	<lp_mode_cpus></lp_mode_cpus>
 	<lp_mode_epp>-1</lp_mode_epp>
@@ -622,8 +703,6 @@ install -m 644 "$tmp_cfg" "$LPMD_CONF_FILE"
 # the generic file we just wrote is ignored. So overwrite any matching
 # model/TDP-specific files too (keeping a one-time .orig backup) to guarantee
 # our profile is the one the daemon loads.
-CPU_FAMILY=$(awk -F: '{k=$1; gsub(/[ \t]/, "", k); if (k=="cpufamily") {v=$2; gsub(/ /,"",v); print v; exit}}' /proc/cpuinfo)
-CPU_MODEL=$(awk -F: '{k=$1; gsub(/[ \t]/, "", k); if (k=="model") {v=$2; gsub(/ /,"",v); print v; exit}}' /proc/cpuinfo)
 if [[ -n "$CPU_FAMILY" && -n "$CPU_MODEL" ]]; then
 	shopt -s nullglob
 	for f in "$LPMD_CONF_DIR/intel_lpmd_config_F${CPU_FAMILY}_M${CPU_MODEL}.xml" \
@@ -648,6 +727,7 @@ if systemctl list-unit-files intel_lpmd.service >/dev/null 2>&1; then
 	# systemd's start limiter ("start-limit-hit" / "Start request repeated too
 	# quickly"), which would otherwise leave the service failed.
 	systemctl reset-failed intel_lpmd.service 2>/dev/null || true
+	systemctl enable --runtime intel_lpmd.service
 	if ! systemctl restart intel_lpmd.service; then
 		echo "Warning: 'systemctl restart intel_lpmd' failed; run 'systemctl reset-failed intel_lpmd' and retry." >&2
 	fi
@@ -828,25 +908,9 @@ EFF_PL1_W="$PL1_W"
 if [[ -n "$eff_uw" ]]; then
 	EFF_PL1_W=$(awk -v u="$eff_uw" 'BEGIN{ printf "%g", u/1000000 }')
 fi
-pl1_disp="${EFF_PL1_W}W"
 if awk "BEGIN{exit !($EFF_PL1_W < $PL1_W)}"; then
-	pl1_disp="${EFF_PL1_W}W (requested ${PL1_W}W, clamped by firmware/cTDP ceiling)"
 	echo "Note: package PL1 ${PL1_W}W exceeds the firmware ceiling; sustained power is enforced at ${EFF_PL1_W}W (raise it via BIOS Config-TDP Level 2)." >&2
 fi
-# Effective burst ratio reflects the ENFORCED PL1 (which may be clamped below the
-# requested value while PL2 stays higher), so it can differ from the requested
-# ratio shown on the Target line above.
-EFF_RATIO=$(awk -v a="$PL2_W" -v b="$EFF_PL1_W" 'BEGIN{ if(b>0){printf "%.2f", a/b} else {printf "%s", "-"} }')
 
-# ---- Report ----------------------------------------------------------------
-echo "=== Result ==="
-if command -v "$LPMD_CONTROL" >/dev/null 2>&1; then
-	echo "  intel_lpmd state : $("$LPMD_CONTROL" STATUS 2>/dev/null || echo '?')"
-fi
-epp=$(for c in /sys/devices/system/cpu/cpu[0-9]*; do cat "$c/cpufreq/energy_performance_preference" 2>/dev/null; done | sort -u | paste -sd,)
-epb=$(for c in /sys/devices/system/cpu/cpu[0-9]*; do cat "$c/power/energy_perf_bias" 2>/dev/null; done | sort -u | paste -sd,)
-echo "  CPU tuning       : EPP=$epp EPB=$epb ITMT=$ITMT cpuset=$(cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective 2>/dev/null) (${NCPU} CPUs)"
-if [[ "$TAU_SET" -eq 1 ]]; then tau_note=", tau=${TAU_EFF:-$TAU_S}s"; else tau_note=""; fi
-echo "  Package (PkgWatt): PL1=${pl1_disp}, PL2=${PL2_W}W (effective ratio ${EFF_RATIO})${tau_note}"
-echo "  psys (SysWatt)   : PL1=${PSYS_W}W, PL2=${PSYS_PL2_W}W"
+report "Result"
 echo "Done. (runtime only; does not persist across reboot)"

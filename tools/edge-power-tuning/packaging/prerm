@@ -4,7 +4,8 @@
 set -e
 
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-	systemctl disable --now intel_lpmd.service || true
+	systemctl disable --now intel_lpmd.service
+	systemctl disable --runtime intel_lpmd.service
 fi
 
 exit 0

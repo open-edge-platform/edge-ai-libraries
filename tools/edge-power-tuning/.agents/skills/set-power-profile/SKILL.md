@@ -111,6 +111,9 @@ burst ratio; override it only if you need more or less burst headroom.
 # List the available profiles and their PkgWatt budgets
 <pt_scripts>/set_power_profile.sh --list
 
+# Show the current configuration (applied profile, power limits, EPP/EPB)
+sudo <pt_scripts>/set_power_profile.sh --show
+
 # Longest battery / coolest, silent operation
 sudo <pt_scripts>/set_power_profile.sh --profile LowPower
 
@@ -385,4 +388,4 @@ Render the report as the following tables.
 - If psys is reported "not supported": only the PkgWatt cap is applied (this platform has no psys/SysWatt domain), which is the expected behaviour on such silicon.
 - If `SysWatt` still reads `0.00` in turbostat after applying: the platform (psys) RAPL counter is frozen/unpopulated on some Core Ultra platforms. This is a firmware limitation; use PkgWatt as the effective figure.
 - If the script reports "firmware clamped PL1 to <lower>W": set Config-TDP Level 2 in BIOS to raise the ceiling.
-- The RAPL power cap does not persist across reboot; to re-apply it automatically at boot, wrap the invocation in a systemd unit (out of scope for this skill). The `intel_lpmd` config the script writes does persist on disk and is re-read by the daemon at boot.
+- The RAPL power cap and the `intel_lpmd` daemon are active until reboot only: the package does not enable `intel_lpmd` at boot, and the script enables it with `systemctl enable --runtime`. After a reboot, re-run the script. The `intel_lpmd` config the script writes stays on disk and is used again on the next run.
