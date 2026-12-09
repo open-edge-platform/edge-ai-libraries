@@ -87,6 +87,33 @@ test("reports explicit cancellation rather than successful completion", async ({
   ).not.toBeVisible();
 });
 
+test("displays a backend 408 received after the old browser deadline", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await mockAudioApi(page);
+  await page.route("**/variants/cpu/runs", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 121_000));
+    await route.fulfill({
+      status: 408,
+      json: { detail: "Audio upload or input staging timed out." },
+    });
+  });
+
+  await startTranscription(page);
+
+  await expect(page.getByRole("alert")).toHaveText(
+    "Audio upload or input staging timed out.",
+    { timeout: 135_000 },
+  );
+  await expect(
+    page.getByRole("button", { name: "Transcribe", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Resume status checks" }),
+  ).not.toBeVisible();
+});
+
 test("resumes a failed status request without creating another job", async ({
   page,
 }) => {

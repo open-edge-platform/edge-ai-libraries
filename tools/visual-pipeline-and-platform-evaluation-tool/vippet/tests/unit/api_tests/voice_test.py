@@ -124,6 +124,10 @@ class AudioSchemaTests(unittest.TestCase):
         operation = app.openapi()["paths"][
             "/voice/pipelines/{pipeline_id}/variants/{variant_id}/runs"
         ]["post"]
+        self.assertEqual(
+            set(operation["responses"]),
+            {"202", "400", "404", "408", "409", "413", "415", "422", "429", "503"},
+        )
         request_schema = operation["requestBody"]["content"]["application/json"][
             "schema"
         ]["oneOf"][0]
@@ -291,7 +295,8 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
         await self.assert_service_error(
-            self.transcribe(), "The selected speech-to-text device is unavailable."
+            self.transcribe(),
+            "The speech service rejected the input or selected device.",
         )
 
     async def test_bounds_audio_validation_error_responses(self) -> None:
@@ -301,14 +306,31 @@ class VoiceServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
         await self.assert_service_error(
-            self.transcribe(), "The selected speech-to-text device is unavailable."
+            self.transcribe(),
+            "The speech service rejected the input or selected device.",
         )
+
+    async def test_input_rejections_use_neutral_fallback(self) -> None:
+        for operation in ("speech_to_text", "text_to_speech"):
+            for status in (400, 413, 415, 422):
+                with self.subTest(operation=operation, status=status):
+                    self.upstream = httpx.Response(
+                        status,
+                        json={"error": {"message": "private service detail"}},
+                    )
+                    error = await self.assert_service_error(
+                        self.transcribe()
+                        if operation == "speech_to_text"
+                        else speech_client.execute_synthesis("Hello", "Ryan", "CPU"),
+                        "The speech service rejected the input or selected device.",
+                    )
+                    self.assertEqual(
+                        error.code, InternalAudioJobErrorCode.INPUT_REJECTED
+                    )
+                    self.assertEqual(error.upstream_status, status)
 
     async def test_upstream_errors_are_sanitized(self) -> None:
         for upstream_status, expected_detail in [
-            (400, "The selected text-to-speech device is unavailable."),
-            (413, "The selected text-to-speech device is unavailable."),
-            (422, "The selected text-to-speech device is unavailable."),
             (429, "The speech service is busy. Try again later."),
             (500, "The speech service is unavailable."),
             (302, "The speech service is unavailable."),
@@ -461,6 +483,37 @@ class AudioAdmissionTests(unittest.IsolatedAsyncioTestCase):
                     await voice.run_audio_pipeline_variant("stt", "cpu", request)
         self.assertEqual(caught.exception.status_code, 429)
         receive.assert_not_awaited()
+        self.assertEqual(await self.manager.list_jobs(), [])
+
+    async def test_shutdown_returns_503_without_reading_request_body(self) -> None:
+        await self.manager.shutdown()
+        receive = AsyncMock(side_effect=AssertionError("body must not be read"))
+        request = Request(
+            {"type": "http", "headers": [(b"content-type", b"application/json")]},
+            receive,
+        )
+        with self.assertRaises(HTTPException) as caught:
+            await voice.run_audio_pipeline_variant("tts", "cpu", request)
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertEqual(caught.exception.detail, "Audio jobs are shutting down.")
+        receive.assert_not_awaited()
+        self.assertEqual(self.manager._reservations, set())
+        self.assertEqual(await self.manager.list_jobs(), [])
+
+    async def test_shutdown_after_admission_returns_503_and_releases_slot(self) -> None:
+        request = Request(
+            {"type": "http", "headers": [(b"content-type", b"application/json")]}
+        )
+        with patch.object(
+            voice,
+            "_start_audio_pipeline_request",
+            side_effect=voice.AudioJobsClosingError("Audio jobs are shutting down."),
+        ):
+            with self.assertRaises(HTTPException) as caught:
+                await voice.run_audio_pipeline_variant("tts", "cpu", request)
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertEqual(caught.exception.detail, "Audio jobs are shutting down.")
+        self.assertEqual(self.manager._reservations, set())
         self.assertEqual(await self.manager.list_jobs(), [])
 
     async def test_request_deadline_releases_slot_without_creating_job(self) -> None:

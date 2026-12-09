@@ -21,6 +21,7 @@ from audio_service_client import (
 from audio_errors import (
     AudioInputTooLargeError,
     AudioJobCapacityError,
+    AudioJobsClosingError,
     AudioPipelineError,
     AudioPipelineNotFoundError,
     AudioPipelineVariantNotFoundError,
@@ -384,7 +385,18 @@ async def download_sample_audio_recording(
                     "example": {"job_id": "audio-job-123", "status": "RUNNING"}
                 }
             }
-        }
+        },
+        400: {"description": "Pipeline does not accept the selected input type"},
+        404: {"description": "Pipeline, variant, or recording does not exist"},
+        408: {"description": "Upload or input staging timed out"},
+        409: {"description": "Pipeline cannot run with the supplied inputs"},
+        413: {"description": "Audio upload exceeds the size limit"},
+        415: {"description": "Unsupported request content type"},
+        422: {"description": "Invalid request fields"},
+        429: {"description": "Audio job capacity is exhausted"},
+        503: {
+            "description": "Voice initialization failed or Audio jobs are shutting down"
+        },
     },
 )
 async def run_audio_pipeline_variant(
@@ -428,13 +440,13 @@ async def run_audio_pipeline_variant(
     | 202 | Job ID and initial state |
     | 400 | Pipeline does not accept the selected input type |
     | 404 | Pipeline, variant, or recording does not exist |
+    | 408 | Upload or input staging timed out |
     | 409 | Pipeline cannot run with the supplied inputs |
     | 413 | Audio upload exceeds the size limit |
     | 415 | Unsupported request content type |
     | 422 | Invalid request fields |
     | 429 | Audio job capacity is exhausted |
-    | 503 | Voice initialization failed |
-    | 408 | Upload or input staging timed out |
+    | 503 | Voice initialization failed or Audio jobs are shutting down |
     """
     manager = AudioPipelineJobManager()
     try:
@@ -443,6 +455,8 @@ async def run_audio_pipeline_variant(
                 return await _start_audio_pipeline_request(
                     request, pipeline_id, variant_id, reservation
                 )
+    except AudioJobsClosingError as exc:
+        raise HTTPException(503, "Audio jobs are shutting down.") from exc
     except AudioJobCapacityError as exc:
         raise HTTPException(
             429, "Audio job limit reached. Try again after an active job finishes."

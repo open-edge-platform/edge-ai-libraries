@@ -52,7 +52,7 @@ import { VoiceAudio } from "./VoiceAudio";
 const MAX_SPEECH_TEXT_LENGTH = 200;
 
 const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
-const AUDIO_REQUEST_TIMEOUT_MS = 120_000;
+const AUDIO_REQUEST_TIMEOUT_MS = 130_000;
 const AUDIO_POLL_TIMEOUT_MS = 15_000;
 const UPLOAD_ACCEPT = ".wav,.mp3,.m4a,.mp4,.mkv,.mov,.avi,audio/*,video/*";
 
@@ -302,6 +302,11 @@ export function VoiceConversion() {
     setStatus("idle");
   }
 
+  function clearPendingJob() {
+    activeJobId.current = null;
+    setPendingJob(null);
+  }
+
   async function stop() {
     const jobId = activeJobId.current;
     if (jobId === null) {
@@ -312,8 +317,7 @@ export function VoiceConversion() {
     try {
       await stopAudioJob({ jobId }).unwrap();
       if (operation.current === null) {
-        activeJobId.current = null;
-        setPendingJob(null);
+        clearPendingJob();
         setStopping(false);
         setError(null);
         toast.info("Audio pipeline run cancelled");
@@ -327,8 +331,7 @@ export function VoiceConversion() {
         "status" in failure &&
         failure.status === 409
       ) {
-        activeJobId.current = null;
-        setPendingJob(null);
+        clearPendingJob();
         setError(null);
         toast.info("Audio job is already finished; pending result discarded");
         return;
@@ -367,21 +370,18 @@ export function VoiceConversion() {
         },
       );
       if (response.status === 404) {
-        activeJobId.current = null;
-        setPendingJob(null);
+        clearPendingJob();
       }
       await checkResponse(response);
       const job = (await response.json()) as AudioJobStatus;
       if (job.state === "CANCELLED") {
-        activeJobId.current = null;
-        setPendingJob(null);
+        clearPendingJob();
         throw new AudioPipelineCancelledError(
           "Audio pipeline execution was cancelled.",
         );
       }
       if (job.state === "FAILED") {
-        activeJobId.current = null;
-        setPendingJob(null);
+        clearPendingJob();
         throw new Error(job.error ?? "Audio pipeline execution failed.");
       }
       if (job.state === "COMPLETED") return job;
@@ -456,16 +456,14 @@ export function VoiceConversion() {
     };
     if (selectedPipeline.operation === "speech_to_text") {
       if (job.transcript == null) {
-        activeJobId.current = null;
-        setPendingJob(null);
+        clearPendingJob();
         throw new Error("The Audio job did not produce a transcript.");
       }
       setTranscription(job.transcript);
       setSttMetrics(metrics);
     } else {
       if (!job.artifact_url) {
-        activeJobId.current = null;
-        setPendingJob(null);
+        clearPendingJob();
         throw new Error("The Audio job did not produce an artifact.");
       }
       const artifact = await fetch(job.artifact_url, {
@@ -482,8 +480,7 @@ export function VoiceConversion() {
       setSpeech(content);
       setTtsMetrics(metrics);
     }
-    activeJobId.current = null;
-    setPendingJob(null);
+    clearPendingJob();
     toast.success("Audio pipeline run completed", {
       description: new Date().toISOString(),
     });

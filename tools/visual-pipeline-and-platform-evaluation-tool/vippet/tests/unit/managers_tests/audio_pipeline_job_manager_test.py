@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from audio_errors import (
     AudioJobNotFoundError,
     AudioJobCapacityError,
+    AudioJobsClosingError,
     AudioJobNotRunningError,
     AudioPipelineError,
     AudioPipelineNotFoundError,
@@ -891,6 +892,35 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
             await self.manager._delete_artifacts([str(external_artifact)])
 
             self.assertTrue(external_artifact.exists())
+
+    async def test_shutdown_during_staging_rejects_job_and_cleans_input(self) -> None:
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        stage = self.manager._stage_stt_input_async
+
+        async def close_after_staging(
+            stt_input: InternalAudioPipelineSTTInput,
+        ) -> _StagedSTTInput:
+            staged = await stage(stt_input)
+            self.manager._closing = True
+            return staged
+
+        with patch.object(
+            self.manager, "_stage_stt_input_async", side_effect=close_after_staging
+        ):
+            with self.assertRaises(AudioJobsClosingError):
+                await self.manager.start_job(
+                    "speech-to-text",
+                    "cpu",
+                    stt_input=InternalAudioPipelineSTTInput(
+                        io.BytesIO(wav_bytes()), "sample.wav", "audio/wav", "en"
+                    ),
+                )
+        self.assertEqual(list(self.manager._input_directory.iterdir()), [])
+        self.assertEqual(self.manager._reservations, set())
+        self.assertEqual(await self.manager.list_jobs(), [])
+        self.transcribe.assert_not_awaited()
 
     async def test_capacity_includes_reservations_before_staging(self) -> None:
         self.pipeline_manager.get_pipeline.return_value = pipeline(

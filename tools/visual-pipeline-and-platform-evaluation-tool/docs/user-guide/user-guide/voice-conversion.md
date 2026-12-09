@@ -478,6 +478,9 @@ This process-local limit assumes one backend worker and one backend instance
 owning the Audio output directory.
 The slot remains occupied until both request and background-task cleanup finish,
 even if the terminal job state is already visible.
+During backend shutdown, new starts return `503` rather than the capacity-limit
+`429`. A request already staging input is also rejected with `503` if shutdown
+begins before job registration; staged input is cleaned up without creating a job.
 
 Uploads are limited to 200 MiB. Nginx enforces `client_max_body_size 200m` on
 the whole multipart request and usually rejects an oversized upload first, with
@@ -490,11 +493,20 @@ Speech service calls run inside the background job. The adapter uses a
 responses to 128 KiB for STT and 64 MiB for TTS. Upstream failures end the job as
 `FAILED` with a sanitized message and one of these `error_code` values:
 `SERVICE_BUSY`, `TIMEOUT`, `INPUT_REJECTED`, or `SERVICE_UNAVAILABLE`.
+`SERVICE_BUSY` is reported only when the upstream returns HTTP `429`; ViPPET
+does not independently detect speech-service contention. The bundled speech
+services currently serialize inference with locks rather than returning `429`
+when busy, so waiting can instead reach the upstream deadline and produce
+`TIMEOUT`. A TTS runtime failure returning `503` maps to `SERVICE_UNAVAILABLE`.
+This is separate from ViPPET's own admission-limit HTTP `429`, which rejects
+a start request before creating a job.
+For `INPUT_REJECTED`, known safe STT validation messages are preserved; otherwise
+the message is `The speech service rejected the input or selected device.`
 Unexpected local backend failures use `INTERNAL_ERROR` and
 `Audio pipeline execution failed.`. Arbitrary upstream response bodies, internal
 addresses and exception details are not exposed.
 
-The browser allows 120 seconds for starting a job or downloading its WAV, and
+The browser allows 130 seconds for starting a job or downloading its WAV, and
 15 seconds for each status request. There is no global browser conversion
 timer: the backend owns the 20-minute execution deadline. If status retrieval
 or artifact download fails, the UI retains the job ID and offers **Resume
@@ -505,8 +517,13 @@ discards its pending result and enables a new conversion without reporting
 cancellation. Other stop failures retain the pending job so it can be retried.
 If the initial POST times out before a job ID is received, check **Jobs > Audio**
 before submitting again; the backend may already have accepted the job.
-The Nginx Voice read and send timeouts are 120 seconds and measure inactivity,
-not total job duration. Nginx disables response caching for Voice routes.
+The backend upload/staging deadline is 120 seconds, the Nginx Voice read and send
+timeouts are 125 seconds, and the browser deadline is 130 seconds. These margins
+allow the backend's JSON `408` or accepted job ID to reach the browser before its
+deadline under normal conditions; they do not guarantee delivery because the
+timers start at different points and network failures remain possible.
+Nginx timeouts measure inactivity, not total job duration. Nginx disables response
+caching for Voice routes.
 
 ## Metrics
 

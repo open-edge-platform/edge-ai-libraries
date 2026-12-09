@@ -628,6 +628,8 @@ Run requests return `202` as soon as the job is accepted. Only request
 validation, unknown pipelines, variants or recordings, an unavailable
 pipeline, oversized uploads, request deadlines and admission exhaustion produce
 HTTP errors before acceptance; failed Voice initialization returns `503`.
+Shutdown also returns `503`, whether detected before admission or after staging
+but before job registration; only exhausted admission capacity returns `429`.
 Everything that happens
 while calling Audio Analyzer or Text to Speech happens inside the background
 job: the job manager logs the job ID, exception type, category and upstream
@@ -637,6 +639,13 @@ Upstream HTTP `429` maps to `SERVICE_BUSY`; timeout exceptions and HTTP
 connection failures, other non-success statuses and invalid/oversized responses
 to `SERVICE_UNAVAILABLE`. Local failures use `INTERNAL_ERROR` and the generic
 `Audio pipeline execution failed.`. Classification is typed, not message-based.
+
+`SERVICE_BUSY` depends exclusively on an upstream HTTP `429`, not local
+contention detection. The bundled speech services currently serialize inference
+with locks instead of rejecting busy requests with `429`; that waiting counts
+toward the upstream deadline and can result in `TIMEOUT`. TTS runtime failures
+returning `503` are classified as `SERVICE_UNAVAILABLE`. ViPPET's admission-limit
+`429` is a separate start-request rejection and does not create a failed job.
 
 Stop on an accepted job cancels the managed backend task through
 `AudioPipelineJobManager.cancel_job`: the job moves to `CANCELLED` without a
@@ -649,7 +658,7 @@ close resources on return or exceptions; their total upstream deadline is 20
 minutes, with a 5-second connection timeout.
 
 The browser has no global conversion timer. Start and artifact requests have
-120-second deadlines and individual status requests have 15-second deadlines.
+130-second deadlines and individual status requests have 15-second deadlines.
 The backend bounds upload parsing and staging with a 120-second deadline;
 cancellation waits for an in-progress staging copy to finish cleanup before
 releasing its slot. A polling/download failure retains the job ID for explicit
@@ -657,7 +666,11 @@ resumption or cancellation. The UI never automatically retries a POST.
 Status `404`, `FAILED`, `CANCELLED`, or a completed response missing its required
 result clears the pending job instead of offering resumption.
 If its response is lost, the accepted job remains discoverable on Jobs > Audio.
-Nginx Voice read and send inactivity timeouts are 120 seconds.
+Nginx Voice read and send inactivity timeouts are 125 seconds. The ordering
+of backend (120 seconds), proxy (125 seconds), and browser (130 seconds) limits
+leaves time for a backend JSON `408` or accepted job ID to reach the UI.
+This is a best-effort margin, not a delivery guarantee: timers start at different
+points, Nginx measures inactivity, and connections can still fail.
 Proxy-generated failures, such as the Nginx `413`
 described in [Flow: Managed Speech to Text](#flow-managed-speech-to-text), use
 Nginx's own response format.

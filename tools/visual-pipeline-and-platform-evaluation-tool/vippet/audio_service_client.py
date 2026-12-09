@@ -194,7 +194,6 @@ async def call_service(
     data: dict[str, str] | None = None,
     json: dict[str, str] | None = None,
     max_bytes: int = MAX_RESPONSE_BYTES,
-    rejected_detail: str = "The speech service rejected the input.",
     safe_rejected_details: frozenset[str] = frozenset(),
 ) -> tuple[httpx.Response, float]:
     """POST to a speech service with bounded buffering and sanitized failures.
@@ -205,9 +204,8 @@ async def call_service(
         data: Optional form fields.
         json: Optional JSON request body.
         max_bytes: Maximum buffered successful response size.
-        rejected_detail: Fallback message for HTTP 400, 413, 415, and 422 responses.
         safe_rejected_details: Exact upstream messages allowed to replace the
-            fallback rejection message.
+            default INPUT_REJECTED message for HTTP 400, 413, 415, and 422.
 
     Returns:
         Buffered HTTP 200 response and elapsed time in milliseconds, including
@@ -233,7 +231,7 @@ async def call_service(
                 )
                 raise SpeechServiceError(
                     InternalAudioJobErrorCode.INPUT_REJECTED,
-                    safe_detail or rejected_detail,
+                    safe_detail,
                     upstream_status=upstream.status_code,
                 )
             if upstream.status_code == 429:
@@ -305,7 +303,6 @@ async def execute_transcription(
             "device": device,
         },
         max_bytes=128 * 1024,
-        rejected_detail="The selected speech-to-text device is unavailable.",
         safe_rejected_details=SAFE_AUDIO_VALIDATION_DETAILS,
     )
     try:
@@ -343,7 +340,6 @@ async def execute_synthesis(
             "response_format": "wav",
             "device": device,
         },
-        rejected_detail="The selected text-to-speech device is unavailable.",
     )
     content = upstream.content
     if (

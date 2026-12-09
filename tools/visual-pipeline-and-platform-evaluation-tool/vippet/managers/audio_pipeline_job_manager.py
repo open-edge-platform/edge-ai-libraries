@@ -19,6 +19,7 @@ from audio_service_client import execute_synthesis, execute_transcription
 from audio_errors import (
     AudioInputTooLargeError,
     AudioJobCapacityError,
+    AudioJobsClosingError,
     AudioJobNotFoundError,
     AudioJobNotRunningError,
     AudioPipelineError,
@@ -152,7 +153,9 @@ class AudioPipelineJobManager:
         """Reject immediately when full; include upload parsing and cleanup in capacity."""
         reservation = AudioJobReservation()
         async with self._lock:
-            if self._closing or len(self._reservations) >= self._max_concurrent_jobs:
+            if self._closing:
+                raise AudioJobsClosingError("Audio jobs are shutting down.")
+            if len(self._reservations) >= self._max_concurrent_jobs:
                 raise AudioJobCapacityError("Audio job capacity is exhausted.")
             self._reservations.add(reservation)
         try:
@@ -185,6 +188,7 @@ class AudioPipelineJobManager:
 
         Raises:
             AudioJobCapacityError: No admission slot is available.
+            AudioJobsClosingError: Shutdown prevents admission or registration.
             AudioPipelineError: The pipeline, variant, recording, or input is
                 invalid, including an upload exceeding the configured size cap.
             RuntimeError: An uploaded input cannot be staged.
@@ -271,7 +275,7 @@ class AudioPipelineJobManager:
         try:
             async with self._lock:
                 if self._closing:
-                    raise AudioJobCapacityError("Audio jobs are shutting down.")
+                    raise AudioJobsClosingError("Audio jobs are shutting down.")
                 self._jobs[job.id] = job
                 task = asyncio.create_task(
                     self._execute(
@@ -369,6 +373,7 @@ class AudioPipelineJobManager:
         failures expose only categorized, sanitized details.
         """
         uncommitted_artifact_path: str | None = None
+        cleanup_paths: list[str] = []
         try:
             async with self._lock:
                 job = self._jobs.get(job_id)
@@ -397,9 +402,7 @@ class AudioPipelineJobManager:
 
             async with self._lock:
                 job = self._jobs.get(job_id)
-                if job is None or job.status in TERMINAL_STATUSES:
-                    cleanup_paths: list[str] = []
-                else:
+                if job is not None and job.status not in TERMINAL_STATUSES:
                     job.transcript = transcript
                     job.artifact_path = artifact_path
                     job.artifact_filename = artifact_filename
@@ -407,28 +410,12 @@ class AudioPipelineJobManager:
                     self._transition_locked(job, InternalAudioJobState.COMPLETED)
                     uncommitted_artifact_path = None
                     cleanup_paths = self._prune_terminal_jobs_locked()
-            await self._delete_artifacts(
-                cleanup_paths
-                + (
-                    [uncommitted_artifact_path]
-                    if uncommitted_artifact_path is not None
-                    else []
-                )
-            )
         except asyncio.CancelledError:
             async with self._lock:
                 job = self._jobs.get(job_id)
                 if job is not None and job.status not in TERMINAL_STATUSES:
                     self._transition_locked(job, InternalAudioJobState.CANCELLED)
                 cleanup_paths = self._prune_terminal_jobs_locked()
-            await self._delete_artifacts(
-                cleanup_paths
-                + (
-                    [uncommitted_artifact_path]
-                    if uncommitted_artifact_path is not None
-                    else []
-                )
-            )
             raise
         except Exception as exc:
             code = (
@@ -454,17 +441,14 @@ class AudioPipelineJobManager:
                     )
                     self._transition_locked(job, InternalAudioJobState.FAILED)
                 cleanup_paths = self._prune_terminal_jobs_locked()
-            await self._delete_artifacts(
-                cleanup_paths
-                + (
-                    [uncommitted_artifact_path]
-                    if uncommitted_artifact_path is not None
-                    else []
-                )
-            )
         finally:
-            self._started_job_ids.discard(job_id)
-            await self._delete_staged_input(stt_input)
+            if uncommitted_artifact_path is not None:
+                cleanup_paths.append(uncommitted_artifact_path)
+            try:
+                await self._delete_artifacts(cleanup_paths)
+            finally:
+                self._started_job_ids.discard(job_id)
+                await self._delete_staged_input(stt_input)
 
     async def _execute_stt(
         self,

@@ -7,7 +7,9 @@ from internal_types import InternalAudioJobErrorCode
 _SERVICE_ERROR_MESSAGES = {
     InternalAudioJobErrorCode.SERVICE_BUSY: "The speech service is busy. Try again later.",
     InternalAudioJobErrorCode.TIMEOUT: "Speech conversion timed out. Try a shorter input.",
-    InternalAudioJobErrorCode.INPUT_REJECTED: "The speech service rejected the input.",
+    InternalAudioJobErrorCode.INPUT_REJECTED: (
+        "The speech service rejected the input or selected device."
+    ),
     InternalAudioJobErrorCode.SERVICE_UNAVAILABLE: "The speech service is unavailable.",
 }
 
@@ -29,6 +31,10 @@ class SpeechServiceError(RuntimeError):
 
 class AudioJobCapacityError(RuntimeError):
     """All Audio execution slots are occupied."""
+
+
+class AudioJobsClosingError(RuntimeError):
+    """Audio job admission has closed for backend shutdown."""
 
 
 class SampleAudioDownloadError(RuntimeError):
