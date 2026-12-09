@@ -11,6 +11,16 @@
 - **Security**: updated package versions and the container image to address known security vulnerabilities.
 - **Documentation**: standardized admonitions and updated references and branch checkout instructions in the user guide.
 
+## Version 2026.2.0
+
+**Release Date**: September 9, 2026
+
+**Improved**:
+
+- **OpenVINO™ Model Server Upgrade**: upgraded the Docker Compose setup to OpenVINO™ Model Server 2026.2.
+- **Default LLM Model**: changed the default LLM from microsoft/Phi-3.5-mini-instruct to microsoft/Phi-4 in the Makefile.
+- **Security**: updated package versions and the container image build dependencies to address known security vulnerabilities.
+
 ## Version 2026.1.0
 
 **Release Date:** June 17, 2026
