@@ -10,7 +10,7 @@ Architecture:
 - One unpinned worker (key=None) for pipelines without cpu_cores
   - Recycled (restarted) after DLSPS_WORKER_RECYCLE_IDLE_SECONDS idle (no active pipelines)
 - Multiple ephemeral pinned workers (key=tuple of sorted cores)
-  - Auto-stop after 1 minute idle (no active pipelines)
+  - Auto-stop after DLSPS_PINNED_WORKER_IDLE_SECONDS idle (no active pipelines)
 - Shared stdout/stderr reader threads dispatch events to all tracked instances
 
 This allows true per-pipeline CPU pinning while maintaining the efficiency
@@ -31,8 +31,8 @@ logger = logging.getLogger(__name__)
 # Absolute path to gst_worker.py
 _GST_WORKER = os.path.join(os.path.dirname(__file__), "gst_worker.py")
 
-# Idle timeout (seconds) before a pinned worker is reaped if empty
-_IDLE_TIMEOUT_SECONDS = 60.0
+# Default idle delay (seconds) before a pinned worker is reaped; 0 disables reaping
+_DEFAULT_PINNED_IDLE_SECONDS = 60.0
 
 # Default idle delay (seconds) before the unpinned worker is recycled; 0 disables recycling
 _DEFAULT_RECYCLE_IDLE_SECONDS = 60.0
@@ -47,15 +47,20 @@ _WORKER_LOG_LEVELS = {
 }
 
 
-def _read_recycle_idle_seconds() -> Optional[float]:
-    """Read DLSPS_WORKER_RECYCLE_IDLE_SECONDS; None means recycling is disabled."""
-    raw = os.environ.get("DLSPS_WORKER_RECYCLE_IDLE_SECONDS", str(_DEFAULT_RECYCLE_IDLE_SECONDS))
+def _read_idle_seconds(env_name: str, default: float) -> Optional[float]:
+    """Read an idle delay from the environment; None means disabled (value <= 0)."""
+    raw = os.environ.get(env_name, str(default))
     try:
         value = float(raw)
     except ValueError:
-        logger.warning("Invalid DLSPS_WORKER_RECYCLE_IDLE_SECONDS=%r, using default", raw)
-        return _DEFAULT_RECYCLE_IDLE_SECONDS
+        logger.warning("Invalid %s=%r, using default", env_name, raw)
+        return default
     return value if value > 0 else None
+
+
+def _read_recycle_idle_seconds() -> Optional[float]:
+    """Read DLSPS_WORKER_RECYCLE_IDLE_SECONDS; None means recycling is disabled."""
+    return _read_idle_seconds("DLSPS_WORKER_RECYCLE_IDLE_SECONDS", _DEFAULT_RECYCLE_IDLE_SECONDS)
 
 
 def _normalize_cpu_cores(cpu_cores: Optional[List[int]]) -> Optional[Tuple[int, ...]]:
@@ -305,6 +310,9 @@ class WorkerPool:
         self._idle_timers: Dict[Optional[Tuple[int, ...]], threading.Timer] = {}
         self._shutting_down = threading.Event()
         self._recycle_idle_seconds = _read_recycle_idle_seconds()
+        self._pinned_idle_seconds = _read_idle_seconds(
+            "DLSPS_PINNED_WORKER_IDLE_SECONDS", _DEFAULT_PINNED_IDLE_SECONDS
+        )
 
     # ------------------------------------------------------------------
     # Public API
@@ -426,7 +434,7 @@ class WorkerPool:
 
     def _maybe_schedule_idle_reap(self, affinity_key: Optional[Tuple[int, ...]]) -> None:
         """Schedule reaping/recycling of a worker that just became idle."""
-        delay = _IDLE_TIMEOUT_SECONDS if affinity_key is not None else self._recycle_idle_seconds
+        delay = self._pinned_idle_seconds if affinity_key is not None else self._recycle_idle_seconds
         if delay is None:
             return
 

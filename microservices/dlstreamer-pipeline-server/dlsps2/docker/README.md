@@ -251,6 +251,7 @@ GST_DEBUG=1                    # GStreamer debug level
 **Worker recycling:**
 ```bash
 DLSPS_WORKER_RECYCLE_IDLE_SECONDS=60  # Restart the gst worker after this many idle seconds (no pipelines); 0 disables
+DLSPS_PINNED_WORKER_IDLE_SECONDS=60   # Stop a CPU-pinned worker after this many idle seconds; 0 disables
 ```
 
 **Metrics:**

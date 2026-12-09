@@ -60,6 +60,8 @@ services:
       - ADDITIONAL_GST_PLUGIN_PATH=${ADDITIONAL_GST_PLUGIN_PATH}
       # Seconds idle (no pipelines) before the gst worker is restarted; 0 disables
       - DLSPS_WORKER_RECYCLE_IDLE_SECONDS=${DLSPS_WORKER_RECYCLE_IDLE_SECONDS:-60}
+      # Seconds idle before a CPU-pinned worker is stopped; 0 keeps it running
+      - DLSPS_PINNED_WORKER_IDLE_SECONDS=${DLSPS_PINNED_WORKER_IDLE_SECONDS:-60}
       # OpenTelemetry metrics export
       - ENABLE_OPEN_TELEMETRY=${ENABLE_OPEN_TELEMETRY:-false}
       - OTEL_COLLECTOR_HOST=${OTEL_COLLECTOR_HOST:-otel-collector}
