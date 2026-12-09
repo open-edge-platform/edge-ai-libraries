@@ -108,7 +108,7 @@ ls -ln /dev/dri/renderD*
 The group ID is the number in the group column. Set both variables to that ID
 in the environment file used by Docker Compose (for example, `.env.local`):
 
-```dotenv
+```bash
 RENDERER_GROUP=990
 RENDER_GROUP_ID=990
 ```
