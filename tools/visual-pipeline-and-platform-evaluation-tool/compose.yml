@@ -301,7 +301,11 @@ services:
     hostname: dlstreamer-pipeline-server
     container_name: dlstreamer-pipeline-server
     restart: on-failure:5
-    user: "1000:1000"
+    # Runs as the image's own user (pipeline-server, 1999), which owns its working
+    # directory (e.g. the gvagenai ov_cache). Group 1000 is vippet's, so the server
+    # can write into the output, metadata and video directories vippet creates.
+    group_add:
+      - "1000"
     healthcheck:
       test: [ "CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/pipelines/status', timeout=5)" ]
       interval: 10s
