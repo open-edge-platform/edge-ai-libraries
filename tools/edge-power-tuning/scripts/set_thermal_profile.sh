@@ -19,6 +19,8 @@
 #
 # Usage:
 #     sudo ./set_thermal_profile.sh --profile PROFILE [options]
+#     sudo ./set_thermal_profile.sh --list
+#     sudo ./set_thermal_profile.sh --show
 #
 # Options:
 #     -p, --profile <name>    Profile to apply: cool|warm|hot|thermal-max|custom
@@ -36,15 +38,18 @@
 #                             options; leaves config/override files untouched.
 #     -n, --dry-run           Print what would happen; write nothing, change
 #                             nothing. Emits the generated XML to stdout.
+#     --list                  List the available profiles and exit.
+#     --show                  Show the current thermal configuration and exit.
 #     -h, --help              Show this help.
 #
 # Examples:
 #     sudo ./set_thermal_profile.sh --profile warm
 #     sudo ./set_thermal_profile.sh -p cool --charge
 #     sudo ./set_thermal_profile.sh --profile custom --fan 50 --proc 65 --clamp 78
-#     ./set_thermal_profile.sh --profile hot --dry-run
+#     sudo ./set_thermal_profile.sh --profile hot --dry-run
 #     sudo ./set_thermal_profile.sh --profile thermal-max   # runs near Tjmax
 #     sudo ./set_thermal_profile.sh --disable
+#     sudo ./set_thermal_profile.sh --show
 #
 set -euo pipefail
 
@@ -86,11 +91,21 @@ WANT_CHARGE=0
 DRY_RUN=0
 OUTPUT_OVERRIDE=""
 DISABLE=0
+SHOW=0
 
 usage() { sed -n '2,/^set -euo/{/^set -euo/!p}' "$0" | sed 's/^# \{0,1\}//'; }
 
 # Profile must be given via --profile/-p; a bare positional word is rejected.
 valid_profile() { [[ "$1" =~ ^(cool|warm|hot|thermal-max|custom)$ ]]; }
+
+list_profiles() { sed -n '/^# Profiles (/,/^#     custom /p' "$0" | sed 's/^# \{0,1\}//'; }
+
+# print_summary <title> <profile> <fan> <proc> <clamp> <chrg> <rapl cap>
+print_summary() {
+    echo "$1"
+    printf '    %-16s %s\n' "Profile:" "$2" "Fan trip:" "$3" "Processor trip:" "$4" \
+        "powerclamp trip:" "$5" "CHRG device:" "$6" "RAPL cap:" "$7"
+}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -105,10 +120,47 @@ while [[ $# -gt 0 ]]; do
         -o|--output) OUTPUT_OVERRIDE="${2:-}"; shift 2 ;;
         -n|--dry-run) DRY_RUN=1; shift ;;
         --disable)  DISABLE=1; shift ;;
+        --list)     list_profiles; exit 0 ;;
+        --show)     SHOW=1; shift ;;
         -h|--help)  usage; exit 0 ;;
         *) die "Unknown argument: $1  (see --help)" ;;
     esac
 done
+
+# ---- --show: print the current thermal configuration -----------------
+if (( SHOW )); then
+    [[ $EUID -eq 0 ]] || die "--show requires root. Re-run with sudo."
+    if [[ ! -r "$CONF_FILE" ]]; then
+        info "No thermal configuration installed (${CONF_FILE} not found)."
+        exit 0
+    fi
+    show_profile="$(sed -n 's:.*<Name>Strict [0-9]*C (\(.*\))</Name>.*:\1:p' "$CONF_FILE" | head -n1)"
+    show_fan="not set"; show_proc="not set"; show_clamp="not set"; show_chrg="no"
+    # Each line: <cooling device> <trip Celsius> <trip type>
+    while read -r dev temp ttype; do
+        case "$dev" in
+            Fan)              show_fan="${temp}C (${ttype})" ;;
+            Processor)        show_proc="${temp}C (${ttype})" ;;
+            intel_powerclamp) show_clamp="${temp}C (${ttype})" ;;
+            CHRG)             show_chrg="yes" ;;
+        esac
+    done < <(awk -F'[<>]' '
+        /<Temperature>/       { t = $3 / 1000 }
+        /<CoolingDevice>/     { cd = 1 }
+        /<\/CoolingDevice>/   { cd = 0 }
+        $2 == "type" && !cd   { tt = $3 }
+        $2 == "type" && cd    { print $3, t, tt }
+    ' "$CONF_FILE")
+    cap_mw="$(sed -n 's:.*<PowerLimitMaximum>\([0-9]*\)</PowerLimitMaximum>.*:\1:p' "$CONF_FILE" | head -n1)"
+
+    print_summary "=== Current thermal configuration ===" "${show_profile:-unknown}" \
+        "$show_fan" "$show_proc" "$show_clamp" "$show_chrg" \
+        "$( [[ -n "$cap_mw" ]] && echo "$(( cap_mw / 1000 ))W (via PPCC)" || echo 'none' )"
+    printf '    %-16s %s\n' "thermald:" "$(systemctl is-active thermald)" "Config:" "$CONF_FILE"
+    echo -e "\nTo watch the actual power draw and temperature, run:"
+    echo "  sudo $(dirname "$0")/pt_mon.sh"
+    exit 0
+fi
 
 # ---- --disable: stop and disable the daemon, then exit --------------------
 if (( DISABLE )); then

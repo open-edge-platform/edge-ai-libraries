@@ -152,6 +152,7 @@ Validation section is criteria-only. Do not render the pass/fail results table h
 - Restore the previous config manually: `sudo cp /etc/thermald/thermal-conf.xml.bak /etc/thermald/thermal-conf.xml && sudo systemctl restart thermald`.
 - To fully revert to kernel default thermal control, run the skill with `disable=true` (`--disable`): it stops thermald and disables it at boot, leaving config/override files untouched. Re-enable later with `sudo systemctl enable --now thermald`.
 - The config and systemd override persist across reboot (unlike the runtime-only RAPL power cap from `set-power-profile`).
+- Check the current configuration with `sudo <pt_scripts>/set_thermal_profile.sh --show`; list the profiles with `sudo <pt_scripts>/set_thermal_profile.sh --list`.
 
 ## Safety Rules
 - Never collect a sudo password and never prompt for sudo approval during skill execution; passwordless sudo is expected to be pre-configured (scoped `NOPASSWD` for the absolute path to `set_thermal_profile.sh`). Never collect a password via prompts, env vars, scripts, or logs.
