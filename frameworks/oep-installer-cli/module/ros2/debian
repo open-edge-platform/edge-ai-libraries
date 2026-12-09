@@ -104,11 +104,12 @@ debian_50_install_ros2 () {
 
     # bootstrap the ROS 2 apt repository via the ros2-apt-source package,
     # which self-configures the apt source list and signing key
-    local tmpdir
-    ensure_tmpdir create tmpdir ros2
-    ensure_fetch "$ros_deb_src" "$tmpdir/ros2-apt-source.deb"
-    ensure_apt install -y "$tmpdir/ros2-apt-source.deb"
-    ensure_tmpdir destroy $tmpdir
+    local tmpfile rc=0
+    tmpfile="$(ensure_tmp_file ros2 --suffix=.deb)" || return 1
+    ensure_fetch "$ros_deb_src" "$tmpfile" &&
+      ensure_apt install -y "$tmpfile" || rc=$?
+    rm -f -- "$tmpfile" || { [ "$rc" -ne 0 ] || rc=1; }
+    [ "$rc" -eq 0 ] || return "$rc"
 
     ensure_apt update -y
     ensure_apt install -y ros-$ros_distro-desktop ros-dev-tools

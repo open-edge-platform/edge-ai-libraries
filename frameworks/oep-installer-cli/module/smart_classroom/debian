@@ -22,8 +22,8 @@ debian_90_install_smart_classroom () {
   if verify_smart_classroom && ! ensure_parse_reinstall "$@"; then
     echo "Smart classroom is installed" >&2
   else
-    ensure_disk_size 50000 
     ensure_ram_size 31457280  # 30 GiB
+    ensure_disk_size 50000
 
     echo "@@STEP Cloning Repository"
     ensure_git_export "$workspace" "$version" "$repository" smart-classroom/Linux

@@ -97,6 +97,32 @@ services:
       - ${RENDERER_GROUP:-992}
 ```
 
+The containers need the numeric group ID that owns the host GPU render device.
+This is commonly `992` on Ubuntu 24.04 and `990` on Ubuntu 26.04, but IDs can
+vary by installation. Check your host's device ownership:
+
+```bash
+ls -ln /dev/dri/renderD*
+```
+
+The group ID is the number in the group column. Set both variables to that ID
+in the environment file used by Docker Compose (for example, `.env.local`):
+
+```dotenv
+RENDERER_GROUP=990
+RENDER_GROUP_ID=990
+```
+
+`RENDERER_GROUP` applies to the `behavioral-analysis` GPU override;
+`RENDER_GROUP_ID` applies to `ovms-vlm`. Both default to `992` if unset.
+Recreate the affected containers after changing these values:
+
+```bash
+docker compose --env-file .env.local up -d --force-recreate behavioral-analysis
+# If the VLM profile is enabled:
+docker compose --env-file .env.local --profile vlm up -d --force-recreate ovms-vlm
+```
+
 NPU setup with `docker-compose.override.yml`:
 
 1. Set `BA_GST_DEVICE=NPU` in `.env`.
