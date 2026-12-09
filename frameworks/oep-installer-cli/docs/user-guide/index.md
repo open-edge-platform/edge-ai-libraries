@@ -44,7 +44,7 @@ Select a profile and one or more modules above to get their exact command.
 For example, selecting Smart Parking and Smart Intersection with GPU generates:
 
 ```bash
-curl -sSfL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install smart_intersection smart_parking --gpu
+curl -sSfL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install smart_intersection smart_parking --gpu
 ```
 
 When multiple modules are selected, the generated install command does not
@@ -56,7 +56,7 @@ listed for reference and the command installs the whole profile, for example
 `install computer_vision` or `install inferencing`.
 
 ```bash
-curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision
+curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision
 ```
 
 This `curl | bash` pattern bootstraps and installs the selected module in a
@@ -64,7 +64,7 @@ single step. Swap the module name to install a different module, for example
 `smart-intersection`:
 
 ```bash
-curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install smart_intersection --gpu start
+curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install smart_intersection --gpu start
 ```
 
 ## Start and Stop

@@ -4,7 +4,7 @@
 """
 File: integration/dlstreamer_client.py
 Description: REST client bridging the star-image encoder to a running DL Streamer
-Pipeline Server (https://github.com/open-edge-platform/edge-ai-libraries/tree/main/
+Pipeline Server (https://github.com/open-edge-platform/edge-ai-libraries/tree/release-2026.3.0/
 microservices/dlstreamer-pipeline-server) instance. Used to run object detection
 (via the server's `gvadetect` GStreamer element) instead of loading a YOLO model
 locally in-process; see `utils/yolo_wrapper.run_yolo` for the backend it replaces.

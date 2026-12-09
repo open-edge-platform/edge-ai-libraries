@@ -33,7 +33,7 @@ Execute the automated installation script to configure the complete development 
 The installer clones [Metro AI Suite](https://github.com/open-edge-platform/metro-ai-suite) into `~/oep/metro-ai-suite` and [Edge AI Libraries](https://github.com/open-edge-platform/edge-ai-libraries) into `~/oep/edge-ai-libraries`, both from `main`.
 
 ```bash
-curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/metro-gen-ai-sdk.sh | bash
+curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/metro-gen-ai-sdk.sh | bash
 ```
 
 ![Metro Gen AI SDK Installation](images/metro-gen-ai-sdk-install.png)
@@ -51,8 +51,8 @@ cd $HOME/oep/edge-ai-libraries/sample-applications/chat-question-and-answer-core
 # Configure application environment variables
 export HUGGINGFACEHUB_API_TOKEN=<your-huggingface-token>
 export REGISTRY="intel/"
-export UI_TAG=core_2026.3.0-rc2
-export BACKEND_TAG=core_2026.3.0-rc2
+export UI_TAG=core_2026.3.0-rc3
+export BACKEND_TAG=core_2026.3.0-rc3
 source scripts/setup_env.sh
 ```
 

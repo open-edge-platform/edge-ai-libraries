@@ -69,7 +69,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
   -e http_proxy -e https_proxy -e no_proxy \
   -v "${PWD}:/home/dlstreamer/" \
   -w /home/dlstreamer \
-  intel/dlstreamer:2026.3.0-ubuntu24-rc2 \
+  intel/dlstreamer:2026.3.0-ubuntu24-rc3 \
   bash -c '
     set -e
     export MODELS_PATH=/home/dlstreamer
@@ -105,12 +105,12 @@ docker run -it --rm \
   --env http_proxy=$http_proxy \
   --env https_proxy=$https_proxy \
   --env no_proxy=$no_proxy \
-  openvino/ubuntu24_dev:2026.4.1
+  openvino/ubuntu24_dev:2026.5.0
 ```
 
 ```bash
 # Run the sample application
-/opt/intel/openvino_2026.4.1.0/samples/cpp/samples_bin/samples_bin/benchmark_app \
+/opt/intel/openvino_2026.5.0.0/samples/cpp/samples_bin/samples_bin/benchmark_app \
 -m /home/openvino/public/yolo11s/FP16/yolo11s.xml \
 -data_shape "x[1,3,640,640]" \
 -d CPU
@@ -138,8 +138,8 @@ docker run --rm \
   --env http_proxy \
   --env https_proxy \
   --env no_proxy \
-  openvino/ubuntu24_dev:2026.4.1 \
-  /opt/intel/openvino_2026.4.1.0/samples/cpp/samples_bin/samples_bin/benchmark_app \
+  openvino/ubuntu24_dev:2026.5.0 \
+  /opt/intel/openvino_2026.5.0.0/samples/cpp/samples_bin/samples_bin/benchmark_app \
   -m /models/yolo11s/FP16/yolo11s.xml \
   -shape "[1,3,640,640]" \
   -d GPU
@@ -160,8 +160,8 @@ docker run -it --rm \
   --env http_proxy=$http_proxy \
   --env https_proxy=$https_proxy \
   --env no_proxy=$no_proxy \
-  openvino/ubuntu24_dev:2026.4.1 \
-  /opt/intel/openvino_2026.4.1.0/samples/cpp/samples_bin/samples_bin/benchmark_app \
+  openvino/ubuntu24_dev:2026.5.0 \
+  /opt/intel/openvino_2026.5.0.0/samples/cpp/samples_bin/samples_bin/benchmark_app \
   -m /home/openvino/public/yolo11s/FP16/yolo11s.xml \
   -shape "[1,3,640,640]" \
   -d NPU

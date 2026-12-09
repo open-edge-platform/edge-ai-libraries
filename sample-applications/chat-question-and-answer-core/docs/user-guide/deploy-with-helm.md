@@ -129,16 +129,18 @@ helm dependency build
 
 Deploy the Chat Q&A Core Helm chart:
 
+**Note:** The `--create-namespace` flag automatically creates `<your-namespace>` if it does not already exist, so you don't need to create it manually with `kubectl create namespace` beforehand.
+
 - Deploy with OpenVINO toolkit:
 
    ```bash
-   helm install chatqna-core -f values.yaml -f values-openvino.yaml . --namespace <your-namespace>
+   helm install chatqna-core -f values.yaml -f values-openvino.yaml . --namespace <your-namespace> --create-namespace
    ```
 
 - Deploy with Ollama:
 
    ```bash
-   helm install chatqna-core -f values.yaml -f values-ollama.yaml . --namespace <your-namespace>
+   helm install chatqna-core -f values.yaml -f values-ollama.yaml . --namespace <your-namespace> --create-namespace
    ```
 
 ### Step 6: Verify the Deployment

@@ -92,7 +92,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
   -e http_proxy -e https_proxy -e no_proxy \
   -v "${PWD}:/home/dlstreamer/" \
   -w /home/dlstreamer \
-  intel/dlstreamer:2026.3.0-ubuntu24-rc2 \
+  intel/dlstreamer:2026.3.0-ubuntu24-rc3 \
   bash -c '
     set -e
     export MODELS_PATH=/home/dlstreamer
@@ -267,8 +267,8 @@ The existing OpenCV display code is unchanged.
 
 ```bash
 docker build --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy \
-  -t metro-vision-inference:2026.4.1 - <<'EOF'
-FROM openvino/ubuntu24_dev:2026.4.1
+  -t metro-vision-inference:2026.5.0 - <<'EOF'
+FROM openvino/ubuntu24_dev:2026.5.0
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 libglib2.0-0 libsm6 libice6 libxext6 libxrender1 \
@@ -298,7 +298,7 @@ docker run -it --rm \
   --env http_proxy=$http_proxy \
   --env https_proxy=$https_proxy \
   --env no_proxy=$no_proxy \
-  metro-vision-inference:2026.4.1
+  metro-vision-inference:2026.5.0
 ```
 
 ```bash
@@ -330,7 +330,7 @@ docker run -it --rm \
   --env http_proxy=$http_proxy \
   --env https_proxy=$https_proxy \
   --env no_proxy=$no_proxy \
-  metro-vision-inference:2026.4.1
+  metro-vision-inference:2026.5.0
 ```
 
 ```bash

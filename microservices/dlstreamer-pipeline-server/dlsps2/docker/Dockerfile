@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-ARG BASE_IMAGE=intel/dlstreamer:2026.3.0-ubuntu24-rc2
+ARG BASE_IMAGE=intel/dlstreamer:2026.3.0-ubuntu24
 FROM ${BASE_IMAGE}
 
 USER root

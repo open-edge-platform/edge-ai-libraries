@@ -65,7 +65,7 @@ Without a checkout, fetch the setup script and the compose file(s) for the
 selected backend:
 
 ```bash
-RAW='https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/main/microservices/visual-data-preparation-for-retrieval/multimodal-dataprep'
+RAW='https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/release-2026.3.0/microservices/visual-data-preparation-for-retrieval/multimodal-dataprep'
 mkdir -p multimodal-dataprep/docker
 cd multimodal-dataprep
 curl -fsSLo setup.sh "$RAW/setup.sh"
@@ -93,7 +93,7 @@ export MM_DATAPREP_DETECTION_MODEL_NAME='OpenVINO/<repo>'   # a Hugging Face Ope
 # Also verified on CPU/GPU/NPU: OpenVINO/yolox_tiny-fp16-ov (lightest), OpenVINO/yolox_l-int8-ov (more accurate), OpenVINO/YOLO11n-fp16-ov (AGPL-3.0)
 # export MM_DATAPREP_DETECTION_CLASSES='person,car'   # optional class filter
 export REGISTRY_URL='docker.io/intel'
-export TAG='2026.3.0-rc2'
+export TAG='2026.3.0-rc3'
 
 source ./setup.sh --nosetup
 docker compose -f docker/compose.yaml up -d --no-build

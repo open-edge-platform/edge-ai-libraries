@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   render:
-    name: Regenerate rendered/openedge-cli
+    name: Regenerate rendered installers and checksums
     # Loop guard: never act on the bot's own render commit.
     if: >-
       github.actor != 'github-actions[bot]' &&
@@ -54,7 +54,7 @@ jobs:
       - name: Verify required tooling
         run: |
           set -euo pipefail
-          for tool in bash git sed; do
+          for tool in bash git sed find sort sha256sum; do
             if ! command -v "$tool" >/dev/null 2>&1; then
               echo "::error::Missing required tool: ${tool}. Install it on the self-hosted runner and retry."
               exit 1
@@ -88,6 +88,22 @@ jobs:
             vippet \
             --output rendered/openedge-cli-federal-aerospace
 
+      - name: Write rendered installer and SBOM checksums
+        working-directory: frameworks/oep-installer-cli
+        run: |
+          set -euo pipefail
+          cd rendered
+          mapfile -d '' -t files < <(
+            find . -maxdepth 2 -type f \
+              \( -name 'openedge-cli*' -o -name 'sbom-*.yaml' \) \
+              -printf '%P\0' | LC_ALL=C sort -z
+          )
+          if ((${#files[@]} == 0)); then
+            echo '::error::No rendered installers or SBOM files found.'
+            exit 1
+          fi
+          sha256sum -- "${files[@]}" > SHA256SUMS
+
       - name: Commit and push if the rendered installer changed
         working-directory: frameworks/oep-installer-cli
         env:
@@ -100,11 +116,14 @@ jobs:
 
           # -f is required: rendered/.gitignore contains "*", which would otherwise
           # block staging the (already tracked) rendered artifact.
-          git add -f rendered/openedge-cli rendered/openedge-cli-fedora \
-            rendered/openedge-cli-federal-aerospace
+          mapfile -d '' -t rendered_files < <(
+            find rendered -maxdepth 2 -type f \
+              \( -name 'openedge-cli*' -o -name 'sbom-*.yaml' \) \
+              -print0 | LC_ALL=C sort -z
+          )
+          git add -f -- "${rendered_files[@]}" rendered/SHA256SUMS
 
-          if git diff --cached --quiet -- rendered/openedge-cli rendered/openedge-cli-fedora \
-            rendered/openedge-cli-federal-aerospace; then
+          if git diff --cached --quiet -- "${rendered_files[@]}" rendered/SHA256SUMS; then
             echo "::notice::rendered already up to date — nothing to commit."
             exit 0
           fi
@@ -113,3 +132,4 @@ jobs:
           git push origin "HEAD:${BRANCH}"
 
           echo "::notice::Pushed regenerated rendered to ${BRANCH}."
+
