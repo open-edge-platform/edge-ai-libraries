@@ -122,3 +122,22 @@ It can also launch a benchmark suite or performance or density test across sever
 instances as an experiment, then track progress side by side.
 
 ![ViPPET Portal aggregating registered instances](../_assets/ViPPET-2026.3-Portal.gif)
+
+## Known issues
+
+- **DL Streamer Pipeline Server leaks file descriptors.** With the latency tracer on (the default), each
+  finished stream that uses VA-API keeps a GPU file descriptor open in the server. After about 1,000 streams
+  without a one-minute idle gap, new runs fail with `No frames from stream(s) ... for over 120s`. For long test
+  series, restart the server with `docker restart dlstreamer-pipeline-server`, or set `DLSPS2_GST_TRACERS=`
+  (empty) before `make run`, which disables latency metrics. Fixed in DL Streamer by
+  [open-edge-platform/dlstreamer#1350](https://github.com/open-edge-platform/dlstreamer/pull/1350), which is not
+  included in the DL Streamer 2026.3.0 images (incoming in hotfix).
+- **GPU hangs on Arrow Lake and Meteor Lake with the `i915` driver.** GPU pipelines, most often VLM and
+  Smart NVR, can hang (`context reset due to GPU hang` in `journalctl -k`). ViPPET configures the GPU compute
+  runtime in DL Streamer Pipeline Server to reduce the risk
+  ([open-edge-platform/edge-ai-libraries#4274](https://github.com/open-edge-platform/edge-ai-libraries/pull/4274)),
+  but hangs can still occur, mainly in VLM pipelines. After a hang, later runs on any device can stall, time out
+  or fail until you restart the server with `docker restart dlstreamer-pipeline-server`.
+
+For other limitations of pipeline execution, see
+[Known limitations of pipeline execution on DL Streamer Pipeline Server 2.0](../troubleshooting.md#16-known-limitations-of-pipeline-execution-on-dl-streamer-pipeline-server-20).
