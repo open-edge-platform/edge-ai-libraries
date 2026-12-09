@@ -1,0 +1,19 @@
+# Bash scripts, including extensionless platform entrypoints.
+*.sh text eol=lf
+*.md text eol=lf
+/openedge-cli text eol=lf
+/rendered/openedge-cli text eol=lf
+/common/linux/** text eol=lf
+/common/debian/** text eol=lf
+/common/fedora/** text eol=lf
+/module/**/debian text eol=lf
+/module/**/fedora text eol=lf
+/module/**/linux text eol=lf
+/profile/**/debian text eol=lf
+/profile/**/fedora text eol=lf
+/profile/**/linux text eol=lf
+/package/debian/** text eol=lf
+/package/fedora/** text eol=lf
+
+# PowerShell scripts.
+*.ps1 text eol=crlf
