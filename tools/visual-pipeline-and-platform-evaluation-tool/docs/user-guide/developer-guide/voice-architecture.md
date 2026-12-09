@@ -3,7 +3,7 @@
 
 # Audio Pipeline Architecture: STT, TTS and Metrics
 
-These diagrams describe the implemented Audio integration as of 2026-11-27.
+These diagrams describe the implemented Audio integration as of 2026-12-09.
 They follow the [C4 model](https://c4model.com/diagrams) at System Context,
 Container and Component levels only. Flow diagrams describe runtime behavior;
 there is no Code-level diagram.
@@ -403,7 +403,11 @@ sequenceDiagram
   Client->>Web: POST .../speech-to-text/variants/{variant}/runs
   Web->>API: Stream request (Nginx body limit 200 MiB)
   API->>Jobs: reserve_job before body parsing
-  alt Capacity exhausted or manager closing
+  alt Manager closing
+    Jobs-->>API: AudioJobsClosingError
+    API-->>Web: 503 without parsing body or creating a job
+    Web-->>Client: 503
+  else Capacity exhausted
     Jobs-->>API: AudioJobCapacityError
     API-->>Web: 429 without parsing body or creating a job
     Web-->>Client: 429
@@ -420,6 +424,13 @@ sequenceDiagram
       Jobs->>Jobs: Copy to private temporary file (file limit 200 MiB)
     end
     Note over API,Jobs: Validation or staging errors return HTTP errors and clean up without accepting a job
+    break Shutdown begins after admission, before job registration
+      Jobs->>Jobs: Reject registration and delete staged input if present
+      Jobs-->>API: AudioJobsClosingError
+      API->>Jobs: Finish request cleanup and release reservation
+      API-->>Web: 503 without creating a job
+      Web-->>Client: 503
+    end
     Jobs->>Jobs: Register RUNNING job and schedule execution
     Jobs-->>API: RUNNING snapshot with UUID
     API-->>Web: 202 Accepted with job_id
@@ -485,14 +496,25 @@ sequenceDiagram
   Client->>Web: POST .../text-to-speech/variants/{variant}/runs with input and voice
   Web->>API: Forward request
   API->>Jobs: reserve_job before body parsing
-  alt Capacity exhausted or manager closing
+  alt Manager closing
+    Jobs-->>API: AudioJobsClosingError
+    API-->>Web: 503 without parsing body or creating a job
+    Web-->>Client: 503
+  else Capacity exhausted
     Jobs-->>API: AudioJobCapacityError
     API-->>Web: 429 without parsing body or creating a job
     Web-->>Client: 429
   else Slot reserved
     API->>API: Parse JSON and validate 1-200 characters and supported voice
     API->>Jobs: start_job with input, voice and reservation
-    Jobs->>Jobs: Validate pipeline and variant, register RUNNING and schedule task
+    Jobs->>Jobs: Validate pipeline and variant
+    break Shutdown begins after admission, before job registration
+      Jobs-->>API: AudioJobsClosingError
+      API->>Jobs: Finish request cleanup and release reservation
+      API-->>Web: 503 without creating a job
+      Web-->>Client: 503
+    end
+    Jobs->>Jobs: Register RUNNING job and schedule task
     Jobs-->>API: RUNNING snapshot with UUID
     API-->>Web: 202 Accepted with job_id
     Web-->>Client: Forward start response
