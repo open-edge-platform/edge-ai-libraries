@@ -15,17 +15,9 @@ on:
       - 'tools/edge-power-tuning/**'
       - '.github/workflows/edge-power-tuning.yaml'
   workflow_dispatch:
-    inputs:
-      revision:
-        description: 'Debian package revision'
-        default: '1'
-        type: string
 
 permissions:
   contents: read
-
-env:
-  REVISION: ${{ inputs.revision || 'dev' }}
 
 defaults:
   run:
@@ -59,10 +51,10 @@ jobs:
         run: sudo make build-deps
 
       - name: Build package
-        run: make deb REVISION="$REVISION"
+        run: make build-deb
 
       - name: Check package
-        run: make check-deb REVISION="$REVISION"
+        run: make check-deb
 
       - name: Upload package
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0

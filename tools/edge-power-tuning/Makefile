@@ -6,24 +6,15 @@ SHELL := bash
 .ONESHELL:
 .DEFAULT_GOAL := help
 
-# Package metadata
-PKG_NAME    := edge-power-tuning
-ARCH        := amd64
-VERSION     ?= 0.1.0
-REVISION    ?= 1
-DEB         := $(PKG_NAME)_$(VERSION)-$(REVISION)_$(ARCH).deb
-INSTALL_DIR := /opt/intel/edge/power-tuning
-STAGE       := build/stage
-MAINTAINER  ?= Karol Puczynski <karol.puczynski@intel.com>
-
 # Intel LPMD configuration
 INTEL_LPMD_COMMIT ?= 9bf8b8de3ed11c301817814fef79b3161e6294b6
+LPMD_STAGE        := build/stage
 LPMD_SRC          := build/intel-lpmd
 LPMD_ROOT         := build/lpmd-root
 LPMD_BUILD_DEPS   := autoconf autoconf-archive automake libtool pkg-config gcc make git dpkg-dev \
 	gtk-doc-tools libglib2.0-dev libdbus-1-dev libxml2-dev libnl-3-dev libnl-genl-3-dev \
 	libsystemd-dev systemd-dev libupower-glib-dev
-LPMD_BINS         := $(STAGE)/usr/sbin/intel_lpmd $(STAGE)/usr/bin/intel_lpmd_control $(STAGE)/usr/bin/intel_lpmd_focus_helper
+LPMD_BINS         := $(LPMD_STAGE)/usr/sbin/intel_lpmd $(LPMD_STAGE)/usr/bin/intel_lpmd_control $(LPMD_STAGE)/usr/bin/intel_lpmd_focus_helper
 
 # Scripts
 SCRIPTS       := $(wildcard scripts/*.sh)
@@ -33,17 +24,17 @@ MAINT_SCRIPTS := packaging/postinst packaging/prerm packaging/postrm
 NFPM_VERSION := 2.49.0
 NFPM_SHA256  := 2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7
 NFPM_BIN     := build/nfpm/nfpm
-NFPM_CFG     := build/nfpm.yaml
 
-.PHONY: help build-deps lint lpmd deb check-deb clean
+.PHONY: help build-deps lint build-lpmd download-nfpm build-deb check-deb clean
 
 help:
 	@echo "Targets:"
 	@echo "  build-deps     Install packages needed to build intel-lpmd (run as root)"
 	@echo "  lint           shellcheck the scripts"
-	@echo "  lpmd           Build intel-lpmd $(INTEL_LPMD_COMMIT) into $(LPMD_ROOT)"
-	@echo "  deb            Build dist/$(DEB) with nfpm $(NFPM_VERSION)"
-	@echo "  check-deb      Inspect and lintian-check dist/$(DEB)"
+	@echo "  build-lpmd     Build intel-lpmd $(INTEL_LPMD_COMMIT) into $(LPMD_ROOT)"
+	@echo "  download-nfpm  Download nfpm $(NFPM_VERSION) into $(NFPM_BIN)"
+	@echo "  build-deb      Build the .deb into dist/ with nfpm $(NFPM_VERSION)"
+	@echo "  check-deb      lintian-check the .deb in dist/"
 	@echo "  clean          Remove build/ and dist/"
 
 build-deps:
@@ -57,7 +48,7 @@ build-deps:
 lint:
 	@shellcheck -S warning $(SCRIPTS) $(MAINT_SCRIPTS)
 
-lpmd:
+build-lpmd:
 	rm -rf $(LPMD_SRC) $(LPMD_ROOT)
 	mkdir -p build
 
@@ -79,7 +70,7 @@ lpmd:
 	make -j"$$(nproc)"
 	make install DESTDIR="$(CURDIR)/$(LPMD_ROOT)"
 
-$(NFPM_BIN):
+download-nfpm:
 	rm -rf build/nfpm
 	mkdir -p build/nfpm
 	cd build/nfpm
@@ -88,55 +79,30 @@ $(NFPM_BIN):
 	tar -xzf nfpm.tar.gz nfpm
 	rm nfpm.tar.gz
 
-deb: lpmd $(NFPM_BIN)
+build-deb: build-lpmd download-nfpm
 	# Start from a clean staging tree
-	rm -rf $(STAGE) dist
-	mkdir -p $(STAGE)$(INSTALL_DIR) dist
+	rm -rf $(LPMD_STAGE) dist
+	mkdir -p $(LPMD_STAGE) dist
 
 	# Bundle intel-lpmd
-	cp -a $(LPMD_ROOT)/. $(STAGE)/
+	cp -a $(LPMD_ROOT)/. $(LPMD_STAGE)/
 	strip --strip-unneeded $(LPMD_BINS)
-	if [[ -d "$(STAGE)/usr/share/man" ]]; then
-		find $(STAGE)/usr/share/man -type f -name '*.gz' -delete
-		find $(STAGE)/usr/share/man -type f -exec gzip -9n {} +
+	if [[ -d "$(LPMD_STAGE)/usr/share/man" ]]; then
+		find $(LPMD_STAGE)/usr/share/man -type f -name '*.gz' -delete
+		find $(LPMD_STAGE)/usr/share/man -type f -exec gzip -9n {} +
 	fi
-
-	# Agent skills 
-	cp -r .agents $(STAGE)$(INSTALL_DIR)/
-
-	# Debian changelog
-	mkdir -p $(STAGE)/usr/share/doc/$(PKG_NAME)
-	printf '%s\n' \
-		"$(PKG_NAME) ($(VERSION)-$(REVISION)) UNRELEASED; urgency=medium" \
-		"" \
-		"  * Power and thermal tuning toolset for Intel edge platforms." \
-		"" \
-		" -- $(MAINTAINER)  $$(date -R)" \
-		| gzip -9n > $(STAGE)/usr/share/doc/$(PKG_NAME)/changelog.Debian.gz
 
 	# Runtime library dependencies of the bundled binaries
 	mkdir -p build/debian
-	printf '%s\n' "Source: $(PKG_NAME)" "" "Package: $(PKG_NAME)" "Architecture: $(ARCH)" > build/debian/control
+	printf '%s\n' "Source: edge-power-tuning" "" "Package: edge-power-tuning" "Architecture: amd64" > build/debian/control
 	SHLIBS=$$(cd build && dpkg-shlibdeps -O $(addprefix -e ../,$(LPMD_BINS)))
 	SHLIBS=$${SHLIBS#shlibs:Depends=}
 
-	# Render the nfpm config; files under /etc are configuration (kept across upgrades)
-	{
-		cat packaging/nfpm.yaml
-		(cd $(STAGE) && find etc -type f | sort) | while read -r f; do
-			printf '  - src: $(STAGE)/%s\n    dst: /%s\n    type: config|noreplace\n' "$$f" "$$f"
-		done
-	} > $(NFPM_CFG)
-
 	# Build the package
-	ARCH="$(ARCH)" VERSION="$(VERSION)" REVISION="$(REVISION)" MAINTAINER="$(MAINTAINER)" SHLIBS="$$SHLIBS" \
-		$(NFPM_BIN) package --packager deb --config $(NFPM_CFG) --target dist/$(DEB)
+	SHLIBS="$$SHLIBS" $(NFPM_BIN) package --packager deb --config packaging/nfpm.yaml --target dist/
 
 check-deb:
-	dpkg-deb --info dist/$(DEB)
-	dpkg-deb --contents dist/$(DEB)
-
-	lintian --suppress-tags dir-or-file-in-opt,maintainer-script-calls-systemctl,dbus-policy-in-etc,no-manual-page dist/$(DEB)
+	lintian --suppress-tags dir-or-file-in-opt,maintainer-script-calls-systemctl,dbus-policy-in-etc,no-manual-page dist/*.deb
 
 clean:
 	rm -rf build dist
