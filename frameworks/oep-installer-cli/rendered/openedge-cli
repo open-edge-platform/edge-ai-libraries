@@ -137,16 +137,17 @@ main () {(
             return 3
           }
 
-          local _sdir="" _sdir_secrets
-          ensure_tmpdir create _sdir secrets /dev/shm
-          local _sdir_secrets="$_sdir"/secrets
+          local _sdir_secrets _sdir_secrets_cleanup
+          _sdir_secrets="$(ensure_tmp_file secrets --parent=/dev/shm)" || return 1
+          printf -v _sdir_secrets_cleanup 'rm -f -- %q' "$_sdir_secrets"
+          ensure_trap "$_sdir_secrets_cleanup" SIGINT EXIT
           (
             umask 077;
             export OEP_GROUP_REEXEC=1
             for e in $(compgen -e | grep -Ev '^BASH_FUNC_|^(SHELLOPTS|BASHOPTS|BASH_ENV|ENV)$'); do
               printf "export %s=%q\n" "$e" "${!e}"
             done > "$_sdir_secrets"
-          ) || { echo "Failed to write secrets" >&2; return 3; }
+          ) || { rm -f -- "$_sdir_secrets"; echo "Failed to write secrets" >&2; return 3; }
           if [[ -n $_run_lock_fd ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
           ensure_sudo setpriv --reuid "$(id -u)" --regid "$(id -g)" --groups "$(id -G "$(id -un)" | tr ' ' ',')" \
             --inh-caps=-all bash -c '
@@ -155,7 +156,7 @@ secrets="$1"; installer_bin="$2"; shift 2
 exec "$installer_bin" "$@"
 ' bash "$_sdir_secrets" "$installer_bin" "${_rest_args[@]}" "${_globals[@]}"
           _rc=$?
-          ensure_tmpdir destroy "$_sdir"
+          rm -f -- "$_sdir_secrets"
           return $_rc
         fi
       fi
@@ -5912,11 +5913,13 @@ debian_50_install_ros2 ()
         configure_ros2_apt_source || return 1;
         ensure_prop set installed/ros2/owned true;
         ensure_apt_add_repository universe || true;
-        local tmpdir;
-        ensure_tmpdir create tmpdir ros2;
-        ensure_fetch "$ros_deb_src" "$tmpdir/ros2-apt-source.deb";
-        ensure_apt install -y "$tmpdir/ros2-apt-source.deb";
-        ensure_tmpdir destroy $tmpdir;
+        local tmpfile rc=0;
+        tmpfile="$(ensure_tmp_file ros2 --suffix=.deb)" || return 1;
+        ensure_fetch "$ros_deb_src" "$tmpfile" && ensure_apt install -y "$tmpfile" || rc=$?;
+        rm -f -- "$tmpfile" || { 
+            [ "$rc" -ne 0 ] || rc=1
+        };
+        [ "$rc" -eq 0 ] || return "$rc";
         ensure_apt update -y;
         ensure_apt install -y ros-$ros_distro-desktop ros-dev-tools;
         grep -q "source /opt/ros/$ros_distro/setup.bash" ~/.bashrc 2> /dev/null || echo "source /opt/ros/$ros_distro/setup.bash" >> ~/.bashrc;
@@ -6665,8 +6668,8 @@ debian_90_install_agentic_smart_community ()
     if verify_agentic_smart_community && ! ensure_parse_reinstall "$@"; then
         echo "Agentic Smart Community is installed." 1>&2;
     else
-        ensure_disk_size 2000;
         ensure_ram_size 65011712 33554432;
+        ensure_disk_size 2000;
         ensure_container_namespace install agentic_smart_community "${used_ports[@]/#/port:}";
         ensure_git_export "$workspace" "$version" "$repository" agentic-smart-community;
         mkdir -p "${mlvu_workspace%/*}";
@@ -6783,9 +6786,9 @@ debian_90_install_edge_workloads_and_benchmarks ()
     if verify_edge_workloads_and_benchmarks && ! ensure_parse_reinstall "$@"; then
         echo "Edge-workloads-and-benchmarks is installed." 1>&2;
     else
-        ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
-        ensure_disk_size 16000;
         ensure_ram_size 14680064;
+        ensure_disk_size 16000;
+        ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
         echo "@@STEP Cloning repository";
         ensure_git_clone "$workspace" $version $repository;
         cd "$workspace";
@@ -6808,8 +6811,11 @@ debian_90_install_enterprise_data_intelligence ()
     if verify_enterprise_data_intelligence && ! ensure_parse_reinstall "$@"; then
         echo "Enterprise Data Intelligence is installed." 1>&2;
     else
-        ensure_disk_size 128000;
         ensure_ram_size 65011712 33554432;
+        ensure_disk_size 128000 || { 
+            ensure_rm "$workspace" || return $?;
+            ensure_disk_size 128000 || return $?
+        };
         ensure_container_namespace install enterprise_data_intelligence "${used_ports[@]/#/port:}";
         echo "@@STEP Cloning Enterprise Data Intelligence";
         ensure_git_export "$metro_workspace" "$version" "$metro_repository" enterprise-data-intelligence;
@@ -7147,11 +7153,14 @@ debian_90_install_multimodal_weld_defect_detection ()
         echo "Multimodal weld defect detection is installed." 1>&2;
     else
         if [ "$weld_mcp" = true ]; then
-            ensure_disk_size 128000;
             ensure_ram_size 50331648;
+            ensure_disk_size 128000 || { 
+                ensure_rm "$workspace" || return $?;
+                ensure_disk_size 128000 || return $?
+            };
         else
-            ensure_disk_size 15000;
             ensure_ram_size 14680064;
+            ensure_disk_size 15000;
         fi;
         ensure_container_namespace install multimodal_weld_defect_detection "${used_ports[@]/#/port:}";
         ensure_git_export "$workspace" "$version" "$repository" industrial-edge-insights-multimodal;
@@ -7379,8 +7388,8 @@ debian_90_install_real_time_scene_understanding ()
     if verify_real_time_scene_understanding && ! ensure_parse_reinstall "$@"; then
         echo "Live Video Captioning is installed." 1>&2;
     else
-        ensure_disk_size 64000;
         ensure_ram_size 14680064;
+        ensure_disk_size 64000;
         ensure_container_namespace install real_time_scene_understanding "${used_ports[@]/#/port:}";
         ensure_git_clone "$workspace" $version $repository live-video-analysis/real-time-scene-understanding;
         cd "$workspace"/live-video-analysis/real-time-scene-understanding;
@@ -7423,8 +7432,8 @@ debian_90_install_smart_classroom ()
     if verify_smart_classroom && ! ensure_parse_reinstall "$@"; then
         echo "Smart classroom is installed" 1>&2;
     else
-        ensure_disk_size 50000;
         ensure_ram_size 31457280;
+        ensure_disk_size 50000;
         echo "@@STEP Cloning Repository";
         ensure_git_export "$workspace" "$version" "$repository" smart-classroom/Linux;
         ensure_git_export "$workspace/smart-classroom/Linux/edge-ai-libraries" "$version_libs" "$repository_libs" microservices/audio-analyzer microservices/model-download;
@@ -7611,8 +7620,8 @@ debian_90_install_smart_traffic_intersection_agent ()
     if verify_smart_traffic_intersection_agent && ! ensure_parse_reinstall "$@"; then
         echo "Smart Traffic Intersection Agent is installed." 1>&2;
     else
-        ensure_disk_size 16000;
         ensure_ram_size 52428800;
+        ensure_disk_size 16000;
         ensure_container_namespace install smart_traffic_intersection_agent "${used_ports[@]/#/port:}";
         ensure_git_export "$workspace" "$version" "$repository" smart-traffic-intersection-agent;
         cd "$workspace"/smart-traffic-intersection-agent;
@@ -7773,8 +7782,8 @@ debian_90_install_uav_mission_compute_sdk ()
             echo "UAV Mission Compute SDK requires Ubuntu 24.04." 1>&2;
             return 3;
         fi;
-        ensure_disk_size 20000 || return $?;
         ensure_ram_size 14680064 || return $?;
+        ensure_disk_size 20000 || return $?;
         uav_mission_compute_sdk_checkout || return $?;
         local source_commit;
         source_commit="$(git -C "$source_path" rev-parse HEAD)" || return $?;
@@ -7944,8 +7953,8 @@ debian_90_install_wind_turbine_anomaly_detection ()
     if verify_wind_turbine_anomaly_detection && ! ensure_parse_reinstall "$@"; then
         echo "Wind turbine anomaly detection is installed." 1>&2;
     else
-        ensure_disk_size 64000;
         ensure_ram_size 14680064;
+        ensure_disk_size 64000;
         ensure_container_namespace install wind_turbine_anomaly_detection "${used_ports[@]/#/port:}";
         ensure_git_export "$workspace" "$version" "$repository" industrial-edge-insights-time-series;
         cd "$workspace"/industrial-edge-insights-time-series;
@@ -8566,7 +8575,6 @@ debian_90_start_dine_in ()
 debian_90_start_edge_workloads_and_benchmarks () 
 { 
     configure_edge_workloads_and_benchmarks "$@";
-    ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
     cd "$workspace";
     echo "@@STEP Downloading collateral";
     local mode=media-benchmarks;
@@ -8581,11 +8589,15 @@ debian_90_start_edge_workloads_and_benchmarks ()
             else
                 if ensure_parse_option --genai "$@"; then
                     mode="genai-benchmarks";
-                    ensure_disk_size 128000;
+                    ensure_disk_size 128000 || { 
+                        ensure_rm "$workspace/collateral/models/genai" || return $?;
+                        ensure_disk_size 128000 || return $?
+                    };
                 fi;
             fi;
         fi;
     fi;
+    ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
     echo "@@STEP Downloading for $mode";
     cd "$workspace/workloads/$mode";
     make collateral;
@@ -10048,16 +10060,16 @@ debian_95_start_factory_defects_inspector_agent ()
     fi;
     if [ -n "$(ensure_prop get installed/factory_defects_inspector_agent/webui_path)" ]; then
         echo "@@STEP Starting Hermes WebUI";
-        ( local temporary_dir output status=0;
+        ( local output status=0;
         umask 077;
-        ensure_tmpdir create temporary_dir factory-webui || exit $?;
-        [ -n "$temporary_dir" ] && [ -d "$temporary_dir" ] || exit 1;
-        output="$temporary_dir/webui.log";
-        cd "$workspace/factory-defects-inspector-agent" || exit $?;
-        ( ensure_service_close_fds;
-        HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh start ) < /dev/null > "$output" 2>&1 || status=$?;
+        output="$(ensure_tmp_file factory-webui)" || exit $?;
+        cd "$workspace/factory-defects-inspector-agent" || status=$?;
+        if [ "$status" -eq 0 ]; then
+            ( ensure_service_close_fds;
+            HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh start ) < /dev/null > "$output" 2>&1 || status=$?;
+        fi;
         cat "$output";
-        ensure_tmpdir destroy "$temporary_dir" || { 
+        rm -f -- "$output" || { 
             [ "$status" -ne 0 ] || status=1
         };
         exit "$status" ) || return $?;
@@ -10394,7 +10406,7 @@ ensure_apt_key ()
 { 
     local key_file="$1" key_url="$2";
     local tmp_dir rc=0;
-    ensure_tmpdir create tmp_dir apt_key || return 1;
+    tmp_dir="$(ensure_tmp_dir apt_key)" || return 1;
     ensure_fetch "$key_url" "$tmp_dir/key" || rc=$?;
     if [ $rc -eq 0 ]; then
         ensure_sudo mkdir -p "$(dirname "$key_file")";
@@ -10404,7 +10416,7 @@ ensure_apt_key ()
             ensure_sudo install -m 0644 "$tmp_dir/key" "$key_file" || rc=$?;
         fi;
     fi;
-    ensure_tmpdir destroy "$tmp_dir" || true;
+    rm -rf -- "$tmp_dir" || true;
     return $rc
 }
 ensure_apt_policy_version () 
@@ -10810,9 +10822,8 @@ ensure_disk_size ()
 ensure_fetch () 
 { 
     local url="$1" dest="${2:-?}" html="${3:-}";
-    local rc=1 first tmp_dir i;
-    ensure_tmpdir create tmp_dir fetch || return 1;
-    local tmp_file="$tmp_dir/download";
+    local rc=1 first tmp_file i;
+    tmp_file="$(ensure_tmp_file fetch)" || return 1;
     for i in {1..5};
     do
         [ $i -eq 1 ] || sleep 5;
@@ -10862,7 +10873,7 @@ PY
     else
         echo "ensure_fetch: giving up on $url" 1>&2;
     fi;
-    ensure_tmpdir destroy "$tmp_dir" || true;
+    rm -f -- "$tmp_file" || true;
     return "$rc"
 }
 ensure_git_clone () 
@@ -12345,15 +12356,22 @@ ensure_skills ()
             else
                 local repository="${3:?}";
                 shift 3;
-                local tmpdir p name;
-                ensure_tmpdir create tmpdir skills;
-                ensure_git_export "$tmpdir" "$version" "$repository" "$@";
-                for p in "$@";
-                do
-                    ensure_rm "$HOME/.agents/skills/${p##*/}";
-                    cp -r "$tmpdir/$p" "$HOME"/.agents/skills;
-                done;
-                ensure_tmpdir destroy "$tmpdir";
+                local tmpdir p name rc=0;
+                tmpdir="$(ensure_tmp_dir skills)" || return 1;
+                ensure_git_export "$tmpdir" "$version" "$repository" "$@" || rc=$?;
+                if [ "$rc" -eq 0 ]; then
+                    for p in "$@";
+                    do
+                        ensure_rm "$HOME/.agents/skills/${p##*/}" && cp -r "$tmpdir/$p" "$HOME"/.agents/skills || { 
+                            rc=$?;
+                            break
+                        };
+                    done;
+                fi;
+                rm -rf -- "$tmpdir" || { 
+                    [ "$rc" -ne 0 ] || rc=1
+                };
+                return "$rc";
             fi
         ;;
         remove)
@@ -12414,18 +12432,33 @@ ensure_sudo ()
         fi;
     fi
 }
-ensure_tmpdir () 
+ensure_tmp_dir () 
 { 
-    case "$1" in 
-        create)
-            printf -v $2 "%s" $(mktemp -d ${4:-/tmp}/openedge-cli-${3:-}.XXXXXX);
-            ensure_trap "rm -rf ${!2} || ensure_sudo rm -rf ${!2}" SIGINT EXIT
-        ;;
-        destroy)
-            rm -rf "$2";
-            ensure_trap - SIGINT EXIT
-        ;;
-    esac
+    local prefix="${1:-tmp}" tmp_root tmpdir;
+    shift || true;
+    tmp_root="$(ensure_parse_value_option parent "$@")";
+    tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}";
+    ( umask 077;
+    mkdir -p -- "$tmp_root" ) || return 1;
+    tmpdir="$(mktemp -d "${tmp_root%/}/${prefix}.XXXXXX")" || return 1;
+    printf '%s\n' "$tmpdir"
+}
+ensure_tmp_file () 
+{ 
+    local prefix="${1:-tmp}" tmp_root suffix tmpfile;
+    shift || true;
+    tmp_root="$(ensure_parse_value_option parent "$@")";
+    tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}";
+    suffix="$(ensure_parse_value_option suffix "$@")";
+    suffix="${suffix:-tmp}";
+    ( umask 077;
+    mkdir -p -- "$tmp_root" ) || return 1;
+    tmpfile="$(mktemp --suffix="$suffix" "${tmp_root%/}/${prefix}.XXXXXX")" || return 1;
+    chmod 600 -- "$tmpfile" || { 
+        rm -f -- "$tmpfile";
+        return 1
+    };
+    printf '%s\n' "$tmpfile"
 }
 ensure_trap () 
 { 
@@ -12481,22 +12514,23 @@ factory_register_local_mcp ()
         fi;
         ensure_prop set installed/factory_defects_inspector_agent/mcp_owned true --create || return $?;
     fi;
-    ( local temporary_dir temporary_cert;
+    ( local temporary_dir temporary_cert status=1;
     umask 077;
-    ensure_tmpdir create temporary_dir factory-mcp "$workspace" || exit $?;
-    [ -n "$temporary_dir" ] && [ -d "$temporary_dir" ] || exit 1;
+    temporary_dir="$(ensure_tmp_dir factory-mcp)" || exit $?;
     temporary_cert="$temporary_dir/mcp-cert.pem";
     for attempt in {1..60};
     do
         if docker exec nginx_proxy cat /opt/nginx/certs/cert.pem > "$temporary_cert" 2> /dev/null && openssl x509 -in "$temporary_cert" -noout > /dev/null 2>&1; then
-            mv -f "$temporary_cert" "$cert" || exit $?;
-            ensure_tmpdir destroy "$temporary_dir" || exit $?;
-            exit 0;
+            mv -f "$temporary_cert" "$cert" && status=0 || status=$?;
+            break;
         fi;
         sleep 5;
     done;
-    echo "The local MCP certificate was not available." 1>&2;
-    exit 1 ) || return $?;
+    [ "$status" -eq 0 ] || echo "The local MCP certificate was not available." 1>&2;
+    rm -rf -- "$temporary_dir" || { 
+        [ "$status" -ne 0 ] || status=1
+    };
+    exit "$status" ) || return $?;
     ( source "$agent_dir/agents/hermes.sh";
     agent_env_set FACTORY_LOCAL_MCP_BASIC "$(printf '%s:%s' "$MCP_USERNAME" "$MCP_PASSWORD" | base64 -w0)" || exit $?;
     hermes -p default config set mcp_servers.factory_local.url "https://127.0.0.1:$GRAFANA_PORT/mcp" || exit $?;
@@ -12547,8 +12581,8 @@ install_geti ()
     if verify_geti && ! ensure_parse_reinstall "$@"; then
         echo "Geti is installed." 1>&2;
     else
-        ensure_disk_size 20000;
         ensure_ram_size 14680064;
+        ensure_disk_size 20000;
         ensure_container_namespace install geti "${used_ports[@]/#/port:}";
         echo "@@STEP Pulling image";
         docker pull $image_name;
@@ -14224,7 +14258,7 @@ verify_smart_parking ()
     for i in 1 2 3 4;
     do
         [ -e "$workspace"/metro-vision-ai-app-recipe/smart-parking/src/dlstreamer-pipeline-server/videos/new_video_$i.mp4 ] || { 
-            echo "Missing new_video_$1.mp4" 1>&2;
+            echo "Missing new_video_$i.mp4" 1>&2;
             return 1
         };
     done;
