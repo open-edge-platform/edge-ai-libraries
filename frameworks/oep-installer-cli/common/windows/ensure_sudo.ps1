@@ -414,7 +414,7 @@ function EnsureSudoStopSession {
             if ((Test-Path $session.SessionDirectory) -and
                 (Get-Command -Name 'EnsureSudoTestSessionDirectory' -ErrorAction SilentlyContinue) -and
                 (EnsureSudoTestSessionDirectory -SessionDirectory $session.SessionDirectory)) {
-                EnsureTmpdir -Operation Destroy -Path $session.SessionDirectory | Out-Null
+                Remove-Item -LiteralPath $session.SessionDirectory -Force -Recurse -ErrorAction SilentlyContinue
             }
         }
         catch {
@@ -437,11 +437,11 @@ function EnsureSudoStartSession {
         return $session
     }
     if (($null -ne $session) -and (Test-Path $session.SessionDirectory) -and (EnsureSudoTestSessionDirectory -SessionDirectory $session.SessionDirectory)) {
-        EnsureTmpdir -Operation Destroy -Path $session.SessionDirectory | Out-Null
+        Remove-Item -LiteralPath $session.SessionDirectory -Force -Recurse -ErrorAction SilentlyContinue
     }
     EnsureSudoClearSessionInfo
 
-    $sessionDirectory = EnsureTmpdir -Operation Create -Prefix 'elevated' -AllowAdministrators
+    $sessionDirectory = EnsureTmpdir -Prefix 'elevated' -AllowAdministrators
     $relayPath = Join-Path $sessionDirectory 'relay.log'
     $readyMarkerPath = Join-Path $sessionDirectory 'ready.marker'
     $stopMarkerPath = Join-Path $sessionDirectory 'stop.marker'
@@ -465,7 +465,7 @@ function EnsureSudoStartSession {
         if ($elevatedProcess.HasExited) {
             EnsureSudoClearSessionInfo
             if (Test-Path $sessionDirectory) {
-                EnsureTmpdir -Operation Destroy -Path $sessionDirectory | Out-Null
+                Remove-Item -LiteralPath $sessionDirectory -Force -Recurse -ErrorAction SilentlyContinue
             }
             throw 'Elevated session startup was cancelled or exited before becoming ready.'
         }
@@ -510,7 +510,7 @@ function EnsureSudoStartSession {
 
     EnsureSudoClearSessionInfo
     if (Test-Path $sessionDirectory) {
-        EnsureTmpdir -Operation Destroy -Path $sessionDirectory | Out-Null
+        Remove-Item -LiteralPath $sessionDirectory -Force -Recurse -ErrorAction SilentlyContinue
     }
     throw 'Timed out waiting for elevated session startup.'
 }

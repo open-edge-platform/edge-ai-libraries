@@ -9,12 +9,6 @@ function EnsureTrap {
         return $null
     }
 
-    foreach ($subscriber in @(Get-EventSubscriber -SourceIdentifier 'PowerShell.Exiting' -ErrorAction SilentlyContinue)) {
-        if ($subscriber.Action -and ($subscriber.Action.ToString() -like '*OpenEdgeCliCleanup*')) {
-            Unregister-Event -SubscriptionId $subscriber.SubscriptionId -ErrorAction SilentlyContinue
-        }
-    }
-
     return (Register-EngineEvent -SourceIdentifier 'PowerShell.Exiting' -Action {
         # OpenEdgeCliCleanup
         if (Test-Path $event.MessageData) {
