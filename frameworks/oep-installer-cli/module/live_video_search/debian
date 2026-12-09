@@ -40,7 +40,7 @@ debian_90_install_live_video_search () {
     echo "Live Video Search is installed." >&2
   else
     ensure_disk_size 25000
-    ensure_ports_open install live_video_search "${used_ports[@]}"
+    ensure_container_namespace install live_video_search "${used_ports[@]/#/port:}"
 
     # clone the repository
     ensure_git_clone "$workspace" $version $repository live-video-analysis/live-video-search
@@ -56,8 +56,7 @@ debian_90_install_live_video_search () {
 
 debian_90_start_live_video_search () {
   configure_live_video_search "$@"
-  ensure_ports_open start live_video_search "${used_ports[@]}"
-  ensure_container_namespace start live_video_search $(ensure_container_parse_yaml "$workspace"/live-video-analysis/live-video-search/docker/*.yaml)
+  ensure_container_namespace start live_video_search "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/live-video-analysis/live-video-search/docker/*.yaml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_live_video_search_device "$device"
@@ -66,6 +65,7 @@ debian_90_start_live_video_search () {
   set -a
   . ./docker/.env
   set +a
+  echo "@@STEP Starting video search"
   . ./setup.sh --start
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"

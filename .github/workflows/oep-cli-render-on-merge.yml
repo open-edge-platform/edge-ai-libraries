@@ -21,17 +21,17 @@ on:
       - 'release/**'
     paths:
       - 'frameworks/oep-installer-cli/openedge-cli'
+      - 'frameworks/oep-installer-cli/openedge-cli.ps1'
       - 'frameworks/oep-installer-cli/common/**'
       - 'frameworks/oep-installer-cli/license/**'
       - 'frameworks/oep-installer-cli/module/**'
       - 'frameworks/oep-installer-cli/package/**'
       - 'frameworks/oep-installer-cli/profile/**'
       - '.github/workflows/oep-cli-render-on-merge.yml'
-      # NOTE: rendered/** is intentionally NOT listed. The bot pushes its own
-      # regenerated file under rendered/, and excluding it here prevents the
-      # workflow from re-triggering itself in an infinite loop.
+      # Rendered outputs are handled by oep-cli-checksum-on-merge.yml.
 
-# Serialize renders per branch so concurrent merges cannot race on the push.
+# Serialize this workflow's runs per branch. Push steps retry if another update
+# advances the branch while rendering is in progress.
 concurrency:
   group: oep-cli-render-${{ github.ref }}
   cancel-in-progress: false
@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   render:
-    name: Regenerate rendered/openedge-cli
+    name: Regenerate rendered installers
     # Loop guard: never act on the bot's own render commit.
     if: >-
       github.actor != 'github-actions[bot]' &&
@@ -54,7 +54,7 @@ jobs:
       - name: Verify required tooling
         run: |
           set -euo pipefail
-          for tool in bash git sed; do
+          for tool in bash git sed find sort; do
             if ! command -v "$tool" >/dev/null 2>&1; then
               echo "::error::Missing required tool: ${tool}. Install it on the self-hosted runner and retry."
               exit 1
@@ -100,16 +100,157 @@ jobs:
 
           # -f is required: rendered/.gitignore contains "*", which would otherwise
           # block staging the (already tracked) rendered artifact.
-          git add -f rendered/openedge-cli rendered/openedge-cli-fedora \
-            rendered/openedge-cli-federal-aerospace
+          mapfile -d '' -t rendered_files < <(
+            find rendered -maxdepth 2 -type f \
+              -name 'openedge-cli*' \
+              -print0 | LC_ALL=C sort -z
+          )
+          git add -f -- "${rendered_files[@]}"
 
-          if git diff --cached --quiet -- rendered/openedge-cli rendered/openedge-cli-fedora \
-            rendered/openedge-cli-federal-aerospace; then
+          if git diff --cached --quiet -- "${rendered_files[@]}"; then
             echo "::notice::rendered already up to date — nothing to commit."
             exit 0
           fi
 
           git commit -m "chore(oep-cli): regenerate rendered"
-          git push origin "HEAD:${BRANCH}"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${BRANCH}"; then
+              echo "::notice::Pushed regenerated rendered to ${BRANCH}."
+              exit 0
+            fi
+            if (( attempt == 3 )); then
+              echo "::error::Push failed after ${attempt} attempts." >&2
+              exit 1
+            fi
 
-          echo "::notice::Pushed regenerated rendered to ${BRANCH}."
+            local_commit="$(git rev-parse HEAD)"
+            parent_commit="$(git rev-parse HEAD^)"
+            git fetch origin "$BRANCH"
+            remote_commit="$(git rev-parse FETCH_HEAD)"
+
+            if git merge-base --is-ancestor "$local_commit" "$remote_commit"; then
+              echo "::notice::The generated commit is already present on ${BRANCH}."
+              exit 0
+            fi
+            if [[ "$remote_commit" == "$parent_commit" ]]; then
+              echo "::error::Push failed, but ${BRANCH} did not advance; refusing to retry a non-race failure." >&2
+              exit 1
+            fi
+
+            echo "::warning::${BRANCH} advanced during rendering; rebasing and regenerating (attempt $((attempt + 1))/3)."
+            git rebase "$remote_commit"
+
+            ./openedge-cli bootstrap --family=debian --output rendered/openedge-cli
+            ./openedge-cli bootstrap --family=fedora --output rendered/openedge-cli-fedora
+            ./openedge-cli bootstrap --family=debian \
+              federal_and_aerospace_ai_suite_handheld \
+              federal_and_aerospace_ai_suite_uncrewed_aerial_vehicle \
+              federal_and_aerospace_ai_suite_mission_sensing_service \
+              edge_workloads_and_benchmarks \
+              vippet \
+              --output rendered/openedge-cli-federal-aerospace
+
+            mapfile -d '' -t rendered_files < <(
+              find rendered -maxdepth 2 -type f \
+                -name 'openedge-cli*' \
+                -print0 | LC_ALL=C sort -z
+            )
+            if git diff --quiet HEAD^ -- "${rendered_files[@]}"; then
+              echo "::notice::${BRANCH} already contains the current rendered artifacts."
+              exit 0
+            fi
+            git add -f -- "${rendered_files[@]}"
+            git commit --amend --no-edit
+          done
+
+  render-windows:
+    name: Regenerate rendered/openedge-cli.ps1
+    needs: render
+    if: >-
+      github.actor != 'github-actions[bot]' &&
+      github.actor != 'copilot-swe-agent[bot]' &&
+      github.actor != 'Copilot' &&
+      github.actor != vars.AUTOMATION_ACTOR
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          clean: true
+          persist-credentials: true
+          token: ${{ secrets.SIV_USER_TOKEN_GH }}
+
+      - name: Regenerate Windows installer
+        working-directory: frameworks/oep-installer-cli
+        shell: pwsh
+        run: ./openedge-cli.ps1 bootstrap -o rendered/openedge-cli.ps1
+
+      - name: Commit and push if the rendered Windows installer changed
+        working-directory: frameworks/oep-installer-cli
+        shell: pwsh
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # The rendered directory ignores generated files by default.
+          & git add -f rendered/openedge-cli.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to stage the rendered Windows installer.' }
+          $changedFiles = @(git diff --cached --name-only -- rendered/openedge-cli.ps1)
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect staged Windows installer changes.' }
+          if ($changedFiles.Count -eq 0) {
+            Write-Output "::notice::rendered/openedge-cli.ps1 already up to date."
+            exit 0
+          }
+
+          git commit -m "chore(oep-cli): regenerate Windows rendered installer"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            & git push origin "HEAD:$env:BRANCH"
+            if ($LASTEXITCODE -eq 0) {
+              Write-Output "::notice::Pushed regenerated rendered/openedge-cli.ps1."
+              exit 0
+            }
+            if ($attempt -eq 3) { throw "Push failed after $attempt attempts." }
+
+            $localCommit = [string](git rev-parse HEAD)
+            $parentCommit = [string](git rev-parse HEAD^)
+            & git fetch origin $env:BRANCH
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch the latest branch before retrying.' }
+            $remoteCommit = [string](git rev-parse FETCH_HEAD)
+            & git merge-base --is-ancestor $localCommit $remoteCommit
+            $ancestorExitCode = $LASTEXITCODE
+            if ($ancestorExitCode -eq 0) {
+              Write-Output "::notice::The generated commit is already present on $env:BRANCH."
+              exit 0
+            }
+            if ($ancestorExitCode -ne 1) { throw 'Failed to compare the generated commit with the remote branch.' }
+            if ($remoteCommit -eq $parentCommit) {
+              throw "Push failed, but $env:BRANCH did not advance; refusing to retry a non-race failure."
+            }
+
+            Write-Output "::warning::$env:BRANCH advanced during rendering; rebasing and regenerating (attempt $($attempt + 1)/3)."
+            & git rebase $remoteCommit
+            if ($LASTEXITCODE -ne 0) { throw 'Rebase failed while recovering from a concurrent branch update.' }
+
+            & ./openedge-cli.ps1 bootstrap -o rendered/openedge-cli.ps1
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            & git diff --quiet HEAD^ -- rendered/openedge-cli.ps1
+            $diffExitCode = $LASTEXITCODE
+            if ($diffExitCode -eq 0) {
+              Write-Output "::notice::$env:BRANCH already contains the current rendered artifacts."
+              exit 0
+            }
+            if ($diffExitCode -ne 1) { throw 'Failed to compare regenerated artifacts with the branch.' }
+
+            & git add -f rendered/openedge-cli.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to stage the regenerated Windows installer.' }
+            & git commit --amend --no-edit
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to amend the regenerated installer commit.' }
+          }

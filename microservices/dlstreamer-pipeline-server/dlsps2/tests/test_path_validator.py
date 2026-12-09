@@ -89,7 +89,10 @@ class TestValidateSourceDestination:
 
 class TestRestrictFileDestinationPermissions:
 
-    def test_creates_file_with_restrictive_mode(self, tmp_path):
+    def test_creates_file_with_restrictive_mode(self, tmp_path, monkeypatch):
+        import config.path_validator as path_validator_module
+
+        monkeypatch.setattr(path_validator_module, "RESOURCES_BASE_DIR", tmp_path)
         target = tmp_path / "results.jsonl"
         destination = DestinationConfig(metadata=MetadataDestinationConfig(type="file", path=str(target)))
 
@@ -98,6 +101,16 @@ class TestRestrictFileDestinationPermissions:
         assert target.exists()
         mode = stat.S_IMODE(os.stat(target).st_mode)
         assert mode == 0o640
+
+    def test_path_outside_resources_dir_is_noop(self, tmp_path):
+        target = tmp_path / "results.jsonl"
+        destination = DestinationConfig(metadata=MetadataDestinationConfig(type="file", path=str(target)))
+        logger = MagicMock()
+
+        restrict_file_destination_permissions(destination, logger=logger)
+
+        assert not target.exists()
+        logger.warning.assert_called_once()
 
     def test_non_file_destination_is_noop(self, tmp_path):
         destination = DestinationConfig(metadata=MetadataDestinationConfig(type="mqtt", topic="results"))

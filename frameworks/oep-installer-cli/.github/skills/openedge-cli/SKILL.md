@@ -1,8 +1,13 @@
 ---
-name: openedge-cli    
-description: Use the openedge-cli installer to install, start, stop, or remove Open Edge Platform (OEP) modules and profiles on an edge system. Trigger on requests like "install OpenVINO", "set up DL Streamer", "run the smart parking sample", "deploy the Metro / Manufacturing / Retail / Robotics AI Suite", "what OEP components can I install", or "uninstall <OEP component>".   
+name: openedge-cli
+description: Use the Linux openedge-cli installer to list, install, start, stop, or remove Open Edge Platform (OEP) modules and profiles. Trigger on requests like "install OpenVINO", "start DL Streamer", "stop an OEP app", "remove an OEP component", or "what OEP components can I install".
 license: Apache-2.0   
 ---
+
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
 
 # Open Edge Platform CLI Installer
 
@@ -23,47 +28,43 @@ openedge-cli <subcommand> [options] [modules/profiles] [--<module> module-option
 
 ## Installation workflow
 
-1. **Pick the installer for the OS.** Read `/etc/os-release`.
+1. **Use an installed CLI when available.** Check `command -v openedge-cli` and use that command if present. Otherwise, pick the installer for the OS by reading `/etc/os-release`.
    - Ubuntu/Debian: `openedge-cli`
    - Fedora: `openedge-cli-fedora`
    - Other: check `frameworks/oep-installer-cli/rendered/` for a matching variant. If there isn't one, stop and tell the user.
 
-2. **Get the script** (preferred: direct download):
+2. **If the CLI is unavailable, obtain the script from the official repository.** Use the matching file under `frameworks/oep-installer-cli/rendered/` from `https://github.com/open-edge-platform/edge-ai-libraries`. Prefer a specified release or commit when one is required; the `main` URL below is unpinned. Download the file before running it; do not pipe it directly to a shell.
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/main/frameworks/oep-installer-cli/rendered/openedge-cli
    chmod +x openedge-cli
    ```
-   Fallback: clone `https://github.com/open-edge-platform/edge-ai-libraries`
-   and run the script from `frameworks/oep-installer-cli/rendered/`.
+   If a Fedora or other OS variant is needed, use its matching rendered script instead of the Ubuntu/Debian example. Do not claim the download was cryptographically verified unless a trusted checksum or signature was actually checked.
+   For a downloaded copy, invoke it as `./openedge-cli` until its first invocation installs it under `~/.local/bin`; then use `openedge-cli`.
 
-3. **Find the right component.** Run `./openedge-cli list`. Map the user's
+3. **Find the right component.** Run `openedge-cli list`. Map the user's
    request to an exact module or profile name from this output. Never guess
    names. If more than one fits, ask the user.
 
-4. **Confirm with the user.** Show the full command you plan to run. Run it
-   as a user. The installer may use `sudo` within, so get explicit approval 
-   before running it.
+4. **Confirm the action and scope.** Show the full command before a state-changing operation and get approval unless the user has already explicitly requested that exact action. Always explain the scope and get explicit confirmation for `remove --remove-all`. Run as the current user, not as root; if the installer requests `sudo`, get approval before elevation.
 
 5. **Install.**
    ```bash
-   ./openedge-cli install <profile-or-module> [--<module> options]
+   openedge-cli install <profile-or-module> [--<module> options]
    ```
    `install` pulls in dependencies automatically.
 
 6. **Verify.**
-   - System-level: `./openedge-cli list --sbom <target>`
+   - System-level: `openedge-cli list --sbom <target>`
    - User-level: check `~/.local/open-edge-platform/<component>/`
+   - Current invocation log: `~/.local/open-edge-platform/openedge-cli/current.logs`  
+   - Latest operation summary: `~/.local/open-edge-platform/openedge-cli/status.json`  
 
    Report what was installed and where.
 
 ## Other lifecycle operations
 
-- **Start/stop:** `./openedge-cli start <component>` / `./openedge-cli stop <component>`.  
-  `./openedge-cli stop` stops all previously started components.  
-- **Remove:** `./openedge-cli remove <component>`. This is **not recursive**:  
-  it removes only the named component and leaves its dependencies installed. 
-  List dependencies explicitly if needed.   
-  `./openedge-cli remove --remove-all` to remove all previously installed.  
+- **Start/stop:** Use individual components, not profiles: `openedge-cli start <component>` / `openedge-cli stop <component>`. `openedge-cli stop` stops all previously started components; explain this broad scope before running it if the user did not request stopping everything.
+- **Remove:** `openedge-cli remove <component-or-profile>` removes the selected target but does not recursively remove its dependencies. Use `openedge-cli remove --remove-all` to remove all previously installed components; explain the full scope and get explicit confirmation first.
 
 ## Troubleshooting
 

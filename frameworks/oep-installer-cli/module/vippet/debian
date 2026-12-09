@@ -19,7 +19,7 @@ debian_90_install_vippet () {
   if verify_vippet && ! ensure_parse_reinstall "$@"; then
     echo "Vipet is installed." >&2
   else
-    ensure_ports_open install vippet "${used_ports[@]}"
+    ensure_container_namespace install vippet "${used_ports[@]/#/port:}"
     ensure_git_clone "$workspace" $version $repository tools/visual-pipeline-and-platform-evaluation-tool
     cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool"
     make env-setup
@@ -30,10 +30,10 @@ debian_90_install_vippet () {
 
 debian_90_start_vippet () {
   configure_vippet "$@"
-  ensure_ports_open start vippet "${used_ports[@]}"
-  ensure_container_namespace start vippet $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml)
+  ensure_container_namespace start vippet "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml)
 
   cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool"
+  echo "@@STEP Starting Vippet"
   make run-prebuilt
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"
   echo "@@HIGHLIGHT $installer_name stop|remove"

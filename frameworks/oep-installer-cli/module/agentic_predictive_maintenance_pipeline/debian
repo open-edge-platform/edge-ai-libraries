@@ -14,6 +14,7 @@ configure_agentic_predictive_maintenance_pipeline_device () {
 
   rm -rf models/llm_model_pipeline-defect-detection
   cd ../..
+  echo "@@STEP Downloading LLM model"
   . ./scripts/download_llm_model.sh --use-case pipeline-defect-detection
 }
 
@@ -34,7 +35,7 @@ debian_90_install_agentic_predictive_maintenance_pipeline () {
     echo "Agentic Predictive Maintenance Pipeline is installed." 1>&2
   else
     ensure_disk_size 15000
-    ensure_ports_open install agentic_predictive_maintenance_pipeline "${used_ports[@]}"
+    ensure_container_namespace install agentic_predictive_maintenance_pipeline "${used_ports[@]/#/port:}"
     ensure_git_export "$workspace" "$version" "$repository" agentic-predictive-maintenance-pipeline
 
     cd "$workspace"/agentic-predictive-maintenance-pipeline/apps/pipeline-defect-detection
@@ -43,7 +44,7 @@ debian_90_install_agentic_predictive_maintenance_pipeline () {
     ensure_hf_token "${models[@]}"
     echo "HUGGINGFACEHUB_API_TOKEN=$HF_TOKEN" >> .env_pipeline-defect-detection
 
-    # download video
+    echo "@@STEP Downloading sample video"
     ensure_fetch https://github.com/open-edge-platform/edge-ai-resources/raw/c13b8dbf23d514c2667d39b66615bd1400cb889d/videos/anomalib_pcb_test.avi resources/videos/datastream.mp4
 
     verify_agentic_predictive_maintenance_pipeline
@@ -59,13 +60,13 @@ debian_90_install_agentic_predictive_maintenance_pipeline () {
 
 debian_90_start_agentic_predictive_maintenance_pipeline () {
   configure_agentic_predictive_maintenance_pipeline "$@"
-  ensure_ports_open start agentic_predictive_maintenance_pipeline "${used_ports[@]}"
-  ensure_container_namespace start agentic_predictive_maintenance_pipeline $(ensure_container_parse_yaml "$workspace"/agentic-predictive-maintenance-pipeline/docker/compose.*.yaml)
+  ensure_container_namespace start agentic_predictive_maintenance_pipeline "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/agentic-predictive-maintenance-pipeline/docker/compose.*.yaml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_agentic_predictive_maintenance_pipeline_device "${device^^}"
 
   cd "$workspace"/agentic-predictive-maintenance-pipeline
+  echo "@@STEP Starting pipeline"
   . ./setup.sh --use-case pipeline-defect-detection
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"

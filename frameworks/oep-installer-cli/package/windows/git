@@ -5,20 +5,64 @@ function Windows05InstallGit {
         [string[]]$Arguments
     )
 
-    if (Get-Command git.exe -ErrorAction SilentlyContinue) {
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    $wasInstalled = [bool](Get-Command git.exe -ErrorAction SilentlyContinue)
+    if ($wasInstalled -and -not $reinstall) {
         Write-Output 'Git is already installed. Skipping...'
         return
     }
 
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        Write-Output 'winget is not available. Install Git for Windows manually from https://git-scm.com/download/win and rerun the installer.'
+        throw 'Git installation failed because winget is unavailable.'
+    }
+
     Write-Output '@@HIGHLIGHT Installing Git for Windows'
-    if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
-        $wingetExitCode = EnsureSudo -FilePath 'winget.exe' -ArgumentList @('install', '--id', 'Git.Git', '-e', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements')
-        if ($wingetExitCode -ne 0) {
-            throw 'winget failed to install Git.'
-        }
+    $wingetArguments = @('install', '--id', 'Git.Git', '--exact', '--scope', 'user', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+    if ($reinstall) {
+        $wingetArguments += '--force'
+    }
+    if (-not $wasInstalled) {
+        EnsureProp -Operation Set -Key 'installed/git/owned' -Value 'Git.Git'
+    }
+    $wingetResult = EnsureWinget -ArgumentList $wingetArguments
+    foreach ($line in $wingetResult.Output) { Write-Output ([string]$line) }
+    if ($wingetResult.ExitCode -ne 0) {
+        throw 'winget failed to install Git.'
+    }
+    if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
+        throw 'Winget completed but Git was not detected.'
+    }
+}
+
+function Windows05RemoveGit {
+    param(
+        [string[]]$Arguments
+    )
+
+    if ((EnsureProp -Operation Get -Key 'installed/git/owned') -ne 'Git.Git') {
+        Write-Output 'Git was not installed by the OEP installer. Leaving it unchanged.'
         return
     }
 
-    Write-Output 'winget is not available. Install Git for Windows manually from https://git-scm.com/download/win and rerun the installer.'
-    throw 'Git installation failed because winget is unavailable.'
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        throw 'winget is not available; cannot remove Git installed by the OEP installer.'
+    }
+
+    $scope = EnsureWingetGetInstalledScope -Id 'Git.Git'
+    $wingetResult = EnsureWinget -Elevated:($scope -eq 'machine') -ArgumentList @('uninstall', '--id', 'Git.Git', '--exact', '--scope', $scope, '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+    foreach ($line in $wingetResult.Output) { Write-Output ([string]$line) }
+    if ($wingetResult.ExitCode -ne 0) {
+        throw 'winget failed to remove Git.'
+    }
+    EnsureProp -Operation Remove -Key 'installed/git/owned'
+}
+
+function Windows05SbomGit {
+    param(
+        [string[]]$Arguments
+    )
+
+    EnsureSbomFormat -Key 'component' -Values @('git')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('Git.Git')
 }

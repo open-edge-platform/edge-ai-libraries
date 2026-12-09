@@ -32,6 +32,7 @@ TEXT_TO_SPEECH__MODELS__TTS__DEVICE=GPU python main.py
 - `models.tts`: model name, runtime, device, dtype, variant, speaker, English language default, cache settings
 - `audio`: output format and sample width
 - `pipeline.persist_outputs`: whether synthesized audio and metadata are written to storage
+- `warmup.sentences`: application-supplied sentences synthesized once at startup before traffic is served; empty by default (see [Startup Warmup](#startup-warmup))
 
 ## Common Values
 
@@ -42,6 +43,56 @@ TEXT_TO_SPEECH__MODELS__TTS__DEVICE=GPU python main.py
 - `models.tts.default_speaker`: for SpeechT5 one of `Ryan`, `Miles`, `Aaron`, `Nora`, `Elena`, `Kabir`, `Angus` (CMU Arctic ids `bdl`/`jmk`/`rms`/`clb`/`slt`/`ksp`/`awb` are accepted as aliases); for Qwen `custom_voice` a speaker name the model supports
 - `models.tts.default_language`: keep this at `English`; other languages are not currently supported by the service API
 - `audio.output_format`: typically `wav`
+
+## Startup Warmup
+
+At startup the service synthesizes each sentence in `warmup.sentences`
+(without writing output) and logs the time taken per sentence and in total.
+The list is empty by default because the service is shared by many
+applications: each application passes sentences resembling its own replies,
+either in the `config.yaml` it mounts into the container or through the
+`TEXT_TO_SPEECH__WARMUP__SENTENCES` environment variable.
+GPU backends with dynamic input shapes, such as SpeechT5 on OpenVINO GPU,
+compile kernels for each new input shape. A single short word therefore does
+not warm the paths that real replies take, and the first real requests would
+pay that cost instead. Use realistic sentences of varied length that resemble
+your application's replies. Failed sentences are logged and never block
+startup. An empty or missing list falls back to the single legacy `"warmup"`
+input.
+
+```bash
+TEXT_TO_SPEECH__WARMUP__SENTENCES='["Hello!", "Your order has been added to the cart."]' python main.py
+```
+
+A longer list increases startup time on GPU; keep the container health-check
+`start_period` above the total warmup time logged on your hardware.
+
+## OpenVINO Compile Cache
+
+`models.tts.ov_cache_dir` (default `models/ov_cache`) is passed to OpenVINO as
+`CACHE_DIR` when SpeechT5 runs on OpenVINO. OpenVINO stores compiled models and
+GPU kernels there, including the per-input-shape kernels described above, so
+they survive service restarts. Measured on a Panther Lake iGPU (SpeechT5 fp16):
+
+| Process | Pipeline load | First synthesis per sentence |
+|---|---|---|
+| Cold cache | 2.9 s | 43-75 s |
+| Warm cache, sentences seen before | 0.3 s | 1.8-2.7 s |
+| Warm cache, unseen sentences | 0.4 s | 5-40 s (longer sentences still compile) |
+
+With five application-supplied `warmup.sentences`, a service restart on a warm cache
+finished the whole warmup in 12.1 s (1.3-4.3 s per sentence); on a cold cache
+the longest sentence alone took 53.9 s.
+
+The cache grows as new shapes are compiled (about 0.5 GB after a few
+sentences). Put it on a persistent volume, not under `storage/`, which can be
+cleared at startup. When the directory cannot be created or written, the
+service logs a warning and runs without the cache. Set the value to `""` to
+disable it.
+
+```bash
+TEXT_TO_SPEECH__MODELS__TTS__OV_CACHE_DIR=/data/ov_cache python main.py
+```
 
 ## Per-request TTS Device
 
