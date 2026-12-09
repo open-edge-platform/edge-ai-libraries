@@ -44,7 +44,7 @@ endef
 # skips the server, so it never overwrites the tag; `run` pulls it.
 BUILD_SERVICES := $(if $(DLSPS2_IMAGE),vippet vippet-ui sensor-manager)
 # DLSPS 2.0 image used by `run-prebuilt` unless DLSPS2_IMAGE is set.
-PREBUILT_DLSPS2_IMAGE ?= intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc3
+PREBUILT_DLSPS2_IMAGE ?= intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc4
 
 # Set MQTT=1 to run a Mosquitto broker for gvametapublish method=mqtt (see compose.mqtt.yml).
 MQTT ?= 0
@@ -257,7 +257,7 @@ test-full: $(VENV_SENTINEL) ## Run full functional tests
 	set +u; . ./$(VENV_DIR)/bin/activate; set -u ;\
 	python -m pytest --junit-xml=report.xml --html=report.html --self-contained-html --log-cli-level=INFO vippet/tests/functional/
 
-test-performance: $(VENV_SENTINEL) ## Run performance benchmarks (PERF_CONFIG=default|quick|full|<result JSON or run dir>, PERF_ARGS="--dry-run ...")
+test-performance: $(VENV_SENTINEL) ## Run performance benchmarks (PERF_CONFIG=default|quick|full|<result JSON or run dir>, PERF_ARGS="--dry-run ...", PERF_ARGS="--install-missing-models=yes --download-missing-videos=yes")
 	set +u; . ./$(VENV_DIR)/bin/activate; set -u ;\
 	PYTHONPATH=vippet/tests/performance PERF_CONFIG=$(or $(PERF_CONFIG),default) \
 		python -m perf_helpers.cli $(PERF_ARGS)

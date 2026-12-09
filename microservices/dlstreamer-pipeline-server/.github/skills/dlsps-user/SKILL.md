@@ -4,7 +4,7 @@ description: >
   Deploy and operate DL Streamer Pipeline Server — a microservice that wraps
   DL Streamer pipelines behind a REST API for containerized, no-code operation.
   Use this skill whenever a user wants to: deploy the pipeline server via
-  Docker Compose or Helm; start, stop, or monitor pipeline instances through
+  Docker Compose; start, stop, or monitor pipeline instances through
   the REST API; configure pipeline definitions in config.json; publish inference
   metadata over MQTT, OPC UA, InfluxDB, S3, or ROS2; set up GPU/NPU device
   access for the container; troubleshoot service-level issues (container startup,
@@ -25,7 +25,7 @@ the REST API.
 
 ## When to Use
 
-- User wants to deploy the pipeline server container (Docker Compose or Helm)
+- User wants to deploy the pipeline server container (Docker Compose)
 - User needs to start/stop/monitor pipeline instances via the REST API
 - User wants to configure pipeline definitions in `config.json`
 - User needs to set up GPU/NPU device access for the container (`RENDER_GID`, device plugins)
@@ -34,7 +34,7 @@ the REST API.
 
 > **Not this skill:** If the user wants to *write new* DL Streamer applications,
 > create custom GStreamer pipelines from scratch, or develop Python/C++ video analytics
-> code, use the [`dlstreamer-coding-agent`](https://github.com/open-edge-platform/dlstreamer/tree/main/.github/skills/dlstreamer-coding-agent) skill instead.
+> code, use the [`dlstreamer-coding-agent`](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/.github/skills/dlstreamer-coding-agent) skill instead.
 
 ## Architecture at a Glance
 
@@ -155,7 +155,7 @@ Pipeline definitions live in a `config.json` mounted into the container:
 | `udfloader` | Load Python User Defined Functions |
 | `appsink` | Application sink (required, `name=appsink`) |
 
-For DL Streamer inference, decode and metadata conversion and publishing elements see the [`dlstreamer-coding-agent`](https://github.com/open-edge-platform/dlstreamer/tree/main/.github/skills/dlstreamer-coding-agent) skill.
+For DL Streamer inference, decode and metadata conversion and publishing elements see the [`dlstreamer-coding-agent`](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/.github/skills/dlstreamer-coding-agent) skill.
 
 ## Common Mistakes to Avoid
 
@@ -199,7 +199,7 @@ Read the matching example file — it contains the exact compact response format
 4. Show RTSP URL, status-check command, and stop command
 
 **GPU/NPU rules:**
-For GPU/NPU inference or decodeing devices see the [`dlstreamer-coding-agent`](https://github.com/open-edge-platform/dlstreamer/tree/main/.github/skills/dlstreamer-coding-agent) skill.
+For GPU/NPU inference or decodeing devices see the [`dlstreamer-coding-agent`](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/.github/skills/dlstreamer-coding-agent) skill.
 - RTSP/MQTT with GPU: add `vapostproc ! video/x-raw` before `appsink`
 
 Read reference files only when needed for advanced configuration details:

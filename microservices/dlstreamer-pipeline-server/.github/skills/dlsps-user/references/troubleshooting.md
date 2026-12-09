@@ -26,7 +26,7 @@ The default `docker-compose.yml` already includes device rules for `/dev/dri` (G
 ### NPU Inference Not Working
 
 **Pre-requisites:** Intel NPU drivers must be installed on the host. Refer to
-[DL Streamer NPU driver docs](https://github.com/open-edge-platform/dlstreamer/blob/main/docs/user-guide/dev_guide/advanced_install/advanced_install_guide_prerequisites.md#optional-prerequisite-2---install-intel-npu-drivers).
+[DL Streamer NPU driver docs](https://github.com/open-edge-platform/dlstreamer/blob/v2026.3.0/docs/user-guide/dev_guide/advanced_install/advanced_install_guide_prerequisites.md#optional-prerequisite-2---install-intel-npu-drivers).
 
 ---
 
@@ -87,45 +87,6 @@ Subsequent inferences are fast.
 
 **Mitigation:** When using `sync` mode, provide a `timeout` value that accommodates first
 inference latency.
-
----
-
-## Helm / Kubernetes Deployment
-
-### Deploying with Intel GPU K8s Extension
-
-Set in `helm/values.yaml`:
-
-```yaml
-gpu:
-  enabled: true
-  type: "gpu.intel.com/i915"    # For PTL GPU: "gpu.intel.com/xe"
-  count: 1
-```
-
-### Deploying without Intel GPU K8s Extension
-
-```yaml
-privileged_access_required: true
-gpu:
-  enabled: false
-```
-
-### Deploying with Intel NPU K8s Extension
-
-```yaml
-npu:
-  enabled: true
-  count: 1
-```
-
-### Deploying without Intel NPU K8s Extension
-
-```yaml
-privileged_access_required: true
-npu:
-  enabled: false
-```
 
 ---
 

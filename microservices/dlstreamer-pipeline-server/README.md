@@ -19,7 +19,7 @@
 
 ## Overview
 
-Deep Learning Streamer Pipeline Server (DL Streamer Pipeline Server) is a Python-based, interoperable containerized microservice for easy development and deployment of video analytics pipelines. It is built on top of [GStreamer](https://gstreamer.freedesktop.org/documentation/) and [Deep Learning Streamer (DL Streamer)](https://github.com/open-edge-platform/dlstreamer/blob/main/docs/user-guide/index.md), providing video ingestion and deep learning inferencing functionalities.
+Deep Learning Streamer Pipeline Server (DL Streamer Pipeline Server) is a Python-based, interoperable containerized microservice for easy development and deployment of video analytics pipelines. It is built on top of [GStreamer](https://gstreamer.freedesktop.org/documentation/) and [Deep Learning Streamer (DL Streamer)](https://github.com/open-edge-platform/dlstreamer/blob/v2026.3.0/docs/user-guide/index.md), providing video ingestion and deep learning inferencing functionalities.
 
 Video analytics involves the conversion of video streams into valuable insights through the application of video processing, inference, and analytics operations. It finds applications in various business sectors including healthcare, retail, entertainment, and industrial domains. The algorithms utilized in video analytics are responsible for performing tasks such as object detection, classification, identification, counting, and tracking on the input video stream.
 
@@ -187,7 +187,7 @@ Now you have successfully run the Deep Learning Streamer Pipeline Server contain
 
 ## Build from source
 
-You can build either an optimized or an extended DL Streamer Pipeline Server image (for both Ubuntu22 and Ubuntu24) based on your use case. The extended image contains the OpenVINO Model API and ROS2 on top of the optimized image. The Geti SDK has not been included in DLSPS images since the 2026.3 release. Its upstream repository is archived and deprecated, is no longer maintained, supports Geti v2.x but not v3.0+, and reports known security issues. Geti-specific model download and inference features are therefore unavailable in these images.
+You can build either an optimized or an extended DL Streamer Pipeline Server image (for Ubuntu22, Ubuntu24 and Ubuntu26) based on your use case. The extended image contains the OpenVINO Model API and ROS2 on top of the optimized image. The Geti SDK has not been included in DLSPS images since the 2026.3 release. Its upstream repository is archived and deprecated, is no longer maintained, supports Geti v2.x but not v3.0+, and reports known security issues. Geti-specific model download and inference features are therefore unavailable in these images.
 
 > [!NOTE]
 > Ensure to set the right values in the [.env file](./docker/.env) for building
@@ -219,7 +219,7 @@ Update the following lines in [.env file](./docker/.env) for choosing the right 
   ```
 
   > [!NOTE]
-  > If you do not have access to the above mentioned `BASE_IMAGE`, then you can build [DL Streamer docker image from source](https://github.com/open-edge-platform/dlstreamer/blob/main/docs/user-guide/dev_guide/advanced_install/advanced_build_docker_image.md) and use it as `BASE_IMAGE` in the above mentioned `.env` file
+  > If you do not have access to the above mentioned `BASE_IMAGE`, then you can build [DL Streamer docker image from source](https://github.com/open-edge-platform/dlstreamer/blob/v2026.3.0/docs/user-guide/dev_guide/advanced_install/advanced_build_docker_image.md) and use it as `BASE_IMAGE` in the above mentioned `.env` file
 
 ### Build Deep Learning Streamer Pipeline Server image and start container <a name="build-image-and-start-container"></a>
 
@@ -255,13 +255,13 @@ Refer to the relevant [Get Started](https://docs.openedgeplatform.intel.com/2026
 ## Legal compliance: Build a docker image containing sources for GPL/LGPL/AGPL binary distributed components
 
   ```sh
-    docker build -f sources.Dockerfile -t intel/dlstreamer-pipeline-server:2025.2.0-sources .
+    docker build -f sources.Dockerfile -t intel/dlstreamer-pipeline-server:2025.3.0-sources .
   ```
 
   Run the following command to view the directory structure of source code for distributed GPL/LGPL/AGPL components:
 
   ```sh
-    docker run intel/dlstreamer-pipeline-server:2025.2.0-sources
+    docker run intel/dlstreamer-pipeline-server:2025.3.0-sources
   ```
 
 ---

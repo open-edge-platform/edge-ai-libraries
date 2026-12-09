@@ -33,7 +33,7 @@ Execute the automated installation script to configure the complete development 
 The installer clones [Metro AI Suite](https://github.com/open-edge-platform/metro-ai-suite) into `~/oep/metro-ai-suite`, plus Edge AI Libraries and Scenescape, all from `main`.
 
 ```bash
-curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/metro-vision-ai-sdk.sh | bash
+curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/metro-vision-ai-sdk.sh | bash
 ```
 
 
@@ -81,7 +81,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
   -e http_proxy -e https_proxy -e no_proxy \
   -v "${PWD}:/home/dlstreamer/" \
   -w /home/dlstreamer \
-  intel/dlstreamer:2026.3.0-ubuntu24-rc2 \
+  intel/dlstreamer:2026.3.0-ubuntu24-rc3 \
   bash -c '
     set -e
     export MODELS_PATH=/home/dlstreamer
@@ -117,7 +117,7 @@ docker run --rm -it --name dlstreamer \
   --net=host \
   -e DISPLAY=$DISPLAY \
   -v /tmp/.X11-unix:/tmp/.X11-unix \
-  intel/dlstreamer:2026.3.0-ubuntu24-rc2
+  intel/dlstreamer:2026.3.0-ubuntu24-rc3
 ```
 
 ```bash

@@ -1,19 +1,19 @@
 # Robotics AI Suite ROS 2 SDK.
 configure_autonomous_mobile_robot () {
-  case "$VERSION_CODENAME" in
-  jammy) ros_distro=humble ;;
-  noble) ros_distro=jazzy ;;
-  *)     ros_distro=jazzy ;;
-  esac
+  configure_ros2
   amr_sdk_pkg=ros-$ros_distro-robotics-sdk
   if ensure_parse_option --complete "$@" || ensure_apt_is_installed ros-$ros_distro-robotics-sdk-complete; then
     amr_sdk_pkg=ros-$ros_distro-robotics-sdk-complete
   fi
   amr_slam_pkgs=(ros-$ros_distro-collab-slam-lze ros-$ros_distro-collab-slam-avx2 ros-$ros_distro-collab-slam-sse)
+  amr_rvc_pkgs=(ros-$ros_distro-rvc-simulation ros-$ros_distro-rvc ros-$ros_distro-robot-config ros-$ros_distro-robot-config-plugins)
 }
 
 configure_autonomous_mobile_robot_slam () {
   local device="$1"
+  amr_slam_pkg=
+  # Collaborative SLAM is not published for ROS 2 Lyrical
+  [ "$ros_distro" != lyrical ] || return 0
   amr_slam_pkg=ros-$ros_distro-collab-slam-sse
   if [ "$device" = GPU ]; then
     amr_slam_pkg=ros-$ros_distro-collab-slam-lze
@@ -24,6 +24,7 @@ configure_autonomous_mobile_robot_slam () {
 
 configure_autonomous_mobile_robot_device () {
   configure_autonomous_mobile_robot_slam "$1"
+  [ -n "$amr_slam_pkg" ] || return 0
   ensure_apt_is_installed "$amr_slam_pkg" && return 0
 
   ensure_apt remove -y $(printf '%s\n' "${amr_slam_pkgs[@]}" | grep -v -x -F "$amr_slam_pkg")
@@ -49,8 +50,6 @@ debian_90_install_autonomous_mobile_robot () {
     ensure_disk_size $([[ "$amr_sdk_pkg" = *complete ]] && echo 40000 || echo 15000)
     ensure_prop set installed/autonomous_mobile_robot/owned true
 
-    ensure_oneapi_ros_openvino
-
     ensure_apt update -y
     ensure_osrf_gazebo_ros2
 
@@ -60,7 +59,12 @@ debian_90_install_autonomous_mobile_robot () {
       ensure_sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-12 60 --slave /usr/bin/g++ g++ /usr/bin/g++-12
     fi
 
-    ensure_apt install -y "$amr_sdk_pkg"
+    local rvc_preinstalled=false
+    ensure_apt_is_installed "${amr_rvc_pkgs[0]}" && rvc_preinstalled=true
+    ensure_apt install --allow-downgrades -y "$amr_sdk_pkg"
+    if [ "$rvc_preinstalled" = false ] && ensure_apt_is_installed "${amr_rvc_pkgs[0]}"; then
+      ensure_prop set installed/autonomous_mobile_robot/rvc_pulled true
+    fi
 
     verify_autonomous_mobile_robot "$@"
   fi
@@ -68,9 +72,9 @@ debian_90_install_autonomous_mobile_robot () {
   local device=$(ensure_parse_device "$@")
   configure_autonomous_mobile_robot_device "${device^^}"
 
-  echo "@@HIGHLIGHT Autonomous Mobile Robot ($amr_sdk_pkg, $amr_slam_pkg) installed for ROS 2 $ros_distro"
+  echo "@@HIGHLIGHT Autonomous Mobile Robot ($amr_sdk_pkg${amr_slam_pkg:+, $amr_slam_pkg}) installed for ROS 2 $ros_distro"
   echo "@@HIGHLIGHT shell env @source /opt/ros/$ros_distro/setup.bash"
-  echo "@@HIGHLIGHT tutorials @https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/robotics-ai-suite/robotics/dev_guide/index_tutorials.html"
+  echo "@@HIGHLIGHT tutorials @https://developer.robotics.intel.com/development-stack/software_references/amr/index.html"
   echo "@@HIGHLIGHT $installer_name install [--complete] [--gpu|cpu]"
   echo "@@HIGHLIGHT $installer_name remove"
 }
@@ -82,8 +86,11 @@ debian_90_remove_autonomous_mobile_robot () {
   if ensure_apt_is_installed ros-$ros_distro-robotics-sdk || ensure_apt_is_installed ros-$ros_distro-robotics-sdk-complete; then
     ensure_apt remove -y \
       ros-$ros_distro-robotics-sdk ros-$ros_distro-robotics-sdk-complete "${amr_slam_pkgs[@]}" || true
+    if [ "$(ensure_prop get installed/autonomous_mobile_robot/rvc_pulled)" = "true" ]; then
+      ensure_apt remove -y "${amr_rvc_pkgs[@]}" || true
+      ensure_prop remove installed/autonomous_mobile_robot/rvc_pulled
+    fi
     verify_robotics_in_use_ros_openvino || remove_osrf_gazebo_ros2
-    remove_oneapi_ros_openvino
   else
     echo "Autonomous Mobile Robot already removed. Skipping"
   fi
@@ -93,9 +100,6 @@ debian_90_sbom_autonomous_mobile_robot () {
   configure_autonomous_mobile_robot "$@"
   local device=$(ensure_parse_device "$@")
   configure_autonomous_mobile_robot_slam "${device^^}"
-
-  sbom_oneapi_ros_openvino
-  echo "---"
 
   if [ "$ros_distro" = humble ]; then
     ensure_sbom_format pkg-list gcc-12 g++-12

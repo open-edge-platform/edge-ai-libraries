@@ -21,7 +21,7 @@ export type DeepSortParam = {
 
 // Deep SORT tracker parameters exposed to the UI. These are packed into the
 // single `deepsort-trck-cfg="k=v,k=v,..."` gvatrack property at emit time.
-// See https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/dev_guide/object_tracking.html
+// See https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer/dev_guide/object_tracking.html
 export const DEEP_SORT_PARAMS: readonly DeepSortParam[] = [
   {
     key: "max_iou_distance",

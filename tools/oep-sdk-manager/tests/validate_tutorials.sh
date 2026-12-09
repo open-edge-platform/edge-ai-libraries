@@ -364,7 +364,8 @@ echo ""
 # ───────────────────────────────────────────
 echo -e "${CYAN}[9] Selector targets${NC}"
 CONFIG_JS="${DOCS_DIR}/oep-sdk-manager-files/config.js"
-INSTALL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/"
+INSTALL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/"
+MAIN_INSTALL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/"
 EXPECTED_INSTALLERS=(
   "metro-gen-ai-sdk.sh"
   "metro-vision-ai-sdk.sh"
@@ -377,7 +378,7 @@ if [[ ! -f "${CONFIG_JS}" ]]; then
 else
   for installer in "${EXPECTED_INSTALLERS[@]}"; do
     if grep -qF "${INSTALL_BASE}${installer}" "${CONFIG_JS}" && [[ -f "${REPO_ROOT}/scripts/${installer}" ]]; then
-      pass "Selector points to main installer: ${installer}"
+      pass "Selector points to 2026.3.0 installer: ${installer}"
     else
       fail "Selector installer missing or invalid: ${installer}"
     fi
@@ -389,16 +390,19 @@ else
     installer="${url##*/}"
     if [[ "${url}" == "${INSTALL_BASE}${installer}" ]] && [[ -f "${REPO_ROOT}/scripts/${installer}" ]]; then
       pass "Installer URL resolves locally: ${installer}"
-    elif [[ "${url}" =~ ^https://raw\.githubusercontent\.com/open-edge-platform/edge-ai-suites/refs/heads/release-2026\.[12]\.0/metro-ai-suite/metro-sdk-manager/scripts/(oep-vision-ai-sdk|oep-gen-ai-sdk|visual-ai-demo-kit|uav-mission-compute-sdk)\.sh$ ]]; then
+    elif [[ "${url}" == "${MAIN_INSTALL_BASE}${installer}" ]] && [[ -f "${REPO_ROOT}/scripts/${installer}" ]]; then
+      pass "Latest installer URL uses the main branch: ${installer}"
+    elif [[ "${url}" =~ ^https://raw\.githubusercontent\.com/open-edge-platform/edge-ai-suites/refs/heads/release-2026\.2\.0/metro-ai-suite/metro-sdk-manager/scripts/(oep-vision-ai-sdk|oep-gen-ai-sdk|visual-ai-demo-kit|uav-mission-compute-sdk)\.sh$ ]]; then
       pass "Versioned installer URL uses its original release path: ${installer}"
     else
-      fail "Installer URL must use a current main installer or an original 2026.1/2026.2 release path: ${url}"
+      fail "Installer URL must use a main or 2026.3.0 installer or the original 2026.2 release path: ${url}"
     fi
   done < <(grep -oE 'https://raw\.githubusercontent\.com/[^`" ]+\.sh' "${CONFIG_JS}" || true)
-  if [[ "${install_count}" -ne 11 ]]; then
-    fail "Expected 11 selector installer URLs, found ${install_count}"
+  if [[ "${install_count}" -ne 12 ]]; then
+    fail "Expected 12 selector installer URLs, found ${install_count}"
   fi
 
+  # Only current (dev/2026.3) tutorials live in this tree; older releases link to their published docs.
   while IFS= read -r target; do
     sdk="${target%/get-started.html}"
     if [[ -f "${USER_GUIDE}/${sdk}/get-started.md" ]]; then
@@ -406,7 +410,7 @@ else
     else
       fail "Selector tutorial is missing: ${sdk}"
     fi
-  done < <(grep -oE '[a-z-]+/get-started\.html' "${CONFIG_JS}" || true)
+  done < <(grep -oE 'intel\.com/(dev|2026\.3)/OEP-articles/oep-sdk-manager/[a-z-]+/get-started\.html' "${CONFIG_JS}" | sed 's|.*/oep-sdk-manager/||' || true)
 fi
 echo ""
 

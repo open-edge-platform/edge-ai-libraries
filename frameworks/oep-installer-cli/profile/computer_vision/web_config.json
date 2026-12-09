@@ -13,7 +13,7 @@
     { "label": "Anomalib", "value": "anomalib", "remove": true }
   ],
   "install": {
-    "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision"
+    "text": "curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision"
   },
   "getStarted": {
     "text": "Get Started",

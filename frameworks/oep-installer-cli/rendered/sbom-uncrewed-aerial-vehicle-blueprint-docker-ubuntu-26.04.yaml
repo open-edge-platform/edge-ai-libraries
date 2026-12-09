@@ -1,7 +1,7 @@
 "schema-version": "1"
-"cli-version": "cdd46c1717123b571059db7740a1144dc211d6b4"
-"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/cdd46c1717123b571059db7740a1144dc211d6b4/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
-"cli-sha256": "c5698c0b5cc5b117f8e4370e9f89e885e39edf0bcf61b516920887a9c6801841"
+"cli-version": "5bbd0f420e606764e71c15806b80cf7db34d146f"
+"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/5bbd0f420e606764e71c15806b80cf7db34d146f/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
+"cli-sha256": "bffa484b03ea1bb5d8b78024a7bafefc5a589ab8cc9fce15fec92a5bbdd46e63"
 "install-cmdline": ["openedge-cli","install","uncrewed_aerial_vehicle_blueprint","--edgepack","--docker"]
 "module-list": ["uncrewed_aerial_vehicle_blueprint"]
 ---

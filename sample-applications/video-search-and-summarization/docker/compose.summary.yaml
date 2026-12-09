@@ -48,7 +48,7 @@ services:
       WORKERS: ${WORKERS:-1}
 
   ovms-service:
-    image: openvino/model_server:2026.4.1
+    image: openvino/model_server:2026.5.0
     profiles:
       - ovms
     environment:

@@ -3,7 +3,7 @@ replicaCount: 1
 videosearch:
   image:
     repository: intel/video-search
-    tag: "2026.3.0-rc2"
+    tag: "2026.3.0-rc3"
     pullPolicy: IfNotPresent
   resources: {}
   env:
