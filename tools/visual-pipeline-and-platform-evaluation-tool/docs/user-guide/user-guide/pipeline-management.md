@@ -10,6 +10,7 @@ pipelines on both CPU and GPU for performance comparison.
 - [Simple vs. Advanced View](./pipeline-management/simple-vs-advanced.md)
 - [Publishing Metadata Over MQTT](./pipeline-management/mqtt-metadata.md)
 - [Exporting a Pipeline as an App](./pipeline-management/export-as-app.md)
+- [Running Magic 9 Video Analytics Pipelines](../how-to-guides/magic9-pipelines.md)
 
 <!--hide_directive
 :::{toctree}
@@ -21,6 +22,7 @@ pipelines on both CPU and GPU for performance comparison.
 ./pipeline-management/simple-vs-advanced
 ./pipeline-management/mqtt-metadata
 ./pipeline-management/export-as-app
+../how-to-guides/magic9-pipelines
 
 :::
 hide_directive-->
