@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 #
-name: intel-edge-power-tuning
+name: edge-power-tuning
 arch: "${ARCH}"
 platform: linux
 version: "${VERSION}"
