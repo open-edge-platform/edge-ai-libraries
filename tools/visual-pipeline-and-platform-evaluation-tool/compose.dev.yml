@@ -30,3 +30,19 @@ services:
         http_proxy:
         https_proxy:
         no_proxy:
+  dlstreamer-pipeline-server:
+    # Built from microservices/dlstreamer-pipeline-server/dlsps2 instead of the
+    # published image that compose.yml runs.
+    image: dlstreamer-pipeline-server:2.0-local
+    build:
+      context: ../../microservices/dlstreamer-pipeline-server/dlsps2
+      dockerfile: docker/Dockerfile
+      pull: true
+      args:
+        # Keep in sync with vippet/Dockerfile so both backends run the same DLStreamer.
+        BASE_IMAGE: ${DLSPS2_BASE_IMAGE:-${DLSTREAMER_IMAGE:-intel/dlstreamer:2026.3.0-ubuntu26-rc2}}
+        UID: ${DLSPS2_UID:-1000}
+        USER: ${DLSPS2_USER:-pipeline-server}
+        http_proxy:
+        https_proxy:
+        no_proxy:

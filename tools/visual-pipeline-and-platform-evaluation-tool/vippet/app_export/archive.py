@@ -25,9 +25,8 @@ from app_export.pipelines import MODELS_ROOT, VIDEOS_ROOT, AppPipelines
 from app_version import VIPPET_REVISION, VIPPET_VERSION
 from utils import slugify_text
 
-# Same pipeline server image as `make run-prebuilt` (PREBUILT_DLSPS2_IMAGE in the
-# Makefile) and the same media server as compose.yml.
-DLSPS2_IMAGE = "intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc2"
+# Same pipeline server and media server images as compose.yml.
+DLSPS2_IMAGE = "intel/dlstreamer-pipeline-server:2026.3.0-20261209-weekly-ubuntu26-2.0"
 MEDIAMTX_IMAGE = "bluenviron/mediamtx:1.21.3"
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"

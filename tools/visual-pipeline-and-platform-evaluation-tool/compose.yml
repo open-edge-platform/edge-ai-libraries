@@ -296,21 +296,10 @@ services:
     # Runs every pipeline vippet builds: validation, performance and density
     # tests (one instance per stream), benchmarks and the TS conversion of videos.
     # Devices and groups for the active device profile come from compose.<profile>.yml.
-    image: ${DLSPS2_IMAGE:-dlstreamer-pipeline-server:2.0-local}
+    # The published image; `make build-dev` builds it from source (compose.dev.yml).
+    image: ${DLSPS2_IMAGE:-intel/dlstreamer-pipeline-server:2026.3.0-20261209-weekly-ubuntu26-2.0}
     hostname: dlstreamer-pipeline-server
     container_name: dlstreamer-pipeline-server
-    build:
-      context: ../../microservices/dlstreamer-pipeline-server/dlsps2
-      dockerfile: docker/Dockerfile
-      pull: true
-      args:
-        # Keep in sync with vippet/Dockerfile so both backends run the same DLStreamer.
-        BASE_IMAGE: ${DLSPS2_BASE_IMAGE:-${DLSTREAMER_IMAGE:-intel/dlstreamer:2026.3.0-ubuntu26-rc2}}
-        UID: ${DLSPS2_UID:-1000}
-        USER: ${DLSPS2_USER:-pipeline-server}
-        http_proxy:
-        https_proxy:
-        no_proxy:
     restart: on-failure:5
     user: "1000:1000"
     healthcheck:
