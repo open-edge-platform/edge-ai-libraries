@@ -17,7 +17,7 @@ on:
         default: main
 permissions: {}
 env:
-  dlstreamer-version: "2026.1.0"
+  dlstreamer-version: "2026.3.0"
   DLS_REL_PATH: "./edge-ai-libraries-repo/libraries/dlstreamer"
   DLSPS2_PATH: "microservices/dlstreamer-pipeline-server/dlsps2"
 
@@ -27,13 +27,15 @@ jobs:
       contents: read
       packages: read
     name: "Build DLSPS-2.0 Pipeline Server ${{ matrix.ubuntu_version }} img"
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - ubuntu_version: ubuntu24
+            runner: ubuntu-24.04
           - ubuntu_version: ubuntu26
+            runner: ubuntu-26.04
     env:
       DLSPS2_IMAGE: intel/dlstreamer-pipeline-server-2.0:${{ github.sha }}-${{ matrix.ubuntu_version }}
     steps:
