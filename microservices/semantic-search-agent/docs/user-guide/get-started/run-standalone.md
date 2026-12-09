@@ -73,7 +73,7 @@ Expected response:
 {
   "status": "healthy",
   "service": "semantic-search-agent",
-  "version": "2026.3.0-rc3",
+  "version": "2026.3.0",
   "vlm_backend": "ovms",
   "vlm_status": "connected",
   "uptime_seconds": 3.42
