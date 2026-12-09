@@ -42,9 +42,12 @@ Here you can inspect the live results of a particular performance test. Each row
 
 - **Variant** - pipeline variant used for performance test
 - **Streams** - number of streams passed to performance test payload
-- **Durataion** - time of execution. The test should loop the video (if short) and process it for about 30 seconds
-- **Total FPS** - main result of the test, shows the FPS avieved for current setup
+- **Duration** - time of execution. The test should loop the video (if short) and process it for about 30 seconds
+- **Total FPS** - main result of the test, shows the FPS achieved for current setup
 - **Per stream FPS** - total FPS divided per number of streams
+- **Latency** - the highest end-to-end pipeline latency observed during the test, in milliseconds. Hover over the
+  value to see the maximum, average, and minimum latency with their standard deviations. A dash (`-`) means no
+  latency data was collected for the test. See [Latency in benchmark results](#latency-in-benchmark-results)
 - **CPU** - CPU utilization during the test
 - **GPU** - GPU utilization during the test
 - **NPU** - NPU utilization during the test
@@ -53,11 +56,11 @@ Here you can inspect the live results of a particular performance test. Each row
 - **Power** - Average power consumption during the test
 - **Status** - one of: **Queued** (test waiting to be executed), **Running** (currently running), **Failed**
     (execution finished with an error), **Cancelled** (manually cancelled performance test execution), or **Skipped**
-    (test was not able to execude because of hardware missmatch).
+    (test was not able to execute because of hardware mismatch).
 
 Running performance test can be cancelled by selecting *Cancel test* from actions menu of currently executed
 performance test. The data collected will be returned and calculated and test will be marked as *cancelled*. If at
-least one test is *cancelled* the workload will be set to *cancelled* and the whole benchmark run will also bo marked
+least one test is *cancelled* the workload will be set to *cancelled* and the whole benchmark run will also be marked
 as *cancelled*.
 
 When the benchmark run is *completed*, ViPPET calculates scores for each workload and for the full suite. A workload
@@ -66,6 +69,89 @@ completed workload results in that suite. This means the overall benchmark resul
 configured test matrix, not just a single best run.
 
 ![Benchmark completed](../../_assets/benchmark_completed_light.png)
+
+## Workload summary charts
+
+When a workload is no longer running, its expanded row shows three bar charts above the test-case table. Each chart
+groups the test cases by stream count (X axis) and draws one bar per pipeline variant, so you can compare variants at
+the same load:
+
+| Chart         | Value per bar                                                 | Better |
+|---------------|---------------------------------------------------------------|--------|
+| **Total FPS** | Total FPS of the test case                                    | Higher |
+| **Latency**   | Highest end-to-end latency of the test case (`Latency` value) | Lower  |
+| **Power**     | Average power consumption of the test case, in watts          | Lower  |
+
+Variants whose test cases were all skipped (for example, because the device is not available) are not shown. A test
+case without a value, such as a test without latency data, is drawn as `0`.
+
+![Benchmark workload summary charts](../../_assets/benchmark_workload_summary_light.png)
+
+## Latency in benchmark results
+
+By default, every test case of a benchmark suite is run with latency metrics enabled, so besides FPS and resource
+usage, the results also show how long a video frame takes to travel through the pipeline. Latency is measured by the
+DL Streamer `latency_tracer` from the moment the source element outputs a frame to the moment the frame is pushed
+into the sink. The tracer reports the average, minimum, and maximum frame latency for every reporting period
+(1 second by default) of every stream; ViPPET collects these samples for the whole test and aggregates them into a
+single result. For details on how the samples are produced, see
+[Latency metrics](./performance-testing.md#latency-metrics).
+
+### Reading the Latency column
+
+The **Latency** column shows the **maximum** latency — the worst case observed during the test — because it is the
+value that matters most when a pipeline must keep up with a real-time source. The value is underlined with a dotted
+line; hover over it to open a card with the full set of statistics:
+
+![Benchmark latency hover card](../../_assets/benchmark_latency_hover_light.png)
+
+| Row in the card | Value                                                                                                                                                   | Standard deviation                                                        |
+|-----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------|
+| **Latency Max** | The highest per-period maximum latency observed during the test (worst case). Shown in bold; it is the same value as in the column.                     | How much the per-period maximum latency changed between reporting periods |
+| **Latency Avg** | Mean of the per-period average latencies. The first and last 10% of the samples (warm-up and shutdown) are left out, as for the other averaged metrics. | How much the per-period average latency changed between reporting periods |
+| **Latency Min** | The lowest per-period minimum latency observed during the test (best case).                                                                             | How much the per-period minimum latency changed between reporting periods |
+
+All values are in milliseconds. The standard deviation is a population standard deviation calculated from all samples
+collected during the test. When a value is not available, the card shows `-` for the value or `N/A` for its standard
+deviation.
+
+In a test with multiple streams, the samples of all streams are combined: **Latency Max** is the highest value seen
+on any stream, **Latency Min** the lowest value on any stream, and **Latency Avg** the mean across all streams.
+
+### Interpreting latency results
+
+- **Compare Max with Avg.** A maximum close to the average means the pipeline processes frames at a steady pace.
+  A maximum much higher than the average points to occasional stalls, for example on frames with many detected
+  objects, or when the device is shared by many streams.
+- **Check the standard deviation.** A low standard deviation of **Latency Avg** means the latency was stable for the
+  whole test. A high standard deviation of **Latency Max** means that latency spikes appeared only in some reporting
+  periods.
+- **Watch how latency changes with the stream count.** More streams share the same devices, so latency usually
+  grows with the load. Use the **Latency** summary chart to find the highest stream count at which a variant still
+  meets the latency your use case requires.
+- **Compare variants at the same stream count.** A variant with a higher FPS does not always have a lower latency,
+  for example when it uses batching. Check both values when you choose a variant for a latency-sensitive use case.
+
+Latency is reported for information only: it is **not** used to calculate the performance, efficiency, or overall
+scores.
+
+### When the Latency column shows a dash
+
+The **Latency** column shows `-` when no latency samples were collected for a test case. Common reasons:
+
+- The test case was **skipped**, **failed** before the pipeline started, or was **cancelled** before the first
+  reporting period ended.
+- Latency collection for benchmark suites is turned off with `BENCHMARK_ENABLE_LATENCY_METRICS=false`.
+- The latency tracer is turned off on DL Streamer Pipeline Server (`DLSPS2_GST_TRACERS` is empty), or the server
+  does not export its metrics (`DLSPS2_OTEL` is not `true`).
+
+See [Latency and VLM metrics](../../get-started/installation/build-from-source.md#latency-and-vlm-metrics) for the
+configuration.
+
+> **Note:** The latency tracer runs for every pipeline on the server and adds a small overhead. To measure FPS without
+> it, turn the tracer off as described in
+> [Known limitations of pipeline execution on DL Streamer Pipeline Server 2.0](../../troubleshooting.md#16-known-limitations-of-pipeline-execution-on-dl-streamer-pipeline-server-20).
+> The **Latency** column then shows `-` for every test case.
 
 ## Benchmark scoring
 

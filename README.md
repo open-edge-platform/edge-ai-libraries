@@ -244,7 +244,9 @@ Python) APIs for feature extraction and related primitives on Intel CPUs/GPUs.
   SIFT feature extraction and matching for Intel CPUs and GPUs, with OpenCL
   and SYCL backends, optional Python bindings, and OpenCV type adapters.
   Suited to image registration, localization, reconstruction, inspection,
-  and retrieval.
+  and retrieval. Robotics AI Suite packaging lives in
+  [robotics-ai-libraries/sift-extractor](./libraries/robotics-ai-libraries/sift-extractor)
+  and consumes this core without copying kernels.
 
 ### Robotics Libraries
 
@@ -264,6 +266,12 @@ advanced robotic workloads at the edge.
   Efficient ORB feature and descriptor extraction for visual
   SLAM, mapping, and tracking; designed for multicamera and GPU
   acceleration scenarios.
+
+- [SIFT Extractor (robotics wrapper)](./libraries/robotics-ai-libraries/sift-extractor)
+
+  ORB-aligned packaging of the horizontal SIFT core for Robotics AI Suite
+  consumers. Multi-camera extract API, OpenCV and OpenCV-free libraries,
+  Humble/Jammy and Jazzy/Noble debs. Descriptors are float L2 (not ORB Hamming).
 
 - [Point Cloud Library Optimized with Intel oneAPI DPC++](./libraries/robotics-ai-libraries/pcl)
 
@@ -411,6 +419,7 @@ The **Edge AI Libraries** project is licensed under the [APACHE 2.0](./LICENSE) 
 | Dataset Management Framework (Datumaro) | [MIT License](https://github.com/open-edge-platform/datumaro/blob/develop/LICENSE) |
 | Intel® Geti™ | [Limited Edge Software Distribution License](https://github.com/open-edge-platform/geti/blob/develop/LICENSE) |
 | Deep Learning Streamer | [MIT License](https://github.com/open-edge-platform/dlstreamer/blob/main/LICENSE) |
+| EtherCAT Masterstack | [GPL License](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/edge-control-libraries/fieldbus/ethercat-masterstack/COPYING)/ [LGPL License](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/edge-control-libraries/fieldbus/ethercat-masterstack/COPYING.LESSER)
 
 ## Intended Use
 

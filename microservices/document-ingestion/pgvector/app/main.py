@@ -275,8 +275,8 @@ async def download_documents(
         the appropriate media type and headers for file download.
 
     Raises:
-        HTTPException: If the file is not found, raises an exception with a 404 status code.
-        HTTPException: If an internal error occurs, raises an exception with a 500 status code.
+        HTTPException: 404 if the file is not found or the bucket is missing or empty.
+        HTTPException: 500 if an internal error occurs.
     """
     try:
         file_size = DataStore.get_document_size(bucket_name, file_name)
@@ -298,6 +298,9 @@ async def download_documents(
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND, detail=str(err)
         )
+
+    except HTTPException:
+        raise
 
     except Exception as ex:
         logger.error(f"Internal error: {ex}")

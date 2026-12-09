@@ -88,7 +88,7 @@ debian_90_install_loss_prevention () {
     echo "Loss prevention is installed." >&2
   else 
     ensure_disk_size 15000
-    ensure_ports_open install loss_prevention "${used_ports[@]}"
+    ensure_container_namespace install loss_prevention "${used_ports[@]/#/port:}"
 
     # clone the repository
     echo "@@STEP Clonging repository"
@@ -141,8 +141,7 @@ EOF
 
 debian_90_start_loss_prevention () {
   configure_loss_prevention "$@"
-  ensure_ports_open start loss_prevention "${used_ports[@]}"
-  ensure_container_namespace start loss_prevention $(ensure_container_parse_yaml "$workspace"/src/docker-compose*.yml)
+  ensure_container_namespace start loss_prevention "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/src/docker-compose*.yml)
 
   cd "$workspace"
   local device1="$(ensure_parse_device "$@")"
@@ -154,6 +153,7 @@ debian_90_start_loss_prevention () {
 
   local camera_stream="$(< .camera_stream)" workload_dist="$(< .workload_dist)"
   ensure_rm benchmark results
+  echo "@@STEP Running $(< .benchmark_mode)"
   if ensure_parse_option --benchmark "$@"; then
     if [[ "$workload_dist" = *"vlm"* ]]; then
       make benchmark CAMERA_STREAM="$camera_stream" WORKLOAD_DIST="$workload_dist"

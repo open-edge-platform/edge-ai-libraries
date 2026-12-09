@@ -18,9 +18,9 @@ install_geti () {
   if verify_geti && ! ensure_parse_reinstall "$@"; then
     echo "Geti is installed." >&2
   else
-    ensure_disk_size 20000
     ensure_ram_size 14680064 # 14 GiB
-    ensure_ports_open install geti "${used_ports[@]}"
+    ensure_disk_size 20000
+    ensure_container_namespace install geti "${used_ports[@]/#/port:}"
 
     echo "@@STEP Pulling image"
     docker pull $image_name
@@ -32,8 +32,7 @@ install_geti () {
 
 start_geti () {
   configure_geti "$@"
-  ensure_ports_open start geti "${used_ports[@]}"
-  ensure_container_namespace start geti geti-app
+  ensure_container_namespace start geti "${used_ports[@]/#/port:}" name:geti-app
 
   mkdir -p "$workspace"/geti-data
   docker run --rm --name geti-app -d \

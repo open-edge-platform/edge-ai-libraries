@@ -11,6 +11,7 @@ configure_take_away_device () {
 
   cd "$workspace"/ovms-service
   sed -i "s|^TARGET_DEVICE=.*|TARGET_DEVICE=${device}|" ../take-away/.env
+  echo "@@STEP Downloading model"
   ./setup_models.sh --app take-away
 
   . ../take-away/.env
@@ -42,7 +43,7 @@ debian_90_install_take_away () {
     echo "Order accuracy Take Away is installed." >&2
   else 
     ensure_disk_size 10000
-    ensure_ports_open install take_away "${used_ports[@]}"
+    ensure_container_namespace install take_away "${used_ports[@]/#/port:}"
 
     # clone the repository
     ensure_git_clone "$workspace" $version $repository
@@ -58,9 +59,11 @@ debian_90_install_take_away () {
     sed -i "s|^HF_TOKEN=.*|HF_TOKEN=$HF_TOKEN|" .env
 
     # download video
+  echo "@@STEP Downloading sample video"
     make download-sample-video
 
     # build image
+  echo "@@STEP Building sample"
     make build
 
     verify_take_away
@@ -77,13 +80,13 @@ debian_90_install_take_away () {
 
 debian_90_start_take_away () {
   configure_take_away "$@"
-  ensure_ports_open start take_away "${used_ports[@]}"
-  ensure_container_namespace start take_away $(ensure_container_parse_yaml "$workspace"/take-away/docker-compose.yaml)
+  ensure_container_namespace start take_away "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/take-away/docker-compose.yaml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_take_away_device "${device^^}"
 
   cd "$workspace"/take-away
+  echo "@@STEP Starting sample"
   make up
 
   echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}"

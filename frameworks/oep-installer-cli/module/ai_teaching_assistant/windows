@@ -1,0 +1,275 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function GetAiTeachingAssistantConfiguration {
+    $workspace = EnsureProjectPath -Name 'ai_teaching_assistant'
+    $repositoryPath = Join-Path $workspace 'education-ai-suite'
+    $applicationPath = Join-Path $repositoryPath 'ai-teaching-assistant'
+    return [pscustomobject]@{
+        Version = 'release-2026.3.0'
+        Repository = 'https://github.com/open-edge-platform/education-ai-suite.git'
+        Workspace = $workspace
+        RepositoryPath = $repositoryPath
+        ApplicationPath = $applicationPath
+        MarkerPath = Join-Path $applicationPath '.oep-install-complete'
+        Ports = @(7860, 8010, 8011, 8012, 8020, 9000)
+    }
+}
+
+function TestAiTeachingAssistantInstalled {
+    param($Configuration)
+
+    if (-not (Test-Path -LiteralPath $Configuration.MarkerPath -PathType Leaf)) { return $false }
+    if ((Get-Content -LiteralPath $Configuration.MarkerPath -Raw -ErrorAction SilentlyContinue).Trim() -ne $Configuration.Version) { return $false }
+
+    $requiredPaths = @(
+        'setup_windows.ps1',
+        'start_ata.ps1',
+        'stop_ata.ps1',
+        'uninstall_ata.ps1',
+        '.env',
+        'assistant-react-ui/dist/index.html',
+        'edge-ai-libraries/microservices/audio-analyzer/venv/Scripts/python.exe',
+        'edge-ai-libraries/microservices/text-to-speech/venv/Scripts/python.exe',
+        'voice-enabled-interactions/smart-kiosk-assistant/venv/Scripts/python.exe',
+        'voice-enabled-interactions/smart-kiosk-assistant/rag-service/venv/Scripts/python.exe'
+    )
+    foreach ($relativePath in $requiredPaths) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Configuration.ApplicationPath $relativePath) -PathType Leaf)) { return $false }
+    }
+
+    return $true
+}
+
+function TestAiTeachingAssistantServicesReady {
+    $healthUrls = @(
+        'http://127.0.0.1:8010/health',
+        'http://127.0.0.1:8011/health',
+        'http://127.0.0.1:8012/health',
+        'http://127.0.0.1:8020/health',
+        'http://127.0.0.1:7860/healthz'
+    )
+    foreach ($healthUrl in $healthUrls) {
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop
+            if ($response.StatusCode -ne 200) { return $false }
+        }
+        catch {
+            return $false
+        }
+    }
+    return $true
+}
+
+function GetAiTeachingAssistantListenerProcesses {
+    $ports = @(GetAiTeachingAssistantConfiguration).Ports
+    $processIds = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+        Where-Object { $ports -contains [int]$_.LocalPort } |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+    $identities = @()
+    foreach ($processId in $processIds) {
+        if ([int]$processId -le 4) { continue }
+        $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+        if ($null -ne $process) {
+            $identities += [pscustomobject]@{
+                Id = [int]$process.Id
+                Started = [long]$process.StartTime.ToUniversalTime().Ticks
+            }
+        }
+    }
+    return @($identities)
+}
+
+function StopAiTeachingAssistantProcessTree {
+    param($Identity)
+
+    if ($null -eq $Identity -or [int]$Identity.Id -le 4) { return }
+    $process = Get-Process -Id ([int]$Identity.Id) -ErrorAction SilentlyContinue
+    if ($null -eq $process) { return }
+    try {
+        if ($process.StartTime.ToUniversalTime().Ticks -ne [long]$Identity.Started) { return }
+    }
+    catch { return }
+
+    $taskkill = Join-Path $env:SystemRoot 'System32/taskkill.exe'
+    & $taskkill /PID ([int]$Identity.Id) /T /F *> $null
+}
+
+function Windows90ProfileAiTeachingAssistant {
+    param(
+        [string]$ActName,
+        [string[]]$Arguments
+    )
+
+    Write-Output @('git', 'python3', 'ffmpeg', 'nodejs')
+}
+
+function Windows90InstallAiTeachingAssistant {
+    param([string[]]$Arguments)
+
+    $configuration = GetAiTeachingAssistantConfiguration
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    if ((TestAiTeachingAssistantInstalled -Configuration $configuration) -and -not $reinstall) {
+        Write-Output 'AI Teaching Assistant is already installed. Skipping...'
+        return
+    }
+
+    EnsureRamSize -MinimumGigabytes 16 | Out-Null
+    EnsureDiskSpace -Drive $configuration.Workspace -MinimumGigabytes 50 | Out-Null
+    if ($reinstall) { Windows90StopAiTeachingAssistant -Arguments $Arguments }
+    EnsureContainerNamespace -Operation install -Name 'ai_teaching_assistant' -Resources @($configuration.Ports | ForEach-Object { 'port:{0}' -f $_ }) | Out-Null
+
+    if (Test-Path -LiteralPath $configuration.RepositoryPath) {
+        if (-not (Test-Path -LiteralPath (Join-Path $configuration.RepositoryPath '.git'))) {
+            throw ('Refusing to overwrite an existing non-Git path: {0}' -f $configuration.RepositoryPath)
+        }
+    }
+    else {
+        EnsureGitClone -Repository $configuration.Repository -Destination $configuration.RepositoryPath -Branch $configuration.Version -SparsePaths @('ai-teaching-assistant') | Out-Null
+    }
+
+    $setupScript = Join-Path $configuration.ApplicationPath 'setup_windows.ps1'
+    if (-not (Test-Path -LiteralPath $setupScript -PathType Leaf)) {
+        throw ('AI Teaching Assistant setup script not found: {0}' -f $setupScript)
+    }
+    Remove-Item -LiteralPath $configuration.MarkerPath -Force -ErrorAction SilentlyContinue
+    Write-Output ('@@STEP Setting up AI Teaching Assistant {0}' -f $configuration.Version)
+    Push-Location $configuration.ApplicationPath
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setupScript -Silent
+        if ($LASTEXITCODE -ne 0) {
+            throw ('AI Teaching Assistant setup failed with exit code {0}.' -f $LASTEXITCODE)
+        }
+    }
+    finally {
+        Pop-Location
+    }
+
+    if (-not (TestAiTeachingAssistantInstalled -Configuration $configuration)) {
+        throw 'AI Teaching Assistant setup completed without producing all required services, UI assets, and environments.'
+    }
+    Set-Content -LiteralPath $configuration.MarkerPath -Value $configuration.Version -NoNewline -ErrorAction Stop
+    EnsureProp -Operation Set -Key 'installed/ai_teaching_assistant/owned' -Value 'true'
+    Write-Output '@@STEP 100 AI Teaching Assistant setup complete'
+}
+
+function Windows90StartAiTeachingAssistant {
+    param([string[]]$Arguments)
+
+    $configuration = GetAiTeachingAssistantConfiguration
+    if (-not (TestAiTeachingAssistantInstalled -Configuration $configuration)) {
+        throw 'Install AI Teaching Assistant before starting it.'
+    }
+    if (TestAiTeachingAssistantServicesReady) {
+        Write-Output 'AI Teaching Assistant services are already healthy.'
+        return
+    }
+
+    EnsureContainerNamespace -Operation start -Name 'ai_teaching_assistant' -Resources @($configuration.Ports | ForEach-Object { 'port:{0}' -f $_ }) | Out-Null
+    $startScript = Join-Path $configuration.ApplicationPath 'start_ata.ps1'
+    $logDirectory = Join-Path $configuration.ApplicationPath '.logs'
+    [void](New-Item -ItemType Directory -Path $logDirectory -Force -ErrorAction Stop)
+    $logTag = [guid]::NewGuid().ToString('N')
+    $stdoutPath = Join-Path $logDirectory ('oep-start-{0}.stdout.log' -f $logTag)
+    $stderrPath = Join-Path $logDirectory ('oep-start-{0}.stderr.log' -f $logTag)
+    $powershell = (Get-Command powershell.exe -ErrorAction Stop).Source
+    $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Silent -NoBrowser -StartupTimeoutSeconds 600' -f $startScript
+    $process = Start-Process -FilePath $powershell -ArgumentList $argumentLine -WorkingDirectory $configuration.ApplicationPath -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru -ErrorAction Stop
+    $state = [pscustomobject]@{
+        Id = [int]$process.Id
+        Started = [long]$process.StartTime.ToUniversalTime().Ticks
+        ListenerProcesses = @()
+    }
+    EnsureProp -Operation Set -Key 'started/ai_teaching_assistant/process' -Value ($state | ConvertTo-Json -Compress -Depth 4)
+
+    $deadline = (Get-Date).AddSeconds(600)
+    try {
+        while ((Get-Date) -lt $deadline) {
+            if (TestAiTeachingAssistantServicesReady) {
+                $state.ListenerProcesses = @(GetAiTeachingAssistantListenerProcesses)
+                EnsureProp -Operation Set -Key 'started/ai_teaching_assistant/process' -Value ($state | ConvertTo-Json -Compress -Depth 4)
+                Write-Output '@@HIGHLIGHT AI Teaching Assistant is ready at http://127.0.0.1:7860'
+                return
+            }
+            $process.Refresh()
+            if ($process.HasExited) {
+                $tail = @(Get-Content -LiteralPath $stderrPath -Tail 30 -ErrorAction SilentlyContinue)
+                throw ('AI Teaching Assistant launcher exited with code {0}. {1}' -f $process.ExitCode, ($tail -join ' '))
+            }
+            Start-Sleep -Seconds 2
+        }
+        throw 'AI Teaching Assistant did not become healthy within 600 seconds.'
+    }
+    catch {
+        Windows90StopAiTeachingAssistant -Arguments $Arguments
+        throw
+    }
+}
+
+function Windows90StopAiTeachingAssistant {
+    param([string[]]$Arguments)
+
+    $stateText = EnsureProp -Operation Get -Key 'started/ai_teaching_assistant/process'
+    if ([string]::IsNullOrWhiteSpace($stateText)) {
+        Write-Output 'No tracked AI Teaching Assistant launcher is running.'
+        return
+    }
+    $state = $stateText | ConvertFrom-Json -ErrorAction Stop
+    foreach ($identity in @($state.ListenerProcesses)) {
+        StopAiTeachingAssistantProcessTree -Identity $identity
+    }
+    StopAiTeachingAssistantProcessTree -Identity ([pscustomobject]@{ Id = $state.Id; Started = $state.Started })
+    EnsureProp -Operation Remove -Key 'started/ai_teaching_assistant/process'
+    EnsureProp -Operation Remove -Key 'started/ai_teaching_assistant/containers'
+    Write-Output 'AI Teaching Assistant services stopped. Uploaded course materials were preserved.'
+}
+
+function GetAiTeachingAssistantUninstallTargets {
+    param($Configuration)
+
+    $serviceDirectories = @(
+        'edge-ai-libraries/microservices/audio-analyzer',
+        'edge-ai-libraries/microservices/text-to-speech',
+        'voice-enabled-interactions/smart-kiosk-assistant/rag-service',
+        'voice-enabled-interactions/smart-kiosk-assistant'
+    )
+    $folders = @('venv', 'models', 'storage', '.cache')
+    $targets = @()
+    foreach ($serviceDirectory in $serviceDirectories) {
+        foreach ($folder in $folders) {
+            $path = Join-Path $Configuration.ApplicationPath (Join-Path $serviceDirectory $folder)
+            if (Test-Path -LiteralPath $path) { $targets += $path }
+        }
+    }
+    return @($targets)
+}
+
+function Windows90RemoveAiTeachingAssistant {
+    param([string[]]$Arguments)
+
+    $configuration = GetAiTeachingAssistantConfiguration
+    Windows90StopAiTeachingAssistant -Arguments $Arguments
+    if ((EnsureProp -Operation Get -Key 'installed/ai_teaching_assistant/owned') -ne 'true') {
+        Write-Output 'AI Teaching Assistant was not installed by this module. Leaving it unchanged.'
+        return
+    }
+
+    $uninstallScript = Join-Path $configuration.ApplicationPath 'uninstall_ata.ps1'
+    if (-not (Test-Path -LiteralPath $uninstallScript -PathType Leaf)) {
+        throw ('AI Teaching Assistant uninstaller not found: {0}' -f $uninstallScript)
+    }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $uninstallScript
+    if ($LASTEXITCODE -ne 0) {
+        throw ('AI Teaching Assistant uninstaller failed with exit code {0}.' -f $LASTEXITCODE)
+    }
+    if ((GetAiTeachingAssistantUninstallTargets -Configuration $configuration).Count -gt 0) {
+        Write-Output 'Uninstall was cancelled or incomplete; installation ownership and course data were retained.'
+        return
+    }
+
+    Remove-Item -LiteralPath $configuration.MarkerPath -Force -ErrorAction SilentlyContinue
+    EnsureProp -Operation Remove -Key 'installed/ai_teaching_assistant/owned'
+    EnsureProp -Operation Remove -Key 'installed/ai_teaching_assistant/containers'
+    Write-Output 'AI Teaching Assistant environments and data were removed after confirmation. The source checkout was preserved.'
+}
