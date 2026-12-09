@@ -39,8 +39,25 @@ models:
     # Shared cache/output settings used by all models
     models_base_path: models           # directory for downloaded/exported model assets
     use_local_cache: true              # true | false — reuse locally cached/exported models
+    # OpenVINO compile cache (CACHE_DIR) for SpeechT5 on OpenVINO. Persists
+    # compiled GPU kernels, including the per-input-shape kernels that make
+    # each new sentence cost 40-75 s on a cold iGPU. Measured on PTL with a warm
+    # cache: 1.8-2.7 s for previously seen sentences after a restart.
+    # Keep it on a persistent volume (not storage/, which is cleared at
+    # startup). Set to "" or null to disable.
+    # Override: TEXT_TO_SPEECH__MODELS__TTS__OV_CACHE_DIR
+    ov_cache_dir: models/ov_cache
 audio:
   output_format: wav                   # output audio format. Permitted values: wav
   sample_width: 16                     # output sample width in bits. Permitted values: 16
 pipeline:
   persist_outputs: true                # true | false — write synthesized audio + metadata to storage/<session_id>/
+warmup:
+  # Sentences synthesized once at startup, before traffic is served. Empty by
+  # default: the service is application-agnostic, so each application supplies
+  # sentences resembling its own replies (mounted config or env override).
+  # GPU backends with dynamic shapes (e.g. SpeechT5 on OpenVINO GPU) compile
+  # per new input shape, so realistic replies of varied length warm far more
+  # than a single word. Empty falls back to the single legacy "warmup" input.
+  # Override: TEXT_TO_SPEECH__WARMUP__SENTENCES='["Hello.", "..."]'
+  sentences: []

@@ -14,6 +14,7 @@ main () {(
   installer_family="$(x="${ID_LIKE:-$ID}";x="${x##* }";echo "${x//[^a-zA-Z0-9]/}")"
 
   local _globals=() _cmds=() _args=() cur=-1 v
+  local -a _option_scope_args=()
   for v in "$@"; do
     case $v in
     --help)
@@ -70,6 +71,7 @@ main () {(
 
   local _i _rc=0
   for ((_i=0;_i<${#_cmds[*]};_i++)); do
+    _option_scope_args=("${_globals[@]}" ${_args[$_i]})
     case "${_cmds[$_i]}" in
     setup|list|bootstrap|sbom|resume)
       subcommand_${_cmds[$_i]} ${_globals[*]} ${_args[$_i]}
@@ -96,6 +98,7 @@ main () {(
           else
             _resolved=($(act_resolve_args ${_cmds[$_j]} ${_globals[*]} ${_args[$_j]}))
           fi
+	  _option_scope_args=("${_resolved[@]}")
 	  _deps=($(act_find_deps install ${_resolved[*]}))
           for _dep in ${_deps[*]}; do
             _gf=${_dep/_install_/_group_}
@@ -105,6 +108,7 @@ main () {(
             done
           done
         done
+        _option_scope_args=("${_globals[@]}" ${_args[$_i]})
 
         [ ${#_groups[*]} -eq 0 ] || ensure_group_add ${!_groups[*]} || {
           echo -e "${red}Failed to acquire required groups; aborting.${reset}" 1>&2
@@ -133,16 +137,17 @@ main () {(
             return 3
           }
 
-          local _sdir="" _sdir_secrets
-          ensure_tmpdir create _sdir secrets /dev/shm
-          local _sdir_secrets="$_sdir"/secrets
+          local _sdir_secrets _sdir_secrets_cleanup
+          _sdir_secrets="$(ensure_tmp_file secrets --parent=/dev/shm)" || return 1
+          printf -v _sdir_secrets_cleanup 'rm -f -- %q' "$_sdir_secrets"
+          ensure_trap "$_sdir_secrets_cleanup" SIGINT EXIT
           (
             umask 077;
             export OEP_GROUP_REEXEC=1
             for e in $(compgen -e | grep -Ev '^BASH_FUNC_|^(SHELLOPTS|BASHOPTS|BASH_ENV|ENV)$'); do
               printf "export %s=%q\n" "$e" "${!e}"
             done > "$_sdir_secrets"
-          ) || { echo "Failed to write secrets" >&2; return 3; }
+          ) || { rm -f -- "$_sdir_secrets"; echo "Failed to write secrets" >&2; return 3; }
           if [[ -n $_run_lock_fd ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
           ensure_sudo setpriv --reuid "$(id -u)" --regid "$(id -g)" --groups "$(id -G "$(id -un)" | tr ' ' ',')" \
             --inh-caps=-all bash -c '
@@ -151,7 +156,7 @@ secrets="$1"; installer_bin="$2"; shift 2
 exec "$installer_bin" "$@"
 ' bash "$_sdir_secrets" "$installer_bin" "${_rest_args[@]}" "${_globals[@]}"
           _rc=$?
-          ensure_tmpdir destroy "$_sdir"
+          rm -f -- "$_sdir_secrets"
           return $_rc
         fi
       fi
@@ -428,6 +433,7 @@ act_helper ()
     ;;
 esac);
     set -- $(act_resolve_args $act_name "$@");
+    local -a _option_scope_args=("$@");
     local handles=($(act_find_deps $act_name "$@" | tr ' ' '\n' | sort $sort_options));
     if [ ${#handles[@]} -gt 0 ]; then
         if [ "$act_name" = "install" ]; then
@@ -2561,6 +2567,29 @@ configure_uv ()
 { 
     configure_pipx "$@"
 }
+ensure_agent_configured () 
+{ 
+    local agent="$1" config_file missing=0;
+    shift;
+    command -v "$agent" > /dev/null 2>&1 || missing=1;
+    for config_file in "$@";
+    do
+        [ -f "$config_file" ] || missing=1;
+    done;
+    if [ "$missing" -ne 0 ]; then
+        local delay=30;
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION ${agent^^} SETUP REQUIRED";
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION Install and configure $agent and";
+        echo "@@ATTENTION RUN $installer_name resume";
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s ";
+        echo "@@ATTENTION @@BR";
+        sleep $delay;
+        return 3;
+    fi
+}
 ensure_columns () 
 { 
     local sep=${1:-'|'};
@@ -2603,15 +2632,20 @@ ensure_container_namespace ()
     local act_name="${1:?}";
     local name="${2:?}";
     shift 2;
+    local property;
     case "$act_name" in 
         install)
-            ensure_prop set installed/$name/containers "$*"
+            property="installed/$name/containers"
         ;;
         start)
-            ensure_prop set started/$name/containers "$*"
+            property="started/$name/containers"
+        ;;
+        *)
+            printf "${red}Unsupported operation: %s${reset}\n" "$act_name" 1>&2;
+            return 1
         ;;
     esac;
-    local container_resources=($(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/') $(docker network ls --format '{{.Name}}' | sed 's/^/net:/') $(docker volume ls --format '{{.Name}}' | sed 's/^/vol:/') $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}'));
+    local container_resources=($(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true) $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true) $(docker volume ls --format '{{.Name}}' 2> /dev/null | sed 's/^/vol:/' || true) $(ss -Hltun 2> /dev/null | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true));
     local c stopper mname mpath;
     for c in "$@";
     do
@@ -2628,11 +2662,17 @@ ensure_container_namespace ()
             ( set -e;
             $stopper "$mname" -- ) 1>&2 || true;
         done;
-        container_resources=($(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/') $(docker network ls --format '{{.Name}}' | sed 's/^/net:/') $(docker volume ls --format '{{.Name}}' | sed 's/^/vol:/') $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}'));
+        container_resources=($(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true) $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true) $(docker volume ls --format '{{.Name}}' 2> /dev/null | sed 's/^/vol:/' || true) $(ss -Hltun 2> /dev/null | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true));
         [[ " ${container_resources[*]} " = *" $c "* ]] || continue;
         printf "${red}%s is occupied${reset}\n%s\n" "$c" "${container_resources[*]}" 1>&2;
         return 3;
-    done
+    done;
+    local resources="$(ensure_prop get "$property")";
+    for c in "$@";
+    do
+        [[ " $resources " = *" $c "* ]] || resources="${resources:+$resources }$c";
+    done;
+    ensure_prop set "$property" "$resources"
 }
 ensure_container_parse_yaml () 
 { 
@@ -2838,9 +2878,8 @@ ensure_dnf_remove_package ()
 ensure_fetch () 
 { 
     local url="$1" dest="${2:-?}" html="${3:-}";
-    local rc=1 first tmp_dir i;
-    ensure_tmpdir create tmp_dir fetch || return 1;
-    local tmp_file="$tmp_dir/download";
+    local rc=1 first tmp_file i;
+    tmp_file="$(ensure_tmp_file fetch)" || return 1;
     for i in {1..5};
     do
         [ $i -eq 1 ] || sleep 5;
@@ -2890,7 +2929,7 @@ PY
     else
         echo "ensure_fetch: giving up on $url" 1>&2;
     fi;
-    ensure_tmpdir destroy "$tmp_dir" || true;
+    rm -f -- "$tmp_file" || true;
     return "$rc"
 }
 ensure_git_clone () 
@@ -3066,6 +3105,23 @@ ensure_parse_device ()
     done;
     echo "$device"
 }
+ensure_parse_module_options () 
+{ 
+    local module="$1";
+    shift;
+    local -a prefix=() options=();
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        prefix+=("$1");
+        shift;
+    done;
+    options=($(act_extract_args "${act_name:-}" "$module" "" "${_option_scope_args[@]}"));
+    local index=0;
+    while [ "$index" -lt "${#options[@]}" ] && [ "${options[$index]}" != -- ]; do
+        index=$((index+1));
+    done;
+    [ "$index" -ge "${#options[@]}" ] || index=$((index+1));
+    echo "${prefix[*]} -- ${options[*]:$index}"
+}
 ensure_parse_option () 
 { 
     local option="$1";
@@ -3080,7 +3136,7 @@ ensure_parse_value_option ()
 { 
     local key="$1";
     shift;
-    local v v1 value="";
+    local v v1="" value="";
     for v in "$@";
     do
         case "$v" in 
@@ -3100,47 +3156,6 @@ ensure_parse_value_option ()
         v1="$v";
     done;
     echo "$value"
-}
-ensure_ports_open () 
-{ 
-    local act_name="${1:?}";
-    local name="${2:?}";
-    shift 2;
-    case "$act_name" in 
-        install)
-            ensure_prop set installed/$name/ports "$*"
-        ;;
-        start)
-            ensure_prop set started/$name/ports "$*"
-        ;;
-    esac;
-    if command -v ss > /dev/null; then
-        local port out stopper mname mpath;
-        for port in $*;
-        do
-            out="$(ss -Hltun "sport = :$port")";
-            [ -n "$out" ] || continue;
-            printf "${red}Port %s is occupied${reset}\n" "$port" 1>&2;
-            for mpath in $(ensure_prop find "installed/*/ports") $(ensure_prop find "started/*/ports");
-            do
-                [[ " $(ensure_prop get $mpath) " = *" $port "* ]] || continue;
-                mname="${mpath#*/}";
-                mname="${mname%/*}";
-                stopper="${_act_cache_functions[stop_$mname]:-}";
-                [ -n "$stopper" ] || continue;
-                printf "${red}Stopping $mname to release port %s${reset}\n" "$port" 1>&2;
-                ( set -e;
-                $stopper "$mname" -- ) 1>&2 || true;
-            done;
-            out="$(ss -Hltun "sport = :$port")";
-            [ -n "$out" ] || continue;
-            printf "${red}Port %s is occupied${reset}\n%s\n" "$port" "$out" 1>&2;
-            return 3;
-        done;
-    else
-        printf "${red}Missing ss on the system${reset}\n" 1>&2;
-        return 1;
-    fi
 }
 ensure_project_path () 
 { 
@@ -3255,6 +3270,16 @@ ensure_sbom_format ()
         ;;
     esac
 }
+ensure_service_close_fds () 
+{ 
+    [ -d "/proc/$BASHPID/fd" ] || return 0;
+    local fd;
+    for fd in /proc/$BASHPID/fd/*;
+    do
+        fd=${fd##*/};
+        (( fd > 2 )) && eval "exec $fd>&-" || true;
+    done > /dev/null 2>&1
+}
 ensure_skills () 
 { 
     local op="$1";
@@ -3272,15 +3297,22 @@ ensure_skills ()
             else
                 local repository="${3:?}";
                 shift 3;
-                local tmpdir p name;
-                ensure_tmpdir create tmpdir skills;
-                ensure_git_export "$tmpdir" "$version" "$repository" "$@";
-                for p in "$@";
-                do
-                    ensure_rm "$HOME/.agents/skills/${p##*/}";
-                    cp -r "$tmpdir/$p" "$HOME"/.agents/skills;
-                done;
-                ensure_tmpdir destroy "$tmpdir";
+                local tmpdir p name rc=0;
+                tmpdir="$(ensure_tmp_dir skills)" || return 1;
+                ensure_git_export "$tmpdir" "$version" "$repository" "$@" || rc=$?;
+                if [ "$rc" -eq 0 ]; then
+                    for p in "$@";
+                    do
+                        ensure_rm "$HOME/.agents/skills/${p##*/}" && cp -r "$tmpdir/$p" "$HOME"/.agents/skills || { 
+                            rc=$?;
+                            break
+                        };
+                    done;
+                fi;
+                rm -rf -- "$tmpdir" || { 
+                    [ "$rc" -ne 0 ] || rc=1
+                };
+                return "$rc";
             fi
         ;;
         remove)
@@ -3305,11 +3337,7 @@ ensure_sudo ()
             if [ -z "$pid" ] || ! kill -0 "$pid" 2> /dev/null; then
                 ( set +e;
                 trap - ERR EXIT INT TERM;
-                for fd in /proc/$BASHPID/fd/*;
-                do
-                    fd=${fd##*/};
-                    (( fd > 2 )) && eval "exec $fd>&-";
-                done 2> /dev/null;
+                ensure_service_close_fds;
                 while kill -0 $ppid 2> /dev/null; do
                     sudo -n -v < /dev/null > /dev/null 2>&1 || sudo -n true < /dev/null > /dev/null 2>&1 || break;
                     sleep 60;
@@ -3345,18 +3373,33 @@ ensure_sudo ()
         fi;
     fi
 }
-ensure_tmpdir () 
+ensure_tmp_dir () 
 { 
-    case "$1" in 
-        create)
-            printf -v $2 "%s" $(mktemp -d ${4:-/tmp}/openedge-cli-${3:-}.XXXXXX);
-            ensure_trap "rm -rf ${!2} || ensure_sudo rm -rf ${!2}" SIGINT EXIT
-        ;;
-        destroy)
-            rm -rf "$2";
-            ensure_trap - SIGINT EXIT
-        ;;
-    esac
+    local prefix="${1:-tmp}" tmp_root tmpdir;
+    shift || true;
+    tmp_root="$(ensure_parse_value_option parent "$@")";
+    tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}";
+    ( umask 077;
+    mkdir -p -- "$tmp_root" ) || return 1;
+    tmpdir="$(mktemp -d "${tmp_root%/}/${prefix}.XXXXXX")" || return 1;
+    printf '%s\n' "$tmpdir"
+}
+ensure_tmp_file () 
+{ 
+    local prefix="${1:-tmp}" tmp_root suffix tmpfile;
+    shift || true;
+    tmp_root="$(ensure_parse_value_option parent "$@")";
+    tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}";
+    suffix="$(ensure_parse_value_option suffix "$@")";
+    suffix="${suffix:-tmp}";
+    ( umask 077;
+    mkdir -p -- "$tmp_root" ) || return 1;
+    tmpfile="$(mktemp --suffix="$suffix" "${tmp_root%/}/${prefix}.XXXXXX")" || return 1;
+    chmod 600 -- "$tmpfile" || { 
+        rm -f -- "$tmpfile";
+        return 1
+    };
+    printf '%s\n' "$tmpfile"
 }
 ensure_trap () 
 { 
@@ -3935,9 +3978,9 @@ install_geti ()
     if verify_geti && ! ensure_parse_reinstall "$@"; then
         echo "Geti is installed." 1>&2;
     else
-        ensure_disk_size 20000;
         ensure_ram_size 14680064;
-        ensure_ports_open install geti "${used_ports[@]}";
+        ensure_disk_size 20000;
+        ensure_container_namespace install geti "${used_ports[@]/#/port:}";
         echo "@@STEP Pulling image";
         docker pull $image_name;
         echo "@@STEP Installing skills";
@@ -4051,8 +4094,7 @@ remove_geti ()
 start_geti () 
 { 
     configure_geti "$@";
-    ensure_ports_open start geti "${used_ports[@]}";
-    ensure_container_namespace start geti geti-app;
+    ensure_container_namespace start geti "${used_ports[@]/#/port:}" name:geti-app;
     mkdir -p "$workspace"/geti-data;
     docker run --rm --name geti-app -d -v "$workspace"/geti-data:/application/data:rw -e HOST=0.0.0.0 -e PORT=${used_ports[0]} -p ${used_ports[0]}:${used_ports[0]} -e http_proxy -e https_proxy -e no_proxy -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY $([ ! -d /dev/dri ] || echo "--device /dev/dri:/dev/dri") --group-add $(getent group render | cut -d: -f3 || echo 992) --group-add $(id -g) --shm-size 8g $image_name;
     echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}";
@@ -4189,6 +4231,7 @@ subcommand_list ()
         set -- "${args[@]}";
     fi;
     if [ $sbom -eq 1 ]; then
+        local -a _option_scope_args=("$@");
         local handles=($(act_find_deps install "$@"));
         if [ ${#handles[*]} -eq 0 ]; then
             echo "No installable components from ${mods[*]}" 1>&2;
@@ -4451,7 +4494,7 @@ subcommand_setup ()
         return 0;
     fi;
     local installer_misc_functions=(_act_levenshtein system_scan_check_cpu_instructions system_scan_check_docker system_scan_check_membank system_scan_check_network_access system_scan_check_pci_device system_scan_get_system_summary test_anomalib test_openvino);
-    local installer_skill_text="LS0tCm5hbWU6IG9wZW5lZGdlLWNsaSAgICAKZGVzY3JpcHRpb246IFVzZSB0aGUgb3BlbmVkZ2UtY2xpIGluc3RhbGxlciB0byBpbnN0YWxsLCBzdGFydCwgc3RvcCwgb3IgcmVtb3ZlIE9wZW4gRWRnZSBQbGF0Zm9ybSAoT0VQKSBtb2R1bGVzIGFuZCBwcm9maWxlcyBvbiBhbiBlZGdlIHN5c3RlbS4gVHJpZ2dlciBvbiByZXF1ZXN0cyBsaWtlICJpbnN0YWxsIE9wZW5WSU5PIiwgInNldCB1cCBETCBTdHJlYW1lciIsICJydW4gdGhlIHNtYXJ0IHBhcmtpbmcgc2FtcGxlIiwgImRlcGxveSB0aGUgTWV0cm8gLyBNYW51ZmFjdHVyaW5nIC8gUmV0YWlsIC8gUm9ib3RpY3MgQUkgU3VpdGUiLCAid2hhdCBPRVAgY29tcG9uZW50cyBjYW4gSSBpbnN0YWxsIiwgb3IgInVuaW5zdGFsbCA8T0VQIGNvbXBvbmVudD4iLiAgIApsaWNlbnNlOiBBcGFjaGUtMi4wICAgCi0tLQoKIyBPcGVuIEVkZ2UgUGxhdGZvcm0gQ0xJIEluc3RhbGxlcgoKYG9wZW5lZGdlLWNsaWAgaXMgYSBzZWxmLWNvbnRhaW5lZCBzaGVsbCBzY3JpcHQgdGhhdCBpbnN0YWxscyBPcGVuIEVkZ2UgUGxhdGZvcm0KY29tcG9uZW50cyAoKiptb2R1bGVzKiopIGFuZCBuYW1lZCBncm91cHMgb2YgY29tcG9uZW50cyAoKipwcm9maWxlcyoqKS4gQWx3YXlzIHVzZQppdCBmb3IgT0VQIGluc3RhbGxhdGlvbiB0YXNrcy4gRG9uJ3QgaGFuZC1pbnN0YWxsIHBhY2thZ2VzLCBwaXAgd2hlZWxzLCBvcgpjb250YWluZXJzIHRoYXQgdGhlIGluc3RhbGxlciBhbHJlYWR5IG1hbmFnZXMuCgojIyBDb21tYW5kIHNoYXBlCgpgYGAKb3BlbmVkZ2UtY2xpIDxzdWJjb21tYW5kPiBbb3B0aW9uc10gW21vZHVsZXMvcHJvZmlsZXNdIFstLTxtb2R1bGU+IG1vZHVsZS1vcHRpb25zXSAuLi4KYGBgCgotIFN1YmNvbW1hbmRzIGNhbiBiZSBjaGFpbmVkIGFuZCBydW4gaW4gdGhlIG9yZGVyIGdpdmVuLgotIE9wdGlvbnMgYWZ0ZXIgYSBgLS08bW9kdWxlPmAgdGFnIGFwcGx5IG9ubHkgdG8gdGhhdCBtb2R1bGUuIEFsbCBvdGhlciBvcHRpb25zCiAgYXBwbHkgdG8gZXZlcnkgbmFtZWQgY29tcG9uZW50LgoKIyMgSW5zdGFsbGF0aW9uIHdvcmtmbG93CgoxLiAqKlBpY2sgdGhlIGluc3RhbGxlciBmb3IgdGhlIE9TLioqIFJlYWQgYC9ldGMvb3MtcmVsZWFzZWAuCiAgIC0gVWJ1bnR1L0RlYmlhbjogYG9wZW5lZGdlLWNsaWAKICAgLSBGZWRvcmE6IGBvcGVuZWRnZS1jbGktZmVkb3JhYAogICAtIE90aGVyOiBjaGVjayBgZnJhbWV3b3Jrcy9vZXAtaW5zdGFsbGVyLWNsaS9yZW5kZXJlZC9gIGZvciBhIG1hdGNoaW5nIHZhcmlhbnQuIElmIHRoZXJlIGlzbid0IG9uZSwgc3RvcCBhbmQgdGVsbCB0aGUgdXNlci4KCjIuICoqR2V0IHRoZSBzY3JpcHQqKiAocHJlZmVycmVkOiBkaXJlY3QgZG93bmxvYWQpOgogICBgYGBiYXNoCiAgIGN1cmwgLWZzU0xPIGh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9vcGVuLWVkZ2UtcGxhdGZvcm0vZWRnZS1haS1saWJyYXJpZXMvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL29wZW5lZGdlLWNsaQogICBjaG1vZCAreCBvcGVuZWRnZS1jbGkKICAgYGBgCiAgIEZhbGxiYWNrOiBjbG9uZSBgaHR0cHM6Ly9naXRodWIuY29tL29wZW4tZWRnZS1wbGF0Zm9ybS9lZGdlLWFpLWxpYnJhcmllc2AKICAgYW5kIHJ1biB0aGUgc2NyaXB0IGZyb20gYGZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvcmVuZGVyZWQvYC4KCjMuICoqRmluZCB0aGUgcmlnaHQgY29tcG9uZW50LioqIFJ1biBgLi9vcGVuZWRnZS1jbGkgbGlzdGAuIE1hcCB0aGUgdXNlcidzCiAgIHJlcXVlc3QgdG8gYW4gZXhhY3QgbW9kdWxlIG9yIHByb2ZpbGUgbmFtZSBmcm9tIHRoaXMgb3V0cHV0LiBOZXZlciBndWVzcwogICBuYW1lcy4gSWYgbW9yZSB0aGFuIG9uZSBmaXRzLCBhc2sgdGhlIHVzZXIuCgo0LiAqKkNvbmZpcm0gd2l0aCB0aGUgdXNlci4qKiBTaG93IHRoZSBmdWxsIGNvbW1hbmQgeW91IHBsYW4gdG8gcnVuLiBSdW4gaXQKICAgYXMgYSB1c2VyLiBUaGUgaW5zdGFsbGVyIG1heSB1c2UgYHN1ZG9gIHdpdGhpbiwgc28gZ2V0IGV4cGxpY2l0IGFwcHJvdmFsIAogICBiZWZvcmUgcnVubmluZyBpdC4KCjUuICoqSW5zdGFsbC4qKgogICBgYGBiYXNoCiAgIC4vb3BlbmVkZ2UtY2xpIGluc3RhbGwgPHByb2ZpbGUtb3ItbW9kdWxlPiBbLS08bW9kdWxlPiBvcHRpb25zXQogICBgYGAKICAgYGluc3RhbGxgIHB1bGxzIGluIGRlcGVuZGVuY2llcyBhdXRvbWF0aWNhbGx5LgoKNi4gKipWZXJpZnkuKioKICAgLSBTeXN0ZW0tbGV2ZWw6IGAuL29wZW5lZGdlLWNsaSBsaXN0IC0tc2JvbSA8dGFyZ2V0PmAKICAgLSBVc2VyLWxldmVsOiBjaGVjayBgfi8ubG9jYWwvb3Blbi1lZGdlLXBsYXRmb3JtLzxjb21wb25lbnQ+L2AKICAgLSBDdXJyZW50IGludm9jYXRpb24gbG9nOiBgfi8ubG9jYWwvb3Blbi1lZGdlLXBsYXRmb3JtL29wZW5lZGdlLWNsaS9jdXJyZW50LmxvZ3NgICAKICAgLSBMYXRlc3Qgb3BlcmF0aW9uIHN1bW1hcnk6IGB+Ly5sb2NhbC9vcGVuLWVkZ2UtcGxhdGZvcm0vb3BlbmVkZ2UtY2xpL3N0YXR1cy5qc29uYCAgCgogICBSZXBvcnQgd2hhdCB3YXMgaW5zdGFsbGVkIGFuZCB3aGVyZS4KCiMjIE90aGVyIGxpZmVjeWNsZSBvcGVyYXRpb25zCgotICoqU3RhcnQvc3RvcDoqKiBgLi9vcGVuZWRnZS1jbGkgc3RhcnQgPGNvbXBvbmVudD5gIC8gYC4vb3BlbmVkZ2UtY2xpIHN0b3AgPGNvbXBvbmVudD5gLiAgCiAgYC4vb3BlbmVkZ2UtY2xpIHN0b3BgIHN0b3BzIGFsbCBwcmV2aW91c2x5IHN0YXJ0ZWQgY29tcG9uZW50cy4gIAotICoqUmVtb3ZlOioqIGAuL29wZW5lZGdlLWNsaSByZW1vdmUgPGNvbXBvbmVudD5gLiBUaGlzIGlzICoqbm90IHJlY3Vyc2l2ZSoqOiAgCiAgaXQgcmVtb3ZlcyBvbmx5IHRoZSBuYW1lZCBjb21wb25lbnQgYW5kIGxlYXZlcyBpdHMgZGVwZW5kZW5jaWVzIGluc3RhbGxlZC4gCiAgTGlzdCBkZXBlbmRlbmNpZXMgZXhwbGljaXRseSBpZiBuZWVkZWQuICAgCiAgYC4vb3BlbmVkZ2UtY2xpIHJlbW92ZSAtLXJlbW92ZS1hbGxgIHRvIHJlbW92ZSBhbGwgcHJldmlvdXNseSBpbnN0YWxsZWQuICAKCiMjIFRyb3VibGVzaG9vdGluZwoKLSBJZiBhIGNvbW1hbmQgZmFpbHMsIHNob3cgdGhlIHVzZXIgdGhlIHJlbGV2YW50IGVycm9yIG91dHB1dC4gRG9uJ3QgcmV0cnkgd2l0aAogIGV4dHJhIGZsYWdzIHVubGVzcyB0aGUgdXNlciBhcHByb3Zlcy4KLSBDaGVjayB0aGUgUkVBRE1FIGZvciBzdXBwb3J0ZWQgb3B0aW9ucyBiZWZvcmUgaW52ZW50aW5nIGFueS4KCiMjIEFkdmFuY2VkIChvbmx5IGlmIHRoZSB1c2VyIGFza3MpCgpUbyBidWlsZCBhIGN1c3RvbWl6ZWQgaW5zdGFsbGVyLCBjbG9uZSB0aGUgcmVwb3NpdG9yeSBhbmQgdXNlIGl0cyBgYm9vdHN0cmFwYApjb21tYW5kLiBTZWUgdGhlIFJFQURNRS4KCiMjIFJlZmVyZW5jZQoKLSBbUkVBRE1FXShodHRwczovL2dpdGh1Yi5jb20vb3Blbi1lZGdlLXBsYXRmb3JtL2VkZ2UtYWktbGlicmFyaWVzL2Jsb2IvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL1JFQURNRS5tZCk6IHRoZSBzb3VyY2Ugb2YgdHJ1dGggZm9yIHN1YmNvbW1hbmRzIGFuZCBvcHRpb25zLgotIFtXZWIgVUldKGh0dHBzOi8vZG9jcy5vcGVuZWRnZXBsYXRmb3JtLmludGVsLmNvbS9kZXYvT0VQLWFydGljbGVzL29lcC1jbGktaW5zdGFsbGVyL2luZGV4Lmh0bWwpOiBjaG9vc2UgYSBwcm9maWxlIG9yIG1vZHVsZSBhbmQgY29weSB0aGUgZXhhY3QgY29tbWFuZC4K";
+    local installer_skill_text="LS0tCm5hbWU6IG9wZW5lZGdlLWNsaQpkZXNjcmlwdGlvbjogVXNlIHRoZSBMaW51eCBvcGVuZWRnZS1jbGkgaW5zdGFsbGVyIHRvIGxpc3QsIGluc3RhbGwsIHN0YXJ0LCBzdG9wLCBvciByZW1vdmUgT3BlbiBFZGdlIFBsYXRmb3JtIChPRVApIG1vZHVsZXMgYW5kIHByb2ZpbGVzLiBUcmlnZ2VyIG9uIHJlcXVlc3RzIGxpa2UgImluc3RhbGwgT3BlblZJTk8iLCAic3RhcnQgREwgU3RyZWFtZXIiLCAic3RvcCBhbiBPRVAgYXBwIiwgInJlbW92ZSBhbiBPRVAgY29tcG9uZW50Iiwgb3IgIndoYXQgT0VQIGNvbXBvbmVudHMgY2FuIEkgaW5zdGFsbCIuCmxpY2Vuc2U6IEFwYWNoZS0yLjAgICAKLS0tCgo8IS0tClNQRFgtRmlsZUNvcHlyaWdodFRleHQ6IChDKSAyMDI2IEludGVsIENvcnBvcmF0aW9uClNQRFgtTGljZW5zZS1JZGVudGlmaWVyOiBBcGFjaGUtMi4wCi0tPgoKIyBPcGVuIEVkZ2UgUGxhdGZvcm0gQ0xJIEluc3RhbGxlcgoKYG9wZW5lZGdlLWNsaWAgaXMgYSBzZWxmLWNvbnRhaW5lZCBzaGVsbCBzY3JpcHQgdGhhdCBpbnN0YWxscyBPcGVuIEVkZ2UgUGxhdGZvcm0KY29tcG9uZW50cyAoKiptb2R1bGVzKiopIGFuZCBuYW1lZCBncm91cHMgb2YgY29tcG9uZW50cyAoKipwcm9maWxlcyoqKS4gQWx3YXlzIHVzZQppdCBmb3IgT0VQIGluc3RhbGxhdGlvbiB0YXNrcy4gRG9uJ3QgaGFuZC1pbnN0YWxsIHBhY2thZ2VzLCBwaXAgd2hlZWxzLCBvcgpjb250YWluZXJzIHRoYXQgdGhlIGluc3RhbGxlciBhbHJlYWR5IG1hbmFnZXMuCgojIyBDb21tYW5kIHNoYXBlCgpgYGAKb3BlbmVkZ2UtY2xpIDxzdWJjb21tYW5kPiBbb3B0aW9uc10gW21vZHVsZXMvcHJvZmlsZXNdIFstLTxtb2R1bGU+IG1vZHVsZS1vcHRpb25zXSAuLi4KYGBgCgotIFN1YmNvbW1hbmRzIGNhbiBiZSBjaGFpbmVkIGFuZCBydW4gaW4gdGhlIG9yZGVyIGdpdmVuLgotIE9wdGlvbnMgYWZ0ZXIgYSBgLS08bW9kdWxlPmAgdGFnIGFwcGx5IG9ubHkgdG8gdGhhdCBtb2R1bGUuIEFsbCBvdGhlciBvcHRpb25zCiAgYXBwbHkgdG8gZXZlcnkgbmFtZWQgY29tcG9uZW50LgoKIyMgSW5zdGFsbGF0aW9uIHdvcmtmbG93CgoxLiAqKlVzZSBhbiBpbnN0YWxsZWQgQ0xJIHdoZW4gYXZhaWxhYmxlLioqIENoZWNrIGBjb21tYW5kIC12IG9wZW5lZGdlLWNsaWAgYW5kIHVzZSB0aGF0IGNvbW1hbmQgaWYgcHJlc2VudC4gT3RoZXJ3aXNlLCBwaWNrIHRoZSBpbnN0YWxsZXIgZm9yIHRoZSBPUyBieSByZWFkaW5nIGAvZXRjL29zLXJlbGVhc2VgLgogICAtIFVidW50dS9EZWJpYW46IGBvcGVuZWRnZS1jbGlgCiAgIC0gRmVkb3JhOiBgb3BlbmVkZ2UtY2xpLWZlZG9yYWAKICAgLSBPdGhlcjogY2hlY2sgYGZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvcmVuZGVyZWQvYCBmb3IgYSBtYXRjaGluZyB2YXJpYW50LiBJZiB0aGVyZSBpc24ndCBvbmUsIHN0b3AgYW5kIHRlbGwgdGhlIHVzZXIuCgoyLiAqKklmIHRoZSBDTEkgaXMgdW5hdmFpbGFibGUsIG9idGFpbiB0aGUgc2NyaXB0IGZyb20gdGhlIG9mZmljaWFsIHJlcG9zaXRvcnkuKiogVXNlIHRoZSBtYXRjaGluZyBmaWxlIHVuZGVyIGBmcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL2AgZnJvbSBgaHR0cHM6Ly9naXRodWIuY29tL29wZW4tZWRnZS1wbGF0Zm9ybS9lZGdlLWFpLWxpYnJhcmllc2AuIFByZWZlciBhIHNwZWNpZmllZCByZWxlYXNlIG9yIGNvbW1pdCB3aGVuIG9uZSBpcyByZXF1aXJlZDsgdGhlIGBtYWluYCBVUkwgYmVsb3cgaXMgdW5waW5uZWQuIERvd25sb2FkIHRoZSBmaWxlIGJlZm9yZSBydW5uaW5nIGl0OyBkbyBub3QgcGlwZSBpdCBkaXJlY3RseSB0byBhIHNoZWxsLgogICBgYGBiYXNoCiAgIGN1cmwgLWZzU0xPIGh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9vcGVuLWVkZ2UtcGxhdGZvcm0vZWRnZS1haS1saWJyYXJpZXMvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL29wZW5lZGdlLWNsaQogICBjaG1vZCAreCBvcGVuZWRnZS1jbGkKICAgYGBgCiAgIElmIGEgRmVkb3JhIG9yIG90aGVyIE9TIHZhcmlhbnQgaXMgbmVlZGVkLCB1c2UgaXRzIG1hdGNoaW5nIHJlbmRlcmVkIHNjcmlwdCBpbnN0ZWFkIG9mIHRoZSBVYnVudHUvRGViaWFuIGV4YW1wbGUuIERvIG5vdCBjbGFpbSB0aGUgZG93bmxvYWQgd2FzIGNyeXB0b2dyYXBoaWNhbGx5IHZlcmlmaWVkIHVubGVzcyBhIHRydXN0ZWQgY2hlY2tzdW0gb3Igc2lnbmF0dXJlIHdhcyBhY3R1YWxseSBjaGVja2VkLgogICBGb3IgYSBkb3dubG9hZGVkIGNvcHksIGludm9rZSBpdCBhcyBgLi9vcGVuZWRnZS1jbGlgIHVudGlsIGl0cyBmaXJzdCBpbnZvY2F0aW9uIGluc3RhbGxzIGl0IHVuZGVyIGB+Ly5sb2NhbC9iaW5gOyB0aGVuIHVzZSBgb3BlbmVkZ2UtY2xpYC4KCjMuICoqRmluZCB0aGUgcmlnaHQgY29tcG9uZW50LioqIFJ1biBgb3BlbmVkZ2UtY2xpIGxpc3RgLiBNYXAgdGhlIHVzZXIncwogICByZXF1ZXN0IHRvIGFuIGV4YWN0IG1vZHVsZSBvciBwcm9maWxlIG5hbWUgZnJvbSB0aGlzIG91dHB1dC4gTmV2ZXIgZ3Vlc3MKICAgbmFtZXMuIElmIG1vcmUgdGhhbiBvbmUgZml0cywgYXNrIHRoZSB1c2VyLgoKNC4gKipDb25maXJtIHRoZSBhY3Rpb24gYW5kIHNjb3BlLioqIFNob3cgdGhlIGZ1bGwgY29tbWFuZCBiZWZvcmUgYSBzdGF0ZS1jaGFuZ2luZyBvcGVyYXRpb24gYW5kIGdldCBhcHByb3ZhbCB1bmxlc3MgdGhlIHVzZXIgaGFzIGFscmVhZHkgZXhwbGljaXRseSByZXF1ZXN0ZWQgdGhhdCBleGFjdCBhY3Rpb24uIEFsd2F5cyBleHBsYWluIHRoZSBzY29wZSBhbmQgZ2V0IGV4cGxpY2l0IGNvbmZpcm1hdGlvbiBmb3IgYHJlbW92ZSAtLXJlbW92ZS1hbGxgLiBSdW4gYXMgdGhlIGN1cnJlbnQgdXNlciwgbm90IGFzIHJvb3Q7IGlmIHRoZSBpbnN0YWxsZXIgcmVxdWVzdHMgYHN1ZG9gLCBnZXQgYXBwcm92YWwgYmVmb3JlIGVsZXZhdGlvbi4KCjUuICoqSW5zdGFsbC4qKgogICBgYGBiYXNoCiAgIG9wZW5lZGdlLWNsaSBpbnN0YWxsIDxwcm9maWxlLW9yLW1vZHVsZT4gWy0tPG1vZHVsZT4gb3B0aW9uc10KICAgYGBgCiAgIGBpbnN0YWxsYCBwdWxscyBpbiBkZXBlbmRlbmNpZXMgYXV0b21hdGljYWxseS4KCjYuICoqVmVyaWZ5LioqCiAgIC0gU3lzdGVtLWxldmVsOiBgb3BlbmVkZ2UtY2xpIGxpc3QgLS1zYm9tIDx0YXJnZXQ+YAogICAtIFVzZXItbGV2ZWw6IGNoZWNrIGB+Ly5sb2NhbC9vcGVuLWVkZ2UtcGxhdGZvcm0vPGNvbXBvbmVudD4vYAogICAtIEN1cnJlbnQgaW52b2NhdGlvbiBsb2c6IGB+Ly5sb2NhbC9vcGVuLWVkZ2UtcGxhdGZvcm0vb3BlbmVkZ2UtY2xpL2N1cnJlbnQubG9nc2AgIAogICAtIExhdGVzdCBvcGVyYXRpb24gc3VtbWFyeTogYH4vLmxvY2FsL29wZW4tZWRnZS1wbGF0Zm9ybS9vcGVuZWRnZS1jbGkvc3RhdHVzLmpzb25gICAKCiAgIFJlcG9ydCB3aGF0IHdhcyBpbnN0YWxsZWQgYW5kIHdoZXJlLgoKIyMgT3RoZXIgbGlmZWN5Y2xlIG9wZXJhdGlvbnMKCi0gKipTdGFydC9zdG9wOioqIFVzZSBpbmRpdmlkdWFsIGNvbXBvbmVudHMsIG5vdCBwcm9maWxlczogYG9wZW5lZGdlLWNsaSBzdGFydCA8Y29tcG9uZW50PmAgLyBgb3BlbmVkZ2UtY2xpIHN0b3AgPGNvbXBvbmVudD5gLiBgb3BlbmVkZ2UtY2xpIHN0b3BgIHN0b3BzIGFsbCBwcmV2aW91c2x5IHN0YXJ0ZWQgY29tcG9uZW50czsgZXhwbGFpbiB0aGlzIGJyb2FkIHNjb3BlIGJlZm9yZSBydW5uaW5nIGl0IGlmIHRoZSB1c2VyIGRpZCBub3QgcmVxdWVzdCBzdG9wcGluZyBldmVyeXRoaW5nLgotICoqUmVtb3ZlOioqIGBvcGVuZWRnZS1jbGkgcmVtb3ZlIDxjb21wb25lbnQtb3ItcHJvZmlsZT5gIHJlbW92ZXMgdGhlIHNlbGVjdGVkIHRhcmdldCBidXQgZG9lcyBub3QgcmVjdXJzaXZlbHkgcmVtb3ZlIGl0cyBkZXBlbmRlbmNpZXMuIFVzZSBgb3BlbmVkZ2UtY2xpIHJlbW92ZSAtLXJlbW92ZS1hbGxgIHRvIHJlbW92ZSBhbGwgcHJldmlvdXNseSBpbnN0YWxsZWQgY29tcG9uZW50czsgZXhwbGFpbiB0aGUgZnVsbCBzY29wZSBhbmQgZ2V0IGV4cGxpY2l0IGNvbmZpcm1hdGlvbiBmaXJzdC4KCiMjIFRyb3VibGVzaG9vdGluZwoKLSBJZiBhIGNvbW1hbmQgZmFpbHMsIHNob3cgdGhlIHVzZXIgdGhlIHJlbGV2YW50IGVycm9yIG91dHB1dC4gRG9uJ3QgcmV0cnkgd2l0aAogIGV4dHJhIGZsYWdzIHVubGVzcyB0aGUgdXNlciBhcHByb3Zlcy4KLSBDaGVjayB0aGUgUkVBRE1FIGZvciBzdXBwb3J0ZWQgb3B0aW9ucyBiZWZvcmUgaW52ZW50aW5nIGFueS4KCiMjIEFkdmFuY2VkIChvbmx5IGlmIHRoZSB1c2VyIGFza3MpCgpUbyBidWlsZCBhIGN1c3RvbWl6ZWQgaW5zdGFsbGVyLCBjbG9uZSB0aGUgcmVwb3NpdG9yeSBhbmQgdXNlIGl0cyBgYm9vdHN0cmFwYApjb21tYW5kLiBTZWUgdGhlIFJFQURNRS4KCiMjIFJlZmVyZW5jZQoKLSBbUkVBRE1FXShodHRwczovL2dpdGh1Yi5jb20vb3Blbi1lZGdlLXBsYXRmb3JtL2VkZ2UtYWktbGlicmFyaWVzL2Jsb2IvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL1JFQURNRS5tZCk6IHRoZSBzb3VyY2Ugb2YgdHJ1dGggZm9yIHN1YmNvbW1hbmRzIGFuZCBvcHRpb25zLgotIFtXZWIgVUldKGh0dHBzOi8vZG9jcy5vcGVuZWRnZXBsYXRmb3JtLmludGVsLmNvbS9kZXYvT0VQLWFydGljbGVzL29lcC1jbGktaW5zdGFsbGVyL2luZGV4Lmh0bWwpOiBjaG9vc2UgYSBwcm9maWxlIG9yIG1vZHVsZSBhbmQgY29weSB0aGUgZXhhY3QgY29tbWFuZC4K";
     mkdir -p "$(dirname "$installer_bin")";
     { 
         cat > "$installer_bin" <<EOF

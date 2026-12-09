@@ -21,6 +21,7 @@ configure_smart_kiosk_assistant_device () {
   sed -i "s|^RAG_RERANKER_DEVICE=.*|RAG_RERANKER_DEVICE=$device|" .env
   sed -i "s|^IDENTITY_DEVICE=.*|IDENTITY_DEVICE=$device|" .env
 
+  echo "@@STEP Downloading models"
   ./setup_models.sh --device ${device}
 
   local OVMS_MODEL_NAME="$(grep -m1 ^OVMS_MODEL_NAME= .env | cut -f2- -d= | tr -d '"')"
@@ -59,7 +60,7 @@ debian_90_install_smart_kiosk_assistant () {
     echo "Smart Kiosk Assistant is installed." >&2
   else
     ensure_disk_size 300
-    ensure_ports_open install smart_kiosk_assistant "${used_ports[@]}"
+    ensure_container_namespace install smart_kiosk_assistant "${used_ports[@]/#/port:}"
     ensure_git_clone "$workspace" "$version" "$repository"
 
     cd "$workspace"/smart-kiosk-assistant
@@ -99,8 +100,7 @@ debian_90_install_smart_kiosk_assistant () {
 
 debian_90_start_smart_kiosk_assistant () {
   configure_smart_kiosk_assistant "$@"
-  ensure_ports_open start smart_kiosk_assistant "${used_ports[@]}"
-  ensure_container_namespace start smart_kiosk_assistant $(ensure_container_parse_yaml "$workspace"/smart-kiosk-assistant/docker-compose.yml)
+  ensure_container_namespace start smart_kiosk_assistant "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/smart-kiosk-assistant/docker-compose.yml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || {
@@ -109,6 +109,7 @@ debian_90_start_smart_kiosk_assistant () {
   }
 
   cd "$workspace"/smart-kiosk-assistant
+  echo "@@STEP Starting Smart Kiosk Assistant"
   make up
 
   echo "@@HIGHLIGHT Admin UI: http://$(ensure_ip):${used_ports[0]}"

@@ -17,6 +17,7 @@ on:
       - 'microservices/dlstreamer-pipeline-server/utils/**'
       - 'microservices/dlstreamer-pipeline-server/Dockerfile'
       - 'microservices/dlstreamer-pipeline-server/unittests.Dockerfile'
+      - 'microservices/dlstreamer-pipeline-server/dlsps2/**'
   pull_request:
     paths:
       - 'microservices/dlstreamer-pipeline-server/configs/**'
@@ -31,6 +32,7 @@ on:
       - 'microservices/dlstreamer-pipeline-server/utils/**'
       - 'microservices/dlstreamer-pipeline-server/Dockerfile'
       - 'microservices/dlstreamer-pipeline-server/unittests.Dockerfile'
+      - 'microservices/dlstreamer-pipeline-server/dlsps2/**'
   workflow_call:
   workflow_dispatch:
 permissions: {}

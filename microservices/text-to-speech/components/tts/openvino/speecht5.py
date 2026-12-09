@@ -5,7 +5,7 @@ import numpy as np
 
 from components.tts import speecht5_voices
 from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_matches, normalize_model_name
-from components.tts.openvino import normalize_device
+from components.tts.openvino import compile_properties, normalize_device
 from components.tts.text_normalizer import normalize_for_speech
 from utils.ensure_model import ensure_model, resolve_tts_model_source
 
@@ -57,6 +57,7 @@ class OpenVinoSpeechT5Service(BaseTTSService):
                 OpenVinoSpeechT5Service._models[model_key] = ov_genai.Text2SpeechPipeline(
                     model_source,
                     normalize_device(config.device),
+                    **compile_properties(),
                 )
 
         self.model = OpenVinoSpeechT5Service._models[model_key]

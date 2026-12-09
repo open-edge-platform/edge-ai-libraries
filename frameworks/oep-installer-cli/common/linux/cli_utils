@@ -115,6 +115,7 @@ act_helper () {
 
   # resolve args
   set -- $(act_resolve_args $act_name "$@")
+  local -a _option_scope_args=("$@")
 
   # scan for dependencies
   local handles=($(act_find_deps $act_name "$@" | tr ' ' '\n' | sort $sort_options))

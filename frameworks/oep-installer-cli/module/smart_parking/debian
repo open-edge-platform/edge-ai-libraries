@@ -11,7 +11,7 @@ verify_smart_parking () {
   local i p
   for i in 1 2 3 4; do
     [ -e "$workspace"/metro-vision-ai-app-recipe/smart-parking/src/dlstreamer-pipeline-server/videos/new_video_$i.mp4 ] || {
-      echo "Missing new_video_$1.mp4" >&2
+      echo "Missing new_video_$i.mp4" >&2
       return 1
     }
   done
@@ -38,7 +38,7 @@ debian_90_install_smart_parking () {
   else
     echo "@@STEP @@IF ^docker compose down @@THEN Stopping all apps"
     ensure_disk_size 300
-    ensure_ports_open install smart_parking "${used_ports[@]}"
+    ensure_container_namespace install smart_parking "${used_ports[@]/#/port:}"
 
     # clone the repository
     echo "@@STEP Cloning repository"
@@ -67,13 +67,13 @@ debian_90_install_smart_parking () {
 
 debian_90_start_smart_parking () {
   configure_smart_parking "$@"
-  ensure_ports_open start smart_parking "${used_ports[@]}"
-  ensure_container_namespace start smart_parking $(ensure_container_parse_yaml "$workspace"/metro-vision-ai-app-recipe/docker-compose.yml)
+  ensure_container_namespace start smart_parking "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/metro-vision-ai-app-recipe/docker-compose.yml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || echo "$device" > "$workspace"/.device
 
   cd "$workspace"/metro-vision-ai-app-recipe
+  echo "@@STEP Starting Smart Parking"
   docker compose up -d
 
   local start_time=$SECONDS elapsed

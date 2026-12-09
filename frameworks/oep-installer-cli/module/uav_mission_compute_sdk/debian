@@ -82,8 +82,8 @@ debian_90_install_uav_mission_compute_sdk () {
       echo "UAV Mission Compute SDK requires Ubuntu 24.04." >&2
       return 3
     fi
-    ensure_disk_size 20000 || return $?
     ensure_ram_size 14680064 || return $? # 14GiB
+    ensure_disk_size 20000 || return $?
     uav_mission_compute_sdk_checkout || return $?
     local source_commit
     source_commit="$(git -C "$source_path" rev-parse HEAD)" || return $?
@@ -118,8 +118,7 @@ debian_90_start_uav_mission_compute_sdk () {
     echo "Mission Compute SDK HOST_IP is missing from $sdk_path/.env. Run install to repair it." >&2
     return 1
   fi
-  ensure_ports_open start uav_mission_compute_sdk "${used_ports[@]}" || return $?
-  ensure_container_namespace start uav_mission_compute_sdk $(ensure_container_parse_yaml docker-compose.yml) || true
+  ensure_container_namespace start uav_mission_compute_sdk "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml docker-compose.yml) || return $?
   if make up-sim-camera; then
     :
   else
