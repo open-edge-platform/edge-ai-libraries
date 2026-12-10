@@ -346,7 +346,7 @@ def test_hardware_devices_and_disabled_gpu(render):
             },
             "config": {"enableTurbostat": True, "hostnameOverride": "node-a"},
             "pod": {"supplementalGroups": [1234]},
-            "image": {"tag": "2026.3.0-extended-rc2"},
+            "image": {"tag": "2026.3.0-extended"},
         }
     )
     paths = {v["hostPath"]["path"] for v in pod(docs)["volumes"] if "hostPath" in v}
@@ -354,7 +354,7 @@ def test_hardware_devices_and_disabled_gpu(render):
     assert environment(docs)["HARDWARE_TELEMETRY_ENABLED"]["value"] == "false"
     assert environment(docs)["METRICS_MANAGER_HOSTNAME"]["value"] == "node-a"
     assert pod(docs)["securityContext"]["supplementalGroups"] == [1234]
-    assert pod(docs)["containers"][0]["image"].endswith(":2026.3.0-extended-rc2")
+    assert pod(docs)["containers"][0]["image"].endswith(":2026.3.0-extended")
 
 
 @pytest.mark.parametrize("kind", ["Deployment", "DaemonSet"])

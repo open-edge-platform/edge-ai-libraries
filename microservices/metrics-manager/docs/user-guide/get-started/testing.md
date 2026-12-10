@@ -349,7 +349,7 @@ forwarding URLs, read-only ConfigMaps, rollout checksums, ServiceMonitor namespa
 selection, and rendering the packaged chart. Helm-dependent tests are skipped
 when the CLI is unavailable; skipped checks are not validation evidence.
 
-Before cluster installation, run the chosen RC image with the rendered restricted
+Before cluster installation, run the chosen release image with the rendered restricted
 configuration, UID/GID 10001, a read-only root filesystem, dropped capabilities
 and writable `/tmp` and custom-metrics volumes. Check API health, native CPU/memory
 metrics, tagged API-to-Telegraf-to-Prometheus forwarding, changed ports, read-only
@@ -404,7 +404,7 @@ docker run --rm --network none --cap-drop ALL \
   --memory 3g --cpus 4 --pids-limit 256 \
   --mount "type=bind,source=$PWD/tests/openvino_runtime_smoke.py,target=/validation/smoke.py,readonly" \
   --entrypoint /opt/venv/bin/python \
-  intel/metrics-manager:2026.3.0-extended-rc2 /validation/smoke.py
+  intel/metrics-manager:2026.3.0-extended /validation/smoke.py
 ```
 
 This runs a small synthetic graph for five seconds on each of CPU, GPU and NPU,
