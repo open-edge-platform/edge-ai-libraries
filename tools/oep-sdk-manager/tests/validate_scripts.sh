@@ -171,19 +171,19 @@ for script in "${SCRIPT_FILES[@]}"; do
   case "${name}" in
     metro-gen-ai-sdk.sh)
       expected_name="Metro Gen AI SDK"
-      expected_repos=$'https://github.com/open-edge-platform/edge-ai-libraries|v2026.3.0-rc3|edge-ai-libraries\nhttps://github.com/open-edge-platform/metro-ai-suite|v2026.3.0-rc3|metro-ai-suite'
+      expected_repos=$'https://github.com/open-edge-platform/edge-ai-libraries|v2026.3.0|edge-ai-libraries\nhttps://github.com/open-edge-platform/metro-ai-suite|v2026.3.0|metro-ai-suite'
       ;;
     metro-vision-ai-sdk.sh)
       expected_name="Metro Vision AI SDK"
-      expected_repos=$'https://github.com/open-edge-platform/edge-ai-libraries|v2026.3.0-rc3|edge-ai-libraries\nhttps://github.com/open-edge-platform/metro-ai-suite|v2026.3.0-rc3|metro-ai-suite\nhttps://github.com/open-edge-platform/scenescape|2026.3.0-rc3|scenescape'
+      expected_repos=$'https://github.com/open-edge-platform/edge-ai-libraries|v2026.3.0|edge-ai-libraries\nhttps://github.com/open-edge-platform/metro-ai-suite|v2026.3.0|metro-ai-suite\nhttps://github.com/open-edge-platform/scenescape|2026.3.0|scenescape'
       ;;
     metro-visual-ai-demo-kit.sh)
       expected_name="Metro Visual AI Demo Kit"
-      expected_repos="https://github.com/open-edge-platform/metro-ai-suite|v2026.3.0-rc3|metro-ai-suite"
+      expected_repos="https://github.com/open-edge-platform/metro-ai-suite|v2026.3.0|metro-ai-suite"
       ;;
     uav-mission-compute-sdk.sh)
       expected_name="UAV Mission Compute SDK"
-      expected_repos="https://github.com/open-edge-platform/federal-and-aerospace-ai-suite|v2026.3.0-rc3|federal-and-aerospace-ai-suite"
+      expected_repos="https://github.com/open-edge-platform/federal-and-aerospace-ai-suite|v2026.3.0|federal-and-aerospace-ai-suite"
       ;;
     *)
       fail "Unexpected installer: ${name}"
