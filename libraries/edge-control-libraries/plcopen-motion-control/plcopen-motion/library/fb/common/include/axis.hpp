@@ -88,6 +88,10 @@ public:
 
   virtual void setNodeQueueSize(mcUSINT size);
 
+  // Unrecoverable position-planner failures terminate the FB with
+  // an error and attempt a controlled stop. If that stop cannot be generated
+  // or violates an axis limit, an axis fault is raised; independent machine
+  // safety measures remain responsible for handling that fault.
   virtual void runCycle();
   virtual void runCycle(double pos, double vel);
 

@@ -82,6 +82,9 @@ public:
   mcBOOL isAborted();
   mcBOOL isError();
   mcBOOL isStoppingOnError() const;
+  MC_ERROR_CODE getFailedStopError() const;
+  void getLastCommandState(mcLREAL& position, mcLREAL& velocity,
+                           mcLREAL& acceleration) const;
   mcBOOL isGearSynchronized() const;
   void rebaseErrorStop(mcLREAL position, mcLREAL velocity,
                        mcLREAL acceleration);
@@ -165,7 +168,7 @@ protected:
 
 private:
   void copyMemberVar(const ExecutionNode& node);
-  void startGearInPosErrorStop(MC_ERROR_CODE error_code);
+  void startErrorStop(MC_ERROR_CODE error_code);
   void runErrorStop();
 };
 

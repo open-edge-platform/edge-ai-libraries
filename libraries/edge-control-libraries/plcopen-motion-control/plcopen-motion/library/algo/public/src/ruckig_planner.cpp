@@ -18,6 +18,9 @@ namespace trajectory_processing
 {
 RTmotion::MC_ERROR_CODE RuckigPlanner::plan()
 {
+  waypoint_error_ = mcErrorCodeGood;
+  position_scale_ = 1.0;
+  otg_.reset();
   signTransforms(condition_);
   input_.control_interface = ruckig::ControlInterface::Position;
   input_.min_acceleration.reset();
@@ -73,12 +76,42 @@ RTmotion::MC_ERROR_CODE RuckigPlanner::trackVelocity(double delta_time,
 
 double* RuckigPlanner::getWaypoint(double t)
 {
-  otg_.update(input_, output_);
-  point_[mcPositionId]     = output_.new_position[0];
-  point_[mcSpeedId]        = output_.new_velocity[0];
-  point_[mcAccelerationId] = output_.new_acceleration[0];
+  if (waypoint_error_ != mcErrorCodeGood)
+    return point_;
+  auto result = otg_.update(input_, output_);
+  if (result == ruckig::Result::ErrorExecutionTimeCalculation &&
+      position_scale_ == 1.0)
+  {
+    // Change only the length unit, not the clock or the physical trajectory.
+    // Keep Ruckig in these units until the next position plan.
+    position_scale_ = 0.001;
+    for (auto* quantity :
+         { &input_.current_position, &input_.current_velocity,
+           &input_.current_acceleration, &input_.target_position,
+           &input_.target_velocity, &input_.target_acceleration,
+           &input_.max_velocity, &input_.max_acceleration, &input_.max_jerk })
+      (*quantity)[0] *= position_scale_;
+    otg_.reset();
+    result = otg_.update(input_, output_);
+  }
+  if (result < 0)
+  {
+    waypoint_error_          = result == ruckig::Result::ErrorInvalidInput ?
+                                   mcErrorCodeScurveInvalidInput :
+                                   mcErrorCodeScurveNotFeasible;
+    point_[mcPositionId]     = input_.current_position[0] / position_scale_;
+    point_[mcSpeedId]        = input_.current_velocity[0] / position_scale_;
+    point_[mcAccelerationId] = input_.current_acceleration[0] / position_scale_;
+    point_[mcJerkId]         = 0;
+    pointSignTransform(point_);
+    return point_;
+  }
+  point_[mcPositionId]     = output_.new_position[0] / position_scale_;
+  point_[mcSpeedId]        = output_.new_velocity[0] / position_scale_;
+  point_[mcAccelerationId] = output_.new_acceleration[0] / position_scale_;
   point_[mcJerkId] =
-      (output_.new_acceleration[0] - input_.current_acceleration[0]) * t;
+      (output_.new_acceleration[0] - input_.current_acceleration[0]) * t /
+      position_scale_;
 
   input_.current_position     = output_.new_position;
   input_.current_velocity     = output_.new_velocity;
@@ -91,6 +124,11 @@ double* RuckigPlanner::getWaypoint(double t)
   pointSignTransform(point_);
 
   return point_;
+}
+
+RTmotion::MC_ERROR_CODE RuckigPlanner::getWaypointError() const
+{
+  return waypoint_error_;
 }
 
 void RuckigPlanner::setFrequency(double f)
