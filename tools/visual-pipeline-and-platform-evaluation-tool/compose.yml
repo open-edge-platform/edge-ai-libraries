@@ -86,6 +86,10 @@ x-vippet: &vippet
     MODEL_DOWNLOAD_URL: ${MODEL_DOWNLOAD_URL:-http://model-download:8000}
     AUDIO_ANALYZER_URL: http://audio-analyzer:8010
     TEXT_TO_SPEECH_URL: http://text-to-speech:8011
+    # OpenVINO Model Server for the Chatbot pipeline. vippet writes the OVMS
+    # config into OVMS_CONFIG_DIR; OVMS reads models from the same MODELS_PATH.
+    OVMS_URL: http://ovms:8000
+    OVMS_CONFIG_DIR: /ovms-config
     # sensor-manager runs with host networking (ONVIF WS-Discovery), so it is
     # reached through the host gateway instead of the compose network.
     SENSOR_MANAGER_URL: ${SENSOR_MANAGER_URL:-http://host.docker.internal:${SENSOR_MANAGER_PORT:-8090}}
@@ -94,10 +98,10 @@ x-vippet: &vippet
     DB_ECHO: "false"
     http_proxy: ${http_proxy}
     https_proxy: ${https_proxy}
-    no_proxy: "${no_proxy:+${no_proxy},}mediamtx,metrics-manager,model-download,host.docker.internal,dlstreamer-pipeline-server,audio-analyzer,text-to-speech"
+    no_proxy: "${no_proxy:+${no_proxy},}mediamtx,metrics-manager,model-download,host.docker.internal,dlstreamer-pipeline-server,audio-analyzer,text-to-speech,ovms"
     HTTP_PROXY: ${http_proxy}
     HTTPS_PROXY: ${https_proxy}
-    NO_PROXY: "${no_proxy:+${no_proxy},}mediamtx,metrics-manager,model-download,host.docker.internal,dlstreamer-pipeline-server,audio-analyzer,text-to-speech"
+    NO_PROXY: "${no_proxy:+${no_proxy},}mediamtx,metrics-manager,model-download,host.docker.internal,dlstreamer-pipeline-server,audio-analyzer,text-to-speech,ovms"
   extra_hosts:
     - "host.docker.internal:host-gateway"
   device_cgroup_rules:
@@ -116,6 +120,7 @@ x-vippet: &vippet
     - ./shared/scripts/:/scripts
     - ./shared/metadata/:/metadata
     - ./shared/db:/db
+    - ./shared/ovms:/ovms-config
 
 services:
   vippet-ui:
@@ -272,6 +277,36 @@ services:
     container_name: vippet
     ports:
       - "7860:7860"
+  # OpenVINO Model Server for the Chatbot pipeline. vippet selects the served
+  # LLM and device by rewriting /ovms-config/config.json, which OVMS polls.
+  # Models come from the model-download output (MODELS_PATH), read-only.
+  ovms:
+    image: ${OVMS_IMAGE:-docker.io/openvino/model_server:2026.5.0-gpu}
+    container_name: ovms
+    init: true
+    restart: unless-stopped
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
+    ports:
+      - "${OVMS_REST_PORT:-8012}:8000"
+    entrypoint: [ "/bin/sh", "-c" ]
+    command:
+      - >-
+        test -f /ovms-config/config.json || echo '{"model_config_list": [], "mediapipe_config_list": []}' > /ovms-config/config.json;
+        exec /ovms/bin/ovms --rest_port 8000 --config_path /ovms-config/config.json --file_system_poll_wait_seconds 1 --log_level INFO
+    environment:
+      http_proxy: ${http_proxy:-}
+      https_proxy: ${https_proxy:-}
+      no_proxy: "${no_proxy:+${no_proxy},}localhost,127.0.0.1,vippet"
+    volumes:
+      - ./shared/models/:/models:ro
+      - ./shared/ovms:/ovms-config
+    healthcheck:
+      test: [ "CMD", "curl", "--noproxy", "*", "--fail", "--silent", "--output", "/dev/null", "http://localhost:8000/v2/health/live" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
   # One-shot: copies the custom GStreamer elements shipped in the vippet image
   # (vippet/gst_plugins/) into the vippet-gst-plugins volume, which the server
   # loads. The copy always matches the vippet image in use, also for published

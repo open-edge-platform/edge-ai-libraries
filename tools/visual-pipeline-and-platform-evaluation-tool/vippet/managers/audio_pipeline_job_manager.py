@@ -175,6 +175,8 @@ class AudioPipelineJobManager:
             raise AudioPipelineNotFoundError(
                 f"Audio pipeline '{pipeline_id}' not found."
             )
+        if pipeline.operation is InternalAudioPipelineOperation.CHATBOT:
+            raise AudioPipelineError("Chatbot pipelines run through the chat API.")
         if pipeline.operation is not InternalAudioPipelineOperation.TEXT_TO_SPEECH and (
             input_text is not None or voice is not None
         ):

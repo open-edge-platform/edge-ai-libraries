@@ -34,6 +34,7 @@ from managers.model_manager import ModelManager
 from managers.pipeline_manager import PipelineManager
 from managers.pipeline_template_manager import PipelineTemplateManager
 from models import SupportedModelsManager
+from ovms_chat import ensure_ovms_config
 from pipeline_events import remove_event_folders
 from videos import VideosManager
 
@@ -127,6 +128,13 @@ def _initialize_in_background(app: FastAPI) -> None:
         else:
             app.state.voice_available = True
 
+        try:
+            ensure_ovms_config()
+        except OSError:
+            logger.exception(
+                "Unable to create the OVMS configuration; Chatbot is disabled"
+            )
+
         # Initialize ImagesManager - ensures the uploaded image-set
         # root directory exists with the right permissions before any
         # request hits POST /images/upload.
@@ -166,6 +174,7 @@ def register_routers(app: FastAPI) -> None:
     # Import routers here to avoid early initialization of VideosManager
     from api.routes import (
         benchmarks,
+        chat,
         convert,
         devices,
         images,
@@ -182,6 +191,7 @@ def register_routers(app: FastAPI) -> None:
 
     # Include routers from different modules
     app.include_router(benchmarks.router, prefix="/benchmarks", tags=["benchmarks"])
+    app.include_router(chat.router, prefix="/chat", tags=["chat"])
     app.include_router(convert.router, prefix="/convert", tags=["convert"])
     app.include_router(devices.router, prefix="/devices", tags=["devices"])
     app.include_router(jobs.router, prefix="/jobs", tags=["jobs"])

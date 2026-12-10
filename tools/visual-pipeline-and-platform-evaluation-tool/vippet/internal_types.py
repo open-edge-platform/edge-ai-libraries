@@ -85,6 +85,7 @@ class InternalAudioPipelineOperation(str, Enum):
 
     SPEECH_TO_TEXT = "speech_to_text"
     TEXT_TO_SPEECH = "text_to_speech"
+    CHATBOT = "chatbot"
 
 
 class InternalSpeechVoice(str, Enum):
@@ -119,6 +120,11 @@ class InternalAudioPipelineDefaults:
     language: str | None = None
     text: str | None = None
     voice: InternalSpeechVoice | None = None
+    model: str | None = None
+    system_prompt: str | None = None
+    temperature: float | None = None
+    top_p: float | None = None
+    max_tokens: int | None = None
 
 
 @dataclass(frozen=True)

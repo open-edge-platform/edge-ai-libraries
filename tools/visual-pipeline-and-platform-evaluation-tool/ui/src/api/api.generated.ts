@@ -2,6 +2,7 @@ import { apiSlice as api } from "./apiSlice";
 export const addTagTypes = [
   "health",
   "benchmarks",
+  "chat",
   "convert",
   "devices",
   "jobs",
@@ -94,6 +95,48 @@ const injectedRtkApi = api
           url: `/benchmarks/${queryArg.suiteSlug}/run/${queryArg.runId}/test/${queryArg.testRunId}`,
         }),
         providesTags: ["benchmarks"],
+      }),
+      listModelsChatModelsGet: build.query<
+        ListModelsChatModelsGetApiResponse,
+        ListModelsChatModelsGetApiArg
+      >({
+        query: () => ({ url: `/chat/models` }),
+        providesTags: ["chat"],
+      }),
+      loadModelChatServablePost: build.mutation<
+        LoadModelChatServablePostApiResponse,
+        LoadModelChatServablePostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/chat/servable`,
+          method: "POST",
+          body: queryArg.chatServableRequest,
+        }),
+        invalidatesTags: ["chat"],
+      }),
+      getModelStatusChatServableGet: build.query<
+        GetModelStatusChatServableGetApiResponse,
+        GetModelStatusChatServableGetApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/chat/servable`,
+          params: {
+            model_id: queryArg.modelId,
+            device: queryArg.device,
+          },
+        }),
+        providesTags: ["chat"],
+      }),
+      createChatCompletionChatCompletionsPost: build.mutation<
+        CreateChatCompletionChatCompletionsPostApiResponse,
+        CreateChatCompletionChatCompletionsPostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/chat/completions`,
+          method: "POST",
+          body: queryArg.chatCompletionRequest,
+        }),
+        invalidatesTags: ["chat"],
       }),
       toGraph: build.mutation<ToGraphApiResponse, ToGraphApiArg>({
         query: (queryArg) => ({
@@ -788,6 +831,25 @@ export type GetBenchmarkTestRunByIdApiArg = {
   runId: number;
   testRunId: number;
 };
+export type ListModelsChatModelsGetApiResponse =
+  /** status 200 Successful Response */ ChatModelResponse[];
+export type ListModelsChatModelsGetApiArg = void;
+export type LoadModelChatServablePostApiResponse =
+  /** status 202 Successful Response */ ChatServableStatusResponse;
+export type LoadModelChatServablePostApiArg = {
+  chatServableRequest: ChatServableRequest;
+};
+export type GetModelStatusChatServableGetApiResponse =
+  /** status 200 Successful Response */ ChatServableStatusResponse;
+export type GetModelStatusChatServableGetApiArg = {
+  modelId: string;
+  device: "CPU" | "GPU" | "NPU";
+};
+export type CreateChatCompletionChatCompletionsPostApiResponse =
+  /** status 200 OpenAI-compatible stream of chat completion chunks */ string;
+export type CreateChatCompletionChatCompletionsPostApiArg = {
+  chatCompletionRequest: ChatCompletionRequest;
+};
 export type ToGraphApiResponse =
   /** status 200 Conversion successful */ PipelineGraphResponse;
 export type ToGraphApiArg = {
@@ -1346,6 +1408,58 @@ export type BenchmarkTestCaseRunDetails = {
   pipeline_id: string;
   test_case: BenchmarkTestCase;
   suite: BenchmarkSuiteRef;
+};
+export type ChatModelResponse = {
+  /** Model directory relative to the models directory. */
+  id: string;
+  /** Model name derived from the directory layout. */
+  name: string;
+  /** Weight precision. */
+  precision?: string | null;
+  /** Where the model files came from. */
+  source: "model-download" | "huggingface" | "other";
+};
+export type ChatServableState =
+  | "NOT_LOADED"
+  | "LOADING"
+  | "AVAILABLE"
+  | "FAILED"
+  | "UNAVAILABLE";
+export type ChatServableStatusResponse = {
+  /** Model id. */
+  model_id: string;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+  /** Servable name used in OVMS. */
+  servable: string;
+  /** Servable state. */
+  state: ChatServableState;
+  /** Error reported by OVMS. */
+  error?: string | null;
+};
+export type ChatServableRequest = {
+  /** Model id. */
+  model_id: string;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+};
+export type ChatMessage = {
+  /** Author role. */
+  role: "system" | "user" | "assistant";
+  /** Message text. */
+  content: string;
+};
+export type ChatCompletionRequest = {
+  /** Model id. */
+  model_id: string;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+  /** Conversation, oldest first. */
+  messages: ChatMessage[];
+  temperature?: number;
+  top_p?: number;
+  max_tokens?: number;
+  enable_thinking?: boolean;
 };
 export type Node = {
   id: string;
@@ -2146,6 +2260,16 @@ export type AudioPipelineDefaultsResponse = {
   text?: string | null;
   /** Default speech synthesis voice. */
   voice?: string | null;
+  /** Default chatbot model name. */
+  model?: string | null;
+  /** Default chatbot system prompt. */
+  system_prompt?: string | null;
+  /** Default chatbot sampling temperature. */
+  temperature?: number | null;
+  /** Default chatbot nucleus sampling probability. */
+  top_p?: number | null;
+  /** Default chatbot response length limit. */
+  max_tokens?: number | null;
 };
 export type AudioPipelineResponse = {
   /** Pipeline identifier used when starting a run. */
@@ -2156,8 +2280,8 @@ export type AudioPipelineResponse = {
   description: string;
   /** Pipeline category, always audio. */
   type: "audio";
-  /** Speech conversion operation. */
-  operation: "speech_to_text" | "text_to_speech";
+  /** Conversational AI operation. */
+  operation: "speech_to_text" | "text_to_speech" | "chatbot";
   /** Tags used to categorize the pipeline. */
   tags: string[];
   /** Optional Base64-encoded pipeline thumbnail. */
@@ -2217,6 +2341,12 @@ export const {
   useLazyGetBenchmarkSuiteRunByIdQuery,
   useGetBenchmarkTestRunByIdQuery,
   useLazyGetBenchmarkTestRunByIdQuery,
+  useListModelsChatModelsGetQuery,
+  useLazyListModelsChatModelsGetQuery,
+  useLoadModelChatServablePostMutation,
+  useGetModelStatusChatServableGetQuery,
+  useLazyGetModelStatusChatServableGetQuery,
+  useCreateChatCompletionChatCompletionsPostMutation,
   useToGraphMutation,
   useToDescriptionMutation,
   useGetDevicesQuery,

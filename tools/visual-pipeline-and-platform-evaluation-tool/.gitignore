@@ -15,6 +15,7 @@ shared/model-download/cache/*
 shared/db/*
 shared/audio/input/*
 shared/audio/output/*
+shared/ovms/
 # Make-generated sentinels (see Makefile: ENV_DIRS_SENTINEL,
 # TEST_IMAGE_SENTINEL, UI_*_SENTINEL). Kept under shared/ so they are also
 # out of the Docker build context via the `shared` entry in .dockerignore.
