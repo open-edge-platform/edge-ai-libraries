@@ -98,9 +98,9 @@ class InfluxDB3Backend:
         base_name = plugin_name.removesuffix("_batch") if is_batch else plugin_name
         trigger_name = plugin_name
         alternate_name = base_name if is_batch else f"{base_name}_batch"
-        trigger_specification = os.getenv("INFLUXDB3_TRIGGER_SPEC") or (
-            "every:3m" if is_batch else "table:point_data"
-        )
+        trigger_specification = "every:3m" if is_batch else os.getenv(
+            "INFLUXDB3_TRIGGER_SPEC"
+        ) or "table:point_data"
         sample_app = sample_app or os.getenv("SAMPLE_APP", plugin_name)
         package_path = "plugin"
         plugin_filename = f"{sample_app}/{package_path}"
