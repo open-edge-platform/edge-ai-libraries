@@ -10,6 +10,8 @@ debian_40_install_intel_edge_graphics_driver () {
   if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
     echo "Intel edge graphics driver is installed" >&2
   else
+    configure_kernel_module_essential_debian "$@"
+
     echo "@@STEP Cloning repository"
     ensure_git_export "$workspace" "$version" "$repository"
  
@@ -23,27 +25,31 @@ debian_40_install_intel_edge_graphics_driver () {
     echo "@@STEP Linking firmware"
     configure_intel_edge_graphics_driver_firmware
 
+    if ! verify_intel_edge_graphics_driver_bound; then
+      echo "@@STEP Installing kernel args"
+      ensure_grub_set_kernel_args $driver_name GRUB_CMDLINE_LINUX modprobe.blacklist=xe,i915 video=efifb:off
+      configure_reboot "$@"
+      install_reboot "CONSOLE WILL BE BLACK AFTER REBOOT." "LOGIN BACK VIA SSH ONLY."
+    fi
+
     verify_intel_edge_graphics_driver_build
   fi
 
-  echo "workspace: ${workspace/"$HOME"/"~"}"
-  echo "@@HIGHLIGHT workspace: ${workspace/"$HOME"/"~"}"
+  local workspace1="${workspace/"$HOME"/"~"}"
+  echo "workspace: $workspace1"
+  echo "@@HIGHLIGHT workspace: $workspace1"
 
   configure_intel_edge_graphics_driver_service
   if verify_intel_edge_graphics_driver_bound; then
+    echo "@@STEP Binding $driver_name to display"
     ensure_sudo systemctl restart $driver_name-port-scan.service
-    echo "$installer_name start --$driver_name to benchmark $driver_name"
-    echo "$installer_name remove --$driver_name to restore"
-    echo "@@HIGHLIGHT $installer_name start --$driver_name"
-  else
-    ensure_grub_set_kernel_args $driver_name GRUB_CMDLINE_LINUX modprobe.blacklist=xe,i915 video=efifb:off
-    configure_reboot
-    ensure_prop set installed/reboot/message "$(printf "CONSOLE WILL BE BLACK AFTER REBOOT.\nLOGIN BACK VIA SSH ONLY.\n")" --create  
-    install_reboot
+    
+    echo "$installer_name start to benchmark $driver_name"
+    echo "$installer_name remove to restore"
+    echo "@@HIGHLIGHT $installer_name start"
   fi
 
-  echo "@@HIGHLIGHT $installer_name remove --$driver_name"
-  echo "@@FOCUS intel_edge_graphics_driver"
+  echo "@@HIGHLIGHT $installer_name remove"
 }
 
 debian_40_start_intel_edge_graphics_driver () {
@@ -52,8 +58,8 @@ debian_40_start_intel_edge_graphics_driver () {
   if verify_intel_edge_graphics_driver_bound; then
     ensure_sudo "$workspace"/test/iegd_mm_benchmark
   else
-    echo "$driver_name is not bound to any display device." >&2
-    echo "Reboot and logon via ssh. Then rerun $installer_name resume" >&2
+    echo "$driver_name is not bound to any display." >&2
+    echo "$installer_name install intel_edge_graphics_driver --reinstall" >&2
     return 3
   fi
 }

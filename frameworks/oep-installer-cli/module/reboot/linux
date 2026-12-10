@@ -24,10 +24,7 @@ install_reboot () {
   echo "@@ATTENTION SYSTEM REBOOT REQUIRED"
   echo "@@ATTENTION @@BR"
   
-  local messages=()
-  mapfile -t messages < <(ensure_prop get installed/reboot/message)
-  ensure_prop remove installed/reboot/message > /dev/null
-  (( ${#messages[@]} == 0 )) || printf "@@ATTENTION %s\n" "${messages[@]}"
+  (( ${#@} == 0 )) || printf "@@ATTENTION %s\n" "$@"
 
   echo "@@ATTENTION RERUN '$installer_name resume' AFTER SYSTEM IS BACK."
   echo "@@ATTENTION @@BR"
