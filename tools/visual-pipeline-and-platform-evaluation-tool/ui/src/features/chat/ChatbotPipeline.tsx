@@ -49,6 +49,7 @@ import { handleApiError } from "@/lib/apiUtils";
 import { cn } from "@/lib/utils";
 import { ChatMetrics, type ChatResponseMetrics } from "./ChatMetrics";
 import { streamChatCompletion } from "./chatStream";
+import { Markdown } from "./Markdown";
 
 const MAX_TOKENS_LIMIT = 8192;
 const STRESS_KEPT_ENTRIES = 20;
@@ -157,9 +158,7 @@ function AssistantContent({ content }: { content: string }) {
             </details>
           )
         ) : (
-          <p key={index} className="whitespace-pre-wrap break-words">
-            {part.text.replace(/^\s+/, "")}
-          </p>
+          <Markdown key={index} text={part.text} />
         ),
       )}
     </>
