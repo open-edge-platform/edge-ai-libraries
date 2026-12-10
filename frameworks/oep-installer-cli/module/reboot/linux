@@ -1,12 +1,11 @@
 
 configure_reboot () {
-  ensure_prop set installed/reboot/requested true --create
-  ensure_sudo true # make sure sudo is ready
+  ensure_prop set reboot_requested true --create
 }
 
 install_reboot () {
-  [ "$(ensure_prop get installed/reboot/requested)" = "true" ] || return 0
-  ensure_prop remove installed/reboot/requested
+  [ "$(ensure_prop get reboot_requested)" = "true" ] || return 0
+  ensure_prop remove reboot_requested
 
   subcommand_setup
   [ -x "$installer_bin" ] || {
