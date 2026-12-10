@@ -3050,25 +3050,31 @@ configure_intel_edge_graphics_driver_service_port_scan ()
         echo "$driver_name-port-scan: $ko not found" 1>&2;
         return 1
     };
-    local prev=0 line;
-    while read -r line; do
-        [[ "$line" != *" $driver_name: "* ]] || prev="$(echo "$line" | awk '{print $2*1}')";
-    done < <(dmesg);
-    local name;
+    local name line prev display device driver dp_training gmbus cur;
     for name in "$@";
     do
         echo "insmod $driver_name display0=$name,0.0,0,60" 1>&2;
         rmmod -f $driver_name 2> /dev/null || true;
+        prev=0;
+        while read -r line; do
+            [[ "$line" != *" $driver_name: "* ]] || prev="$(echo "$line" | awk '{print $2*1}')";
+        done < <(dmesg);
         insmod "$ko" "display0=$name,0,0,0,60";
         case "$name" in 
             DP*)
-                sleep 10
+                sleep 5;
+                dp_training=0
             ;;
             HDMI*)
-                sleep 5
+                sleep 2;
+                dp_training=1
             ;;
         esac;
-        local display=0 device=0 driver=0 dp_training=$([[ "$name" = DP* ]] && echo 1 || echo 0) gmbus=1 cur="$prev" start_time=$SECONDS;
+        display=0;
+        device=0;
+        driver=0;
+        gmbus=1;
+        cur="$prev";
         while read -r line; do
             [[ "$line" = *" $driver_name: "* ]] || continue;
             cur="$(echo "$line" | awk -v prev="$prev" '{t=$2*1;print t;exit (t>prev)?0:1}')" || continue;
@@ -3094,7 +3100,6 @@ configure_intel_edge_graphics_driver_service_port_scan ()
                 return 0
             };
         done < <(dmesg);
-        prev="$cur";
     done;
     echo "no usable display port and proto found" 1>&2;
     return 1
