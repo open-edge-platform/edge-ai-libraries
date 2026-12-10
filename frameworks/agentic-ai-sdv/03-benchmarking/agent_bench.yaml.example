@@ -1,0 +1,190 @@
+# Agent E2E benchmark config (Tier 2) — single source of truth for all scenarios.
+#
+# Run ALL scenarios in one shot (omit --scenario):
+#   ./run_agent_bench.sh --config agent_bench.yaml.example
+# Run ANY one (or a subset; --scenario is repeatable):
+#   ./run_agent_bench.sh --config agent_bench.yaml.example --scenario smoke_ping
+#   ./run_agent_bench.sh --config agent_bench.yaml.example --scenario code_repair --scenario ocr_batch
+#
+# While Hermes is down (validate config without calling the gateway):
+#   ./run_agent_bench.sh --config agent_bench.yaml.example --dry-run
+#   ./run_agent_bench.sh --config agent_bench.yaml.example --list-scenarios
+#
+# Copy to agent_bench.yaml to customize (that local copy is git-ignored).
+#
+# Scenarios below are grouped as:
+#   Core:          smoke_ping, ocr_batch, code_repair
+#   Tier 2 files:  csv_report, rename_refactor, meeting_ics,
+#                  pdf_summary, commit_message
+#
+# The Tier 2 file scenarios each work in a throwaway workspace under
+# runs/tier2/<id>/, rebuilt from fixtures/tier2/<id>/ by a setup hook before
+# every run. rename_refactor and meeting_ics have graders
+# (grade_rename_refactor.py, grade_meeting_ics.py); the others are reviewed by
+# hand. pdf_summary needs pdftotext (poppler-utils) on the Hermes host.
+
+defaults:
+  gateway_url: http://127.0.0.1:3001/v1
+  reps: 1
+  cooldown_sec: 10
+  # Cap per matrix cell (agent may multi-turn). Use BENCH_AGENT_TIMEOUT to override globally.
+  timeout_sec: 180
+
+scenarios:
+  # ------------------------------------------------------------------ Core ---
+  - id: smoke_ping
+    enabled: true
+    description: Quick gateway E2E check (no tools) — use this first after bringing Hermes up
+    messages:
+      - role: user
+        content: |
+          Can you reply with exactly the single word BENCH_OK? Please do not use any tools.
+    matrix: {}
+
+  - id: ocr_batch
+    enabled: true
+    description: |
+      OCR via tesseract in the shell (same style as manual Hermes chat).
+      Matrix n_images limits how many files the harness selects for reporting;
+      the prompt asks to OCR the whole image directory.
+    messages:
+      - role: user
+        content: |
+          Can you help to use tesseract command to OCR all images under {image_dir}
+          If you run multiple files in parallel, please use about {cpu_threads} worker(s).
+          Return the extracted text grouped by filename when you are done.
+    fixtures:
+      image_dir: fixtures/ocr/images
+    matrix:
+      n_images: [1]
+      cpu_threads: [1]
+
+  - id: code_repair
+    enabled: true
+    description: |
+      Local repo bugfix via shell/git/pytest in Hermes; slow on first run.
+      The setup hook rebuilds a fresh local git repo (seeded bug on `main`)
+      before every run, so each run starts from the identical failing state
+      with no manual reset. The pristine template lives at
+      fixtures/code_repair/<repo_profile>/; the agent works in a throwaway
+      copy under runs/code_repair/ (already git-ignored).
+    # Generous cap: Hermes installs pytest fresh each run before fixing the bug.
+    timeout_sec: 600
+    # Runs before each matrix run. Rebuilds {repo_path} from the pristine
+    # template so `main` always holds the seeded bug and no fix branches leak
+    # between runs.
+    setup:
+      command: ["bash", "fixtures/code_repair/reset_repo.sh",
+                "fixtures/code_repair/{repo_profile}", "{repo_path}"]
+    messages:
+      - role: user
+        file: agent_scenarios/code_repair_user.md
+    fixtures:
+      repo_profile: small
+      repo_dir: runs/code_repair/small
+    matrix:
+      cpu_threads: [4]
+
+  # ---------------------------------------------------------- Tier 2 files ---
+  - id: csv_report
+    enabled: true
+    description: |
+      CSV analysis: five filter/aggregate questions over a synthetic
+      1,000-row city dataset, answered in a Markdown report. Offline; needs
+      only Hermes shell/file tools. The setup hook rebuilds a fresh workspace
+      seeded with cities.csv before every run. Not auto-scored — compare
+      runs/tier2/csv_report/city_report.md with
+        python3 fixtures/tier2/gen_cities_csv.py --answers
+    # Headroom: multi-turn CSV analysis can take ~3 min under load.
+    timeout_sec: 300
+    setup:
+      command: ["bash", "fixtures/tier2/seed_workspace.sh",
+                "{workspace_dir}", "fixtures/tier2/csv_report"]
+    messages:
+      - role: user
+        file: agent_scenarios/tier2/csv_report.md
+    fixtures:
+      workspace_dir: runs/tier2/csv_report
+      workspace_template: fixtures/tier2/csv_report
+    matrix: {}
+
+  - id: rename_refactor
+    enabled: true
+    description: |
+      Multi-file refactor: rename parse_can_frame -> decode_can_frame across
+      four Python modules (definition, from-imports, aliased import,
+      module-attribute calls, comments, docstrings, strings) without other
+      edits. Offline; needs only Hermes file tools. The setup hook rebuilds a
+      fresh workspace before every run. Grade with:
+        python3 grade_rename_refactor.py runs/tier2/rename_refactor
+    timeout_sec: 120
+    setup:
+      command: ["bash", "fixtures/tier2/seed_workspace.sh",
+                "{workspace_dir}", "fixtures/tier2/rename_refactor"]
+    messages:
+      - role: user
+        file: agent_scenarios/tier2/rename_refactor.md
+    fixtures:
+      workspace_dir: runs/tier2/rename_refactor
+      workspace_template: fixtures/tier2/rename_refactor
+    matrix: {}
+
+  - id: meeting_ics
+    enabled: true
+    description: |
+      Calendar booking: write an iCalendar file for a 45-minute meeting
+      "next Thursday at 10:30" with two attendees, a location and a note.
+      Offline; needs only Hermes file tools. The setup hook rebuilds an empty
+      workspace before every run. Grade with:
+        python3 grade_meeting_ics.py runs/tier2/meeting_ics
+    timeout_sec: 120
+    setup:
+      command: ["bash", "fixtures/tier2/seed_workspace.sh", "{workspace_dir}"]
+    messages:
+      - role: user
+        file: agent_scenarios/tier2/meeting_ics.md
+    fixtures:
+      workspace_dir: runs/tier2/meeting_ics
+    matrix: {}
+
+  - id: pdf_summary
+    enabled: true
+    description: |
+      PDF reading: explain a research paper ("Attention Is All You Need",
+      arXiv:1706.03762, see fixtures/tier2/NOTICE.md) to a six-year-old in
+      200-400 words. Prerequisite: pdftotext (poppler-utils) on the Hermes
+      host. The setup hook rebuilds a fresh workspace seeded with the PDF
+      before every run. Not auto-scored — review
+      runs/tier2/pdf_summary/kid_summary.txt by hand.
+    timeout_sec: 300
+    setup:
+      command: ["bash", "fixtures/tier2/seed_workspace.sh",
+                "{workspace_dir}", "fixtures/tier2/pdf_summary"]
+    messages:
+      - role: user
+        file: agent_scenarios/tier2/pdf_summary.md
+    fixtures:
+      workspace_dir: runs/tier2/pdf_summary
+      workspace_template: fixtures/tier2/pdf_summary
+    matrix: {}
+
+  - id: commit_message
+    enabled: true
+    description: |
+      Writing: turn a unified diff (OTA download retry change) into a
+      Conventional Commit message. Offline; needs only Hermes shell/file
+      tools. The setup hook rebuilds a fresh workspace seeded with the diff
+      before every run. Not auto-scored — score
+      runs/tier2/commit_message/commit_message.txt with
+      docs/commit-message-rubric.md.
+    timeout_sec: 120
+    setup:
+      command: ["bash", "fixtures/tier2/seed_workspace.sh",
+                "{workspace_dir}", "fixtures/tier2/commit_message"]
+    messages:
+      - role: user
+        file: agent_scenarios/tier2/commit_message.md
+    fixtures:
+      workspace_dir: runs/tier2/commit_message
+      workspace_template: fixtures/tier2/commit_message
+    matrix: {}
