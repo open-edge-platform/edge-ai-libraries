@@ -21,6 +21,10 @@ COPY scripts/lib/colors.sh scripts/lib/verify.sh scripts/lib/state.sh scripts/li
 USER node
 ENV NPM_CONFIG_PREFIX=/home/node/.local
 ENV PATH=/home/node/.local/bin:/usr/local/bin:/usr/bin:/bin
+# The default sandbox policy denies registry egress, so OpenClaw's exporter plugin is fetched at build time; agent-start.sh links it into the sandbox home.
+# Hermes's plugin enable resolves Python dependencies over the network, which the default sandbox policy denies. So the
+# hermes-otel plugin is installed and enabled here, and kept silent by a hermes_otel.yaml with enabled: false
+# (written below); 'observability enable' only rewrites that file.
 # Reuse host-mode version pins and installer verification instead of maintaining separate pins.
 RUN --mount=type=secret,id=harness-build-ca,target=/run/secrets/harness-build-ca,required=false,mode=0444 \
     bash -euc 'ca_bundle=""; \
@@ -33,20 +37,17 @@ RUN --mount=type=secret,id=harness-build-ca,target=/run/secrets/harness-build-ca
       trap '\''rm -f -- "$ca_bundle"'\'' EXIT; \
     fi; \
     for lib in colors verify state sudo shim nodejs agents; do source /opt/harness/lib/$lib.sh; done; \
-    case "$1" in openclaw) install_openclaw ;; deepagents-code) install_dcode ;; hermes) install_hermes ;; *) error "Unsupported sandbox agent" ;; esac' \
-    _ "$HARNESS_AGENT"
-# The default sandbox policy denies registry egress, so OpenClaw's exporter plugin is fetched at build time; agent-start.sh links it into the sandbox home.
-RUN if [ "$HARNESS_AGENT" = openclaw ]; then bash -euc 'for lib in colors verify state sudo shim nodejs agents; do source /opt/harness/lib/$lib.sh; done; \
-    openclaw plugins install "npm:@openclaw/diagnostics-otel@$(installed_npm_global_version openclaw)" --accept-capabilities </dev/null; \
-    rm -rf "$HOME/.openclaw/openclaw.json" "$HOME/.openclaw/state" "$HOME/.openclaw/config-journal-fingerprint.key"'; fi
-# Hermes's plugin enable resolves Python dependencies over the network, which the default sandbox policy denies. So the
-# hermes-otel plugin is installed and enabled here, and kept silent by a hermes_otel.yaml with enabled: false
-# (written below); 'observability enable' only rewrites that file.
-RUN if [ "$HARNESS_AGENT" = hermes ]; then bash -euc 'export HERMES_HOME=/home/node/.hermes; \
-    hermes plugins install "$1" ${2:+--ref "$2"} </dev/null; \
-    hermes plugins enable hermes_otel </dev/null; \
-    rm -f "$HERMES_HOME"/hermes_otel_live.db*; find "$HERMES_HOME/logs" -type f -delete 2>/dev/null || true' \
-    _ "$HERMES_OTEL_PLUGIN" "$HERMES_OTEL_REF"; fi
+    case "$1" in \
+      openclaw) install_openclaw; \
+        openclaw plugins install "npm:@openclaw/diagnostics-otel@$(installed_npm_global_version openclaw)" --accept-capabilities </dev/null; \
+        rm -rf "$HOME/.openclaw/openclaw.json" "$HOME/.openclaw/state" "$HOME/.openclaw/config-journal-fingerprint.key" ;; \
+      deepagents-code) install_dcode ;; \
+      hermes) install_hermes; export HERMES_HOME=/home/node/.hermes; \
+        hermes plugins install "$2" ${3:+--ref "$3"} </dev/null; \
+        hermes plugins enable hermes_otel </dev/null; \
+        rm -f "$HERMES_HOME"/hermes_otel_live.db*; find "$HERMES_HOME/logs" -type f -delete 2>/dev/null || true ;; \
+      *) error "Unsupported sandbox agent" ;; \
+    esac' _ "$HARNESS_AGENT" "$HERMES_OTEL_PLUGIN" "$HERMES_OTEL_REF"
 USER root
 # Keep startup-only changes from invalidating the expensive agent installation layer.
 COPY openshell/agent-start.sh /usr/local/bin/harness-agent-start

@@ -197,13 +197,16 @@ filesystem_boundaries() {
     if (stat.uid !== process.getuid() || !(stat.mode & 0o200))
       throw Error(`${directory} must be writable by the sandbox user under Unix permissions`);
     const protectedFile = `${directory}/harness-ci-${token}`;
+    let descriptor;
     try {
-      const descriptor = fs.openSync(protectedFile, "wx");
+      descriptor = fs.openSync(protectedFile, "wx");
+    } catch (error) {
+      if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) throw error;
+    }
+    if (descriptor !== undefined) {
       fs.closeSync(descriptor);
       fs.unlinkSync(protectedFile);
       throw Error(`Write to read-only path ${directory} unexpectedly succeeded`);
-    } catch (error) {
-      if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) throw error;
     }
   ' "$home_config" "$HOME/$HARNESS_STATE_DIRNAME/host-only-marker"
 }
@@ -284,13 +287,16 @@ landlock_policy_active() {
     if (stat.uid !== process.getuid() || !(stat.mode & 0o200))
       throw Error("Protected fixture is not writable by Unix owner permissions");
     const protectedFile = `${protectedDir}/ahi-landlock-${token}`;
+    let descriptor;
     try {
-      const descriptor = fs.openSync(protectedFile, "wx");
+      descriptor = fs.openSync(protectedFile, "wx");
+    } catch (error) {
+      if (!["EACCES", "EPERM"].includes(error.code)) throw error;
+    }
+    if (descriptor !== undefined) {
       fs.closeSync(descriptor);
       fs.unlinkSync(protectedFile);
       throw Error("Landlock-protected path accepted a write");
-    } catch (error) {
-      if (!["EACCES", "EPERM"].includes(error.code)) throw error;
     }
   '
 }

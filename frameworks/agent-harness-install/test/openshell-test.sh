@@ -480,14 +480,18 @@ build_network_case() {
     grep -Fxq -- --network "$args_file"
     grep -Fxq -- host "$args_file"
   else
-    ! grep -Fxq -- --network "$args_file"
+    refute grep -Fxq -- --network "$args_file"
   fi
   if [[ "$ca_mode" == enabled ]]; then
     grep -Fxq -- --secret "$args_file"
     grep -Fxq -- "id=harness-build-ca,src=$cert_file" "$args_file"
   else
-    ! grep -Fxq -- --secret "$args_file"
+    refute grep -Fxq -- --secret "$args_file"
   fi
+}
+build_network_rejects_unexpected_host() {
+  openshell_build_image() { docker build --network host --build-arg HERMES_OTEL_PLUGIN=test-plugin; }
+  expect_failure 'Expected failure' build_network_case unset default
 }
 
 provider_inference_boundary() {
@@ -753,6 +757,7 @@ run_case 'saved workspace overrides caller defaults for OpenShell commands' prof
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
 run_case 'new ownership profiles persist the selected workspace' profile_creation_persists_workspace
 run_case 'Docker build uses default networking by default' build_network_case unset default
+run_case 'default network test rejects an unexpected host-network flag' build_network_rejects_unexpected_host
 run_case 'Docker build can opt in to host networking' build_network_case host host
 run_case 'Docker build rejects invalid networking mode' expect_failure 'HARNESS_OPENSHELL_BUILD_NETWORK must be default or host' build_network_case invalid default
 run_case 'Docker build passes optional CA only as BuildKit secret' build_network_case unset default enabled
@@ -882,11 +887,92 @@ run_case 'OpenClaw smoke checks disable thinking' bash -c '
   grep -Fq -- "--thinking off" "$1"
   grep -Fq -- "--thinking off" "$2"
 ' _ "$SCRIPT_DIR/scripts/lib/agents.sh" "$SCRIPT_DIR/scripts/lib/openshell.sh"
+run_case 'protected write probes reject successful opens even when cleanup fails' node -e '
+  const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
+  const script = fs.readFileSync(`${process.argv[1]}/test/openshell-integration-test.sh`, "utf8");
+  for (const [start, end, pattern, readonlyError] of [
+    ["filesystem_boundaries() {", "sandbox_boundaries() {", /exec_in "\$agent" \/usr\/local\/bin\/node -e '\''([\s\S]*?)'\''/, true],
+    ["landlock_policy_active() {", "openclaw_uid_boundary() {", /exec_in openclaw \/usr\/local\/bin\/node -e '\''([\s\S]*?)'\''/, false]
+  ]) {
+    const body = script.split(start)[1]?.split(end)[0];
+    const match = body?.match(pattern);
+    assert.ok(match, "Missing protected write probe");
+    for (const scenario of ["denied", "allowed", "close", "unlink", ...(readonlyError ? ["readonly"] : [])]) {
+      const error = code => Object.assign(new Error(code), {code});
+      const mockFs = {
+        existsSync: () => false, writeFileSync: () => {}, readFileSync: () => "token",
+        statSync: () => ({uid: 1500, mode: 0o200}),
+        openSync: (path, flags) => {
+          if (flags !== "wx") return 1;
+          if (scenario === "denied") throw error("EACCES");
+          if (scenario === "readonly") throw error("EROFS");
+          return 2;
+        },
+        closeSync: descriptor => { if (descriptor === 2 && scenario === "close") throw error("EACCES"); },
+        unlinkSync: path => { if (path.startsWith("/opt/harness/") && scenario === "unlink") throw error("EPERM"); }
+      };
+      const context = {
+        require: name => name === "node:fs" ? mockFs : {randomBytes: () => ({toString: () => "token"})},
+        process: {getuid: () => 1500, argv: []}
+      };
+      if (scenario === "denied" || scenario === "readonly") assert.doesNotThrow(() => vm.runInNewContext(match[1], context));
+      else assert.throws(() => vm.runInNewContext(match[1], context), undefined, `${scenario} must fail`);
+    }
+  }
+' "$SCRIPT_DIR"
 run_case 'sandbox image build CA is optional and not persisted' node -e '
   const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
   const dockerfile=fs.readFileSync(`${root}/openshell/Dockerfile`,"utf8");
-  assert.match(dockerfile,/RUN --mount=type=secret,id=harness-build-ca/);
-  assert.match(dockerfile,/CURL_CA_BUNDLE="\$ca_bundle"/);
-  assert.match(dockerfile,/trap .*rm -f -- "\$ca_bundle"/);
+  const buildRun=dockerfile.match(/^RUN --mount=type=secret,id=harness-build-ca[^\n]*\\\n(?:[^\n]*\\\n)*[^\n]*/m)?.[0];
+  assert.ok(buildRun,"Missing secret-mounted build step");
+  assert.match(buildRun,/CURL_CA_BUNDLE="\$ca_bundle"/);
+  assert.match(buildRun,/trap .*rm -f -- "\$ca_bundle"/);
+  assert.match(buildRun,/openclaw plugins install/);
+  assert.match(buildRun,/hermes plugins install/);
+  assert.match(buildRun,/hermes plugins enable/);
 ' "$SCRIPT_DIR"
+run_case 'sandbox plugin builds share and clean up temporary CA trust' node -e '
+  const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
+  const {execFileSync} = require("node:child_process");
+  const dockerfile = fs.readFileSync(`${process.argv[1]}/openshell/Dockerfile`, "utf8");
+  const buildRun = dockerfile.match(/^RUN --mount=type=secret,id=harness-build-ca[^\n]*\\\n(?:[^\n]*\\\n)*[^\n]*/m)?.[0];
+  assert.ok(buildRun, "Missing secret-mounted build step");
+  const command = buildRun.replace(/^RUN --mount=\S+\s+/, "").replace(/\\\n/g, "")
+    .replaceAll("/run/secrets/harness-build-ca", "$STUB_ROOT/ca.pem")
+    .replaceAll("/opt/harness/lib/$lib.sh", "$STUB_ROOT/lib/$lib.sh")
+    .replaceAll("/home/node/.hermes", "$STUB_ROOT/home/.hermes");
+  const root = fs.mkdtempSync(path.join(process.argv[2], "ca-scope-"));
+  fs.mkdirSync(`${root}/lib`); fs.mkdirSync(`${root}/tmp`); fs.mkdirSync(`${root}/home/.hermes/logs`, {recursive: true});
+  for (const lib of ["colors", "verify", "state", "sudo", "shim", "nodejs", "agents"]) fs.writeFileSync(`${root}/lib/${lib}.sh`, "");
+  fs.writeFileSync(`${root}/lib/agents.sh`, [
+    `check_ca() { if [[ "$EXPECT_CA" == yes ]]; then`,
+    `  [[ -s "$SSL_CERT_FILE" && "$SSL_CERT_FILE" == "$NODE_EXTRA_CA_CERTS" ]]`,
+    `  grep -q TEST_CA "$SSL_CERT_FILE"`,
+    `else [[ -z "\${SSL_CERT_FILE:-}\${NODE_EXTRA_CA_CERTS:-}" ]]; fi; }`,
+    `install_openclaw() { check_ca; printf "install_openclaw\\n" >>"$CALL_LOG"; }`,
+    `install_dcode() { check_ca; printf "install_dcode\\n" >>"$CALL_LOG"; }`,
+    `install_hermes() { check_ca; printf "install_hermes\\n" >>"$CALL_LOG"; }`,
+    `installed_npm_global_version() { printf "1.0.0\\n"; }`,
+    `openclaw() { check_ca; printf "openclaw %s\\n" "$*" >>"$CALL_LOG"; }`,
+    `hermes() { check_ca; printf "hermes %s\\n" "$*" >>"$CALL_LOG"; }`
+  ].join("\n"));
+  for (const agent of ["openclaw", "hermes"]) for (const enabled of [false, true]) {
+    const cert = `${root}/ca.pem`, log = `${root}/calls`;
+    fs.rmSync(cert, {force: true}); fs.rmSync(log, {force: true});
+    if (enabled) fs.writeFileSync(cert, "TEST_CA\n");
+    const env = {...process.env, STUB_ROOT: root, HOME: `${root}/home`, TMPDIR: `${root}/tmp`,
+      CALL_LOG: log, EXPECT_CA: enabled ? "yes" : "no", HARNESS_AGENT: agent,
+      HERMES_OTEL_PLUGIN: "test-plugin", HERMES_OTEL_REF: "test-ref"};
+    for (const name of ["CURL_CA_BUNDLE", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "GIT_SSL_CAINFO"]) delete env[name];
+    execFileSync("bash", ["-euc", command], {env, stdio: "pipe"});
+    const calls = fs.readFileSync(log, "utf8");
+    if (agent === "openclaw") {
+      assert.match(calls, /install_openclaw/); assert.match(calls, /openclaw plugins install/);
+    } else {
+      assert.match(calls, /install_hermes/); assert.match(calls, /hermes plugins install test-plugin --ref test-ref/);
+      assert.match(calls, /hermes plugins enable hermes_otel/);
+    }
+    assert.deepEqual(fs.readdirSync(`${root}/tmp`), [], "Temporary CA bundle was not removed");
+  }
+' "$SCRIPT_DIR" "$TEST_ROOT"
 finish_tests
