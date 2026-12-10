@@ -4,7 +4,7 @@
 openapi: 3.0.3
 info:
   title: Stream Manager API
-  version: "RC-1-2026.03"
+  version: "2026.3.0"
   description: |
 
     Stream Manager attaches live sources, keeps a bounded per-stream buffer,
@@ -1265,6 +1265,6 @@ components:
           type: string
       example:
         status: ok
-        version: v0.1.0
+        version: "2026.3.0"
         build_number: '42'
         build_date: '2026-09-16T00:00:00+0000'

@@ -32,7 +32,7 @@ const (
 
 // These variables get updated while building the app
 var (
-	Version     string = "v0.0.1"
+	Version     string = "2026.3.0"
 	BuildDate   string = "NA"
 	BuildNumber string = "NA"
 )

@@ -219,7 +219,7 @@ Content-Type: application/json
 
 {
   "status": "ok",
-  "version": "v0.1.0",
+  "version": "2026.3.0",
   "build_number": "42",
   "build_date": "2026-09-16T00:00:00+0000"
 }

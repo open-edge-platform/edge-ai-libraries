@@ -43,6 +43,10 @@ Build the application binary:
 make build
 ```
 
+The build reports version `2026.3.0` by default. To set a different version,
+run `make build VERSION=<version>`. Use the same option with `make docker-build`
+to set the version in the image.
+
 Run the binary you just built:
 
 ```bash
@@ -71,7 +75,7 @@ Build the image:
 make docker-build
 ```
 
-The default image is `intel/stream-manager:2026.3.0-rc1`. To use a different image name or tag, run:
+The default image is `intel/stream-manager:2026.3.0`. To use a different image name or tag, run:
 
 ```bash
 make docker-build IMAGE=<your_image_name>:<tag>
@@ -97,7 +101,7 @@ make docker-run IMAGE=<your_image_name>:<tag>
 > [!NOTE]
 > `make docker-run` pulls the image if it is not present locally.
 > If you do not set `IMAGE`, it pulls and runs
-> the default image, `intel/stream-manager:2026.3.0-rc1`.
+> the default image, `intel/stream-manager:2026.3.0`.
 
 `make docker-run` publishes the container's port `8080` to a free host port.
 It prints the assigned port and the application and API documentation URLs after it starts.

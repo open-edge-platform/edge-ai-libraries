@@ -18,7 +18,7 @@ RUN printf '%s\n' 'This software is based in part on the work of the Independent
 FROM builder-base AS go-builder
 WORKDIR /app
 
-ARG VERSION=NA
+ARG VERSION=2026.3.0
 ARG BUILD_NUMBER=NA
 ARG BUILD_DATE=$(date '+%Y-%m-%dT%H:%M:%S%z')
 
