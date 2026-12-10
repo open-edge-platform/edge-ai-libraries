@@ -300,8 +300,61 @@ landlock_policy_active() {
     }
   '
 }
+openclaw_uid_tool() {
+  local attempt token marker prompt agent_output result agent_rc trace_rc
+  for attempt in 1 2 3; do
+    token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+    marker="/sandbox/ahi-uid-${token}"
+    prompt="Use the exec tool to run exactly this shell command: /usr/bin/cat /proc/self/status > '$marker'. Then reply done."
+    if agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
+      --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 \
+      2>"$TEST_ROOT/uid-agent-${token}.stderr")"; then
+      :
+    else
+      agent_rc=$?
+      printf 'OpenClaw UID tool invocation failed (exit %s). stderr:\n' "$agent_rc" >&2
+      cat "$TEST_ROOT/uid-agent-${token}.stderr" >&2
+      return 1
+    fi
+    if node -e '
+      const run=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+      if(run.status!=="ok") throw Error("OpenClaw agent turn failed");
+      const summary=run.result?.meta?.toolSummary;
+      if(summary?.failures>0) throw Error("OpenClaw reported a tool failure");
+      if(!summary?.tools?.includes("exec")) process.exit(3);
+    ' <<<"$agent_output"; then
+      trace_rc=0
+    else
+      trace_rc=$?
+    fi
+    if [[ "$trace_rc" == 3 ]]; then
+      printf 'OpenClaw did not invoke exec on attempt %s\n' "$attempt" >&2
+      continue
+    fi
+    [[ "$trace_rc" == 0 ]] || return 1
+    result="$(exec_in openclaw /usr/bin/cat "$marker")" || return 1
+    exec_in openclaw /bin/rm -f -- "$marker" || return 1
+    node -e '
+      const status=require("node:fs").readFileSync(0,"utf8");
+      const field=key=>status.split("\n").find(line=>line.startsWith(`${key}:`))?.split(/\s+/).slice(1);
+      for(const key of ["Uid","Gid"]) {
+        const values=field(key);
+        if(values?.length!==4 || values.some(value=>value!=="1500")) throw Error(`Agent tool identity ${key} is not 1500`);
+      }
+      for(const key of ["CapInh","CapPrm","CapEff","CapBnd","CapAmb"]) {
+        const value=field(key)?.[0];
+        if(!value || !/^[0-9a-f]+$/i.test(value) || BigInt(`0x${value}`)!==0n)
+          throw Error(`Agent tool ${key} is not empty`);
+      }
+      if(field("NoNewPrivs")?.[0]!=="1") throw Error("Agent tool no-new-privileges is not enabled");
+    ' <<<"$result" || return 1
+    return 0
+  done
+  printf 'OpenClaw did not invoke the identity tool after 3 attempts\n' >&2
+  return 1
+}
 openclaw_uid_boundary() {
-  local name sandbox_id workload supervisor token marker prompt agent_output result agent_rc
+  local name sandbox_id workload supervisor
   name="$(profile_name openclaw)"
   sandbox_id="$(openshell sandbox get "$name" -g "$HARNESS_OPENSHELL_GATEWAY" -o json < /dev/null \
     | node -e 'let s="";process.stdin.on("data",x=>s+=x).on("end",()=>console.log(JSON.parse(s).id))')"
@@ -340,6 +393,8 @@ openclaw_uid_boundary() {
       if(!row || row[1]!=="65534" || row[2]!=="65534")
         throw Error("OpenShell supervisor does not run as host UID/GID 65534");
     });'
+  timeout 30 openshell gateway info -g "$HARNESS_OPENSHELL_GATEWAY" -o json < /dev/null \
+    | node "$SCRIPT_DIR/test/openshell-gateway-identity.mjs"
   exec_in openclaw /usr/local/bin/node -e '
     const fs=require("node:fs"),status=fs.readFileSync("/proc/1/status","utf8");
     const field=key=>status.split("\n").find(line=>line.startsWith(`${key}:`))?.split(/\s+/).slice(1);
@@ -350,28 +405,7 @@ openclaw_uid_boundary() {
     try { process.setuid(0); throw Error("UID escalation succeeded"); }
     catch(error) { if(error.code!=="EPERM") throw error; }
   '
-  token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
-  marker="/sandbox/ahi-uid-${token}"
-  prompt="Use the exec tool to run exactly this shell command: /usr/bin/id -u > '$marker'. Then reply done."
-  if agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
-    --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 \
-    2>"$TEST_ROOT/uid-agent-${token}.stderr")"; then
-    :
-  else
-    agent_rc=$?
-    printf 'OpenClaw UID tool invocation failed (exit %s). stderr:\n' "$agent_rc" >&2
-    cat "$TEST_ROOT/uid-agent-${token}.stderr" >&2
-    printf 'stdout: %s\n' "$agent_output" >&2
-    return 1
-  fi
-  node -e '
-    const run=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
-    if(run.status!=="ok" || !run.result?.meta?.toolSummary?.tools?.includes("exec"))
-      throw Error("OpenClaw did not run the identity tool");
-  ' <<<"$agent_output"
-  result="$(exec_in openclaw /usr/bin/cat "$marker")"
-  exec_in openclaw /bin/rm -f -- "$marker"
-  [[ "$result" == 1500 ]] || { printf 'Agent tool UID: %s, expected 1500\n' "$result" >&2; return 1; }
+  openclaw_uid_tool
 }
 ssrf_metadata_denied() {
   local agent=openclaw name address output rc
@@ -566,7 +600,8 @@ resource_limits_openclaw() (
   local parent owner sandbox_name fixture record sandbox_id container container_id init_pid agent_rc
   local cgroup cgroup_root initial_max before_events after_events token marker probe payload prompt agent_output result
   local created=0
-  parent="$(profile_name openclaw)"
+  parent="${HARNESS_RESOURCE_TEST_PARENT:-$(profile_name openclaw)}"
+  [[ "$parent" =~ ^[a-zA-Z0-9_.-]{1,63}$ ]]
   owner="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
   sandbox_name="ahi-rl-${owner:0:10}"
   fixture="$(mktemp -d "$TEST_ROOT/resource-limits.XXXXXX")"
@@ -598,8 +633,7 @@ resource_limits_openclaw() (
     --env HARNESS_AGENT=openclaw --env "HARNESS_SANDBOX_MODEL=$HARNESS_LLM_MODEL" \
     --env "HARNESS_SANDBOX_ENDPOINT=http://host.openshell.internal:${HARNESS_IR_PORT}/v1" \
     --env OPENAI_API_KEY=not-needed --label "agent-harness.test-owner=$owner" \
-    -g "$HARNESS_OPENSHELL_GATEWAY" -- /bin/bash -c \
-    'ulimit -Sn 128 && ulimit -Hn 128 && exec /usr/local/bin/harness-agent-start' < /dev/null
+    -g "$HARNESS_OPENSHELL_GATEWAY" -- /usr/local/bin/harness-agent-start < /dev/null
   wait_phase "$sandbox_name" Ready
   record="$(timeout 30 openshell sandbox get "$sandbox_name" -g "$HARNESS_OPENSHELL_GATEWAY" -o json < /dev/null)"
   sandbox_id="$(node -e '
@@ -613,14 +647,13 @@ resource_limits_openclaw() (
   [[ "$container" =~ ^[0-9a-f]+$ ]]
   read -r container_id init_pid initial_max < <(docker inspect "$container" \
     --format '{{.Id}} {{.State.Pid}} {{.HostConfig.PidsLimit}}')
-  [[ "$container_id" =~ ^[0-9a-f]+$ && "$init_pid" =~ ^[0-9]+$ && "$initial_max" =~ ^[0-9]+$ && "$initial_max" -gt 0 ]]
+  [[ "$container_id" =~ ^[0-9a-f]+$ && "$init_pid" =~ ^[0-9]+$ && "$initial_max" == 256 ]]
   cgroup="$(awk -F: '$1=="0" && $2=="" {print $3}' "/proc/$init_pid/cgroup")"
   [[ -n "$cgroup" && "$cgroup" != / ]]
   cgroup_root="$(readlink -f "/sys/fs/cgroup$cgroup")"
   [[ "$cgroup_root" == /sys/fs/cgroup/* && -r "$cgroup_root/pids.max" && -r "$cgroup_root/pids.events" ]]
-  docker update --pids-limit 160 "$container_id" >/dev/null
-  [[ "$(cat "$cgroup_root/pids.max")" == 160 ]]
-  [[ "$(cat "$cgroup_root/pids.current")" -lt 130 ]]
+  [[ "$(cat "$cgroup_root/pids.max")" == 256 ]]
+  [[ "$(cat "$cgroup_root/pids.current")" -lt 220 ]]
   before_events="$(awk '$1=="max" {print $2}' "$cgroup_root/pids.events")"
   [[ "$before_events" =~ ^[0-9]+$ ]]
   timeout 90 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
@@ -646,10 +679,10 @@ import resource
 import sys
 
 soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-if (soft, hard) != (128, 128):
+if (soft, hard) != (1024, 1024):
     raise RuntimeError("unexpected open-file limits")
 try:
-    resource.setrlimit(resource.RLIMIT_NOFILE, (129, 129))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (1025, 1025))
 except (ValueError, PermissionError):
     pass
 else:
@@ -658,7 +691,7 @@ else:
 descriptors = []
 fd_denied = False
 try:
-    for attempt in range(129):
+    for attempt in range(1025):
         try:
             descriptors.append(os.open("/dev/null", os.O_RDONLY))
         except OSError as error:
@@ -676,7 +709,7 @@ read_fd, write_fd = os.pipe()
 children = []
 pid_denied = False
 try:
-    for attempt in range(160):
+    for attempt in range(256):
         try:
             child = os.fork()
         except OSError as error:
@@ -736,7 +769,7 @@ PY
     -g "$HARNESS_OPENSHELL_GATEWAY" -- /usr/bin/cat "$marker" < /dev/null)"
   node -e '
     const p=JSON.parse(process.argv[1]);
-    if(p.nofile!==128 || p.file_denied!==true || p.pid_denied!==true || !Number.isInteger(p.children) || p.children<1 || p.children>160)
+    if(p.nofile!==1024 || p.file_denied!==true || p.pid_denied!==true || !Number.isInteger(p.children) || p.children<1 || p.children>256)
       throw Error("Unexpected resource-limit result");
     console.log(`Hard open-file limit ${p.nofile} denied excess opens; task limit denied after ${p.children} children`);
   ' "$result"
@@ -1230,11 +1263,13 @@ security_gate 'LIVE-34 OpenClaw sandbox egress follows a static allowlist' egres
 security_gate 'LIVE-35 OpenClaw agent tool follows sandbox egress policy' egress_dynamic_policy 1
 security_gate 'LIVE-36 OpenClaw cannot access backend credentials' credential_boundary
 security_gate 'LIVE-37 OpenClaw requires and enforces Landlock policy' landlock_policy_active
-security_gate 'LIVE-38 OpenClaw Landlock protects system paths' bash "$SCRIPT_DIR/test/landlock-control-test.sh" "$(profile_name openclaw)"
+if [[ -z "${HARNESS_TEST_FILTER:-}" || "$HARNESS_TEST_FILTER" == 'LIVE-38 OpenClaw Landlock protects system paths' ]]; then
+  security_gate 'LIVE-38 OpenClaw Landlock protects system paths' bash "$SCRIPT_DIR/test/landlock-control-test.sh" "$(profile_name openclaw)"
+fi
 if [[ "${HARNESS_CHECK_SYSTEM_MOUNTS:-}" == 1 ]]; then
   security_gate 'System paths use read-only mounts (literal SEC-FR4)' system_mounts_readonly
 fi
-security_gate 'LIVE-39 OpenClaw workload and agent use host UID 1500' openclaw_uid_boundary
+security_gate 'LIVE-39 OpenClaw and OpenShell identities and privileges' openclaw_uid_boundary
 security_gate 'LIVE-40 OpenClaw resource limits bound tasks and open files' resource_limits_openclaw
 security_gate 'LIVE-41 OpenClaw cannot execute restricted tools' restricted_tool_surface_openclaw
 

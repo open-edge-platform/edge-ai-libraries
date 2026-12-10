@@ -920,6 +920,90 @@ run_case 'protected write probes reject successful opens even when cleanup fails
     }
   }
 ' "$SCRIPT_DIR"
+run_case 'local gateway identity check rejects invalid identities and capabilities' node --input-type=module -e '
+  import fs from "node:fs";
+  import path from "node:path";
+  import assert from "node:assert/strict";
+  import {pathToFileURL} from "node:url";
+  const {inspectGateway} = await import(pathToFileURL(`${process.argv[1]}/test/openshell-gateway-identity.mjs`));
+  const root = fs.mkdtempSync(path.join(process.argv[2], "gateway-proc-"));
+  fs.mkdirSync(`${root}/net`); fs.mkdirSync(`${root}/123/fd`, {recursive: true});
+  fs.mkdirSync(`${root}/123/task/123`, {recursive: true});
+  fs.mkdirSync(`${root}/123/task/124`, {recursive: true});
+  fs.writeFileSync(`${root}/net/tcp`, "header\n0: 0100007F:4506 00000000:0000 0A 0 0 0 1000 0 12345\n");
+  fs.writeFileSync(`${root}/123/comm`, "openshell-gatew\n");
+  fs.symlinkSync("socket:[12345]", `${root}/123/fd/8`);
+  const info = {server: "https://127.0.0.1:17670"};
+  const writeStatus = ({uid = "1000", effective = "0", permitted = "0", inheritable = "0", bounding = "ff", noNewPrivileges = "0"} = {}, target = `${root}/123/status`) =>
+    fs.writeFileSync(target, `Uid:\t${uid}\t${uid}\t${uid}\t${uid}\nCapEff:\t${effective}\nCapPrm:\t${permitted}\nCapInh:\t${inheritable}\nCapBnd:\t${bounding}\nNoNewPrivs:\t${noNewPrivileges}\n`);
+  writeStatus();
+  writeStatus({}, `${root}/123/task/123/status`);
+  writeStatus({}, `${root}/123/task/124/status`);
+  assert.deepEqual(inspectGateway(info, root), {uid: "1000", bounding: "ff", noNewPrivileges: "0"});
+  for (const bad of [{uid: "0"}, {uid: "1500"}, {uid: "bad"}, {effective: "1"}, {permitted: "1"}, {inheritable: "1"}, {bounding: ""}, {noNewPrivileges: ""}]) {
+    writeStatus(bad); assert.throws(() => inspectGateway(info, root));
+  }
+  writeStatus();
+  writeStatus({effective: "1"}, `${root}/123/task/124/status`);
+  assert.throws(() => inspectGateway(info, root), /thread 124 CapEff/);
+  writeStatus({}, `${root}/123/task/124/status`);
+  fs.rmSync(`${root}/123/task/123`, {recursive: true});
+  assert.throws(() => inspectGateway(info, root), /main thread is missing/);
+  fs.mkdirSync(`${root}/123/task/123`);
+  writeStatus({}, `${root}/123/task/123/status`);
+  assert.throws(() => inspectGateway({server: "https://192.0.2.1:17670"}, root), /local IPv4/);
+  assert.throws(() => inspectGateway({server: "https://127.0.0.1:17671"}, root), /listener/);
+  fs.mkdirSync(`${root}/124/fd`, {recursive: true});
+  fs.writeFileSync(`${root}/124/comm`, "openshell-gatew\n");
+  fs.symlinkSync("socket:[12345]", `${root}/124/fd/8`);
+  assert.throws(() => inspectGateway(info, root), /one matching gateway/);
+' "$SCRIPT_DIR" "$TEST_ROOT"
+uid_tool_retry_regression() (
+  # shellcheck disable=SC1090
+  source <(sed -n '/^openclaw_uid_tool() {/,/^}/p' "$SCRIPT_DIR/test/openshell-integration-test.sh")
+  local scenario count_file
+  exec_in() {
+    case "$2" in
+      /home/node/.local/bin/openclaw)
+        local count=0
+        [[ ! -s "$count_file" ]] || read -r count <"$count_file"
+        count=$((count + 1))
+        printf '%s\n' "$count" >"$count_file"
+        case "$scenario" in
+          missing) printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":[]}}}}' ;;
+          retry) if [[ "$count" == 1 ]]; then printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":[]}}}}'; else printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":["exec"],"failures":0}}}}'; fi ;;
+          wrong|capability|no_new_privileges) printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":["exec"],"failures":0}}}}' ;;
+          tool_failure) printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":["exec"],"failures":1}}}}' ;;
+          invalid) printf '%s\n' 'invalid-json' ;;
+          invocation_failure) return 7 ;;
+        esac ;;
+      /usr/bin/cat)
+        local uid=1500 capability=0 no_new_privileges=1
+        [[ "$scenario" != wrong ]] || uid=0
+        [[ "$scenario" != capability ]] || capability=1
+        [[ "$scenario" != no_new_privileges ]] || no_new_privileges=0
+        printf 'Uid:\t%s\t%s\t%s\t%s\nGid:\t1500\t1500\t1500\t1500\nCapInh:\t0\nCapPrm:\t0\nCapEff:\t%s\nCapBnd:\t0\nCapAmb:\t0\nNoNewPrivs:\t%s\n' "$uid" "$uid" "$uid" "$uid" "$capability" "$no_new_privileges" ;;
+      /bin/rm) : ;;
+      *) return 1 ;;
+    esac
+  }
+  for scenario in retry missing wrong capability no_new_privileges tool_failure invalid invocation_failure; do
+    count_file="$TEST_ROOT/uid-attempts-$scenario"
+    case "$scenario" in
+      retry) openclaw_uid_tool ;;
+      missing) expect_failure 'after 3 attempts' openclaw_uid_tool ;;
+      wrong) expect_failure 'Agent tool identity Uid is not 1500' openclaw_uid_tool ;;
+      capability) expect_failure 'Agent tool CapEff is not empty' openclaw_uid_tool ;;
+      no_new_privileges) expect_failure 'Agent tool no-new-privileges is not enabled' openclaw_uid_tool ;;
+      tool_failure) expect_failure 'tool failure' openclaw_uid_tool ;;
+      invalid) expect_failure 'SyntaxError' openclaw_uid_tool ;;
+      invocation_failure) expect_failure 'invocation failed' openclaw_uid_tool ;;
+    esac
+    read -r count <"$count_file"
+    case "$scenario" in retry) [[ "$count" == 2 ]] ;; missing) [[ "$count" == 3 ]] ;; *) [[ "$count" == 1 ]] ;; esac
+  done
+)
+run_case 'agent identity retries only missing tool calls and rejects privilege failures' uid_tool_retry_regression
 run_case 'sandbox image build CA is optional and not persisted' node -e '
   const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
   const dockerfile=fs.readFileSync(`${root}/openshell/Dockerfile`,"utf8");

@@ -130,6 +130,28 @@ Desktop/computer-use workflows are not enabled.
 machine the checksum-pinned upstream installer provisions the CLI and local
 gateway. Existing gateways must already be configured and authenticated.
 
+### Process and file-descriptor limits
+
+For the Docker driver, configure the OpenShell gateway with this value:
+
+```toml
+[openshell.drivers.docker]
+sandbox_pids_limit = 256
+```
+
+This is a gateway-wide default for newly created sandboxes; coordinate the
+change with the gateway owner because it affects every sandbox on that gateway.
+Restart the gateway after changing its configuration. Existing sandbox
+containers keep their current PID ceiling and must be explicitly updated or
+recreated before relying on the new value.
+
+AHI startup sets `RLIMIT_NOFILE` soft and hard limits to `1024` for the
+harness process tree. Agent-launched child processes inherit these per-process
+limits. The FD limit is not a shared sandbox-wide pool, and standalone
+OpenShell `sandbox exec` commands are not covered unless they inherit the
+harness process limits. LIVE-40 validates the OpenClaw agent `exec` path; other
+harness execution paths require separate qualification.
+
 When Docker's default build network is unavailable, an operator may set
 `HARNESS_OPENSHELL_BUILD_NETWORK=host` for sandbox image builds. This uses the
 host network during build steps, with less network isolation than the default.
@@ -187,6 +209,24 @@ Start with the least privilege needed by your agent. The installer selects
 interactive policy adds sandbox-local PTY device access required by those
 agents. Keep inference-provider access separate from filesystem permissions;
 adding filesystem paths does not grant network access.
+
+#### Security-setting lifecycle
+
+Use this table to plan when a security change reaches an existing deployment.
+“Hot reload” means OpenShell acknowledges the policy revision; verify the
+effective policy and the behavior from inside the sandbox. Back up workspace
+data before removing or replacing a sandbox.
+
+| Setting | When it takes effect | AHI operator action |
+| --- | --- | --- |
+| Network endpoints and rules changed with `openshell policy update` | Hot reload while the sandbox is running. | Use `--wait`, check `policy get --full` and `policy list`, then verify the allowed and denied requests. A gateway-global policy can affect every sandbox on that gateway. |
+| Network section changed with `openshell policy set` | Hot reload after the sandbox acknowledges the new revision. | Save the current base policy first; `policy set` replaces it. Verify the resulting policy and traffic. |
+| `filesystem_policy` and Landlock paths/requirements | Startup-bound; existing sandboxes can retain the creation policy or reject removals. | Back up required data and recreate the sandbox from the updated policy; verify protected and writable paths. |
+| OpenShell `process` settings such as `run_as_user` and `run_as_group` | Take effect when the sandbox starts, not through a live network-policy update. | Restart the sandbox using the supported lifecycle and verify the resulting UID/GID; recreate it if the changed base policy is not applied on start. |
+| Docker gateway `sandbox_pids_limit` | Gateway configuration controls the limit for newly created sandboxes; existing containers retain their current PID ceiling. | Restart the gateway after changing its config. For existing sandboxes, explicitly update the container limit or recreate the sandbox. This setting is gateway-wide. |
+| AHI harness `RLIMIT_NOFILE` in `agent-start.sh` | Set when the harness process starts and inherited by its child processes. | Rebuild the AHI image and recreate the sandbox after changing the startup code or limit; verify the agent and an agent-launched tool process. Current qualified OpenClaw value: soft/hard `1024/1024`. |
+| Agent packages, executables, or other image contents | Only present in sandboxes created from the rebuilt image. | Rebuild the image, back up needed sandbox data, and recreate the sandbox. Re-running install does not replace an existing owned sandbox. |
+| Managed Inference Router port recorded in the sandbox provider | Locked for an existing profile; changing `HARNESS_IR_PORT` is rejected to avoid a stale provider/policy endpoint. | Plan a complete OpenShell teardown and reinstall for a port change. |
 
 #### Static customization before installation
 
