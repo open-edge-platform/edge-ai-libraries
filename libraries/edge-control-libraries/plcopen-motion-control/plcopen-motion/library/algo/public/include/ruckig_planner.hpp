@@ -29,13 +29,20 @@ public:
   // NAN selects the symmetric lower acceleration bound.
   RTmotion::MC_ERROR_CODE trackVelocity(double delta_time,
                                         double min_acceleration = NAN);
+  // On failure the returned point is the last input state; check the error
+  // before using it. A numerical failure gets one equivalent scaled solve.
   double* getWaypoint(double t) override;
   void setFrequency(double f) override;
+  RTmotion::MC_ERROR_CODE getWaypointError() const;
 
   ruckig::Ruckig<RUCKIG_AXIS_NUM> otg_ =
       ruckig::Ruckig<RUCKIG_AXIS_NUM>(RUCKIG_DEFAULT_FREQUENCY);
   ruckig::InputParameter<RUCKIG_AXIS_NUM> input_;
   ruckig::OutputParameter<RUCKIG_AXIS_NUM> output_;
+
+private:
+  RTmotion::MC_ERROR_CODE waypoint_error_ = RTmotion::mcErrorCodeGood;
+  double position_scale_                  = 1.0;
 };
 
 }  // namespace trajectory_processing

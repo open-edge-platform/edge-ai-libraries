@@ -269,6 +269,7 @@ void Axis::runCycle()
   // If axis status ok, then do motion calculation
   if (statusHealthy() == mcTRUE)
   {
+    const mcLREAL previous_pos = axis_pos_cmd_;
     // Motion kernel update
     motion_kernel_.runCycle(
         master_ref_pos_, master_ref_vel_, axis_pos_ - axis_sup_pos_cmd_,
@@ -281,11 +282,19 @@ void Axis::runCycle()
     // Sync motion kernel results to axis
     syncMotionKernelResultsToAxis();
 
-    // Axis commands processing
-    cmdsProcessing();
+    const MC_ERROR_CODE stop_error = motion_kernel_.getFailedStopError();
+    if (stop_error != mcErrorCodeGood)
+      axis_error_ = stop_error;
+    else
+      cmdsProcessing();
 
-    // Update motion commands to servo
-    updateMotionCmdsToServo();
+    if (axis_error_ != mcErrorCodeGood)
+    {
+      axis_underlying_pos_cmd_ = axis_pos_cmd_ = previous_pos;
+      statusHealthy();
+    }
+    else
+      updateMotionCmdsToServo();
   }
 
   // Servo updates
