@@ -24,6 +24,7 @@ Consult these based on the code you're working with. Skills reside under `.githu
 | Skill file | When to load |
 |---|---|
 | `.github/skills/security-review/SKILL.md` | Dockerfile, Compose, Helm, auth/authz, input parsing, file handling, secrets/logging, dependency upgrades, CI/CD workflow changes, privilege elevation |
+| `.github/skills/plain-docs/SKILL.md` | Writing or rewriting README files, setup guides, how-to docs, or any developer documentation |
 
 > **Instruction Placement Policy**: Keep this file focused on high-level routing and architecture context. Detailed procedural checklists belong in skill files under `.github/skills/`. Avoid duplicating checklist content between this file and skills.
 
