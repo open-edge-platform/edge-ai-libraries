@@ -544,6 +544,8 @@ run_installer_command() {
       "") HARNESS_RUNTIME="$(detect_installed_runtime)" ;;
       inference) HARNESS_RUNTIME="$(detect_installed_runtime)" ;;
       connect) HARNESS_RUNTIME=openshell ;;
+      status | onboard) HARNESS_RUNTIME="$(detect_selected_agent_runtime)"
+        HARNESS_RUNTIME="${HARNESS_RUNTIME:-host}" ;;
       *) HARNESS_RUNTIME="$(detect_installed_runtime)"
         HARNESS_RUNTIME="${HARNESS_RUNTIME:-host}" ;;
     esac

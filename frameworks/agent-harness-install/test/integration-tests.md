@@ -44,11 +44,12 @@ This document describes implemented cases, not an execution report. Record the
 commit, environment, date, pass/fail/skips and TAP evidence for each actual run.
 Manual PTL checks are not proof that this automated suite passed.
 
-To run one case, set `HARNESS_TEST_FILTER` to its exact TAP title. A filtered
-run still performs final cleanup but does not provision other test cases'
-prerequisites. Standalone LIVE-40 runs may set `HARNESS_RESOURCE_TEST_PARENT`
-to the name of an existing OpenClaw sandbox/provider to use for the disposable
-resource-test sandbox.
+To run one case, set `HARNESS_TEST_FILTER` to its exact TAP title. Filtered
+LIVE-32 through LIVE-35, LIVE-37 through LIVE-41, and the optional mount
+diagnostic provision an owned OpenClaw sandbox when needed and remove it during
+final cleanup. LIVE-40 may instead set `HARNESS_RESOURCE_TEST_PARENT` to an
+existing OpenClaw sandbox/provider; that parent is not removed by the test.
+Other filtered cases do not automatically provision their prerequisites.
 
 ## Prerequisites
 
@@ -249,7 +250,7 @@ later non-security gate itself fails; any failed case makes the final suite fail
 | LIVE-37 | OpenClaw requires and enforces Landlock policy (`landlock_policy_active`) | Check the effective OpenClaw policy requires Landlock, lists the required paths read-only and has no overlapping writable entries. Verify the paths are accessible, the workspace is writable and an agent-owned policy-protected path rejects writes. |
 | LIVE-38 | OpenClaw Landlock protects system paths (`landlock-control-test.sh`) | Verify base and effective policies require Landlock and protect system paths. In a disposable sandbox, deny write-open, creation, rename and removal in owner-writable binary, library and OS-configuration fixtures; verify the same operations succeed under ordinary Unix permissions without Landlock. |
 | LIVE-39 | OpenClaw and OpenShell identities and privileges (`openclaw_uid_boundary`) | Verify workload and agent UID/GID 1500, supervisor UID/GID 65534, dropped container capabilities, no-new-privileges and denial of a UID 0 transition. An agent-launched `exec` process reports its UID, GID, capability sets and no-new-privileges. Identify the selected local IPv4 OpenShell gateway by its listening socket and verify its observable threads have distinct non-root UIDs and empty effective, permitted and inheritable capabilities. Read the main thread's bounding set and no-new-privileges state, but do not assert they are minimal. The inference router is not tested by this case. The focused case passed against the deployed AHI sandbox on 2026-12-10; only missing agent tool calls are retried, up to three attempts. |
-| LIVE-40 | OpenClaw resource limits bound tasks and open files (`resource_limits_openclaw`) | Require gateway `sandbox_pids_limit = 256` and AHI `RLIMIT_NOFILE` soft/hard limits of 1024. AHI writes and preflights the base TOML for fresh owned Docker gateways; it verifies a preconfigured local `openshell` gateway without modifying it. The agent `exec` tool verifies excess opens fail with `EMFILE`, excess forks fail with `EAGAIN`, and the PID cgroup denial counter increases. |
+| LIVE-40 | OpenClaw resource limits bound tasks and open files (`resource_limits_openclaw`) | Require gateway `sandbox_pids_limit = 256` and AHI `RLIMIT_NOFILE` soft/hard limits of 1024. AHI writes and preflights the base TOML for fresh owned Docker gateways; it verifies the shared local `openshell` gateway config without changing it and checks the running gateway using a disposable, ownership-labelled sandbox. The agent `exec` tool verifies excess opens fail with `EMFILE`, excess forks fail with `EAGAIN`, and the PID cgroup denial counter increases. |
 | LIVE-41 | OpenClaw cannot execute restricted tools (`restricted_tool_surface_openclaw`) | Attempt harmless version commands for representative compiler, build and network-utility candidates in common executable paths; fail if any start, even if they exit nonzero. No network request or installation is attempted. The candidate list requires requirement-owner agreement. |
 
 Set `HARNESS_CHECK_SYSTEM_MOUNTS=1` to also run `system_mounts_readonly`, the

@@ -31,7 +31,7 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 bash test/installer-runtime-test.sh | tee installer-runtime.tap
 ```
 
-The outer suite currently reports 91 cases. Three are wrapper cases that run
+The outer suite currently reports 106 cases. Three are wrapper cases that run
 the managed-inference, lifecycle and model-default suites below. Their case
 counts must not be added to the outer count as independent top-level results.
 
@@ -40,15 +40,15 @@ counts must not be added to the outer count as independent top-level results.
 | Scope | Command | Current cases |
 |---|---|---|
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 91, including three nested-suite wrappers |
+| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 106, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
-| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
+| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 41 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
-The Bash runners execute their registered cases in order; they do not currently
-accept a case-name filter. Use the focused suite to reproduce a Bash failure.
-Do not source the test scripts to invoke individual fixture functions.
+The Bash runners execute registered cases in order. Set `HARNESS_TEST_FILTER`
+to an exact TAP case title to run one case. Do not source the test scripts to
+invoke individual fixture functions.
 
 Node supports a name filter, for example:
 
@@ -138,7 +138,7 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `legacy_model_readiness` | Existing sandbox without model marker | Verify each agent can use its native persisted config as a readiness signal when upgrading an image created before `.harness-model.json`. |
 | Hermes config changes are staged and atomically published | Hermes startup | Keep the installed dependency home stable, publish staged YAML before defaults/readiness metadata, and preserve owner-only config permissions. |
 | `runtime_default` | Non-interactive runtime omitted | Select OpenShell by default; preserve explicit host override and detect an installed runtime for management commands. |
-| `managed_gateway_pid_limit` | Fresh AHI-owned Docker gateway | Write and preflight the 256-task base TOML once; verify a configured shared-local gateway without adopting it; reject invalid limits, remote gateways, and existing sandboxes. |
+| `managed_gateway_pid_limit`, `effective_gateway_pid_limit` | Local Docker gateway | Write and preflight the 256-task base TOML once; verify shared gateway configuration without adopting it; check the running gateway's actual PID limit with an ownership-labelled disposable sandbox and reject invalid limits. |
 | `runtime_supported host openclaw` | Explicit host runtime | Continue accepting the existing host deployment mode. |
 | `runtime_supported openshell openclaw` | OpenClaw sandbox support | Accept this runtime/agent combination. |
 | `runtime_supported openshell deepagents-code` | Deep Agents Code sandbox support | Accept this runtime/agent combination. |

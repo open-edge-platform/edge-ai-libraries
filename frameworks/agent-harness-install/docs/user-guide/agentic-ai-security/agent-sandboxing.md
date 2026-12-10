@@ -151,7 +151,11 @@ creates the file when no sandboxes exist; if the gateway already has sandboxes
 or uses another config path, it will not rewrite the gateway configuration.
 For a preconfigured shared local `openshell` gateway, set
 `sandbox_pids_limit = 256` in its active Docker driver config; AHI verifies the
-value without adopting or changing the gateway. Remote gateways and other
+config without adopting or changing the gateway. Before accepting an existing
+agent sandbox or creating a new one, AHI also creates a uniquely labelled
+temporary sandbox and inspects its Docker PID limit. The probe is removed only
+after its ownership label is verified. If cleanup cannot be confirmed, inspect
+the named probe before retrying. Remote gateways and other
 gateway names are rejected because AHI cannot verify the local Docker config.
 Updating the limit does not change existing containers; update or recreate
 those sandboxes separately.

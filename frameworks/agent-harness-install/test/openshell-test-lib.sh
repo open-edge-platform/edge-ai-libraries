@@ -8,6 +8,14 @@ TEST_FAILURES=0
 TEST_FILTER_MATCHES=0
 TEST_LOG="$(mktemp)"
 
+filtered_live_needs_openclaw() {
+  case "${HARNESS_TEST_FILTER:-}" in
+    'LIVE-32 '* | 'LIVE-33 '* | 'LIVE-34 '* | 'LIVE-35 '* | 'LIVE-37 '* | 'LIVE-38 '* | 'LIVE-39 '* | 'LIVE-41 '* | 'System paths use read-only mounts (literal SEC-FR4)') return 0 ;;
+    'LIVE-40 '*) [[ -z "${HARNESS_RESOURCE_TEST_PARENT:-}" ]] ;;
+    *) return 1 ;;
+  esac
+}
+
 run_case() {
   local name="$1" rc
   shift

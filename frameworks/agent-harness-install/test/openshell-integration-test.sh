@@ -1246,6 +1246,11 @@ hermes_pty() {
 
 gate 'prepared gateway and loopback inference are healthy' preflight
 
+if filtered_live_needs_openclaw; then
+  HARNESS_TEST_FILTER= gate 'filtered run prepares gateway and inference' preflight
+  HARNESS_TEST_FILTER= gate 'filtered run provisions owned OpenClaw sandbox' install_agent openclaw
+fi
+
 for agent in openclaw deepagents-code hermes; do
   gate "$agent installation and native inference" install_agent "$agent"
   gate "$agent status dispatch" status_agent "$agent"

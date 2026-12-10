@@ -70,6 +70,29 @@ detect_installed_runtime() {
   fi
 }
 
+detect_selected_agent_runtime() {
+  local state_root profile selected_agent installed
+  state_root="$(harness_state_root)"
+  assert_state_path_safe "$state_root"
+  if [[ -e "$state_root" || -L "$state_root" ]]; then
+    assert_owned_by_current_user "$state_root"
+  fi
+  installed="$state_root/installed-agent"
+  if [[ -z "${HARNESS_AGENT:-}" && ( -e "$installed" || -L "$installed" ) ]]; then
+    assert_state_path_safe "$installed"
+    assert_owned_by_current_user "$installed"
+  fi
+  selected_agent="$(resolve_installed_agent)"
+  local HARNESS_AGENT="$selected_agent"
+  case "$HARNESS_AGENT" in openclaw | deepagents-code | hermes) ;; *) return 0 ;; esac
+  profile="$(openshell_profile_dir)/profile.json"
+  if [[ -e "$profile" || -L "$profile" ]]; then
+    assert_state_path_safe "$profile"
+    assert_owned_by_current_user "$profile"
+    printf 'openshell'
+  fi
+}
+
 openshell_owned_gateway_config_path() {
   local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
   local expected env_file env_config="" system_config configured selected="" process_config="${OPENSHELL_GATEWAY_CONFIG:-}"
@@ -634,6 +657,11 @@ ensure_openshell_cli() {
     owned="$(harness_state_root)/openshell-owned"
     openshell_config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/openshell"
     openshell_state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/openshell"
+    if [[ -e "$owned" || -L "$owned" ]]; then
+      assert_state_path_safe "$owned"
+      assert_owned_by_current_user "$owned"
+      error "The AHI-owned OpenShell CLI is missing. Restore the existing installation before retrying; refusing to replace its gateway configuration."
+    fi
     if [[ ! -f "$owned" ]]; then
       openshell_require_default_xdg_for_owned
       [[ ! -e "$openshell_config_dir" && ! -L "$openshell_config_dir" &&
@@ -656,7 +684,6 @@ ensure_openshell_cli() {
     || error "OpenShell ${HARNESS_OPENSHELL_VERSION} is required; refusing to replace a different installed version."
   if [[ -f "$(harness_state_root)/openshell-owned" ]]; then
     openshell_require_default_xdg_for_owned
-    openshell_write_managed_gateway_pid_config
     assert_state_path_safe "$(harness_state_root)/openshell-owned"
     assert_owned_by_current_user "$(harness_state_root)/openshell-owned"
     [[ "$(cat "$(harness_state_root)/openshell-owned")" == "$HARNESS_OPENSHELL_VERSION" ]] \
@@ -861,6 +888,61 @@ openshell_build_image() {
     -f "${SCRIPT_DIR}/openshell/Dockerfile" -t "$image" "$SCRIPT_DIR"
 }
 
+openshell_verify_effective_pid_limit() (
+  local gateway="$1" image="$2" policy="$3" owner name record sandbox_id container limit attempted=0
+  owner="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+  name="ahi-pid-${owner:0:8}"
+  cleanup_pid_probe() {
+    local result=$? current
+    trap - EXIT
+    if [[ "$attempted" == 1 ]]; then
+      if current="$(openshell sandbox get "$name" -g "$gateway" -o json < /dev/null)"; then
+        if node -e '
+          const d=JSON.parse(process.argv[1]);
+          if(d.labels?.["agent-harness.pid-probe"]!==process.argv[2]) process.exit(1);
+        ' "$current" "$owner"; then
+          openshell sandbox delete "$name" -g "$gateway" < /dev/null || {
+            printf 'Could not remove PID probe %s; inspect it before retrying.\n' "$name" >&2
+            result=1
+          }
+        else
+          printf 'Refusing to delete PID probe %s: ownership did not match.\n' "$name" >&2
+          result=1
+        fi
+      else
+        printf 'Could not inspect PID probe %s; check the gateway for a leftover probe before retrying.\n' "$name" >&2
+        result=1
+      fi
+    fi
+    exit "$result"
+  }
+  trap cleanup_pid_probe EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  attempted=1
+  openshell sandbox create --name "$name" --from "$image" --policy "$policy" \
+    --no-auto-providers --label "agent-harness.pid-probe=$owner" --detach -g "$gateway" \
+    -- /usr/local/bin/node -e 'setInterval(()=>{},1000)' < /dev/null \
+    || error "Could not create a disposable sandbox to verify the gateway PID limit."
+  record="$(openshell sandbox get "$name" -g "$gateway" -o json < /dev/null)" \
+    || error "Could not inspect the disposable PID probe sandbox."
+  sandbox_id="$(node -e '
+    const d=JSON.parse(process.argv[1]);
+    if(d.labels?.["agent-harness.pid-probe"]!==process.argv[2]) throw Error("PID probe ownership mismatch");
+    console.log(d.id);
+  ' "$record" "$owner")" || error "Could not verify PID probe ownership."
+  [[ "$sandbox_id" =~ ^[0-9a-f-]+$ ]] || error "Invalid PID probe sandbox ID."
+  container="$(docker ps -q --filter "label=openshell.ai/sandbox-id=$sandbox_id" \
+    --filter 'label=openshell.ai/isolation-role=sandbox')" \
+    || error "Could not locate the PID probe container."
+  [[ "$container" =~ ^[0-9a-f]+$ ]] || error "Expected exactly one PID probe container."
+  limit="$(docker inspect "$container" --format '{{.HostConfig.PidsLimit}}')" \
+    || error "Could not inspect the PID probe container limit."
+  [[ "$limit" == 256 ]] \
+    || error "The running OpenShell gateway created a sandbox with PID limit ${limit}, expected 256; reload its configuration before retrying."
+  cleanup_pid_probe
+)
+
 install_openshell_agent() {
   # Serialize one agent's provisioning without blocking installation of the other agent.
   with_state_lock "openshell-$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" _install_openshell_agent
@@ -872,6 +954,7 @@ _install_openshell_agent() {
   [[ "$(uname -s)" == Linux ]] || error "OpenShell mode currently supports Linux with Docker only."
   ensure_openshell_cli
   openshell_validate_shared_inference
+  image="agent-harness-${agent}-openshell:local"
   dir="$(openshell_profile_dir)"
   assert_state_path_safe "$dir"
   ensure_state_dir >/dev/null
@@ -884,6 +967,7 @@ _install_openshell_agent() {
       || error "This profile uses model '${OPENSHELL_MODEL}'; refusing to change it implicitly."
     if openshell_resource_exists sandbox; then
       openshell_assert_owned
+      openshell_verify_effective_pid_limit "$OPENSHELL_GATEWAY" "$image" "$(openshell_policy_path "$agent")"
       ok "Owned OpenShell sandbox already exists: ${OPENSHELL_NAME}; not replacing its state."
       return
     fi
@@ -906,7 +990,6 @@ _install_openshell_agent() {
     openshell_load_profile
   fi
   openshell status -g "$gateway" || error "OpenShell gateway is not available."
-  image="agent-harness-${agent}-openshell:local"
   # The image reuses agents.sh's installers, so a Hermes pin override must
   # reach the build; validated here so a bad pair fails before the build.
   local -a pin_args=()
@@ -926,6 +1009,7 @@ _install_openshell_agent() {
   fi
   openshell_build_image "$agent" "$image" "${pin_args[@]}" \
     || error "Could not build the ${agent} sandbox image. Ownership record retained at ${dir}."
+  openshell_verify_effective_pid_limit "$gateway" "$image" "$(openshell_policy_path "$agent")"
   local provider policy
   local -a agent_env
   agent_env=(--env "HARNESS_AGENT=$agent" --env "HARNESS_SANDBOX_MODEL=$model"

@@ -372,6 +372,44 @@ runtime_detected_from_state() (
   printf 'hermes\n' >"$state_root/installed-agent"
   [[ "$(detect_installed_runtime)" == host ]]
 )
+runtime_detected_for_selected_agent() (
+  local state_root
+  HARNESS_STATE_DIRNAME=.selected-runtime-detection
+  state_root="$(harness_state_root)"
+  mkdir -p "$state_root/openshell/openclaw"
+  printf '{}\n' >"$state_root/openshell/openclaw/profile.json"
+  printf 'hermes\n' >"$state_root/installed-agent"
+  HARNESS_AGENT=hermes
+  [[ -z "$(detect_selected_agent_runtime)" ]]
+  HARNESS_AGENT=openclaw
+  [[ "$(detect_selected_agent_runtime)" == openshell ]]
+  HARNESS_AGENT=""
+  [[ -z "$(detect_selected_agent_runtime)" ]]
+  [[ "$(detect_installed_runtime)" == openshell ]]
+  rm -f -- "$state_root/installed-agent"
+  ln -s "$state_root/openshell/openclaw/profile.json" "$state_root/installed-agent"
+  expect_failure 'Refusing symlink in state path' detect_selected_agent_runtime
+)
+filtered_security_prerequisites() (
+  local test_filter setup_log="$TEST_ROOT/filtered-live-setup"
+  for test_filter in LIVE-32 LIVE-33 LIVE-34 LIVE-35 LIVE-37 LIVE-38 LIVE-39 LIVE-40 LIVE-41; do
+    HARNESS_TEST_FILTER="$test_filter fixture"
+    unset HARNESS_RESOURCE_TEST_PARENT
+    filtered_live_needs_openclaw
+  done
+  HARNESS_TEST_FILTER='LIVE-40 fixture' HARNESS_RESOURCE_TEST_PARENT=existing
+  if filtered_live_needs_openclaw; then return 1; fi
+  HARNESS_TEST_FILTER='LIVE-36 fixture'
+  if filtered_live_needs_openclaw; then return 1; fi
+  HARNESS_TEST_FILTER='unknown case'
+  if filtered_live_needs_openclaw; then return 1; fi
+  gate() { printf '%s|%s|%s\n' "${HARNESS_TEST_FILTER:-}" "$1" "$2" >>"$setup_log"; }
+  HARNESS_TEST_FILTER='LIVE-38 OpenClaw Landlock protects system paths'
+  unset HARNESS_RESOURCE_TEST_PARENT
+  source <(sed -n '/^if filtered_live_needs_openclaw; then$/,/^fi$/p' "$SCRIPT_DIR/test/openshell-integration-test.sh")
+  cmp "$setup_log" <(printf '|filtered run prepares gateway and inference|preflight\n|filtered run provisions owned OpenClaw sandbox|install_agent\n')
+  [[ "$HARNESS_TEST_FILTER" == 'LIVE-38 OpenClaw Landlock protects system paths' ]]
+)
 uninstall_autodetects_openshell() (
   local fixture
   fixture="$(mktemp -d "$TEST_ROOT/uninstall-runtime.XXXXXX")"
@@ -466,6 +504,7 @@ profile_creation_persists_workspace() {
   OPENSHELL_WORKSPACE=team-a
   ensure_openshell_cli() { :; }
   openshell_validate_shared_inference() { :; }
+  openshell_verify_effective_pid_limit() { :; }
   uname() { printf 'Linux\n'; }
   docker() { :; }
   openshell_resource_exists() { return 1; }
@@ -776,6 +815,8 @@ run_case 'legacy sandboxes use native config readiness without a model marker' l
 run_case 'runtime defaults to OpenShell noninteractively' runtime_default
 run_case 'host runtime remains an explicit override' runtime_explicit_host
 run_case 'runtime detection follows persisted AHI state' runtime_detected_from_state
+run_case 'runtime detection honors the selected agent in mixed deployments' runtime_detected_for_selected_agent
+run_case 'filtered security cases prepare their required OpenClaw sandbox' filtered_security_prerequisites
 run_case 'uninstall detects OpenShell state without an explicit runtime' uninstall_autodetects_openshell
 run_case 'host runtime remains supported' runtime_supported host openclaw
 run_case 'OpenClaw supports OpenShell' runtime_supported openshell openclaw
@@ -1109,6 +1150,82 @@ TOML
     openshell_configure_managed_gateway_pid_limit
   [[ ! -e "$config_file" ]]
 )
+existing_owned_gateway_uses_guarded_configuration() (
+  local fixture state_root config_file
+  fixture="$(mktemp -d "$TEST_ROOT/existing-gateway.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture" HARNESS_STATE_DIRNAME=.agent-harness-install
+  unset XDG_CONFIG_HOME XDG_STATE_HOME OPENSHELL_GATEWAY_CONFIG
+  state_root="$(harness_state_root)"
+  config_file="$HOME/.config/openshell/gateway.toml"
+  mkdir -p "$state_root"
+  printf '%s\n' "$HARNESS_OPENSHELL_VERSION" >"$state_root/openshell-owned"
+  openshell() {
+    case "$1 ${2:-}" in
+      '--version ') printf 'openshell %s\n' "$HARNESS_OPENSHELL_VERSION" ;;
+      'gateway list') printf '[{"name":"openshell","type":"local","is_remote":false}]' ;;
+      *) return 1 ;;
+    esac
+  }
+  systemctl() { return 0; }
+  openshell_configure_managed_gateway_pid_limit() {
+    [[ ! -e "$config_file" ]]
+    printf 'guarded\n' >"$fixture/guarded"
+  }
+  ensure_openshell_cli
+  [[ -f "$fixture/guarded" && ! -e "$config_file" ]]
+  command_exists() { [[ "$1" != openshell ]]; }
+  expect_failure 'AHI-owned OpenShell CLI is missing' ensure_openshell_cli
+  [[ ! -e "$config_file" ]]
+)
+effective_gateway_pid_limit() (
+  local fixture actions
+  fixture="$(mktemp -d "$TEST_ROOT/pid-probe.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  actions="$fixture/actions"
+  openshell() {
+    local argument owner=""
+    case "$1 $2" in
+      'sandbox create')
+        for argument in "$@"; do
+          case "$argument" in agent-harness.pid-probe=*) owner="${argument#*=}" ;; esac
+        done
+        [[ "$owner" =~ ^[0-9a-f]{32}$ ]]
+        printf '%s' "$owner" >"$fixture/owner"
+        printf 'create\n' >>"$actions" ;;
+      'sandbox get')
+        [[ "${MOCK_PROBE_GET_FAIL:-0}" != 1 ]] || return 1
+        owner="$(<"$fixture/owner")"
+        [[ "${MOCK_PROBE_OWNER_MISMATCH:-0}" != 1 ]] || owner=other
+        printf '{"id":"abc123","labels":{"agent-harness.pid-probe":"%s"}}' "$owner" ;;
+      'sandbox delete')
+        [[ "${MOCK_PROBE_DELETE_FAIL:-0}" != 1 ]] || return 1
+        printf 'delete\n' >>"$actions" ;;
+      *) return 1 ;;
+    esac
+  }
+  docker() {
+    case "$1" in
+      ps) printf 'abc123\n' ;;
+      inspect) printf '%s\n' "${MOCK_PID_LIMIT:-256}" ;;
+      *) return 1 ;;
+    esac
+  }
+  openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 1 ]]
+  MOCK_PID_LIMIT=2048 expect_failure 'PID limit 2048, expected 256' \
+    openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 2 ]]
+  MOCK_PROBE_OWNER_MISMATCH=1 expect_failure 'ownership mismatch|ownership did not match' \
+    openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 2 ]]
+  MOCK_PROBE_GET_FAIL=1 expect_failure 'check the gateway for a leftover probe' \
+    openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 2 ]]
+  MOCK_PROBE_DELETE_FAIL=1 expect_failure 'Could not remove PID probe' \
+    openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 2 ]]
+)
 shared_gateway_pid_limit_verification() (
   local fixture config_dir config_path
   fixture="$(mktemp -d "$TEST_ROOT/shared-gateway.XXXXXX")"
@@ -1179,6 +1296,8 @@ owned_uninstall_rejects_custom_xdg_paths() (
   [[ -f "$owned" ]]
 )
 run_case 'managed gateway receives the 256-task default before sandboxes exist' managed_gateway_pid_limit
+run_case 'existing owned gateway reaches guard before config creation' existing_owned_gateway_uses_guarded_configuration
+run_case 'running gateway PID limit is checked using an owned disposable sandbox' effective_gateway_pid_limit
 run_case 'preconfigured local unowned gateway is verified without adoption or mutation' shared_gateway_pid_limit_verification
 run_case 'owned uninstall refuses custom XDG paths instead of deleting defaults' owned_uninstall_rejects_custom_xdg_paths
 run_case 'agent identity retries only missing tool calls and rejects privilege failures' uid_tool_retry_regression
