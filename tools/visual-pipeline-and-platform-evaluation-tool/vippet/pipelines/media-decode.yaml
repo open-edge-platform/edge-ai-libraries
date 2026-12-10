@@ -3,18 +3,25 @@
 
 name: Media Decode
 definition: >
-  Media-only decode for measuring stream density and CPU utilization.
-  Decodes on VDBox when CPU pinning is set, otherwise uses the default decoder.
+  Media-only decode for measuring stream density and CPU utilization. GPU decode
+  uses VDBox; CPU decode uses the available E and LPE cores when detected.
 tags:
   - Media
 thumbnail: images/media-decode.png
 type: vision
 variants:
-  - name: Decode
-    cpu_pinning: []
+  - name: GPU
     pipeline_description: >-
       filesrc location=/videos/input/people.mp4 !
-      decodebin3 !
+      decodebin3 caps="video/x-raw(memory:VAMemory)" !
+      queue !
+      gvafpscounter starting-frame=2000 !
+      fakesink name=default_output_sink sync=false async=false
+  - name: CPU
+    cpu_pinning_policy: efficiency
+    pipeline_description: >-
+      filesrc location=/videos/input/people.mp4 !
+      decodebin3 caps="video/x-raw" !
       queue !
       gvafpscounter starting-frame=2000 !
       fakesink name=default_output_sink sync=false async=false

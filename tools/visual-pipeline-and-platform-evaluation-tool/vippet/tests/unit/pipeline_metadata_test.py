@@ -17,17 +17,26 @@ INFERENCE_ELEMENTS = (*CONVERTED_INFERENCE_ELEMENTS, "gvagenai")
 class TestPipelineMetadataCoverage(unittest.TestCase):
     """Ensure inference variants expose metadata for functional validation."""
 
-    def test_media_decode_is_single_variant_without_inference(self):
+    def test_media_decode_defaults_to_gpu_with_optional_cpu_variant(self):
         with (PIPELINES_DIR / "media-decode.yaml").open(encoding="utf-8") as source:
             pipeline = yaml.safe_load(source)
 
-        (variant,) = pipeline["variants"]
-        description = variant["pipeline_description"]
-        self.assertEqual(variant["cpu_pinning"], [])
-        self.assertIn("decodebin3", description)
-        self.assertIn("starting-frame=2000", description)
-        self.assertIn("sync=false async=false", description)
-        self.assertFalse(any(element in description for element in INFERENCE_ELEMENTS))
+        gpu, cpu = pipeline["variants"]
+        self.assertEqual(gpu["name"], "GPU")
+        self.assertIn(
+            'caps="video/x-raw(memory:VAMemory)"', gpu["pipeline_description"]
+        )
+        self.assertEqual(cpu["name"], "CPU")
+        self.assertEqual(cpu["cpu_pinning_policy"], "efficiency")
+        self.assertIn('caps="video/x-raw"', cpu["pipeline_description"])
+        for variant in (gpu, cpu):
+            description = variant["pipeline_description"]
+            self.assertIn("decodebin3", description)
+            self.assertIn("starting-frame=2000", description)
+            self.assertIn("sync=false async=false", description)
+            self.assertFalse(
+                any(element in description for element in INFERENCE_ELEMENTS)
+            )
 
     def test_inference_variants_can_publish_metadata(self):
         """Require converters and publishers appropriate to each inference type.

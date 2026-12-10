@@ -168,16 +168,16 @@ export const PerformanceTests = () => {
     }
   };
 
-  const handleRemovePipeline = (pipelineId: string) => {
+  const handleRemovePipeline = (index: number) => {
     if (pipelineSelections.length > 1) {
       setPipelineSelections((prev) =>
-        prev.map((sel) =>
-          sel.pipelineId === pipelineId ? { ...sel, isRemoving: true } : sel,
+        prev.map((sel, selectionIndex) =>
+          selectionIndex === index ? { ...sel, isRemoving: true } : sel,
         ),
       );
       setTimeout(() => {
         setPipelineSelections((prev) =>
-          prev.filter((sel) => sel.pipelineId !== pipelineId),
+          prev.filter((_, selectionIndex) => selectionIndex !== index),
         );
       }, 300);
     }
@@ -388,7 +388,7 @@ export const PerformanceTests = () => {
                       value={selection.streams}
                       onChange={(val) => handleStreamsChange(index, val)}
                       min={1}
-                      max={64}
+                      max={256}
                       disabled={isRunning}
                     />
                   </div>
@@ -396,7 +396,7 @@ export const PerformanceTests = () => {
 
                 {pipelineSelections.length > 1 && (
                   <Button
-                    onClick={() => handleRemovePipeline(selection.pipelineId)}
+                    onClick={() => handleRemovePipeline(index)}
                     variant="ghost"
                     size="icon"
                     className="text-destructive"

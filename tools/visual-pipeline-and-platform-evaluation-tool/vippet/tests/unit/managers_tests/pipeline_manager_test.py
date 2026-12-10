@@ -6,6 +6,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
+from cpu_topology import CoreType
 from device import DeviceDiscoveryError, DeviceFamily, DeviceInfo
 from graph import Graph
 from internal_types import (
@@ -195,10 +196,10 @@ class TestPipelineManager(unittest.TestCase):
         spec.pipeline_graph = Graph.from_dict(
             {
                 **Graph.from_pipeline_description(
-                    "fakesrc ! decodebin3 ! queue ! gvafpscounter starting-frame=2000 ! "
+                    'fakesrc ! decodebin3 caps="video/x-raw(memory:VAMemory)" ! '
+                    "queue ! gvafpscounter starting-frame=2000 ! "
                     "fakesink name=default_output_sink sync=false async=false"
                 ).to_dict(),
-                "cpu_pinning": [12],
             }
         )
         encoder = encoder_class.return_value
@@ -217,7 +218,8 @@ class TestPipelineManager(unittest.TestCase):
         self.assertNotIn("openh264enc", command.command)
 
     @patch("managers.pipeline_manager._has_gpu", return_value=True)
-    def test_media_decode_uses_vdbox_only_when_pinned(self, _):
+    @patch.object(Graph, "determine_input_codec", return_value="h264")
+    def test_media_decode_selects_decoder_independently_of_pinning(self, _codec, _gpu):
         manager = PipelineManager()
         description = (
             "fakesrc ! decodebin3 ! queue ! gvafpscounter starting-frame=2000 ! "
@@ -226,12 +228,18 @@ class TestPipelineManager(unittest.TestCase):
         pinned = create_internal_performance_spec("pinned", "Pinned", streams=5)
         pinned.pipeline_graph = Graph.from_dict(
             {
-                **Graph.from_pipeline_description(description).to_dict(),
+                **Graph.from_pipeline_description(
+                    description.replace("decodebin3", 'decodebin3 caps="video/x-raw"')
+                ).to_dict(),
                 "cpu_pinning": [12, 13],
             }
         )
         unpinned = create_internal_performance_spec("unpinned", "Unpinned", streams=1)
-        unpinned.pipeline_graph = Graph.from_pipeline_description(description)
+        unpinned.pipeline_graph = Graph.from_pipeline_description(
+            description.replace(
+                "decodebin3", 'decodebin3 caps="video/x-raw(memory:VAMemory)"'
+            )
+        )
         command = manager.build_pipeline_command(
             [pinned, unpinned], create_internal_execution_config(), "media"
         )
@@ -239,11 +247,12 @@ class TestPipelineManager(unittest.TestCase):
         self.assertEqual(list(command.stream_cpu_cores.values()), [[12, 13]] * 5)
         for info in command.streams_per_pipeline["pinned"]:
             launch = command.stream_commands[info.stream_id]
-            self.assertIn("decodebin3", launch)
-            self.assertIn("memory:VAMemory", launch)
+            self.assertNotIn("memory:VAMemory", launch)
+            self.assertIn("avdec_h264", launch)
+            self.assertNotIn("parsebin caps=", launch)
         for info in command.streams_per_pipeline["unpinned"]:
             self.assertNotIn(info.stream_id, command.stream_cpu_cores)
-            self.assertNotIn("memory:VAMemory", command.stream_commands[info.stream_id])
+            self.assertIn("memory:VAMemory", command.stream_commands[info.stream_id])
 
     def test_pinned_media_decode_falls_back_without_gpu(self):
         cpu_only = [DeviceInfo(device_name="CPU", device_family=DeviceFamily.CPU)]
@@ -260,7 +269,8 @@ class TestPipelineManager(unittest.TestCase):
                 spec.pipeline_graph = Graph.from_dict(
                     {
                         **Graph.from_pipeline_description(
-                            "fakesrc ! decodebin3 ! queue ! gvafpscounter ! "
+                            'fakesrc ! decodebin3 caps="video/x-raw(memory:VAMemory)" ! '
+                            "queue ! gvafpscounter ! "
                             "fakesink name=default_output_sink"
                         ).to_dict(),
                         "cpu_pinning": [12, 13],
@@ -277,6 +287,44 @@ class TestPipelineManager(unittest.TestCase):
                 self.assertEqual(
                     list(command.stream_cpu_cores.values()), [[12, 13]] * 2
                 )
+
+    @patch("managers.pipeline_manager.os.sched_getaffinity", return_value={0, 2, 4})
+    @patch("managers.pipeline_manager.get_cpu_topology")
+    def test_media_decode_cpu_variant_uses_available_efficiency_cores(
+        self, get_topology, _affinity
+    ):
+        get_topology.return_value.cpus_of.side_effect = lambda core_type: {
+            CoreType.E: [1, 2],
+            CoreType.LPE: [4, 5],
+        }[core_type]
+        media = next(
+            pipeline
+            for pipeline in PipelineManager().get_pipelines()
+            if pipeline.name == "Media Decode"
+        )
+        gpu, cpu = media.variants
+        self.assertEqual(gpu.name, "GPU")
+        self.assertEqual(gpu.pipeline_graph.cpu_pinning, [])
+        self.assertTrue(gpu.pipeline_graph.uses_vdbox_decode())
+        self.assertEqual(cpu.name, "CPU")
+        self.assertEqual(cpu.pipeline_graph.cpu_pinning, [2, 4])
+        self.assertEqual(cpu.pipeline_graph_simple.cpu_pinning, [2, 4])
+        self.assertFalse(cpu.pipeline_graph.uses_vdbox_decode())
+
+    @patch("managers.pipeline_manager.os.sched_getaffinity", return_value={0, 1})
+    @patch("managers.pipeline_manager.get_cpu_topology")
+    def test_media_decode_without_efficiency_cores_runs_unpinned(
+        self, get_topology, _affinity
+    ):
+        get_topology.return_value.cpus_of.return_value = []
+        with self.assertLogs("PipelineManager", "WARNING") as logs:
+            media = next(
+                pipeline
+                for pipeline in PipelineManager().get_pipelines()
+                if pipeline.name == "Media Decode"
+            )
+        self.assertEqual(media.variants[1].pipeline_graph.cpu_pinning, [])
+        self.assertIn("No available E or LPE cores", "\n".join(logs.output))
 
     def setUp(self):
         """Reset singleton state before each test."""

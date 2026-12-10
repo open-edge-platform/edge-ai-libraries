@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+import os
 import threading
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -10,6 +11,7 @@ from typing import Optional, List
 
 import yaml
 
+from cpu_topology import CoreType, get_cpu_topology
 from graph import Graph, OUTPUT_PLACEHOLDER, graph_is_metadata_only
 from device import (
     DeviceDiscovery,
@@ -539,7 +541,29 @@ class PipelineManager:
 
                 # Parse variant pipeline description into advanced graph
                 variant_graph = Graph.from_pipeline_description(variant_pipeline_desc)
-                variant_graph.set_cpu_pinning(variant_config.get("cpu_pinning", []))
+                pinning_policy = variant_config.get("cpu_pinning_policy")
+                if pinning_policy == "efficiency":
+                    topology = get_cpu_topology()
+                    available = os.sched_getaffinity(0)
+                    cpu_pinning = sorted(
+                        (
+                            set(topology.cpus_of(CoreType.E))
+                            | set(topology.cpus_of(CoreType.LPE))
+                        )
+                        & available
+                    )
+                    if not cpu_pinning:
+                        self.logger.warning(
+                            "No available E or LPE cores for variant '%s' of pipeline '%s'; "
+                            "running without variant CPU pinning",
+                            variant_name,
+                            pipeline_name,
+                        )
+                elif pinning_policy is None:
+                    cpu_pinning = variant_config.get("cpu_pinning", [])
+                else:
+                    raise ValueError(f"Unknown CPU pinning policy: {pinning_policy}")
+                variant_graph.set_cpu_pinning(cpu_pinning)
 
                 # Generate simple view for variant
                 variant_simple_graph = variant_graph.to_simple_view()
@@ -733,6 +757,12 @@ class PipelineManager:
                     "using the default decoder.",
                     pipeline_name,
                 )
+                base_graph = deepcopy(base_graph)
+                for node in base_graph.nodes:
+                    if node.type == "decodebin3" and "memory:VAMemory" in node.data.get(
+                        "caps", ""
+                    ):
+                        node.data.pop("caps")
                 use_vdbox = False
             if use_vdbox:
                 base_graph = base_graph.with_vdbox_decode()
