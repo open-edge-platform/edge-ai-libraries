@@ -1,12 +1,14 @@
 ---
 name: plain-docs
-description: "Use when writing or rewriting README files, setup guides, how-to docs, or any developer documentation. Keeps docs short, plain, and task-focused. Avoids dense, academic, or exhaustive prose."
+description: "Use when writing or rewriting a README.md for a component, library, or installer. Keeps it short, plain, and task-focused, with a quick start and links to deeper docs. Not for architecture docs, user guides, or API references."
 license: Apache-2.0
 ---
 
 # Plain Docs
 
-Write docs a new developer can follow without rereading.
+Write a README a new developer can follow without rereading.
+
+This skill covers READMEs only. Architecture docs, user guides, and API references need a different structure.
 
 ## Rules
 
