@@ -81,6 +81,28 @@ class InfluxDB3BackendTests(unittest.TestCase):
         )
 
     @patch("influxdb3_backend.requests.request")
+    def test_stream_config_passes_benchmark_point_limit(self, request):
+        request.return_value = Mock(status_code=200, text="")
+
+        with patch.dict("os.environ", {
+            "ENABLE_BENCHMARKING": "true",
+            "BENCHMARK_TOTAL_PTS": "500",
+        }):
+            self.backend.configure_plugin(
+                {"plugin": {"name": "windturbine_anomaly_detector"}},
+                sample_app="wind-turbine-anomaly-detection",
+            )
+
+        create_call = next(
+            item for item in request.call_args_list
+            if item.args[0] == "POST" and item.args[1].endswith("processing_engine_trigger")
+        )
+        self.assertEqual(
+            create_call.kwargs["json"]["trigger_arguments"]["benchmark_total_pts"],
+            "500",
+        )
+
+    @patch("influxdb3_backend.requests.request")
     def test_stream_config_honors_sample_plugin_and_trigger_overrides(self, request):
         request.return_value = Mock(status_code=200, text="")
 

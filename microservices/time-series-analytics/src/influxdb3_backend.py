@@ -159,6 +159,11 @@ class InfluxDB3Backend:
                 "http://ia-time-series-analytics-microservice:5000/opcua_alerts",
             )
 
+        if os.getenv("ENABLE_BENCHMARKING", "false").lower() == "true":
+            benchmark_total_pts = int(os.getenv("BENCHMARK_TOTAL_PTS", "0"))
+            if benchmark_total_pts > 0:
+                trigger_arguments["benchmark_total_pts"] = str(benchmark_total_pts)
+
         self._trigger_call(
             "POST",
             "/api/v3/configure/processing_engine_trigger",
