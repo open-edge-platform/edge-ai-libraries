@@ -1,25 +1,12 @@
 FROM python:3.11-slim
 
-# Proxy arguments (pass these during build if needed)
-ARG HTTP_PROXY
-ARG HTTPS_PROXY
-ARG NO_PROXY
-ARG http_proxy
-ARG https_proxy
-ARG no_proxy
-
 # Port arguments (can be overridden at build time)
 ARG API_PORT=8080
 ARG METRICS_PORT=9090
 
-# Set proxy environment variables
-ENV HTTP_PROXY=${HTTP_PROXY} \
-    HTTPS_PROXY=${HTTPS_PROXY} \
-    NO_PROXY=${NO_PROXY} \
-    http_proxy=${http_proxy} \
-    https_proxy=${https_proxy} \
-    no_proxy=${no_proxy} \
-    API_PORT=${API_PORT} \
+# Proxy settings are Docker predefined build args (--build-arg http_proxy=...):
+# available to RUN steps but never persisted in the image env or history
+ENV API_PORT=${API_PORT} \
     METRICS_PORT=${METRICS_PORT}
 
 LABEL maintainer="Intel AI Team"

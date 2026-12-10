@@ -13,8 +13,8 @@
 # -----------------------------------------------------------------------------
 image:
   repository: docker.io/intel/metrics-manager
-  # Defaults to .Chart.AppVersion. For RC validation use 2026.3.0-rc2
-  # or 2026.3.0-extended-rc2; the tag, not a chart flag, selects OpenVINO.
+  # Defaults to .Chart.AppVersion (2026.3.0). Use 2026.3.0-extended
+  # for OpenVINO; the tag, not a chart flag, selects the image variant.
   tag: ""
   pullPolicy: IfNotPresent
 

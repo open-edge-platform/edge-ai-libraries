@@ -7,7 +7,7 @@ describes how to stream from them:
   resolution, frame rate) is selected for each `/dev/video*` capture device.
 - **ONVIF network cameras** – discovered with WS-Discovery and queried for media profiles
   (RTSP URL, encoding, resolution, frame rate) using the
-  [`dlstreamer.onvif`](https://github.com/open-edge-platform/dlstreamer/tree/main/python/dlstreamer/onvif)
+  [`dlstreamer.onvif`](https://github.com/open-edge-platform/dlstreamer/tree/v2026.3.0/python/dlstreamer/onvif)
   library.
 - **GigE Vision cameras** – discovered with the Aravis `arv-tool-0.8` utility; vendor, model,
   serial number and current acquisition settings (pixel format, resolution, frame rate) are
