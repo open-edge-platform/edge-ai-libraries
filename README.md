@@ -356,6 +356,18 @@ architectures.
   Framework for Intel® platform enablement and streamlining
   edge AI application deployment across heterogeneous device platforms.
 
+### Agentic AI SDV
+
+An evaluation stack for running an agentic AI assistant on Intel platforms,
+fully on-premises. It combines local model inference, agent orchestration,
+benchmarking, and an end-to-end retail demonstration.
+
+- [Agentic AI SDV](./frameworks/agentic-ai-sdv)
+
+  Demo and evaluation environment with host provisioning, local vLLM or OVMS
+  inference, Hermes agent orchestration, benchmark tooling, and a simulated
+  point-of-sale application.
+
 
 ## AI Agent Skills
 
@@ -419,6 +431,7 @@ The **Edge AI Libraries** project is licensed under the [APACHE 2.0](./LICENSE) 
 | Dataset Management Framework (Datumaro) | [MIT License](https://github.com/open-edge-platform/datumaro/blob/develop/LICENSE) |
 | Intel® Geti™ | [Limited Edge Software Distribution License](https://github.com/open-edge-platform/geti/blob/develop/LICENSE) |
 | Deep Learning Streamer | [MIT License](https://github.com/open-edge-platform/dlstreamer/blob/main/LICENSE) |
+| Agentic AI SDV | [MIT License](./frameworks/agentic-ai-sdv/LICENSE) |
 | EtherCAT Masterstack | [GPL License](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/edge-control-libraries/fieldbus/ethercat-masterstack/COPYING)/ [LGPL License](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/edge-control-libraries/fieldbus/ethercat-masterstack/COPYING.LESSER)
 
 ## Intended Use
