@@ -7,6 +7,7 @@ interface ParticipationSliderProps {
   min?: number;
   max?: number;
   disabled?: boolean;
+  inputId?: string;
   valueInputClassName?: string;
 }
 
@@ -16,6 +17,7 @@ export const ParticipationSlider = ({
   min = 0,
   max = 100,
   disabled = false,
+  inputId,
   valueInputClassName,
 }: ParticipationSliderProps) => {
   return (
@@ -45,6 +47,7 @@ export const ParticipationSlider = ({
         {max}
       </span>
       <input
+        id={inputId}
         type="number"
         value={value}
         onChange={(e) => {
