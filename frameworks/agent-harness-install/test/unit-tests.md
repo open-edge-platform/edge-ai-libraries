@@ -40,7 +40,7 @@ counts must not be added to the outer count as independent top-level results.
 | Scope | Command | Current cases |
 |---|---|---|
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 80, including three nested-suite wrappers |
+| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 85, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
@@ -65,7 +65,7 @@ Both relevant PRs and relevant pushes to `main` run the same offline coverage in
 the [quality-gates workflow](../../../.github/workflows/agent-harness-openshell.yml).
 CI separates the suites into named steps and TAP artifacts rather than invoking
 the nested wrappers: `HARNESS_TEST_SKIP_NESTED=1 bash test/openshell-test.sh`
-runs the 77 direct cases; the other five suites run once in their own steps.
+runs the 82 direct cases; the other five suites run once in their own steps.
 The all-in-one local command still runs 80 outer registrations as documented
 above. CI additionally runs the reporting-helper tests described below.
 CI triggers, syntax checks and prepared-runner instructions are described in
@@ -138,7 +138,11 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `legacy_model_readiness` | Existing sandbox without model marker | Verify each agent can use its native persisted config as a readiness signal when upgrading an image created before `.harness-model.json`. |
 | Hermes config changes are staged and atomically published | Hermes startup | Keep the installed dependency home stable, publish staged YAML before defaults/readiness metadata, and preserve owner-only config permissions. |
 | `runtime_default` | Non-interactive runtime omitted | Keep host as the default. |
-| `runtime_supported host openclaw` | Explicit host runtime | Continue accepting the existing host deployment mode. |
+| `runtime_supported host deepagents-code` | Explicit host runtime | Continue accepting the existing host deployment mode. |
+| `host_openclaw_refused` | OpenClaw on the host runtime | Fail with `OpenClaw must run inside an OpenShell sandbox`. |
+| `openshell_openclaw_allowed` | OpenClaw in OpenShell | Accept the installation. |
+| `host_recorded_openclaw_refused` | Explicit agent argument (any case) | Refuse OpenClaw on the host, used by `onboard` for the recorded agent. |
+| `host_other_agent_allowed` | Other agent on the host | Accept Hermes and Deep Agents Code. |
 | `runtime_supported openshell openclaw` | OpenClaw sandbox support | Accept this runtime/agent combination. |
 | `runtime_supported openshell deepagents-code` | Deep Agents Code sandbox support | Accept this runtime/agent combination. |
 | `dcode_connect_args` | Deep Agents Code connection | Supply the placeholder API key for the connection without persisting it. |

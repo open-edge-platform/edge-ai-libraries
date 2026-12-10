@@ -36,7 +36,7 @@ Do not use this skill to install Intel GPU drivers or the compute runtime (it on
 
 Ask for anything missing before running the installer:
 
-1. **Agent**: `openclaw` (default), `deepagents-code`, or `hermes`.
+1. **Agent**: `hermes` (default), `deepagents-code`, or `openclaw` (OpenShell only).
 2. **Model name** (required). There is no default, and the installer fails without one in a non-interactive run. A Hugging Face id such as `Qwen/Qwen2.5-0.5B-Instruct` works with the default hub. For an external endpoint, ask for the exact id that endpoint serves, including any `org/` prefix.
 3. **Backend**: the local OVMS (default) or an external endpoint via `HARNESS_LLM_ROUTER_ENDPOINT`.
 4. **Exposure**: ports bind to `127.0.0.1` unless the user sets `HARNESS_ADVERTISED_HOST` or `HARNESS_BIND_HOST`. Neither service authenticates requests, so warn before widening access.
@@ -57,7 +57,7 @@ For an external endpoint, the Router is the only component that sees it, and OVM
 export HARNESS_LLM_ROUTER_ENDPOINT=http://<host>:<port>/v1
 export HARNESS_LLM_ROUTER_API_KEY=<token>   # only if the endpoint needs one
 export HARNESS_LLM_MODEL=<exact-id-the-endpoint-serves>
-./install.sh --harness openclaw
+./install.sh --runtime openshell --harness openclaw
 ```
 
 Do not pass `--model` here. It strips an `org/` prefix and clears `HARNESS_LLM_MODEL`, so `meta-llama/Llama-3.2-3B-Instruct` would be sent to the endpoint as `Llama-3.2-3B-Instruct`.

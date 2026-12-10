@@ -19,7 +19,7 @@ validate_runtime() {
   case "${HARNESS_RUNTIME:-host}" in
     host) ;;
     openshell)
-      case "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" in
+      case "$(canonical_agent_name "${HARNESS_AGENT:-hermes}")" in
         openclaw | deepagents-code | hermes) ;;
         *) error "OpenShell supports openclaw, deepagents-code and hermes only; use --runtime host for this agent." ;;
       esac ;;
@@ -36,6 +36,13 @@ select_runtime() {
   fi
   HARNESS_RUNTIME="${HARNESS_RUNTIME:-host}"
   validate_runtime
+}
+
+# Installs and onboarding only: status, uninstall and observability must still work on an existing host OpenClaw.
+require_openshell_for_openclaw() {
+  [[ "${HARNESS_RUNTIME:-host}" == host ]] || return 0
+  [[ "$(canonical_agent_name "${1:-${HARNESS_AGENT:-hermes}}")" == openclaw ]] || return 0
+  error "OpenClaw must run inside an OpenShell sandbox; installing it on the host is not allowed. Re-run with: ./install.sh --runtime openshell --harness openclaw --model <model> (or choose --harness hermes|deepagents-code)."
 }
 
 openshell_apply_model_defaults() {
@@ -323,7 +330,7 @@ JS
 
 openshell_profile_dir() {
   local agent
-  agent="$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
+  agent="$(canonical_agent_name "${HARNESS_AGENT:-hermes}")"
   case "$agent" in openclaw | deepagents-code | hermes) ;; *) error "Unsupported OpenShell agent: $agent" ;; esac
   printf '%s/openshell/%s' "$(harness_state_root)" "$agent"
 }
@@ -453,7 +460,7 @@ openshell_load_profile() {
   [[ -f "$dir/profile.json" ]] || error "No OpenShell profile for this agent. Install it first."
   local fields
   # Parse JSON as data rather than sourcing persisted state as shell code.
-  fields="$(node - "$dir/profile.json" "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" <<'JS'
+  fields="$(node - "$dir/profile.json" "$(canonical_agent_name "${HARNESS_AGENT:-hermes}")" <<'JS'
 const fs = require("node:fs");
 const p = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const workspace = p.workspace === undefined ? "default" : p.workspace;
@@ -541,12 +548,12 @@ JS
 
 install_openshell_agent() {
   # Serialize one agent's provisioning without blocking installation of the other agent.
-  with_state_lock "openshell-$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" _install_openshell_agent
+  with_state_lock "openshell-$(canonical_agent_name "${HARNESS_AGENT:-hermes}")" _install_openshell_agent
 }
 
 _install_openshell_agent() {
   local agent dir gateway owner name model profile image workspace
-  agent="$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
+  agent="$(canonical_agent_name "${HARNESS_AGENT:-hermes}")"
   [[ "$(uname -s)" == Linux ]] || error "OpenShell mode currently supports Linux with Docker only."
   ensure_openshell_cli
   openshell_validate_shared_inference
@@ -794,7 +801,7 @@ onboard_openshell_agent() {
     "http://host.openshell.internal:${HARNESS_IR_PORT}/v1/models" \
     || error "Sandbox cannot reach the shared Inference Router."
   ok "Sandbox inference connectivity verified (not a tool-use acceptance test)."
-  if [[ "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" == openclaw ]]; then
+  if [[ "$(canonical_agent_name "${HARNESS_AGENT:-hermes}")" == openclaw ]]; then
     local response
     response="$(openshell_agent_exec /home/node/.local/bin/openclaw infer model run \
       --prompt "Say hello." --model "ovms/${OPENSHELL_MODEL}" --thinking off --json)" \
@@ -806,7 +813,7 @@ onboard_openshell_agent() {
     ' <<<"$response" || error "OpenClaw inference response did not validate."
     ok "Sandboxed OpenClaw inference passed."
   else
-    if [[ "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" == hermes ]]; then
+    if [[ "$(canonical_agent_name "${HARNESS_AGENT:-hermes}")" == hermes ]]; then
       openshell_agent_exec /home/node/.local/bin/hermes --version \
         || error "Sandboxed Hermes CLI did not start."
       local hermes_response
@@ -852,7 +859,7 @@ status_openshell_agent() {
 
 connect_openshell_agent() {
   local agent
-  agent="$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
+  agent="$(canonical_agent_name "${HARNESS_AGENT:-hermes}")"
   case "$agent" in
     openclaw) openshell_agent_exec /home/node/.local/bin/openclaw tui ;;
     deepagents-code)
@@ -867,7 +874,7 @@ connect_openshell_agent() {
 
 remove_openshell_agent() {
   local agent
-  agent="$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
+  agent="$(canonical_agent_name "${HARNESS_AGENT:-hermes}")"
   with_state_lock "openshell-${agent}" _remove_openshell_agent_locked
 }
 
@@ -907,7 +914,7 @@ _remove_openshell_agent_locked() {
   dir="$(openshell_profile_dir)"
   # Only active profile.json records block host uninstall; preserve the removed identity for audit.
   mv -- "$dir/profile.json" "$dir/removed-profile.json"
-  openshell_forget_harness_telemetry "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
+  openshell_forget_harness_telemetry "$(canonical_agent_name "${HARNESS_AGENT:-hermes}")"
   info "Owned sandbox/provider removed. Shared inference, host agents and OpenShell gateway were not removed."
   info "Ownership record retained at ${dir}/removed-profile.json."
 }

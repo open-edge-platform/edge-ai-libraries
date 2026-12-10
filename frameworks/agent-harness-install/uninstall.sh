@@ -65,7 +65,7 @@ usage() {
     --delete-models     Delete exported models (default; retained for compatibility)
     --keep-models       Explicitly retain downloaded/exported models
     --keep-agent-data   Keep Hermes's ~/.hermes or dcode's ~/.deepagents data directory (sets KEEP_AGENT_DATA=1)
-    --harness <name>     Agent to remove (default: HARNESS_AGENT, else the agent recorded at install time, else openclaw)
+    --harness <name>     Agent to remove (default: HARNESS_AGENT, else the agent recorded at install time, else hermes)
     --runtime <host|openshell>  Remove the complete installer-owned deployment and data
     --sandbox-only      Remove only --harness sandbox; preserve inference/models/OpenShell (requires --runtime openshell)
     --help, -h           Show this help message and exit
