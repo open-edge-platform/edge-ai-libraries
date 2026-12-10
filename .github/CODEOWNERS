@@ -165,9 +165,9 @@ README.md           @xwu2intel @open-edge-platform/open-edge-platform-docs-write
 /frameworks/agent-harness-install/docs/                  @vinayg-intel @bharagha @shahmitu @open-edge-platform/open-edge-platform-docs-write
 /frameworks/agent-harness-install/README.md              @vinayg-intel @bharagha @shahmitu @open-edge-platform/open-edge-platform-docs-write
 
-/frameworks/agentic-ai-sdv/                              @elvin03 @chrngc @yockgen @samueltaripin
-/frameworks/agentic-ai-sdv/docs/                         @elvin03 @chrngc @yockgen @samueltaripin @open-edge-platform/open-edge-platform-docs-write
-/frameworks/agentic-ai-sdv/README.md                     @elvin03 @chrngc @yockgen @samueltaripin @open-edge-platform/open-edge-platform-docs-write
+/frameworks/agentic-ai-sdv/                              @elvin03 @yockgen @samueltaripin
+/frameworks/agentic-ai-sdv/docs/                         @elvin03 @yockgen @samueltaripin @open-edge-platform/open-edge-platform-docs-write
+/frameworks/agentic-ai-sdv/README.md                     @elvin03 @yockgen @samueltaripin @open-edge-platform/open-edge-platform-docs-write
 
 /frameworks/edgedevice-enablement-framework/             @chinthap @ANUSHABHASKAR @mutra-vamsi
 /frameworks/edgedevice-enablement-framework/docs/        @chinthap @ANUSHABHASKAR @mutra-vamsi @k-mochi  @open-edge-platform/open-edge-platform-docs-write
