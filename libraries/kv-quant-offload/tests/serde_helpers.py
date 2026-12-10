@@ -4,14 +4,18 @@
 """Shared helpers for the L3 (kvweave_serde) tests. Importing this module skips the file when the patched LMCache tree or the extensions are unavailable."""
 from __future__ import annotations
 
+import os
+
 import pytest
 import torch
 
 from conftest import (
+    KV_DTYPE,
     PROD_CHUNK_TOKENS,
     PROD_HEAD_DIM,
     PROD_NUM_KV_HEADS,
     generate_chunk,
+    is_fp8,
 )
 
 kvweave_serde = pytest.importorskip("lmcache.v1.distributed.serde.kvweave.kvweave_serde")
@@ -58,10 +62,19 @@ if not getattr(_KVWeaveCodec, "_kvweave_tests_raw_fallback", False):
     _KVWeaveCodec._kvweave_tests_raw_fallback = True
 
 _THRESHOLD = {"max_err": 0.50, "mean_err": 0.35}
+
+# ``TEST_PAGED=0`` selects the pre-paged path in the L2/L3 tests (gather/split + encode_chunk_into, decode_chunk + scatter);
+# the default (1) is the path the pipeline runs: the kernels read / write the paged KV pages in place (see the tables in
+# test_l3_serde_perf.py).  The codec's own gating (paged_direct_encode / paged_direct_decode) picks the route.
+PAGED = os.environ.get("TEST_PAGED", "1") != "0"
+
+
+def paged_codec_kwargs() -> dict:
+    return {"paged_direct_encode": PAGED, "paged_direct_decode": PAGED}
 _PROD_PERF_THREADS = [1, 2, 4, 8, 16]
 
 
-def _codec(**overrides):
+def _codec(codec_cls=None, **overrides):
     kwargs = {
         "quantize": True,
         "qbit": 4,
@@ -74,7 +87,7 @@ def _codec(**overrides):
         "head_dim": PROD_HEAD_DIM,
     }
     kwargs.update(overrides)
-    return _KVWeaveCodec(kwargs)
+    return (codec_cls or _KVWeaveCodec)(kwargs)
 
 
 def _attention_chunk_3d(
@@ -326,29 +339,49 @@ def record_native_calls(codec, names):
         kvweave_serde._resolve_native = original_resolve
 
 
-def _fused_attention_raw(seed: int = 0, pinned: bool = True) -> torch.Tensor:
-    """Fused-K/V attention chunk [8, 1024, 2048] fp16 (pinned host memory for xpu)."""
+def _fused_attention_raw(seed: int = 0, pinned: bool = True, dtype: torch.dtype | None = None) -> torch.Tensor:
+    """Fused-K/V attention chunk [8, 1024, 2048] (pinned host memory for xpu); ``dtype`` defaults to ``TEST_KV_DTYPE`` (fp16).
+
+    An fp8 chunk comes back as the ``uint8`` bytes of the fp8 values, like vLLM's fp8 KV cache reaches LMCache; the codec needs
+    ``kv_fp8_dtype`` to read it (``_fused_codec`` sets it from ``TEST_KV_DTYPE``, ``_fp8_codec_kwargs`` for an explicit dtype)."""
+    dtype = KV_DTYPE if dtype is None else dtype
     gen = torch.Generator().manual_seed(seed)
     raw = (
         torch.randn(PROD_ATTN_LAYERS, PROD_CHUNK_TOKENS, PROD_FUSED_HIDDEN, generator=gen)
-        .clamp(-0.3, 0.3).to(torch.float16)
+        .clamp(-0.3, 0.3).to(dtype)
     )
+    if is_fp8(dtype):
+        raw = raw.view(torch.uint8)
     return raw.pin_memory() if pinned else raw
 
 
-def _fused_codec(scaling_method: str, num_threads: int = 8, device: str = "xpu", **overrides):
-    """Codec configured like the production container (qbit 4, rh/asym/precond).
+def _fp8_codec_kwargs(dtype: torch.dtype) -> dict:
+    """Codec kwargs for an fp8 KV cache (empty for a float dtype)."""
+    return {"kv_fp8_dtype": dtype} if is_fp8(dtype) else {}
+
+
+def _fused_codec(scaling_method: str = "per_channel", num_threads: int = 8, device: str = "xpu", **overrides):
+    """Codec configured like the production container (qbit 4, per_channel, rh/asym/precond).
 
     ``overrides`` pass through to the codec, e.g. ``fused_direct_quant=False`` /
-    ``fused_direct_dequant=False`` to force the split + ``chunk_state`` fallback path."""
-    return _codec(device=device, scaling_method=scaling_method, num_threads=num_threads, **overrides)
+    ``fused_direct_dequant=False`` to force the split + ``chunk_state`` fallback path.  The paged routes follow ``TEST_PAGED``."""
+    return _codec(device=device, scaling_method=scaling_method, num_threads=num_threads,
+                  **{**paged_codec_kwargs(), **_fp8_codec_kwargs(KV_DTYPE), **overrides})
 
 
-def _mamba_prod_case(seed: int = 0, device: str = "xpu", pinned: bool = True, num_threads: int = 8):
+def _mamba_prod_case(seed: int = 0, device: str = "xpu", pinned: bool = True, num_threads: int = 8,
+                     ssm_codec: str = "default", asym: bool = False, svd_budget_bits: float = 1.5):
     """Return ``(codec, layouts, options, raw_chunk, block_size)`` at the real
-    Qwen3.5-9B Mamba geometry (8 layers x 1 block of 1024 tokens)."""
+    Qwen3.5-9B Mamba geometry (8 layers x 1 block of 1024 tokens).
+
+    Quantization follows the pipeline (container log of the xpu-q4 / xpu-svd runs): conv and ssm are q4 ``per_token``,
+    symmetric (``asym=False``).  ``ssm_codec`` selects how the ssm sub-state is coded: ``"default"`` (that q4) or ``"svd"``
+    (spectral codec of kvweave.gdn, ``svd_budget_bits`` = 1.5 like vllm-start.sh, selected through
+    ``MambaCodecOptions.ssm_codec`` of the LMCache ssm-svd patch; everything else -- shapes, flow, conv path -- is identical).
+    The paged routes of the codec follow ``TEST_PAGED``."""
+    from lmcache.v1.distributed.serde.kvweave import kvweave_config
     from lmcache.v1.distributed.serde.kvweave.kvweave_config import ConvQKVSplit, MambaCodecOptions
-    from lmcache.v1.multiprocess.group_view import MambaSubStateWireLayout
+    from lmcache.v1.common.group_view import MambaSubStateWireLayout
 
     block_size = PROD_CHUNK_TOKENS
     conv_dtype, ssm_dtype = torch.float16, torch.float32
@@ -360,17 +393,163 @@ def _mamba_prod_case(seed: int = 0, device: str = "xpu", pinned: bool = True, nu
         MambaSubStateWireLayout(conv_bytes, ssm_bytes, str(ssm_dtype), PROD_MAMBA_SSM_SHAPE),
     )
     options = MambaCodecOptions(
-        conv_scaling_method="per_token", conv_rh=True,
-        ssm_scaling_method="per_token", ssm_rh=True,
-        asym=True, conv_qkv_split=ConvQKVSplit(key_dim=2048, value_dim=4096),
+        conv_scaling_method="per_token",
+        ssm_scaling_method="per_token",
+        asym=asym, conv_qkv_split=ConvQKVSplit(key_dim=2048, value_dim=4096),
     )
     gen = torch.Generator().manual_seed(seed)
     conv = torch.randn(PROD_MAMBA_LAYERS, 1, *PROD_MAMBA_CONV_SHAPE, generator=gen).clamp(-1, 1).to(conv_dtype)
     ssm = torch.randn(PROD_MAMBA_LAYERS, 1, *PROD_MAMBA_SSM_SHAPE, generator=gen).clamp(-1, 1).to(ssm_dtype)
+    if ssm_codec == "svd":
+        options = _svd_options(options, kvweave_config, svd_budget_bits)
+        ssm = _structured_ssm(seed)
+    elif ssm_codec != "default":
+        raise ValueError(f"unknown ssm_codec {ssm_codec!r}")
     raw = _KVWeaveCodec.merge_mamba_chunk(
         kvweave_serde.MambaChunkSplit(conv, ssm), layouts, block_size, hidden_dim,
         raw_shape=torch.Size([PROD_MAMBA_LAYERS, block_size, hidden_dim]), raw_dtype=conv_dtype,
     )
     raw = raw.pin_memory() if pinned else raw
-    codec = _codec(device=device, scaling_method="per_token", num_threads=num_threads, block_size=block_size)
+    codec = _codec(device=device, scaling_method="per_token", num_threads=num_threads, block_size=block_size,
+                   **paged_codec_kwargs())
     return codec, layouts, options, raw, block_size
+
+
+# ---------------------------------------------------------------------------
+# GDN spectral ssm codec (ssm_codec="svd"): helpers shared by the L2/L3 tests
+# ---------------------------------------------------------------------------
+import os as _os
+import sys as _sys
+
+SSM_CODECS = ["default", "svd"]
+
+
+def _svd_weights_kind() -> str:
+    """Weights of the svd ssm codec in the tests: ``none`` (plain squared-error SVD, no table needed; the accuracy bars below
+    are in that metric).  ``TEST_SVD_WEIGHTS=diag`` uses a diagonal table (``TEST_SVD_WEIGHTS_PATH``, the bundled one, or a synthetic one, see
+    conftest.diag_table_path) -- use it for the perf tests; the weights only add an element-wise scale per element in E1 / D2."""
+    return _os.environ.get("TEST_SVD_WEIGHTS", "none")
+
+
+def _svd_options(options, kvweave_config, budget_bits: float = 1.5):
+    """``options`` with the spectral ssm codec selected (weights per ``_svd_weights_kind``, ``budget_bits``, r 96); skips when the
+    installed LMCache has no ``ssm_codec`` (image without the ssm-svd patch) or the XPU kernels are missing."""
+    import dataclasses
+
+    if not hasattr(kvweave_config, "SvdOptions"):
+        pytest.skip("LMCache without the ssm-svd patch")
+    if not _svd_kernels_available():
+        pytest.skip("kvweave_quant_xpu has no spectral kernels / no XPU")
+    kind = _svd_weights_kind()
+    path = ""
+    if kind == "diag":
+        from conftest import diag_table_path
+
+        path = diag_table_path()
+    return dataclasses.replace(
+        options, ssm_codec="svd", ssm_layer_ids=tuple(range(PROD_MAMBA_LAYERS)),
+        ssm_svd=kvweave_config.SvdOptions(budget_bits=budget_bits, r_max=96, weights=kind, weights_path=path),
+    )
+
+
+def _structured_ssm(seed: int = 0, layers: int = PROD_MAMBA_LAYERS, blocks: int = 1) -> torch.Tensor:
+    """Deterministic GDN-like ssm states [layers, blocks, 32, 128, 128] fp32 (vLLM layout): per-head low-rank signal with a
+    decaying spectrum plus a small dense floor (random clamp(-1,1) noise is full rank and says nothing about an SVD codec)."""
+    g = torch.Generator().manual_seed(1000 + seed)
+    H, V_, K_ = PROD_MAMBA_SSM_SHAPE
+    k = torch.arange(V_, dtype=torch.float32)
+    sv = torch.pow(0.93, k)
+    U = torch.randn(layers, blocks, H, V_, V_, generator=g)
+    W = torch.randn(layers, blocks, H, V_, K_, generator=g)
+    S = (U * sv) @ W / (V_ ** 0.5)
+    return (S + 1e-3 * torch.randn(layers, blocks, H, V_, K_, generator=g)).contiguous()
+
+
+def _svd_kernels_available() -> bool:
+    try:
+        from kvweave import kvweave_quant_xpu as kx
+    except ImportError:
+        return False
+    return hasattr(kx, "spectral_encode_chunk") and torch.xpu.is_available()
+
+
+@contextlib.contextmanager
+def record_spectral_native_calls(names=("spectral_encode_chunk", "spectral_decode_chunk")):
+    """Like record_native_calls, for the module-level XPU spectral kernels (``spectral_encode_chunk`` / ``spectral_decode_chunk`` and
+    their ``_paged`` variants) that the svd ssm path calls through ``kvweave_quant_xpu``; yields ``{name: (args, kwargs)}`` (last
+    call) and ``{name + "#all": [...]}`` (every call)."""
+    from kvweave import kvweave_quant_xpu as kx
+
+    calls: dict = {}
+    originals = {n: getattr(kx, n) for n in names}
+
+    def _wrap(name, fn):
+        def rec(*a, **kw):
+            calls[name] = (a, kw)
+            calls.setdefault(name + "#all", []).append((a, kw))
+            return fn(*a, **kw)
+        return rec
+
+    for n, fn in originals.items():
+        setattr(kx, n, _wrap(n, fn))
+    try:
+        yield calls
+    finally:
+        for n, fn in originals.items():
+            setattr(kx, n, fn)
+
+
+# ---------------------------------------------------------------------------
+# Paged KV page pools: what the pipeline's worker hands to the codec (layer pointers + block ids of the chunk)
+# ---------------------------------------------------------------------------
+import types as _types
+
+
+def _mamba_paged_case(seed: int = 5, ssm_codec: str = "default", svd_budget_bits: float = 1.5, num_blocks: int = 3,
+                      block_id: int = 1, **case_kwargs):
+    """The Mamba chunk of ``_mamba_prod_case`` written into XPU page pools (one tensor per layer, ``[num_blocks, block, 1,
+    hidden]`` fp16 -- LMCache's blocks-first Mamba view, the chunk in block ``block_id``) plus what the worker passes to the codec: ``source``
+    (``PagedMambaSource``) and ``block_ids`` (int64 XPU vector).  Returns a namespace with ``codec, layouts, options, raw,
+    block_size, pages, source, block_ids, ids`` and ``raw_chunk`` (the same bytes in the worker's gather shape)."""
+    from lmcache.v1.client.transfer_context.paged_kv import paged_block_ids_tensor, prepare_paged_mamba_source
+
+    codec, layouts, options, raw, block_size = _mamba_prod_case(seed, "xpu", True, 8, ssm_codec,
+                                                                svd_budget_bits=svd_budget_bits, **case_kwargs)
+    layers, _, hidden = raw.shape
+    pages = {f"layer_{i}": torch.zeros(num_blocks, block_size, 1, hidden, dtype=raw.dtype, device="xpu")
+             for i in range(layers)}
+    for i, tensor in enumerate(pages.values()):
+        tensor[block_id] = raw[i].reshape(block_size, 1, hidden).to("xpu")
+    source = prepare_paged_mamba_source(pages)
+    assert source is not None, "page pool is not eligible for the paged Mamba kernels"
+    ids = [block_id]
+    # the chunk as the worker gathers it ([layer, token, hidden]), what decode_chunk / scatter_cpu_to_paged_kv use
+    raw_chunk = raw.contiguous().pin_memory()
+    return _types.SimpleNamespace(codec=codec, layouts=layouts, options=options, raw=raw, raw_chunk=raw_chunk,
+                                  block_size=block_size, pages=pages, source=source,
+                                  block_ids=paged_block_ids_tensor(ids, source.device), ids=ids)
+
+
+def _fused_paged_case(method: str = "per_channel", seed: int = 3, num_blocks: int = 3, block_id: int = 1,
+                      block_size: int = PROD_CHUNK_TOKENS, dtype: torch.dtype | None = None):
+    """The fused-attention chunk of ``_fused_attention_raw`` ([8, 1024, 2048] fp16) written into XPU page pools (one
+    ``[num_blocks, block, heads, cs]`` tensor per layer, vLLM's blocks-first fused NHD layout) plus ``source``
+    (``PagedFusedSource``) and ``block_ids``.  Returns a namespace with ``codec, raw, block_size, pages, source,
+    block_ids, ids``.  ``dtype`` (default ``TEST_KV_DTYPE``): an fp8 chunk lives in uint8 pages, as vLLM allocates an fp8 KV cache."""
+    from lmcache.v1.client.transfer_context.paged_kv import paged_block_ids_tensor, prepare_paged_fused_source
+
+    dtype = KV_DTYPE if dtype is None else dtype
+    codec = _fused_codec(method, **_fp8_codec_kwargs(dtype))
+    raw = _fused_attention_raw(seed=seed, dtype=dtype)
+    layers, tokens, hidden = raw.shape
+    assert tokens == block_size, "one block per chunk (hybrid production geometry)"
+    heads = int(codec.num_kv_heads)
+    pages = {f"layer_{i}": torch.zeros(num_blocks, block_size, heads, hidden // heads, dtype=raw.dtype, device="xpu")
+             for i in range(layers)}
+    for i, tensor in enumerate(pages.values()):
+        tensor[block_id] = raw[i].reshape(block_size, heads, hidden // heads).to("xpu")
+    source = prepare_paged_fused_source(pages)      # the worker's own description of the pool
+    assert source is not None, "page pool is not eligible for the paged fused kernels"
+    ids = [block_id]
+    return _types.SimpleNamespace(codec=codec, raw=raw, block_size=block_size, pages=pages, source=source,
+                                  block_ids=paged_block_ids_tensor(ids, source.device), ids=ids)
