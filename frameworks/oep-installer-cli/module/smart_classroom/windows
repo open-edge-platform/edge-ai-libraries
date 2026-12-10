@@ -28,7 +28,7 @@ function VerifySmartClassroom {
 }
 
 function GetSmartClassroomProcess {
-    $state = EnsureProp -Operation Get -Key 'states/smart_classroom/process'
+    $state = EnsureProp -Operation Get -Key 'started/smart_classroom/process'
     if ([string]::IsNullOrWhiteSpace($state)) { return $null }
     $identity = $state | ConvertFrom-Json -ErrorAction Stop
     $processId = [int]$identity.Id
@@ -37,7 +37,7 @@ function GetSmartClassroomProcess {
     if ($null -ne $process -and $process.StartTime.ToUniversalTime().Ticks -eq [long]$identity.Started) {
         return $process
     }
-    EnsureProp -Operation Remove -Key 'states/smart_classroom/process'
+    EnsureProp -Operation Remove -Key 'started/smart_classroom/process'
     return $null
 }
 
@@ -60,7 +60,7 @@ function Windows90InstallSmartClassroom {
         if ($null -ne (GetSmartClassroomProcess)) { throw 'Stop Smart Classroom before installing or reinstalling it.' }
         EnsureDiskSpace -Drive $package.InstallDirectory -MinimumGigabytes 50 | Out-Null
         EnsureRamSize -MinimumGigabytes 30 | Out-Null
-        $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'smart_classroom'
+        $temporaryDirectory = EnsureTmpdir -Prefix 'smart_classroom'
         try {
             $installerPath = Join-Path $temporaryDirectory ('SmartClassroom-{0}-setup.exe' -f $package.Version)
             Write-Output ('@@STEP 10 Downloading Smart Classroom {0}' -f $package.Version)
@@ -78,7 +78,7 @@ function Windows90InstallSmartClassroom {
             if ($result.ExitCode -ne 0) { throw ('Smart Classroom installer failed with exit code {0}.' -f $result.ExitCode) }
             if (-not (VerifySmartClassroom -Package $package)) { throw 'Smart Classroom installation verification failed.' }
         }
-        finally { EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null }
+        finally { Remove-Item -LiteralPath $temporaryDirectory -Force -Recurse -ErrorAction SilentlyContinue }
         Write-Output '@@STEP 100 Smart Classroom installation complete'
     }
     Write-Output '@@HIGHLIGHT First launch prepares the Python environment and models. Complete any remaining actions in the app Setup screen.'
@@ -96,7 +96,7 @@ function Windows90StartSmartClassroom {
     Write-Output '@@STEP Starting Smart Classroom desktop and backend services'
     $process = Start-Process -FilePath $package.Executable -WorkingDirectory $package.InstallDirectory -PassThru -ErrorAction Stop
     $identity = @{ Id = $process.Id; Started = $process.StartTime.ToUniversalTime().Ticks } | ConvertTo-Json -Compress
-    EnsureProp -Operation Set -Key 'states/smart_classroom/process' -Value $identity
+    EnsureProp -Operation Set -Key 'started/smart_classroom/process' -Value $identity
     Write-Output '@@HIGHLIGHT Smart Classroom desktop launched; services are managed by the app.'
     Write-Output '@@HIGHLIGHT stop smart_classroom | remove smart_classroom'
 }
@@ -108,7 +108,7 @@ function Windows90StopSmartClassroom {
     if ($null -eq $process) { Write-Output 'Smart Classroom is not running.'; return }
     & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Failed to stop the Smart Classroom process tree.' }
-    EnsureProp -Operation Remove -Key 'states/smart_classroom/process'
+    EnsureProp -Operation Remove -Key 'started/smart_classroom/process'
 }
 
 function Windows90RemoveSmartClassroom {
