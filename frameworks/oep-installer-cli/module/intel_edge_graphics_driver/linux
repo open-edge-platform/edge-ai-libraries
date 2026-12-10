@@ -111,6 +111,7 @@ verify_intel_edge_graphics_driver_bound () {
     return 3
   }
   local driver="$(lspci -v -n -s "$BDF" | grep -F "Kernel driver in use:" | cut -f2 -d: | tr -d ' ')"
+  echo "$driver"
   [[ "$driver" = "$driver_name" || -z "$driver" ]]
 }
 
