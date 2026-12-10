@@ -58,8 +58,8 @@ configure_intel_edge_graphics_driver_service () {
 $(declare -f configure_intel_edge_graphics_driver_service_port_scan)
 workspace="$workspace"
 driver_name=$driver_name
-[ ${#@} -gt 0 ] || set -- {HDMI,DP}-{0..1} {DP_USBC,DP}-{2..3}
-configure_intel_edge_graphics_driver_service_port_scan "$@"
+[ \${#@} -gt 0 ] || set -- {DP_USBC,DP}-{3..2} {DP,HDMI}-{1..0} 
+configure_intel_edge_graphics_driver_service_port_scan "\$@"
 EOF
   chmod a+rx "$workspace"/$driver_name-port-scan.sh
 
