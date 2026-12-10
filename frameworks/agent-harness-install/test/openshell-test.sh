@@ -528,7 +528,7 @@ build_network_rejects_unexpected_host() {
 provider_inference_boundary() {
   export HOME
   HOME="$(mktemp -d "$TEST_ROOT/provider.XXXXXX")"
-  profile_creation_persists_workspace
+  profile_creation_persists_workspace openclaw
   node - "$(openshell_profile_dir)/provider.json" "$HARNESS_IR_PORT" <<'JS'
 const assert = require("node:assert/strict");
 const provider = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
@@ -790,7 +790,7 @@ run_case 'agent profile paths are separate' profile_paths
 run_case 'valid persisted profile loads' profile_valid
 run_case 'saved workspace overrides caller defaults for OpenShell commands' profile_workspace
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
-run_case 'new ownership profiles persist the selected workspace' profile_creation_persists_workspace
+run_case 'new ownership profiles persist the selected workspace' profile_creation_persists_workspace openclaw
 run_case 'Docker build uses default networking by default' build_network_case unset default
 run_case 'default network test rejects an unexpected host-network flag' build_network_rejects_unexpected_host
 run_case 'Docker build can opt in to host networking' build_network_case host host
