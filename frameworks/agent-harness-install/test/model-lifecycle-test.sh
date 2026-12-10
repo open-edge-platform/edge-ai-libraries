@@ -324,6 +324,7 @@ owned_runtime_fixture() {
   docker() { printf 'unrelated-inference\n'; }
   require_sudo_or_fail() { printf 'sudo-authorized\n' >>"$ACTIONS"; }
   systemctl() {
+    [[ "$*" == *"show openshell-gateway.service"* ]] && return 0
     printf 'service %s\n' "$*" >>"$ACTIONS"
     if [[ "$*" == *"enable --now openshell-gateway.service"* && "${RESTORE_FAIL:-0}" == 1 ]]; then
       return 1

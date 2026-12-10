@@ -138,6 +138,7 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `legacy_model_readiness` | Existing sandbox without model marker | Verify each agent can use its native persisted config as a readiness signal when upgrading an image created before `.harness-model.json`. |
 | Hermes config changes are staged and atomically published | Hermes startup | Keep the installed dependency home stable, publish staged YAML before defaults/readiness metadata, and preserve owner-only config permissions. |
 | `runtime_default` | Non-interactive runtime omitted | Select OpenShell by default; preserve explicit host override and detect an installed runtime for management commands. |
+| `managed_gateway_pid_limit` | Fresh AHI-owned Docker gateway | Write and preflight the 256-task base TOML once; verify a configured shared-local gateway without adopting it; reject invalid limits, remote gateways, and existing sandboxes. |
 | `runtime_supported host openclaw` | Explicit host runtime | Continue accepting the existing host deployment mode. |
 | `runtime_supported openshell openclaw` | OpenClaw sandbox support | Accept this runtime/agent combination. |
 | `runtime_supported openshell deepagents-code` | Deep Agents Code sandbox support | Accept this runtime/agent combination. |

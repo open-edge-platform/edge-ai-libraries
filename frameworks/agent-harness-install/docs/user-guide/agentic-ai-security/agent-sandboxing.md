@@ -121,6 +121,9 @@ Desktop/computer-use workflows are not enabled.
 - Automatic OpenShell CLI/gateway provisioning requires Debian/Ubuntu and a
   working systemd user service. On other Linux distributions, install and
   configure OpenShell 0.1.5 manually before running the installer.
+- AHI-owned OpenShell install and uninstall currently require the default
+  `XDG_CONFIG_HOME` and `XDG_STATE_HOME` locations so ownership and cleanup
+  target the same gateway state.
 - Host Node.js is required for installer configuration/profile handling.
   The installer runs its normal host prerequisite setup.
 - Network access for initial package/image/model downloads, or suitable caches.
@@ -134,21 +137,24 @@ gateway. Existing gateways must already be configured and authenticated.
 ### Process and file-descriptor limits
 
 For fresh installs using the AHI-managed local gateway and Docker driver, AHI
-adds a gateway drop-in with this value before creating the first sandbox:
+creates `~/.config/openshell/gateway.toml` with this setting before creating
+the first sandbox:
 
 ```toml
 [openshell.drivers.docker]
 sandbox_pids_limit = 256
 ```
 
-AHI validates the gateway configuration and restarts the owned gateway when it
-creates this drop-in. The setting is gateway-wide. To avoid silently affecting
-other workloads, AHI only adds it when no sandboxes exist; if it finds an
-existing sandbox, a custom gateway config path, or a gateway it does not own, it
-stops before creating an AHI sandbox. For a shared/external gateway, the
-administrator must set `sandbox_pids_limit = 256` in the Docker driver config,
-restart that gateway, and update or recreate any existing target sandbox. AHI
-cannot verify the effective PID ceiling of a remote/shared gateway.
+AHI validates the base TOML with the pinned OpenShell binary and restarts its
+owned gateway after creating the file. The setting is gateway-wide. AHI only
+creates the file when no sandboxes exist; if the gateway already has sandboxes
+or uses another config path, it will not rewrite the gateway configuration.
+For a preconfigured shared local `openshell` gateway, set
+`sandbox_pids_limit = 256` in its active Docker driver config; AHI verifies the
+value without adopting or changing the gateway. Remote gateways and other
+gateway names are rejected because AHI cannot verify the local Docker config.
+Updating the limit does not change existing containers; update or recreate
+those sandboxes separately.
 
 AHI startup sets `RLIMIT_NOFILE` soft and hard limits to `1024` for the
 harness process tree. Agent-launched child processes inherit these per-process

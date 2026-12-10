@@ -1039,14 +1039,14 @@ uid_tool_retry_regression() (
   done
 )
 managed_gateway_pid_limit() (
-  local fixture state_root config_dir dropin restart_count preflight_count
+  local fixture state_root config_dir config_file restart_count preflight_count
   fixture="$(mktemp -d "$TEST_ROOT/managed-gateway.XXXXXX")"
   trap 'rm -rf -- "$fixture"' EXIT
-  export HOME="$fixture" XDG_CONFIG_HOME="$fixture/xdg" HARNESS_STATE_DIRNAME=.agent-harness-install TEST_ROOT
-  unset OPENSHELL_GATEWAY_CONFIG
+  export HOME="$fixture" HARNESS_STATE_DIRNAME=.agent-harness-install TEST_ROOT
+  unset OPENSHELL_GATEWAY_CONFIG XDG_CONFIG_HOME XDG_STATE_HOME
   state_root="$(harness_state_root)"
-  config_dir="$XDG_CONFIG_HOME/openshell"
-  dropin="$config_dir/gateway.d/zzzz-agent-harness-resource-limits.toml"
+  config_dir="$HOME/.config/openshell"
+  config_file="$config_dir/gateway.toml"
   restart_count="$fixture/restarts"
   preflight_count="$fixture/preflights"
   export AHI_PID_PREFLIGHT_COUNT="$preflight_count"
@@ -1057,7 +1057,8 @@ managed_gateway_pid_limit() (
 set -euo pipefail
 [[ "$1" == config && "$2" == preflight ]]
 [[ "$OPENSHELL_COMPUTE_DRIVER" == docker ]]
-grep -Fq 'sandbox_pids_limit = 256' "$XDG_CONFIG_HOME/openshell/gateway.d/zzzz-agent-harness-resource-limits.toml"
+[[ "$3" == --path ]]
+grep -Fq 'sandbox_pids_limit = 256' "$4"
 printf x >>"$AHI_PID_PREFLIGHT_COUNT"
 SH
   chmod 700 "$fixture/bin/openshell-gateway"
@@ -1066,6 +1067,7 @@ SH
   systemctl() {
     case "$*" in
       *'show openshell-gateway.service'*) printf 'OPENSHELL_COMPUTE_DRIVER=docker\n' ;;
+      *'is-active --quiet openshell-gateway.service'*) return 0 ;;
       *'restart openshell-gateway.service'*) printf x >>"$restart_count" ;;
       *) return 1 ;;
     esac
@@ -1083,30 +1085,102 @@ SH
     esac
   }
   openshell_configure_managed_gateway_pid_limit
-  grep -Fq 'sandbox_pids_limit = 256' "$dropin"
+  grep -Fq 'sandbox_pids_limit = 256' "$config_file"
   [[ "$(wc -c <"$restart_count")" == 1 ]]
   openshell_configure_managed_gateway_pid_limit
   [[ "$(wc -c <"$restart_count")" == 1 ]]
   [[ "$(wc -c <"$preflight_count")" == 2 ]]
   OPENSHELL_GATEWAY_CONFIG="$fixture/custom-gateway.toml" \
-    expect_failure 'cannot safely change the managed gateway.s custom config path' \
+    expect_failure 'set only in this shell|default gateway config path' \
       openshell_configure_managed_gateway_pid_limit
-  printf '%s\n' 512 >"$dropin"
-  expect_failure 'drop-in was modified' openshell_configure_managed_gateway_pid_limit
-  rm -f -- "$dropin"
-  printf '[openshell.drivers.docker]\nsandbox_pids_limit = 512\n' \
-    >"$config_dir/gateway.d/zzzzzz-override.toml"
-  expect_failure 'later OpenShell gateway drop-in may override' \
-    openshell_configure_managed_gateway_pid_limit
-  rm -f -- "$config_dir/gateway.d/zzzzzz-override.toml"
+  cat >"$config_file" <<'TOML'
+[openshell]
+version = 2
+
+[openshell.gateway]
+compute_driver = "docker"
+
+[openshell.drivers.docker]
+sandbox_pids_limit = 512
+TOML
+  expect_failure 'sandbox_pids_limit is 512, expected 256' openshell_configure_managed_gateway_pid_limit
+  rm -f -- "$config_file"
   MOCK_SANDBOX_EXISTS=1 expect_failure 'OpenShell sandboxes already exist' \
     openshell_configure_managed_gateway_pid_limit
-  [[ ! -e "$dropin" ]]
-  rm -f -- "$state_root/openshell-owned"
-  expect_failure 'cannot verify a pre-existing OpenShell gateway' \
+  [[ ! -e "$config_file" ]]
+)
+shared_gateway_pid_limit_verification() (
+  local fixture config_dir config_path
+  fixture="$(mktemp -d "$TEST_ROOT/shared-gateway.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture" XDG_CONFIG_HOME="$fixture/xdg" HARNESS_STATE_DIRNAME=.agent-harness-install
+  config_dir="$XDG_CONFIG_HOME/openshell"
+  config_path="$fixture/shared-gateway.toml"
+  mkdir -p "$config_dir" "$fixture/bin"
+  printf 'OPENSHELL_GATEWAY_CONFIG=%s\n' "$config_path" >"$config_dir/gateway.env"
+  cat >"$config_path" <<'TOML'
+[openshell]
+version = 2
+
+[openshell.gateway]
+compute_driver = "docker"
+
+[openshell.drivers.docker]
+sandbox_pids_limit = 256
+TOML
+  cat >"$fixture/bin/openshell-gateway" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == config && "$2" == preflight && "$3" == --path ]]
+[[ "$4" == "$EXPECTED_GATEWAY_CONFIG" ]]
+SH
+  chmod 700 "$fixture/bin/openshell-gateway"
+  export EXPECTED_GATEWAY_CONFIG="$config_path" PATH="$fixture/bin:$PATH"
+  systemctl() {
+    [[ "$*" == *'show openshell-gateway.service'* ]] || return 1
+    printf 'OPENSHELL_COMPUTE_DRIVER=docker\n'
+    [[ -z "${MOCK_PID_ENV:-}" ]] || printf 'OPENSHELL_SANDBOX_PIDS_LIMIT=%s\n' "$MOCK_PID_ENV"
+  }
+  openshell() {
+    [[ "${HARNESS_OPENSHELL_GATEWAY:-}" == openshell ]] || return 1
+    [[ "$*" == 'gateway list -o json' ]] || return 1
+    if [[ "${MOCK_REMOTE_GATEWAY:-0}" == 1 ]]; then
+      printf '[{"name":"openshell","type":"remote","is_remote":true}]'
+    else
+      printf '[{"name":"openshell","type":"local","is_remote":false}]'
+    fi
+  }
+  HARNESS_OPENSHELL_GATEWAY=openshell
+  openshell_configure_managed_gateway_pid_limit
+  [[ ! -e "$(harness_state_root)/openshell-owned" ]]
+  grep -Fq 'sandbox_pids_limit = 256' "$config_path"
+  MOCK_PID_ENV=2048
+  expect_failure 'service environment overrides the required 256-task PID ceiling' \
     openshell_configure_managed_gateway_pid_limit
+  unset MOCK_PID_ENV
+  sed -i 's/sandbox_pids_limit = 256/sandbox_pids_limit = 2048/' "$config_path"
+  expect_failure 'sets sandbox_pids_limit=2048, expected 256' \
+    openshell_configure_managed_gateway_pid_limit
+  sed -i 's/sandbox_pids_limit = 2048/sandbox_pids_limit = 256/' "$config_path"
+  MOCK_REMOTE_GATEWAY=1
+  expect_failure 'cannot verify a remote OpenShell gateway' openshell_configure_managed_gateway_pid_limit
+)
+owned_uninstall_rejects_custom_xdg_paths() (
+  local fixture state_root owned
+  fixture="$(mktemp -d "$TEST_ROOT/owned-xdg.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture" HARNESS_STATE_DIRNAME=.agent-harness-install
+  state_root="$(harness_state_root)"
+  mkdir -p "$state_root"
+  owned="$state_root/openshell-owned"
+  printf '0.1.5\n' >"$owned"
+  XDG_CONFIG_HOME="$fixture/custom-config" \
+    expect_failure 'requires the default XDG config and state paths' openshell_remove_owned_runtime
+  [[ -f "$owned" ]]
 )
 run_case 'managed gateway receives the 256-task default before sandboxes exist' managed_gateway_pid_limit
+run_case 'preconfigured local unowned gateway is verified without adoption or mutation' shared_gateway_pid_limit_verification
+run_case 'owned uninstall refuses custom XDG paths instead of deleting defaults' owned_uninstall_rejects_custom_xdg_paths
 run_case 'agent identity retries only missing tool calls and rejects privilege failures' uid_tool_retry_regression
 run_case 'sandbox image build CA is optional and not persisted' node -e '
   const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
