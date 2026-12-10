@@ -148,12 +148,11 @@ docker run -d \
 ### On Kubernetes (Helm)
 
 The chart targets native Metrics Manager 2026.3.0 and uses the `-helm` suffix
-for its OCI package version. Until release publication, validate the local chart
-with an explicitly selected RC image:
+for its OCI package version. Install the local chart with the release image:
 
 ```bash
 helm install metrics-manager ./helm/metrics-manager \
-  --set image.tag=2026.3.0-rc2 \
+  --set image.tag=2026.3.0 \
   --namespace observability --create-namespace
 ```
 
@@ -214,23 +213,23 @@ through Compose.
 docker compose build metrics-manager
 
 # Override on the command line
-TAG=2026.3.0-rc2 docker compose build metrics-manager
+TAG=2026.3.0 docker compose build metrics-manager
 
 # Build and run in one step
 docker compose up --build -d
 ```
 
-### Building both release-candidate variants
+### Building both release variants
 
-Keep the project version at `2026.3.0` while validating RC images. Build the
+Keep the project version at `2026.3.0`. Build the
 two variants with distinct tags so that one does not overwrite the other:
 
 ```bash
 # Default: telemetry collectors and API, without OpenVINO or media VA drivers
-make build REGISTRY=intel/ TAG=2026.3.0-rc2 INSTALL_OPENVINO=false
+make build REGISTRY=intel/ TAG=2026.3.0 INSTALL_OPENVINO=false
 
 # Extended: the same collectors/API plus OpenVINO GPU/NPU runtimes and VAAPI tools
-make build REGISTRY=intel/ TAG=2026.3.0-extended-rc2 INSTALL_OPENVINO=true
+make build REGISTRY=intel/ TAG=2026.3.0-extended INSTALL_OPENVINO=true
 ```
 
 The extended image includes checksum-pinned Intel OpenCL/Level Zero GPU and NPU
@@ -249,22 +248,22 @@ version use the build tag. The checked-in project/package version stays
 `2026.3.0`; a runtime `SERVICE_VERSION` override changes the API/log identity
 only, not the OCI label or native binaries.
 
-To run a locally built RC with Compose, use its matching tag and
+To run a locally built release image with Compose, use its matching tag and
 `--no-build` (choose one deployment variant as described above):
 
 ```bash
-REGISTRY=intel/ TAG=2026.3.0-rc2 docker compose up --no-build -d metrics-manager
+REGISTRY=intel/ TAG=2026.3.0 docker compose up --no-build -d metrics-manager
 ```
 
-After validation and authorization to publish, push each explicit tag;
-do not publish the stable `2026.3.0` or `latest` tags for this RC:
+After final-release validation and authorization to publish, push each explicit
+release tag. These commands do not update `latest`:
 
 The [release validation scope](./docs/user-guide/get-started/testing.md#release-validation-scope)
 distinguishes functional checks from real-hardware validation.
 
 ```bash
-docker push intel/metrics-manager:2026.3.0-rc2
-docker push intel/metrics-manager:2026.3.0-extended-rc2
+docker push intel/metrics-manager:2026.3.0
+docker push intel/metrics-manager:2026.3.0-extended
 ```
 
 ### Releasing a new version
