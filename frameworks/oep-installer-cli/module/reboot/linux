@@ -1,6 +1,6 @@
 
 configure_reboot () {
-  ensure_prop set reboot_requested true --create
+  ensure_prop set reboot_requested true
 }
 
 install_reboot () {
