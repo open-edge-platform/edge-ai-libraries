@@ -26,10 +26,12 @@ debian_40_install_intel_edge_graphics_driver () {
     verify_intel_edge_graphics_driver_build
   fi
 
+  echo "workspace: ${workspace/"$HOME"/"~"}"
+  echo "@@HIGHLIGHT workspace: ${workspace/"$HOME"/"~"}"
+
   configure_intel_edge_graphics_driver_service
   if verify_intel_edge_graphics_driver_bound; then
     ensure_sudo systemctl restart $driver_name-port-scan.service
-    echo "@@FOCUS intel_edge_graphics_driver"
     echo "$installer_name start --$driver_name to benchmark $driver_name"
     echo "$installer_name remove --$driver_name to restore"
     echo "@@HIGHLIGHT $installer_name start --$driver_name"
@@ -41,6 +43,7 @@ debian_40_install_intel_edge_graphics_driver () {
   fi
 
   echo "@@HIGHLIGHT $installer_name remove --$driver_name"
+  echo "@@FOCUS intel_edge_graphics_driver"
 }
 
 debian_40_start_intel_edge_graphics_driver () {
