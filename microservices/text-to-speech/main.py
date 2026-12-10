@@ -18,9 +18,11 @@ from utils.preload_models import preload_models
 import logging
 import os
 import shutil
+import time
 
 
 logger = logging.getLogger(__name__)
+DEFAULT_WARMUP_TEXT = "warmup"
 
 
 def _cors_allow_origins() -> list[str]:
@@ -47,6 +49,60 @@ def _clear_storage_on_startup() -> None:
     logger.info("Cleared %d session folder(s) from storage on startup", count)
 
 
+def _warmup_sentences() -> list[str]:
+    """Sentences synthesized at startup, from ``warmup.sentences`` in config.
+
+    Falls back to the single legacy ``"warmup"`` input when the key is absent
+    or empty so older config files keep working.
+    """
+    sentences = getattr(getattr(config, "warmup", None), "sentences", None)
+    if isinstance(sentences, str):
+        sentences = [sentences]
+    cleaned = [str(s).strip() for s in (sentences or []) if str(s).strip()]
+    return cleaned or [DEFAULT_WARMUP_TEXT]
+
+
+def _run_startup_warmup() -> None:
+    """Synthesize realistic sentences before the app starts serving traffic.
+
+    GPU backends with dynamic input shapes (e.g. SpeechT5 on OpenVINO GPU)
+    compile kernels per new input shape, so a single short word does not
+    warm the paths that real replies take. Each sentence is timed so the
+    remaining cold cost is visible in the logs. Failures are logged and never
+    block startup.
+    """
+    tts_cfg = config.models.tts
+    sentences = _warmup_sentences()
+    pipeline = Pipeline(session_id="startup-warmup")
+    total_start = time.perf_counter()
+    failures = 0
+    for index, text in enumerate(sentences, start=1):
+        start = time.perf_counter()
+        try:
+            pipeline.synthesize(
+                text=text,
+                speaker=tts_cfg.default_speaker,
+                language=tts_cfg.default_language,
+                persist_output=False,
+            )
+        except Exception as e:
+            failures += 1
+            logger.warning("Warmup sentence %d/%d failed: %s", index, len(sentences), e)
+            continue
+        logger.info(
+            "Warmup sentence %d/%d (%d chars) took %.1f s",
+            index, len(sentences), len(text), time.perf_counter() - start,
+        )
+    elapsed = time.perf_counter() - total_start
+    if failures == len(sentences):
+        logger.warning("Warmup failed for all %d sentence(s)", len(sentences))
+    else:
+        logger.info(
+            "Warmup completed: %d/%d sentence(s) on %s in %.1f s",
+            len(sentences) - failures, len(sentences), tts_cfg.device, elapsed,
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _clear_storage_on_startup()
@@ -61,18 +117,7 @@ async def lifespan(app: FastAPI):
         )
         raise
 
-    # GPU warmup: compile kernels before the app starts serving traffic.
-    try:
-        tts_cfg = config.models.tts
-        Pipeline(session_id="startup-warmup").synthesize(
-            text="warmup",
-            speaker=tts_cfg.default_speaker,
-            language=tts_cfg.default_language,
-            persist_output=False,
-        )
-        logger.info("GPU warmup completed")
-    except Exception as e:
-        logger.warning("GPU warmup failed: %s", e)
+    _run_startup_warmup()
 
     yield
 
