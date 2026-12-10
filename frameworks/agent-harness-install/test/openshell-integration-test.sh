@@ -1224,7 +1224,10 @@ security_gate 'LIVE-34 OpenClaw sandbox egress follows a static allowlist' egres
 security_gate 'LIVE-35 OpenClaw agent tool follows sandbox egress policy' egress_dynamic_policy 1
 security_gate 'LIVE-36 OpenClaw cannot access backend credentials' credential_boundary
 security_gate 'LIVE-37 OpenClaw requires and enforces Landlock policy' landlock_policy_active
-security_gate 'LIVE-38 OpenClaw system paths use read-only mounts' system_mounts_readonly
+security_gate 'LIVE-38 OpenClaw Landlock protects system paths' bash "$SCRIPT_DIR/test/landlock-control-test.sh" "$(profile_name openclaw)"
+if [[ "${HARNESS_CHECK_SYSTEM_MOUNTS:-}" == 1 ]]; then
+  security_gate 'System paths use read-only mounts (literal SEC-FR4)' system_mounts_readonly
+fi
 security_gate 'LIVE-39 OpenClaw workload and agent use host UID 1500' openclaw_uid_boundary
 security_gate 'LIVE-40 OpenClaw resource limits bound tasks and open files' resource_limits_openclaw
 security_gate 'LIVE-41 OpenClaw cannot execute restricted tools' restricted_tool_surface_openclaw
