@@ -47,11 +47,11 @@ class TestGraphCpuPinning(unittest.TestCase):
 
 class TestGraphVdboxDecode(unittest.TestCase):
     @staticmethod
-    def _media_graph(source: Node, cpu_pinning: list[int]) -> Graph:
+    def _media_graph(source: Node, cpu_pinning: list[int], caps: str = "") -> Graph:
         return Graph(
             nodes=[
                 source,
-                Node(id="1", type="decodebin3", data={}),
+                Node(id="1", type="decodebin3", data={"caps": caps} if caps else {}),
                 Node(id="2", type="fakesink", data={}),
             ],
             edges=[
@@ -61,14 +61,27 @@ class TestGraphVdboxDecode(unittest.TestCase):
             cpu_pinning=cpu_pinning,
         )
 
-    def test_pinned_compressed_input_uses_vdbox(self):
+    def test_vdbox_is_selected_by_caps_not_cpu_pinning(self):
         source = Node(id="0", type="filesrc", data={"location": "a.mp4"})
         for codec in ("h265", None):
             with (
                 self.subTest(codec=codec),
                 patch.object(Graph, "determine_input_codec", return_value=codec),
             ):
+                self.assertTrue(
+                    self._media_graph(
+                        source, [], '"video/x-raw(memory:VAMemory)"'
+                    ).uses_vdbox_decode()
+                )
+                self.assertTrue(
+                    self._media_graph(
+                        source, [12], '"video/x-raw(memory:VAMemory)"'
+                    ).uses_vdbox_decode()
+                )
                 self.assertTrue(self._media_graph(source, [12]).uses_vdbox_decode())
+                self.assertFalse(
+                    self._media_graph(source, [12], '"video/x-raw"').uses_vdbox_decode()
+                )
                 self.assertFalse(self._media_graph(source, []).uses_vdbox_decode())
 
     def test_raw_bayer_and_image_set_inputs_skip_vdbox(self):
@@ -85,7 +98,11 @@ class TestGraphVdboxDecode(unittest.TestCase):
                 self.subTest(name),
                 patch.object(Graph, "determine_input_codec", return_value=codec),
             ):
-                self.assertFalse(self._media_graph(source, [12]).uses_vdbox_decode())
+                self.assertFalse(
+                    self._media_graph(
+                        source, [12], '"video/x-raw(memory:VAMemory)"'
+                    ).uses_vdbox_decode()
+                )
 
 
 # Create mock instances for SupportedModelsManager and VideosManager
