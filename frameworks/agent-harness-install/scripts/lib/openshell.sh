@@ -169,12 +169,12 @@ openshell_gateway_service_env_value() {
   service_environment="$(printf '%s' "$service_environment" | node -e '
     let text="";process.stdin.on("data",chunk=>text+=chunk).on("end",()=>{
       const key=process.argv[1];
-      const matches=text.split(/\s+/).filter(value=>value.startsWith(`${key}=`));
-      if(matches.length>1)throw Error(`Duplicate ${key} service environment values`);
+      const matches=text.split(/\s+/).filter(value=>value.startsWith(key+"="));
+      if(matches.length>1)throw Error("Duplicate "+key+" service environment values");
       let value=matches[0]?.slice(key.length+1)??"";
       const doubleQuote=String.fromCharCode(34),singleQuote=String.fromCharCode(39);
       if(value.startsWith(doubleQuote)||value.startsWith(singleQuote)){
-        if(value.at(-1)!==value[0])throw Error(`Invalid quoted ${key} service environment value`);
+        if(value.at(-1)!==value[0])throw Error("Invalid quoted "+key+" service environment value");
         value=value.slice(1,-1);
       }
       process.stdout.write(value);

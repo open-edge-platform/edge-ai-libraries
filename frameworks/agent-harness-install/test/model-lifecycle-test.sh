@@ -11,6 +11,7 @@ trap 'rm -f -- "$TEST_LOG"; rm -rf -- "$TEST_ROOT"' EXIT
 fixture() {
   export HOME
   HOME="$(mktemp -d "$TEST_ROOT/home.XXXXXX")"
+  unset XDG_CONFIG_HOME XDG_STATE_HOME
   HARNESS_STATE_DIRNAME=.harness-test
   HARNESS_RUNTIME=openshell
   HARNESS_AGENT=openclaw
