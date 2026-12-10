@@ -66,9 +66,9 @@ const PREPARED_PROMPTS: Array<{ title: string; prompt: string }> = [
       "You are a store assistant. A customer asks: 'I need a gift for a 10-year-old who likes science, budget around $30.' Suggest three ideas with one sentence each.",
   },
   {
-    title: "Summarize an incident",
+    title: "Chuck Norris joke",
     prompt:
-      "Summarize this traffic camera log in two sentences and list the actions to take:\n08:02 Vehicle stopped in bus lane, Main St & 5th.\n08:04 Queue of 12 cars forming behind it.\n08:07 Pedestrian crossing outside the crosswalk.\n08:09 Vehicle leaves, queue clears by 08:12.",
+      "Tell me a short, family-friendly Chuck Norris joke about computers or artificial intelligence.",
   },
   {
     title: "Write Python code",
@@ -519,7 +519,7 @@ export function ChatbotPipeline({
           <div className="min-w-0 space-y-4">
             <section
               aria-label="Chat"
-              className="flex h-[65vh] min-h-[24rem] min-w-0 flex-col bg-background"
+              className="flex h-[65vh] min-h-[24rem] min-w-0 flex-col bg-background shadow-md"
             >
               <div className="flex items-center justify-between border-b px-4 py-3">
                 <h2 className="text-base font-semibold">Conversation</h2>
@@ -548,7 +548,10 @@ export function ChatbotPipeline({
                           ? "No chat model available. Install one first."
                           : `Loading ${selectedModel?.name ?? "model"} on ${device}...`}
                     </p>
-                    <div className="mt-4 grid w-full max-w-3xl gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <p className="mt-11 w-full max-w-3xl text-left">
+                      Ready-to-use prompts
+                    </p>
+                    <div className="grid w-full max-w-3xl gap-2 sm:grid-cols-2 lg:grid-cols-3">
                       {PREPARED_PROMPTS.map((item) => (
                         <button
                           key={item.title}
@@ -560,7 +563,7 @@ export function ChatbotPipeline({
                           <span className="block text-sm font-medium">
                             {item.title}
                           </span>
-                          <span className="mt-1 line-clamp-2 block text-xs text-muted-foreground">
+                          <span className="mt-1 line-clamp-3 text-xs text-muted-foreground">
                             {item.prompt}
                           </span>
                         </button>
@@ -664,7 +667,7 @@ export function ChatbotPipeline({
                     }
                   }}
                   maxLength={32000}
-                  className="max-h-40 min-h-9 flex-1 resize-none bg-background py-1.5"
+                  className="max-h-40 min-h-9 flex-1 resize-none bg-background py-[7px] text-sm leading-5"
                 />
                 {generating ? (
                   <Button
@@ -690,7 +693,7 @@ export function ChatbotPipeline({
             </section>
             <section
               aria-label="Model configuration"
-              className="space-y-4 bg-background p-4 sm:p-5"
+              className="space-y-4 bg-background p-4 shadow-md sm:p-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
