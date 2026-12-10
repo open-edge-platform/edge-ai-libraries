@@ -5,15 +5,16 @@ debian_99_profile_avionics_blueprint () {
     echo "core_types system_inspection system_summary cdi realsense chrony edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst gpu_accel npu_accel power_tuning system_info docker_io k3s_io ubuntu_server intel_edge_graphics_driver"
     ;;
   *)
-    local modules=(core_types system_inspection system_summary power_tuning system_info cdi realsense chrony ubuntu_server)
+    local modules=(core_types system_inspection system_summary)
+    if ensure_parse_option --iegd "$@"; then
+      modules+=(intel_edge_graphics_driver)
+    else
+      modules+=(power_tuning system_info cdi realsense chrony ubuntu_server $(configure_edge_pack_selection "edge_pack_base_standard edge_pack_npu" "$@"))
+    fi
     if ensure_parse_option --k3s "$@"; then
       modules+=(k3s_io)
     else
       modules+=(docker_io)
-    fi
-    modules+=($(configure_edge_pack_selection "edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst" "$@"))
-    if ensure_parse_option --iegd "$@"; then
-      modules+=(intel_edge_graphics_driver)
     fi
     echo "${modules[*]}"
     ;;
@@ -29,5 +30,7 @@ debian_85_install_avionics_blueprint () {
 }
 
 debian_99_remove_avionics_blueprint () {
-  :
+  if ensure_parse_option --iegd "$@"; then
+    ensure_prop set installed/avionics_blueprint/removes intel_edge_graphics_driver --create
+  fi
 }
