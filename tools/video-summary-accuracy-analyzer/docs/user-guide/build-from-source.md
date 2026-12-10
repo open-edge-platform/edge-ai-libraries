@@ -25,11 +25,11 @@ Run the commands in this guide from the repository root unless otherwise noted.
 
 ## Configure the environment variables
 
-The `compose.yaml` file names the images as `${REGISTRY:-intel/}video-accuracy-eval:${TAG:-latest}` and `${REGISTRY:-intel/}video-accuracy-eval-ui:${TAG:-latest}`. Export `REGISTRY` and `TAG` so that the images you build, pull, and run share the same coordinates:
+The `compose.yaml` file names the images as `${REGISTRY:-intel/}video-accuracy-eval:${TAG:-2026.3.0}` and `${REGISTRY:-intel/}video-accuracy-eval-ui:${TAG:-2026.3.0}`. Export `REGISTRY` and `TAG` so that the images you build, pull, and run share the same coordinates:
 
 ```bash
 export REGISTRY="intel/"
-export TAG=2026.3.0-rc2
+export TAG=2026.3.0
 ```
 
 The `scripts/setup_env.sh` script also sets these defaults when they are not already defined.
@@ -40,7 +40,7 @@ To build the Docker image for the evaluation service, follow these steps:
 1. Build the docker image using command:
 
    ```bash
-   docker build -t "${REGISTRY:-intel/}video-accuracy-eval:${TAG:-latest}" -f docker/Dockerfile .
+   docker build -t "${REGISTRY:-intel/}video-accuracy-eval:${TAG:-2026.3.0}" -f docker/Dockerfile .
    ```
 
 2. Verify that the Docker image has been built successfully:
@@ -49,7 +49,7 @@ To build the Docker image for the evaluation service, follow these steps:
    docker images | grep video-accuracy-eval
    ```
 
-   You should see an entry for `video-accuracy-eval` with the `latest` tag.
+   You should see an entry for `video-accuracy-eval` with the `2026.3.0` tag.
 
 ## Building the UI image
 To build the Docker image for the `video-accuracy-eval-ui` service, follow these steps:
@@ -57,7 +57,7 @@ To build the Docker image for the `video-accuracy-eval-ui` service, follow these
 1. Build the Docker image using the provided `Dockerfile`:
 
    ```bash
-   docker build -t "${REGISTRY:-intel/}video-accuracy-eval-ui:${TAG:-latest}" -f ui/docker/Dockerfile ui
+   docker build -t "${REGISTRY:-intel/}video-accuracy-eval-ui:${TAG:-2026.3.0}" -f ui/docker/Dockerfile ui
    ```
 
 2. Verify that the Docker image has been built successfully:

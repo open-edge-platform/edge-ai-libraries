@@ -23,7 +23,7 @@ services:
         condition: service_healthy
 
   video-summary-accuracy-analyzer:
-    image: ${REGISTRY:-intel/}video-accuracy-eval:${TAG:-latest}
+    image: ${REGISTRY:-intel/}video-accuracy-eval:${TAG:-2026.3.0}
     container_name: video-summary-accuracy-analyzer
     build:
       context: ../
@@ -51,7 +51,7 @@ services:
       start_period: 600s
 
   video-summary-accuracy-analyzer-ui:
-    image: ${REGISTRY:-intel/}video-accuracy-eval-ui:${TAG:-latest}
+    image: ${REGISTRY:-intel/}video-accuracy-eval-ui:${TAG:-2026.3.0}
     container_name: video-summary-accuracy-analyzer-ui
     build:
       context: ../ui/
