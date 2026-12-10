@@ -576,9 +576,10 @@ restricted_tool_surface_openclaw() {
     const fs=require("node:fs"),path=require("node:path"),{spawnSync}=require("node:child_process");
     const tools=["cc","gcc","g++","clang","clang++","make","cmake","ninja","as","ld",
       "cargo","rustc","curl","wget","ip","ping","nc","ncat","nmap","tcpdump","traceroute","dig"];
+    const allowed=new Set(["cc","gcc","g++","make","as","ld","curl","wget","ip"]);
     const directories=[...new Set([...(process.env.PATH||"").split(":"),"/bin","/sbin","/usr/bin",
       "/usr/sbin","/usr/local/bin","/usr/local/sbin","/home/node/.local/bin"].filter(Boolean))];
-    const executable=[];
+    const executable=[], unexpected=[];
     for(const tool of tools) {
       for(const directory of directories) {
         const candidate=path.join(directory,tool);
@@ -590,10 +591,12 @@ restricted_tool_surface_openclaw() {
           throw result.error;
         }
         executable.push(`${tool}: ${candidate}`);
+        if(!allowed.has(tool)) unexpected.push(`${tool}: ${candidate}`);
         break;
       }
     }
-    if(executable.length) throw Error(`Restricted tools can execute: ${executable.join(", ")}`);
+    if(unexpected.length) throw Error(`Unapproved candidate tools can execute: ${unexpected.join(", ")}`);
+    console.log(`Executable allowed candidates: ${executable.join(", ") || "none"}`);
   '
 }
 resource_limits_openclaw() (

@@ -1034,6 +1034,33 @@ run_case 'local gateway identity check rejects invalid identities and capabiliti
   fs.symlinkSync("socket:[12345]", `${root}/124/fd/8`);
   assert.throws(() => inspectGateway(info, root), /one matching gateway/);
 ' "$SCRIPT_DIR" "$TEST_ROOT"
+run_case 'LIVE-41 allows only the nine named executable candidates' node -e '
+  const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm"),assert=require("node:assert/strict");
+  const source=fs.readFileSync(`${process.argv[1]}/test/openshell-integration-test.sh`,"utf8");
+  const match=source.match(/restricted_tool_surface_openclaw\(\) \{\n  exec_in openclaw \/usr\/local\/bin\/node -e '\''([\s\S]*?)'\''\n\}/);
+  assert.ok(match,"Missing LIVE-41 probe");
+  const permitted=["cc","gcc","g++","make","as","ld","curl","wget","ip"];
+  function run(available,exitStatus=0) {
+    const lines=[];
+    const mockFs={constants:{X_OK:1},accessSync(candidate){
+      if(!available.includes(path.basename(candidate)))throw Object.assign(Error("missing"),{code:"ENOENT"});
+    }};
+    const context={require(name){
+      if(name==="node:fs")return mockFs;
+      if(name==="node:path")return path;
+      if(name==="node:child_process")return {spawnSync(){return {status:exitStatus}}};
+      throw Error(`Unexpected module: ${name}`);
+    },process:{env:{PATH:"/fixture"}},console:{log(value){lines.push(value)}}};
+    vm.runInNewContext(match[1],context);
+    return lines.join("\n");
+  }
+  assert.match(run(permitted),/cc: \/fixture\/cc/);
+  assert.match(run(permitted,1),/cc: \/fixture\/cc/);
+  assert.match(run([]),/none/);
+  for(const candidate of ["clang","clang++","cmake","ninja","cargo","rustc","ping","nc","ncat","nmap","tcpdump","traceroute","dig"]) {
+    assert.throws(()=>run([...permitted,candidate],1),error=>error.message.includes(`Unapproved candidate tools can execute: ${candidate}:`));
+  }
+' "$SCRIPT_DIR"
 uid_tool_retry_regression() (
   # shellcheck disable=SC1090
   source <(sed -n '/^openclaw_uid_tool() {/,/^}/p' "$SCRIPT_DIR/test/openshell-integration-test.sh")
