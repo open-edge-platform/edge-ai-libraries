@@ -418,12 +418,14 @@ runtime_purge_and_restore_failure() {
 }
 owned_service_retry() {
   owned_runtime_fixture
+  openshell_configure_managed_gateway_pid_limit() { :; }
   ensure_openshell_cli
   grep -Fq 'enable --now openshell-gateway.service' "$ACTIONS"
   [[ -f "$(harness_state_root)/openshell-owned" ]]
 }
 register_owned_gateway() {
   owned_runtime_fixture
+  openshell_configure_managed_gateway_pid_limit() { :; }
   openshell() {
     case "$1 ${2:-}" in
       '--version ') printf 'openshell %s\n' "$HARNESS_OPENSHELL_VERSION" ;;

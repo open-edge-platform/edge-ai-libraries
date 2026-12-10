@@ -350,8 +350,39 @@ JS
 runtime_default() {
   HARNESS_RUNTIME=""
   select_runtime
+  [[ "$HARNESS_RUNTIME" == openshell ]]
+}
+runtime_explicit_host() {
+  HARNESS_RUNTIME=host
+  select_runtime
   [[ "$HARNESS_RUNTIME" == host ]]
 }
+runtime_detected_from_state() (
+  HARNESS_STATE_DIRNAME=.runtime-detection
+  local state_root
+  state_root="$(harness_state_root)"
+  [[ -z "$(detect_installed_runtime)" ]]
+  mkdir -p "$state_root/openshell/hermes"
+  printf '{}' >"$state_root/openshell/hermes/profile.json"
+  [[ "$(detect_installed_runtime)" == openshell ]]
+  rm -f -- "$state_root/openshell/hermes/profile.json"
+  printf '0.1.5\n' >"$state_root/openshell-owned"
+  [[ "$(detect_installed_runtime)" == openshell ]]
+  rm -f -- "$state_root/openshell-owned"
+  printf 'hermes\n' >"$state_root/installed-agent"
+  [[ "$(detect_installed_runtime)" == host ]]
+)
+uninstall_autodetects_openshell() (
+  local fixture
+  fixture="$(mktemp -d "$TEST_ROOT/uninstall-runtime.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture"
+  mkdir -p "$HOME/$HARNESS_STATE_DIRNAME/openshell/openclaw"
+  : >"$HOME/$HARNESS_STATE_DIRNAME/openshell/openclaw/profile.json"
+  expect_failure 'pass --yes' env -u HARNESS_RUNTIME HOME="$HOME" \
+    HARNESS_STATE_DIRNAME="$HARNESS_STATE_DIRNAME" \
+    bash "$SCRIPT_DIR/uninstall.sh" --harness openclaw
+)
 runtime_supported() {
   HARNESS_RUNTIME="$1"
   HARNESS_AGENT="$2"
@@ -555,6 +586,7 @@ resource_unavailable() {
 version_case() {
   local version="$1"
   openshell() { printf 'openshell %s' "$version"; }
+  openshell_configure_managed_gateway_pid_limit() { :; }
   if [[ "$version" == "$HARNESS_OPENSHELL_VERSION" ]]; then
     ensure_openshell_cli
   else
@@ -741,7 +773,10 @@ run_case 'OpenClaw startup fails before Node when SQLite temp creation fails' st
 run_case 'OpenClaw startup fails before Node when SQLite temp permissions cannot be secured' startup_permissions_failure
 run_case 'Deep Agents Code startup configures and persists its provider model' dcode_startup
 run_case 'legacy sandboxes use native config readiness without a model marker' legacy_model_readiness
-run_case 'runtime defaults to host noninteractively' runtime_default
+run_case 'runtime defaults to OpenShell noninteractively' runtime_default
+run_case 'host runtime remains an explicit override' runtime_explicit_host
+run_case 'runtime detection follows persisted AHI state' runtime_detected_from_state
+run_case 'uninstall detects OpenShell state without an explicit runtime' uninstall_autodetects_openshell
 run_case 'host runtime remains supported' runtime_supported host openclaw
 run_case 'OpenClaw supports OpenShell' runtime_supported openshell openclaw
 run_case 'Deep Agents Code supports OpenShell' runtime_supported openshell deepagents-code
@@ -823,8 +858,8 @@ run_case 'Dcode provider policy allows its pinned Python and avoids nested inter
   grep -Fq "/home/node/.local/bin/dcode --no-interpreter" "$1/scripts/lib/openshell.sh"
   ! grep -Fq "agent_env+=(--env \"HARNESS_DCODE_API_KEY=not-needed\")" "$1/scripts/lib/openshell.sh"
 ' _ "$SCRIPT_DIR"
-run_case 'installer documents runtime' bash -c 'bash "$1/install.sh" --help | grep -q -- --runtime' _ "$SCRIPT_DIR"
-run_case 'uninstaller documents runtime' bash -c 'bash "$1/uninstall.sh" --help | grep -q -- --runtime' _ "$SCRIPT_DIR"
+run_case 'installer documents OpenShell as the default runtime' bash -c 'bash "$1/install.sh" --help | grep -q "default: openshell"' _ "$SCRIPT_DIR"
+run_case 'uninstaller documents state-based runtime detection' bash -c 'bash "$1/uninstall.sh" --help | grep -q "detect from AHI state"' _ "$SCRIPT_DIR"
 run_case 'invalid runtime CLI fails before setup' expect_failure 'Unknown runtime' bash "$SCRIPT_DIR/install.sh" --runtime invalid --non-interactive
 run_case 'host connect is rejected' expect_failure 'connect.*openshell|OpenShell' bash "$SCRIPT_DIR/install.sh" connect --runtime host
 run_case 'sandbox removal requires consent' expect_failure 'pass --yes' bash "$SCRIPT_DIR/uninstall.sh" --runtime openshell --harness openclaw
@@ -1003,6 +1038,75 @@ uid_tool_retry_regression() (
     case "$scenario" in retry) [[ "$count" == 2 ]] ;; missing) [[ "$count" == 3 ]] ;; *) [[ "$count" == 1 ]] ;; esac
   done
 )
+managed_gateway_pid_limit() (
+  local fixture state_root config_dir dropin restart_count preflight_count
+  fixture="$(mktemp -d "$TEST_ROOT/managed-gateway.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture" XDG_CONFIG_HOME="$fixture/xdg" HARNESS_STATE_DIRNAME=.agent-harness-install TEST_ROOT
+  unset OPENSHELL_GATEWAY_CONFIG
+  state_root="$(harness_state_root)"
+  config_dir="$XDG_CONFIG_HOME/openshell"
+  dropin="$config_dir/gateway.d/zzzz-agent-harness-resource-limits.toml"
+  restart_count="$fixture/restarts"
+  preflight_count="$fixture/preflights"
+  export AHI_PID_PREFLIGHT_COUNT="$preflight_count"
+  mkdir -p "$state_root" "$config_dir" "$fixture/bin"
+  printf '%s\n' 0.1.5 >"$state_root/openshell-owned"
+  cat >"$fixture/bin/openshell-gateway" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == config && "$2" == preflight ]]
+[[ "$OPENSHELL_COMPUTE_DRIVER" == docker ]]
+grep -Fq 'sandbox_pids_limit = 256' "$XDG_CONFIG_HOME/openshell/gateway.d/zzzz-agent-harness-resource-limits.toml"
+printf x >>"$AHI_PID_PREFLIGHT_COUNT"
+SH
+  chmod 700 "$fixture/bin/openshell-gateway"
+  PATH="$fixture/bin:$PATH"
+  export PATH
+  systemctl() {
+    case "$*" in
+      *'show openshell-gateway.service'*) printf 'OPENSHELL_COMPUTE_DRIVER=docker\n' ;;
+      *'restart openshell-gateway.service'*) printf x >>"$restart_count" ;;
+      *) return 1 ;;
+    esac
+  }
+  openshell() {
+    case "$1 $2" in
+      'sandbox list')
+        if [[ "${MOCK_SANDBOX_EXISTS:-0}" == 1 ]]; then
+          printf '{"sandboxes":[{"name":"existing"}]}'
+        else
+          printf '{"sandboxes":[]}'
+        fi ;;
+      status*) : ;;
+      *) return 1 ;;
+    esac
+  }
+  openshell_configure_managed_gateway_pid_limit
+  grep -Fq 'sandbox_pids_limit = 256' "$dropin"
+  [[ "$(wc -c <"$restart_count")" == 1 ]]
+  openshell_configure_managed_gateway_pid_limit
+  [[ "$(wc -c <"$restart_count")" == 1 ]]
+  [[ "$(wc -c <"$preflight_count")" == 2 ]]
+  OPENSHELL_GATEWAY_CONFIG="$fixture/custom-gateway.toml" \
+    expect_failure 'cannot safely change the managed gateway.s custom config path' \
+      openshell_configure_managed_gateway_pid_limit
+  printf '%s\n' 512 >"$dropin"
+  expect_failure 'drop-in was modified' openshell_configure_managed_gateway_pid_limit
+  rm -f -- "$dropin"
+  printf '[openshell.drivers.docker]\nsandbox_pids_limit = 512\n' \
+    >"$config_dir/gateway.d/zzzzzz-override.toml"
+  expect_failure 'later OpenShell gateway drop-in may override' \
+    openshell_configure_managed_gateway_pid_limit
+  rm -f -- "$config_dir/gateway.d/zzzzzz-override.toml"
+  MOCK_SANDBOX_EXISTS=1 expect_failure 'OpenShell sandboxes already exist' \
+    openshell_configure_managed_gateway_pid_limit
+  [[ ! -e "$dropin" ]]
+  rm -f -- "$state_root/openshell-owned"
+  expect_failure 'cannot verify a pre-existing OpenShell gateway' \
+    openshell_configure_managed_gateway_pid_limit
+)
+run_case 'managed gateway receives the 256-task default before sandboxes exist' managed_gateway_pid_limit
 run_case 'agent identity retries only missing tool calls and rejects privilege failures' uid_tool_retry_regression
 run_case 'sandbox image build CA is optional and not persisted' node -e '
   const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];

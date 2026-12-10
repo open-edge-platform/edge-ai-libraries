@@ -333,7 +333,8 @@ installed). Each agent keeps its own exporter; the installer only configures it.
 
 Harness telemetry also works inside an OpenShell sandbox for OpenClaw and Hermes:
 pass `--runtime openshell` (and `--harness <agent>`)
-to `observability`; otherwise the runtime defaults to `host`. The sandbox's
+to `observability`; when omitted, it uses the runtime detected from AHI state
+and defaults to `host` only when no deployment is recorded. The sandbox's
 default policy does not allow egress to a collector or to package registries, so
 the exporter is built into the sandbox image and
 `enable` adds one policy rule that lets the agent reach only the host collector

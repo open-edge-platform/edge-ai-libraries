@@ -66,8 +66,8 @@ usage() {
     --keep-models       Explicitly retain downloaded/exported models
     --keep-agent-data   Keep Hermes's ~/.hermes or dcode's ~/.deepagents data directory (sets KEEP_AGENT_DATA=1)
     --harness <name>     Agent to remove (default: HARNESS_AGENT, else the agent recorded at install time, else openclaw)
-    --runtime <host|openshell>  Remove the complete installer-owned deployment and data
-    --sandbox-only      Remove only --harness sandbox; preserve inference/models/OpenShell (requires --runtime openshell)
+    --runtime <host|openshell>  Select deployment (default: detect from AHI state; host when no OpenShell state exists)
+    --sandbox-only      Remove only --harness sandbox; preserve inference/models/OpenShell (OpenShell deployment only)
     --help, -h           Show this help message and exit
 
 EOF
@@ -156,6 +156,10 @@ main() {
     esac
     shift
   done
+  if [[ -z "${HARNESS_RUNTIME:-}" ]]; then
+    HARNESS_RUNTIME="$(detect_installed_runtime)"
+    HARNESS_RUNTIME="${HARNESS_RUNTIME:-host}"
+  fi
   if [[ "${HARNESS_RUNTIME:-host}" == openshell && -z "$SANDBOX_ONLY" ]]; then
     agent="$(resolve_recorded_agent)"
   elif [[ -z "$agent" ]]; then

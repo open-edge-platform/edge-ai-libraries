@@ -18,13 +18,14 @@ hide_directive-->
 Sandboxing separates an agent's tool execution from the host environment and
 limits the files and network endpoints available to it. Agent Harness Installer
 provides this capability through OpenShell for OpenClaw, Hermes, and Deep Agents
-Code. This integration targets OpenShell 0.1.5 on Linux with Docker; host mode remains
-the default.
+Code. This integration targets OpenShell 0.1.5 on Linux with Docker and is the
+default runtime for fresh supported agent deployments. Use `--runtime host` to
+explicitly opt out of sandboxing.
 
-The `--runtime` option is not mandatory. Interactive installation offers
-`host` or `openshell`, with Enter selecting `host`. Non-interactive installation
-uses host mode unless `--runtime openshell` or `HARNESS_RUNTIME=openshell` is
-set. The commands below select OpenShell explicitly for reproducible setup.
+The `--runtime` option is not mandatory. Interactive and non-interactive
+installation default to OpenShell; set `--runtime host` or `HARNESS_RUNTIME=host`
+only when host mode is explicitly intended. The commands below specify OpenShell
+for reproducible setup.
 
 This is one layer of [Agentic AI Security](../agentic-ai-security.md), not prompt protection or
 PII masking. A sandbox can still perform unwanted actions within its permitted
@@ -132,18 +133,22 @@ gateway. Existing gateways must already be configured and authenticated.
 
 ### Process and file-descriptor limits
 
-For the Docker driver, configure the OpenShell gateway with this value:
+For fresh installs using the AHI-managed local gateway and Docker driver, AHI
+adds a gateway drop-in with this value before creating the first sandbox:
 
 ```toml
 [openshell.drivers.docker]
 sandbox_pids_limit = 256
 ```
 
-This is a gateway-wide default for newly created sandboxes; coordinate the
-change with the gateway owner because it affects every sandbox on that gateway.
-Restart the gateway after changing its configuration. Existing sandbox
-containers keep their current PID ceiling and must be explicitly updated or
-recreated before relying on the new value.
+AHI validates the gateway configuration and restarts the owned gateway when it
+creates this drop-in. The setting is gateway-wide. To avoid silently affecting
+other workloads, AHI only adds it when no sandboxes exist; if it finds an
+existing sandbox, a custom gateway config path, or a gateway it does not own, it
+stops before creating an AHI sandbox. For a shared/external gateway, the
+administrator must set `sandbox_pids_limit = 256` in the Docker driver config,
+restart that gateway, and update or recreate any existing target sandbox. AHI
+cannot verify the effective PID ceiling of a remote/shared gateway.
 
 AHI startup sets `RLIMIT_NOFILE` soft and hard limits to `1024` for the
 harness process tree. Agent-launched child processes inherit these per-process
