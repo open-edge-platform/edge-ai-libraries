@@ -1,11 +1,12 @@
 
 debian_40_profile_intel_edge_graphics_driver () {
-  echo "git make kmod kernel_module_essential build_essential pciutils"
+  echo "git make kmod kernel_module_essential pciutils"
   [ "$1" != "bootstrap" ] || echo "reboot"
 }
 
 debian_40_install_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
+  echo "@@FOCUS intel_edge_graphics_driver"
 
   if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
     echo "Intel edge graphics driver is installed" >&2
@@ -17,10 +18,10 @@ debian_40_install_intel_edge_graphics_driver () {
  
     echo "@@STEP Building $driver_name"
     cd "$workspace"
-    make -j
+    make -j CC=$CC
 
     echo "@@STEP Building tests"
-    make test
+    make test CC=$CC
 
     echo "@@STEP Linking firmware"
     configure_intel_edge_graphics_driver_firmware
@@ -32,18 +33,18 @@ debian_40_install_intel_edge_graphics_driver () {
   echo "workspace: $workspace1"
   echo "@@HIGHLIGHT workspace: $workspace1"
 
-  local driver
   configure_intel_edge_graphics_driver_service
-  if driver="$(verify_intel_edge_graphics_driver_bound)"; then
+  if verify_intel_edge_graphics_driver_bound; then
     echo "@@STEP Binding $driver_name to display"
-    ensure_sudo systemctl restart $driver_name-port-scan.service
+    echo "Binding $driver_name to display, or run the following explicitly:"
+    echo "sudo ${workspace/"$HOME"/"~"}/$driver_name-port-scan.sh <DP|HDMI|DP_USBC>-<port>"
+    ensure_sudo "$workspace"/$driver_name-port-scan.sh
     
+    echo "@@HIGHLIGHT $installer_name start"
     echo "$installer_name start to benchmark $driver_name"
     echo "$installer_name remove to restore"
-    echo "@@HIGHLIGHT $installer_name start"
   else
     echo "@@STEP Installing kernel args"
-    ensure_prop set installed/intel_edge_graphics_driver/current_driver "$driver"
     ensure_grub_set_kernel_args $driver_name GRUB_CMDLINE_LINUX modprobe.blacklist=xe,i915 video=efifb:off
     configure_reboot "$@"
     install_reboot "CONSOLE WILL BE BLACK AFTER REBOOT." "LOGIN BACK VIA SSH OR USE SERIAL CONSOLE."
@@ -54,30 +55,43 @@ debian_40_install_intel_edge_graphics_driver () {
 
 debian_40_start_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
+  echo "@@FOCUS intel_edge_graphics_driver"
 
   if verify_intel_edge_graphics_driver_bound > /dev/null; then
-    ensure_sudo "$workspace"/test/iegd_mm_benchmark
+    echo "@@HIGHLIGHT $installer_name start"
+    echo "@@HIGHLIGHT $installer_name remove"
+    if ensure_parse_option --animation "$@"; then
+      echo "Running play_intel_animation with loop." >&2
+      echo "CTRL-C to stop the animation." >&2
+      ensure_sudo "$workspace"/test/display-test/play_intel_animation loop
+    else
+      echo "Running ${driver_name}_mm_benchmark." >&2
+      ensure_sudo "$workspace"/test/iegd_mm_benchmark
+    fi
   else
     echo "$driver_name is not bound to any display." >&2
     echo "$installer_name install intel_edge_graphics_driver --reinstall" >&2
+    echo "@@HIGHLIGHT $installer_name remove"
     return 3
   fi
 }
 
 debian_40_remove_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
+  echo "@@FOCUS intel_edge_graphics_driver"
+  set +e
 
-  ensure_sudo systemctl stop $driver_name-port-scan.service || true
-  ensure_sudo systemctl disable $driver_name-port-scan.service || true
-  ensure_sudo rm -f /etc/systemd/system/$driver_name-port-scan.service || true
-  ensure_sudo systemctl daemon-reload || true
+  ensure_sudo systemctl stop ${driver_name:?}-port-scan.service
+  ensure_sudo systemctl disable $driver_name-port-scan.service
+  ensure_sudo rm -f /etc/systemd/system/$driver_name-port-scan.service
+  ensure_sudo systemctl daemon-reload
 
-  ensure_sudo rmmod $driver_name || true
-  ensure_sudo rm -f /etc/modprobe.d/99-oep-$driver_name.conf
-  ensure_grub_restore $driver_name || true
-  ensure_rm "$workspace" || true
+  ensure_sudo rmmod -f $driver_name
+  ensure_sudo rm -rf /lib/firmware/$driver_name
+  ensure_grub_restore $driver_name
+  ensure_rm "$workspace"
 
-  local driver="$(ensure_prop get installed/intel_edge_graphics_driver/current_driver)"
-  [ -z "$driver" ] || ensure_sudo modprobe "$driver" || true
+  configure_reboot "$@"
+  install_reboot
 }
 
