@@ -3,7 +3,7 @@
 
 # Audio Pipeline Architecture: STT, TTS and Metrics
 
-These diagrams describe the implemented Audio integration as of 2026-11-19.
+These diagrams describe the implemented Audio integration as of 2026-12-09.
 They follow the [C4 model](https://c4model.com/diagrams) at System Context,
 Container and Component levels only. Flow diagrams describe runtime behavior;
 there is no Code-level diagram.
@@ -39,6 +39,7 @@ flowchart TB
   asr["Audio Analyzer<br/>[External software system]<br/>Transcribes recordings"]:::external
   tts["Text to Speech<br/>[External software system]<br/>Synthesizes speech"]:::external
   models["Model Download<br/>[External software system]<br/>Downloads catalog checkpoints"]:::external
+  samples["Open Speech Repository<br/>[External software system]<br/>Hosts allowlisted WAV samples"]:::external
   telemetry["Metrics Manager<br/>[External software system]<br/>Collects platform telemetry"]:::external
   hub["Hugging Face Hub<br/>[External software system]<br/>Hosts Whisper Base and SpeechT5"]:::external
   operator -->|Uses web UI| vippet
@@ -46,6 +47,7 @@ flowchart TB
   vippet -->|Recording to transcript| asr
   vippet -->|Text to audio| tts
   vippet -->|Requests catalog model installation| models
+  vippet -->|Downloads an operator-selected sample| samples
   vippet -->|Subscribes to platform metrics| telemetry
   asr -->|Downloads its own model on first start| hub
   tts -->|Downloads its own model on first start| hub
@@ -80,6 +82,7 @@ flowchart TB
   asrmodels[("voice_asr_models<br/>[External data store: named volume]<br/>Audio Analyzer OpenVINO models")]:::external
   ttsmodels[("voice_tts_models<br/>[External data store: named volume]<br/>Text to Speech OpenVINO models")]:::external
   hub["Hugging Face Hub<br/>[External software system]<br/>Model source"]:::external
+  samples["Open Speech Repository<br/>[External software system]<br/>Allowlisted WAV source"]:::external
   downloader["Model Download<br/>[External software system :8000]<br/>Catalog download jobs"]:::external
   modelstore[("Shared model storage<br/>[External data store]<br/>shared/models/output")]:::external
   audiostore[("Managed Audio storage<br/>[External data store]<br/>shared/audio input and output")]:::external
@@ -90,7 +93,8 @@ flowchart TB
   api -->|"POST /v1/audio/speech<br/>HTTP JSON :8011; WAV response"| tts
   api -->|"Start and poll catalog model jobs<br/>HTTP JSON :8000"| downloader
   api -->|"Checks catalog checkpoint exists<br/>(sets Installed)"| modelstore
-  api -->|"Reads registered STT input; atomically writes and serves TTS WAV"| audiostore
+  api -->|"Downloads allowlisted WAV; 30-second deadline, 2 MiB limit"| samples
+  api -->|"Installs samples; reads STT input; publishes TTS WAV; prunes orphaned output at startup"| audiostore
   downloader -->|"Downloads PyTorch checkpoints"| hub
   downloader -->|"Writes PyTorch checkpoints<br/>(not read by Voice services)"| modelstore
   asr -->|"Downloads Whisper Base on first start"| hub
@@ -108,8 +112,11 @@ stages each upload to a private temporary file, and the background job then
 streams that file to Audio Analyzer, which owns input validation. Upload limits
 are described in [Flow: Managed Speech to Text](#flow-managed-speech-to-text).
 The backend retains response-size and deadline limits. Upstream failures end the
-job as `FAILED` with a fixed error text; upstream details are only logged.
+job as `FAILED` with a sanitized message and stable failure category. Arbitrary
+upstream bodies are not exposed or logged.
 Environment HTTP proxy settings are not used for these calls.
+Sample downloads use a separate, proxy-aware HTTP client; they are not Audio jobs
+and do not consume STT/TTS admission slots.
 
 ### Deployment and Storage Boundaries
 
@@ -209,7 +216,7 @@ conversion uses a managed job polled through
 after completion.
 
 The Audio tab on the shared Jobs page polls oldest-first operational summaries.
-Its detail view polls until `COMPLETED` or `FAILED`, then displays
+Its detail view polls until `COMPLETED`, `FAILED`, or `CANCELLED`, then displays
 the transcript or managed WAV link when available. `VoiceConversion` publishes
 lifecycle notifications through the application-level Sonner toaster. These
 notifications complement, rather than replace, inline errors and result panels.
@@ -232,28 +239,33 @@ flowchart TB
     direction TB
     voiceroutes["Voice pipeline routes<br/>[Component: FastAPI / Pydantic]<br/>Catalog, recordings, 202 starts and artifact response"]:::internal
     jobsroutes["Audio Jobs routes<br/>[Component: FastAPI / Pydantic]<br/>List, status and stop for Audio jobs"]:::internal
-    audiodependency["Audio job dependency<br/>[Component: FastAPI dependency]<br/>Provides the shared manager instance"]:::internal
-    conversion["Voice conversion execution<br/>[Component: Python / wave]<br/>Validation, upstream calls and request timing"]:::internal
-    adapter["Upstream service adapter<br/>[Component: httpx / asyncio / perf_counter]<br/>Bounded reads, errors, timeout, cleanup and timing"]:::internal
-    assets["AudioAssetsManager<br/>[Component: Python / YAML / wave]<br/>Local recordings and managed paths"]:::internal
+    available["require_voice_available<br/>[Component: FastAPI dependency]<br/>Rejects Voice and Audio job routes with 503 after failed startup"]:::internal
+    startup["Voice initialization<br/>[Component: FastAPI lifespan / Python]<br/>Validates job limit, prunes outputs and initializes singletons"]:::internal
+    adapter["audio_service_client<br/>[Component: httpx / asyncio / perf_counter]<br/>Speech calls, sample downloads, bounded reads, deadlines and sanitized errors"]:::internal
+    assets["AudioAssetsManager<br/>[Component: Python / wave]<br/>Allowlisted samples, atomic installation and startup output pruning"]:::internal
     audiocatalog["AudioPipelineManager<br/>[Component: Python / YAML]<br/>Strict preset definitions"]:::internal
-    audiojobs["AudioPipelineJobManager<br/>[Component: asyncio]<br/>Locked process-local state, private STT staging, retention and atomic TTS artifacts"]:::internal
+    audiojobs["AudioPipelineJobManager<br/>[Component: asyncio singleton]<br/>Admission slots, private STT staging, job state, retention and atomic TTS artifacts"]:::internal
     modelapi["Model routes / ModelManager<br/>[Component: FastAPI / Python]<br/>Catalog, background jobs and installed state"]:::internal
     catalog["Voice model catalog<br/>[Component: DB-backed models / model_variants]<br/>Seeded from vippet/models/*.yaml; requests, variants and install state"]:::internal
-    voiceroutes -->|"Start with JSON recording, JSON TTS, or multipart STT"| audiodependency
-    voiceroutes -->|Read artifact metadata| audiodependency
-    jobsroutes -->|Read snapshots and cancel| audiodependency
-    audiodependency -->|Shared instance| audiojobs
-    audiojobs -->|Execute managed STT or TTS| conversion
-    conversion -->|Async call, bounded response| adapter
+    voiceroutes -->|Availability dependency| available
+    jobsroutes -->|Availability dependency| available
+    startup -->|Prune orphaned output before enabling Voice| assets
+    startup -->|Initialize catalog| audiocatalog
+    startup -->|Initialize job manager| audiojobs
+    voiceroutes -->|"Reserve before body parsing; start job; read artifact metadata"| audiojobs
+    jobsroutes -->|"AudioPipelineJobManager(): snapshots and cancellation"| audiojobs
+    audiojobs -->|Execute STT or TTS and measure service round trip| adapter
+    voiceroutes -->|List recordings and download a sample| assets
+    assets -->|Fetch allowlisted URL with size and WAV checks| adapter
     voiceroutes -->|Lists pipeline definitions| audiocatalog
     audiojobs -->|Resolves pipeline and variant| audiocatalog
-    audiojobs -->|Reads registered STT WAV; publishes TTS WAV| assets
+    audiojobs -->|Resolve registered STT path and TTS output directory| assets
     modelapi -->|Reads download requests and required variants| catalog
     modelapi -->|Persists variant and aggregate install state| catalog
   end
   asr["Audio Analyzer<br/>[External software system]<br/>Transcription service :8010"]:::external
   tts["Text to Speech<br/>[External software system]<br/>Synthesis service :8011"]:::external
+  samples["Open Speech Repository<br/>[External software system]<br/>Allowlisted WAV source"]:::external
   downloader["Model Download<br/>[External software system]<br/>Hugging Face plugin :8000"]:::external
   modelstore[("Shared model storage<br/>[External data store]<br/>shared/models/output PyTorch checkpoints")]:::external
   asrmodels[("voice_asr_models<br/>[External data store: named volume]<br/>Audio Analyzer OpenVINO models")]:::external
@@ -265,7 +277,9 @@ flowchart TB
   web -->|"Model list, install and job status<br/>HTTP JSON"| modelapi
   adapter -->|"POST /v1/audio/transcriptions<br/>HTTP multipart; JSON response"| asr
   adapter -->|"POST /v1/audio/speech<br/>HTTP JSON; WAV response"| tts
-  assets -->|"Managed input read and atomic output write"| audiostore
+  adapter -->|"GET allowlisted sample URL<br/>Proxy-aware HTTP client; redirects disabled"| samples
+  assets -->|"Install samples atomically; inspect recordings; prune orphaned output"| audiostore
+  audiojobs -->|"Read registered STT WAV; atomically publish and evict TTS artifacts"| audiostore
   voiceroutes -->|"Completed TTS FileResponse"| audiostore
   modelapi -->|"POST downloads with download_path=#quot;.#quot;; poll jobs"| downloader
   modelapi -->|"Checks catalog checkpoint exists<br/>(sets Installed)"| modelstore
@@ -276,21 +290,44 @@ flowchart TB
   classDef external fill:#666,color:#fff,stroke:#444
 ```
 
-The Voice routes, conversion execution and upstream adapter reside in the Voice
-router module. The Jobs router lists, reads and stops jobs through the same
-`AudioPipelineJobManager` provided by dependency injection; neither router
-imports the other.
-`AudioPipelineJobManager`, `AudioPipelineManager` and `AudioAssetsManager` are
-separate Python components in the same backend process.
+The Voice router validates requests, the job manager owns background execution,
+and `audio_service_client.py` handles upstream communication. The Jobs router lists,
+reads and stops jobs through the same `AudioPipelineJobManager()` singleton;
+neither router imports the other or passes manager instances between layers.
+`AudioPipelineJobManager` and `AudioPipelineManager` use thread locks for
+singleton construction and initialization. Voice startup initializes them before
+enabling the API, and shutdown stops the job manager only when Voice initialized
+successfully. `AudioAssetsManager()` provides the shared input and output storage.
+All three managers synchronize construction and initialization; failed initialization
+is not marked complete. The availability dependency checks startup state only; it
+does not construct or inject managers.
+
+Sample downloads are separate from conversion jobs. The Voice route delegates to
+`AudioAssetsManager.download_sample_recording`, which selects an allowlisted URL
+and reuses an existing valid sample. The HTTP client applies a 30-second download
+deadline and a 2 MiB response limit, disables redirects, and validates the media
+type and WAV structure. The manager then installs the file atomically. The route
+maps domain errors to `404`, `500`, `502`, or `504`; downloads return `200`, not a job ID.
 
 The job manager guards its job and task maps with an `asyncio.Lock`. It returns
 list snapshots oldest first by creation time and retains every active job plus
 at most 500 terminal jobs. Evicting an older terminal TTS job removes its
 managed artifact. Uploaded audio is first copied to a UUID-named file in a
-manager-owned temporary directory and deleted on every exit path, then opened
-for the validated conversion path. Predefined-recording STT opens the
+manager-owned temporary directory, opened for conversion, and deleted during
+cleanup on every terminal path. Predefined-recording STT opens the
 registered WAV; TTS atomically publishes a UUID-named artifact.
 Jobs expose service timing in `service_round_trip_ms`.
+Admission reservations are acquired before parsing request bodies and transferred
+to execution tasks. `AUDIO_MAX_CONCURRENT_JOBS` (default `2`) bounds combined STT
+and TTS uploads, staging, execution and cleanup; capacity exhaustion returns
+`429` without queuing. Slots are released only after both request and execution
+cleanup finish; an unaccepted request releases its slot after request cleanup.
+A terminal job state can therefore be visible before its slot is released.
+One backend process and exclusive output
+ownership are required. Invalid limit configuration disables Voice.
+Before enabling Voice at startup, orphaned UUID-named WAVs and manager temporary
+files in output are pruned without recursion or following symlinks. Failure
+disables Voice rather than silently skipping retention.
 Model routes and `ModelManager` remain separate from the Voice router but run
 in the same backend container.
 
@@ -358,43 +395,71 @@ sequenceDiagram
   actor Client as Browser UI or headless client
   participant Web as Nginx
   participant API as Audio pipeline routes
+  participant Status as Audio Jobs routes
   participant Jobs as AudioPipelineJobManager
   participant Assets as AudioAssetsManager
+  participant Adapter as audio_service_client
   participant ASR as Audio Analyzer
-  alt Predefined recording
-    Client->>Web: POST .../speech-to-text/variants/{variant}/runs with JSON recording and language
-    Web->>API: Forward JSON request
-    API->>Jobs: start_job(pipeline, variant, recording)
-  else Uploaded or recorded input
-    Client->>Web: POST .../speech-to-text/variants/{variant}/runs with file and language
-    Web->>API: Stream multipart request (Nginx limit 200 MiB)
-    API->>Jobs: Stage random temporary file (backend limit 200 MiB) and start_job(pipeline, variant, input)
-  end
-  Jobs-->>API: RUNNING job with UUID
-  API-->>Web: 202 Accepted with job_id
-  Web-->>Client: Forward start response
-  Jobs->>Jobs: Set RUNNING in process-local state
-  alt Predefined recording
-    Jobs->>Assets: Resolve registered WAV
-    Assets-->>Jobs: Validated local path
-  else Staged input
-    Jobs->>Jobs: Open manager-owned temporary input
-  end
-  Jobs->>ASR: POST /v1/audio/transcriptions with WAV, language and device
-  alt Success
-    ASR-->>Jobs: Transcription JSON
-    Jobs->>Jobs: Store transcript and timing#59; set COMPLETED#59; delete staged input
-  else Upstream rejection, unavailability, timeout or invalid response
-    ASR-->>Jobs: Error or no usable response
-    Jobs->>Jobs: Log reason, set FAILED with fixed error, delete staged input
-  end
-  loop Until COMPLETED or FAILED
-    Client->>Web: GET /api/v1/jobs/audio/{job_id}/status
-    Web->>API: Forward status request
-    API->>Jobs: Read process-local job
-    Jobs-->>API: State, transcript and service timing
-    API-->>Web: Job JSON
-    Web-->>Client: Job JSON
+  Client->>Web: POST .../speech-to-text/variants/{variant}/runs
+  Web->>API: Stream request (Nginx body limit 200 MiB)
+  API->>Jobs: reserve_job before body parsing
+  alt Manager closing
+    Jobs-->>API: AudioJobsClosingError
+    API-->>Web: 503 without parsing body or creating a job
+    Web-->>Client: 503
+  else Capacity exhausted
+    Jobs-->>API: AudioJobCapacityError
+    API-->>Web: 429 without parsing body or creating a job
+    Web-->>Client: 429
+  else Slot reserved
+    Note over API,Jobs: Parse, validate and stage within the 120-second request deadline
+    alt Predefined recording
+      API->>API: Parse JSON recording and language
+      API->>Jobs: start_job with recording and reservation
+      Jobs->>Assets: Validate registered recording exists
+      Assets-->>Jobs: Validated local path
+    else Uploaded or recorded input
+      API->>API: Parse multipart file and language
+      API->>Jobs: start_job with upload and reservation
+      Jobs->>Jobs: Copy to private temporary file (file limit 200 MiB)
+    end
+    Note over API,Jobs: Validation or staging errors return HTTP errors and clean up without accepting a job
+    break Shutdown begins after admission, before job registration
+      Jobs->>Jobs: Reject registration and delete staged input if present
+      Jobs-->>API: AudioJobsClosingError
+      API->>Jobs: Finish request cleanup and release reservation
+      API-->>Web: 503 without creating a job
+      Web-->>Client: 503
+    end
+    Jobs->>Jobs: Register RUNNING job and schedule execution
+    Jobs-->>API: RUNNING snapshot with UUID
+    API-->>Web: 202 Accepted with job_id
+    Web-->>Client: Forward start response
+    API->>Jobs: Mark request cleanup finished
+    par Background conversion
+      Jobs->>Jobs: Open registered WAV or staged upload
+      Jobs->>Adapter: execute_transcription with metadata, language and device
+      Adapter->>ASR: POST /v1/audio/transcriptions with original audio stream
+      alt Success
+        ASR-->>Adapter: Transcription JSON
+        Adapter-->>Jobs: Validated transcript and service round trip
+        Jobs->>Jobs: Store result and set COMPLETED
+      else Upstream failure
+        Adapter-->>Jobs: Typed, sanitized SpeechServiceError
+        Jobs->>Jobs: Log category and set FAILED with error and error_code
+      end
+      Jobs->>Jobs: Delete staged input and finish execution cleanup
+      Jobs->>Jobs: Release slot once request cleanup has also finished
+    and Status polling
+      loop Until COMPLETED, FAILED or CANCELLED
+        Client->>Web: GET /api/v1/jobs/audio/{job_id}/status
+        Web->>Status: Forward status request
+        Status->>Jobs: Read process-local snapshot
+        Jobs-->>Status: State, result, timing and sanitized error fields
+        Status-->>Web: Job JSON
+        Web-->>Client: Job JSON
+      end
+    end
   end
 ```
 
@@ -406,11 +471,14 @@ Uploads are limited to 200 MiB in both places: Nginx applies
 `client_max_body_size 200m` to the whole multipart request and usually rejects
 an oversized upload first with its own HTML `413`; the backend applies
 `MAX_STT_UPLOAD_BYTES` to the file content while staging and returns a JSON
-`413`. Upstream errors occur after the `202` response, so the client sees them
-only as a `FAILED` job with the fixed error text
-`Audio pipeline execution failed.`.
+`413`. Upstream errors are recorded on the accepted background job rather than
+returned as start-request errors. The client sees a `FAILED` job with a sanitized
+`error` and `error_code`.
 The completed transcript and job metadata are process-local and disappear when
 the backend restarts; no STT artifact is created.
+The execution branch assumes successful validation and staging. Background
+execution can overlap delivery of the `202` response. Cancellation is described in
+[Flow: Errors and Cancellation](#flow-errors-and-cancellation).
 
 ## Flow: Managed Text to Speech
 
@@ -420,45 +488,78 @@ sequenceDiagram
   actor Client as Browser UI or headless client
   participant Web as Nginx
   participant API as Audio pipeline routes
+  participant Status as Audio Jobs routes
   participant Jobs as AudioPipelineJobManager
+  participant Adapter as audio_service_client
   participant TTS as Text to Speech
   participant Store as shared/audio/output
   Client->>Web: POST .../text-to-speech/variants/{variant}/runs with input and voice
   Web->>API: Forward request
-  API->>API: Validate 1-200 characters and supported voice
-  API->>Jobs: start_job(pipeline, variant, input, voice)
-  Jobs-->>API: RUNNING job with UUID
-  API-->>Web: 202 Accepted with job_id
-  Web-->>Client: Forward start response
-  Jobs->>Jobs: Set RUNNING
-  Jobs->>TTS: POST /v1/audio/speech with text, voice and device
-  alt Success
-    TTS-->>Jobs: WAV body
-    Jobs->>Store: Write temporary file and atomically publish {job_id}.wav
-    Jobs->>Jobs: Store artifact path and timing#59; set COMPLETED
-  else Upstream rejection, unavailability, timeout or invalid response
-    TTS-->>Jobs: Error or no usable response
-    Jobs->>Jobs: Log reason, set FAILED with fixed error
+  API->>Jobs: reserve_job before body parsing
+  alt Manager closing
+    Jobs-->>API: AudioJobsClosingError
+    API-->>Web: 503 without parsing body or creating a job
+    Web-->>Client: 503
+  else Capacity exhausted
+    Jobs-->>API: AudioJobCapacityError
+    API-->>Web: 429 without parsing body or creating a job
+    Web-->>Client: 429
+  else Slot reserved
+    API->>API: Parse JSON and validate 1-200 characters and supported voice
+    API->>Jobs: start_job with input, voice and reservation
+    Jobs->>Jobs: Validate pipeline and variant
+    break Shutdown begins after admission, before job registration
+      Jobs-->>API: AudioJobsClosingError
+      API->>Jobs: Finish request cleanup and release reservation
+      API-->>Web: 503 without creating a job
+      Web-->>Client: 503
+    end
+    Jobs->>Jobs: Register RUNNING job and schedule task
+    Jobs-->>API: RUNNING snapshot with UUID
+    API-->>Web: 202 Accepted with job_id
+    Web-->>Client: Forward start response
+    API->>Jobs: Mark request cleanup finished
+    par Background conversion
+      Jobs->>Adapter: execute_synthesis with text, voice and device
+      Adapter->>TTS: POST /v1/audio/speech
+      alt Success
+        TTS-->>Adapter: WAV body
+        Adapter-->>Jobs: Header-checked WAV and service round trip
+        Jobs->>Store: Write temporary file and atomically publish {job_id}.wav
+        Jobs->>Jobs: Store artifact path and timing, set COMPLETED
+      else Upstream failure
+        Adapter-->>Jobs: Typed, sanitized SpeechServiceError
+        Jobs->>Jobs: Log category and set FAILED with error and error_code
+      end
+      Jobs->>Jobs: Finish execution cleanup
+      Jobs->>Jobs: Release slot once request cleanup has also finished
+    and Status polling
+      loop Until COMPLETED, FAILED or CANCELLED
+        Client->>Web: GET /api/v1/jobs/audio/{job_id}/status
+        Web->>Status: Forward status request
+        Status->>Jobs: Read process-local snapshot
+        Jobs-->>Status: Job snapshot
+        Status-->>Web: Job JSON with artifact_url only when available
+        Web-->>Client: Job JSON
+      end
+    end
+    opt COMPLETED with artifact_url
+      Client->>Web: GET /api/v1/voice/jobs/{job_id}/artifact
+      Web->>API: Forward artifact request
+      API->>Jobs: Check completed job and artifact metadata
+      API->>Store: Open completed job artifact
+      Store-->>API: UUID WAV
+      API-->>Web: audio/wav + Cache-Control no-store
+      Web-->>Client: WAV artifact
+    end
   end
-  loop Until COMPLETED or FAILED
-    Client->>Web: GET /api/v1/jobs/audio/{job_id}/status
-    Web->>API: Forward status request
-    API-->>Web: Job JSON with artifact_url when complete
-    Web-->>Client: Job JSON
-  end
-  Client->>Web: GET /api/v1/voice/jobs/{job_id}/artifact
-  Web->>API: Forward artifact request
-  API->>Store: Open completed job artifact
-  Store-->>API: UUID WAV
-  API-->>Web: audio/wav + Cache-Control no-store
-  Web-->>Client: WAV artifact
 ```
 
 Every TTS conversion started by the Audio pipeline UI follows this managed
 path. The browser creates a blob URL only after downloading the persisted
 artifact, then uses it for playback and download. Artifact retrieval, waveform
 decoding and playback are excluded from the displayed managed request duration.
-The proxy buffers the complete upstream body; TTS is not streaming playback or
+The backend adapter buffers the complete upstream body; TTS is not streaming playback or
 a time-to-first-byte measurement.
 
 ## Flow: Conversion Timings and Telemetry
@@ -499,7 +600,7 @@ flowchart TB
   interval. The value remains browser-local.
 - **Service round trip:** backend adapter start through complete upstream body
   reception and local response construction; excludes browser transfer and
-  subsequent route payload validation/context cleanup. Includes transport,
+  subsequent payload validation/context cleanup. Includes transport,
   queueing and service processing, not only model inference.
 - The intervals use independent monotonic clocks. No cross-machine timestamp
   subtraction or global last-request variable is needed.
@@ -516,44 +617,61 @@ flowchart TB
 ```mermaid
 flowchart TD
     Start[Start independent conversion; clear its previous result and timings] --> Active{Outcome}
-    Active -->|Start request rejected by backend| StartError["HTTP 400, 404, 409, 415 or 422"]
+    Active -->|Start request rejected by backend| StartError["HTTP 400, 404, 408, 409, 415, 422, 429 or 503"]
     Active -->|Upload above 200 MiB| TooLarge["HTTP 413 from Nginx as HTML, or from backend as JSON"]
     StartError --> UIError
     TooLarge --> UIError
     Active -->|202 with valid job_id| Accepted[Own accepted job and show run started]
     Accepted --> Poll[Poll Audio job status]
-    Poll -->|COMPLETED without transcript or artifact| Cancelled[Show run cancelled notification]
-    Poll -->|COMPLETED and still current| Apply[Apply transcript or download and apply TTS artifact]
-    Apply --> Complete[Show run completed notification]
-    Poll -->|FAILED| JobFailed["Job error: Audio pipeline execution failed."]
-    Poll -->|Status or artifact request failure| UIError
+    Poll -->|CANCELLED| Cancelled[Show run cancelled notification]
+    Poll -->|COMPLETED with expected result and still current| Apply[Apply transcript or download and apply TTS artifact]
+    Poll -->|404 or COMPLETED without required result| Invalid[Clear pending job and report error]
+    Invalid --> UIError
+    Apply -->|Expected result applied| Complete[Show run completed notification]
+    Poll -->|FAILED| JobFailed["Sanitized job error and error_code"]
+    Poll -->|Status failure except 404| Resume[Retain job ID and offer Resume status checks or Stop job]
+    Apply -->|Artifact request failure| Resume
+    Resume -->|Resume status checks without another POST| Poll
+    Resume -->|Stop job| StopApi
     JobFailed --> UIError[Display safe inline error and persistent failure notification]
-    Upstream["Background job: upstream rejection, busy or unavailable service, 20-minute deadline or httpx timeout, invalid or oversized response"] -->|Reason logged in backend only| JobFailed
+    Upstream["Background job: upstream rejection, busy or unavailable service, 20-minute deadline or httpx timeout, invalid or oversized response"] -->|Sanitized category| JobFailed
     Active -->|Local recording or capture error| LocalError[Display safe inline error; no job notification]
     Active -->|Stop button| StopJob{Job already accepted?}
     StopJob -->|Yes| StopApi[DELETE /api/v1/jobs/audio/job_id cancels the backend task]
-    StopApi --> Poll
+    StopApi -->|200 after cancellation and cleanup| Cancelled
+    StopApi -->|409 for a paused terminal job| DiscardResult[Clear pending result and enable a new conversion; not cancellation]
     StopJob -->|No| Discard[AbortController discards pre-acceptance work]
     Active -->|Microphone Cancel| Abort[AbortController stops local recording]
     Active -->|Start replacement| Supersede[Abort and silently discard superseded response]
     Active -->|Navigate away| Unmount[Abort and silently discard on unmount]
-    Active -->|1210-second browser timer, including polling| Deadline["Stop polling with Conversion timed out."]
-    Deadline --> UIError
-    Deadline -.->|No DELETE is sent| Orphan[Backend job keeps running and can still complete]
 ```
 
 Run requests return `202` as soon as the job is accepted. Only request
 validation, unknown pipelines, variants or recordings, an unavailable
-pipeline, and oversized uploads produce HTTP errors. Everything that happens
+pipeline, oversized uploads, request deadlines and admission exhaustion produce
+HTTP errors before acceptance; failed Voice initialization returns `503`.
+Shutdown also returns `503`, whether detected before admission or after staging
+but before job registration; only exhausted admission capacity returns `429`.
+Everything that happens
 while calling Audio Analyzer or Text to Speech happens inside the background
-job: the job manager logs the exception type and sanitized reason and sets the
-job to `FAILED` with the fixed error text `Audio pipeline execution failed.`.
-The adapter's internal status mapping (`400`, `502`, `503`, `504`) is not
-returned to clients.
+job: the job manager logs the job ID, exception type, category and upstream
+status, and sets `FAILED` with a sanitized message and `error_code`.
+Upstream HTTP `429` maps to `SERVICE_BUSY`; timeout exceptions and HTTP
+`408`/`504` to `TIMEOUT`; HTTP `400`/`413`/`415`/`422` to `INPUT_REJECTED`;
+connection failures, other non-success statuses and invalid/oversized responses
+to `SERVICE_UNAVAILABLE`. Local failures use `INTERNAL_ERROR` and the generic
+`Audio pipeline execution failed.`. Classification is typed, not message-based.
+
+`SERVICE_BUSY` depends exclusively on an upstream HTTP `429`, not local
+contention detection. The bundled speech services currently serialize inference
+with locks instead of rejecting busy requests with `429`; that waiting counts
+toward the upstream deadline and can result in `TIMEOUT`. TTS runtime failures
+returning `503` are classified as `SERVICE_UNAVAILABLE`. ViPPET's admission-limit
+`429` is a separate start-request rejection and does not create a failed job.
 
 Stop on an accepted job cancels the managed backend task through
-`AudioPipelineJobManager.cancel_job`: the job moves to `COMPLETED` without a
-result (or to `FAILED` when cancelling raises an error), the in-flight
+`AudioPipelineJobManager.cancel_job`: the job moves to `CANCELLED` without a
+result, even if upstream cleanup subsequently raises an error. The in-flight
 request to the upstream service is cancelled, and staged input and any
 uncommitted artifact are removed. It cannot guarantee that an already-started
 upstream inference stops. Navigating away does not cancel a managed job, which
@@ -561,12 +679,21 @@ can still finish and persist its WAV. Backend contexts
 close resources on return or exceptions; their total upstream deadline is 20
 minutes, with a 5-second connection timeout.
 
-The browser keeps a 1210-second timer for the whole run, including polling.
-When it fires, the UI stops polling and shows `Conversion timed out.`, but it
-does not send `DELETE`, so the backend job keeps running and can still
-complete. The Nginx Voice read and send timeouts are also 1210 seconds; they
-apply only to the individual start, status and artifact requests, none of which
-wait for the conversion. Proxy-generated failures, such as the Nginx `413`
+The browser has no global conversion timer. Start and artifact requests have
+130-second deadlines and individual status requests have 15-second deadlines.
+The backend bounds upload parsing and staging with a 120-second deadline;
+cancellation waits for an in-progress staging copy to finish cleanup before
+releasing its slot. A polling/download failure retains the job ID for explicit
+resumption or cancellation. The UI never automatically retries a POST.
+Status `404`, `FAILED`, `CANCELLED`, or a completed response missing its required
+result clears the pending job instead of offering resumption.
+If its response is lost, the accepted job remains discoverable on Jobs > Audio.
+Nginx Voice read and send inactivity timeouts are 125 seconds. The ordering
+of backend (120 seconds), proxy (125 seconds), and browser (130 seconds) limits
+leaves time for a backend JSON `408` or accepted job ID to reach the UI.
+This is a best-effort margin, not a delivery guarantee: timers start at different
+points, Nginx measures inactivity, and connections can still fail.
+Proxy-generated failures, such as the Nginx `413`
 described in [Flow: Managed Speech to Text](#flow-managed-speech-to-text), use
 Nginx's own response format.
 
@@ -591,9 +718,9 @@ The tables below link to the source files on GitHub, grouped by area.
 | [`ui/src/pages/Jobs.tsx`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/ui/src/pages/Jobs.tsx)                                 | Jobs page                      |
 | [`ui/src/pages/AudioJobDetail.tsx`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/ui/src/pages/AudioJobDetail.tsx)             | Audio job detail               |
 | [`ui/src/components/Layout.tsx`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/ui/src/components/Layout.tsx)                   | Application layout and toaster |
-| [`vippet/api/routes/voice.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/api/routes/voice.py)                       | Voice API and upstream adapter |
+| [`vippet/api/routes/voice.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/api/routes/voice.py)                       | Voice API adapter              |
 | [`vippet/api/routes/jobs.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/api/routes/jobs.py)                         | Jobs API adapter               |
-| [`vippet/api/dependencies/audio_jobs.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/api/dependencies/audio_jobs.py) | Audio job dependency           |
+| [`vippet/api/dependencies/audio_jobs.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/api/dependencies/audio_jobs.py) | Voice availability dependency  |
 
 ### Audio pipeline management
 
@@ -602,6 +729,8 @@ The tables below link to the source files on GitHub, grouped by area.
 | [`vippet/managers/audio_pipeline_manager.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/managers/audio_pipeline_manager.py)         | Audio pipeline manager     |
 | [`vippet/managers/audio_pipeline_job_manager.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/managers/audio_pipeline_job_manager.py) | Audio pipeline job manager |
 | [`vippet/audio_assets.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/audio_assets.py)                                               | Managed Audio assets       |
+| [`vippet/audio_service_client.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/audio_service_client.py)                               | Speech and sample HTTP     |
+| [`vippet/audio_errors.py`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/audio_errors.py)                                               | Audio domain errors        |
 
 ### Models and pipeline definitions
 

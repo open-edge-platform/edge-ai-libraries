@@ -107,6 +107,12 @@ for prerequisites and GPU telemetry limitations.
 The [voice deployment guide](docs/user-guide/user-guide/voice-conversion.md)
 covers startup, browser microphone requirements, input limits, and storage.
 
+Set `AUDIO_MAX_CONCURRENT_JOBS` in the Compose environment to a positive integer
+(default: `2`) to limit combined speech-to-text and text-to-speech jobs, including
+uploads, staging, execution, and cleanup. Requests above the limit receive HTTP
+`429` without queuing. Invalid values disable Voice initialization. Run one
+backend process with exclusive ownership of the Audio output directory.
+
 ## Learn More
 
 The following resources provide comprehensive guidance on installation, usage, and development of the Visual

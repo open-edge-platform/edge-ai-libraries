@@ -804,7 +804,7 @@
           "jobs"
         ],
         "summary": "Stop a running audio job",
-        "description": "# Stop Audio Job\n\n## Operation\nRequest cancellation of a running speech-to-text or text-to-speech job.\nA cancelled job completes without a transcript or audio artifact.\n\n## Example\n`DELETE /api/v1/jobs/audio/audio-job-123` returns:\n```json\n{\"message\": \"Job audio-job-123 stopped\"}\n```\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Cancellation completed |\n| 404 | Job does not exist |\n| 409 | Job is no longer running |\n| 503 | Voice initialization failed |",
+        "description": "# Stop Audio Job\n\n## Operation\nRequest cancellation of a running speech-to-text or text-to-speech job.\nA cancelled job reports CANCELLED without a transcript or audio artifact.\n\n## Example\n`DELETE /api/v1/jobs/audio/audio-job-123` returns:\n```json\n{\"message\": \"Job audio-job-123 stopped\"}\n```\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Cancellation completed |\n| 404 | Job does not exist |\n| 409 | Job is no longer running |\n| 503 | Voice initialization failed |",
         "operationId": "stop_audio_job",
         "parameters": [
           {
@@ -4579,7 +4579,7 @@
           "voice"
         ],
         "summary": "Run Audio Pipeline Variant",
-        "description": "# Run Audio Pipeline Variant\n\n## Operation\nStart an asynchronous speech-to-text or text-to-speech job on the selected\nvariant. Poll its status through the audio job endpoints.\n\n## Request Body\n- JSON: `input` and `voice` for synthesis, or `recording` and `language`\n  for transcription of a registered recording.\n- Multipart: `file` and a two-letter `language` for uploaded audio.\n\n## Examples\nSynthesis: `POST /api/v1/voice/pipelines/text-to-speech/variants/cpu/runs`\n```json\n{\"input\": \"Hello world\", \"voice\": \"Ryan\"}\n```\nRegistered recording: `POST /api/v1/voice/pipelines/speech-to-text/variants/cpu/runs`\n```json\n{\"recording\": \"OSR_us_000_0010_8k.wav\", \"language\": \"en\"}\n```\nUploaded audio:\n```bash\ncurl -X POST http://localhost:7860/api/v1/voice/pipelines/speech-to-text/variants/cpu/runs -F file=@sample.wav -F language=en\n```\nAccepted response:\n```json\n{\"job_id\": \"audio-job-123\", \"status\": \"RUNNING\"}\n```\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 202 | Job ID and initial state |\n| 400 | Pipeline does not accept the selected input type |\n| 404 | Pipeline, variant, or recording does not exist |\n| 409 | Pipeline cannot run with the supplied inputs |\n| 413 | Audio upload exceeds the size limit |\n| 415 | Unsupported request content type |\n| 422 | Invalid request fields |\n| 503 | Voice initialization failed |",
+        "description": "# Run Audio Pipeline Variant\n\n## Operation\nStart an asynchronous speech-to-text or text-to-speech job on the selected\nvariant. Poll its status through the audio job endpoints.\n\n## Request Body\n- JSON: `input` and `voice` for synthesis, or `recording` and `language`\n  for transcription of a registered recording.\n- Multipart: `file` and a two-letter `language` for uploaded audio.\n\n## Examples\nSynthesis: `POST /api/v1/voice/pipelines/text-to-speech/variants/cpu/runs`\n```json\n{\"input\": \"Hello world\", \"voice\": \"Ryan\"}\n```\nRegistered recording: `POST /api/v1/voice/pipelines/speech-to-text/variants/cpu/runs`\n```json\n{\"recording\": \"OSR_us_000_0010_8k.wav\", \"language\": \"en\"}\n```\nUploaded audio:\n```bash\ncurl -X POST http://localhost:7860/api/v1/voice/pipelines/speech-to-text/variants/cpu/runs -F file=@sample.wav -F language=en\n```\nAccepted response:\n```json\n{\"job_id\": \"audio-job-123\", \"status\": \"RUNNING\"}\n```\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 202 | Job ID and initial state |\n| 400 | Pipeline does not accept the selected input type |\n| 404 | Pipeline, variant, or recording does not exist |\n| 408 | Upload or input staging timed out |\n| 409 | Pipeline cannot run with the supplied inputs |\n| 413 | Audio upload exceeds the size limit |\n| 415 | Unsupported request content type |\n| 422 | Invalid request fields |\n| 429 | Audio job capacity is exhausted |\n| 503 | Voice initialization failed or Audio jobs are shutting down |",
         "operationId": "run_audio_pipeline_variant_voice_pipelines__pipeline_id__variants__variant_id__runs_post",
         "parameters": [
           {
@@ -4616,15 +4616,32 @@
               }
             }
           },
+          "400": {
+            "description": "Pipeline does not accept the selected input type"
+          },
+          "404": {
+            "description": "Pipeline, variant, or recording does not exist"
+          },
+          "408": {
+            "description": "Upload or input staging timed out"
+          },
+          "409": {
+            "description": "Pipeline cannot run with the supplied inputs"
+          },
+          "413": {
+            "description": "Audio upload exceeds the size limit"
+          },
+          "415": {
+            "description": "Unsupported request content type"
+          },
           "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+            "description": "Invalid request fields"
+          },
+          "429": {
+            "description": "Audio job capacity is exhausted"
+          },
+          "503": {
+            "description": "Voice initialization failed or Audio jobs are shutting down"
           }
         },
         "requestBody": {
@@ -4806,15 +4823,28 @@
         "title": "AppStatus",
         "description": "**Application status enum for tracking initialization progress.**\n\n## Values\n- `STARTING` - Application is starting, no initialization yet\n- `INITIALIZING` - Application is initializing resources (e.g., loading videos)\n- `READY` - Application is fully initialized and ready to serve requests\n- `SHUTDOWN` - Application is shutting down\n\n### Example\n```json\n\"ready\"\n```"
       },
+      "AudioJobErrorCode": {
+        "type": "string",
+        "enum": [
+          "SERVICE_BUSY",
+          "TIMEOUT",
+          "INPUT_REJECTED",
+          "SERVICE_UNAVAILABLE",
+          "INTERNAL_ERROR"
+        ],
+        "title": "AudioJobErrorCode",
+        "description": "Sanitized failure category for an Audio job."
+      },
       "AudioJobState": {
         "type": "string",
         "enum": [
           "RUNNING",
           "COMPLETED",
-          "FAILED"
+          "FAILED",
+          "CANCELLED"
         ],
         "title": "AudioJobState",
-        "description": "**State of an asynchronous audio pipeline job.**\n\n## Values\n- `RUNNING` - Speech conversion is in progress\n- `COMPLETED` - Job finished, including cancellation without a result\n- `FAILED` - Job execution failed"
+        "description": "**State of an asynchronous audio pipeline job.**\n\n## Values\n- `RUNNING` - Speech conversion is in progress\n- `COMPLETED` - Job finished successfully\n- `FAILED` - Job execution failed\n- `CANCELLED` - Job was cancelled without a result"
       },
       "AudioJobStatus": {
         "properties": {
@@ -4906,6 +4936,17 @@
             ],
             "title": "Error",
             "description": "Sanitized execution failure message, if any."
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioJobErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable failure category, if the job failed."
           },
           "transcript": {
             "anyOf": [
@@ -5039,6 +5080,17 @@
             ],
             "title": "Error",
             "description": "Sanitized execution failure message, if any."
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioJobErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable failure category, if the job failed."
           }
         },
         "type": "object",
@@ -5056,7 +5108,7 @@
           "artifact_available"
         ],
         "title": "AudioJobSummary",
-        "description": "**Audio job summary without transcripts or internal artifact paths.**\n\n## Attributes\n- `id` - Job identifier\n- `pipeline_id` - Identifier of the executed audio pipeline\n- `pipeline_name` - Human-readable pipeline name\n- `operation` - `speech_to_text` or `text_to_speech`\n- `variant_id` - Identifier of the selected execution variant\n- `variant_name` - Human-readable variant name\n- `device` - Inference device selected for the run\n- `state` - Current audio job state\n- `created_at` - Job creation timestamp in UTC\n- `modified_at` - Last state transition timestamp in UTC\n- `service_round_trip_ms` - Optional speech-service round-trip time in ms\n- `artifact_available` - Whether an audio artifact is associated with the job\n- `error` - Optional sanitized execution failure message"
+        "description": "**Audio job summary without transcripts or internal artifact paths.**\n\n## Attributes\n- `id` - Job identifier\n- `pipeline_id` - Identifier of the executed audio pipeline\n- `pipeline_name` - Human-readable pipeline name\n- `operation` - `speech_to_text` or `text_to_speech`\n- `variant_id` - Identifier of the selected execution variant\n- `variant_name` - Human-readable variant name\n- `device` - Inference device selected for the run\n- `state` - Current audio job state\n- `created_at` - Job creation timestamp in UTC\n- `modified_at` - Last state transition timestamp in UTC\n- `service_round_trip_ms` - Optional speech-service round-trip time in ms\n- `artifact_available` - Whether an audio artifact is associated with the job\n- `error` - Optional sanitized execution failure message\n- `error_code` - Optional stable failure category"
       },
       "AudioPipelineDefaultsResponse": {
         "properties": {

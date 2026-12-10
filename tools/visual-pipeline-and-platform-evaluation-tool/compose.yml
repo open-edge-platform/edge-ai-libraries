@@ -86,6 +86,7 @@ x-vippet: &vippet
     MODEL_DOWNLOAD_URL: ${MODEL_DOWNLOAD_URL:-http://model-download:8000}
     AUDIO_ANALYZER_URL: http://audio-analyzer:8010
     TEXT_TO_SPEECH_URL: http://text-to-speech:8011
+    AUDIO_MAX_CONCURRENT_JOBS: ${AUDIO_MAX_CONCURRENT_JOBS:-2}
     # sensor-manager runs with host networking (ONVIF WS-Discovery), so it is
     # reached through the host gateway instead of the compose network.
     SENSOR_MANAGER_URL: ${SENSOR_MANAGER_URL:-http://host.docker.internal:${SENSOR_MANAGER_PORT:-8090}}

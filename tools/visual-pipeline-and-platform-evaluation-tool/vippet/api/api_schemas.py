@@ -114,13 +114,25 @@ class AudioJobState(str, Enum):
 
     ## Values
     - `RUNNING` - Speech conversion is in progress
-    - `COMPLETED` - Job finished, including cancellation without a result
+    - `COMPLETED` - Job finished successfully
     - `FAILED` - Job execution failed
+    - `CANCELLED` - Job was cancelled without a result
     """
 
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class AudioJobErrorCode(str, Enum):
+    """Sanitized failure category for an Audio job."""
+
+    SERVICE_BUSY = "SERVICE_BUSY"
+    TIMEOUT = "TIMEOUT"
+    INPUT_REJECTED = "INPUT_REJECTED"
+    SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
+    INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
 class SpeechVoice(str, Enum):
@@ -2341,6 +2353,7 @@ class AudioJobSummary(BaseModel):
     - `service_round_trip_ms` - Optional speech-service round-trip time in ms
     - `artifact_available` - Whether an audio artifact is associated with the job
     - `error` - Optional sanitized execution failure message
+    - `error_code` - Optional stable failure category
     """
 
     id: str = Field(description="Audio job identifier.")
@@ -2366,6 +2379,9 @@ class AudioJobSummary(BaseModel):
     )
     error: str | None = Field(
         default=None, description="Sanitized execution failure message, if any."
+    )
+    error_code: AudioJobErrorCode | None = Field(
+        default=None, description="Stable failure category, if the job failed."
     )
 
 

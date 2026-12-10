@@ -13,11 +13,6 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 
 from audio_assets import AudioAssetsManager
-from audio_service_client import execute_synthesis, execute_transcription
-from api.dependencies.audio_jobs import (
-    configure_audio_pipeline_job_manager_factory,
-    shutdown_audio_pipeline_job_manager,
-)
 from api.middleware import InitializationMiddleware
 from api.routes import health
 from app_version import VIPPET_VERSION
@@ -28,7 +23,10 @@ from dlsps2_runner import stop_leftover_instances
 from images import ImagesManager
 from internal_types import InternalAppStatus
 from managers.app_state_manager import AppStateManager
-from managers.audio_pipeline_job_manager import AudioPipelineJobManager
+from managers.audio_pipeline_job_manager import (
+    AudioPipelineJobManager,
+    configured_audio_job_limit,
+)
 from managers.audio_pipeline_manager import AudioPipelineManager
 from managers.model_manager import ModelManager
 from managers.pipeline_manager import PipelineManager
@@ -79,17 +77,6 @@ def _release_pipeline_execution() -> None:
     remove_event_folders()
 
 
-def _create_audio_pipeline_job_manager() -> AudioPipelineJobManager:
-    """Build the audio job manager with its catalog, assets, and speech clients.
-
-    Registered during Voice initialization as a factory so the dependency layer
-    creates the shared manager lazily, without router-import side effects.
-    """
-    manager = AudioPipelineJobManager()
-    manager.configure(execute_transcription, execute_synthesis)
-    return manager
-
-
 def _initialize_in_background(app: FastAPI) -> None:
     """
     Initialize application resources in background thread.
@@ -117,11 +104,10 @@ def _initialize_in_background(app: FastAPI) -> None:
         VideosManager()
 
         try:
-            AudioAssetsManager()
+            configured_audio_job_limit()
+            AudioAssetsManager().prune_orphaned_outputs()
             AudioPipelineManager()
-            configure_audio_pipeline_job_manager_factory(
-                _create_audio_pipeline_job_manager
-            )
+            AudioPipelineJobManager()
         except Exception:
             logger.exception("Voice initialization failed; Voice is disabled")
         else:
@@ -234,7 +220,8 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Application shutting down...")
-    await shutdown_audio_pipeline_job_manager()
+    if getattr(app.state, "voice_available", False):
+        await AudioPipelineJobManager().shutdown()
     await asyncio.to_thread(_release_pipeline_execution)
     await close_db()
     app_state_manager.set_status(InternalAppStatus.SHUTDOWN)

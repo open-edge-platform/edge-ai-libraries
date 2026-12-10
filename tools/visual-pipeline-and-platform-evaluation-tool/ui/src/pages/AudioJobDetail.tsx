@@ -9,7 +9,7 @@ import { useGetAudioJobStatusQuery } from "@/api/api.generated";
 import { formatElapsedTimeMillis, formatTimestamp } from "@/lib/timeUtils";
 import { cn } from "@/lib/utils";
 
-const TERMINAL_STATES = new Set(["COMPLETED", "FAILED"]);
+const TERMINAL_STATES = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
 
 export const AudioJobDetail = () => {
   const { jobId } = useParams<{ jobId: string }>();

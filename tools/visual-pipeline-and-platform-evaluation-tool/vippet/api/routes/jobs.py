@@ -3,13 +3,12 @@
 
 import logging
 import time
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 import api.api_schemas as schemas
-from api.dependencies.audio_jobs import get_audio_pipeline_job_manager
+from api.dependencies.audio_jobs import require_voice_available
 from audio_errors import AudioJobNotFoundError, AudioJobNotRunningError
 from graph import Graph
 from internal_types import (
@@ -43,11 +42,6 @@ METADATA_SNAPSHOT_LIMIT = 1000
 router = APIRouter()
 logger = logging.getLogger("api.routes.jobs")
 
-AudioJobManagerDependency = Annotated[
-    AudioPipelineJobManager,
-    Depends(get_audio_pipeline_job_manager),
-]
-
 
 def _audio_job_to_api_summary(job: InternalAudioPipelineJob) -> schemas.AudioJobSummary:
     return schemas.AudioJobSummary(
@@ -64,6 +58,11 @@ def _audio_job_to_api_summary(job: InternalAudioPipelineJob) -> schemas.AudioJob
         service_round_trip_ms=job.service_round_trip_ms,
         artifact_available=job.artifact_path is not None,
         error=job.error,
+        error_code=(
+            schemas.AudioJobErrorCode(job.error_code.value)
+            if job.error_code is not None
+            else None
+        ),
     )
 
 
@@ -187,11 +186,10 @@ def stop_benchmark_job_handler(job_id: str):
     "/audio/status",
     operation_id="get_audio_statuses",
     response_model=list[schemas.AudioJobSummary],
+    dependencies=[Depends(require_voice_available)],
     responses={200: {"content": {"application/json": {"example": []}}}},
 )
-async def get_audio_statuses(
-    manager: AudioJobManagerDependency,
-) -> list[schemas.AudioJobSummary]:
+async def get_audio_statuses() -> list[schemas.AudioJobSummary]:
     """
     # List Audio Job Statuses
 
@@ -207,13 +205,17 @@ async def get_audio_statuses(
     | 200 | Audio job summaries, possibly empty |
     | 503 | Voice initialization failed |
     """
-    return [_audio_job_to_api_summary(job) for job in await manager.list_jobs()]
+    return [
+        _audio_job_to_api_summary(job)
+        for job in await AudioPipelineJobManager().list_jobs()
+    ]
 
 
 @router.get(
     "/audio/{job_id}/status",
     operation_id="get_audio_job_status",
     response_model=schemas.AudioJobStatus,
+    dependencies=[Depends(require_voice_available)],
     responses={
         200: {
             "content": {
@@ -242,7 +244,6 @@ async def get_audio_statuses(
 )
 async def get_audio_job_status(
     job_id: str,
-    manager: AudioJobManagerDependency,
 ) -> schemas.AudioJobStatus:
     """
     # Get Audio Job Status
@@ -260,7 +261,7 @@ async def get_audio_job_status(
     | 404 | Job does not exist |
     | 503 | Voice initialization failed |
     """
-    job = await manager.get_job(job_id)
+    job = await AudioPipelineJobManager().get_job(job_id)
     if job is None:
         raise HTTPException(404, "Audio pipeline job not found.")
     return _audio_job_to_api_status(job)
@@ -271,6 +272,7 @@ async def get_audio_job_status(
     operation_id="stop_audio_job",
     summary="Stop a running audio job",
     response_model=None,
+    dependencies=[Depends(require_voice_available)],
     responses={
         200: {
             "description": "Successful Response",
@@ -293,14 +295,13 @@ async def get_audio_job_status(
 )
 async def stop_audio_job(
     job_id: str,
-    manager: AudioJobManagerDependency,
 ) -> schemas.MessageResponse | JSONResponse:
     """
     # Stop Audio Job
 
     ## Operation
     Request cancellation of a running speech-to-text or text-to-speech job.
-    A cancelled job completes without a transcript or audio artifact.
+    A cancelled job reports CANCELLED without a transcript or audio artifact.
 
     ## Example
     `DELETE /api/v1/jobs/audio/audio-job-123` returns:
@@ -317,7 +318,7 @@ async def stop_audio_job(
     | 503 | Voice initialization failed |
     """
     try:
-        await manager.cancel_job(job_id)
+        await AudioPipelineJobManager().cancel_job(job_id)
     except (AudioJobNotFoundError, AudioJobNotRunningError) as exc:
         message = str(exc)
         logger.warning("Failed to stop audio job %s: %s", job_id, message)

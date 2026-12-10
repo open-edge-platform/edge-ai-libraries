@@ -52,6 +52,8 @@ import { VoiceAudio } from "./VoiceAudio";
 const MAX_SPEECH_TEXT_LENGTH = 200;
 
 const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+const AUDIO_REQUEST_TIMEOUT_MS = 130_000;
+const AUDIO_POLL_TIMEOUT_MS = 15_000;
 const UPLOAD_ACCEPT = ".wav,.mp3,.m4a,.mp4,.mkv,.mov,.avi,audio/*,video/*";
 
 const SPEECH_VOICES = [
@@ -224,6 +226,10 @@ export function VoiceConversion() {
   const [error, setError] = useState<string | null>(null);
   const [recordError, setRecordError] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [pendingJob, setPendingJob] = useState<{
+    id: string;
+    startedAt: number;
+  } | null>(null);
   const [stopAudioJob] = useStopAudioJobMutation();
   const [status, setStatus] = useState<
     | "idle"
@@ -244,7 +250,7 @@ export function VoiceConversion() {
   const hasInput =
     inputSource === "predefined" ? predefinedRecording !== undefined : !!file;
   const speechUrl = useAudioUrl(speech);
-  const busy = status !== "idle";
+  const busy = status !== "idle" || pendingJob !== null;
 
   useEffect(
     () => () => {
@@ -296,6 +302,11 @@ export function VoiceConversion() {
     setStatus("idle");
   }
 
+  function clearPendingJob() {
+    activeJobId.current = null;
+    setPendingJob(null);
+  }
+
   async function stop() {
     const jobId = activeJobId.current;
     if (jobId === null) {
@@ -305,8 +316,26 @@ export function VoiceConversion() {
     setStopping(true);
     try {
       await stopAudioJob({ jobId }).unwrap();
+      if (operation.current === null) {
+        clearPendingJob();
+        setStopping(false);
+        setError(null);
+        toast.info("Audio pipeline run cancelled");
+      }
     } catch (failure) {
       setStopping(false);
+      if (
+        operation.current === null &&
+        typeof failure === "object" &&
+        failure !== null &&
+        "status" in failure &&
+        failure.status === 409
+      ) {
+        clearPendingJob();
+        setError(null);
+        toast.info("Audio job is already finished; pending result discarded");
+        return;
+      }
       handleApiError(failure, "Failed to stop Audio pipeline run");
     }
   }
@@ -334,31 +363,40 @@ export function VoiceConversion() {
         `${API_BASE_URL}/jobs/audio/${jobId}/status`,
         {
           cache: "no-store",
-          signal: controller.signal,
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(AUDIO_POLL_TIMEOUT_MS),
+          ]),
         },
       );
+      if (response.status === 404) {
+        clearPendingJob();
+      }
       await checkResponse(response);
       const job = (await response.json()) as AudioJobStatus;
-      if (job.state === "COMPLETED") {
-        // A stopped job completes without a transcript or artifact.
-        if (job.transcript == null && !job.artifact_url)
-          throw new AudioPipelineCancelledError(
-            "Audio pipeline execution was cancelled.",
-          );
-        return job;
-      }
-      if (job.state === "FAILED")
-        throw new Error(job.error ?? "Audio pipeline execution failed.");
-      await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(resolve, 500);
-        controller.signal.addEventListener(
-          "abort",
-          () => {
-            window.clearTimeout(timeout);
-            reject(controller.signal.reason);
-          },
-          { once: true },
+      if (job.state === "CANCELLED") {
+        clearPendingJob();
+        throw new AudioPipelineCancelledError(
+          "Audio pipeline execution was cancelled.",
         );
+      }
+      if (job.state === "FAILED") {
+        clearPendingJob();
+        throw new Error(job.error ?? "Audio pipeline execution failed.");
+      }
+      if (job.state === "COMPLETED") return job;
+      if (job.state !== "RUNNING")
+        throw new Error("The service returned an invalid Audio job state.");
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => {
+          window.clearTimeout(timeout);
+          reject(controller.signal.reason);
+        };
+        const timeout = window.setTimeout(() => {
+          controller.signal.removeEventListener("abort", abort);
+          resolve();
+        }, 500);
+        controller.signal.addEventListener("abort", abort, { once: true });
       });
     }
   }
@@ -378,7 +416,10 @@ export function VoiceConversion() {
         headers: multipart ? undefined : { "Content-Type": "application/json" },
         body: multipart ? requestBody : JSON.stringify(requestBody),
         cache: "no-store",
-        signal: controller.signal,
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(AUDIO_REQUEST_TIMEOUT_MS),
+        ]),
       },
     );
     await checkResponse(response);
@@ -393,10 +434,20 @@ export function VoiceConversion() {
     controller.signal.throwIfAborted();
     if (operation.current !== controller) return;
     activeJobId.current = start.job_id;
+    setPendingJob({ id: start.job_id, startedAt });
     toast.success("Audio pipeline run started", {
       description: new Date().toISOString(),
     });
-    const job = await waitForJob(start.job_id, controller);
+    await collectJobResult(start.job_id, controller, startedAt);
+  }
+
+  async function collectJobResult(
+    jobId: string,
+    controller: AbortController,
+    startedAt: number,
+  ) {
+    if (!selectedPipeline) throw new Error("Audio pipeline not found.");
+    const job = await waitForJob(jobId, controller);
     controller.signal.throwIfAborted();
     if (operation.current !== controller) return;
     const metrics = {
@@ -404,14 +455,23 @@ export function VoiceConversion() {
       serviceMs: job.service_round_trip_ms ?? null,
     };
     if (selectedPipeline.operation === "speech_to_text") {
-      setTranscription(job.transcript ?? "");
+      if (job.transcript == null) {
+        clearPendingJob();
+        throw new Error("The Audio job did not produce a transcript.");
+      }
+      setTranscription(job.transcript);
       setSttMetrics(metrics);
     } else {
-      if (!job.artifact_url)
+      if (!job.artifact_url) {
+        clearPendingJob();
         throw new Error("The Audio job did not produce an artifact.");
+      }
       const artifact = await fetch(job.artifact_url, {
         cache: "no-store",
-        signal: controller.signal,
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(AUDIO_REQUEST_TIMEOUT_MS),
+        ]),
       });
       await checkResponse(artifact);
       const content = await artifact.blob();
@@ -420,6 +480,7 @@ export function VoiceConversion() {
       setSpeech(content);
       setTtsMetrics(metrics);
     }
+    clearPendingJob();
     toast.success("Audio pipeline run completed", {
       description: new Date().toISOString(),
     });
@@ -427,7 +488,7 @@ export function VoiceConversion() {
 
   async function run(kind: "record" | "stt" | "tts") {
     operation.current?.abort();
-    activeJobId.current = null;
+    if (pendingJob === null) activeJobId.current = null;
     const controller = new AbortController();
     operation.current = controller;
     setError(null);
@@ -447,12 +508,10 @@ export function VoiceConversion() {
           ? "transcribing"
           : "synthesizing",
     );
-    const timer = window.setTimeout(
-      () => controller.abort(new Error("Conversion timed out.")),
-      1_210_000,
-    );
     try {
-      if (kind === "record") {
+      if (pendingJob !== null) {
+        await collectJobResult(pendingJob.id, controller, pendingJob.startedAt);
+      } else if (kind === "record") {
         const recording = await captureWav(controller.signal, (stop) => {
           stopRecording.current = stop;
           setStatus("recording");
@@ -500,14 +559,17 @@ export function VoiceConversion() {
           setRecordError(message);
         } else {
           setError(message);
-          toast.error("Audio pipeline run failed", { description: message });
+          toast.error(
+            activeJobId.current === null
+              ? "Audio pipeline run failed"
+              : "Unable to retrieve Audio job result",
+            { description: message },
+          );
         }
       }
     } finally {
-      window.clearTimeout(timer);
       if (operation.current === controller) {
         operation.current = null;
-        activeJobId.current = null;
         stopRecording.current = null;
         setStatus("idle");
         setStopping(false);
@@ -967,7 +1029,7 @@ export function VoiceConversion() {
               </aside>
             </div>
           )}
-          {busy && (
+          {status !== "idle" && (
             <div
               role="status"
               className="mt-6 flex flex-wrap items-center gap-3 text-sm"
@@ -999,6 +1061,24 @@ export function VoiceConversion() {
             >
               {error}
             </p>
+          )}
+          {pendingJob !== null && status === "idle" && (
+            <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+              <p>
+                Audio job {pendingJob.id} may still be running. Resume status
+                checks without starting another job.
+              </p>
+              <Button onClick={() => void run(activeTab)}>
+                Resume status checks
+              </Button>
+              <Button
+                variant="outline"
+                disabled={stopping}
+                onClick={() => void stop()}
+              >
+                Stop job
+              </Button>
+            </div>
           )}
         </>
       </div>
