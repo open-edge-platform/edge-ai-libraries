@@ -25,7 +25,7 @@ This directory contains shared helpers for OEP installer components. Refer to th
 |:--------|:--------|
 | [`ensure_apt`, `ensure_apt_is_installed`, `ensure_apt_allow_downgrades`](debian/ensure_apt), [`ensure_apt_install_package`, `ensure_apt_remove_package`](debian/ensure_apt_package) | Manage packages. |
 | [`ensure_apt_key`](debian/ensure_apt_key), [`ensure_apt_preference`](debian/ensure_apt_preference), [`ensure_apt_source`, `ensure_apt_source_remove`](debian/ensure_apt_source) | Manage package sources and preferences. |
-| [`ensure_grub_set_default_entry`, `ensure_grub_set_kernel_args`](debian/ensure_grub) | Configure GRUB. |
+| [`ensure_grub_set_default_entry`, `ensure_grub_set_kernel_args`, `ensure_grub_restore`](debian/ensure_grub) | Configure and restore GRUB. |
 
 ### Fedora
 
