@@ -36,11 +36,13 @@ debian_40_install_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver_service
   if verify_intel_edge_graphics_driver_bound; then
     echo "@@STEP Binding $driver_name to display"
-    ensure_sudo systemctl restart $driver_name-port-scan.service
+    echo "Binding $driver_name to display, or run the following explicitly:"
+    echo "sudo ${workspace/"$HOME"/"~"}/$driver_name-port-scan.sh <DP|HDMI|DP_USBC>-<port>"
+    ensure_sudo "$workspace"/$driver_name-port-scan.sh
     
+    echo "@@HIGHLIGHT $installer_name start"
     echo "$installer_name start to benchmark $driver_name"
     echo "$installer_name remove to restore"
-    echo "@@HIGHLIGHT $installer_name start"
   else
     echo "@@STEP Installing kernel args"
     ensure_grub_set_kernel_args $driver_name GRUB_CMDLINE_LINUX modprobe.blacklist=xe,i915 video=efifb:off

@@ -31,8 +31,11 @@ configure_intel_edge_graphics_driver_service_port_scan () {
     echo "insmod $driver_name display0=$name,0.0,0,60" >&2
     rmmod -f $driver_name 2> /dev/null || true
     insmod "$ko" "display0=$name,0,0,0,60"
-    sleep 1
-    local display=0 device=0 driver=0 cur="$prev"
+    case "$name" in
+    DP*) sleep 10 ;;
+    HDMI*) sleep 5 ;;
+    esac
+    local display=0 device=0 driver=0 dp_training=$([[ "$name" = DP* ]] && echo 1 || echo 0) gmbus=1 cur="$prev" start_time=$SECONDS
     while read -r line; do
       [[ "$line" = *" $driver_name: "* ]] || continue
       cur="$(echo "$line" | awk -v prev="$prev" '{t=$2*1;print t;exit (t>prev)?0:1}')" || continue
@@ -40,8 +43,10 @@ configure_intel_edge_graphics_driver_service_port_scan () {
       *" $driver_name: Display initialization complete!"*) display=1 ;;
       *" $driver_name: Device initialized successfully"*) device=1 ;;
       *" $driver_name: Driver loaded successfully"*) driver=1 ;;
+      *"GMBUS "*"failed"*|*"GMBUS timed out"*) gmbus=0 ;;
+      *"DP link training complete"*) dp_training=1 ;;
       esac
-      [[ $display -eq 0 || $device -eq 0 || $driver -eq 0 ]] || {
+      [[ $display -eq 0 || $device -eq 0 || $driver -eq 0 || $gmbus -eq 0 || $dp_training -eq 0 ]] || {
         echo "$driver_name configured" >&2
         return 0
       }
@@ -58,7 +63,7 @@ configure_intel_edge_graphics_driver_service () {
 $(declare -f configure_intel_edge_graphics_driver_service_port_scan)
 workspace="$workspace"
 driver_name=$driver_name
-[ \${#@} -gt 0 ] || set -- {DP_USBC,DP}-{3..2} {DP,HDMI}-{1..0} 
+[ \${#@} -gt 0 ] || set -- {HDMI,DP}-{0..1} {DP,DP_USBC}-{2..3} 
 configure_intel_edge_graphics_driver_service_port_scan "\$@"
 EOF
   chmod a+rx "$workspace"/$driver_name-port-scan.sh
