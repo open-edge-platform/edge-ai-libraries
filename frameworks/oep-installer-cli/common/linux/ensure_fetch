@@ -2,10 +2,9 @@
 # robust fetch: ensure_fetch URL <DEST|-> [--html]
 ensure_fetch() {
   local url="$1" dest="${2:-?}" html="${3:-}"
-  local rc=1 first tmp_dir i
+  local rc=1 first tmp_file i
 
-  ensure_tmpdir create tmp_dir fetch || return 1
-  local tmp_file="$tmp_dir/download"
+  tmp_file="$(ensure_tmp_file fetch)" || return 1
 
   for i in {1..5}; do
     [ $i -eq 1 ] || sleep 5
@@ -48,7 +47,7 @@ PY
     echo "ensure_fetch: giving up on $url" >&2
   fi
 
-  ensure_tmpdir destroy "$tmp_dir" || true
+  rm -f -- "$tmp_file" || true
   return "$rc"
 }
 

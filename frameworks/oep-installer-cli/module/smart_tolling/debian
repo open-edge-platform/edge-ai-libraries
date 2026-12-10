@@ -22,7 +22,7 @@ debian_90_install_smart_tolling () {
   else
     echo "@@STEP @@IF ^docker compose down @@THEN Stopping all apps"
     ensure_disk_size 300
-    ensure_ports_open install smart_tolling "${used_ports[@]}"
+    ensure_container_namespace install smart_tolling "${used_ports[@]/#/port:}"
 
     # clone the repository
     echo "@@STEP Cloning repository"
@@ -53,8 +53,7 @@ debian_90_install_smart_tolling () {
 
 debian_90_start_smart_tolling () {
   configure_smart_tolling "$@"
-  ensure_ports_open start smart_tolling "${used_ports[@]}"
-  ensure_container_namespace start smart_tolling $(ensure_container_parse_yaml "$workspace"/metro-vision-ai-app-recipe/docker-compose.yml "$workspace"/metro-vision-ai-app-recipe/smart-tolling/compose-smart-tolling-overlay.yml)
+  ensure_container_namespace start smart_tolling "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/metro-vision-ai-app-recipe/docker-compose.yml "$workspace"/metro-vision-ai-app-recipe/smart-tolling/compose-smart-tolling-overlay.yml)
 
   cd "$workspace"/metro-vision-ai-app-recipe
   if [ ! -e .inited ]; then

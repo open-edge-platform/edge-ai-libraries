@@ -1184,10 +1184,18 @@ Register-ArgumentCompleter -Native -CommandName @('openedge-cli', 'openedge-cli.
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 Set-StrictMode -Version 2.0
-$script:ActLoggerConsoleState = $null
-$script:ActLoggerInterrupted = $false
-$script:ActDashboardHeartbeatType = $null
-$script:ActProgressWindowType = $null
+
+function InitializeActLoggerState {
+    if ($null -eq (Get-Variable -Name ActLoggerConsoleState -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:ActLoggerConsoleState = $null
+    }
+    if ($null -eq (Get-Variable -Name ActLoggerInterrupted -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:ActLoggerInterrupted = $false
+    }
+    if ($null -eq (Get-Variable -Name ActDashboardHeartbeatType -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:ActDashboardHeartbeatType = $null
+    }
+}
 
 function NewActProgressSnapshot {
     param(
@@ -1690,6 +1698,7 @@ function UpdateActProgressWindow {
 }
 
 function InitializeDashboardHeartbeat {
+    InitializeActLoggerState
     if ($null -ne $script:ActDashboardHeartbeatType) { return }
 
     $source = @'
@@ -2025,6 +2034,7 @@ function ActLoggerShowInterrupted {
         [string]$ProjectPath
     )
 
+    InitializeActLoggerState
     $terminalState = $script:ActLoggerConsoleState
     if ($null -ne $script:ActDashboardHeartbeatType) {
         $script:ActDashboardHeartbeatType::Stop()
@@ -2121,6 +2131,7 @@ function ActSequentialLogs {
     )
 
     begin {
+        InitializeActLoggerState
         if (-not (Test-Path -LiteralPath $ProjectPath)) {
             [void](New-Item -ItemType Directory -Path $ProjectPath -Force)
         }
@@ -3407,6 +3418,7 @@ function ActHelper {
         [string[]]$Arguments
     )
 
+    InitializeActLoggerState
     $parts = $ActDescriptor.Split(',')
     $actName = $parts[0]
 
@@ -3667,6 +3679,87 @@ function EnsureColumns {
 
 Set-StrictMode -Version 2.0
 
+function EnsureContainerNamespace {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('install', 'start')]
+        [string]$Operation,
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [string[]]$Resources
+    )
+
+    foreach ($resource in $Resources) {
+        if ($resource -notmatch '^port:([0-9]{1,5})$' -or [int]$Matches[1] -lt 1 -or [int]$Matches[1] -gt 65535) {
+            throw ('Unsupported container resource: {0}' -f $resource)
+        }
+    }
+
+    $getOccupiedPorts = {
+        $occupiedPorts = @{}
+        foreach ($listener in @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue)) {
+            $occupiedPorts[[int]$listener.LocalPort] = $true
+        }
+        foreach ($endpoint in @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue)) {
+            $occupiedPorts[[int]$endpoint.LocalPort] = $true
+        }
+        return $occupiedPorts
+    }
+
+    $occupiedPorts = @{}
+    if ($null -ne $Resources -and $Resources.Count -gt 0) {
+        $occupiedPorts = & $getOccupiedPorts
+    }
+    foreach ($resource in $Resources) {
+        $port = [int]$resource.Substring(5)
+        if (-not $occupiedPorts.ContainsKey($port)) {
+            continue
+        }
+
+        [Console]::Error.WriteLine('{0} is in conflict' -f $resource)
+        $context = ActGet -Operation 'init'
+        $stopped = @{}
+        foreach ($stateName in @('installed', 'started')) {
+            foreach ($moduleName in @(EnsureProp -Operation 'Find' -Key ($stateName + '/*'))) {
+                $ownedResources = [string](EnsureProp -Operation 'Get' -Key ('{0}/{1}/containers' -f $stateName, $moduleName))
+                $stopper = $context.Functions['stop_' + $moduleName]
+                if (($ownedResources -split '\s+') -notcontains $resource -or -not $stopper -or $stopped.ContainsKey($moduleName)) {
+                    continue
+                }
+
+                $stopped[$moduleName] = $true
+                [Console]::Error.WriteLine(('Stopping {0} to release {1}' -f $moduleName, $resource))
+                try {
+                    & $stopper -Arguments @($moduleName, '--') | Out-Null
+                }
+                catch {
+                    [Console]::Error.WriteLine($_.Exception.Message)
+                }
+            }
+        }
+
+        $occupiedPorts = & $getOccupiedPorts
+        if ($occupiedPorts.ContainsKey($port)) {
+            throw ('Port {0} is occupied.' -f $port)
+        }
+    }
+
+    $state = if ($Operation -eq 'install') { 'installed' } else { 'started' }
+    $property = '{0}/{1}/containers' -f $state, $Name
+    $existing = [string](EnsureProp -Operation 'Get' -Key $property)
+    $registered = @($existing -split '\s+' | Where-Object { $_ })
+    foreach ($resource in $Resources) {
+        if ($registered -notcontains $resource) {
+            $registered += $resource
+        }
+    }
+    EnsureProp -Operation 'Set' -Key $property -Value ($registered -join ' ')
+
+    return $true
+}
+
+Set-StrictMode -Version 2.0
+
 function EnsureDiskSpace {
     param(
         [string]$Drive = $env:SystemDrive,
@@ -3839,28 +3932,6 @@ function EnsureParseDevice {
     }
 
     return @($devices | Where-Object { $_.Name -match $Pattern })
-}
-
-Set-StrictMode -Version 2.0
-
-function EnsurePortsOpen {
-    param(
-        [int[]]$Ports
-    )
-
-    $listeners = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue
-    $listenerPorts = @{}
-    foreach ($listener in @($listeners)) {
-        $listenerPorts[[int]$listener.LocalPort] = $true
-    }
-
-    foreach ($port in $Ports) {
-        if (-not $listenerPorts.ContainsKey([int]$port)) {
-            throw ('Port {0} is not listening.' -f $port)
-        }
-    }
-
-    return $true
 }
 
 Set-StrictMode -Version 2.0
@@ -4393,7 +4464,7 @@ function EnsureSudoStopSession {
             if ((Test-Path $session.SessionDirectory) -and
                 (Get-Command -Name 'EnsureSudoTestSessionDirectory' -ErrorAction SilentlyContinue) -and
                 (EnsureSudoTestSessionDirectory -SessionDirectory $session.SessionDirectory)) {
-                EnsureTmpdir -Operation Destroy -Path $session.SessionDirectory | Out-Null
+                Remove-Item -LiteralPath $session.SessionDirectory -Force -Recurse -ErrorAction SilentlyContinue
             }
         }
         catch {
@@ -4416,11 +4487,11 @@ function EnsureSudoStartSession {
         return $session
     }
     if (($null -ne $session) -and (Test-Path $session.SessionDirectory) -and (EnsureSudoTestSessionDirectory -SessionDirectory $session.SessionDirectory)) {
-        EnsureTmpdir -Operation Destroy -Path $session.SessionDirectory | Out-Null
+        Remove-Item -LiteralPath $session.SessionDirectory -Force -Recurse -ErrorAction SilentlyContinue
     }
     EnsureSudoClearSessionInfo
 
-    $sessionDirectory = EnsureTmpdir -Operation Create -Prefix 'elevated' -AllowAdministrators
+    $sessionDirectory = EnsureTmpdir -Prefix 'elevated' -AllowAdministrators
     $relayPath = Join-Path $sessionDirectory 'relay.log'
     $readyMarkerPath = Join-Path $sessionDirectory 'ready.marker'
     $stopMarkerPath = Join-Path $sessionDirectory 'stop.marker'
@@ -4444,7 +4515,7 @@ function EnsureSudoStartSession {
         if ($elevatedProcess.HasExited) {
             EnsureSudoClearSessionInfo
             if (Test-Path $sessionDirectory) {
-                EnsureTmpdir -Operation Destroy -Path $sessionDirectory | Out-Null
+                Remove-Item -LiteralPath $sessionDirectory -Force -Recurse -ErrorAction SilentlyContinue
             }
             throw 'Elevated session startup was cancelled or exited before becoming ready.'
         }
@@ -4489,7 +4560,7 @@ function EnsureSudoStartSession {
 
     EnsureSudoClearSessionInfo
     if (Test-Path $sessionDirectory) {
-        EnsureTmpdir -Operation Destroy -Path $sessionDirectory | Out-Null
+        Remove-Item -LiteralPath $sessionDirectory -Force -Recurse -ErrorAction SilentlyContinue
     }
     throw 'Timed out waiting for elevated session startup.'
 }
@@ -4649,51 +4720,85 @@ function EnsureSudo {
 
 Set-StrictMode -Version 2.0
 
-function EnsureTmpdir {
+function EnsureTmpSetAccess {
     param(
-        [ValidateSet('Create', 'Destroy')]
-        [string]$Operation,
         [string]$Path,
-        [string]$Prefix,
+        [switch]$Directory,
         [switch]$AllowAdministrators
     )
 
-    switch ($Operation) {
-        'Create' {
-            $basePath = [System.IO.Path]::GetTempPath()
-            $leafName = 'openedge-cli'
-            if (-not [string]::IsNullOrEmpty($Prefix)) {
-                $leafName = '{0}-{1}' -f $leafName, $Prefix
-            }
-            $targetPath = Join-Path $basePath ('{0}-{1}' -f $leafName, [guid]::NewGuid().ToString('N'))
-            [void](New-Item -ItemType Directory -Path $targetPath -Force)
+    $acl = Get-Acl -Path $Path
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($rule in @($acl.Access)) {
+        [void]$acl.RemoveAccessRule($rule)
+    }
+    $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $currentUserSid = $currentIdentity.User
+    $acl.SetOwner($currentUserSid)
+    $systemSid = New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::LocalSystemSid, $null)
+    $inheritance = if ($Directory) { 'ContainerInherit,ObjectInherit' } else { 'None' }
+    $userRule = New-Object Security.AccessControl.FileSystemAccessRule($currentUserSid, 'FullControl', $inheritance, 'None', 'Allow')
+    $systemRule = New-Object Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', $inheritance, 'None', 'Allow')
+    $acl.AddAccessRule($userRule)
+    $acl.AddAccessRule($systemRule)
+    if ($AllowAdministrators) {
+        $administratorsSid = New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)
+        $administratorsRule = New-Object Security.AccessControl.FileSystemAccessRule($administratorsSid, 'FullControl', $inheritance, 'None', 'Allow')
+        $acl.AddAccessRule($administratorsRule)
+    }
+    Set-Acl -Path $Path -AclObject $acl
+}
 
-            $acl = Get-Acl -Path $targetPath
-            $acl.SetAccessRuleProtection($true, $false)
-            foreach ($rule in @($acl.Access)) {
-                [void]$acl.RemoveAccessRule($rule)
-            }
-            $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
-            $currentUserSid = $currentIdentity.User
-            $acl.SetOwner($currentUserSid)
-            $systemSid = New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::LocalSystemSid, $null)
-            $userRule = New-Object Security.AccessControl.FileSystemAccessRule($currentUserSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-            $systemRule = New-Object Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-            $acl.AddAccessRule($userRule)
-            $acl.AddAccessRule($systemRule)
-            if ($AllowAdministrators) {
-                $administratorsSid = New-Object Security.Principal.SecurityIdentifier([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)
-                $administratorsRule = New-Object Security.AccessControl.FileSystemAccessRule($administratorsSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-                $acl.AddAccessRule($administratorsRule)
-            }
-            Set-Acl -Path $targetPath -AclObject $acl
-            return $targetPath
-        }
-        'Destroy' {
-            if ((-not [string]::IsNullOrEmpty($Path)) -and (Test-Path $Path)) {
-                Remove-Item -Path $Path -Force -Recurse -ErrorAction SilentlyContinue
-            }
-        }
+function EnsureTmpdir {
+    param(
+        [Parameter(Position = 0)]
+        [string]$Prefix,
+        [Parameter(Position = 1)]
+        [switch]$AllowAdministrators,
+        [Parameter(Position = 2)]
+        [string]$ParentPath
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ParentPath)) {
+        $ParentPath = Join-Path (EnsureProjectPath) 'tmp'
+    }
+    [void](New-Item -ItemType Directory -Path $ParentPath -Force -ErrorAction Stop)
+    $leafName = 'openedge-cli'
+    if (-not [string]::IsNullOrEmpty($Prefix)) {
+        $leafName = '{0}-{1}' -f $leafName, $Prefix
+    }
+    $targetPath = Join-Path $ParentPath ('{0}-{1}' -f $leafName, [guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $targetPath -Force)
+    EnsureTmpSetAccess -Path $targetPath -Directory -AllowAdministrators:$AllowAdministrators
+    return $targetPath
+}
+
+function EnsureTmpfile {
+    param(
+        [Parameter(Position = 0)]
+        [string]$Prefix,
+        [Parameter(Position = 1)]
+        [string]$Suffix,
+        [Parameter(Position = 2)]
+        [switch]$AllowAdministrators,
+        [Parameter(Position = 3)]
+        [string]$ParentPath
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ParentPath)) {
+        $ParentPath = Join-Path (EnsureProjectPath) 'tmp'
+    }
+    [void](New-Item -ItemType Directory -Path $ParentPath -Force -ErrorAction Stop)
+    $leafName = 'openedge-cli-{0}' -f $Prefix
+    $targetPath = Join-Path $ParentPath ('{0}.{1}{2}' -f $leafName, [guid]::NewGuid().ToString('N'), $Suffix)
+    [void](New-Item -ItemType File -Path $targetPath)
+    try {
+        EnsureTmpSetAccess -Path $targetPath -AllowAdministrators:$AllowAdministrators
+        return $targetPath
+    }
+    catch {
+        Remove-Item -LiteralPath $targetPath -Force -ErrorAction SilentlyContinue
+        throw
     }
 }
 
@@ -4706,12 +4811,6 @@ function EnsureTrap {
 
     if ([string]::IsNullOrEmpty($CleanupPath)) {
         return $null
-    }
-
-    foreach ($subscriber in @(Get-EventSubscriber -SourceIdentifier 'PowerShell.Exiting' -ErrorAction SilentlyContinue)) {
-        if ($subscriber.Action -and ($subscriber.Action.ToString() -like '*OpenEdgeCliCleanup*')) {
-            Unregister-Event -SubscriptionId $subscriber.SubscriptionId -ErrorAction SilentlyContinue
-        }
     }
 
     return (Register-EngineEvent -SourceIdentifier 'PowerShell.Exiting' -Action {
@@ -4780,6 +4879,282 @@ function EnsureWingetGetInstalledScope {
         throw ('Cannot determine a unique installation scope for {0}. Ownership was retained for retry.' -f $Id)
     }
     return $scopes[0]
+}
+
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function GetAiTeachingAssistantConfiguration {
+    $workspace = EnsureProjectPath -Name 'ai_teaching_assistant'
+    $repositoryPath = Join-Path $workspace 'education-ai-suite'
+    $applicationPath = Join-Path $repositoryPath 'ai-teaching-assistant'
+    return [pscustomobject]@{
+        Version = 'release-2026.3.0'
+        Repository = 'https://github.com/open-edge-platform/education-ai-suite.git'
+        Workspace = $workspace
+        RepositoryPath = $repositoryPath
+        ApplicationPath = $applicationPath
+        MarkerPath = Join-Path $applicationPath '.oep-install-complete'
+        Ports = @(7860, 8010, 8011, 8012, 8020, 9000)
+    }
+}
+
+function TestAiTeachingAssistantInstalled {
+    param($Configuration)
+
+    if (-not (Test-Path -LiteralPath $Configuration.MarkerPath -PathType Leaf)) { return $false }
+    if ((Get-Content -LiteralPath $Configuration.MarkerPath -Raw -ErrorAction SilentlyContinue).Trim() -ne $Configuration.Version) { return $false }
+
+    $requiredPaths = @(
+        'setup_windows.ps1',
+        'start_ata.ps1',
+        'stop_ata.ps1',
+        'uninstall_ata.ps1',
+        '.env',
+        'assistant-react-ui/dist/index.html',
+        'edge-ai-libraries/microservices/audio-analyzer/venv/Scripts/python.exe',
+        'edge-ai-libraries/microservices/text-to-speech/venv/Scripts/python.exe',
+        'voice-enabled-interactions/smart-kiosk-assistant/venv/Scripts/python.exe',
+        'voice-enabled-interactions/smart-kiosk-assistant/rag-service/venv/Scripts/python.exe'
+    )
+    foreach ($relativePath in $requiredPaths) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Configuration.ApplicationPath $relativePath) -PathType Leaf)) { return $false }
+    }
+
+    return $true
+}
+
+function TestAiTeachingAssistantServicesReady {
+    $healthUrls = @(
+        'http://127.0.0.1:8010/health',
+        'http://127.0.0.1:8011/health',
+        'http://127.0.0.1:8012/health',
+        'http://127.0.0.1:8020/health',
+        'http://127.0.0.1:7860/healthz'
+    )
+    foreach ($healthUrl in $healthUrls) {
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $healthUrl -TimeoutSec 2 -ErrorAction Stop
+            if ($response.StatusCode -ne 200) { return $false }
+        }
+        catch {
+            return $false
+        }
+    }
+    return $true
+}
+
+function GetAiTeachingAssistantListenerProcesses {
+    $ports = @(GetAiTeachingAssistantConfiguration).Ports
+    $processIds = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+        Where-Object { $ports -contains [int]$_.LocalPort } |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+    $identities = @()
+    foreach ($processId in $processIds) {
+        if ([int]$processId -le 4) { continue }
+        $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+        if ($null -ne $process) {
+            $identities += [pscustomobject]@{
+                Id = [int]$process.Id
+                Started = [long]$process.StartTime.ToUniversalTime().Ticks
+            }
+        }
+    }
+    return @($identities)
+}
+
+function StopAiTeachingAssistantProcessTree {
+    param($Identity)
+
+    if ($null -eq $Identity -or [int]$Identity.Id -le 4) { return }
+    $process = Get-Process -Id ([int]$Identity.Id) -ErrorAction SilentlyContinue
+    if ($null -eq $process) { return }
+    try {
+        if ($process.StartTime.ToUniversalTime().Ticks -ne [long]$Identity.Started) { return }
+    }
+    catch { return }
+
+    $taskkill = Join-Path $env:SystemRoot 'System32/taskkill.exe'
+    & $taskkill /PID ([int]$Identity.Id) /T /F *> $null
+}
+
+function Windows90ProfileAiTeachingAssistant {
+    param(
+        [string]$ActName,
+        [string[]]$Arguments
+    )
+
+    Write-Output @('git', 'python3', 'ffmpeg', 'nodejs')
+}
+
+function Windows90InstallAiTeachingAssistant {
+    param([string[]]$Arguments)
+
+    $configuration = GetAiTeachingAssistantConfiguration
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    if ((TestAiTeachingAssistantInstalled -Configuration $configuration) -and -not $reinstall) {
+        Write-Output 'AI Teaching Assistant is already installed. Skipping...'
+        return
+    }
+
+    EnsureRamSize -MinimumGigabytes 16 | Out-Null
+    EnsureDiskSpace -Drive $configuration.Workspace -MinimumGigabytes 50 | Out-Null
+    if ($reinstall) { Windows90StopAiTeachingAssistant -Arguments $Arguments }
+    EnsureContainerNamespace -Operation install -Name 'ai_teaching_assistant' -Resources @($configuration.Ports | ForEach-Object { 'port:{0}' -f $_ }) | Out-Null
+
+    if (Test-Path -LiteralPath $configuration.RepositoryPath) {
+        if (-not (Test-Path -LiteralPath (Join-Path $configuration.RepositoryPath '.git'))) {
+            throw ('Refusing to overwrite an existing non-Git path: {0}' -f $configuration.RepositoryPath)
+        }
+    }
+    else {
+        EnsureGitClone -Repository $configuration.Repository -Destination $configuration.RepositoryPath -Branch $configuration.Version -SparsePaths @('ai-teaching-assistant') | Out-Null
+    }
+
+    $setupScript = Join-Path $configuration.ApplicationPath 'setup_windows.ps1'
+    if (-not (Test-Path -LiteralPath $setupScript -PathType Leaf)) {
+        throw ('AI Teaching Assistant setup script not found: {0}' -f $setupScript)
+    }
+    Remove-Item -LiteralPath $configuration.MarkerPath -Force -ErrorAction SilentlyContinue
+    Write-Output ('@@STEP Setting up AI Teaching Assistant {0}' -f $configuration.Version)
+    Push-Location $configuration.ApplicationPath
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setupScript -Silent
+        if ($LASTEXITCODE -ne 0) {
+            throw ('AI Teaching Assistant setup failed with exit code {0}.' -f $LASTEXITCODE)
+        }
+    }
+    finally {
+        Pop-Location
+    }
+
+    if (-not (TestAiTeachingAssistantInstalled -Configuration $configuration)) {
+        throw 'AI Teaching Assistant setup completed without producing all required services, UI assets, and environments.'
+    }
+    Set-Content -LiteralPath $configuration.MarkerPath -Value $configuration.Version -NoNewline -ErrorAction Stop
+    EnsureProp -Operation Set -Key 'installed/ai_teaching_assistant/owned' -Value 'true'
+    Write-Output '@@STEP 100 AI Teaching Assistant setup complete'
+}
+
+function Windows90StartAiTeachingAssistant {
+    param([string[]]$Arguments)
+
+    $configuration = GetAiTeachingAssistantConfiguration
+    if (-not (TestAiTeachingAssistantInstalled -Configuration $configuration)) {
+        throw 'Install AI Teaching Assistant before starting it.'
+    }
+    if (TestAiTeachingAssistantServicesReady) {
+        Write-Output 'AI Teaching Assistant services are already healthy.'
+        return
+    }
+
+    EnsureContainerNamespace -Operation start -Name 'ai_teaching_assistant' -Resources @($configuration.Ports | ForEach-Object { 'port:{0}' -f $_ }) | Out-Null
+    $startScript = Join-Path $configuration.ApplicationPath 'start_ata.ps1'
+    $logDirectory = Join-Path $configuration.ApplicationPath '.logs'
+    [void](New-Item -ItemType Directory -Path $logDirectory -Force -ErrorAction Stop)
+    $logTag = [guid]::NewGuid().ToString('N')
+    $stdoutPath = Join-Path $logDirectory ('oep-start-{0}.stdout.log' -f $logTag)
+    $stderrPath = Join-Path $logDirectory ('oep-start-{0}.stderr.log' -f $logTag)
+    $powershell = (Get-Command powershell.exe -ErrorAction Stop).Source
+    $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Silent -NoBrowser -StartupTimeoutSeconds 600' -f $startScript
+    $process = Start-Process -FilePath $powershell -ArgumentList $argumentLine -WorkingDirectory $configuration.ApplicationPath -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru -ErrorAction Stop
+    $state = [pscustomobject]@{
+        Id = [int]$process.Id
+        Started = [long]$process.StartTime.ToUniversalTime().Ticks
+        ListenerProcesses = @()
+    }
+    EnsureProp -Operation Set -Key 'started/ai_teaching_assistant/process' -Value ($state | ConvertTo-Json -Compress -Depth 4)
+
+    $deadline = (Get-Date).AddSeconds(600)
+    try {
+        while ((Get-Date) -lt $deadline) {
+            if (TestAiTeachingAssistantServicesReady) {
+                $state.ListenerProcesses = @(GetAiTeachingAssistantListenerProcesses)
+                EnsureProp -Operation Set -Key 'started/ai_teaching_assistant/process' -Value ($state | ConvertTo-Json -Compress -Depth 4)
+                Write-Output '@@HIGHLIGHT AI Teaching Assistant is ready at http://127.0.0.1:7860'
+                return
+            }
+            $process.Refresh()
+            if ($process.HasExited) {
+                $tail = @(Get-Content -LiteralPath $stderrPath -Tail 30 -ErrorAction SilentlyContinue)
+                throw ('AI Teaching Assistant launcher exited with code {0}. {1}' -f $process.ExitCode, ($tail -join ' '))
+            }
+            Start-Sleep -Seconds 2
+        }
+        throw 'AI Teaching Assistant did not become healthy within 600 seconds.'
+    }
+    catch {
+        Windows90StopAiTeachingAssistant -Arguments $Arguments
+        throw
+    }
+}
+
+function Windows90StopAiTeachingAssistant {
+    param([string[]]$Arguments)
+
+    $stateText = EnsureProp -Operation Get -Key 'started/ai_teaching_assistant/process'
+    if ([string]::IsNullOrWhiteSpace($stateText)) {
+        Write-Output 'No tracked AI Teaching Assistant launcher is running.'
+        return
+    }
+    $state = $stateText | ConvertFrom-Json -ErrorAction Stop
+    foreach ($identity in @($state.ListenerProcesses)) {
+        StopAiTeachingAssistantProcessTree -Identity $identity
+    }
+    StopAiTeachingAssistantProcessTree -Identity ([pscustomobject]@{ Id = $state.Id; Started = $state.Started })
+    EnsureProp -Operation Remove -Key 'started/ai_teaching_assistant/process'
+    EnsureProp -Operation Remove -Key 'started/ai_teaching_assistant/containers'
+    Write-Output 'AI Teaching Assistant services stopped. Uploaded course materials were preserved.'
+}
+
+function GetAiTeachingAssistantUninstallTargets {
+    param($Configuration)
+
+    $serviceDirectories = @(
+        'edge-ai-libraries/microservices/audio-analyzer',
+        'edge-ai-libraries/microservices/text-to-speech',
+        'voice-enabled-interactions/smart-kiosk-assistant/rag-service',
+        'voice-enabled-interactions/smart-kiosk-assistant'
+    )
+    $folders = @('venv', 'models', 'storage', '.cache')
+    $targets = @()
+    foreach ($serviceDirectory in $serviceDirectories) {
+        foreach ($folder in $folders) {
+            $path = Join-Path $Configuration.ApplicationPath (Join-Path $serviceDirectory $folder)
+            if (Test-Path -LiteralPath $path) { $targets += $path }
+        }
+    }
+    return @($targets)
+}
+
+function Windows90RemoveAiTeachingAssistant {
+    param([string[]]$Arguments)
+
+    $configuration = GetAiTeachingAssistantConfiguration
+    Windows90StopAiTeachingAssistant -Arguments $Arguments
+    if ((EnsureProp -Operation Get -Key 'installed/ai_teaching_assistant/owned') -ne 'true') {
+        Write-Output 'AI Teaching Assistant was not installed by this module. Leaving it unchanged.'
+        return
+    }
+
+    $uninstallScript = Join-Path $configuration.ApplicationPath 'uninstall_ata.ps1'
+    if (-not (Test-Path -LiteralPath $uninstallScript -PathType Leaf)) {
+        throw ('AI Teaching Assistant uninstaller not found: {0}' -f $uninstallScript)
+    }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $uninstallScript
+    if ($LASTEXITCODE -ne 0) {
+        throw ('AI Teaching Assistant uninstaller failed with exit code {0}.' -f $LASTEXITCODE)
+    }
+    if ((GetAiTeachingAssistantUninstallTargets -Configuration $configuration).Count -gt 0) {
+        Write-Output 'Uninstall was cancelled or incomplete; installation ownership and course data were retained.'
+        return
+    }
+
+    Remove-Item -LiteralPath $configuration.MarkerPath -Force -ErrorAction SilentlyContinue
+    EnsureProp -Operation Remove -Key 'installed/ai_teaching_assistant/owned'
+    EnsureProp -Operation Remove -Key 'installed/ai_teaching_assistant/containers'
+    Write-Output 'AI Teaching Assistant environments and data were removed after confirmation. The source checkout was preserved.'
 }
 
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
@@ -4981,7 +5356,7 @@ function Windows75InstallDlstreamer {
         Write-Output ('DL Streamer {0} is already installed. Skipping...' -f $package.Version)
     }
     else {
-        $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'dlstreamer' -AllowAdministrators
+        $temporaryDirectory = EnsureTmpdir -Prefix 'dlstreamer' -AllowAdministrators
         try {
             $installerPath = Join-Path $temporaryDirectory ('dlstreamer-{0}-win64.exe' -f $package.Version)
             Write-Output ('@@HIGHLIGHT Installing DL Streamer {0} from the official release' -f $package.Version)
@@ -5016,7 +5391,7 @@ function Windows75InstallDlstreamer {
             }
         }
         finally {
-            EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null
+            Remove-Item -LiteralPath $temporaryDirectory -Force -Recurse -ErrorAction SilentlyContinue
         }
         Write-Output ('DL Streamer {0} installed successfully.' -f $package.Version)
     }
@@ -5129,7 +5504,7 @@ function Windows40InstallNpuAccel {
     }
 
     EnsureDiskSpace -MinimumGigabytes 2 | Out-Null
-    $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'npu_accel' -AllowAdministrators
+    $temporaryDirectory = EnsureTmpdir -Prefix 'npu_accel' -AllowAdministrators
     try {
         $installerPath = Join-Path $temporaryDirectory ('npu_win_{0}.exe' -f $package.Version)
         Write-Output ('@@STEP 10 Downloading Intel NPU driver {0}' -f $package.Version)
@@ -5163,7 +5538,7 @@ function Windows40InstallNpuAccel {
         Write-Output '@@STEP 100 Intel NPU driver installation complete'
     }
     finally {
-        EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null
+        Remove-Item -LiteralPath $temporaryDirectory -Force -Recurse -ErrorAction SilentlyContinue
     }
 }
 
@@ -5414,7 +5789,7 @@ function VerifySmartClassroom {
 }
 
 function GetSmartClassroomProcess {
-    $state = EnsureProp -Operation Get -Key 'states/smart_classroom/process'
+    $state = EnsureProp -Operation Get -Key 'started/smart_classroom/process'
     if ([string]::IsNullOrWhiteSpace($state)) { return $null }
     $identity = $state | ConvertFrom-Json -ErrorAction Stop
     $processId = [int]$identity.Id
@@ -5423,7 +5798,7 @@ function GetSmartClassroomProcess {
     if ($null -ne $process -and $process.StartTime.ToUniversalTime().Ticks -eq [long]$identity.Started) {
         return $process
     }
-    EnsureProp -Operation Remove -Key 'states/smart_classroom/process'
+    EnsureProp -Operation Remove -Key 'started/smart_classroom/process'
     return $null
 }
 
@@ -5446,7 +5821,7 @@ function Windows90InstallSmartClassroom {
         if ($null -ne (GetSmartClassroomProcess)) { throw 'Stop Smart Classroom before installing or reinstalling it.' }
         EnsureDiskSpace -Drive $package.InstallDirectory -MinimumGigabytes 50 | Out-Null
         EnsureRamSize -MinimumGigabytes 30 | Out-Null
-        $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'smart_classroom'
+        $temporaryDirectory = EnsureTmpdir -Prefix 'smart_classroom'
         try {
             $installerPath = Join-Path $temporaryDirectory ('SmartClassroom-{0}-setup.exe' -f $package.Version)
             Write-Output ('@@STEP 10 Downloading Smart Classroom {0}' -f $package.Version)
@@ -5464,7 +5839,7 @@ function Windows90InstallSmartClassroom {
             if ($result.ExitCode -ne 0) { throw ('Smart Classroom installer failed with exit code {0}.' -f $result.ExitCode) }
             if (-not (VerifySmartClassroom -Package $package)) { throw 'Smart Classroom installation verification failed.' }
         }
-        finally { EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null }
+        finally { Remove-Item -LiteralPath $temporaryDirectory -Force -Recurse -ErrorAction SilentlyContinue }
         Write-Output '@@STEP 100 Smart Classroom installation complete'
     }
     Write-Output '@@HIGHLIGHT First launch prepares the Python environment and models. Complete any remaining actions in the app Setup screen.'
@@ -5482,7 +5857,7 @@ function Windows90StartSmartClassroom {
     Write-Output '@@STEP Starting Smart Classroom desktop and backend services'
     $process = Start-Process -FilePath $package.Executable -WorkingDirectory $package.InstallDirectory -PassThru -ErrorAction Stop
     $identity = @{ Id = $process.Id; Started = $process.StartTime.ToUniversalTime().Ticks } | ConvertTo-Json -Compress
-    EnsureProp -Operation Set -Key 'states/smart_classroom/process' -Value $identity
+    EnsureProp -Operation Set -Key 'started/smart_classroom/process' -Value $identity
     Write-Output '@@HIGHLIGHT Smart Classroom desktop launched; services are managed by the app.'
     Write-Output '@@HIGHLIGHT stop smart_classroom | remove smart_classroom'
 }
@@ -5494,7 +5869,7 @@ function Windows90StopSmartClassroom {
     if ($null -eq $process) { Write-Output 'Smart Classroom is not running.'; return }
     & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Failed to stop the Smart Classroom process tree.' }
-    EnsureProp -Operation Remove -Key 'states/smart_classroom/process'
+    EnsureProp -Operation Remove -Key 'started/smart_classroom/process'
 }
 
 function Windows90RemoveSmartClassroom {
@@ -5679,7 +6054,7 @@ function GetNodejsInstallation {
     if ($null -ne $command) { $candidates += $command.Source }
     foreach ($executable in @($candidates | Select-Object -Unique)) {
         if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { continue }
-        $details = @(& $executable --print 'process.versions.node + " " + process.arch' 2>&1)
+        $details = @(& $executable --print 'process.versions.node + String.fromCharCode(32) + process.arch' 2>&1)
         if ($LASTEXITCODE -ne 0 -or ($details -join '').Trim() -notmatch '^(\d+)\.(\d+)\.(\d+) (x64|ia32|arm64)$') { continue }
         $compatible = TestNodejsVersion -Details ($details -join '').Trim()
         $npmPath = Join-Path (Split-Path -Parent $executable) 'npm.cmd'
@@ -5864,12 +6239,13 @@ function Windows99ProfileEducationAiSuite {
 
     if ($ActName -ne 'start') {
         Write-Output 'smart_classroom'
+        Write-Output 'ai_teaching_assistant'
     }
 }
 
-$script:__openEdgeCliCompletionOptions = @{'Windows05InstallGit'=@('--reinstall');'Windows05InstallNodejs'=@('--reinstall');'Windows05InstallPython3'=@('--reinstall');'Windows05RemoveGit'=@();'Windows05RemoveNodejs'=@();'Windows05RemovePython3'=@();'Windows29InstallReboot'=@();'Windows40InstallNpuAccel'=@('--reinstall','--version','@value:--version');'Windows40RemoveNpuAccel'=@('--version','@value:--version');'Windows70InstallFfmpeg'=@('--reinstall');'Windows70InstallOpenvino'=@('--reinstall','--version','@value:--version');'Windows70RemoveFfmpeg'=@();'Windows70RemoveOpenvino'=@('--version','@value:--version');'Windows75InstallDlstreamer'=@('--reinstall','--validate','--version','@value:--version');'Windows75RemoveDlstreamer'=@('--version','@value:--version');'Windows90InstallSmartClassroom'=@('--reinstall','--version','@value:--version');'Windows90RemoveSmartClassroom'=@('--version','@value:--version');'Windows90StartSmartClassroom'=@('--version','@value:--version');'Windows90StopSmartClassroom'=@()}
-$script:__openEdgeCliWindowsSkillBase64 = 'LS0tDQpuYW1lOiBvcGVuZWRnZS1jbGktd2luZG93cw0KZGVzY3JpcHRpb246ICJVc2Ugb25seSBvbiBuYXRpdmUgV2luZG93cyB0byBsaXN0LCBpbnN0YWxsLCBzdGFydCwgc3RvcCwgb3IgcmVtb3ZlIHN1cHBvcnRlZCBPcGVuIEVkZ2UgUGxhdGZvcm0gY29tcG9uZW50cyB3aXRoIHRoZSBXaW5kb3dzIG9wZW5lZGdlLWNsaSBpbnN0YWxsZXIsIGluY2x1ZGluZyBPcGVuVklOTyBhbmQgREwgU3RyZWFtZXIuIEZvciBMaW51eCBvciBXU0wsIHVzZSB0aGUgTGludXggb3BlbmVkZ2UtY2xpIHNraWxsIGluc3RlYWQuIg0KbGljZW5zZTogQXBhY2hlLTIuMA0KLS0tDQoNCjwhLS0NClNQRFgtRmlsZUNvcHlyaWdodFRleHQ6IChDKSAyMDI2IEludGVsIENvcnBvcmF0aW9uDQpTUERYLUxpY2Vuc2UtSWRlbnRpZmllcjogQXBhY2hlLTIuMA0KLS0+DQoNCiMgT3BlbiBFZGdlIFBsYXRmb3JtIENMSSBJbnN0YWxsZXIgZm9yIFdpbmRvd3MNCg0KVXNlIHRoaXMgc2tpbGwgb25seSBpbiBuYXRpdmUgV2luZG93cyBQb3dlclNoZWxsLiBGb3IgTGludXggb3IgV1NMLCB1c2UgdGhlDQpMaW51eCBgb3BlbmVkZ2UtY2xpYCBza2lsbCBhbmQgaXRzIGluc3RhbGxlciBpbnN0ZWFkLg0KDQojIyBXb3JrZmxvdw0KDQoxLiBMb2NhdGUgdGhlIGluc3RhbGxlZCBgb3BlbmVkZ2UtY2xpYCBjb21tYW5kIHdpdGggYEdldC1Db21tYW5kIG9wZW5lZGdlLWNsaWAuDQogICBJZiBpdCBpcyB1bmF2YWlsYWJsZSwgb2J0YWluIGBmcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL29wZW5lZGdlLWNsaS5wczFgDQogICBmcm9tIHRoZSBvZmZpY2lhbCBgb3Blbi1lZGdlLXBsYXRmb3JtL2VkZ2UtYWktbGlicmFyaWVzYCByZXBvc2l0b3J5IG92ZXIgSFRUUFMuDQogICBVc2UgYSBzcGVjaWZpZWQgcmVsZWFzZSBvciBjb21taXQgd2hlbiByZXF1aXJlZDsgZG8gbm90IGRlc2NyaWJlIHRoZSBkb3dubG9hZA0KICAgYXMgY3J5cHRvZ3JhcGhpY2FsbHkgdmVyaWZpZWQgdW5sZXNzIGEgdHJ1c3RlZCBjaGVja3N1bSBvciBzaWduYXR1cmUgd2FzIGNoZWNrZWQuDQogICBSdW4gdGhlIGRvd25sb2FkZWQgc2NyaXB0IHdpdGggYHNldHVwYCB0byBpbnN0YWxsIHRoZSBjb21tYW5kOyBzZXR1cCB1cGRhdGVzDQogICB0aGUgdXNlciBQQVRIIGFuZCBQb3dlclNoZWxsIGNvbXBsZXRpb24gcHJvZmlsZXMuIERvIG5vdCBieXBhc3MgZXhlY3V0aW9uDQogICBwb2xpY2llcyBvciBvcmdhbml6YXRpb25hbCBjb250cm9scy4NCjIuIFJ1biBgb3BlbmVkZ2UtY2xpIGxpc3RgIGFuZCBjaG9vc2UgYW4gZXhhY3Qgc3VwcG9ydGVkIGNvbXBvbmVudCBvciBwcm9maWxlLg0KICAgRG8gbm90IGFzc3VtZSBMaW51eCBjb21wb25lbnRzIGFyZSBhdmFpbGFibGUgb24gV2luZG93cy4NCjMuIFNob3cgdGhlIGV4YWN0IGNvbW1hbmQgYW5kIHNjb3BlIGJlZm9yZSBhIHN0YXRlLWNoYW5naW5nIG9wZXJhdGlvbiBhbmQgb2J0YWluDQogICBhcHByb3ZhbCB1bmxlc3MgdGhlIHVzZXIgaGFzIGFscmVhZHkgZXhwbGljaXRseSByZXF1ZXN0ZWQgdGhhdCBleGFjdCBhY3Rpb24uDQogICBBbHdheXMgZXhwbGFpbiB0aGUgc2NvcGUgYW5kIGdldCBleHBsaWNpdCBjb25maXJtYXRpb24gZm9yIGByZW1vdmUgLS1yZW1vdmUtYWxsYC4NCiAgIFJ1biBhcyB0aGUgY3VycmVudCB1c2VyOyBpZiBlbGV2YXRpb24gaXMgcmVxdWVzdGVkLCBnZXQgYXBwcm92YWwgYmVmb3JlIHByb2NlZWRpbmcuDQo0LiBJbnN0YWxsIHdpdGggYG9wZW5lZGdlLWNsaSBpbnN0YWxsIDxjb21wb25lbnQ+YCBhbmQgcGFzcyBjb21wb25lbnQtc3BlY2lmaWMNCiAgIG9wdGlvbnMgYWZ0ZXIgYC0tPGNvbXBvbmVudD5gLiBVc2UgYC0tZHJ5LXJ1bmAgdG8gaW5zcGVjdCB0aGUgcGxhbiBmaXJzdC4NCjUuIENoZWNrIHRoZSBjb21tYW5kIHJlc3VsdCBhbmQsIHdoZW4gYXBwbGljYWJsZSwgcnVuDQogICBgb3BlbmVkZ2UtY2xpIGxpc3QgLS1zYm9tIDxjb21wb25lbnQ+YC4gUmVwb3J0IHRoZSByZXN1bHQgYW5kIHJlbGV2YW50IHBhdGhzLg0KDQojIyBDb21tYW5kcw0KDQpgYGBwb3dlcnNoZWxsDQpvcGVuZWRnZS1jbGkgbGlzdA0Kb3BlbmVkZ2UtY2xpIGluc3RhbGwgb3BlbnZpbm8gLS1vcGVudmlubyAtLXZlcnNpb24gMjAyNi4zLjANCm9wZW5lZGdlLWNsaSBpbnN0YWxsIGRsc3RyZWFtZXIgLS1kbHN0cmVhbWVyIC0tdmFsaWRhdGUNCm9wZW5lZGdlLWNsaSBzdGFydCBzbWFydF9jbGFzc3Jvb20NCm9wZW5lZGdlLWNsaSBzdG9wIHNtYXJ0X2NsYXNzcm9vbQ0Kb3BlbmVkZ2UtY2xpIHN0b3AgLS1zdG9wLWFsbA0Kb3BlbmVkZ2UtY2xpIHJlbW92ZSBvcGVudmlubw0KYGBgDQoNClVzZSBgbGlzdGAgYW5kIHRoZSBjb21wb25lbnQgZG9jdW1lbnRhdGlvbiB0byB2ZXJpZnkgYXZhaWxhYmxlIHZlcnNpb25zIGFuZA0Kb3B0aW9ucy4gV2luZG93cyBPcGVuVklOTyBkb2VzIG5vdCBwcm92aWRlIGAtLXZhbGlkYXRlYCB0aHJvdWdoIHRoaXMgaW5zdGFsbGVyLg0KUmVtb3ZhbCBkb2VzIG5vdCBhdXRvbWF0aWNhbGx5IHJlbW92ZSBhIGNvbXBvbmVudCdzIGRlcGVuZGVuY2llcy4gV2luZG93cyBhbHNvDQpyZWZ1c2VzIHRvIHJlbW92ZSBhIGNvbXBvbmVudCB0aGF0IGlzIHN0aWxsIHJlcXVpcmVkIGJ5IGluc3RhbGxlZCBhcHBzOyBpbmNsdWRlDQp0aG9zZSBkZXBlbmRlbnQgYXBwcyBpbiB0aGUgc2FtZSBgcmVtb3ZlYCBjb21tYW5kLCBvciB1c2UgYC0tcmVtb3ZlLWFsbGAgb25seQ0KYWZ0ZXIgZXhwbGFpbmluZyBpdHMgc2NvcGUgYW5kIGdldHRpbmcgZXhwbGljaXQgY29uZmlybWF0aW9uLiBgc3RvcCAtLXN0b3AtYWxsYA0Kc3RvcHMgYWxsIHByZXZpb3VzbHkgc3RhcnRlZCBjb21wb25lbnRzLg0KDQojIyBMb2NhdGlvbnMgYW5kIHRyb3VibGVzaG9vdGluZw0KDQotIEluc3RhbGxlciBzdGF0ZSBhbmQgbG9nczogYCRlbnY6TE9DQUxBUFBEQVRBXG9wZW4tZWRnZS1wbGF0Zm9ybVxvcGVuZWRnZS1jbGlgLiAgIA0KLSBDdXJyZW50IGludm9jYXRpb24gbG9nOiBgJGVudjpMT0NBTEFQUERBVEFcb3Blbi1lZGdlLXBsYXRmb3JtXG9wZW5lZGdlLWNsaVxjdXJyZW50LmxvZ3NgLiAgIA0KLSBMYXRlc3Qgb3BlcmF0aW9uIHJlc3VsdHM6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cb3BlbmVkZ2UtY2xpXHN0YXR1cy5qc29uYC4gICANCi0gQ29tcG9uZW50IHdvcmtzcGFjZXM6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cPGNvbXBvbmVudD5gLiAgIA0KLSBJbnN0YWxsZWQgQ0xJOiBgJGVudjpMT0NBTEFQUERBVEFcUHJvZ3JhbXNcb3BlbmVkZ2UtY2xpYC4gICANCiAgRG8gbm90IHJldHJ5IHdpdGggYWRkaXRpb25hbCBmbGFncyB3aXRob3V0IGFwcHJvdmFsLg0KLSBEbyBub3QgYnlwYXNzIFBvd2VyU2hlbGwgZXhlY3V0aW9uIHBvbGljaWVzIG9yIG9yZ2FuaXphdGlvbmFsIGNvbnRyb2xzLg0KDQpTZWUgdGhlIGNvbXBvbmVudCBSRUFETUUgZm9yIGN1cnJlbnQgcmVxdWlyZW1lbnRzIGFuZCBzdXBwb3J0ZWQgb3B0aW9ucy4gIA0K'
-$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLevenshtein','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActReportUnknownModule','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActSuggestModules','ActValidateModules','ActWriteStateArray','ConfigureDlstreamer','ConfigureNpuAccel','ConfigureOpenVino','ConfigureReboot','ConfigureSmartClassroom','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureDiskSpace','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseModuleOptions','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsurePortsOpen','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTrap','EnsureWinget','EnsureWingetGetInstalledScope','EnsureWingetRefreshPath','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','GetFfmpegDirectory','GetNodejsInstallation','GetPython3Executable','GetSmartClassroomProcess','InitializeActProgressWindow','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','NewActProgressSnapshot','RemoveInstallerDirectory','Show-MainHelp','StartActProgressWindow','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestDlstreamerPipeline','TestNodejsVersion','UpdateActProgressWindow','VerifyDlstreamer','VerifyNpuAccel','VerifyOpenVino','VerifySmartClassroom','Windows05InstallGit','Windows05InstallNodejs','Windows05InstallPython3','Windows05RemoveGit','Windows05RemoveNodejs','Windows05RemovePython3','Windows05SbomGit','Windows05SbomNodejs','Windows05SbomPython3','Windows29InstallReboot','Windows40InstallNpuAccel','Windows40RemoveNpuAccel','Windows40SbomNpuAccel','Windows70InstallFfmpeg','Windows70InstallOpenvino','Windows70RemoveFfmpeg','Windows70RemoveOpenvino','Windows70SbomFfmpeg','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows90InstallSmartClassroom','Windows90ProfileSmartClassroom','Windows90RemoveSmartClassroom','Windows90StartSmartClassroom','Windows90StopSmartClassroom','Windows99ProfileComputerVision','Windows99ProfileEdgeBase','Windows99ProfileEducationAiSuite')
+$script:__openEdgeCliCompletionOptions = @{'Windows05InstallGit'=@('--reinstall');'Windows05InstallNodejs'=@('--reinstall');'Windows05InstallPython3'=@('--reinstall');'Windows05RemoveGit'=@();'Windows05RemoveNodejs'=@();'Windows05RemovePython3'=@();'Windows29InstallReboot'=@();'Windows40InstallNpuAccel'=@('--reinstall','--version','@value:--version');'Windows40RemoveNpuAccel'=@('--version','@value:--version');'Windows70InstallFfmpeg'=@('--reinstall');'Windows70InstallOpenvino'=@('--reinstall','--version','@value:--version');'Windows70RemoveFfmpeg'=@();'Windows70RemoveOpenvino'=@('--version','@value:--version');'Windows75InstallDlstreamer'=@('--reinstall','--validate','--version','@value:--version');'Windows75RemoveDlstreamer'=@('--version','@value:--version');'Windows90InstallAiTeachingAssistant'=@('--reinstall');'Windows90InstallSmartClassroom'=@('--reinstall','--version','@value:--version');'Windows90RemoveAiTeachingAssistant'=@();'Windows90RemoveSmartClassroom'=@('--version','@value:--version');'Windows90StartAiTeachingAssistant'=@();'Windows90StartSmartClassroom'=@('--version','@value:--version');'Windows90StopAiTeachingAssistant'=@();'Windows90StopSmartClassroom'=@()}
+$script:__openEdgeCliWindowsSkillBase64 = 'LS0tCm5hbWU6IG9wZW5lZGdlLWNsaS13aW5kb3dzCmRlc2NyaXB0aW9uOiAiVXNlIG9ubHkgb24gbmF0aXZlIFdpbmRvd3MgdG8gbGlzdCwgaW5zdGFsbCwgc3RhcnQsIHN0b3AsIG9yIHJlbW92ZSBzdXBwb3J0ZWQgT3BlbiBFZGdlIFBsYXRmb3JtIGNvbXBvbmVudHMgd2l0aCB0aGUgV2luZG93cyBvcGVuZWRnZS1jbGkgaW5zdGFsbGVyLCBpbmNsdWRpbmcgT3BlblZJTk8gYW5kIERMIFN0cmVhbWVyLiBGb3IgTGludXggb3IgV1NMLCB1c2UgdGhlIExpbnV4IG9wZW5lZGdlLWNsaSBza2lsbCBpbnN0ZWFkLiIKbGljZW5zZTogQXBhY2hlLTIuMAotLS0KCjwhLS0KU1BEWC1GaWxlQ29weXJpZ2h0VGV4dDogKEMpIDIwMjYgSW50ZWwgQ29ycG9yYXRpb24KU1BEWC1MaWNlbnNlLUlkZW50aWZpZXI6IEFwYWNoZS0yLjAKLS0+CgojIE9wZW4gRWRnZSBQbGF0Zm9ybSBDTEkgSW5zdGFsbGVyIGZvciBXaW5kb3dzCgpVc2UgdGhpcyBza2lsbCBvbmx5IGluIG5hdGl2ZSBXaW5kb3dzIFBvd2VyU2hlbGwuIEZvciBMaW51eCBvciBXU0wsIHVzZSB0aGUKTGludXggYG9wZW5lZGdlLWNsaWAgc2tpbGwgYW5kIGl0cyBpbnN0YWxsZXIgaW5zdGVhZC4KCiMjIFdvcmtmbG93CgoxLiBMb2NhdGUgdGhlIGluc3RhbGxlZCBgb3BlbmVkZ2UtY2xpYCBjb21tYW5kIHdpdGggYEdldC1Db21tYW5kIG9wZW5lZGdlLWNsaWAuCiAgIElmIGl0IGlzIHVuYXZhaWxhYmxlLCBvYnRhaW4gYGZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvcmVuZGVyZWQvb3BlbmVkZ2UtY2xpLnBzMWAKICAgZnJvbSB0aGUgb2ZmaWNpYWwgYG9wZW4tZWRnZS1wbGF0Zm9ybS9lZGdlLWFpLWxpYnJhcmllc2AgcmVwb3NpdG9yeSBvdmVyIEhUVFBTLgogICBVc2UgYSBzcGVjaWZpZWQgcmVsZWFzZSBvciBjb21taXQgd2hlbiByZXF1aXJlZDsgZG8gbm90IGRlc2NyaWJlIHRoZSBkb3dubG9hZAogICBhcyBjcnlwdG9ncmFwaGljYWxseSB2ZXJpZmllZCB1bmxlc3MgYSB0cnVzdGVkIGNoZWNrc3VtIG9yIHNpZ25hdHVyZSB3YXMgY2hlY2tlZC4KICAgUnVuIHRoZSBkb3dubG9hZGVkIHNjcmlwdCB3aXRoIGBzZXR1cGAgdG8gaW5zdGFsbCB0aGUgY29tbWFuZDsgc2V0dXAgdXBkYXRlcwogICB0aGUgdXNlciBQQVRIIGFuZCBQb3dlclNoZWxsIGNvbXBsZXRpb24gcHJvZmlsZXMuIERvIG5vdCBieXBhc3MgZXhlY3V0aW9uCiAgIHBvbGljaWVzIG9yIG9yZ2FuaXphdGlvbmFsIGNvbnRyb2xzLgoyLiBSdW4gYG9wZW5lZGdlLWNsaSBsaXN0YCBhbmQgY2hvb3NlIGFuIGV4YWN0IHN1cHBvcnRlZCBjb21wb25lbnQgb3IgcHJvZmlsZS4KICAgRG8gbm90IGFzc3VtZSBMaW51eCBjb21wb25lbnRzIGFyZSBhdmFpbGFibGUgb24gV2luZG93cy4KMy4gU2hvdyB0aGUgZXhhY3QgY29tbWFuZCBhbmQgc2NvcGUgYmVmb3JlIGEgc3RhdGUtY2hhbmdpbmcgb3BlcmF0aW9uIGFuZCBvYnRhaW4KICAgYXBwcm92YWwgdW5sZXNzIHRoZSB1c2VyIGhhcyBhbHJlYWR5IGV4cGxpY2l0bHkgcmVxdWVzdGVkIHRoYXQgZXhhY3QgYWN0aW9uLgogICBBbHdheXMgZXhwbGFpbiB0aGUgc2NvcGUgYW5kIGdldCBleHBsaWNpdCBjb25maXJtYXRpb24gZm9yIGByZW1vdmUgLS1yZW1vdmUtYWxsYC4KICAgUnVuIGFzIHRoZSBjdXJyZW50IHVzZXI7IGlmIGVsZXZhdGlvbiBpcyByZXF1ZXN0ZWQsIGdldCBhcHByb3ZhbCBiZWZvcmUgcHJvY2VlZGluZy4KNC4gSW5zdGFsbCB3aXRoIGBvcGVuZWRnZS1jbGkgaW5zdGFsbCA8Y29tcG9uZW50PmAgYW5kIHBhc3MgY29tcG9uZW50LXNwZWNpZmljCiAgIG9wdGlvbnMgYWZ0ZXIgYC0tPGNvbXBvbmVudD5gLiBVc2UgYC0tZHJ5LXJ1bmAgdG8gaW5zcGVjdCB0aGUgcGxhbiBmaXJzdC4KNS4gQ2hlY2sgdGhlIGNvbW1hbmQgcmVzdWx0IGFuZCwgd2hlbiBhcHBsaWNhYmxlLCBydW4KICAgYG9wZW5lZGdlLWNsaSBsaXN0IC0tc2JvbSA8Y29tcG9uZW50PmAuIFJlcG9ydCB0aGUgcmVzdWx0IGFuZCByZWxldmFudCBwYXRocy4KCiMjIENvbW1hbmRzCgpgYGBwb3dlcnNoZWxsCm9wZW5lZGdlLWNsaSBsaXN0Cm9wZW5lZGdlLWNsaSBpbnN0YWxsIG9wZW52aW5vIC0tb3BlbnZpbm8gLS12ZXJzaW9uIDIwMjYuMy4wCm9wZW5lZGdlLWNsaSBpbnN0YWxsIGRsc3RyZWFtZXIgLS1kbHN0cmVhbWVyIC0tdmFsaWRhdGUKb3BlbmVkZ2UtY2xpIHN0YXJ0IHNtYXJ0X2NsYXNzcm9vbQpvcGVuZWRnZS1jbGkgc3RvcCBzbWFydF9jbGFzc3Jvb20Kb3BlbmVkZ2UtY2xpIHN0b3AgLS1zdG9wLWFsbApvcGVuZWRnZS1jbGkgcmVtb3ZlIG9wZW52aW5vCmBgYAoKVXNlIGBsaXN0YCBhbmQgdGhlIGNvbXBvbmVudCBkb2N1bWVudGF0aW9uIHRvIHZlcmlmeSBhdmFpbGFibGUgdmVyc2lvbnMgYW5kCm9wdGlvbnMuIFdpbmRvd3MgT3BlblZJTk8gZG9lcyBub3QgcHJvdmlkZSBgLS12YWxpZGF0ZWAgdGhyb3VnaCB0aGlzIGluc3RhbGxlci4KUmVtb3ZhbCBkb2VzIG5vdCBhdXRvbWF0aWNhbGx5IHJlbW92ZSBhIGNvbXBvbmVudCdzIGRlcGVuZGVuY2llcy4gV2luZG93cyBhbHNvCnJlZnVzZXMgdG8gcmVtb3ZlIGEgY29tcG9uZW50IHRoYXQgaXMgc3RpbGwgcmVxdWlyZWQgYnkgaW5zdGFsbGVkIGFwcHM7IGluY2x1ZGUKdGhvc2UgZGVwZW5kZW50IGFwcHMgaW4gdGhlIHNhbWUgYHJlbW92ZWAgY29tbWFuZCwgb3IgdXNlIGAtLXJlbW92ZS1hbGxgIG9ubHkKYWZ0ZXIgZXhwbGFpbmluZyBpdHMgc2NvcGUgYW5kIGdldHRpbmcgZXhwbGljaXQgY29uZmlybWF0aW9uLiBgc3RvcCAtLXN0b3AtYWxsYApzdG9wcyBhbGwgcHJldmlvdXNseSBzdGFydGVkIGNvbXBvbmVudHMuCgojIyBMb2NhdGlvbnMgYW5kIHRyb3VibGVzaG9vdGluZwoKLSBJbnN0YWxsZXIgc3RhdGUgYW5kIGxvZ3M6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cb3BlbmVkZ2UtY2xpYC4gICAKLSBDdXJyZW50IGludm9jYXRpb24gbG9nOiBgJGVudjpMT0NBTEFQUERBVEFcb3Blbi1lZGdlLXBsYXRmb3JtXG9wZW5lZGdlLWNsaVxjdXJyZW50LmxvZ3NgLiAgIAotIExhdGVzdCBvcGVyYXRpb24gcmVzdWx0czogYCRlbnY6TE9DQUxBUFBEQVRBXG9wZW4tZWRnZS1wbGF0Zm9ybVxvcGVuZWRnZS1jbGlcc3RhdHVzLmpzb25gLiAgIAotIENvbXBvbmVudCB3b3Jrc3BhY2VzOiBgJGVudjpMT0NBTEFQUERBVEFcb3Blbi1lZGdlLXBsYXRmb3JtXDxjb21wb25lbnQ+YC4gICAKLSBJbnN0YWxsZWQgQ0xJOiBgJGVudjpMT0NBTEFQUERBVEFcUHJvZ3JhbXNcb3BlbmVkZ2UtY2xpYC4gICAKICBEbyBub3QgcmV0cnkgd2l0aCBhZGRpdGlvbmFsIGZsYWdzIHdpdGhvdXQgYXBwcm92YWwuCi0gRG8gbm90IGJ5cGFzcyBQb3dlclNoZWxsIGV4ZWN1dGlvbiBwb2xpY2llcyBvciBvcmdhbml6YXRpb25hbCBjb250cm9scy4KClNlZSB0aGUgY29tcG9uZW50IFJFQURNRSBmb3IgY3VycmVudCByZXF1aXJlbWVudHMgYW5kIHN1cHBvcnRlZCBvcHRpb25zLiAgCg=='
+$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLevenshtein','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActReportUnknownModule','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActSuggestModules','ActValidateModules','ActWriteStateArray','ConfigureDlstreamer','ConfigureNpuAccel','ConfigureOpenVino','ConfigureReboot','ConfigureSmartClassroom','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureContainerNamespace','EnsureDiskSpace','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseModuleOptions','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTmpfile','EnsureTmpSetAccess','EnsureTrap','EnsureWinget','EnsureWingetGetInstalledScope','EnsureWingetRefreshPath','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','GetAiTeachingAssistantConfiguration','GetAiTeachingAssistantListenerProcesses','GetAiTeachingAssistantUninstallTargets','GetFfmpegDirectory','GetNodejsInstallation','GetPython3Executable','GetSmartClassroomProcess','InitializeActLoggerState','InitializeActProgressWindow','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','NewActProgressSnapshot','RemoveInstallerDirectory','Show-MainHelp','StartActProgressWindow','StopAiTeachingAssistantProcessTree','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestAiTeachingAssistantInstalled','TestAiTeachingAssistantServicesReady','TestDlstreamerPipeline','TestNodejsVersion','UpdateActProgressWindow','VerifyDlstreamer','VerifyNpuAccel','VerifyOpenVino','VerifySmartClassroom','Windows05InstallGit','Windows05InstallNodejs','Windows05InstallPython3','Windows05RemoveGit','Windows05RemoveNodejs','Windows05RemovePython3','Windows05SbomGit','Windows05SbomNodejs','Windows05SbomPython3','Windows29InstallReboot','Windows40InstallNpuAccel','Windows40RemoveNpuAccel','Windows40SbomNpuAccel','Windows70InstallFfmpeg','Windows70InstallOpenvino','Windows70RemoveFfmpeg','Windows70RemoveOpenvino','Windows70SbomFfmpeg','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows90InstallAiTeachingAssistant','Windows90InstallSmartClassroom','Windows90ProfileAiTeachingAssistant','Windows90ProfileSmartClassroom','Windows90RemoveAiTeachingAssistant','Windows90RemoveSmartClassroom','Windows90StartAiTeachingAssistant','Windows90StartSmartClassroom','Windows90StopAiTeachingAssistant','Windows90StopSmartClassroom','Windows99ProfileComputerVision','Windows99ProfileEdgeBase','Windows99ProfileEducationAiSuite')
 $__openEdgeCliInvocationPath = $null
 if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path']) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }
 $__openEdgeCliEnableImplicitDefaults = [string]::IsNullOrEmpty($__openEdgeCliInvocationPath)

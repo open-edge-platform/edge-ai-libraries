@@ -262,9 +262,12 @@ debian_90_install_enterprise_data_intelligence () {
   if verify_enterprise_data_intelligence && ! ensure_parse_reinstall "$@"; then
     echo "Enterprise Data Intelligence is installed." >&2
   else
-    ensure_disk_size 128000
     ensure_ram_size 65011712 33554432
-    ensure_ports_open install enterprise_data_intelligence "${used_ports[@]}"
+    ensure_disk_size 128000 || {
+      ensure_rm "$workspace" || return $?
+      ensure_disk_size 128000 || return $?
+    }
+    ensure_container_namespace install enterprise_data_intelligence "${used_ports[@]/#/port:}"
 
     echo "@@STEP Cloning Enterprise Data Intelligence"
     ensure_git_export "$metro_workspace" "$version" "$metro_repository" enterprise-data-intelligence
@@ -334,8 +337,7 @@ debian_90_start_enterprise_data_intelligence () {
   configure_enterprise_data_intelligence_router
   configure_enterprise_data_intelligence_compose
 
-  ensure_ports_open start enterprise_data_intelligence "${used_ports[@]}"
-  ensure_container_namespace start enterprise_data_intelligence \
+  ensure_container_namespace start enterprise_data_intelligence "${used_ports[@]/#/port:}" \
     $(ensure_container_parse_yaml "$engine_compose") \
     $(ensure_container_parse_yaml "$demo/ui/docker/compose.yaml") \
     name:vllm-serving name:inference-router name:adaptive-compress-server-ov "vol:$compress_volume"

@@ -26,7 +26,7 @@ debian_90_install_person_of_interest () {
     echo "Person of Interest is installed" >&2
   else
     ensure_disk_size 15000
-    ensure_ports_open install person_of_interest "${used_ports[@]}"
+    ensure_container_namespace install person_of_interest "${used_ports[@]/#/port:}"
 
     echo "@@STEP Cloning repository"
     ensure_git_export "$workspace" "$version" "$repository" person-of-interest scenescape
@@ -49,8 +49,7 @@ debian_90_install_person_of_interest () {
 
 debian_90_start_person_of_interest () {
   configure_person_of_interest "$@"
-  ensure_ports_open start person_of_interest "${used_ports[@]}"
-  ensure_container_namespace start person_of_interest $(ensure_container_parse_yaml "$workspace"/person-of-interest/docker-compose*.yml)
+  ensure_container_namespace start person_of_interest "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/person-of-interest/docker-compose*.yml)
 
   local device="$(ensure_parse_device "$@")"
   [[ " ${*,,} " = *" --$device "* ]] && echo "$device" > "$workspace"/.input || device="$(< "$workspace"/.input)"

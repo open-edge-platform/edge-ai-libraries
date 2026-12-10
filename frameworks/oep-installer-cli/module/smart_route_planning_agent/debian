@@ -24,7 +24,7 @@ debian_95_install_smart_route_planning_agent () {
     echo "Smart Route Planning Agent is installed." >&2
   else
     ensure_disk_size 10000
-    ensure_ports_open install smart_route_planning_agent "${used_ports[@]}"
+    ensure_container_namespace install smart_route_planning_agent "${used_ports[@]/#/port:}"
 
     ensure_git_export "$workspace" "$version" "$repository" smart-route-planning-agent
     
@@ -50,8 +50,7 @@ EOF
 
 debian_95_start_smart_route_planning_agent () {
   configure_smart_route_planning_agent "$@"
-  ensure_ports_open start smart_route_planning_agent "${used_ports[@]}"
-  ensure_container_namespace start smart_route_planning_agent $(ensure_container_parse_yaml "$workspace"/smart-route-planning-agent/src/compose.yaml)
+  ensure_container_namespace start smart_route_planning_agent "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/smart-route-planning-agent/src/compose.yaml)
 
   cd "$workspace"/smart-route-planning-agent
   . ./setup.sh --run

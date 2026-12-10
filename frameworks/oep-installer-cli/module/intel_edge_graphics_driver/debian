@@ -1,6 +1,7 @@
 
 debian_40_profile_intel_edge_graphics_driver () {
-  echo "git make kmod kernel_module_essential build_essential edge_pack_kernel_image ubuntu_server"
+  echo "git make kmod kernel_module_essential build_essential pciutils"
+  [ "$1" != "bootstrap" ] || echo "reboot"
 }
 
 debian_40_install_intel_edge_graphics_driver () {
@@ -9,6 +10,8 @@ debian_40_install_intel_edge_graphics_driver () {
   if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
     echo "Intel edge graphics driver is installed" >&2
   else
+    configure_kernel_module_essential_debian "$@"
+
     echo "@@STEP Cloning repository"
     ensure_git_export "$workspace" "$version" "$repository"
  
@@ -18,50 +21,63 @@ debian_40_install_intel_edge_graphics_driver () {
 
     echo "@@STEP Building tests"
     make test
-    make -C test/iegd-igt
 
-    echo "@@STEP Copying firmware"
-    local firmware=ptl_guc_70.bin
-    if [ -e "/lib/firmware/$DRIVER/$firmware.zst" ]; then
-      ensure_sudo mkdir -p $driver_name
-      ensure_sudo zstd -d -o $driver_name/$firmware /lib/firmware/$DRIVER/$firmware.zst
-    fi
-
-    echo "@@STEP Creating scripts"
-    configure_intel_edge_graphics_driver_scripts
+    echo "@@STEP Linking firmware"
+    configure_intel_edge_graphics_driver_firmware
 
     verify_intel_edge_graphics_driver_build
   fi
-  
-  echo "@@HIGHLIGHT $installer_name start [-igt]"
+
+  local workspace1="${workspace/"$HOME"/"~"}"
+  echo "workspace: $workspace1"
+  echo "@@HIGHLIGHT workspace: $workspace1"
+
+  local driver
+  configure_intel_edge_graphics_driver_service
+  if driver="$(verify_intel_edge_graphics_driver_bound)"; then
+    echo "@@STEP Binding $driver_name to display"
+    ensure_sudo systemctl restart $driver_name-port-scan.service
+    
+    echo "$installer_name start to benchmark $driver_name"
+    echo "$installer_name remove to restore"
+    echo "@@HIGHLIGHT $installer_name start"
+  else
+    echo "@@STEP Installing kernel args"
+    ensure_prop set installed/intel_edge_graphics_driver/current_driver "$driver"
+    ensure_grub_set_kernel_args $driver_name GRUB_CMDLINE_LINUX modprobe.blacklist=xe,i915 video=efifb:off
+    configure_reboot "$@"
+    install_reboot "CONSOLE WILL BE BLACK AFTER REBOOT." "LOGIN BACK VIA SSH OR USE SERIAL CONSOLE."
+  fi
+
   echo "@@HIGHLIGHT $installer_name remove"
 }
 
 debian_40_start_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
 
-  cd "$workspace"
-  ensure_sudo true
-
-  local delay=5
-  echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION SWITCHING TO IEGD"
-  echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION Screen will go black for a few seconds."
-  echo "@@ATTENTION Reboot if the display is not restored."
-  echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION @@UNTIL +$delay Switching in %s "
-  echo "@@ATTENTION @@BR"
-  sleep $delay
-
-  ensure_sudo ./validate.sh "$@"
+  if verify_intel_edge_graphics_driver_bound > /dev/null; then
+    ensure_sudo "$workspace"/test/iegd_mm_benchmark
+  else
+    echo "$driver_name is not bound to any display." >&2
+    echo "$installer_name install intel_edge_graphics_driver --reinstall" >&2
+    return 3
+  fi
 }
 
 debian_40_remove_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
-  cd "$workspace" && {
-    [ ! -x restore-dd.sh ] || ensure_sudo ./restore-dd.sh
-  } || true
-  ensure_rm "$workspace"
+
+  ensure_sudo systemctl stop $driver_name-port-scan.service || true
+  ensure_sudo systemctl disable $driver_name-port-scan.service || true
+  ensure_sudo rm -f /etc/systemd/system/$driver_name-port-scan.service || true
+  ensure_sudo systemctl daemon-reload || true
+
+  ensure_sudo rmmod $driver_name || true
+  ensure_sudo rm -f /etc/modprobe.d/99-oep-$driver_name.conf
+  ensure_grub_restore $driver_name || true
+  ensure_rm "$workspace" || true
+
+  local driver="$(ensure_prop get installed/intel_edge_graphics_driver/current_driver)"
+  [ -z "$driver" ] || ensure_sudo modprobe "$driver" || true
 }
 
