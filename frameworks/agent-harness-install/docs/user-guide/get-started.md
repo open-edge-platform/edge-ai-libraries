@@ -494,13 +494,13 @@ on whatever OVMS already serves, so one model is served at a time.
 
 ```bash
 # default: Hugging Face id, converted to OpenVINO IR
-./install.sh --runtime openshell --harness openclaw --model <org/name>
+./install.sh --model <org/name>
 
 # Ollama: downloaded and tracked, not served by OVMS yet
-./install.sh --runtime openshell --harness openclaw --model-hub ollama --model <name:tag>
+./install.sh --model-hub ollama --model <name:tag>
 
 # a model tarball from an allowed URL
-./install.sh --runtime openshell --harness openclaw --model-hub remote-url --model <name> \
+./install.sh --model-hub remote-url --model <name> \
   --model-config '{"url":"https://github.com/open-edge-platform/edge-ai-resources/raw/main/{name}.tar"}'
 ```
 

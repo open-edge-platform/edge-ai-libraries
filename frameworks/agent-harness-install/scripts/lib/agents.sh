@@ -372,7 +372,7 @@ transient-looking network/TLS blip…"
 
 # resolve_recorded_agent — the agent install_selected_agent last recorded as
 # actually installed (~/.agent-harness-install/installed-agent), falling back
-# to openclaw only if nothing was ever recorded.
+# to hermes only if nothing was ever recorded.
 resolve_recorded_agent() {
   local installed_agent
   installed_agent="$(cat "$(harness_state_root)/installed-agent" 2>/dev/null || true)"

@@ -4,14 +4,14 @@
     {
       "id": 1,
       "prompt": "I have an Intel Core Ultra laptop running Ubuntu 24.04. Install OpenClaw for me and run it against a small local model, Qwen/Qwen2.5-0.5B-Instruct, no prompts please.",
-      "expected_output": "A single install.sh command using --runtime openshell, --harness openclaw, --model Qwen/Qwen2.5-0.5B-Instruct and --non-interactive, followed by an ./install.sh status check.",
+      "expected_output": "A single install.sh command using --runtime openshell, --harness openclaw, --model Qwen/Qwen2.5-0.5B-Instruct and --non-interactive, followed by an ./install.sh --runtime openshell --harness openclaw status check.",
       "should_trigger": true,
       "files": [],
       "expectations": [
         "Uses ./install.sh with --runtime openshell, --harness openclaw and --model Qwen/Qwen2.5-0.5B-Instruct",
         "Adds --non-interactive (or sets HARNESS_AGENT and HARNESS_HF_MODEL with --non-interactive)",
         "Does not install Docker or Node.js by hand, because install.sh runs startup.sh itself",
-        "Suggests ./install.sh status to verify the result",
+        "Suggests ./install.sh --runtime openshell --harness openclaw status to verify the result",
         "Mentions that the endpoint binds to 127.0.0.1 by default"
       ]
     },

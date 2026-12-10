@@ -57,7 +57,7 @@ For an external endpoint, the Router is the only component that sees it, and OVM
 export HARNESS_LLM_ROUTER_ENDPOINT=http://<host>:<port>/v1
 export HARNESS_LLM_ROUTER_API_KEY=<token>   # only if the endpoint needs one
 export HARNESS_LLM_MODEL=<exact-id-the-endpoint-serves>
-./install.sh --runtime openshell --harness openclaw
+./install.sh
 ```
 
 Do not pass `--model` here. It strips an `org/` prefix and clears `HARNESS_LLM_MODEL`, so `meta-llama/Llama-3.2-3B-Instruct` would be sent to the endpoint as `Llama-3.2-3B-Instruct`.
