@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# Test-only RTSP server: mediamtx plus ffmpeg publishers looping car-detection.mp4
+# to rtsp://<host>:8554/fall and /fall2. Not part of any VSS deployment.
+name: vss-test-rtsp
+
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.9.3
+    ports:
+      - "8554:8554"
+    restart: "no"
+
+  publish-fall:
+    image: linuxserver/ffmpeg:9.0.2-cli-ls91
+    depends_on:
+      - mediamtx
+    volumes:
+      - ../testdata/files/car-detection.mp4:/media/car-detection.mp4:ro
+    command: >
+      -re -stream_loop -1 -i /media/car-detection.mp4
+      -an -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p
+      -f rtsp -rtsp_transport tcp rtsp://mediamtx:8554/fall
+    restart: "no"
+
+  publish-fall2:
+    image: linuxserver/ffmpeg:9.0.2-cli-ls91
+    depends_on:
+      - mediamtx
+    volumes:
+      - ../testdata/files/car-detection.mp4:/media/car-detection.mp4:ro
+    command: >
+      -re -stream_loop -1 -i /media/car-detection.mp4
+      -an -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p
+      -f rtsp -rtsp_transport tcp rtsp://mediamtx:8554/fall2
+    restart: "no"
