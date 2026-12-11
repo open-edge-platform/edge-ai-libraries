@@ -90,6 +90,8 @@ x-vippet: &vippet
     # config into OVMS_CONFIG_DIR; OVMS reads models from the same MODELS_PATH.
     OVMS_URL: http://ovms:8000
     OVMS_CONFIG_DIR: /ovms-config
+    # RAG pipeline: indexed PDF chunks and embeddings.
+    RAG_DATA_DIR: /rag
     # sensor-manager runs with host networking (ONVIF WS-Discovery), so it is
     # reached through the host gateway instead of the compose network.
     SENSOR_MANAGER_URL: ${SENSOR_MANAGER_URL:-http://host.docker.internal:${SENSOR_MANAGER_PORT:-8090}}
@@ -121,6 +123,7 @@ x-vippet: &vippet
     - ./shared/metadata/:/metadata
     - ./shared/db:/db
     - ./shared/ovms:/ovms-config
+    - ./shared/rag:/rag
 
 services:
   vippet-ui:

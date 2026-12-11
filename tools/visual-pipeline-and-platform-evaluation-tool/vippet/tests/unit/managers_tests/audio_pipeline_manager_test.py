@@ -181,6 +181,49 @@ class AudioPipelineManagerTests(unittest.TestCase):
         self.assertEqual(pipeline.defaults.top_p, 0.9)
         self.assertEqual(pipeline.defaults.max_tokens, 256)
 
+    def test_loads_rag_definition_and_requires_retrieval_models(self) -> None:
+        config = {
+            "name": "RAG Chatbot",
+            "type": "audio",
+            "operation": "rag",
+            "required_models": ["Qwen3-0.6B-int4-ov", "bge-small-en-v1.5"],
+            "variants": [{"name": "GPU", "device": "GPU"}],
+            "defaults": {
+                "model": "Qwen/Qwen3-0.6B",
+                "embedding_model": "BAAI/bge-small-en-v1.5",
+                "reranker_model": "BAAI/bge-reranker-base",
+            },
+        }
+        self.write_pipeline("rag.yaml", config)
+
+        pipeline = AudioPipelineManager(self.pipeline_dir).list_pipelines()[0]
+
+        self.assertIs(pipeline.operation, InternalAudioPipelineOperation.RAG)
+        self.assertEqual(pipeline.defaults.embedding_model, "BAAI/bge-small-en-v1.5")
+        self.assertEqual(pipeline.defaults.reranker_model, "BAAI/bge-reranker-base")
+
+        AudioPipelineManager._instance = None
+        del config["defaults"]["reranker_model"]
+        self.write_pipeline("rag.yaml", config)
+        with self.assertRaisesRegex(ValueError, "reranker_model"):
+            AudioPipelineManager(self.pipeline_dir)
+
+    def test_chatbot_rejects_retrieval_defaults(self) -> None:
+        self.write_pipeline(
+            "chatbot.yaml",
+            {
+                "name": "Chatbot",
+                "type": "audio",
+                "operation": "chatbot",
+                "required_models": ["Qwen3-0.6B-int4-ov"],
+                "variants": [{"name": "GPU", "device": "GPU"}],
+                "defaults": {"model": "Qwen/Qwen3-0.6B", "embedding_model": "x"},
+            },
+        )
+
+        with self.assertRaisesRegex(ValueError, "unknown fields"):
+            AudioPipelineManager(self.pipeline_dir)
+
     def test_rejects_invalid_chatbot_temperature(self) -> None:
         self.write_pipeline(
             "chatbot.yaml",

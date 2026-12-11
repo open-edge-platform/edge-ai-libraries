@@ -86,6 +86,7 @@ class InternalAudioPipelineOperation(str, Enum):
     SPEECH_TO_TEXT = "speech_to_text"
     TEXT_TO_SPEECH = "text_to_speech"
     CHATBOT = "chatbot"
+    RAG = "rag"
 
 
 class InternalSpeechVoice(str, Enum):
@@ -125,6 +126,8 @@ class InternalAudioPipelineDefaults:
     temperature: float | None = None
     top_p: float | None = None
     max_tokens: int | None = None
+    embedding_model: str | None = None
+    reranker_model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -301,6 +304,8 @@ class InternalModelCategory(str, Enum):
         LARGE_LANGUAGE_MODELS: Large language model (text-only, e.g. LLM).
         AUTOMATIC_SPEECH_RECOGNITION: Automatic speech recognition model.
         TEXT_TO_SPEECH: Text-to-speech synthesis model.
+        TEXT_EMBEDDING: Text embedding model (e.g. for RAG retrieval).
+        TEXT_RERANKING: Text reranking (cross-encoder) model.
     """
 
     IMAGE_CLASSIFICATION = "image_classification"
@@ -311,6 +316,8 @@ class InternalModelCategory(str, Enum):
     LARGE_LANGUAGE_MODELS = "large_language_models"
     AUTOMATIC_SPEECH_RECOGNITION = "automatic_speech_recognition"
     TEXT_TO_SPEECH = "text_to_speech"
+    TEXT_EMBEDDING = "text_embedding"
+    TEXT_RERANKING = "text_reranking"
 
 
 class InternalModelDownloadJobState(str, Enum):

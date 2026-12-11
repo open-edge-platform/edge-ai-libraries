@@ -173,6 +173,8 @@ class AudioPipelineDefaultsResponse(BaseModel):
     - `temperature` - Optional default chatbot sampling temperature
     - `top_p` - Optional default chatbot nucleus sampling probability
     - `max_tokens` - Optional default chatbot response length limit
+    - `embedding_model` - Optional default RAG embedding model name
+    - `reranker_model` - Optional default RAG reranker model name
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -203,6 +205,12 @@ class AudioPipelineDefaultsResponse(BaseModel):
     max_tokens: int | None = Field(
         default=None, description="Default chatbot response length limit."
     )
+    embedding_model: str | None = Field(
+        default=None, description="Default RAG embedding model name."
+    )
+    reranker_model: str | None = Field(
+        default=None, description="Default RAG reranker model name."
+    )
 
 
 class AudioPipelineVariantResponse(BaseModel):
@@ -231,7 +239,7 @@ class AudioPipelineResponse(BaseModel):
     - `name` - Human-readable pipeline name
     - `description` - Description of the speech conversion operation
     - `type` - Pipeline type, always `audio`
-    - `operation` - `speech_to_text`, `text_to_speech` or `chatbot`
+    - `operation` - `speech_to_text`, `text_to_speech`, `chatbot` or `rag`
     - `tags` - Tags used to categorize the pipeline
     - `thumbnail` - Optional Base64-encoded pipeline thumbnail
     - `required_models` - Names of models required by the pipeline
@@ -247,7 +255,7 @@ class AudioPipelineResponse(BaseModel):
         description="Description of the speech conversion operation."
     )
     type: Literal["audio"] = Field(description="Pipeline category, always audio.")
-    operation: Literal["speech_to_text", "text_to_speech", "chatbot"] = Field(
+    operation: Literal["speech_to_text", "text_to_speech", "chatbot", "rag"] = Field(
         description="Conversational AI operation."
     )
     tags: list[str] = Field(description="Tags used to categorize the pipeline.")
@@ -502,6 +510,95 @@ class ChatCompletionRequest(BaseModel):
     enable_thinking: bool = Field(default=False)
 
 
+class RagModelsResponse(BaseModel):
+    """
+    **OpenVINO retrieval models found under the models directory.**
+
+    ## Attributes
+    - `embedding` - Text embedding models
+    - `reranker` - Text reranking (cross-encoder) models
+    """
+
+    embedding: list[ChatModelResponse] = Field(description="Embedding models.")
+    reranker: list[ChatModelResponse] = Field(description="Reranker models.")
+
+
+class RagServablesRequest(BaseModel):
+    """
+    **Retrieval models to serve in OpenVINO Model Server.**
+
+    ## Attributes
+    - `embedding_model_id` - `id` of an embedding model from `GET /rag/models`
+    - `reranker_model_id` - `id` of a reranker model, or null to skip reranking
+    - `device` - Inference device for both models
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    embedding_model_id: str = Field(min_length=1, max_length=1024)
+    reranker_model_id: str | None = Field(default=None, max_length=1024)
+    device: ChatDevice = Field(description="Inference device.")
+
+
+class RagServablesStatusResponse(BaseModel):
+    """
+    **Status of the retrieval servables in OVMS.**
+
+    ## Attributes
+    - `embedding` - Embedding servable status
+    - `reranker` - Reranker servable status, or null when reranking is off
+    """
+
+    embedding: ChatServableStatusResponse
+    reranker: ChatServableStatusResponse | None = None
+
+
+class RagDocumentResponse(BaseModel):
+    """
+    **PDF document indexed for retrieval.**
+
+    ## Attributes
+    - `id` - Document identifier
+    - `filename` - Uploaded file name
+    - `pages` - Number of pages
+    - `chunks` - Number of indexed text chunks
+    - `embedding_model_id` - Embedding model used to index the document
+    - `created_at` - Indexing time
+    """
+
+    id: str
+    filename: str
+    pages: int
+    chunks: int
+    embedding_model_id: str
+    created_at: datetime
+
+
+class RagCompletionRequest(ChatCompletionRequest):
+    """
+    **Chat completion grounded in the indexed documents.**
+
+    The last user message is embedded, the `top_k` most similar chunks are
+    retrieved, optionally reranked down to `top_n`, and added to the system
+    prompt. The response is the OVMS completion stream, preceded by one
+    `data: {"sources": [...], "timings": {...}}` event.
+
+    ## Attributes
+    Those of `ChatCompletionRequest`, plus:
+    - `embedding_model_id` - Embedding model loaded with `POST /rag/servables`
+    - `reranker_model_id` - Reranker model, or null to skip reranking
+    - `retrieval_device` - Device of the retrieval servables
+    - `top_k` - Chunks retrieved by vector search, 1 to 50
+    - `top_n` - Chunks passed to the LLM, 1 to 20
+    """
+
+    embedding_model_id: str = Field(min_length=1, max_length=1024)
+    reranker_model_id: str | None = Field(default=None, max_length=1024)
+    retrieval_device: ChatDevice = Field(description="Retrieval device.")
+    top_k: int = Field(default=8, ge=1, le=50)
+    top_n: int = Field(default=3, ge=1, le=20)
+
+
 class BenchmarkTestCaseRunStatus(str, Enum):
     """Status of a benchmark test-case run."""
 
@@ -604,6 +701,8 @@ class ModelCategory(str, Enum):
     - `LARGE_LANGUAGE_MODELS` - Large language model (text-only, for example LLM)
     - `AUTOMATIC_SPEECH_RECOGNITION` - Automatic speech recognition model
     - `TEXT_TO_SPEECH` - Text-to-speech synthesis model
+    - `TEXT_EMBEDDING` - Text embedding model (for example for RAG retrieval)
+    - `TEXT_RERANKING` - Text reranking (cross-encoder) model
 
     ### Example
     ```json
@@ -619,6 +718,8 @@ class ModelCategory(str, Enum):
     LARGE_LANGUAGE_MODELS = "large_language_models"
     AUTOMATIC_SPEECH_RECOGNITION = "automatic_speech_recognition"
     TEXT_TO_SPEECH = "text_to_speech"
+    TEXT_EMBEDDING = "text_embedding"
+    TEXT_RERANKING = "text_reranking"
 
 
 class OptimizationType(str, Enum):

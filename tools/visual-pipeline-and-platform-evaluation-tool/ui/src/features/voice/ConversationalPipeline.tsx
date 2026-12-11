@@ -13,7 +13,10 @@ export function ConversationalPipeline() {
     useListAudioPipelinesVoicePipelinesGetQuery();
   const pipeline = pipelines.find((item) => item.id === pipelineId);
   const variant = pipeline?.variants.find((item) => item.id === variantId);
-  if (pipeline?.operation === "chatbot" && variant)
+  if (
+    (pipeline?.operation === "chatbot" || pipeline?.operation === "rag") &&
+    variant
+  )
     return <ChatbotPipeline pipeline={pipeline} variant={variant} />;
   return <VoiceConversion />;
 }

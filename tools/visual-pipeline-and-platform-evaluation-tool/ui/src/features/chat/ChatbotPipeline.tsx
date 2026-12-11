@@ -48,8 +48,18 @@ import { PipelineVariantSelect } from "@/features/pipelines/PipelineVariantSelec
 import { handleApiError } from "@/lib/apiUtils";
 import { cn } from "@/lib/utils";
 import { ChatMetrics, type ChatResponseMetrics } from "./ChatMetrics";
-import { streamChatCompletion } from "./chatStream";
+import {
+  streamChatCompletion,
+  type RagSource,
+  type RagTimings,
+} from "./chatStream";
 import { Markdown } from "./Markdown";
+import {
+  RagDocumentsPanel,
+  RagRetrievalOptions,
+  RagSources,
+} from "./RagDocuments";
+import { useRagRetrieval } from "./useRagRetrieval";
 
 const MAX_TOKENS_LIMIT = 8192;
 const STRESS_KEPT_ENTRIES = 20;
@@ -89,11 +99,27 @@ const PREPARED_PROMPTS: Array<{ title: string; prompt: string }> = [
 ];
 const THINK_PATTERN = /<think>([\s\S]*?)(?:<\/think>|$)/g;
 
+const RAG_PROMPTS: Array<{ title: string; prompt: string }> = [
+  {
+    title: "Smoky Firewall Burger",
+    prompt: "Give me description, price and calories of Smoky Firewall Burger",
+  },
+  {
+    title: "Opening hours",
+    prompt: "What are opening hours of the restaurants?",
+  },
+  {
+    title: "Kids' Meals",
+    prompt: "Give me the list all Kilobyte Kids' Meals",
+  },
+];
+
 type ConversationEntry = {
   id: number;
   role: "user" | "assistant";
   content: string;
   error?: string;
+  sources?: RagSource[];
 };
 
 const STATE_BADGE: Record<
@@ -216,6 +242,19 @@ export function ChatbotPipeline({
   const navigate = useNavigate();
   const defaults = pipeline.defaults;
   const device = variant.device;
+  const isRag = pipeline.operation === "rag";
+  const rag = useRagRetrieval({
+    enabled: isRag,
+    defaultEmbedding: defaults.embedding_model,
+    defaultReranker: defaults.reranker_model,
+  });
+  // The RAG examples are about the bundled menu, so they need it indexed.
+  const prompts = isRag
+    ? rag.exampleLoaded
+      ? RAG_PROMPTS
+      : []
+    : PREPARED_PROMPTS;
+  const ragReady = !isRag || (rag.ready && rag.indexedDocuments.length > 0);
   const {
     data: models = [],
     isLoading: modelsLoading,
@@ -319,7 +358,11 @@ export function ChatbotPipeline({
       : servable.state;
   const badge = STATE_BADGE[servableState];
   const canSend =
-    servableReady && !generating && prompt.trim().length > 0 && !!modelId;
+    servableReady &&
+    ragReady &&
+    !generating &&
+    prompt.trim().length > 0 &&
+    !!modelId;
 
   const defaultModelMissing = missingModels.length > 0;
   const modelOptions = useMemo(
@@ -349,6 +392,7 @@ export function ChatbotPipeline({
       !text ||
       !modelId ||
       !servableReady ||
+      !ragReady ||
       controller.current ||
       (!standalone && stressActive.current)
     )
@@ -389,18 +433,29 @@ export function ChatbotPipeline({
     let content = "";
     let chunks = 0;
     let usageTokens: number | null = null;
+    let timings: RagTimings | null = null;
     let succeeded = true;
     try {
+      const request = {
+        model_id: modelId,
+        device,
+        messages,
+        temperature,
+        top_p: topP,
+        max_tokens: maxTokens,
+        enable_thinking: enableThinking,
+      };
       await streamChatCompletion(
-        {
-          model_id: modelId,
-          device,
-          messages,
-          temperature,
-          top_p: topP,
-          max_tokens: maxTokens,
-          enable_thinking: enableThinking,
-        },
+        isRag && rag.embeddingId
+          ? {
+              ...request,
+              embedding_model_id: rag.embeddingId,
+              reranker_model_id: rag.reranker,
+              retrieval_device: rag.device,
+              top_k: rag.topK,
+              top_n: rag.topN,
+            }
+          : request,
         abort.signal,
         {
           onToken: (token) => {
@@ -412,7 +467,12 @@ export function ChatbotPipeline({
           onUsage: (tokens) => {
             usageTokens = tokens;
           },
+          onSources: (sources, retrievalTimings) => {
+            timings = retrievalTimings;
+            updateConversation(assistantId, { sources });
+          },
         },
+        isRag ? "/rag/completions" : "/chat/completions",
       );
     } catch (failure) {
       succeeded = false;
@@ -424,7 +484,14 @@ export function ChatbotPipeline({
     } finally {
       const finishedAt = performance.now();
       const outputTokens: number | null = usageTokens ?? (chunks || null);
+      // Assigned in the stream callback, which TypeScript's narrowing cannot see.
+      const retrievalTimings = timings as RagTimings | null;
       setMetrics({
+        retrievalMs:
+          retrievalTimings?.embedding_ms !== undefined
+            ? retrievalTimings.embedding_ms + (retrievalTimings.search_ms ?? 0)
+            : null,
+        rerankMs: retrievalTimings?.rerank_ms ?? null,
         ttftMs: firstTokenAt !== null ? firstTokenAt - startedAt : null,
         totalMs: finishedAt - startedAt,
         outputTokens,
@@ -452,7 +519,7 @@ export function ChatbotPipeline({
       stressActive.current && consecutiveErrors < STRESS_MAX_ERRORS;
       index += 1
     ) {
-      const item = PREPARED_PROMPTS[index % PREPARED_PROMPTS.length];
+      const item = prompts[index % prompts.length];
       const ok = await send(item.prompt, true);
       if (!stressActive.current) break;
       consecutiveErrors = ok ? 0 : consecutiveErrors + 1;
@@ -511,7 +578,12 @@ export function ChatbotPipeline({
             </Button>
           ) : (
             <Button
-              disabled={!servableReady || generating}
+              disabled={
+                !servableReady ||
+                !ragReady ||
+                generating ||
+                prompts.length === 0
+              }
               title="Send the prepared prompts back to back until stopped"
               onClick={() => void runStress()}
             >
@@ -549,21 +621,29 @@ export function ChatbotPipeline({
                   <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
                     <Bot className="size-10 text-brand-accent" />
                     <p>
-                      {servableReady
-                        ? "Ask anything to start the conversation."
-                        : models.length === 0 && !modelsLoading
-                          ? "No chat model available. Install one first."
-                          : `Loading ${selectedModel?.name ?? "model"} on ${device}...`}
+                      {servableReady && !ragReady
+                        ? rag.ready
+                          ? "Upload a PDF or load example below to start asking questions about it."
+                          : "Loading the retrieval models..."
+                        : servableReady
+                          ? isRag
+                            ? "Ask a question about your documents."
+                            : "Ask anything to start the conversation."
+                          : models.length === 0 && !modelsLoading
+                            ? "No chat model available. Install one first."
+                            : `Loading ${selectedModel?.name ?? "model"} on ${device}...`}
                     </p>
-                    <p className="mt-11 w-full max-w-3xl text-left">
-                      Ready-to-use prompts
-                    </p>
+                    {prompts.length > 0 && (
+                      <p className="mt-11 w-full max-w-3xl text-left">
+                        Ready-to-use prompts
+                      </p>
+                    )}
                     <div className="grid w-full max-w-3xl gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {PREPARED_PROMPTS.map((item) => (
+                      {prompts.map((item) => (
                         <button
                           key={item.title}
                           type="button"
-                          disabled={!servableReady || generating}
+                          disabled={!servableReady || !ragReady || generating}
                           onClick={() => void send(item.prompt)}
                           className="border border-border bg-muted p-3 text-left text-foreground transition-colors hover:border-brand-accent disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -624,14 +704,20 @@ export function ChatbotPipeline({
                             {entry.error}
                           </p>
                         )}
+                        {entry.sources && (
+                          <RagSources
+                            sources={entry.sources}
+                            answer={stripThinking(entry.content)}
+                          />
+                        )}
                       </div>
                     </div>
                   ))
                 )}
               </div>
-              {conversation.length > 0 && (
+              {conversation.length > 0 && prompts.length > 0 && (
                 <div className="flex gap-2 overflow-x-auto px-3 pb-2">
-                  {PREPARED_PROMPTS.map((item) => (
+                  {prompts.map((item) => (
                     <Button
                       key={item.title}
                       type="button"
@@ -698,6 +784,7 @@ export function ChatbotPipeline({
                 )}
               </form>
             </section>
+            {isRag && <RagDocumentsPanel rag={rag} disabled={generating} />}
             <section
               aria-label="Model configuration"
               className="space-y-4 bg-background p-4 shadow-md sm:p-5"
@@ -751,6 +838,7 @@ export function ChatbotPipeline({
                         onClick={() => {
                           void refetchModels();
                           void refreshRequiredModels();
+                          if (isRag) void rag.refetchModels();
                         }}
                       >
                         <RefreshCw
@@ -913,6 +1001,9 @@ export function ChatbotPipeline({
                       onCheckedChange={setEnableThinking}
                     />
                   </div>
+                  {isRag && (
+                    <RagRetrievalOptions rag={rag} disabled={generating} />
+                  )}
                 </div>
               )}
             </section>
@@ -921,7 +1012,7 @@ export function ChatbotPipeline({
             aria-label="Performance and platform metrics"
             className="min-w-0 space-y-4"
           >
-            <ChatMetrics metrics={metrics} />
+            <ChatMetrics metrics={metrics} showRetrieval={isRag} />
             <MetricsDashboard showVideoMetrics={false} />
           </aside>
         </div>
@@ -933,6 +1024,7 @@ export function ChatbotPipeline({
         onModelsChanged={async () => {
           await refreshRequiredModels();
           await refetchModels();
+          if (isRag) await rag.refetchModels();
         }}
       />
     </div>

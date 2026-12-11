@@ -710,6 +710,327 @@
         }
       }
     },
+    "/rag/models": {
+      "get": {
+        "tags": [
+          "rag"
+        ],
+        "summary": "List Rag Models",
+        "description": "# List RAG Retrieval Models\n\n## Operation\nScan the models directory for OpenVINO encoder models with a tokenizer:\nembedding models (Hugging Face architecture `*Model`, for example\n`BertModel`) and rerankers (`*ForSequenceClassification`), including models\ndownloaded by the Model Download service.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Embedding and reranker models, possibly empty |",
+        "operationId": "list_rag_models_rag_models_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagModelsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/rag/servables": {
+      "post": {
+        "tags": [
+          "rag"
+        ],
+        "summary": "Load Rag Models",
+        "description": "# Load RAG Retrieval Models\n\n## Operation\nServe the embedding and optional reranker model on the device in OpenVINO\nModel Server, next to the chat LLM. Poll `GET /rag/servables` until both\nare `AVAILABLE`.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 202 | Servables configured; current status returned |\n| 404 | Model not found |\n| 500 | OVMS configuration could not be written |",
+        "operationId": "load_rag_models_rag_servables_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RagServablesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagServablesStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "rag"
+        ],
+        "summary": "Get Rag Models Status",
+        "description": "# Get RAG Retrieval Models Status\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Embedding and reranker servable status |",
+        "operationId": "get_rag_models_status_rag_servables_get",
+        "parameters": [
+          {
+            "name": "embedding_model_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "title": "Embedding Model Id"
+            }
+          },
+          {
+            "name": "device",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "CPU",
+                "GPU",
+                "NPU"
+              ],
+              "type": "string",
+              "title": "Device"
+            }
+          },
+          {
+            "name": "reranker_model_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reranker Model Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagServablesStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/rag/documents": {
+      "get": {
+        "tags": [
+          "rag"
+        ],
+        "summary": "List Rag Documents",
+        "description": "# List Indexed Documents\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Indexed documents, oldest first |",
+        "operationId": "list_rag_documents_rag_documents_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RagDocumentResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Rag Documents Rag Documents Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "rag"
+        ],
+        "summary": "Upload Rag Document",
+        "description": "# Upload and Index a PDF\n\n## Operation\n1. Extract the text of every page\n2. Split it into overlapping chunks of about 800 characters\n3. Embed the chunks with the embedding servable loaded on `device`\n4. Store the chunks and vectors under the RAG data directory\n\nScanned PDFs without a text layer cannot be indexed (no OCR).\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 201 | Indexed document |\n| 404 | Embedding model not found |\n| 409 | Embedding model not loaded on the device |\n| 413 | File larger than the upload limit |\n| 415 | Not a PDF file |\n| 422 | PDF unreadable, encrypted or without text |\n| 502 | OVMS is not reachable or failed |",
+        "operationId": "upload_rag_document_rag_documents_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_rag_document_rag_documents_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RagDocumentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/rag/documents/{document_id}/file": {
+      "get": {
+        "tags": [
+          "rag"
+        ],
+        "summary": "Get Rag Document File",
+        "description": "# Download the Original PDF\n\nServed inline so that browsers open it in their PDF viewer.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | PDF file |\n| 404 | Document not found or uploaded before PDFs were stored |",
+        "operationId": "get_rag_document_file_rag_documents__document_id__file_get",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/pdf": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/rag/documents/{document_id}": {
+      "delete": {
+        "tags": [
+          "rag"
+        ],
+        "summary": "Delete Rag Document",
+        "description": "# Delete an Indexed Document\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 204 | Document deleted |\n| 404 | Document not found |",
+        "operationId": "delete_rag_document_rag_documents__document_id__delete",
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/rag/completions": {
+      "post": {
+        "tags": [
+          "rag"
+        ],
+        "summary": "Create Rag Completion",
+        "description": "# Create RAG Chat Completion\n\n## Operation\n1. Embed the last user message with the embedding servable\n2. Retrieve the `top_k` most similar chunks of documents indexed with the\n   same embedding model\n3. Rerank them and keep `top_n` (or keep the first `top_n` without a reranker)\n4. Add the chunks as numbered context to the system prompt\n5. Stream the completion of the chat LLM\n\nThe first event is `data: {\"sources\": [...], \"timings\": {...}}` with the\npassages given to the LLM and the retrieval times in milliseconds.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | `text/event-stream` |\n| 404 | Model not found |\n| 409 | A model is not loaded, or no documents are indexed with the embedding model |\n| 422 | The conversation has no user message |\n| 502 | OVMS is not reachable or failed |",
+        "operationId": "create_rag_completion_rag_completions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RagCompletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Sources event followed by OpenAI-compatible completion chunks",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/convert/to-graph": {
       "post": {
         "tags": [
@@ -5334,11 +5655,35 @@
             ],
             "title": "Max Tokens",
             "description": "Default chatbot response length limit."
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model",
+            "description": "Default RAG embedding model name."
+          },
+          "reranker_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reranker Model",
+            "description": "Default RAG reranker model name."
           }
         },
         "type": "object",
         "title": "AudioPipelineDefaultsResponse",
-        "description": "**Default inputs supplied by an audio pipeline definition.**\n\n## Attributes\n- `audio` - Optional bundled recording filename for speech-to-text\n- `language` - Optional transcription language code\n- `text` - Optional default text for speech synthesis\n- `voice` - Optional default synthesis voice\n- `model` - Optional default chatbot model name\n- `system_prompt` - Optional default chatbot system prompt\n- `temperature` - Optional default chatbot sampling temperature\n- `top_p` - Optional default chatbot nucleus sampling probability\n- `max_tokens` - Optional default chatbot response length limit"
+        "description": "**Default inputs supplied by an audio pipeline definition.**\n\n## Attributes\n- `audio` - Optional bundled recording filename for speech-to-text\n- `language` - Optional transcription language code\n- `text` - Optional default text for speech synthesis\n- `voice` - Optional default synthesis voice\n- `model` - Optional default chatbot model name\n- `system_prompt` - Optional default chatbot system prompt\n- `temperature` - Optional default chatbot sampling temperature\n- `top_p` - Optional default chatbot nucleus sampling probability\n- `max_tokens` - Optional default chatbot response length limit\n- `embedding_model` - Optional default RAG embedding model name\n- `reranker_model` - Optional default RAG reranker model name"
       },
       "AudioPipelineJobStartResponse": {
         "properties": {
@@ -5388,7 +5733,8 @@
             "enum": [
               "speech_to_text",
               "text_to_speech",
-              "chatbot"
+              "chatbot",
+              "rag"
             ],
             "title": "Operation",
             "description": "Conversational AI operation."
@@ -5447,7 +5793,7 @@
           "defaults"
         ],
         "title": "AudioPipelineResponse",
-        "description": "**Read-only audio pipeline definition exposed by the Voice catalog.**\n\n## Attributes\n- `id` - Pipeline identifier used when starting a run\n- `name` - Human-readable pipeline name\n- `description` - Description of the speech conversion operation\n- `type` - Pipeline type, always `audio`\n- `operation` - `speech_to_text`, `text_to_speech` or `chatbot`\n- `tags` - Tags used to categorize the pipeline\n- `thumbnail` - Optional Base64-encoded pipeline thumbnail\n- `required_models` - Names of models required by the pipeline\n- `variants` - Available device-specific execution variants\n- `defaults` - Default inputs (recording, text, voice or chatbot settings)"
+        "description": "**Read-only audio pipeline definition exposed by the Voice catalog.**\n\n## Attributes\n- `id` - Pipeline identifier used when starting a run\n- `name` - Human-readable pipeline name\n- `description` - Description of the speech conversion operation\n- `type` - Pipeline type, always `audio`\n- `operation` - `speech_to_text`, `text_to_speech`, `chatbot` or `rag`\n- `tags` - Tags used to categorize the pipeline\n- `thumbnail` - Optional Base64-encoded pipeline thumbnail\n- `required_models` - Names of models required by the pipeline\n- `variants` - Available device-specific execution variants\n- `defaults` - Default inputs (recording, text, voice or chatbot settings)"
       },
       "AudioPipelineVariantResponse": {
         "properties": {
@@ -6756,6 +7102,38 @@
           "file"
         ],
         "title": "Body_upload_model"
+      },
+      "Body_upload_rag_document_rag_documents_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "PDF document"
+          },
+          "embedding_model_id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Embedding Model Id"
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "CPU",
+              "GPU",
+              "NPU"
+            ],
+            "title": "Device"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "embedding_model_id",
+          "device"
+        ],
+        "title": "Body_upload_rag_document_rag_documents_post"
       },
       "Body_upload_video": {
         "properties": {
@@ -8253,10 +8631,12 @@
           "vision_language_models",
           "large_language_models",
           "automatic_speech_recognition",
-          "text_to_speech"
+          "text_to_speech",
+          "text_embedding",
+          "text_reranking"
         ],
         "title": "ModelCategory",
-        "description": "**Model category for classification, detection, and other supported tasks.**\n\n## Values\n- `IMAGE_CLASSIFICATION` - Image classification model\n- `OBJECT_DETECTION` - Object detection model\n- `IMAGE_SEGMENTATION` - Image segmentation model\n- `POSE_ESTIMATION` - Pose estimation model\n- `VISION_LANGUAGE_MODELS` - Vision-language model (for example VLM)\n- `LARGE_LANGUAGE_MODELS` - Large language model (text-only, for example LLM)\n- `AUTOMATIC_SPEECH_RECOGNITION` - Automatic speech recognition model\n- `TEXT_TO_SPEECH` - Text-to-speech synthesis model\n\n### Example\n```json\n\"object_detection\"\n```"
+        "description": "**Model category for classification, detection, and other supported tasks.**\n\n## Values\n- `IMAGE_CLASSIFICATION` - Image classification model\n- `OBJECT_DETECTION` - Object detection model\n- `IMAGE_SEGMENTATION` - Image segmentation model\n- `POSE_ESTIMATION` - Pose estimation model\n- `VISION_LANGUAGE_MODELS` - Vision-language model (for example VLM)\n- `LARGE_LANGUAGE_MODELS` - Large language model (text-only, for example LLM)\n- `AUTOMATIC_SPEECH_RECOGNITION` - Automatic speech recognition model\n- `TEXT_TO_SPEECH` - Text-to-speech synthesis model\n- `TEXT_EMBEDDING` - Text embedding model (for example for RAG retrieval)\n- `TEXT_RERANKING` - Text reranking (cross-encoder) model\n\n### Example\n```json\n\"object_detection\"\n```"
       },
       "ModelCheckStatusRequest": {
         "properties": {
@@ -9841,6 +10221,246 @@
         ],
         "title": "PipelineValidation",
         "description": "**Request body for pipeline validation.**\n\n## Attributes\n- `pipeline_graph` - Structured graph representation of the pipeline\n- `parameters` - Optional parameter set for validation (e.g., `{\"max-runtime\": 10}`)\n\n### Example\n```json\n{\n  \"pipeline_graph\": {\n    \"nodes\": [...],\n    \"edges\": [...]\n  },\n  \"parameters\": {\n    \"max-runtime\": 10\n  }\n}\n```"
+      },
+      "RagCompletionRequest": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Model Id",
+            "description": "Model id."
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "CPU",
+              "GPU",
+              "NPU"
+            ],
+            "title": "Device",
+            "description": "Inference device."
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Messages",
+            "description": "Conversation, oldest first."
+          },
+          "temperature": {
+            "type": "number",
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Temperature",
+            "default": 0.7
+          },
+          "top_p": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Top P",
+            "default": 0.9
+          },
+          "max_tokens": {
+            "type": "integer",
+            "maximum": 8192.0,
+            "minimum": 1.0,
+            "title": "Max Tokens",
+            "default": 512
+          },
+          "enable_thinking": {
+            "type": "boolean",
+            "title": "Enable Thinking",
+            "default": false
+          },
+          "embedding_model_id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Embedding Model Id"
+          },
+          "reranker_model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reranker Model Id"
+          },
+          "retrieval_device": {
+            "type": "string",
+            "enum": [
+              "CPU",
+              "GPU",
+              "NPU"
+            ],
+            "title": "Retrieval Device",
+            "description": "Retrieval device."
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "default": 8
+          },
+          "top_n": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Top N",
+            "default": 3
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model_id",
+          "device",
+          "messages",
+          "embedding_model_id",
+          "retrieval_device"
+        ],
+        "title": "RagCompletionRequest",
+        "description": "**Chat completion grounded in the indexed documents.**\n\nThe last user message is embedded, the `top_k` most similar chunks are\nretrieved, optionally reranked down to `top_n`, and added to the system\nprompt. The response is the OVMS completion stream, preceded by one\n`data: {\"sources\": [...], \"timings\": {...}}` event.\n\n## Attributes\nThose of `ChatCompletionRequest`, plus:\n- `embedding_model_id` - Embedding model loaded with `POST /rag/servables`\n- `reranker_model_id` - Reranker model, or null to skip reranking\n- `retrieval_device` - Device of the retrieval servables\n- `top_k` - Chunks retrieved by vector search, 1 to 50\n- `top_n` - Chunks passed to the LLM, 1 to 20"
+      },
+      "RagDocumentResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "pages": {
+            "type": "integer",
+            "title": "Pages"
+          },
+          "chunks": {
+            "type": "integer",
+            "title": "Chunks"
+          },
+          "embedding_model_id": {
+            "type": "string",
+            "title": "Embedding Model Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "filename",
+          "pages",
+          "chunks",
+          "embedding_model_id",
+          "created_at"
+        ],
+        "title": "RagDocumentResponse",
+        "description": "**PDF document indexed for retrieval.**\n\n## Attributes\n- `id` - Document identifier\n- `filename` - Uploaded file name\n- `pages` - Number of pages\n- `chunks` - Number of indexed text chunks\n- `embedding_model_id` - Embedding model used to index the document\n- `created_at` - Indexing time"
+      },
+      "RagModelsResponse": {
+        "properties": {
+          "embedding": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelResponse"
+            },
+            "type": "array",
+            "title": "Embedding",
+            "description": "Embedding models."
+          },
+          "reranker": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelResponse"
+            },
+            "type": "array",
+            "title": "Reranker",
+            "description": "Reranker models."
+          }
+        },
+        "type": "object",
+        "required": [
+          "embedding",
+          "reranker"
+        ],
+        "title": "RagModelsResponse",
+        "description": "**OpenVINO retrieval models found under the models directory.**\n\n## Attributes\n- `embedding` - Text embedding models\n- `reranker` - Text reranking (cross-encoder) models"
+      },
+      "RagServablesRequest": {
+        "properties": {
+          "embedding_model_id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Embedding Model Id"
+          },
+          "reranker_model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reranker Model Id"
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "CPU",
+              "GPU",
+              "NPU"
+            ],
+            "title": "Device",
+            "description": "Inference device."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "embedding_model_id",
+          "device"
+        ],
+        "title": "RagServablesRequest",
+        "description": "**Retrieval models to serve in OpenVINO Model Server.**\n\n## Attributes\n- `embedding_model_id` - `id` of an embedding model from `GET /rag/models`\n- `reranker_model_id` - `id` of a reranker model, or null to skip reranking\n- `device` - Inference device for both models"
+      },
+      "RagServablesStatusResponse": {
+        "properties": {
+          "embedding": {
+            "$ref": "#/components/schemas/ChatServableStatusResponse"
+          },
+          "reranker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatServableStatusResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "embedding"
+        ],
+        "title": "RagServablesStatusResponse",
+        "description": "**Status of the retrieval servables in OVMS.**\n\n## Attributes\n- `embedding` - Embedding servable status\n- `reranker` - Reranker servable status, or null when reranking is off"
       },
       "SampleAudioRecordingResponse": {
         "properties": {

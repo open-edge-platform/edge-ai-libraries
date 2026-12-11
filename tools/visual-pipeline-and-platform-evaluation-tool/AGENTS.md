@@ -235,6 +235,9 @@ The REST API is not published on the host otherwise.
   `vippet/ovms_chat.py` lists OpenVINO LLMs under `MODELS_PATH` (including models downloaded by
   model-download), writes `graph.pbtxt` and `config.json` to `shared/ovms` (`/ovms-config`), which OVMS
   polls; `/api/v1/chat/*` routes proxy chat completions to OVMS
+- The RAG Chatbot pipeline (`vippet/pipelines/rag.yaml`) adds embedding and reranker servables to the same OVMS.
+  `vippet/rag_store.py` indexes uploaded PDFs (pypdf text, ~800-char chunks, numpy cosine search) in
+  `shared/rag` (`/rag`); `/api/v1/rag/*` routes handle models, documents and grounded completions
 
 ## Documentation Standards
 

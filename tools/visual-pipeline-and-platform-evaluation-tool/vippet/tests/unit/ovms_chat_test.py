@@ -23,6 +23,16 @@ def _make_llm(root: Path, rel_path: str) -> None:
         (model_dir / name).write_text("x", encoding="utf-8")
 
 
+def _make_encoder(root: Path, rel_path: str, architecture: str) -> None:
+    model_dir = root / rel_path
+    model_dir.mkdir(parents=True)
+    for name in ("openvino_model.xml", "openvino_tokenizer.xml"):
+        (model_dir / name).write_text("x", encoding="utf-8")
+    (model_dir / "config.json").write_text(
+        json.dumps({"architectures": [architecture]}), encoding="utf-8"
+    )
+
+
 class OvmsChatTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -108,6 +118,55 @@ class OvmsChatTests(unittest.TestCase):
 
         config = json.loads((self.config_dir / "config.json").read_text())
         self.assertEqual(config["mediapipe_config_list"], [])
+
+    def test_lists_retrieval_models_by_architecture(self) -> None:
+        _make_llm(self.models, "openvino_models/gpu/int4/Qwen/Qwen3-0.6B")
+        _make_encoder(
+            self.models, "openvino_models/cpu/fp16/BAAI/bge-small-en-v1.5", "BertModel"
+        )
+        _make_encoder(
+            self.models,
+            "openvino_models/cpu/fp16/BAAI/bge-reranker-base",
+            "XLMRobertaForSequenceClassification",
+        )
+
+        self.assertEqual(
+            [m.name for m in ovms_chat.list_retrieval_models("embedding")],
+            ["BAAI/bge-small-en-v1.5"],
+        )
+        self.assertEqual(
+            [m.name for m in ovms_chat.list_retrieval_models("reranker")],
+            ["BAAI/bge-reranker-base"],
+        )
+        self.assertEqual(
+            [m.name for m in ovms_chat.list_chat_models()], ["Qwen/Qwen3-0.6B"]
+        )
+
+    def test_retrieval_and_chat_servables_coexist(self) -> None:
+        llm = "openvino_models/gpu/int4/Qwen/Qwen3-0.6B"
+        embedding = "openvino_models/cpu/fp16/BAAI/bge-small-en-v1.5"
+        reranker = "openvino_models/cpu/fp16/BAAI/bge-reranker-base"
+        _make_llm(self.models, llm)
+        _make_encoder(self.models, embedding, "BertModel")
+        _make_encoder(self.models, reranker, "XLMRobertaForSequenceClassification")
+
+        chat = ovms_chat.configure_servable(llm, "GPU")
+        retrieval = ovms_chat.configure_retrieval_servables(embedding, reranker, "CPU")
+        chat_cpu = ovms_chat.configure_servable(llm, "CPU")
+
+        self.assertTrue(retrieval[0].startswith("rag-emb-"))
+        self.assertTrue(retrieval[1].startswith("rag-rerank-"))
+        self.assertEqual(ovms_chat._configured_servables(), [chat_cpu, *retrieval])
+        self.assertNotIn(chat, ovms_chat._configured_servables())
+        graph = (self.config_dir / retrieval[1] / "graph.pbtxt").read_text()
+        self.assertIn("RerankCalculatorOV", graph)
+        self.assertIn(f'models_path: "/models/output/{reranker}"', graph)
+
+        only_embedding = ovms_chat.configure_retrieval_servables(embedding, None, "GPU")
+        self.assertEqual(ovms_chat._configured_servables(), [chat_cpu, *only_embedding])
+
+        with self.assertRaises(ovms_chat.ChatModelNotFoundError):
+            ovms_chat.configure_retrieval_servables(llm, None, "CPU")
 
 
 if __name__ == "__main__":

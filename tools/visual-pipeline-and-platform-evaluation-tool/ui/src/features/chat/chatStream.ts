@@ -2,17 +2,39 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { API_BASE_URL } from "@/api/apiSlice";
-import type { ChatCompletionRequest } from "@/api/api.generated";
+import type {
+  ChatCompletionRequest,
+  RagCompletionRequest,
+} from "@/api/api.generated";
+
+export type RagSource = {
+  index: number;
+  document_id: string;
+  filename: string;
+  page: number;
+  text: string;
+  score: number;
+  rerank_score: number | null;
+};
+
+export type RagTimings = {
+  embedding_ms?: number;
+  search_ms?: number;
+  rerank_ms?: number;
+};
 
 type CompletionChunk = {
   choices?: Array<{ delta?: { content?: string | null } }>;
   usage?: { completion_tokens?: number } | null;
   error?: string | { message?: string };
+  sources?: RagSource[];
+  timings?: RagTimings;
 };
 
 export type ChatStreamCallbacks = {
   onToken: (text: string) => void;
   onUsage: (completionTokens: number) => void;
+  onSources?: (sources: RagSource[], timings: RagTimings) => void;
 };
 
 async function readError(response: Response): Promise<string> {
@@ -40,6 +62,7 @@ function handleEvent(data: string, callbacks: ChatStreamCallbacks): boolean {
         ? chunk.error
         : (chunk.error.message ?? "Generation failed."),
     );
+  if (chunk.sources) callbacks.onSources?.(chunk.sources, chunk.timings ?? {});
   const content = chunk.choices?.[0]?.delta?.content;
   if (content) callbacks.onToken(content);
   if (chunk.usage?.completion_tokens != null)
@@ -49,11 +72,12 @@ function handleEvent(data: string, callbacks: ChatStreamCallbacks): boolean {
 
 /** Stream an OpenAI-compatible chat completion served by OVMS through vippet. */
 export async function streamChatCompletion(
-  request: ChatCompletionRequest,
+  request: ChatCompletionRequest | RagCompletionRequest,
   signal: AbortSignal,
   callbacks: ChatStreamCallbacks,
+  path: "/chat/completions" | "/rag/completions" = "/chat/completions",
 ): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/chat/completions`, {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),

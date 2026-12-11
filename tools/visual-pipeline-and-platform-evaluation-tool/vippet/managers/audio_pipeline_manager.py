@@ -39,6 +39,7 @@ SUPPORTED_DEVICES = {
     InternalAudioPipelineOperation.SPEECH_TO_TEXT: {"CPU", "GPU", "NPU"},
     InternalAudioPipelineOperation.TEXT_TO_SPEECH: {"CPU", "GPU"},
     InternalAudioPipelineOperation.CHATBOT: {"CPU", "GPU", "NPU"},
+    InternalAudioPipelineOperation.RAG: {"CPU", "GPU", "NPU"},
 }
 
 
@@ -171,8 +172,11 @@ class AudioPipelineManager:
                 language=language,
             )
 
-        if operation is InternalAudioPipelineOperation.CHATBOT:
-            return self._load_chatbot_defaults(pipeline_id, defaults)
+        if operation in (
+            InternalAudioPipelineOperation.CHATBOT,
+            InternalAudioPipelineOperation.RAG,
+        ):
+            return self._load_chatbot_defaults(pipeline_id, operation, defaults)
 
         allowed = {"text", "voice"}
         self._reject_unknown_defaults(pipeline_id, defaults, allowed)
@@ -193,10 +197,25 @@ class AudioPipelineManager:
         return InternalAudioPipelineDefaults(text=text.strip(), voice=speech_voice)
 
     def _load_chatbot_defaults(
-        self, pipeline_id: str, defaults: dict[str, Any]
+        self,
+        pipeline_id: str,
+        operation: InternalAudioPipelineOperation,
+        defaults: dict[str, Any],
     ) -> InternalAudioPipelineDefaults:
         allowed = {"model", "system_prompt", "temperature", "top_p", "max_tokens"}
+        retrieval_fields = ("embedding_model", "reranker_model")
+        if operation is InternalAudioPipelineOperation.RAG:
+            allowed.update(retrieval_fields)
         self._reject_unknown_defaults(pipeline_id, defaults, allowed)
+        retrieval_models: dict[str, str] = {}
+        if operation is InternalAudioPipelineOperation.RAG:
+            for field in retrieval_fields:
+                value = defaults.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(
+                        f"Audio pipeline '{pipeline_id}' default {field} must be text"
+                    )
+                retrieval_models[field] = value.strip()
         model = defaults.get("model")
         if not isinstance(model, str) or not model.strip():
             raise ValueError(
@@ -238,6 +257,8 @@ class AudioPipelineManager:
             temperature=float(temperature),
             top_p=float(top_p),
             max_tokens=max_tokens,
+            embedding_model=retrieval_models.get("embedding_model"),
+            reranker_model=retrieval_models.get("reranker_model"),
         )
 
     def _load_required_models(
