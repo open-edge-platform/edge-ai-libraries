@@ -1,0 +1,52 @@
+diff --git a/ota/download.py b/ota/download.py
+index 83a9456..55bf94e 100644
+--- a/ota/download.py
++++ b/ota/download.py
+@@ -1,19 +1,45 @@
+ """Download OTA firmware images to local storage."""
+ 
+ import logging
++import socket
++import time
+ import urllib.request
+ 
+ log = logging.getLogger(__name__)
+ 
+ CHUNK_SIZE = 64 * 1024
++BACKOFF_BASE_SEC = 1.0
++BACKOFF_MAX_SEC = 8.0
++TRANSIENT_ERRORS = (ConnectionError, socket.timeout)
+ 
+ 
+-def fetch_image(url: str, dest: str, timeout: float = 30.0) -> int:
+-    """Stream the image at ``url`` into ``dest`` and return bytes written."""
++def _stream_to_file(url: str, dest: str, timeout: float) -> int:
+     written = 0
+     with urllib.request.urlopen(url, timeout=timeout) as resp, open(dest, "wb") as out:
+         while chunk := resp.read(CHUNK_SIZE):
+             out.write(chunk)
+             written += len(chunk)
++    return written
++
++
++def fetch_image(url: str, dest: str, timeout: float = 30.0, max_retries: int = 3) -> int:
++    """Stream the image at ``url`` into ``dest`` and return bytes written.
++
++    Transient network failures are retried up to ``max_retries`` times with
++    exponential backoff. Pass ``max_retries=0`` for a single attempt.
++    """
++    attempt = 0
++    while True:
++        try:
++            written = _stream_to_file(url, dest, timeout)
++            break
++        except TRANSIENT_ERRORS as exc:
++            if attempt >= max_retries:
++                raise
++            delay = min(BACKOFF_BASE_SEC * 2 ** attempt, BACKOFF_MAX_SEC)
++            attempt += 1
++            log.warning("download of %s failed (%s); retry %d/%d in %.0fs",
++                        url, exc, attempt, max_retries, delay)
++            time.sleep(delay)
+     log.info("downloaded %s (%d bytes)", url, written)
+     return written

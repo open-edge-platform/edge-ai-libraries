@@ -1,0 +1,3 @@
+# Pinned Hermes Agent release for this monorepo (install.sh / hermes-hybrid-setup.sh).
+# Bump only after regression testing (gateway health, MCP, demo agent chat).
+HERMES_PIN_TAG=v2026.8.31

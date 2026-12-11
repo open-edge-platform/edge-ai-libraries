@@ -1,0 +1,64 @@
+# Multi-model benchmark sweep config.
+#
+# Copy to multi_model_bench.yaml and edit for your host, then run:
+#   ./run_sweep.sh --config multi_model_bench.yaml
+#
+# For each model the sweep runs the configured `pre_benchmark` action (e.g.
+# deploying the model), waits until the API serves <bench_model>, then runs
+# `bench.run_all`, writing artifacts to
+# <benchmark_dir>/<output_root>/<id>/results.json + report.md.
+
+paths:
+  benchmark_dir: /path/to/frameworks.ai.agentic-ai-sdv/03-benchmarking
+  python: .venv/bin/python                       # relative to benchmark_dir
+  output_root: runs                              # relative to benchmark_dir -> runs/<id>/
+
+# Action run before each model's benchmark. Fully configurable so you can swap
+# deploy.sh for any other method later (or skip it for an already-running
+# server). This is the global default; any model may override it (see below).
+#   command: a shell string (run via /bin/sh -c) OR a list of argv tokens.
+#   cwd:     working directory for the command (defaults to benchmark_dir).
+#   {placeholders} are filled from the model entry below — e.g. {deploy_name},
+#   {bench_model}, {base_url}, {id}.
+# Omit this whole block (or set a model's pre_benchmark to null) to skip.
+pre_benchmark:
+  cwd: /path/to/frameworks.ai.agentic-ai-sdv/02-local-inferencing
+  command: ["./deploy.sh", "up", "{deploy_name}"]
+
+wait:
+  ready_timeout_sec: 7200   # large MoE models can take 20-40+ min to load
+  poll_interval_sec: 30
+
+# Optional: extra BENCH_* env vars merged into every run (values must be strings).
+bench_env:
+  BENCH_DEBUG: "1"
+
+models:
+  - id: qwen35-35b-a2b           # output directory name under output_root
+    deploy_name: qwen3.5-35B-A2B # substituted into the pre_benchmark command
+    base_url: http://localhost:8000/v1
+    bench_model: qwen3.5-35B-A2B # model id vLLM exposes at /v1/models
+
+  - id: gemma4-e4b
+    deploy_name: gemma4-e4b
+    base_url: http://localhost:8001/v1
+    bench_model: gemma-4-E4B-it
+
+  - id: gemma4-e8b
+    deploy_name: gemma4-e8b
+    base_url: http://localhost:8001/v1
+    bench_model: gemma-4-E8B-it
+
+  # Example: model already served by another method — skip the action:
+  # - id: external-model
+  #   base_url: http://localhost:9000/v1
+  #   bench_model: my-model
+  #   pre_benchmark: null
+
+  # Example: a per-model command overriding the global default:
+  # - id: custom
+  #   base_url: http://localhost:8002/v1
+  #   bench_model: custom-model
+  #   pre_benchmark:
+  #     cwd: /path/to/frameworks.ai.agentic-ai-sdv/02-local-inferencing
+  #     command: "python deploy_custom.py --model {bench_model} --port 8002"

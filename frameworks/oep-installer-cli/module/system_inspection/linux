@@ -201,10 +201,7 @@ system_scan_check_pci_device () {
     local name="$(echo "$lspci_out" | grep -m1 DeviceName: | cut -f2- -d: | sed 's|^ ||g' || true)"
     local driver="$(echo "$lspci_out" | awk '/Kernel driver in use:/{print$NF}' || true)"
     local driver_str=""
-    if [ -n "$driver" ]; then
-      driver_str=$(modinfo $driver 2>/dev/null | awk '/vermagic:/{print$2}' || true)
-      [ -z "$driver_str" ] || driver_str=" · driver $driver $driver_str"
-    fi
+    [ -z "$driver" ] || driver_str=" · driver $driver $(modinfo $driver 2>/dev/null | awk '/vermagic:/{print$2}' || true)"
     echo "${name:-$default_name}$driver_str"
   fi
 }

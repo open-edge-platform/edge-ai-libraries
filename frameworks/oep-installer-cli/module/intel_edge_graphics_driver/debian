@@ -1,67 +1,97 @@
 
 debian_40_profile_intel_edge_graphics_driver () {
-  echo "git make kmod kernel_module_essential build_essential edge_pack_kernel_image ubuntu_server"
+  echo "git make kmod kernel_module_essential pciutils"
+  [ "$1" != "bootstrap" ] || echo "reboot"
 }
 
 debian_40_install_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
+  echo "@@FOCUS intel_edge_graphics_driver"
 
   if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
     echo "Intel edge graphics driver is installed" >&2
   else
+    configure_kernel_module_essential_debian "$@"
+
     echo "@@STEP Cloning repository"
     ensure_git_export "$workspace" "$version" "$repository"
  
     echo "@@STEP Building $driver_name"
     cd "$workspace"
-    make -j
+    make -j CC=$CC
 
     echo "@@STEP Building tests"
-    make test
-    make -C test/iegd-igt
+    make test CC=$CC
 
-    echo "@@STEP Copying firmware"
-    local firmware=ptl_guc_70.bin
-    if [ -e "/lib/firmware/$DRIVER/$firmware.zst" ]; then
-      ensure_sudo mkdir -p $driver_name
-      ensure_sudo zstd -d -o $driver_name/$firmware /lib/firmware/$DRIVER/$firmware.zst
-    fi
-
-    echo "@@STEP Creating scripts"
-    configure_intel_edge_graphics_driver_scripts
+    echo "@@STEP Linking firmware"
+    configure_intel_edge_graphics_driver_firmware
 
     verify_intel_edge_graphics_driver_build
   fi
-  
-  echo "@@HIGHLIGHT $installer_name start [-igt]"
+
+  local workspace1="${workspace/"$HOME"/"~"}"
+  echo "workspace: $workspace1"
+  echo "@@HIGHLIGHT workspace: $workspace1"
+
+  configure_intel_edge_graphics_driver_service
+  if verify_intel_edge_graphics_driver_bound; then
+    echo "@@STEP Binding $driver_name to display"
+    echo "Binding $driver_name to display, or run the following explicitly:"
+    echo "sudo ${workspace/"$HOME"/"~"}/$driver_name-port-scan.sh <DP|HDMI|DP_USBC>-<port>"
+    ensure_sudo "$workspace"/$driver_name-port-scan.sh
+    
+    echo "@@HIGHLIGHT $installer_name start"
+    echo "$installer_name start to benchmark $driver_name"
+    echo "$installer_name remove to restore"
+  else
+    echo "@@STEP Installing kernel args"
+    ensure_grub_set_kernel_args $driver_name GRUB_CMDLINE_LINUX modprobe.blacklist=xe,i915 video=efifb:off
+    configure_reboot "$@"
+    install_reboot "CONSOLE WILL BE BLACK AFTER REBOOT." "LOGIN BACK VIA SSH OR USE SERIAL CONSOLE."
+  fi
+
   echo "@@HIGHLIGHT $installer_name remove"
 }
 
 debian_40_start_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
+  echo "@@FOCUS intel_edge_graphics_driver"
 
-  cd "$workspace"
-  ensure_sudo true
-
-  local delay=5
-  echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION SWITCHING TO IEGD"
-  echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION Screen will go black for a few seconds."
-  echo "@@ATTENTION Reboot if the display is not restored."
-  echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION @@UNTIL +$delay Switching in %s "
-  echo "@@ATTENTION @@BR"
-  sleep $delay
-
-  ensure_sudo ./validate.sh "$@"
+  if verify_intel_edge_graphics_driver_bound > /dev/null; then
+    echo "@@HIGHLIGHT $installer_name start"
+    echo "@@HIGHLIGHT $installer_name remove"
+    if ensure_parse_option --animation "$@"; then
+      echo "Running play_intel_animation with loop." >&2
+      echo "CTRL-C to stop the animation." >&2
+      ensure_sudo "$workspace"/test/display-test/play_intel_animation loop
+    else
+      echo "Running ${driver_name}_mm_benchmark." >&2
+      ensure_sudo "$workspace"/test/iegd_mm_benchmark
+    fi
+  else
+    echo "$driver_name is not bound to any display." >&2
+    echo "$installer_name install intel_edge_graphics_driver --reinstall" >&2
+    echo "@@HIGHLIGHT $installer_name remove"
+    return 3
+  fi
 }
 
 debian_40_remove_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
-  cd "$workspace" && {
-    [ ! -x restore-dd.sh ] || ensure_sudo ./restore-dd.sh
-  } || true
+  echo "@@FOCUS intel_edge_graphics_driver"
+  set +e
+
+  ensure_sudo systemctl stop ${driver_name:?}-port-scan.service
+  ensure_sudo systemctl disable $driver_name-port-scan.service
+  ensure_sudo rm -f /etc/systemd/system/$driver_name-port-scan.service
+  ensure_sudo systemctl daemon-reload
+
+  ensure_sudo rmmod -f $driver_name
+  ensure_sudo rm -rf /lib/firmware/$driver_name
+  ensure_grub_restore $driver_name
   ensure_rm "$workspace"
+
+  configure_reboot "$@"
+  install_reboot
 }
 
