@@ -21,7 +21,7 @@ configure_intel_edge_graphics_driver_service_port_scan () {
     return 1
   }
 
-  local name line prev
+  local name prev
   for name in "$@"; do
     echo "insmod $driver_name display0=$name,0.0,0,60" >&2
 
