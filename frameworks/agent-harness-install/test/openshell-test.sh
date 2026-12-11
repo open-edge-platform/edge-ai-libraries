@@ -886,7 +886,8 @@ run_case 'test runner propagates an intermediate assertion failure' runner_failu
 run_case 'Docker build context includes model configuration helper' bash -c '
   grep -Fxq "!openshell/model-config.mjs" "$1/.dockerignore"
   grep -Fxq "COPY openshell/model-config.mjs /opt/harness/model-config.mjs" "$1/openshell/Dockerfile"
-  grep -Fq "deepagents-code) install_dcode" "$1/openshell/Dockerfile"
+  grep -Fq "deepagents-code) constraints=" "$1/openshell/Dockerfile"
+  grep -Fq "UV_CONSTRAINT=\"\$constraints\" install_dcode" "$1/openshell/Dockerfile"
 ' _ "$SCRIPT_DIR"
 run_case 'Docker build context ships the sandbox telemetry helper and the OpenClaw exporter plugin' bash -c '
   grep -Fxq "!openshell/observability-config.mjs" "$1/.dockerignore"
@@ -1358,13 +1359,13 @@ run_case 'sandbox plugin builds share and clean up temporary CA trust' node -e '
     `  grep -q TEST_CA "$SSL_CERT_FILE"`,
     `else [[ -z "\${SSL_CERT_FILE:-}\${NODE_EXTRA_CA_CERTS:-}" ]]; fi; }`,
     `install_openclaw() { check_ca; printf "install_openclaw\\n" >>"$CALL_LOG"; }`,
-    `install_dcode() { check_ca; printf "install_dcode\\n" >>"$CALL_LOG"; }`,
+    `install_dcode() { check_ca; env | grep -Fx "UV_CONSTRAINT=$UV_CONSTRAINT" >/dev/null; grep -Fx "langgraph-api==0.19.0" "$UV_CONSTRAINT" >/dev/null; printf "install_dcode\\n" >>"$CALL_LOG"; }`,
     `install_hermes() { check_ca; printf "install_hermes\\n" >>"$CALL_LOG"; }`,
     `installed_npm_global_version() { printf "1.0.0\\n"; }`,
     `openclaw() { check_ca; printf "openclaw %s\\n" "$*" >>"$CALL_LOG"; }`,
     `hermes() { check_ca; printf "hermes %s\\n" "$*" >>"$CALL_LOG"; }`
   ].join("\n"));
-  for (const agent of ["openclaw", "hermes"]) for (const enabled of [false, true]) {
+  for (const agent of ["openclaw", "deepagents-code", "hermes"]) for (const enabled of [false, true]) {
     const cert = `${root}/ca.pem`, log = `${root}/calls`;
     fs.rmSync(cert, {force: true}); fs.rmSync(log, {force: true});
     if (enabled) fs.writeFileSync(cert, "TEST_CA\n");
@@ -1376,6 +1377,8 @@ run_case 'sandbox plugin builds share and clean up temporary CA trust' node -e '
     const calls = fs.readFileSync(log, "utf8");
     if (agent === "openclaw") {
       assert.match(calls, /install_openclaw/); assert.match(calls, /openclaw plugins install/);
+    } else if (agent === "deepagents-code") {
+      assert.match(calls, /install_dcode/);
     } else {
       assert.match(calls, /install_hermes/); assert.match(calls, /hermes plugins install test-plugin --ref test-ref/);
       assert.match(calls, /hermes plugins enable hermes_otel/);

@@ -338,6 +338,9 @@ Deep Agents Code's LangGraph API 0.19.0 embedded-core path creates Python gRPC
 listeners using IPv4-mapped IPv6 loopback. OpenShell 0.1.5 rejects these addresses
 in its broker's loopback classification, causing `Permission denied` during
 server bind/connect and preventing agent startup before model inference.
+The Deep Agents sandbox image constrains `langgraph-api` to the previously
+validated `0.19.0` during installation; the top-level dcode version pin alone
+does not prevent newer transitive LangGraph releases from being selected.
 New dcode sandboxes set `FF_INMEM_CORE=false` to select LangGraph's Python
 in-memory compatibility runtime and `PYTHON_GRPC_BIND_HOST=::1` to keep any
 remaining Python checkpoint-service listener on native loopback. These are

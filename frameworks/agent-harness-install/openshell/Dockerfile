@@ -41,7 +41,9 @@ RUN --mount=type=secret,id=harness-build-ca,target=/run/secrets/harness-build-ca
       openclaw) install_openclaw; \
         openclaw plugins install "npm:@openclaw/diagnostics-otel@$(installed_npm_global_version openclaw)" --accept-capabilities </dev/null; \
         rm -rf "$HOME/.openclaw/openclaw.json" "$HOME/.openclaw/state" "$HOME/.openclaw/config-journal-fingerprint.key" ;; \
-      deepagents-code) install_dcode ;; \
+      deepagents-code) constraints="$(mktemp)"; \
+        printf "%s\n" "langgraph-api==0.19.0" >"$constraints"; \
+        UV_CONSTRAINT="$constraints" install_dcode; rm -f -- "$constraints" ;; \
       hermes) install_hermes; export HERMES_HOME=/home/node/.hermes; \
         hermes plugins install "$2" ${3:+--ref "$3"} </dev/null; \
         hermes plugins enable hermes_otel </dev/null; \
