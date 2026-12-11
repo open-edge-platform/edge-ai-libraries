@@ -341,7 +341,12 @@ subcommand_bootstrap () {
 
   rendered="${rendered:-$mydir/rendered/$installer_name}"
   local tmp="$rendered.tmp.$$"
-  {
+  (
+    trap 'rm -f -- "$tmp"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    {
     # header from openedge-cli verbatim (keeps license headers and comments)
     sed '/^#### COLLECTION OF MODULES ####/q' "$0"
     echo
@@ -465,11 +470,12 @@ subcommand_bootstrap () {
     [ ${#install_modules[*]} -eq 0 ] || echo "[ \"\$0\" != bash ] || set -- install ${install_modules[*]} \"\$@\""
     echo "[ \"\$0\" != bash ] || set -- setup \"\$@\""
     echo 'main "$@"'
-  } > "$tmp" || { rm -f "$tmp"; exit 3; }
+    } > "$tmp" || { rm -f -- "$tmp"; exit 3; }
 
-  bash -n "$tmp" || { echo "Rendered installer has syntax errors: $tmp" 1>&2; exit 3; }
-  mv -f "$tmp" "$rendered"
-  chmod a+rx "$rendered"
+    bash -n "$tmp" || { echo "Rendered installer has syntax errors: $tmp" 1>&2; exit 3; }
+    mv -f "$tmp" "$rendered" || exit 3
+    chmod a+rx "$rendered" || exit 3
+  ) || exit 3
   echo "Rendered to $rendered"
 }
 
