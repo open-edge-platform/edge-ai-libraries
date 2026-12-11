@@ -112,6 +112,21 @@ class TestInjectElementProperty:
         
         assert "dump=True" in result
 
+    def test_inject_empty_string_is_quoted(self):
+        """An empty value must not let the parser take the following '!' as the value."""
+        pipeline = "videotestsrc ! datapublisher name=datapublisher ! appsink"
+        result = _inject_element_property(pipeline, "datapublisher", "detection-labels", "")
+
+        assert result == 'videotestsrc ! datapublisher name=datapublisher detection-labels="" ! appsink'
+
+    def test_inject_value_with_spaces_and_quotes_is_escaped(self):
+        """Whitespace, quotes and backslashes are kept inside one quoted value."""
+        pipeline = "videotestsrc ! cameraundistort name=undistort ! fakesink"
+        value = '<?xml version="1.0"?> a\\b'
+        result = _inject_element_property(pipeline, "undistort", "settings", value)
+
+        assert 'settings="<?xml version=\\"1.0\\"?> a\\\\b" ! fakesink' in result
+
 
 class TestBuildPipelineString:
     """Test build_pipeline_string function."""
@@ -409,8 +424,7 @@ class TestParameterInjectionCompat:
             config, parameters={"ntp_config": {"ntpServer": "pool.ntp.org"}}
         )
 
-        assert "kwarg=" in result
-        assert '"ntpServer": "pool.ntp.org"' in result
+        assert 'kwarg="{\\"ntpServer\\": \\"pool.ntp.org\\"}"' in result
 
     def test_json_format_encodes_scalar_value(self):
         """``format: json`` also works for scalar (non-dict) values."""
