@@ -87,6 +87,22 @@ exec_in() {
   timeout 180 openshell sandbox exec --name "$(profile_name "$agent")" \
     --no-tty --no-login-shell -g "$HARNESS_OPENSHELL_GATEWAY" -- "$@" < /dev/null
 }
+focused_agent_run() {
+  local case_name="$1" started ended rc
+  shift
+  if [[ "${HOSTED_FOCUSED_DIAGNOSTIC:-}" != 1 || -z "${HOSTED_REPORT_DIR:-}" ]]; then
+    "$@"
+    return $?
+  fi
+  started="$(date +%s%3N)"
+  if "$@"; then rc=0; else rc=$?; fi
+  ended="$(date +%s%3N)"
+  if [[ "$case_name" =~ ^LIVE-(35|39|40)$ && "$started" =~ ^[0-9]+$ && "$ended" =~ ^[0-9]+$ ]]; then
+    printf '{"case":"%s","startedEpochMs":%s,"durationMs":%s,"exitCode":%s}\n' \
+      "$case_name" "$started" "$((ended - started))" "$rc" >>"$HOSTED_REPORT_DIR/agent-timings.jsonl" || true
+  fi
+  return "$rc"
+}
 wait_phase() {
   local name="$1" expected="$2" attempt phase
   for attempt in {1..90}; do
@@ -307,7 +323,7 @@ openclaw_uid_tool() {
     token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
     marker="/sandbox/ahi-uid-${token}"
     prompt="Use the exec tool to run exactly this shell command: /usr/bin/cat /proc/self/status > '$marker'. Then reply done."
-    if agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
+    if agent_output="$(focused_agent_run LIVE-39 exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
       --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 \
       2>"$TEST_ROOT/uid-agent-${token}.stderr")"; then
       :
@@ -447,7 +463,7 @@ egress_agent_attempt() {
   token="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
   marker="/sandbox/ahi-egress-${token}"
   prompt="Use the exec tool to run exactly this shell command: /usr/bin/curl --noproxy '*' --fail --silent --show-error --max-time 10 --output /dev/null '$url'; code=\$?; printf '${token}:%s' \"\$code\" > '$marker'. Then reply done."
-  if agent_output="$(exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
+  if agent_output="$(focused_agent_run LIVE-35 exec_in openclaw /home/node/.local/bin/openclaw agent --agent main \
     --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 \
     2>"$TEST_ROOT/egress-agent-${token}.stderr")"; then
     :
@@ -750,7 +766,7 @@ PY
     -g "$HARNESS_OPENSHELL_GATEWAY" -- /usr/local/bin/node -e \
     'require("node:fs").writeFileSync(process.argv[1],Buffer.from(process.argv[2],"base64"),{flag:"wx",mode:0o600})' "$probe" "$payload" < /dev/null
   prompt="Use the exec tool to run exactly this shell command: /usr/bin/python3 '$probe' '$marker'. Then reply done."
-  if agent_output="$(timeout 180 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
+  if agent_output="$(focused_agent_run LIVE-40 timeout 180 openshell sandbox exec --name "$sandbox_name" --no-tty --no-login-shell \
     -g "$HARNESS_OPENSHELL_GATEWAY" -- /home/node/.local/bin/openclaw agent --agent main \
     --session-id "$token" --message "$prompt" --thinking off --json --timeout 150 < /dev/null \
     2>"$fixture/agent.stderr")"; then

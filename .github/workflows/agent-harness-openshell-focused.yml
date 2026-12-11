@@ -1,0 +1,141 @@
+name: "[Agent Harness] Focused OpenShell inference diagnostics"
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/agent-harness-openshell-focused.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  focused:
+    name: Focused inference diagnostics (not full acceptance)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: frameworks/agent-harness-install
+    env:
+      NO_COLOR: '1'
+      HARNESS_BIND_HOST: 127.0.0.1
+      HARNESS_ADVERTISED_HOST: 127.0.0.1
+      HARNESS_LLM_MODEL: Qwen3-0.6B-int4-ov
+      HARNESS_OVMS_EXPORTER: hf-snapshot
+      HARNESS_HF_MODEL_REVISION: f864c6106efb6c7f7b4ef274a78a98e37210dddd
+      HOSTED_MODEL_REPO: OpenVINO/Qwen3-0.6B-int4-ov
+      HOSTED_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HOSTED_FOCUSED_DIAGNOSTIC: '1'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.21.0
+      - name: Initialize diagnostic evidence
+        run: |
+          set -euo pipefail
+          report_dir="$RUNNER_TEMP/openshell-focused-results"
+          mkdir -p "$report_dir"
+          printf 'HOSTED_REPORT_DIR=%s\n' "$report_dir" >>"$GITHUB_ENV"
+          acceptance_state=".agent-harness-ci-$(node -e 'console.log(require("node:crypto").randomBytes(8).toString("hex"))')"
+          printf 'HARNESS_ACCEPTANCE_STATE_DIRNAME=%s\n' "$acceptance_state" >>"$GITHUB_ENV"
+          node test/hosted-openshell-report.mjs metadata "$report_dir"
+      - name: Check fresh hosted VM
+        id: preflight
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+          [[ "$(uname -s)" == Linux ]]
+          [[ ! -e "$HOME/.agent-harness-install" && ! -L "$HOME/.agent-harness-install" ]]
+          [[ ! -e "$HOME/.config/openshell" && ! -L "$HOME/.config/openshell" ]]
+          [[ ! -e "$HOME/.local/state/openshell" && ! -L "$HOME/.local/state/openshell" ]]
+          if command -v openshell >/dev/null; then exit 1; fi
+          sudo -n true
+          docker info >/dev/null
+          user_id="$(id -u)"
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@${user_id}.service"
+          export XDG_RUNTIME_DIR="/run/user/$user_id"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          printf 'XDG_RUNTIME_DIR=%s\nDBUS_SESSION_BUS_ADDRESS=%s\n' "$XDG_RUNTIME_DIR" "$DBUS_SESSION_BUS_ADDRESS" >>"$GITHUB_ENV"
+          systemctl --user show-environment >/dev/null
+          [[ "$(df --output=avail -BG "$HOME" | tail -1 | tr -dc 0-9)" -ge 12 ]]
+      - name: Provision CPU inference and installer-owned OpenShell
+        id: prepare
+        run: |
+          set -euo pipefail
+          bash startup.sh --skip-docker --skip-nodejs
+          . scripts/install.sh
+          ensure_state_dir >/dev/null
+          ensure_ovms_config
+          python3 -m venv "$RUNNER_TEMP/openshell-model-download"
+          "$RUNNER_TEMP/openshell-model-download/bin/pip" install --disable-pip-version-check --only-binary=:all: --require-hashes -r test/hosted-model-requirements.txt
+          "$RUNNER_TEMP/openshell-model-download/bin/python" -c 'import os, sys; from huggingface_hub import snapshot_download; snapshot_download(repo_id=os.environ["HOSTED_MODEL_REPO"], revision=os.environ["HARNESS_HF_MODEL_REVISION"], local_dir=sys.argv[1])' "$HARNESS_MODELS_DIR/$HARNESS_LLM_MODEL"
+          docker pull "$HARNESS_OVMS_IMAGE"
+          configure_ovms_text_generation_graph "$HARNESS_MODELS_DIR/$HARNESS_LLM_MODEL"
+          bash install.sh inference --runtime openshell --model "$HOSTED_MODEL_REPO" --non-interactive
+          with_deployment_lock ensure_openshell_cli
+          timeout 30 openshell status -g openshell
+          node test/hosted-openshell-report.mjs metadata "$HOSTED_REPORT_DIR"
+      - name: Run focused security cases
+        id: focused
+        env:
+          HARNESS_RUN_OPENSHELL_INTEGRATION: '1'
+        run: |
+          set -euo pipefail
+          result=0
+          for number in 35 39 40; do
+            case "$number" in
+              35) filter='LIVE-35 OpenClaw agent tool follows sandbox egress policy' ;;
+              39) filter='LIVE-39 OpenClaw and OpenShell identities and privileges' ;;
+              40) filter='LIVE-40 OpenClaw resource limits bound tasks and open files' ;;
+            esac
+            state=".agent-harness-ci-$(node -e 'console.log(require("node:crypto").randomBytes(8).toString("hex"))')"
+            printf '%s\n' "$state" >>"$HOSTED_REPORT_DIR/acceptance-roots.txt"
+            node test/hosted-openshell-report.mjs inference-diagnostics "$HOSTED_REPORT_DIR" "before-live$number" || true
+            started="$(date +%s)"
+            if HARNESS_ACCEPTANCE_STATE_DIRNAME="$state" HARNESS_TEST_FILTER="$filter" \
+              bash test/openshell-integration-test.sh | tee "$HOSTED_REPORT_DIR/live$number.tap"; then
+              if ! node test/tap-summary.mjs --require-no-skips "$HOSTED_REPORT_DIR/live$number.tap" || \
+                ! grep -Fq " - $filter" "$HOSTED_REPORT_DIR/live$number.tap"; then result=1; fi
+            else
+              result=1
+            fi
+            printf 'LIVE-%s total focused case time: %s seconds\n' "$number" "$(( $(date +%s) - started ))"
+            node test/hosted-openshell-report.mjs inference-diagnostics "$HOSTED_REPORT_DIR" "after-live$number" || true
+          done
+          exit "$result"
+      - name: Cleanup and uninstall owned runtime
+        if: ${{ always() && steps.preflight.outcome == 'success' && steps.prepare.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          result=0
+          if [[ -f "$HOSTED_REPORT_DIR/acceptance-roots.txt" ]]; then
+            while IFS= read -r state; do
+              node test/hosted-openshell-report.mjs cleanup "$state" || result=1
+            done <"$HOSTED_REPORT_DIR/acceptance-roots.txt"
+          fi
+          bash test/hosted-openshell-uninstall.sh || result=1
+          exit "$result"
+      - name: Publish focused diagnostic summary
+        if: always()
+        run: |
+          {
+            printf '## Focused inference diagnostics\n\n'
+            printf 'Diagnostic only: this is not full security acceptance.\n\n'
+            printf 'Agent invocation timings and sanitized per-service log categories are in the artifact. '
+            printf 'A logged 429 does not by itself establish where a response originated.\n'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Upload diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: openshell-focused-diagnostics
+          path: ${{ runner.temp }}/openshell-focused-results/
+          if-no-files-found: error
+          retention-days: 7

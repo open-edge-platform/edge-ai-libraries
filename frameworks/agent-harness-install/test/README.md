@@ -484,6 +484,14 @@ No raw log messages, prompts, response bodies, or credentials are retained in
 these snapshots. They issue no inference requests and do not replace the live
 acceptance assertions.
 
+The separate `agent-harness-openshell-focused.yml` diagnostic runs LIVE-35,
+LIVE-39 and LIVE-40 with isolated acceptance state and the same CPU fixture.
+Its artifact records each agent invocation's elapsed time and exit status, and
+before/after router and model-server snapshots. Log categories, including HTTP
+429 indicators, are heuristic and cannot alone establish response origin.
+Agent invocation timings include sandbox and agent overhead, not just HTTP
+request time. This focused diagnostic does not establish full acceptance.
+
 This workflow uses standard GitHub-hosted runners. Consult
 [GitHub's billing policy](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 for current pricing. Use cold hosted runs to assess whether the standard VM has

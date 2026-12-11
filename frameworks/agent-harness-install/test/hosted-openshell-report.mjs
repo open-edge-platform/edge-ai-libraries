@@ -179,6 +179,7 @@ export function collectInferenceDiagnostics(directory, label, {execute = spawnSy
   const categories = {
     timeout: /\b(?:timeout|timed out|deadline exceeded)\b/i,
     rateLimit: /\b429\b|rate.?limit|too many requests/i,
+    http429: /(?:\bHTTP(?:\/\d(?:\.\d)?)?["'\s:]+429\b|\bstatus(?:_code)?["'\s:=]+429\b)/i,
     serverError: /\b5\d\d\b/,
     cancelled: /\bcancel(?:led|ed|lation)?\b/i,
     memory: /out.of.memory|cannot allocate memory|oom.?kill/i,

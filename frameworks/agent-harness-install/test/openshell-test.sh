@@ -1066,6 +1066,7 @@ uid_tool_retry_regression() (
   # shellcheck disable=SC1090
   source <(sed -n '/^openclaw_uid_tool() {/,/^}/p' "$SCRIPT_DIR/test/openshell-integration-test.sh")
   local scenario count_file
+  focused_agent_run() { shift; "$@"; }
   exec_in() {
     case "$2" in
       /home/node/.local/bin/openclaw)

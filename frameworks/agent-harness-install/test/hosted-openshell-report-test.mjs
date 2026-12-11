@@ -348,13 +348,14 @@ test("inference diagnostics retain bounded categories without logs or secrets", 
     calls.push({command,args,options});
     if(args[0]==="inspect") return {status:0,stdout:JSON.stringify({Running:true,OOMKilled:false,ExitCode:0,Secret:"NEVER_EXPORT"})};
     if(args[0]==="stats") return {status:0,stdout:JSON.stringify({CPUPerc:"12.3%",MemPerc:"4.5%",PIDs:"7"})};
-    return {status:0,stdout:"2026-12-11T00:00:00Z error timeout NEVER_EXPORT\n2026-12-11T00:00:01Z HTTP 503 rate limit\n"};
+    return {status:0,stdout:"2026-12-11T00:00:00Z error timeout NEVER_EXPORT\n2026-12-11T00:00:01Z HTTP 503 rate limit\n2026-12-11T00:00:02Z status_code=429 NEVER_EXPORT\n"};
   };
   collectInferenceDiagnostics(directory,"baseline",{execute,environment:{}});
   const text=fs.readFileSync(path.join(directory,"inference-baseline.json"),"utf8"),data=JSON.parse(text);
   assert.doesNotMatch(text,/NEVER_EXPORT|HTTP 503/);
   assert.equal(data.services.router.logs.counts.timeout,1);
-  assert.equal(data.services.router.logs.counts.rateLimit,1);
+  assert.equal(data.services.router.logs.counts.rateLimit,2);
+  assert.equal(data.services.router.logs.counts.http429,1);
   assert.equal(data.services.router.logs.counts.serverError,1);
   assert.equal(data.services.router.logs.lastSeen.timeout,"2026-12-11T00:00:00Z");
   assert.equal(data.services.modelServer.stats.cpuPercent,12.3);
@@ -382,6 +383,18 @@ test("hosted workflow captures inference diagnostics before cleanup", () => {
   assert.match(workflow.slice(after,uninstall),/always\(\).*steps\.prepare\.outcome == 'success'/);
 });
 
+test("focused hosted diagnostics remain separate from full acceptance", () => {
+  const workflow=fs.readFileSync(fileURLToPath(new URL("../../../.github/workflows/agent-harness-openshell-focused.yml",import.meta.url)),"utf8");
+  assert.match(workflow,/not full acceptance/);
+  assert.match(workflow,/for number in 35 39 40/);
+  assert.match(workflow,/HARNESS_TEST_FILTER="\$filter"/);
+  assert.match(workflow,/--require-no-skips/);
+  assert.match(workflow,/inference-diagnostics "\$HOSTED_REPORT_DIR" "before-live\$number"/);
+  assert.match(workflow,/inference-diagnostics "\$HOSTED_REPORT_DIR" "after-live\$number"/);
+  assert.match(workflow,/cleanup "\$state" \|\| result=1/);
+  assert.match(workflow,/exit "\$result"/);
+});
+
 test("agent timeout remains a failure when inference diagnostics run", {skip: process.platform !== "linux"}, context => {
   const {directory}=fixture(context);
   const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
@@ -390,6 +403,7 @@ test("agent timeout remains a failure when inference diagnostics run", {skip: pr
   const shell=`set -euo pipefail
 TEST_ROOT="$1"
 exec_in() { return 124; }
+focused_agent_run() { shift; "$@"; }
 hosted_capture_inference_diagnostics() { printf 'diagnostic invoked\\n'; return 1; }
 ${match[0]}
 egress_agent_attempt http://fixture.invalid denied`;
@@ -398,6 +412,25 @@ egress_agent_attempt http://fixture.invalid denied`;
   assert.equal(result.status,1);
   assert.match(result.stdout,/diagnostic invoked/);
   assert.match(result.stderr,/OpenClaw agent tool invocation failed \(exit 124\)/);
+});
+
+test("focused agent timing preserves output and failures without recording command data", {skip: process.platform !== "linux"}, context => {
+  const {directory}=fixture(context);
+  const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
+  const match=/^focused_agent_run\(\) \{[\s\S]*?^\}/m.exec(source);
+  assert.ok(match,"Missing focused agent timing wrapper");
+  const shell=`set -euo pipefail
+HOSTED_FOCUSED_DIAGNOSTIC=1 HOSTED_REPORT_DIR="$1"
+${match[0]}
+result="$(focused_agent_run LIVE-35 bash -c 'printf unchanged')"
+[[ "$result" == unchanged ]]
+if focused_agent_run LIVE-40 bash -c 'exit 124'; then exit 1; else [[ "$?" == 124 ]]; fi`;
+  const result=spawnSync("bash",["-c",shell,"timing-test",directory],{encoding:"utf8"});
+  assert.equal(result.status,0,result.stderr);
+  const records=fs.readFileSync(path.join(directory,"agent-timings.jsonl"),"utf8").trim().split("\n").map(JSON.parse);
+  assert.deepEqual(records.map(item=>[item.case,item.exitCode]),[["LIVE-35",0],["LIVE-40",124]]);
+  assert.ok(records.every(item=>Number.isFinite(item.durationMs) && item.durationMs>=0));
+  assert.doesNotMatch(JSON.stringify(records),/unchanged|bash/);
 });
 
 test("dcode diagnostics select newest regular log tails and bound their output", {skip: process.platform !== "linux"}, context => {
