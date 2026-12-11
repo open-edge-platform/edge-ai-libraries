@@ -4,7 +4,7 @@ This microservice supports features based on the requirements of Video Search an
 
 ## Version 2026.3.0
 
-**Release Date:** December 7, 2026
+**Release Date:** December 10, 2026
 
 **Improved:**
 

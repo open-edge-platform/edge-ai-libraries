@@ -2,7 +2,7 @@
 
 ## Version 2026.3.0
 
-**Release Date**: December 7, 2026
+**Release Date**: December 10, 2026
 
 This development version provides a multimodal ingestion and retrieval
 service for local enterprise knowledge, with OpenVINO inference and a unified HTTP API.
