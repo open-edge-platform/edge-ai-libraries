@@ -54,6 +54,12 @@ MC_ERROR_CODE FbMoveSuperimposed::onRisingEdgeExecution()
 
 MC_ERROR_CODE FbMoveSuperimposed::onFallingEdgeExecution()
 {
+  if (error_ == mcTRUE)
+  {
+    // The failed command no longer owns the axis state.
+    superimposed_without_underlying_motion_ = mcFALSE;
+    return axis_->getAxisError();
+  }
   if (done_ == mcTRUE)
     done_ = mcFALSE;
   else if (command_aborted_ == mcFALSE)
@@ -72,8 +78,7 @@ MC_ERROR_CODE FbMoveSuperimposed::onFallingEdgeExecution()
 
 MC_ERROR_CODE FbMoveSuperimposed::onExecution()
 {
-  // new move superimposed FB will abort ongoing one
-  if (command_aborted_ == mcTRUE)
+  if (error_ == mcTRUE || command_aborted_ == mcTRUE)
     return axis_->getAxisError();
 
   // update move superimposed FB covered distance

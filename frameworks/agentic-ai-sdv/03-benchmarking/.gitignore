@@ -1,0 +1,25 @@
+# Local editor / tool config
+.claude/
+.cursor/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Generated benchmark artifacts (regenerated per run)
+results.json
+report.md
+agent_results.json
+agent_report.md
+run.log
+
+# Agent bench local config copy
+agent_bench.yaml
+
+# Local tesseract stdout from manual OCR tests
+fixtures/ocr/images/*.txt
+
+# Multi-model sweep: local config copy + per-model outputs
+multi_model_bench.yaml
+runs/

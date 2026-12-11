@@ -1,0 +1,11 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+
+Files: VERSION CHANGELOG.md Makefile README.md architecture-diagram.png install.sh benchmark.sh .github/* debian/* 01-host-installer/* 02-local-inferencing/* 03-benchmarking/* 06-demo-retailer/*
+Copyright: 2026 Intel Corporation
+License: LicenseRef-Intel
+
+Files: 03-benchmarking/fixtures/* 06-demo-retailer/frontend/src/assets/*
+Copyright: 2026 Intel Corporation
+License: LicenseRef-Intel
+Comment: Benchmark and demo fixtures. Third-party fixture provenance is
+ recorded in 03-benchmarking/fixtures/tier2/NOTICE.md.

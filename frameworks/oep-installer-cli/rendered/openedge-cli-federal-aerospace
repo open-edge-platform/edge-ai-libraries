@@ -2885,8 +2885,8 @@ debian_25_install_edge_pack_kernel_image ()
                 return 3
             }
         };
-        ensure_grub_set_default_entry "$version";
-        ensure_grub_set_kernel_args GRUB_CMDLINE_LINUX "${cmdline[@]}";
+        ensure_grub_set_default_entry ep "$version";
+        ensure_grub_set_kernel_args ep GRUB_CMDLINE_LINUX "${cmdline[@]}";
         configure_reboot;
     fi
 }
@@ -5318,35 +5318,71 @@ ensure_group_add ()
         sleep 1;
     done
 }
+ensure_grub_restore () 
+{ 
+    local s="$1" update=0 c;
+    for c in "/etc/default/grub.d/99-oep-default-$s.cfg" "/etc/default/grub.d/99-oep-cmdline-$s.cfg";
+    do
+        [ -e "$c" ] || continue;
+        ensure_sudo rm -f "$c";
+        update=1;
+    done;
+    [ $update -eq 0 ] || ensure_sudo update-grub
+}
 ensure_grub_set_default_entry () 
 { 
-    local kver="$1";
-    ensure_sudo sed -i -e '/^GRUB_TOP_LEVEL=/d' -e 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=0/' /etc/default/grub;
-    echo "GRUB_TOP_LEVEL=/boot/vmlinuz-$kver" | ensure_sudo tee -a /etc/default/grub > /dev/null;
-    ensure_sudo update-grub;
-    ensure_sudo grep -m1 -E '^\s*linux\s' /boot/grub/grub.cfg | grep -q "vmlinuz-$KVER" || { 
-        ensure_sudo sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub;
-        ensure_sudo update-grub;
-        local SUBMENU="$(ensure_sudo grep -rn GRUB_DISABLE_SUBMENU=y /etc/default/grub /etc/default/grub.d/ 2> /dev/null)";
-        local SUB="$(ensure_sudo grep -om1 "gnulinux-advanced-[^']*" /boot/grub/grub.cfg)";
-        local ENTRY="$(ensure_sudo grep -om1 "gnulinux-$kver-advanced-[^']*" /boot/grub/grub.cfg)";
-        if [ -n "$SUBMENU" ]; then
-            ensure_sudo grub-set-default "$ENTRY";
-        else
-            ensure_sudo grub-set-default "$SUB>$ENTRY";
-        fi
-    }
+    local s="$1" kver="$2";
+    if [[ ! "$kver" =~ ^[[:alnum:]][[:alnum:].+_~-]*$ ]] || [ ! -e "/boot/vmlinuz-$kver" ]; then
+        echo "Kernel image not found or invalid: /boot/vmlinuz-$kver" 1>&2;
+        return 1;
+    fi;
+    local config="/etc/default/grub.d/99-oep-default-$s.cfg";
+    ensure_sudo mkdir -p /etc/default/grub.d || return 1;
+    { 
+        printf "GRUB_DEFAULT=0\nGRUB_TOP_LEVEL='/boot/vmlinuz-%s'\n" "$kver" | ensure_sudo tee "$config" > /dev/null && ensure_sudo update-grub
+    } || { 
+        ensure_sudo rm -f "$config";
+        ensure_sudo update-grub || true;
+        return 1
+    };
+    local first_linux="$(ensure_sudo grep -m1 -E '^[[:space:]]*linux[[:space:]]' /boot/grub/grub.cfg || true)";
+    if [[ " $first_linux " != *"/vmlinuz-$kver "* ]]; then
+        local entry="$(ensure_sudo grep -o "gnulinux-[^']*" /boot/grub/grub.cfg | grep -F -m1 "gnulinux-$kver-advanced-" || true)";
+        if [ -n "$entry" ]; then
+            local submenu="gnulinux-advanced-${entry#"gnulinux-$kver-advanced-"}";
+            if ensure_sudo grep -F 'submenu ' /boot/grub/grub.cfg | grep -Fq "'$submenu'"; then
+                entry="$submenu>$entry";
+            fi;
+        fi;
+        if [ -z "$entry" ] || ! { 
+            printf "GRUB_DEFAULT='%s'\nGRUB_TOP_LEVEL='/boot/vmlinuz-%s'\n" "$entry" "$kver" | ensure_sudo tee "$config" > /dev/null && ensure_sudo update-grub
+        }; then
+            [ -n "$entry" ] || echo "GRUB entry not found for kernel: $kver" 1>&2;
+            ensure_sudo rm -f "$config";
+            ensure_sudo update-grub || true;
+            return 1;
+        fi;
+    fi
 }
 ensure_grub_set_kernel_args () 
 { 
-    local k="$1";
-    shift;
-    local line="$(. /etc/default/grub; printf "%s" "${!k}")" o;
-    for o in "$@";
+    local s="${1:?}" k="${2:?}";
+    shift 2;
+    [[ "$k" =~ ^GRUB_CMDLINE_[A-Z0-9_]+$ ]] || { 
+        echo "Invalid GRUB kernel argument variable: $k" 1>&2;
+        return 1
+    };
+    local arg args=;
+    for arg in "$@";
     do
-        [[ " $line " == *" $o "* ]] || line="$line $o";
+        args="${args:+$args }$arg";
     done;
-    ensure_sudo sed -i "s|^$k=.*|$k=\"$line\"|" /etc/default/grub;
+    local config="/etc/default/grub.d/99-oep-cmdline-$s.cfg";
+    ensure_sudo mkdir -p /etc/default/grub.d || return 1;
+    { 
+        printf '%s="${%s:+$%s }"' "$k" "$k" "$k";
+        printf "'%s'\n" "${args//\'/\'\\\'\'}"
+    } | ensure_sudo tee "$config" > /dev/null || return 1;
     ensure_sudo update-grub
 }
 ensure_hf_token () 
@@ -6948,6 +6984,7 @@ install_reboot ()
     echo "@@ATTENTION @@BR";
     echo "@@ATTENTION SYSTEM REBOOT REQUIRED";
     echo "@@ATTENTION @@BR";
+    (( ${#@} == 0 )) || printf "@@ATTENTION %s\n" "$@";
     echo "@@ATTENTION RERUN '$installer_name resume' AFTER SYSTEM IS BACK.";
     echo "@@ATTENTION @@BR";
     echo "@@ATTENTION @@UNTIL +$(( delay * 60 )) Rebooting in %s (cancel: sudo shutdown -c)";
@@ -7804,10 +7841,7 @@ system_scan_check_pci_device ()
         local name="$(echo "$lspci_out" | grep -m1 DeviceName: | cut -f2- -d: | sed 's|^ ||g' || true)";
         local driver="$(echo "$lspci_out" | awk '/Kernel driver in use:/{print$NF}' || true)";
         local driver_str="";
-        if [ -n "$driver" ]; then
-            driver_str=$(modinfo $driver 2> /dev/null | awk '/vermagic:/{print$2}' || true);
-            [ -z "$driver_str" ] || driver_str=" · driver $driver $driver_str";
-        fi;
+        [ -z "$driver" ] || driver_str=" · driver $driver $(modinfo $driver 2> /dev/null | awk '/vermagic:/{print$2}' || true)";
         echo "${name:-$default_name}$driver_str";
     fi
 }

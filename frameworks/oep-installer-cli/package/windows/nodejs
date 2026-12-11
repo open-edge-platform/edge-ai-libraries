@@ -21,7 +21,7 @@ function GetNodejsInstallation {
     if ($null -ne $command) { $candidates += $command.Source }
     foreach ($executable in @($candidates | Select-Object -Unique)) {
         if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { continue }
-        $details = @(& $executable --print 'process.versions.node + " " + process.arch' 2>&1)
+        $details = @(& $executable --print 'process.versions.node + String.fromCharCode(32) + process.arch' 2>&1)
         if ($LASTEXITCODE -ne 0 -or ($details -join '').Trim() -notmatch '^(\d+)\.(\d+)\.(\d+) (x64|ia32|arm64)$') { continue }
         $compatible = TestNodejsVersion -Details ($details -join '').Trim()
         $npmPath = Join-Path (Split-Path -Parent $executable) 'npm.cmd'

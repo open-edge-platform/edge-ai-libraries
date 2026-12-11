@@ -13,6 +13,16 @@
 
 namespace RTmotion
 {
+static void updateErrorStopState(ExecutionNode& node, MC_AXIS_STATES* state)
+{
+  MC_ERROR_CODE result = node.changeAxisStates(
+      state, node.isActive() == mcFALSE ? mcErrorStop : mcStopping);
+  if (result == mcErrorCodeGood && node.isDone() == mcTRUE)
+    result = node.changeAxisStates(state, mcStandstill);
+  if (result != mcErrorCodeGood)
+    node.onError(result);
+}
+
 MotionKernel::MotionKernel()
 {
 }
@@ -92,6 +102,8 @@ void MotionKernel::runCycle(const mcLREAL master_ref_pos,
           fb_front->isDone() == mcTRUE || fb_front->isActive() == mcFALSE)))
     {
       DEBUG_PRINT("Abort front FB %p.\n", (void*)fb_front);
+      if (underlying_move_node_ == fb_front)
+        underlying_move_node_ = nullptr;
       fb_front->taken_ = mcFALSE;
       fb_queue_.pop_front();
     }
@@ -162,13 +174,7 @@ void MotionKernel::runCycle(const mcLREAL master_ref_pos,
             sup_move_node_->taken_ = mcFALSE;
             sup_move_node_         = nullptr;
           }
-          MC_ERROR_CODE result = fb_front->changeAxisStates(
-              state,
-              fb_front->isActive() == mcFALSE ? mcErrorStop : mcStopping);
-          if (result == mcErrorCodeGood && fb_front->isDone() == mcTRUE)
-            result = fb_front->changeAxisStates(state, mcStandstill);
-          if (result != mcErrorCodeGood)
-            fb_front->onError(result);
+          updateErrorStopState(*fb_front, state);
         }
         // check override state and replan the fb_front if it is overridden
         if (override_factors.override_flag == mcTRUE &&
@@ -236,7 +242,26 @@ void MotionKernel::runCycle(const mcLREAL master_ref_pos,
     }
 
     if (sup_move_node_ != nullptr)
+    {
+      mcLREAL effective_pos, effective_vel, effective_acc;
+      sup_move_node_->getLastCommandState(effective_pos, effective_vel,
+                                          effective_acc);
       sup_move_node_->onExecution(master_ref_pos, master_ref_vel);
+      if (sup_move_node_->isStoppingOnError() == mcTRUE)
+      {
+        ExecutionNode* stopping = sup_move_node_;
+        sup_move_node_          = nullptr;
+        if (superimposed_enabled == mcFALSE)
+        {
+          stopping->taken_ = mcFALSE;
+          return;
+        }
+        setAllFBsAborted();
+        stopping->rebaseErrorStop(effective_pos, effective_vel, effective_acc);
+        fb_queue_.push_back(stopping);
+        updateErrorStopState(*stopping, state);
+      }
+    }
   }
 }
 
@@ -384,6 +409,12 @@ bool MotionKernel::isStoppingOnError() const
   return !fb_queue_.empty() && fb_queue_.front()->isStoppingOnError() == mcTRUE;
 }
 
+MC_ERROR_CODE MotionKernel::getFailedStopError() const
+{
+  return fb_queue_.empty() ? mcErrorCodeGood :
+                             fb_queue_.front()->getFailedStopError();
+}
+
 void MotionKernel::setAllFBsAborted()
 {
   underlying_move_node_ = nullptr;
@@ -467,7 +498,7 @@ void MotionKernel::addSupMoveFB(ExecutionNode* node, mcLREAL current_pos,
     fb_axis_node_tmp_ = node->getAxisNodeInstance();
     if (fb_axis_node_tmp_ != nullptr)
       node->setBasicParams(fb_axis_node_tmp_, mcMoveSupMode,
-                           fb_axis_node_tmp_->getPosition(),
+                           current_pos + fb_axis_node_tmp_->getPosition(),
                            fb_axis_node_tmp_->getVelocity(),
                            fb_axis_node_tmp_->getAcceleration(),
                            fb_axis_node_tmp_->getDeceleration(),

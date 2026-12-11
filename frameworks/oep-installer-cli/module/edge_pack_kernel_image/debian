@@ -58,8 +58,8 @@ debian_25_install_edge_pack_kernel_image () {
         return 3
       }
     }
-    ensure_grub_set_default_entry "$version"
-    ensure_grub_set_kernel_args GRUB_CMDLINE_LINUX "${cmdline[@]}"
+    ensure_grub_set_default_entry ep "$version"
+    ensure_grub_set_kernel_args ep GRUB_CMDLINE_LINUX "${cmdline[@]}"
 
     # schedule reboot
     configure_reboot

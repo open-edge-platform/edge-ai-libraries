@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-FROM intel/omix:0.1.0-devel-ubuntu24.04 AS builder
+FROM intel/omix:0.5.0-devel-ubuntu24.04 AS builder
 
 ARG http_proxy
 ARG https_proxy
@@ -38,16 +38,28 @@ RUN python3 -m venv ${VIRTUAL_ENV}
 ARG UV_VERSION=0.13.9
 RUN pip install --no-cache-dir "uv==${UV_VERSION}"
 
-# --- torch MUST match the runtime base (2.11.0+xpu) so SyclExtension .so files link
+# --- torch MUST match the runtime base (2.15.0+xpu) so SyclExtension .so files link
 #     against the same libtorch ABI the runtime ships (rpath $ORIGIN/../../torch/lib) ---
 RUN --mount=type=cache,target=/root/.cache/uv \
     pip install --upgrade pip wheel setuptools && \
-    uv pip install torch==2.12.0+xpu torchaudio torchvision \
+    uv pip install torch==2.15.0+xpu torchaudio torchvision \
         --index-url https://download.pytorch.org/whl/xpu
 
 COPY . /src/kvweave
 
 RUN mkdir -p ${WHEELS}
+
+# GPUs the XPU kernels are compiled ahead of time for (ocloc device names):
+# Panther Lake (Arc B390), BMG-G21 (Arc B580 / Pro B60), BMG-G31 (Arc Pro B70).
+# Other GPUs still work through the generic SPIR-V image (JIT on first use).
+# Pass --build-arg KVWEAVE_XPU_AOT= for a SPIR-V-only (faster to build) image.
+ARG KVWEAVE_XPU_AOT=ptl,bmg,bmg-g31
+
+# setvars.sh puts the base image's own oneAPI runtime (libur_loader, ...) first on
+# LD_LIBRARY_PATH. It does not match the libsycl.so.9 that the torch wheel installs into the
+# venv, so `import torch` fails ("undefined symbol: urKernelSetArgLocal" with omix 0.5.0,
+# urGraphGetIdExp / urDeviceWaitExp with the older bases). After sourcing it, the venv's lib
+# directory goes back in front.
 
 # 1a Build KVWeave wheel
 RUN cp -r /src/kvweave /tmp/kvweave_quant_build
@@ -55,14 +67,15 @@ WORKDIR /tmp/kvweave_quant_build
 RUN --mount=type=cache,target=/root/.cache/uv \
     set -eo pipefail && \
     source /opt/intel/oneapi/setvars.sh --force && \
-    KVWEAVE_XPU=1 KVWEAVE_COMPILER=icpx pip wheel --no-build-isolation --no-deps . -w ${WHEELS} && \
+    export LD_LIBRARY_PATH="${VIRTUAL_ENV}/lib:${LD_LIBRARY_PATH}" && \
+    KVWEAVE_XPU=1 KVWEAVE_XPU_AOT="${KVWEAVE_XPU_AOT}" KVWEAVE_COMPILER=icpx pip wheel --no-build-isolation --no-deps . -w ${WHEELS} && \
     rm -rf build
 
 # 1b Build LMCache wheel
 # The tag is verified against a pinned commit SHA so a moved/re-tagged
 # upstream ref cannot silently change what gets built and patched.
-ARG LMCACHE_REF=v0.5.5
-ARG LMCACHE_COMMIT=05a013b29da78cf2321b9b46ec5039dde2fb0bb0
+ARG LMCACHE_REF=v0.5.9
+ARG LMCACHE_COMMIT=1f3b3a4732d912fb91d93828f83f2e374a234671
 RUN git clone --branch "${LMCACHE_REF}" https://github.com/LMCache/LMCache.git /src/LMCache && \
     actual="$(git -C /src/LMCache rev-parse HEAD)" && \
     if [ "${actual}" != "${LMCACHE_COMMIT}" ]; then \
@@ -73,16 +86,16 @@ WORKDIR /src/LMCache
 RUN --mount=type=cache,target=/root/.cache/uv \
     set -eo pipefail && \
     source /opt/intel/oneapi/setvars.sh --force && \
+    export LD_LIBRARY_PATH="${VIRTUAL_ENV}/lib:${LD_LIBRARY_PATH}" && \
     uv  pip install -r requirements/common.txt && \
-    uv  pip install grpcio-tools && \
-    git apply /src/kvweave/integration/lmcache/patches/lmcache-mp-hybrid.patch && \
-    git apply /src/kvweave/integration/lmcache/patches/lmcache-v0.5.5-mp-hybrid-to-kvweave.patch && \
+    uv  pip install "grpcio==1.78.0" "grpcio-tools==1.78.0" "protobuf>=6.31.1,<7" && \
+    git apply /src/kvweave/integration/lmcache/patches/lmcache-v0.5.9-to-kvweave.patch && \
     BUILD_WITH_SYCL=1 pip wheel --no-build-isolation --no-deps . -w ${WHEELS} && \
     rm -rf build
 
 RUN ls -la ${WHEELS}/
 
-FROM vllm/vllm-openai-xpu:v0.26.0
+FROM vllm/vllm-openai-xpu:v0.34.0
 
 ARG http_proxy
 ARG https_proxy
@@ -107,8 +120,9 @@ ENV PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/xpu" \
     MAX_MODEL_LEN=8192 \
     DTYPE=float16 \
     QUANTIZATION=fp8 \
+    KV_CACHE_DTYPE=auto \
     DEBUG=False \
-    LMCACHE_MP_HOST=tcp://localhost \
+    LMCACHE_MP_HOST=grpc://127.0.0.1 \
     LMCACHE_MP_PORT=6555 \
     LMCACHE_MP_HTTP_PORT=8090 \
     LMCACHE_MP_HTTP_HOST=127.0.0.1 \
@@ -124,6 +138,7 @@ ENV PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/xpu" \
     LMCACHE_MP_TRANSFER_MODE=engine_driven \
     LMCACHE_MP_L1_KVWEAVE_QUANT=1 \
     LMCACHE_MP_KVWEAVE_QUANT_DEVICE=xpu \
+    LMCACHE_MP_KVWEAVE_NUM_THREADS=4 \
     LMCACHE_MP_KVWEAVE_QBIT=4 \
     LMCACHE_MP_KVWEAVE_SCALING_METHOD=per_channel \
     LMCACHE_MP_KVWEAVE_RH=1 \
@@ -131,15 +146,13 @@ ENV PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/xpu" \
     LMCACHE_MP_KVWEAVE_PRECOND=1 \
     LMCACHE_MP_KVWEAVE_LINEAR_QUANT_ENABLED=1 \
     LMCACHE_MP_KVWEAVE_LINEAR_MAX_SIZE_RATIO=1.20 \
-    LMCACHE_MP_KVWEAVE_LINEAR_RH=1 \
-    LMCACHE_MP_KVWEAVE_LINEAR_ASYM=1 \
+    LMCACHE_MP_KVWEAVE_LINEAR_ASYM=0 \
     LMCACHE_MP_KVWEAVE_CONV_QUANT_ENABLED=1 \
     LMCACHE_MP_KVWEAVE_CONV_SCALING_METHOD=per_token \
-    LMCACHE_MP_KVWEAVE_CONV_RH=1 \
     LMCACHE_MP_KVWEAVE_CONV_QBIT=4 \
     LMCACHE_MP_KVWEAVE_SSM_QUANT_ENABLED=1 \
     LMCACHE_MP_KVWEAVE_SSM_SCALING_METHOD=per_token \
-    LMCACHE_MP_KVWEAVE_SSM_RH=1 \
+    LMCACHE_MP_KVWEAVE_SSM_CODEC=default \
     LMCACHE_MP_KVWEAVE_SSM_QBIT=4
 
 WORKDIR /opt/kvweave
@@ -153,7 +166,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     pip install --no-deps /wheels/kvweave*.whl && \
     pip install --no-deps /wheels/lmcache*.whl && \
     pip install -r /opt/kvweave/LMCache/requirements/common.txt && \
-    pip install grpcio-tools 
+    pip install "grpcio==1.78.0" "grpcio-tools==1.78.0" "protobuf>=6.31.1,<7"
 
 RUN cat <<'EOF' > /usr/local/bin/start-lmcache-vllm.sh
 #!/usr/bin/env bash
@@ -172,6 +185,7 @@ if block_size_output="$(python3 /opt/kvweave/kvweave/tests/calc_vllm_block_size.
     --tp-size "${TP:-1}" \
     --block-size "${VLLM_INITIAL_BLOCK_SIZE:-64}" \
     --ma-mode align \
+    --kv-cache-dtype "${KV_CACHE_DTYPE:-auto}" \
     --enable-prefix-caching)"; then
     block_size="$(printf '%s\n' "${block_size_output}" \
         | awk -F': ' '/^vLLM block size[[:space:]]*:/ {print $2}' \
@@ -207,6 +221,10 @@ lmcache_args=(
     --chunk-size "${lmcache_chunk_size}"
     --supported-transfer-mode "${LMCACHE_MP_SUPPORTED_TRANSFER_MODE:-auto}"
     --shm-name "${LMCACHE_MP_SHM_NAME:-lmcache_l1_pool_server}"
+    # Always allocate the whole L1 pool up front. A lazily allocated L1 cannot be shared
+    # with the workers, so LMCache would silently disable the SHM engine-driven transport
+    # and fall back to inline transfers.
+    --no-l1-use-lazy
 )
 l2_enable="${LMCACHE_MP_L2_ENABLE:-true}"
 if [[ "${l2_enable,,}" == "true" ]]; then
@@ -219,6 +237,42 @@ if [[ "${debug_enabled,,}" == "true" ]]; then
     vllm_env+=(VLLM_SERVER_DEV_MODE=1)
 fi
 
+kv_cache_memory_args=()
+if [[ -n "${KV_CACHE_MEMORY_BYTES:-}" ]]; then
+    kv_cache_memory_args+=(--kv-cache-memory-bytes "${KV_CACHE_MEMORY_BYTES}G")
+fi
+
+# SSM_CODEC=svd with SVD_WEIGHTS=diag needs a weight table.  Use WEIGHTS_PATH or a bundled table when there is one; otherwise generate
+# one from the served model and the corpus in GDN_CALIBRATION_CORPUS (once; it is reused on restarts so that stored payloads stay
+# decodable) before any server starts, and abort with a clear message when there is no corpus.
+if [[ "${LMCACHE_MP_KVWEAVE_SSM_CODEC:-default}" == "svd" && "${LMCACHE_MP_KVWEAVE_SSM_SVD_WEIGHTS:-diag}" == "diag" ]]; then
+    if [[ -n "${LMCACHE_MP_KVWEAVE_SSM_SVD_WEIGHTS_PATH:-}" ]]; then
+        if [[ ! -f "${LMCACHE_MP_KVWEAVE_SSM_SVD_WEIGHTS_PATH}" ]]; then
+            echo "ERROR: LMCACHE_MP_KVWEAVE_SSM_SVD_WEIGHTS_PATH does not exist: ${LMCACHE_MP_KVWEAVE_SSM_SVD_WEIGHTS_PATH}" >&2
+            exit 1
+        fi
+    elif ! python3 -c "import os,sys; from kvweave.gdn.weights import default_table_path; sys.exit(0 if os.path.isfile(default_table_path()) else 1)"; then
+        gdn_table="${GDN_TABLE_DIR:-/gdn_tables}/$(basename "${MODEL}" | tr 'A-Z' 'a-z')_diag_eps0.01.pt"
+        if [[ ! -f "${gdn_table}" ]]; then
+            if [[ -z "${GDN_CALIBRATION_CORPUS:-}" || -z "$(ls -A "${GDN_CALIBRATION_CORPUS}" 2>/dev/null)" ]]; then
+                echo "ERROR: SSM_CODEC=svd with SVD_WEIGHTS=diag needs a weight table for ${MODEL}, but none was found" \
+                     "and GDN_CALIBRATION_CORPUS is unset or empty (${GDN_CALIBRATION_CORPUS:-<unset>})." >&2
+                echo "       Set GDN_CALIBRATION_CORPUS to a directory of .txt/.md/.jsonl documents, or set" \
+                     "LMCACHE_MP_KVWEAVE_SSM_SVD_WEIGHTS_PATH, or use LMCACHE_MP_KVWEAVE_SSM_SVD_WEIGHTS=none." >&2
+                exit 1
+            fi
+            echo "No weight table for ${MODEL}; generating ${gdn_table} from ${GDN_CALIBRATION_CORPUS} (takes minutes)"
+            # shellcheck disable=SC2086
+            python3 -m kvweave.gdn.calibrate --model "${MODEL}" --corpus "${GDN_CALIBRATION_CORPUS}" \
+                --out "${gdn_table}" --eps 0.01 ${GDN_CALIBRATION_ARGS:-}
+        fi
+        export LMCACHE_MP_KVWEAVE_SSM_SVD_WEIGHTS_PATH="${gdn_table}"
+        echo "Using weight table ${gdn_table}"
+    fi
+fi
+
+# Remove a stale pool file: with --ipc=host the container shares the host's /dev/shm.
+rm -f "/dev/shm/${LMCACHE_MP_SHM_NAME:-lmcache_l1_pool_server}" 2>/dev/null || true
 LMCACHE_LOG_LEVEL="${LMCACHE_LOG_LEVEL:-INFO}" \
 lmcache server "${lmcache_args[@]}" &
 lmcache_pid=$!
@@ -260,8 +314,10 @@ exec env \
         --max_model_len "${MAX_MODEL_LEN:-8192}" \
         -tp="${TP:-1}" \
         --quantization "${QUANTIZATION:-fp8}" \
+        --kv-cache-dtype "${KV_CACHE_DTYPE:-auto}" \
+        "${kv_cache_memory_args[@]}" \
         --served-model-name "${SERVE:-Qwen3.5-9B}" \
-        --kv-transfer-config "{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"${LMCACHE_MP_HOST:-tcp://localhost}\",\"lmcache.mp.port\":${LMCACHE_MP_PORT:-6555}}}"
+        --kv-transfer-config "{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"${LMCACHE_MP_HOST:-grpc://127.0.0.1}\",\"lmcache.mp.port\":${LMCACHE_MP_PORT:-6555},\"lmcache.mp.use_vmm_api\":false}}"
 EOF
 
 RUN chmod +x /usr/local/bin/start-lmcache-vllm.sh

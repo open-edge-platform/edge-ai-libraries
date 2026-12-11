@@ -2,166 +2,127 @@
 configure_intel_edge_graphics_driver () {
   driver_name=iegd
   workspace="$(ensure_project_path)/intel-edge-graphics-driver"
-  version=v1.0.0-alpha.1
+  version=v1.0.0-alpha.2
   repository="https://github.com/intel/intel-edge-graphics-driver.git"
 }
 
-configure_intel_edge_graphics_driver_scripts () {
+# run as root
+configure_intel_edge_graphics_driver_service_port_scan () {
   local BDF="$(lspci -D -d 8086::0300 -n | cut -f1 -d' ' || true)"
-  [ -n "$BDF" ] || {
-    echo "Failed to locate display adapter" >&2
-    return 3
+  local driver="$(lspci -v -n -s "$BDF" | grep -F "Kernel driver in use:" | cut -f2 -d: | tr -d ' ')"
+  if [[ "$driver" != "$driver_name" && -n "$driver" ]]; then
+    echo "$driver_name-port-scan: iGPU occupied by $driver" >&2
+    return 1
+  fi
+
+  local ko="$workspace/$driver_name.ko"
+  [ -f "$ko" ] || {
+    echo "$driver_name-port-scan: $ko not found" >&2
+    return 1
   }
-  local DEV="/sys/bus/pci/devices/$BDF"
-  local DRIVER="$(lspci -v -n -s "$BDF" | grep -F "Kernel driver in use:" | cut -f2 -d: | tr -d ' ')"
-  [ "$DRIVER" != "$driver_name" ] || {
-    echo "$driver_name is bound already. Unbind it and rerun $installer_name resume" >&2
-    return 3
-  }
-  local restore_script="$(readlink -f ./restore-dd.sh)"
 
-  cat > validate.sh <<EOF
-#!/bin/bash
-driver_name="$driver_name"
-BDF="$BDF"
-DEV="$DEV"
-DRIVER="$DRIVER"
+  local name line prev
+  for name in "$@"; do
+    echo "insmod $driver_name display0=$name,0.0,0,60" >&2
 
-$(declare -f configure_intel_edge_graphics_driver_bind)
-$(declare -f configure_intel_edge_graphics_driver_bind_fbcon)
-$(declare -f validate_intel_edge_graphics_driver)
-$(declare -f ensure_parse_option)
+    rmmod -f $driver_name 2> /dev/null || true
 
-systemctl stop restore-display-driver 2>/dev/null || true
-systemd-run --quiet --collect --unit=restore-display-driver \\
-  bash -c 'cli=\$1 me=\$2 pg=\$3 restore=\$4
-    while kill -0 "\$cli" 2>/dev/null && kill -0 "\$me" 2>/dev/null; do sleep 1; done
-    if kill -0 "\$me" 2>/dev/null; then
-      kill -TERM -- "-\$pg" 2>/dev/null; sleep 2; kill -KILL -- "-\$pg" 2>/dev/null
+    prev="$(dmesg | awk -F'[][]|:' -v drv="$driver_name" -v ts=0 '{gsub(/[ \t]/,"")}$3==drv{ts=$2*1}END{print ts}' || echo 0)"
+    
+    insmod "$ko" "display0=$name,0,0,0,60"
+
+    case "$name" in
+    DP*) sleep 5 ;;
+    HDMI*) sleep 2 ;;
+    esac
+
+    if dmesg | awk -F'[][]|:' -v name="$name" -v drv="$driver_name" -v prev="${prev:-0}" '
+      BEGIN { display=0;device=0;driver=0;gmbus=1;training=(name~/DP/?0:1) }
+      { gsub(/[ \t]/,"") }
+      $3==drv && $2*1>prev*1 {
+        if (/Displayinitializationcomplete/) display=1
+        if (/Deviceinitializedsuccessfully/) device=1
+        if (/Driverloadedsuccessfully/) driver=1
+        if (/GMBUS/ && /failed|timedout/) gmbus=0
+        if (/DPlinktrainingcomplete/) training=1
+      }
+      END{exit(display&&device&&driver&&gmbus&&training?0:1)}
+    '; then
+      echo "$driver_name configured" >&2
+      return 0
     fi
-    exec "\$restore" >>/tmp/iegd-restore.log 2>&1' \\
-  watchdog "\$PPID" "\$\$" "\$(ps -o pgid= -p \$\$ | tr -d ' ')" "$restore_script"
-
-rc=0
-configure_intel_edge_graphics_driver_bind || rc=\$?
-[ \$rc -eq 0 ] && validate_intel_edge_graphics_driver "\$@"
-EOF
-  chmod a+rx validate.sh
-
-  cat > ./restore-dd.sh <<EOF
-#!/bin/bash
-$(declare -f configure_intel_edge_graphics_driver_bind_fbcon)
-cur="\$( [ -e "$DEV/driver" ] && basename "\$(readlink "$DEV/driver")" )"
-if [ "\$cur" != "$DRIVER" ]; then
-  [ -n "\$cur" ] && echo "$BDF" > "$DEV/driver/unbind"
-  rmmod $driver_name 2>/dev/null
-  echo 1 > "$DEV/reset" 2>/dev/null           # reset while unbound
-  echo "$DRIVER" > "$DEV/driver_override"
-  modprobe --ignore-install $DRIVER
-  echo "$BDF" > /sys/bus/pci/drivers_probe
-  echo > "$DEV/driver_override"
-fi
-
-# wait for xe's framebuffer to appear
-for i in \$(seq 1 20); do grep -q . /proc/fb && break; sleep 0.5; done
-
-configure_intel_edge_graphics_driver_bind_fbcon 1
-
-# repaint on the active VT (watchdog has no tty)
-vt=\$(cat /sys/class/tty/tty0/active 2>/dev/null); vt=\${vt:-tty1}
-TERM=linux setupcon --force < /dev/\$vt > /dev/\$vt 2>&1 || true
-n=\${vt#tty}; chvt \$(( n == 1 ? 2 : 1 )) 2>/dev/null; chvt \$n 2>/dev/null || true
-EOF
-  chmod a+rx ./restore-dd.sh
+  done
+  echo "no usable display port and proto found" >&2
+  return 1
 }
 
-verify_intel_edge_graphics_driver_build () {
-  local f
-  for f in $driver_name.ko validate.sh restore-dd.sh; do
-    [ -e "$workspace"/$f ] || {
-      echo "Missing $f" >&2
+configure_intel_edge_graphics_driver_service () {
+  cat > "$workspace"/$driver_name-port-scan.sh <<EOF
+#!/bin/bash
+$(declare -f configure_intel_edge_graphics_driver_service_port_scan)
+workspace="$workspace"
+driver_name=$driver_name
+[ \${#@} -gt 0 ] || set -- {HDMI,DP}-{0..1} {DP,DP_USBC}-{2..3} 
+configure_intel_edge_graphics_driver_service_port_scan "\$@"
+EOF
+  chmod a+rx "$workspace"/$driver_name-port-scan.sh
+
+  ensure_sudo tee /etc/systemd/system/$driver_name-port-scan.service > /dev/null <<EOF
+[Unit]
+Description=$driver_name port scan
+After=systemd-udev-trigger.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/udevadm settle
+ExecStart=-$workspace/$driver_name-port-scan.sh
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  ensure_sudo systemctl daemon-reload
+  ensure_sudo systemctl enable $driver_name-port-scan.service
+}
+
+configure_intel_edge_graphics_driver_firmware () {
+  local fw
+  ensure_sudo mkdir -p /lib/firmware/$driver_name
+  for fw in /lib/firmware/{i915,xe}/*.bin{,.zst,.xz}; do
+    [ -f "$fw" ] || continue
+    ensure_sudo ln -sfn "$fw" /lib/firmware/$driver_name/${fw##*/} || { 
+      echo "Failed to create symlink for $fw" >&2
       return 1
     }
   done
 }
 
-# run as root
-validate_intel_edge_graphics_driver () {
-  echo "@@STEP Running iegd_info_test"
-  echo "./test/iegd_info_test"
-  ./test/iegd_info_test || return 3
-
-  echo "@@STEP Running iegd_mode_test"
-  echo "./test/iegd_mode_test"
-  ./test/iegd_mode_test || return 3
-
-  echo "@@STEP Running display_image_copy_bmp"
-  echo "./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp"
-  ./test/display-test/display_image_copy_bmp ./test/display-test/cat.bmp || return 3
-  sleep 1
-
-  echo "@@STEP Running play_intel_animation"
-  echo "./test/display-test/play_intel_animation"
-  ./test/display-test/play_intel_animation || return 3
-
-  if ensure_parse_option --igt "$@"; then
-    echo "@@STEP Running iegd-igt"
-    echo "./test/iegd-igt/run-tests.sh"
-    rc=0
-    timeout --foreground -k 10s 10m ./test/iegd-igt/run-tests.sh || rc=$?
-    ./test/iegd-igt/run-tests.sh -s
-    [ $rc -eq 0 ] || return $rc
-  fi
-}
-
-# run as root
-configure_intel_edge_graphics_driver_bind_fbcon () {
-  local v
-  [ "$1" -eq 0 ] || grep -q . /proc/fb || return 0
-  for v in /sys/class/vtconsole/vtcon*; do
-    grep -q "frame buffer" "$v/name" && echo "$1" >  "$v/bind"
-  done
-}
-
-# run as root
-configure_intel_edge_graphics_driver_bind () {
-  echo "@@STEP Switching to $driver_name"
-
-  # release fb console, screen goes dark
-  configure_intel_edge_graphics_driver_bind_fbcon 0
-  sleep 1
-
-  # unbind current display driver
-  echo "$BDF" > "$DEV/driver/unbind"
-
-  # bind driver
-  if ! { rmmod $driver_name > /dev/null 2>&1 || true; insmod ./$driver_name.ko; }; then
-    echo "insmod failed" >&2
-    dmesg | tail -20 >&2
+verify_intel_edge_graphics_driver_build () {
+  [ -e "$workspace"/$driver_name.ko ] || {
+    echo "Missing $driver_name build" >&2
     return 1
-  fi
-
-  echo $driver_name > "$DEV/driver_override"
-  echo "$BDF" > /sys/bus/pci/drivers_probe
-
-  local i bound=0
-  for i in $(seq 1 10); do            # give async probe up to 10 s
-    [ "$([ -e "$DEV/driver" ] && basename "$(readlink "$DEV/driver")" || echo none)" != $driver_name ] || { bound=1; break; }
-    sleep 1
-  done
-
-  if [ $bound -eq 0 ]; then
-    echo "Failed to bound to $driver_name" >&2
-    dmesg | tail -30 >&2
+  }
+  [ -e "$workspace"/test/iegd_mm_benchmark ] || {
+    echo "Missing $driver_name benchmark build" >&2
     return 1
-  fi
-
-  configure_intel_edge_graphics_driver_bind_fbcon 1
-  sleep 1
-
-  # restore Ubuntu's font and keymap
-  grep -q . /proc/fb && {
-    setupcon --force 2>/dev/null
-    clear
-  } || true
+  }
+  local fw
+  for fw in /lib/firmware/$driver_name/*.bin{,.zst,.xz}; do
+    [ -f "$fw" ] || continue
+    return 0
+  done
+  echo "Missing $driver_name firmware" >&2
+  return 1
 }
+
+verify_intel_edge_graphics_driver_bound () {
+  local BDF="$(lspci -D -d 8086::0300 -n | cut -f1 -d' ' || true)"
+  [ -n "$BDF" ] || {
+    echo "Failed to locate any display device" >&2
+    return 3
+  }
+  local driver="$(lspci -v -n -s "$BDF" | grep -F "Kernel driver in use:" | cut -f2 -d: | tr -d ' ')"
+  [[ "$driver" = "$driver_name" || -z "$driver" ]]
+}
+
