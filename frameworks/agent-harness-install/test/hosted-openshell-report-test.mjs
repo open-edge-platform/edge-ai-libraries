@@ -5,10 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import vm from "node:vm";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {buildSummary, candidatePins, discoverOpenShellRelease, githubHeaders, githubRequest, publishOpenShellUpgrade, retryAcceptanceCleanup, runStage, stages, writeDiscoveryOutput} from "./hosted-openshell-report.mjs";
+import {buildSummary, candidatePins, collectInferenceDiagnostics, discoverOpenShellRelease, githubHeaders, githubRequest, publishOpenShellUpgrade, retryAcceptanceCleanup, runStage, stages, writeDiscoveryOutput} from "./hosted-openshell-report.mjs";
 
 test("GitHub public-read headers omit Authorization without a token", () => {
   assert.equal(Object.hasOwn(githubHeaders(undefined), "Authorization"), false);
@@ -343,36 +342,47 @@ for (const scenario of [
   });
 }
 
-test("hosted provider diagnostic compares thinking settings with synthetic tool requests", async () => {
-  const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
-  const match=/hosted_agent_provider_diagnostic\(\) \{[\s\S]*?node - "\$HARNESS_IR_PORT" "\$HARNESS_LLM_MODEL" <<'JS'\n([\s\S]*?)\nJS/.exec(source);
-  assert.ok(match,"Missing hosted provider diagnostic");
-  const requests=[],lines=[];
-  const context={process:{argv:["node","-","8010","fixture-model"]},AbortSignal,Date,
-    console:{log:line=>lines.push(JSON.parse(line)),error:line=>assert.fail(line)},
-    fetch:async (url,options)=>{
-      requests.push({url,body:JSON.parse(options.body),signal:options.signal});
-      return {ok:true,status:200,json:async()=>({choices:[{finish_reason:"tool_calls",message:{tool_calls:[{}]}}],usage:{completion_tokens:10}})};
-    }};
-  await vm.runInNewContext(match[1],context);
-  assert.equal(requests.length,2);
-  assert.equal(requests[0].url,"http://127.0.0.1:8010/v1/chat/completions");
-  assert.equal(requests[0].body.model,"fixture-model");
-  assert.equal(requests[0].body.tools[0].function.name,"report_result");
-  assert.equal(requests[0].body.chat_template_kwargs,undefined);
-  assert.equal(requests[1].body.chat_template_kwargs.enable_thinking,false);
-  assert.deepEqual(lines.map(line=>line.toolCalls),[1,1]);
-  const failures=[];
-  let attempt=0;
-  const failedContext={...context,console:{log:line=>failures.push(JSON.parse(line)),error:line=>assert.fail(line)},
-    fetch:async ()=>{if(attempt++===0)return {ok:false,status:503};throw new TypeError("sensitive response detail");}};
-  await vm.runInNewContext(match[1],failedContext);
-  assert.equal(failures[0].status,503);
-  assert.equal(failures[1].error,"TypeError");
-  assert.doesNotMatch(JSON.stringify(failures),/sensitive response detail/);
+test("inference diagnostics retain bounded categories without logs or secrets", context => {
+  const {directory}=fixture(context), calls=[];
+  const execute=(command,args,options)=>{
+    calls.push({command,args,options});
+    if(args[0]==="inspect") return {status:0,stdout:JSON.stringify({Running:true,OOMKilled:false,ExitCode:0,Secret:"NEVER_EXPORT"})};
+    if(args[0]==="stats") return {status:0,stdout:JSON.stringify({CPUPerc:"12.3%",MemPerc:"4.5%",PIDs:"7"})};
+    return {status:0,stdout:"2026-12-11T00:00:00Z error timeout NEVER_EXPORT\n2026-12-11T00:00:01Z HTTP 503 rate limit\n"};
+  };
+  collectInferenceDiagnostics(directory,"baseline",{execute,environment:{}});
+  const text=fs.readFileSync(path.join(directory,"inference-baseline.json"),"utf8"),data=JSON.parse(text);
+  assert.doesNotMatch(text,/NEVER_EXPORT|HTTP 503/);
+  assert.equal(data.services.router.logs.counts.timeout,1);
+  assert.equal(data.services.router.logs.counts.rateLimit,1);
+  assert.equal(data.services.router.logs.counts.serverError,1);
+  assert.equal(data.services.router.logs.lastSeen.timeout,"2026-12-11T00:00:00Z");
+  assert.equal(data.services.modelServer.stats.cpuPercent,12.3);
+  assert.equal(data.services.modelServer.stats.pids,7);
+  assert.equal(calls.length,6);
+  assert.ok(calls.every(call=>call.command==="docker" && ["inspect","stats","logs"].includes(call.args[0])));
+  assert.ok(calls.every(call=>call.options.timeout===15000 && call.options.maxBuffer===2*1024*1024));
+  assert.throws(()=>collectInferenceDiagnostics(directory,"../unsafe",{execute,environment:{}}),/Invalid inference diagnostics label/);
 });
 
-test("agent timeout remains a failure when hosted diagnostics run", {skip: process.platform !== "linux"}, context => {
+test("inference diagnostics record unavailable Docker data without leaking errors", context => {
+  const {directory}=fixture(context);
+  collectInferenceDiagnostics(directory,"failed",{execute:()=>({status:1,stderr:"SECRET_EXCEPTION"}),environment:{}});
+  const text=fs.readFileSync(path.join(directory,"inference-failed.json"),"utf8"),data=JSON.parse(text);
+  assert.doesNotMatch(text,/SECRET_EXCEPTION/);
+  assert.deepEqual(data.services.router,{state:null,stats:null,logs:null});
+  assert.deepEqual(data.services.modelServer,{state:null,stats:null,logs:null});
+});
+
+test("hosted workflow captures inference diagnostics before cleanup", () => {
+  const workflow=fs.readFileSync(fileURLToPath(new URL("../../../.github/workflows/agent-harness-openshell-hosted.yml",import.meta.url)),"utf8");
+  const baseline=workflow.indexOf("name: Capture inference baseline"),integration=workflow.indexOf("name: Run existing live acceptance suite"),
+    after=workflow.indexOf("name: Capture inference diagnostics before cleanup"),uninstall=workflow.indexOf("name: Uninstall owned runtime and verify removal");
+  assert.ok(baseline>=0 && baseline<integration && integration<after && after<uninstall);
+  assert.match(workflow.slice(after,uninstall),/always\(\).*steps\.prepare\.outcome == 'success'/);
+});
+
+test("agent timeout remains a failure when inference diagnostics run", {skip: process.platform !== "linux"}, context => {
   const {directory}=fixture(context);
   const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
   const match=/^egress_agent_attempt\(\) \{[\s\S]*?^\}/m.exec(source);
@@ -380,10 +390,11 @@ test("agent timeout remains a failure when hosted diagnostics run", {skip: proce
   const shell=`set -euo pipefail
 TEST_ROOT="$1"
 exec_in() { return 124; }
-hosted_agent_provider_diagnostic() { printf 'diagnostic invoked\\n'; return 1; }
+hosted_capture_inference_diagnostics() { printf 'diagnostic invoked\\n'; return 1; }
 ${match[0]}
 egress_agent_attempt http://fixture.invalid denied`;
   const result=spawnSync("bash",["-c",shell,"diagnostic-test",directory],{encoding:"utf8"});
+  assert.doesNotMatch(match[0],/hosted_agent_provider_diagnostic|\/v1\/chat\/completions/);
   assert.equal(result.status,1);
   assert.match(result.stdout,/diagnostic invoked/);
   assert.match(result.stderr,/OpenClaw agent tool invocation failed \(exit 124\)/);

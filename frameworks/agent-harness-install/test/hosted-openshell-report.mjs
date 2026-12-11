@@ -174,6 +174,66 @@ export function sampleResources(directory) {
   return {usedMemoryBytes, usedDiskBytes: (disk.blocks - disk.bfree) * disk.bsize};
 }
 
+export function collectInferenceDiagnostics(directory, label, {execute = spawnSync, environment = process.env} = {}) {
+  if (!/^[a-z0-9-]{1,48}$/.test(label)) throw Error("Invalid inference diagnostics label");
+  const categories = {
+    timeout: /\b(?:timeout|timed out|deadline exceeded)\b/i,
+    rateLimit: /\b429\b|rate.?limit|too many requests/i,
+    serverError: /\b5\d\d\b/,
+    cancelled: /\bcancel(?:led|ed|lation)?\b/i,
+    memory: /out.of.memory|cannot allocate memory|oom.?kill/i,
+    error: /\b(?:error|exception|fatal)\b/i,
+    warning: /\b(?:warning|warn)\b/i
+  };
+  const command = args => {
+    const result = execute("docker", args, {encoding: "utf8", timeout: 15000, maxBuffer: 2 * 1024 * 1024});
+    if (result.error || result.status !== 0) return null;
+    return `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  };
+  const percent = value => {
+    const match = /^(\d+(?:\.\d+)?)%$/.exec(value ?? "");
+    return match ? Number(match[1]) : null;
+  };
+  const services = {};
+  for (const [service, name] of [
+    ["router", environment.HARNESS_IR_CONTAINER || "agent-harness-install-ir"],
+    ["modelServer", environment.HARNESS_OVMS_CONTAINER || "agent-harness-install-ovms"]
+  ]) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) throw Error("Invalid inference container name");
+    const stateText = command(["inspect", "--format", "{{json .State}}", name]);
+    const statsText = command(["stats", "--no-stream", "--format", "{{json .}}", name]);
+    const logText = command(["logs", "--tail", "2000", "--timestamps", name]);
+    let state = null, stats = null;
+    try {
+      const item = JSON.parse(stateText);
+      state = {running: typeof item.Running === "boolean" ? item.Running : null,
+        oomKilled: typeof item.OOMKilled === "boolean" ? item.OOMKilled : null,
+        exitCode: Number.isInteger(item.ExitCode) ? item.ExitCode : null};
+    } catch { state = null; }
+    try {
+      const item = JSON.parse(statsText);
+      stats = {cpuPercent: percent(item.CPUPerc), memoryPercent: percent(item.MemPerc),
+        pids: /^\d+$/.test(item.PIDs ?? "") ? Number(item.PIDs) : null};
+    } catch { stats = null; }
+    let logs = null;
+    if (logText !== null) {
+      const lines = logText.split(/\r?\n/).filter(Boolean);
+      const counts = Object.fromEntries(Object.keys(categories).map(key => [key, 0]));
+      const lastSeen = {};
+      for (const line of lines) for (const [key, pattern] of Object.entries(categories)) {
+        if (!pattern.test(line)) continue;
+        counts[key]++;
+        const timestamp = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s/.exec(line)?.[1];
+        if (timestamp) lastSeen[key] = timestamp;
+      }
+      logs = {sampledLines: lines.length, counts, lastSeen};
+    }
+    services[service] = {state, stats, logs};
+  }
+  fs.mkdirSync(directory, {recursive: true});
+  fs.writeFileSync(path.join(directory, `inference-${label}.json`), JSON.stringify({capturedAt: new Date().toISOString(), services}, null, 2));
+}
+
 export async function runStage(stage, directory, command, args) {
   if (!stages.includes(stage) || !command) throw Error("A known stage and executable are required");
   fs.mkdirSync(directory, {recursive: true});
@@ -297,6 +357,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     fs.writeFileSync(args[2], candidatePins(fs.readFileSync(args[2], "utf8"), args[0], args[1]));
   else if (operation === "cleanup" && args.length === 1)
     process.exitCode = retryAcceptanceCleanup(args[0]);
+  else if (operation === "inference-diagnostics" && args.length === 2)
+    collectInferenceDiagnostics(args[0], args[1]);
   else if (operation === "run" && args[2] === "--")
     process.exitCode = await runStage(args[0], args[1], args[3], args.slice(4));
   else if (operation === "summary" && args.length === 1) {
@@ -304,5 +366,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(markdown);
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
     process.exitCode = success ? 0 : 1;
-  } else throw Error("Usage: hosted-openshell-report.mjs metadata|summary <directory> OR cleanup <acceptance-state-name> OR run <stage> <directory> -- <executable> [args]");
+  } else throw Error("Usage: hosted-openshell-report.mjs metadata|summary <directory> OR inference-diagnostics <directory> <label> OR cleanup <acceptance-state-name> OR run <stage> <directory> -- <executable> [args]");
 }

@@ -438,31 +438,9 @@ ssrf_metadata_denied() {
     fi
   done
 }
-hosted_agent_provider_diagnostic() {
-  [[ "${GITHUB_ACTIONS:-}" == true && "${HOSTED_MODEL_REPO:-}" == 'OpenVINO/Qwen3-0.6B-int4-ov' ]] || return 0
-  node - "$HARNESS_IR_PORT" "$HARNESS_LLM_MODEL" <<'JS'
-const [port,model]=process.argv.slice(2);
-const endpoint=`http://127.0.0.1:${port}/v1/chat/completions`;
-async function diagnose() {
-  for (const disableThinking of [false,true]) {
-    const start=Date.now();
-    const request={model,messages:[{role:"user",content:"Call the report_result tool with the text hello."}],
-      tools:[{type:"function",function:{name:"report_result",description:"Report a result",parameters:{type:"object",properties:{text:{type:"string"}},required:["text"]}}}],
-      tool_choice:"auto",max_tokens:96,temperature:0,stream:false};
-    if (disableThinking) request.chat_template_kwargs={enable_thinking:false};
-    try {
-      const response=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(request),signal:AbortSignal.timeout(20000)});
-      if (!response.ok) {console.log(JSON.stringify({disableThinking,status:response.status,seconds:(Date.now()-start)/1000}));continue;}
-      const result=await response.json(),choice=result.choices?.[0];
-      console.log(JSON.stringify({disableThinking,status:response.status,seconds:(Date.now()-start)/1000,
-        finishReason:choice?.finish_reason??null,toolCalls:choice?.message?.tool_calls?.length??0,completionTokens:result.usage?.completion_tokens??null}));
-    } catch (error) {
-      console.log(JSON.stringify({disableThinking,error:error.name,seconds:(Date.now()-start)/1000}));
-    }
-  }
-}
-diagnose().catch(error=>{console.error(`Hosted provider diagnostic failed: ${error.name}`);process.exitCode=1;});
-JS
+hosted_capture_inference_diagnostics() {
+  [[ "${GITHUB_ACTIONS:-}" == true && -n "${HOSTED_REPORT_DIR:-}" ]] || return 0
+  node "$SCRIPT_DIR/test/hosted-openshell-report.mjs" inference-diagnostics "$HOSTED_REPORT_DIR" live35-failure || true
 }
 egress_agent_attempt() {
   local url="$1" expected="$2" token marker prompt result status agent_output agent_rc
@@ -478,7 +456,7 @@ egress_agent_attempt() {
     printf 'OpenClaw agent tool invocation failed (exit %s). stderr:\n' "$agent_rc" >&2
     cat "$TEST_ROOT/egress-agent-${token}.stderr" >&2
     printf 'stdout: %s\n' "$agent_output" >&2
-    hosted_agent_provider_diagnostic || true
+    hosted_capture_inference_diagnostics
     return 1
   fi
   if ! node -e '

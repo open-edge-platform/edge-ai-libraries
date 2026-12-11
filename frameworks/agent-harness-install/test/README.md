@@ -475,6 +475,14 @@ are taken every five seconds and at stage boundaries; short spikes can be
 missed. Whole-VM usage includes preinstalled software and unrelated services.
 Artifacts contain TAP, stage receipts and bounded resource inventories, not
 HOME directories, gateway certificates, full environment dumps or agent state.
+Best-effort `inference-baseline.json`, `inference-live35-failure.json` (when
+LIVE-35's agent invocation fails), and `inference-before-cleanup.json` capture
+router and model-server container state, instantaneous CPU/memory/PID counts,
+and categorized counts from up to 2,000 recent log lines. The categories are
+heuristic and can match unrelated numbers or text; missing data is `null`.
+No raw log messages, prompts, response bodies, or credentials are retained in
+these snapshots. They issue no inference requests and do not replace the live
+acceptance assertions.
 
 This workflow uses standard GitHub-hosted runners. Consult
 [GitHub's billing policy](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
