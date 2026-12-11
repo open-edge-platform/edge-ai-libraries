@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# chglog format (https://github.com/goreleaser/chglog)
+- semver: 0.1.0-dev
+  date: 2026-12-09T00:00:00Z
+  packager: Karol Puczynski <karol.puczynski@intel.com>
+  deb:
+    urgency: medium
+    distributions:
+      - unstable
+  changes:
+    - note: Initial release.
+    - note: Introduces power and thermal tuning capabilities for Intel edge platforms.

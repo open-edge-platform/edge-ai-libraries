@@ -1,0 +1,20 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: intel-edge-power-tuning
+Source: https://github.com/open-edge-platform/edge-ai-libraries
+
+Files: *
+Copyright: 2026 Intel Corporation
+License: Apache-2.0
+
+Files: usr/sbin/intel_lpmd usr/bin/intel_lpmd_* etc/intel_lpmd/* etc/dbus-1/system.d/org.freedesktop.intel_lpmd.conf
+Copyright: Intel Corporation
+License: GPL-2+
+ Bundled build of intel-lpmd (https://github.com/intel/intel-lpmd).
+ On Debian systems, the full text of the GNU General Public License version 2
+ can be found in /usr/share/common-licenses/GPL-2.
+
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ On Debian systems, the full text of the Apache License version 2.0 can be
+ found in /usr/share/common-licenses/Apache-2.0.

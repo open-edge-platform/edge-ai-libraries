@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# nfpm config (https://github.com/goreleaser/nfpm)
+name: intel-edge-power-tuning
+arch: amd64
+platform: linux
+version: 0.1.0
+release: dev
+section: utils
+priority: optional
+umask: 0o022
+maintainer: Karol Puczynski <karol.puczynski@intel.com>
+changelog: packaging/changelog.yaml
+description: |
+  Power and thermal tuning toolset for Intel edge platforms
+  Scripts and agent skills to set power/thermal profiles, monitor and
+  stress the platform. Bundles intel-lpmd.
+depends:
+  - thermald
+  - dbus
+  - "${SHLIBS}"
+recommends:
+  - stress-ng
+  - linux-tools-generic
+  - msr-tools
+provides:
+  - intel-lpmd
+conflicts:
+  - intel-lpmd
+replaces:
+  - intel-lpmd
+scripts:
+  postinstall: packaging/postinst
+  preremove: packaging/prerm
+  postremove: packaging/postrm
+contents:
+  - src: scripts/*.sh
+    dst: /opt/intel/edge/power-tuning/scripts/
+    file_info:
+      mode: 0755
+  - src: packaging/copyright
+    dst: /usr/share/doc/intel-edge-power-tuning/copyright
+    file_info:
+      mode: 0644
+  - src: .agents
+    dst: /opt/intel/edge/power-tuning/.agents
+    type: tree
+  - src: build/stage/usr
+    dst: /usr
+    type: tree
+  - src: build/stage/etc
+    dst: /etc
+    type: config|noreplace|tree

@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload
+	systemctl disable --now intel_lpmd.service
+fi
+
+exit 0
