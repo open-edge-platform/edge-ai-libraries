@@ -31,7 +31,7 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 bash test/installer-runtime-test.sh | tee installer-runtime.tap
 ```
 
-The outer suite currently reports 80 cases. Three are wrapper cases that run
+The outer suite currently reports 107 cases. Three are wrapper cases that run
 the managed-inference, lifecycle and model-default suites below. Their case
 counts must not be added to the outer count as independent top-level results.
 
@@ -40,15 +40,15 @@ counts must not be added to the outer count as independent top-level results.
 | Scope | Command | Current cases |
 |---|---|---|
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 80, including three nested-suite wrappers |
+| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 107, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
-| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
+| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 41 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
-The Bash runners execute their registered cases in order; they do not currently
-accept a case-name filter. Use the focused suite to reproduce a Bash failure.
-Do not source the test scripts to invoke individual fixture functions.
+The Bash runners execute registered cases in order. Set `HARNESS_TEST_FILTER`
+to an exact TAP case title to run one case. Do not source the test scripts to
+invoke individual fixture functions.
 
 Node supports a name filter, for example:
 
@@ -65,8 +65,8 @@ Both relevant PRs and relevant pushes to `main` run the same offline coverage in
 the [quality-gates workflow](../../../.github/workflows/agent-harness-openshell.yml).
 CI separates the suites into named steps and TAP artifacts rather than invoking
 the nested wrappers: `HARNESS_TEST_SKIP_NESTED=1 bash test/openshell-test.sh`
-runs the 77 direct cases; the other five suites run once in their own steps.
-The all-in-one local command still runs 80 outer registrations as documented
+runs the 88 direct cases; the other five suites run once in their own steps.
+The all-in-one local command still runs 91 outer registrations as documented
 above. CI additionally runs the reporting-helper tests described below.
 CI triggers, syntax checks and prepared-runner instructions are described in
 the [test README](README.md).
@@ -137,7 +137,9 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `dcode_startup` | Deep Agents Code startup | Configure and persist its provider model; verify Qwen request overrides are scoped to that model. |
 | `legacy_model_readiness` | Existing sandbox without model marker | Verify each agent can use its native persisted config as a readiness signal when upgrading an image created before `.harness-model.json`. |
 | Hermes config changes are staged and atomically published | Hermes startup | Keep the installed dependency home stable, publish staged YAML before defaults/readiness metadata, and preserve owner-only config permissions. |
-| `runtime_default` | Non-interactive runtime omitted | Keep host as the default. |
+| `runtime_default` | Non-interactive runtime omitted | Select OpenShell by default; preserve explicit host override and detect an installed runtime for management commands. |
+| `managed_gateway_pid_limit`, `effective_gateway_pid_limit` | Local Docker gateway | Write and preflight the 256-task base TOML once; verify shared gateway configuration without adopting it; check the running gateway's actual PID limit with an ownership-labelled disposable sandbox and reject invalid limits. |
+| LIVE-41 allowlist regression | Restricted-tool candidates | Permit the nine named candidates and reject each other monitored candidate, including executable commands that exit nonzero. |
 | `runtime_supported host openclaw` | Explicit host runtime | Continue accepting the existing host deployment mode. |
 | `runtime_supported openshell openclaw` | OpenClaw sandbox support | Accept this runtime/agent combination. |
 | `runtime_supported openshell deepagents-code` | Deep Agents Code sandbox support | Accept this runtime/agent combination. |
@@ -149,6 +151,9 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `profile_valid` | Valid saved profile | Load the recorded deployment identity. |
 | `profile_workspace` | Saved workspace selection | Use the recorded workspace instead of caller defaults for OpenShell commands. |
 | `profile_creation_persists_workspace` | New profile creation | Persist the selected workspace for later operations. |
+| `provider_inference_boundary` | Generated inference provider | Assert exactly one enforced IR endpoint and an empty credentials list using a mocked install. |
+| `build_network_case` | Image build networking and proxy CA | Verify default and host network modes, rejected invalid values, forwarded build arguments, optional CA secret forwarding and invalid CA paths. |
+| live credential fixture reuses the already-built OpenClaw image | Live-fixture isolation | Run the synthetic backend with the image built by this suite instead of requiring a separately cached Node tag. |
 | `profile_missing` | Missing profile | Fail explicitly rather than fabricate deployment identity. |
 | `profile_symlink` | Symlinked profile | Reject an unexpected state-file target. |
 | `profile_invalid` (malformed JSON) | Invalid profile syntax | Reject malformed persisted JSON. |
@@ -197,8 +202,11 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | sandbox removal requires consent | Destructive-command consent | Reject sandbox removal without confirmation. |
 | scoped sandbox removal requires OpenShell runtime | Invalid cleanup combination | Reject `--sandbox-only` with host runtime. |
 | live suite requires explicit opt-in | Live-test safety | Refuse live execution without the opt-in variable. |
-| interactive policy adds only sandbox-local PTY paths to the base policy | Policy structure | Verify the interactive policy differs only by `/dev/ptmx` and `/dev/pts`, ignoring comments/blank lines. |
+| sandbox image build CA is optional and not persisted | Build secret boundary | Verify the Dockerfile uses a secret mount and removes its temporary combined CA bundle. |
+| interactive policy differs only in PTY paths and OpenClaw identity | Policy structure | Verify the interactive policy adds PTY paths and omits the OpenClaw UID/GID selector. |
 | `policy_paths` | Agent policy selection | Select the base policy for OpenClaw and the interactive policy for Hermes and Deep Agents Code. |
+| OpenClaw image selects UID 1500 without changing interactive agents | Image configuration | Check the OpenClaw-only account UID/GID build configuration. |
+| sandbox policies require Landlock enforcement | Strict filesystem policy | Require `hard_requirement` in both default policies. |
 | sandbox policy docs cover static and live updates | Policy customization documentation | Check static installation, live network updates, full-policy replacement, startup-only filesystem semantics and upstream references. |
 
 The remaining three outer registrations invoke entire suites:

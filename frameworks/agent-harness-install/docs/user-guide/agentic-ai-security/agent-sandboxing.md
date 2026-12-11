@@ -18,13 +18,14 @@ hide_directive-->
 Sandboxing separates an agent's tool execution from the host environment and
 limits the files and network endpoints available to it. Agent Harness Installer
 provides this capability through OpenShell for OpenClaw, Hermes, and Deep Agents
-Code. This integration targets OpenShell 0.1.5 on Linux with Docker; host mode remains
-the default.
+Code. This integration targets OpenShell 0.1.5 on Linux with Docker and is the
+default runtime for fresh supported agent deployments. Use `--runtime host` to
+explicitly opt out of sandboxing.
 
-The `--runtime` option is not mandatory. Interactive installation offers
-`host` or `openshell`, with Enter selecting `host`. Non-interactive installation
-uses host mode unless `--runtime openshell` or `HARNESS_RUNTIME=openshell` is
-set. The commands below select OpenShell explicitly for reproducible setup.
+The `--runtime` option is not mandatory. Interactive and non-interactive
+installation default to OpenShell; set `--runtime host` or `HARNESS_RUNTIME=host`
+only when host mode is explicitly intended. The commands below specify OpenShell
+for reproducible setup.
 
 This is one layer of [Agentic AI Security](../agentic-ai-security.md), not prompt protection or
 PII masking. A sandbox can still perform unwanted actions within its permitted
@@ -106,8 +107,11 @@ Working LLM inference does not establish external web-tool connectivity.
 The host `mcp`/`skill` helpers reject OpenShell mode rather than modifying the
 wrong agent.
 
-OpenShell applies Landlock with `best_effort` compatibility; enforcement may
-vary with the host kernel. Desktop/computer-use workflows are not enabled.
+The default policies require Landlock enforcement with `hard_requirement`.
+Sandbox startup fails if OpenShell cannot enforce the filesystem rules, though
+individual unavailable paths may be skipped. Existing sandboxes retain their
+creation policy and must be recreated to apply a changed filesystem policy.
+Desktop/computer-use workflows are not enabled.
 
 ## Prerequisites
 
@@ -117,6 +121,9 @@ vary with the host kernel. Desktop/computer-use workflows are not enabled.
 - Automatic OpenShell CLI/gateway provisioning requires Debian/Ubuntu and a
   working systemd user service. On other Linux distributions, install and
   configure OpenShell 0.1.5 manually before running the installer.
+- AHI-owned OpenShell install and uninstall currently require the default
+  `XDG_CONFIG_HOME` and `XDG_STATE_HOME` locations so ownership and cleanup
+  target the same gateway state.
 - Host Node.js is required for installer configuration/profile handling.
   The installer runs its normal host prerequisite setup.
 - Network access for initial package/image/model downloads, or suitable caches.
@@ -126,6 +133,52 @@ vary with the host kernel. Desktop/computer-use workflows are not enabled.
 (default: `openshell`); lifecycle commands use the recorded gateway. On a fresh
 machine the checksum-pinned upstream installer provisions the CLI and local
 gateway. Existing gateways must already be configured and authenticated.
+
+### Process and file-descriptor limits
+
+For fresh installs using the AHI-managed local gateway and Docker driver, AHI
+creates `~/.config/openshell/gateway.toml` with this setting before creating
+the first sandbox:
+
+```toml
+[openshell.drivers.docker]
+sandbox_pids_limit = 256
+```
+
+AHI validates the base TOML with the pinned OpenShell binary and restarts its
+owned gateway after creating the file. The setting is gateway-wide. AHI only
+creates the file when no sandboxes exist; if the gateway already has sandboxes
+or uses another config path, it will not rewrite the gateway configuration.
+For a preconfigured shared local `openshell` gateway, set
+`sandbox_pids_limit = 256` in its active Docker driver config; AHI verifies the
+config without adopting or changing the gateway. Before accepting an existing
+agent sandbox or creating a new one, AHI also creates a uniquely labelled
+temporary sandbox and inspects its Docker PID limit. The probe is removed only
+after its ownership label is verified. If cleanup cannot be confirmed, inspect
+the named probe before retrying. Remote gateways and other
+gateway names are rejected because AHI cannot verify the local Docker config.
+Updating the limit does not change existing containers; update or recreate
+those sandboxes separately.
+
+AHI startup sets `RLIMIT_NOFILE` soft and hard limits to `1024` for the
+harness process tree. Agent-launched child processes inherit these per-process
+limits. The FD limit is not a shared sandbox-wide pool, and standalone
+OpenShell `sandbox exec` commands are not covered unless they inherit the
+harness process limits. LIVE-40 validates the OpenClaw agent `exec` path; other
+harness execution paths require separate qualification.
+
+When Docker's default build network is unavailable, an operator may set
+`HARNESS_OPENSHELL_BUILD_NETWORK=host` for sandbox image builds. This uses the
+host network during build steps, with less network isolation than the default.
+It does not change the OpenShell workload's runtime network policy. Unset the
+variable, or set it to `default`, to use Docker's default build network.
+
+For a TLS-inspecting build proxy, set `HARNESS_OPENSHELL_BUILD_CA_CERT` to a
+regular PEM file containing the organization-approved proxy root. The build
+passes it only as a BuildKit secret, combines it with the image's standard CA
+bundle for dependency downloads, keeps certificate verification enabled, and
+removes the temporary bundle before the image layer is committed. Obtain the
+root through the organization's trusted certificate-distribution process.
 
 See [Get Started](../get-started.md) for general installer
 prerequisites. Run the commands below from the Agent Harness Installer component
@@ -144,6 +197,8 @@ policy authoring is required, but the prerequisites above still apply.
   which also permits sandbox-local pseudo-terminal (PTY) devices for their terminal
   interfaces. The policies allow writes to the sandbox home, `/sandbox`, `/tmp`,
   and `/dev/null`; they do not mount the host home or Docker socket.
+- **OpenClaw identity:** Its image and policy select UID/GID 1500 for the workload.
+  Back up and recreate existing OpenClaw sandboxes to apply this change.
 - **Inference access:** A separate attached provider policy permits access to
   the shared Inference Router. This is not general internet access: web search,
   external browsing, MCP, and messaging require additional policy, dependencies,
@@ -169,6 +224,24 @@ Start with the least privilege needed by your agent. The installer selects
 interactive policy adds sandbox-local PTY device access required by those
 agents. Keep inference-provider access separate from filesystem permissions;
 adding filesystem paths does not grant network access.
+
+#### Security-setting lifecycle
+
+Use this table to plan when a security change reaches an existing deployment.
+“Hot reload” means OpenShell acknowledges the policy revision; verify the
+effective policy and the behavior from inside the sandbox. Back up workspace
+data before removing or replacing a sandbox.
+
+| Setting | When it takes effect | AHI operator action |
+| --- | --- | --- |
+| Network endpoints and rules changed with `openshell policy update` | Hot reload while the sandbox is running. | Use `--wait`, check `policy get --full` and `policy list`, then verify the allowed and denied requests. A gateway-global policy can affect every sandbox on that gateway. |
+| Network section changed with `openshell policy set` | Hot reload after the sandbox acknowledges the new revision. | Save the current base policy first; `policy set` replaces it. Verify the resulting policy and traffic. |
+| `filesystem_policy` and Landlock paths/requirements | Startup-bound; existing sandboxes can retain the creation policy or reject removals. | Back up required data and recreate the sandbox from the updated policy; verify protected and writable paths. |
+| OpenShell `process` settings such as `run_as_user` and `run_as_group` | Take effect when the sandbox starts, not through a live network-policy update. | Restart the sandbox using the supported lifecycle and verify the resulting UID/GID; recreate it if the changed base policy is not applied on start. |
+| Docker gateway `sandbox_pids_limit` | Gateway configuration controls the limit for newly created sandboxes; existing containers retain their current PID ceiling. | Restart the gateway after changing its config. For existing sandboxes, explicitly update the container limit or recreate the sandbox. This setting is gateway-wide. |
+| AHI harness `RLIMIT_NOFILE` in `agent-start.sh` | Set when the harness process starts and inherited by its child processes. | Rebuild the AHI image and recreate the sandbox after changing the startup code or limit; verify the agent and an agent-launched tool process. Current qualified OpenClaw value: soft/hard `1024/1024`. |
+| Agent packages, executables, or other image contents | Only present in sandboxes created from the rebuilt image. | Rebuild the image, back up needed sandbox data, and recreate the sandbox. Re-running install does not replace an existing owned sandbox. |
+| Managed Inference Router port recorded in the sandbox provider | Locked for an existing profile; changing `HARNESS_IR_PORT` is rejected to avoid a stale provider/policy endpoint. | Plan a complete OpenShell teardown and reinstall for a port change. |
 
 #### Static customization before installation
 
@@ -394,8 +467,8 @@ browser dashboard. Stop all three commands when finished.
 
 Hermes and Deep Agents Code use [an interactive policy](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/openshell/interactive-policy.yaml)
 matching the [base agent policy](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/openshell/policy.yaml) except for writable
-`/dev/ptmx` and `/dev/pts`. These sandbox-local pseudo-terminal devices are
-needed by their terminal interfaces; OpenClaw's policy is unchanged. This does
+`/dev/ptmx` and `/dev/pts` and the OpenClaw-specific UID/GID selector. These
+sandbox-local pseudo-terminal devices are needed by their terminal interfaces. This does
 not grant host filesystem, Docker socket, or additional network access. Existing
 sandboxes must be recreated with the new policy after backing up needed data.
 

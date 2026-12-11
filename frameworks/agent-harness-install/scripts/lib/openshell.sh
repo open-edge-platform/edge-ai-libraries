@@ -30,12 +30,326 @@ validate_runtime() {
 select_runtime() {
   if [[ -z "$HARNESS_RUNTIME" && -z "${NON_INTERACTIVE:-}" && -t 0 ]]; then
     local answer
-    printf '  Runtime [host/openshell] (default: host): '
+    printf '  Runtime [openshell/host] (default: openshell): '
     IFS= read -r answer || error "Could not read runtime selection."
-    HARNESS_RUNTIME="${answer:-host}"
+    HARNESS_RUNTIME="${answer:-openshell}"
   fi
-  HARNESS_RUNTIME="${HARNESS_RUNTIME:-host}"
+  HARNESS_RUNTIME="${HARNESS_RUNTIME:-openshell}"
   validate_runtime
+}
+
+detect_installed_runtime() {
+  local state_root marker installed agent profile HARNESS_AGENT
+  state_root="$(harness_state_root)"
+  assert_state_path_safe "$state_root"
+  if [[ -e "$state_root" || -L "$state_root" ]]; then
+    assert_owned_by_current_user "$state_root"
+  fi
+  for agent in openclaw deepagents-code hermes; do
+    HARNESS_AGENT="$agent"
+    profile="$(openshell_profile_dir)/profile.json"
+    if [[ -e "$profile" || -L "$profile" ]]; then
+      assert_state_path_safe "$profile"
+      assert_owned_by_current_user "$profile"
+      printf 'openshell'
+      return 0
+    fi
+  done
+  marker="$state_root/openshell-owned"
+  if [[ -e "$marker" || -L "$marker" ]]; then
+    assert_state_path_safe "$marker"
+    assert_owned_by_current_user "$marker"
+    printf 'openshell'
+    return 0
+  fi
+  installed="$state_root/installed-agent"
+  if [[ -e "$installed" || -L "$installed" ]]; then
+    assert_state_path_safe "$installed"
+    assert_owned_by_current_user "$installed"
+    printf 'host'
+  fi
+}
+
+detect_selected_agent_runtime() {
+  local state_root profile selected_agent installed
+  state_root="$(harness_state_root)"
+  assert_state_path_safe "$state_root"
+  if [[ -e "$state_root" || -L "$state_root" ]]; then
+    assert_owned_by_current_user "$state_root"
+  fi
+  installed="$state_root/installed-agent"
+  if [[ -z "${HARNESS_AGENT:-}" && ( -e "$installed" || -L "$installed" ) ]]; then
+    assert_state_path_safe "$installed"
+    assert_owned_by_current_user "$installed"
+  fi
+  selected_agent="$(resolve_installed_agent)"
+  local HARNESS_AGENT="$selected_agent"
+  case "$HARNESS_AGENT" in openclaw | deepagents-code | hermes) ;; *) return 0 ;; esac
+  profile="$(openshell_profile_dir)/profile.json"
+  if [[ -e "$profile" || -L "$profile" ]]; then
+    assert_state_path_safe "$profile"
+    assert_owned_by_current_user "$profile"
+    printf 'openshell'
+  fi
+}
+
+openshell_owned_gateway_config_path() {
+  local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+  local expected env_file env_config="" system_config configured selected="" process_config="${OPENSHELL_GATEWAY_CONFIG:-}"
+  [[ "$config_home" == /* ]] || error "XDG_CONFIG_HOME must be absolute to configure the OpenShell PID limit."
+  expected="$config_home/openshell/gateway.toml"
+  env_file="$config_home/openshell/gateway.env"
+  if [[ -e "$env_file" || -L "$env_file" ]]; then
+    [[ -f "$env_file" && ! -L "$env_file" ]] || error "Refusing unsafe OpenShell gateway environment file: ${env_file}"
+    assert_owned_by_current_user "$env_file"
+    env_config="$(node - "$env_file" <<'JS'
+const fs = require("node:fs");
+const lines = fs.readFileSync(process.argv[2], "utf8").split(/\r?\n/);
+const values = lines.filter(line => /^\s*OPENSHELL_GATEWAY_CONFIG\s*=/.test(line) && !/^\s*#/.test(line))
+  .map(line => line.replace(/^\s*OPENSHELL_GATEWAY_CONFIG\s*=\s*/, "").trim());
+if (values.length > 1) throw Error("Duplicate OPENSHELL_GATEWAY_CONFIG entries");
+let value = values[0] || "";
+if ((value.startsWith("\"") && value.endsWith("\"")) ||
+    (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+else if (value.startsWith("\"") || value.startsWith("'")) throw Error("Invalid quoted gateway config path");
+console.log(value);
+JS
+    )" || error "Could not inspect the managed OpenShell gateway environment file."
+  fi
+  system_config="$(systemctl --user show openshell-gateway.service -p Environment --value \
+    | node -e '
+      let text="";process.stdin.on("data",chunk=>text+=chunk).on("end",()=>{
+        const entries=text.split(/\s+/).filter(value=>value.startsWith("OPENSHELL_GATEWAY_CONFIG="));
+        if(entries.length>1)throw Error("Duplicate OPENSHELL_GATEWAY_CONFIG service entries");
+        let value=entries.length?entries[0].slice("OPENSHELL_GATEWAY_CONFIG=".length):"";
+        const doubleQuote=String.fromCharCode(34),singleQuote=String.fromCharCode(39);
+        if(value.startsWith(doubleQuote)||value.startsWith(singleQuote)){
+          if(value.at(-1)!==value[0])throw Error("Invalid quoted service gateway config path");
+          value=value.slice(1,-1);
+        }
+        console.log(value);
+      });
+    ' )" || error "Could not inspect the managed OpenShell gateway service environment."
+  for configured in "$env_config" "$system_config"; do
+    [[ -n "$configured" ]] || continue
+    [[ "$configured" == /* && ! "$configured" =~ [[:cntrl:]] ]] \
+      || error "OpenShell gateway config path must be an absolute path without control characters."
+    [[ -z "$selected" || "$selected" == "$configured" ]] \
+      || error "OpenShell gateway config path differs between AHI and the gateway service."
+    selected="$configured"
+  done
+  [[ -z "$process_config" || -z "$selected" || "$process_config" == "$selected" ]] \
+    || error "OPENSHELL_GATEWAY_CONFIG in this shell differs from the gateway service config; refusing to verify the wrong file."
+  [[ -z "$process_config" || -n "$selected" || "$process_config" == "$expected" ]] \
+    || error "OPENSHELL_GATEWAY_CONFIG is set only in this shell and does not identify the running gateway config."
+  printf '%s' "${selected:-$expected}"
+}
+
+openshell_require_default_xdg_for_owned() {
+  [[ "${XDG_CONFIG_HOME:-$HOME/.config}" == "$HOME/.config" &&
+     "${XDG_STATE_HOME:-$HOME/.local/state}" == "$HOME/.local/state" ]] \
+    || error "AHI-owned OpenShell install/uninstall currently requires the default XDG config and state paths to avoid deleting unrelated custom-path data. Unset XDG_CONFIG_HOME and XDG_STATE_HOME and retry."
+}
+
+openshell_gateway_toml_value() {
+  local file="$1" table="$2" key="$3"
+  awk -v wanted_table="$table" -v wanted_key="$key" '
+    function trim(value) {
+      sub(/^[[:space:]]+/, "", value)
+      sub(/[[:space:]]+$/, "", value)
+      return value
+    }
+    {
+      line = $0
+      sub(/[[:space:]]*#.*/, "", line)
+      if (line ~ /^[[:space:]]*\[/) {
+        section = trim(line)
+        sub(/^\[/, "", section)
+        sub(/\]$/, "", section)
+        section = trim(section)
+        next
+      }
+      if (section != wanted_table) next
+      line = trim(line)
+      if (line !~ ("^" wanted_key "[[:space:]]*=")) next
+      sub(/^[^=]*=[[:space:]]*/, "", line)
+      line = trim(line)
+      if (line ~ /^".*"$/ || line ~ /^\047.*\047$/) line = substr(line, 2, length(line) - 2)
+      count++
+      result = line
+    }
+    END {
+      if (count != 1) exit 1
+      print result
+    }
+  ' "$file"
+}
+
+openshell_gateway_service_env_value() {
+  local key="$1" service_environment="" file_environment="" env_file
+  service_environment="$(systemctl --user show openshell-gateway.service -p Environment --value)" \
+    || error "Cannot inspect OpenShell gateway service environment."
+  service_environment="$(printf '%s' "$service_environment" | node -e '
+    let text="";process.stdin.on("data",chunk=>text+=chunk).on("end",()=>{
+      const key=process.argv[1];
+      const matches=text.split(/\s+/).filter(value=>value.startsWith(key+"="));
+      if(matches.length>1)throw Error("Duplicate "+key+" service environment values");
+      let value=matches[0]?.slice(key.length+1)??"";
+      const doubleQuote=String.fromCharCode(34),singleQuote=String.fromCharCode(39);
+      if(value.startsWith(doubleQuote)||value.startsWith(singleQuote)){
+        if(value.at(-1)!==value[0])throw Error("Invalid quoted "+key+" service environment value");
+        value=value.slice(1,-1);
+      }
+      process.stdout.write(value);
+    });
+  ' "$key")" || error "Cannot parse OpenShell gateway service environment."
+  env_file="${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateway.env"
+  if [[ -e "$env_file" || -L "$env_file" ]]; then
+    [[ -f "$env_file" && ! -L "$env_file" ]] || error "Refusing unsafe OpenShell gateway environment file: ${env_file}"
+    file_environment="$(node - "$env_file" "$key" <<'JS'
+const fs = require("node:fs");
+const [file, key] = process.argv.slice(2);
+const matches = fs.readFileSync(file, "utf8").split(/\r?\n/)
+  .filter(line => !/^\s*#/.test(line) && new RegExp(`^\\s*${key}\\s*=`).test(line))
+  .map(line => line.replace(new RegExp(`^\\s*${key}\\s*=\\s*`), "").trim());
+if (matches.length > 1) throw Error(`Duplicate ${key} gateway.env values`);
+let value = matches[0] || "";
+if ((value.startsWith("\"") && value.endsWith("\"")) ||
+    (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+process.stdout.write(value);
+JS
+    )" || error "Cannot parse OpenShell gateway environment file."
+  fi
+  [[ -z "$service_environment" || -z "$file_environment" || "$service_environment" == "$file_environment" ]] \
+    || error "OpenShell gateway service and gateway.env disagree on ${key}."
+  printf '%s' "${file_environment:-$service_environment}"
+}
+
+openshell_verify_shared_gateway_pid_limit() {
+  local gateway="${HARNESS_OPENSHELL_GATEWAY:-openshell}" gateways config_path pids config_driver env_driver gateway_binary
+  [[ "$gateway" == openshell ]] \
+    || error "AHI can verify only the local 'openshell' service config. Configure sandbox_pids_limit = 256 on gateway '${gateway}' and validate it with OpenShell before installing."
+  gateways="$(openshell gateway list -o json)" || error "Cannot inspect OpenShell gateways to verify the PID limit."
+  node -e '
+    const list = JSON.parse(process.argv[1]);
+    if (!Array.isArray(list)) throw Error("Invalid gateway list");
+    const gateway = list.find(entry => entry.name === process.argv[2]);
+    if (!gateway || gateway.is_remote || gateway.type !== "local")
+      throw Error("A remote or unregistered gateway cannot be verified from this host");
+  ' "$gateways" "$gateway" \
+    || error "AHI cannot verify a remote OpenShell gateway's effective PID limit. Use a local gateway with sandbox_pids_limit = 256 or explicitly select host mode."
+  config_path="$(openshell_owned_gateway_config_path)"
+  [[ -f "$config_path" && ! -L "$config_path" ]] \
+    || error "Cannot verify OpenShell PID limit: gateway config is missing or unsafe at ${config_path}."
+  pids="$(openshell_gateway_toml_value "$config_path" openshell.drivers.docker sandbox_pids_limit)" \
+    || error "Gateway config must explicitly set [openshell.drivers.docker] sandbox_pids_limit = 256."
+  [[ "$pids" == 256 ]] \
+    || error "Gateway config sets sandbox_pids_limit=${pids}, expected 256."
+  config_driver="$(openshell_gateway_toml_value "$config_path" openshell.gateway compute_driver 2>/dev/null || true)"
+  env_driver="$(openshell_gateway_service_env_value OPENSHELL_COMPUTE_DRIVER)"
+  if [[ -n "$env_driver" ]]; then
+    [[ "$env_driver" == docker ]] \
+      || error "OpenShell gateway service selects compute driver '${env_driver}', not Docker."
+  else
+    [[ "$config_driver" == docker ]] \
+      || error "Gateway config must select compute_driver = \"docker\" to verify the PID limit."
+  fi
+  pid_env="$(openshell_gateway_service_env_value OPENSHELL_SANDBOX_PIDS_LIMIT)"
+  [[ -z "$pid_env" || "$pid_env" == 256 ]] \
+    || error "OpenShell service environment overrides the required 256-task PID ceiling."
+  gateway_binary="$(command -v openshell-gateway)" \
+    || error "OpenShell gateway binary is unavailable for config validation."
+  OPENSHELL_COMPUTE_DRIVER=docker "$gateway_binary" config preflight --path "$config_path" \
+    || error "OpenShell rejected the configured shared-gateway PID limit."
+}
+
+openshell_write_managed_gateway_pid_config() (
+  local config_dir="$HOME/.config/openshell" config_path="$HOME/.config/openshell/gateway.toml" candidate tmp
+  openshell_require_default_xdg_for_owned
+  for candidate in "$HOME/.config" "$config_dir"; do
+    [[ ! -L "$candidate" ]] || error "Refusing symlinked OpenShell gateway config path: ${candidate}"
+    if [[ -e "$candidate" ]]; then
+      [[ -d "$candidate" ]] || error "OpenShell gateway config path is not a directory: ${candidate}"
+      assert_owned_by_current_user "$candidate"
+    fi
+  done
+  if [[ -e "$config_path" || -L "$config_path" ]]; then
+    [[ -f "$config_path" && ! -L "$config_path" ]] \
+      || error "Refusing unsafe OpenShell gateway config: ${config_path}"
+    return 0
+  fi
+  (umask 077 && mkdir -p -- "$config_dir") || error "Could not create the OpenShell gateway config directory."
+  tmp="$(mktemp "$config_dir/.gateway.toml.XXXXXX")" || error "Could not stage the OpenShell Docker gateway config."
+  printf '%s\n' \
+    '[openshell]' \
+    'version = 2' \
+    '' \
+    '[openshell.gateway]' \
+    'compute_driver = "docker"' \
+    '' \
+    '[openshell.drivers.docker]' \
+    'sandbox_pids_limit = 256' >"$tmp"
+  chmod 600 "$tmp"
+  ln -- "$tmp" "$config_path" || { rm -f -- "$tmp"; error "Could not publish the OpenShell Docker gateway config."; }
+  rm -f -- "$tmp"
+)
+
+openshell_configure_managed_gateway_pid_limit() {
+  local owned config_path records gateway_binary pids config_driver env_driver pid_env changed=0 attempt ready=0
+  owned="$(harness_state_root)/openshell-owned"
+  if [[ ! -f "$owned" ]]; then
+    openshell_verify_shared_gateway_pid_limit
+    return 0
+  fi
+  assert_state_path_safe "$owned"
+  assert_owned_by_current_user "$owned"
+  [[ "${HARNESS_OPENSHELL_GATEWAY:-openshell}" == openshell ]] \
+    || error "AHI-managed gateway config is only supported for the local 'openshell' gateway. Configure sandbox_pids_limit = 256 on the selected gateway or use the managed local gateway."
+  openshell_require_default_xdg_for_owned
+  config_path="$(openshell_owned_gateway_config_path)"
+  [[ "$config_path" == "$HOME/.config/openshell/gateway.toml" ]] \
+    || error "AHI-owned OpenShell cleanup supports only the default gateway config path; restore the default XDG paths and retry."
+  if [[ ! -e "$config_path" && ! -L "$config_path" ]]; then
+    records="$(openshell sandbox list --all-workspaces -g openshell -o json < /dev/null)" \
+      || error "Cannot inspect OpenShell sandboxes before creating its gateway config."
+    node -e '
+      const data = JSON.parse(process.argv[1]);
+      if (!Array.isArray(data.sandboxes) || data.next_page_token || data.sandboxes.length)
+        throw Error("Refusing to set the gateway-wide PID ceiling while sandboxes already exist");
+    ' "$records" || error "OpenShell sandboxes already exist; configure sandbox_pids_limit = 256 manually before continuing."
+    openshell_write_managed_gateway_pid_config
+    changed=1
+  else
+    [[ -f "$config_path" && ! -L "$config_path" ]] \
+      || error "Refusing unsafe OpenShell gateway config: ${config_path}"
+    assert_owned_by_current_user "$config_path"
+  fi
+  gateway_binary="$(command -v openshell-gateway)" \
+    || error "OpenShell gateway binary is unavailable for config validation."
+  pids="$(openshell_gateway_toml_value "$config_path" openshell.drivers.docker sandbox_pids_limit)" \
+    || error "Managed gateway config must contain sandbox_pids_limit = 256 in [openshell.drivers.docker]."
+  [[ "$pids" == 256 ]] \
+    || error "Managed gateway sandbox_pids_limit is ${pids}, expected 256; refusing to start an unbounded sandbox."
+  config_driver="$(openshell_gateway_toml_value "$config_path" openshell.gateway compute_driver 2>/dev/null || true)"
+  env_driver="$(openshell_gateway_service_env_value OPENSHELL_COMPUTE_DRIVER)"
+  [[ -z "$env_driver" || "$env_driver" == docker ]] \
+    || error "OpenShell gateway service selects compute driver '${env_driver}', not Docker."
+  [[ -n "$env_driver" || "$config_driver" == docker ]] \
+    || error "Managed gateway config must select compute_driver = \"docker\"."
+  pid_env="$(openshell_gateway_service_env_value OPENSHELL_SANDBOX_PIDS_LIMIT)"
+  [[ -z "$pid_env" || "$pid_env" == 256 ]] \
+    || error "OpenShell service environment overrides the required 256-task PID ceiling."
+  OPENSHELL_COMPUTE_DRIVER=docker "$gateway_binary" config preflight --path "$config_path" \
+    || error "OpenShell rejected the AHI gateway PID config."
+  if [[ "$changed" == 1 ]] && systemctl --user is-active --quiet openshell-gateway.service; then
+    systemctl --user restart openshell-gateway.service \
+      || error "Could not restart the managed OpenShell gateway with the AHI PID limit."
+    for attempt in {1..15}; do
+      if openshell status -g openshell >/dev/null 2>&1; then ready=1; break; fi
+      sleep 1
+    done
+    [[ "$ready" == 1 ]] || error "Managed OpenShell gateway did not become ready after applying the AHI PID limit."
+  fi
 }
 
 openshell_apply_model_defaults() {
@@ -339,11 +653,19 @@ openshell_policy_path() {
 ensure_openshell_cli() {
   if ! command_exists openshell; then
     command_exists apt-get || error "Automatic OpenShell provisioning currently requires Debian/Ubuntu. Install OpenShell ${HARNESS_OPENSHELL_VERSION} manually on other Linux distributions."
-    local installer owned
+    local installer owned openshell_config_dir openshell_state_dir
     owned="$(harness_state_root)/openshell-owned"
+    openshell_config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/openshell"
+    openshell_state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/openshell"
+    if [[ -e "$owned" || -L "$owned" ]]; then
+      assert_state_path_safe "$owned"
+      assert_owned_by_current_user "$owned"
+      error "The AHI-owned OpenShell CLI is missing. Restore the existing installation before retrying; refusing to replace its gateway configuration."
+    fi
     if [[ ! -f "$owned" ]]; then
-      [[ ! -e "$HOME/.config/openshell" && ! -L "$HOME/.config/openshell" &&
-         ! -e "$HOME/.local/state/openshell" && ! -L "$HOME/.local/state/openshell" ]] \
+      openshell_require_default_xdg_for_owned
+      [[ ! -e "$openshell_config_dir" && ! -L "$openshell_config_dir" &&
+         ! -e "$openshell_state_dir" && ! -L "$openshell_state_dir" ]] \
         || error "Existing OpenShell state found without its CLI. Restore that installation before continuing; refusing to adopt its data."
       [[ "${HARNESS_OPENSHELL_GATEWAY:-openshell}" == openshell ]] \
         || error "Fresh managed OpenShell setup uses the local 'openshell' gateway."
@@ -353,6 +675,7 @@ ensure_openshell_cli() {
       "$installer" "OpenShell installer" "$HARNESS_OPENSHELL_INSTALL_SHA256"
     assert_shell_script "$installer" "OpenShell installer"
     atomic_write_file "$(ensure_state_dir)/openshell-owned" "$HARNESS_OPENSHELL_VERSION"
+    openshell_write_managed_gateway_pid_config
     OPENSHELL_VERSION="v${HARNESS_OPENSHELL_VERSION}" OPENSHELL_INSTALL_METHOD=deb \
       sh "$installer" || { rm -f "$installer"; error "OpenShell installation failed."; }
     rm -f "$installer"
@@ -360,6 +683,7 @@ ensure_openshell_cli() {
   [[ "$(openshell --version)" == "openshell ${HARNESS_OPENSHELL_VERSION}" ]] \
     || error "OpenShell ${HARNESS_OPENSHELL_VERSION} is required; refusing to replace a different installed version."
   if [[ -f "$(harness_state_root)/openshell-owned" ]]; then
+    openshell_require_default_xdg_for_owned
     assert_state_path_safe "$(harness_state_root)/openshell-owned"
     assert_owned_by_current_user "$(harness_state_root)/openshell-owned"
     [[ "$(cat "$(harness_state_root)/openshell-owned")" == "$HARNESS_OPENSHELL_VERSION" ]] \
@@ -382,6 +706,7 @@ ensure_openshell_cli() {
         || error "Could not register managed OpenShell gateway; ownership record retained for retry."
     fi
   fi
+  openshell_configure_managed_gateway_pid_limit
 }
 
 openshell_remove_owned_runtime() {
@@ -391,10 +716,15 @@ openshell_remove_owned_runtime() {
     info "Preserving OpenShell CLI/gateway: not installed by this harness deployment."
     return 0
   }
+  openshell_require_default_xdg_for_owned
   assert_state_path_safe "$owned"
   assert_owned_by_current_user "$owned"
   [[ "$(cat "$owned")" == "$HARNESS_OPENSHELL_VERSION" ]] \
     || error "Invalid OpenShell installation ownership record."
+  local owned_gateway_config
+  owned_gateway_config="$(openshell_owned_gateway_config_path)"
+  [[ "$owned_gateway_config" == "$HOME/.config/openshell/gateway.toml" ]] \
+    || error "Refusing to remove OpenShell data from the default XDG paths because the owned gateway config points elsewhere."
   if command_exists openshell; then
     [[ "$(openshell --version)" == "openshell ${HARNESS_OPENSHELL_VERSION}" ]] \
       || error "OpenShell was replaced since installation; refusing to purge a different version."
@@ -539,6 +869,80 @@ JS
   fi
 }
 
+openshell_build_image() {
+  local agent="$1" image="$2"
+  shift 2
+  local -a network_args=()
+  case "${HARNESS_OPENSHELL_BUILD_NETWORK:-default}" in
+    default) ;;
+    host) network_args=(--network host) ;;
+    *) error "HARNESS_OPENSHELL_BUILD_NETWORK must be default or host." ;;
+  esac
+  if [[ -n "${HARNESS_OPENSHELL_BUILD_CA_CERT:-}" ]]; then
+    [[ -f "$HARNESS_OPENSHELL_BUILD_CA_CERT" && -r "$HARNESS_OPENSHELL_BUILD_CA_CERT" && ! -L "$HARNESS_OPENSHELL_BUILD_CA_CERT" ]] \
+      || error "HARNESS_OPENSHELL_BUILD_CA_CERT must name a readable regular file, not a symlink."
+    ca_args=(--secret "id=harness-build-ca,src=$HARNESS_OPENSHELL_BUILD_CA_CERT")
+  fi
+  docker build "${network_args[@]}" "${ca_args[@]}" --build-arg "HARNESS_AGENT=$agent" "$@" \
+    --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg http_proxy --build-arg https_proxy \
+    -f "${SCRIPT_DIR}/openshell/Dockerfile" -t "$image" "$SCRIPT_DIR"
+}
+
+openshell_verify_effective_pid_limit() (
+  local gateway="$1" image="$2" policy="$3" owner name record sandbox_id container limit attempted=0
+  owner="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+  name="ahi-pid-${owner:0:8}"
+  cleanup_pid_probe() {
+    local result=$? current
+    trap - EXIT
+    if [[ "$attempted" == 1 ]]; then
+      if current="$(openshell sandbox get "$name" -g "$gateway" -o json < /dev/null)"; then
+        if node -e '
+          const d=JSON.parse(process.argv[1]);
+          if(d.labels?.["agent-harness.pid-probe"]!==process.argv[2]) process.exit(1);
+        ' "$current" "$owner"; then
+          openshell sandbox delete "$name" -g "$gateway" < /dev/null || {
+            printf 'Could not remove PID probe %s; inspect it before retrying.\n' "$name" >&2
+            result=1
+          }
+        else
+          printf 'Refusing to delete PID probe %s: ownership did not match.\n' "$name" >&2
+          result=1
+        fi
+      else
+        printf 'Could not inspect PID probe %s; check the gateway for a leftover probe before retrying.\n' "$name" >&2
+        result=1
+      fi
+    fi
+    exit "$result"
+  }
+  trap cleanup_pid_probe EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  attempted=1
+  openshell sandbox create --name "$name" --from "$image" --policy "$policy" \
+    --no-auto-providers --label "agent-harness.pid-probe=$owner" --detach -g "$gateway" \
+    -- /usr/local/bin/node -e 'setInterval(()=>{},1000)' < /dev/null \
+    || error "Could not create a disposable sandbox to verify the gateway PID limit."
+  record="$(openshell sandbox get "$name" -g "$gateway" -o json < /dev/null)" \
+    || error "Could not inspect the disposable PID probe sandbox."
+  sandbox_id="$(node -e '
+    const d=JSON.parse(process.argv[1]);
+    if(d.labels?.["agent-harness.pid-probe"]!==process.argv[2]) throw Error("PID probe ownership mismatch");
+    console.log(d.id);
+  ' "$record" "$owner")" || error "Could not verify PID probe ownership."
+  [[ "$sandbox_id" =~ ^[0-9a-f-]+$ ]] || error "Invalid PID probe sandbox ID."
+  container="$(docker ps -q --filter "label=openshell.ai/sandbox-id=$sandbox_id" \
+    --filter 'label=openshell.ai/isolation-role=sandbox')" \
+    || error "Could not locate the PID probe container."
+  [[ "$container" =~ ^[0-9a-f]+$ ]] || error "Expected exactly one PID probe container."
+  limit="$(docker inspect "$container" --format '{{.HostConfig.PidsLimit}}')" \
+    || error "Could not inspect the PID probe container limit."
+  [[ "$limit" == 256 ]] \
+    || error "The running OpenShell gateway created a sandbox with PID limit ${limit}, expected 256; reload its configuration before retrying."
+  cleanup_pid_probe
+)
+
 install_openshell_agent() {
   # Serialize one agent's provisioning without blocking installation of the other agent.
   with_state_lock "openshell-$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" _install_openshell_agent
@@ -550,6 +954,7 @@ _install_openshell_agent() {
   [[ "$(uname -s)" == Linux ]] || error "OpenShell mode currently supports Linux with Docker only."
   ensure_openshell_cli
   openshell_validate_shared_inference
+  image="agent-harness-${agent}-openshell:local"
   dir="$(openshell_profile_dir)"
   assert_state_path_safe "$dir"
   ensure_state_dir >/dev/null
@@ -562,6 +967,7 @@ _install_openshell_agent() {
       || error "This profile uses model '${OPENSHELL_MODEL}'; refusing to change it implicitly."
     if openshell_resource_exists sandbox; then
       openshell_assert_owned
+      openshell_verify_effective_pid_limit "$OPENSHELL_GATEWAY" "$image" "$(openshell_policy_path "$agent")"
       ok "Owned OpenShell sandbox already exists: ${OPENSHELL_NAME}; not replacing its state."
       return
     fi
@@ -584,7 +990,6 @@ _install_openshell_agent() {
     openshell_load_profile
   fi
   openshell status -g "$gateway" || error "OpenShell gateway is not available."
-  image="agent-harness-${agent}-openshell:local"
   # The image reuses agents.sh's installers, so a Hermes pin override must
   # reach the build; validated here so a bad pair fails before the build.
   local -a pin_args=()
@@ -602,10 +1007,9 @@ _install_openshell_agent() {
     pin_args+=(--build-arg "HERMES_OTEL_PLUGIN=${HARNESS_HERMES_OTEL_PLUGIN:-hermes_otel}"
       --build-arg "HERMES_OTEL_REF=${otel_ref}")
   fi
-  docker build --build-arg "HARNESS_AGENT=$agent" "${pin_args[@]}" \
-    --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg http_proxy --build-arg https_proxy \
-    -f "${SCRIPT_DIR}/openshell/Dockerfile" -t "$image" "$SCRIPT_DIR" \
+  openshell_build_image "$agent" "$image" "${pin_args[@]}" \
     || error "Could not build the ${agent} sandbox image. Ownership record retained at ${dir}."
+  openshell_verify_effective_pid_limit "$gateway" "$image" "$(openshell_policy_path "$agent")"
   local provider policy
   local -a agent_env
   agent_env=(--env "HARNESS_AGENT=$agent" --env "HARNESS_SANDBOX_MODEL=$model"

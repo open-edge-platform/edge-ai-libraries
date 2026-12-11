@@ -250,12 +250,12 @@ run_full_install_for_agent() {
   local -a gpu_check_args=()
   [[ "${SKIP_GPU_CHECK:-}" == "1" ]] && gpu_check_args=(--skip-gpu-check)
   if env HARNESS_AGENT="$agent" bash "${REPO_ROOT}/install.sh" \
-      --harness "$agent" --model "$TEST_HF_MODEL" \
+      --runtime host --harness "$agent" --model "$TEST_HF_MODEL" \
       --non-interactive "${gpu_check_args[@]}" \
       2>&1 | tee "/tmp/test-full-install-${agent}.log"; then
-    pass "./install.sh --harness ${agent} --model ${TEST_HF_MODEL} exited 0"
+    pass "./install.sh --runtime host --harness ${agent} --model ${TEST_HF_MODEL} exited 0"
   else
-    fail "./install.sh --harness ${agent} --model ${TEST_HF_MODEL} exited 0" \
+    fail "./install.sh --runtime host --harness ${agent} --model ${TEST_HF_MODEL} exited 0" \
       "see /tmp/test-full-install-${agent}.log"
     return 1
   fi

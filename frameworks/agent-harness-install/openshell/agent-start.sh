@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 umask 077
+ulimit -Sn 1024
+ulimit -Hn 1024
 if [[ "${HARNESS_AGENT:-}" == openclaw ]]; then
   # SQLite chooses its temp directory before the first Node process starts.
   export SQLITE_TMPDIR="$HOME/.openclaw/tmp/sqlite"

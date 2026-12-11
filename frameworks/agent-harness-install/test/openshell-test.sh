@@ -350,8 +350,77 @@ JS
 runtime_default() {
   HARNESS_RUNTIME=""
   select_runtime
+  [[ "$HARNESS_RUNTIME" == openshell ]]
+}
+runtime_explicit_host() {
+  HARNESS_RUNTIME=host
+  select_runtime
   [[ "$HARNESS_RUNTIME" == host ]]
 }
+runtime_detected_from_state() (
+  HARNESS_STATE_DIRNAME=.runtime-detection
+  local state_root
+  state_root="$(harness_state_root)"
+  [[ -z "$(detect_installed_runtime)" ]]
+  mkdir -p "$state_root/openshell/hermes"
+  printf '{}' >"$state_root/openshell/hermes/profile.json"
+  [[ "$(detect_installed_runtime)" == openshell ]]
+  rm -f -- "$state_root/openshell/hermes/profile.json"
+  printf '0.1.5\n' >"$state_root/openshell-owned"
+  [[ "$(detect_installed_runtime)" == openshell ]]
+  rm -f -- "$state_root/openshell-owned"
+  printf 'hermes\n' >"$state_root/installed-agent"
+  [[ "$(detect_installed_runtime)" == host ]]
+)
+runtime_detected_for_selected_agent() (
+  local state_root
+  HARNESS_STATE_DIRNAME=.selected-runtime-detection
+  state_root="$(harness_state_root)"
+  mkdir -p "$state_root/openshell/openclaw"
+  printf '{}\n' >"$state_root/openshell/openclaw/profile.json"
+  printf 'hermes\n' >"$state_root/installed-agent"
+  HARNESS_AGENT=hermes
+  [[ -z "$(detect_selected_agent_runtime)" ]]
+  HARNESS_AGENT=openclaw
+  [[ "$(detect_selected_agent_runtime)" == openshell ]]
+  HARNESS_AGENT=""
+  [[ -z "$(detect_selected_agent_runtime)" ]]
+  [[ "$(detect_installed_runtime)" == openshell ]]
+  rm -f -- "$state_root/installed-agent"
+  ln -s "$state_root/openshell/openclaw/profile.json" "$state_root/installed-agent"
+  expect_failure 'Refusing symlink in state path' detect_selected_agent_runtime
+)
+filtered_security_prerequisites() (
+  local test_filter setup_log="$TEST_ROOT/filtered-live-setup"
+  for test_filter in LIVE-32 LIVE-33 LIVE-34 LIVE-35 LIVE-37 LIVE-38 LIVE-39 LIVE-40 LIVE-41; do
+    HARNESS_TEST_FILTER="$test_filter fixture"
+    unset HARNESS_RESOURCE_TEST_PARENT
+    filtered_live_needs_openclaw
+  done
+  HARNESS_TEST_FILTER='LIVE-40 fixture' HARNESS_RESOURCE_TEST_PARENT=existing
+  if filtered_live_needs_openclaw; then return 1; fi
+  HARNESS_TEST_FILTER='LIVE-36 fixture'
+  if filtered_live_needs_openclaw; then return 1; fi
+  HARNESS_TEST_FILTER='unknown case'
+  if filtered_live_needs_openclaw; then return 1; fi
+  gate() { printf '%s|%s|%s\n' "${HARNESS_TEST_FILTER:-}" "$1" "$2" >>"$setup_log"; }
+  HARNESS_TEST_FILTER='LIVE-38 OpenClaw Landlock protects system paths'
+  unset HARNESS_RESOURCE_TEST_PARENT
+  source <(sed -n '/^if filtered_live_needs_openclaw; then$/,/^fi$/p' "$SCRIPT_DIR/test/openshell-integration-test.sh")
+  cmp "$setup_log" <(printf '|filtered run prepares gateway and inference|preflight\n|filtered run provisions owned OpenClaw sandbox|install_agent\n')
+  [[ "$HARNESS_TEST_FILTER" == 'LIVE-38 OpenClaw Landlock protects system paths' ]]
+)
+uninstall_autodetects_openshell() (
+  local fixture
+  fixture="$(mktemp -d "$TEST_ROOT/uninstall-runtime.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture"
+  mkdir -p "$HOME/$HARNESS_STATE_DIRNAME/openshell/openclaw"
+  : >"$HOME/$HARNESS_STATE_DIRNAME/openshell/openclaw/profile.json"
+  expect_failure 'pass --yes' env -u HARNESS_RUNTIME HOME="$HOME" \
+    HARNESS_STATE_DIRNAME="$HARNESS_STATE_DIRNAME" \
+    bash "$SCRIPT_DIR/uninstall.sh" --harness openclaw
+)
 runtime_supported() {
   HARNESS_RUNTIME="$1"
   HARNESS_AGENT="$2"
@@ -435,6 +504,7 @@ profile_creation_persists_workspace() {
   OPENSHELL_WORKSPACE=team-a
   ensure_openshell_cli() { :; }
   openshell_validate_shared_inference() { :; }
+  openshell_verify_effective_pid_limit() { :; }
   uname() { printf 'Linux\n'; }
   docker() { :; }
   openshell_resource_exists() { return 1; }
@@ -461,6 +531,55 @@ JS
     ! grep -Fq 'PYTHON_GRPC_BIND_HOST=' "$TEST_ROOT/sandbox-create-args"
   fi
 }
+build_network_case() {
+  local mode="$1" expected="$2" ca_mode="${3:-none}" args_file="$TEST_ROOT/build-args"
+  local cert_file="$TEST_ROOT/build-ca.pem"
+  docker() { printf '%s\n' "$@" >"$args_file"; }
+  if [[ "$mode" == unset ]]; then unset HARNESS_OPENSHELL_BUILD_NETWORK; else HARNESS_OPENSHELL_BUILD_NETWORK="$mode"; fi
+  if [[ "$ca_mode" == enabled ]]; then
+    printf 'test CA material\n' >"$cert_file"
+    HARNESS_OPENSHELL_BUILD_CA_CERT="$cert_file"
+  elif [[ "$ca_mode" == invalid ]]; then
+    HARNESS_OPENSHELL_BUILD_CA_CERT="$TEST_ROOT/missing-ca.pem"
+  else
+    unset HARNESS_OPENSHELL_BUILD_CA_CERT
+  fi
+  openshell_build_image openclaw test-image --build-arg HERMES_OTEL_PLUGIN=test-plugin
+  grep -Fxq -- HERMES_OTEL_PLUGIN=test-plugin "$args_file"
+  if [[ "$expected" == host ]]; then
+    grep -Fxq -- --network "$args_file"
+    grep -Fxq -- host "$args_file"
+  else
+    refute grep -Fxq -- --network "$args_file"
+  fi
+  if [[ "$ca_mode" == enabled ]]; then
+    grep -Fxq -- --secret "$args_file"
+    grep -Fxq -- "id=harness-build-ca,src=$cert_file" "$args_file"
+  else
+    refute grep -Fxq -- --secret "$args_file"
+  fi
+}
+build_network_rejects_unexpected_host() {
+  openshell_build_image() { docker build --network host --build-arg HERMES_OTEL_PLUGIN=test-plugin; }
+  expect_failure 'Expected failure' build_network_case unset default
+}
+
+provider_inference_boundary() {
+  export HOME
+  HOME="$(mktemp -d "$TEST_ROOT/provider.XXXXXX")"
+  profile_creation_persists_workspace openclaw
+  node - "$(openshell_profile_dir)/provider.json" "$HARNESS_IR_PORT" <<'JS'
+const assert = require("node:assert/strict");
+const provider = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
+assert.deepEqual(provider.credentials, []);
+assert.deepEqual(provider.endpoints, [{
+  host: "host.openshell.internal", port: Number(process.argv[3]), protocol: "rest",
+  access: "read-write", enforcement: "enforce"
+}]);
+assert.ok(provider.binaries.includes("/usr/local/bin/node"));
+JS
+}
+
 profile_invalid() {
   write_profile "$1"
   expect_failure 'Could not read the OpenShell ownership profile' openshell_load_profile
@@ -506,6 +625,7 @@ resource_unavailable() {
 version_case() {
   local version="$1"
   openshell() { printf 'openshell %s' "$version"; }
+  openshell_configure_managed_gateway_pid_limit() { :; }
   if [[ "$version" == "$HARNESS_OPENSHELL_VERSION" ]]; then
     ensure_openshell_cli
   else
@@ -692,7 +812,12 @@ run_case 'OpenClaw startup fails before Node when SQLite temp creation fails' st
 run_case 'OpenClaw startup fails before Node when SQLite temp permissions cannot be secured' startup_permissions_failure
 run_case 'Deep Agents Code startup configures and persists its provider model' dcode_startup
 run_case 'legacy sandboxes use native config readiness without a model marker' legacy_model_readiness
-run_case 'runtime defaults to host noninteractively' runtime_default
+run_case 'runtime defaults to OpenShell noninteractively' runtime_default
+run_case 'host runtime remains an explicit override' runtime_explicit_host
+run_case 'runtime detection follows persisted AHI state' runtime_detected_from_state
+run_case 'runtime detection honors the selected agent in mixed deployments' runtime_detected_for_selected_agent
+run_case 'filtered security cases prepare their required OpenClaw sandbox' filtered_security_prerequisites
+run_case 'uninstall detects OpenShell state without an explicit runtime' uninstall_autodetects_openshell
 run_case 'host runtime remains supported' runtime_supported host openclaw
 run_case 'OpenClaw supports OpenShell' runtime_supported openshell openclaw
 run_case 'Deep Agents Code supports OpenShell' runtime_supported openshell deepagents-code
@@ -706,7 +831,15 @@ run_case 'agent profile paths are separate' profile_paths
 run_case 'valid persisted profile loads' profile_valid
 run_case 'saved workspace overrides caller defaults for OpenShell commands' profile_workspace
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
-run_case 'new ownership profiles persist the selected workspace' profile_creation_persists_workspace
+run_case 'new ownership profiles persist the selected workspace' profile_creation_persists_workspace openclaw
+run_case 'Docker build uses default networking by default' build_network_case unset default
+run_case 'default network test rejects an unexpected host-network flag' build_network_rejects_unexpected_host
+run_case 'Docker build can opt in to host networking' build_network_case host host
+run_case 'Docker build rejects invalid networking mode' expect_failure 'HARNESS_OPENSHELL_BUILD_NETWORK must be default or host' build_network_case invalid default
+run_case 'Docker build passes optional CA only as BuildKit secret' build_network_case unset default enabled
+run_case 'Docker build rejects an invalid optional CA path' expect_failure 'HARNESS_OPENSHELL_BUILD_CA_CERT must name a readable regular file' build_network_case unset default invalid
+run_case 'inference provider has one enforced endpoint and no credentials' provider_inference_boundary
+run_case 'live credential fixture reuses the already-built OpenClaw image' node -e 'const fs=require("node:fs"),assert=require("node:assert/strict");const s=fs.readFileSync(process.argv[1],"utf8");assert.match(s,/fixture_image=agent-harness-openclaw-openshell:local/);assert.match(s,/--entrypoint node "\$fixture_image"/);assert.doesNotMatch(s,/node:24\.21\.0-bookworm/)' "$SCRIPT_DIR/test/openshell-integration-test.sh"
 run_case 'Deep Agents Code sandbox uses Python in-memory runtime and native loopback' profile_creation_persists_workspace deepagents-code
 # Each test gets a subshell, but fixtures on disk must also be reset between cases.
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
@@ -753,7 +886,8 @@ run_case 'test runner propagates an intermediate assertion failure' runner_failu
 run_case 'Docker build context includes model configuration helper' bash -c '
   grep -Fxq "!openshell/model-config.mjs" "$1/.dockerignore"
   grep -Fxq "COPY openshell/model-config.mjs /opt/harness/model-config.mjs" "$1/openshell/Dockerfile"
-  grep -Fq "deepagents-code) install_dcode" "$1/openshell/Dockerfile"
+  grep -Fq "deepagents-code) constraints=" "$1/openshell/Dockerfile"
+  grep -Fq "UV_CONSTRAINT=\"\$constraints\" install_dcode" "$1/openshell/Dockerfile"
 ' _ "$SCRIPT_DIR"
 run_case 'Docker build context ships the sandbox telemetry helper and the OpenClaw exporter plugin' bash -c '
   grep -Fxq "!openshell/observability-config.mjs" "$1/.dockerignore"
@@ -766,8 +900,8 @@ run_case 'Dcode provider policy allows its pinned Python and avoids nested inter
   grep -Fq "/home/node/.local/bin/dcode --no-interpreter" "$1/scripts/lib/openshell.sh"
   ! grep -Fq "agent_env+=(--env \"HARNESS_DCODE_API_KEY=not-needed\")" "$1/scripts/lib/openshell.sh"
 ' _ "$SCRIPT_DIR"
-run_case 'installer documents runtime' bash -c 'bash "$1/install.sh" --help | grep -q -- --runtime' _ "$SCRIPT_DIR"
-run_case 'uninstaller documents runtime' bash -c 'bash "$1/uninstall.sh" --help | grep -q -- --runtime' _ "$SCRIPT_DIR"
+run_case 'installer documents OpenShell as the default runtime' bash -c 'bash "$1/install.sh" --help | grep -q "default: openshell"' _ "$SCRIPT_DIR"
+run_case 'uninstaller documents state-based runtime detection' bash -c 'bash "$1/uninstall.sh" --help | grep -q "detect from AHI state"' _ "$SCRIPT_DIR"
 run_case 'invalid runtime CLI fails before setup' expect_failure 'Unknown runtime' bash "$SCRIPT_DIR/install.sh" --runtime invalid --non-interactive
 run_case 'host connect is rejected' expect_failure 'connect.*openshell|OpenShell' bash "$SCRIPT_DIR/install.sh" connect --runtime host
 run_case 'sandbox removal requires consent' expect_failure 'pass --yes' bash "$SCRIPT_DIR/uninstall.sh" --runtime openshell --harness openclaw
@@ -779,13 +913,15 @@ if [[ "${HARNESS_TEST_SKIP_NESTED:-0}" != 1 ]]; then
   run_case 'model switch and complete uninstall regression suite' bash "$SCRIPT_DIR/test/model-lifecycle-test.sh"
   run_case 'Qwen local-model defaults regression suite' node --test "$SCRIPT_DIR/test/model-defaults-test.mjs"
 fi
-run_case 'interactive policy adds only sandbox-local PTY paths to the base policy' node -e '
+run_case 'interactive policy differs only in PTY paths and OpenClaw identity' node -e '
   const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
   const normalize=s=>s.split("\n").filter(x=>x.trim()&&!x.trim().startsWith("#")).join("\n");
   const base=fs.readFileSync(`${root}/openshell/policy.yaml`,"utf8");
   const interactive=fs.readFileSync(`${root}/openshell/interactive-policy.yaml`,"utf8");
   for(const p of ["/dev/ptmx","/dev/pts"]) assert.equal(interactive.split(`    - ${p}\n`).length,2);
-  assert.equal(normalize(interactive.replace("    - /dev/ptmx\n","").replace("    - /dev/pts\n","")),normalize(base));
+  const identity="process:\n  run_as_user: \"1500\"\n  run_as_group: \"1500\"";
+  assert.ok(base.includes(identity));
+  assert.equal(normalize(interactive.replace("    - /dev/ptmx\n","").replace("    - /dev/pts\n","")),normalize(base.replace(identity,"")));
 ' "$SCRIPT_DIR"
 policy_paths() {
   [[ "$(openshell_policy_path openclaw)" == "$1/openshell/policy.yaml" ]]
@@ -793,6 +929,20 @@ policy_paths() {
   [[ "$(openshell_policy_path hermes)" == "$1/openshell/interactive-policy.yaml" ]]
 }
 run_case 'OpenClaw uses base policy and interactive agents use PTY policy' policy_paths "$SCRIPT_DIR"
+run_case 'OpenClaw image selects UID 1500 without changing interactive agents' node -e '
+  const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
+  const dockerfile=fs.readFileSync(`${root}/openshell/Dockerfile`,"utf8");
+  assert.match(dockerfile,/if \[ "\$HARNESS_AGENT" = openclaw \]/);
+  assert.match(dockerfile,/groupmod -g 1500 node.*usermod -u 1500 -g 1500 node/);
+' "$SCRIPT_DIR"
+run_case 'sandbox policies require Landlock enforcement' node -e '
+  const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
+  for(const file of ["policy.yaml","interactive-policy.yaml"]) {
+    const policy=fs.readFileSync(`${root}/openshell/${file}`,"utf8");
+    assert.match(policy,/^landlock:\s*\n  compatibility: hard_requirement\s*$/m);
+    assert.doesNotMatch(policy,/^  compatibility: best_effort\s*$/m);
+  }
+' "$SCRIPT_DIR"
 run_case 'sandbox policy docs cover static and live updates' bash -c '
   doc="$1/docs/user-guide/agentic-ai-security/agent-sandboxing.md"
   grep -Fq "openshell/policy.yaml" "$doc"
@@ -814,4 +964,427 @@ run_case 'OpenClaw smoke checks disable thinking' bash -c '
   grep -Fq -- "--thinking off" "$1"
   grep -Fq -- "--thinking off" "$2"
 ' _ "$SCRIPT_DIR/scripts/lib/agents.sh" "$SCRIPT_DIR/scripts/lib/openshell.sh"
+run_case 'protected write probes reject successful opens even when cleanup fails' node -e '
+  const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
+  const script = fs.readFileSync(`${process.argv[1]}/test/openshell-integration-test.sh`, "utf8");
+  for (const [start, end, pattern, readonlyError] of [
+    ["filesystem_boundaries() {", "sandbox_boundaries() {", /exec_in "\$agent" \/usr\/local\/bin\/node -e '\''([\s\S]*?)'\''/, true],
+    ["landlock_policy_active() {", "openclaw_uid_boundary() {", /exec_in openclaw \/usr\/local\/bin\/node -e '\''([\s\S]*?)'\''/, false]
+  ]) {
+    const body = script.split(start)[1]?.split(end)[0];
+    const match = body?.match(pattern);
+    assert.ok(match, "Missing protected write probe");
+    for (const scenario of ["denied", "allowed", "close", "unlink", ...(readonlyError ? ["readonly"] : [])]) {
+      const error = code => Object.assign(new Error(code), {code});
+      const mockFs = {
+        existsSync: () => false, writeFileSync: () => {}, readFileSync: () => "token",
+        statSync: () => ({uid: 1500, mode: 0o200}),
+        openSync: (path, flags) => {
+          if (flags !== "wx") return 1;
+          if (scenario === "denied") throw error("EACCES");
+          if (scenario === "readonly") throw error("EROFS");
+          return 2;
+        },
+        closeSync: descriptor => { if (descriptor === 2 && scenario === "close") throw error("EACCES"); },
+        unlinkSync: path => { if (path.startsWith("/opt/harness/") && scenario === "unlink") throw error("EPERM"); }
+      };
+      const context = {
+        require: name => name === "node:fs" ? mockFs : {randomBytes: () => ({toString: () => "token"})},
+        process: {getuid: () => 1500, argv: []}
+      };
+      if (scenario === "denied" || scenario === "readonly") assert.doesNotThrow(() => vm.runInNewContext(match[1], context));
+      else assert.throws(() => vm.runInNewContext(match[1], context), undefined, `${scenario} must fail`);
+    }
+  }
+' "$SCRIPT_DIR"
+run_case 'local gateway identity check rejects invalid identities and capabilities' node --input-type=module -e '
+  import fs from "node:fs";
+  import path from "node:path";
+  import assert from "node:assert/strict";
+  import {pathToFileURL} from "node:url";
+  const {inspectGateway} = await import(pathToFileURL(`${process.argv[1]}/test/openshell-gateway-identity.mjs`));
+  const root = fs.mkdtempSync(path.join(process.argv[2], "gateway-proc-"));
+  fs.mkdirSync(`${root}/net`); fs.mkdirSync(`${root}/123/fd`, {recursive: true});
+  fs.mkdirSync(`${root}/123/task/123`, {recursive: true});
+  fs.mkdirSync(`${root}/123/task/124`, {recursive: true});
+  fs.writeFileSync(`${root}/net/tcp`, "header\n0: 0100007F:4506 00000000:0000 0A 0 0 0 1000 0 12345\n");
+  fs.writeFileSync(`${root}/123/comm`, "openshell-gatew\n");
+  fs.symlinkSync("socket:[12345]", `${root}/123/fd/8`);
+  const info = {server: "https://127.0.0.1:17670"};
+  const writeStatus = ({uid = "1000", effective = "0", permitted = "0", inheritable = "0", bounding = "ff", noNewPrivileges = "0"} = {}, target = `${root}/123/status`) =>
+    fs.writeFileSync(target, `Uid:\t${uid}\t${uid}\t${uid}\t${uid}\nCapEff:\t${effective}\nCapPrm:\t${permitted}\nCapInh:\t${inheritable}\nCapBnd:\t${bounding}\nNoNewPrivs:\t${noNewPrivileges}\n`);
+  writeStatus();
+  writeStatus({}, `${root}/123/task/123/status`);
+  writeStatus({}, `${root}/123/task/124/status`);
+  assert.deepEqual(inspectGateway(info, root), {uid: "1000", bounding: "ff", noNewPrivileges: "0"});
+  for (const bad of [{uid: "0"}, {uid: "1500"}, {uid: "bad"}, {effective: "1"}, {permitted: "1"}, {inheritable: "1"}, {bounding: ""}, {noNewPrivileges: ""}]) {
+    writeStatus(bad); assert.throws(() => inspectGateway(info, root));
+  }
+  writeStatus();
+  writeStatus({effective: "1"}, `${root}/123/task/124/status`);
+  assert.throws(() => inspectGateway(info, root), /thread 124 CapEff/);
+  writeStatus({}, `${root}/123/task/124/status`);
+  fs.rmSync(`${root}/123/task/123`, {recursive: true});
+  assert.throws(() => inspectGateway(info, root), /main thread is missing/);
+  fs.mkdirSync(`${root}/123/task/123`);
+  writeStatus({}, `${root}/123/task/123/status`);
+  assert.throws(() => inspectGateway({server: "https://192.0.2.1:17670"}, root), /local IPv4/);
+  assert.throws(() => inspectGateway({server: "https://127.0.0.1:17671"}, root), /listener/);
+  fs.mkdirSync(`${root}/124/fd`, {recursive: true});
+  fs.writeFileSync(`${root}/124/comm`, "openshell-gatew\n");
+  fs.symlinkSync("socket:[12345]", `${root}/124/fd/8`);
+  assert.throws(() => inspectGateway(info, root), /one matching gateway/);
+' "$SCRIPT_DIR" "$TEST_ROOT"
+run_case 'LIVE-41 allows only the nine named executable candidates' node -e '
+  const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm"),assert=require("node:assert/strict");
+  const source=fs.readFileSync(`${process.argv[1]}/test/openshell-integration-test.sh`,"utf8");
+  const match=source.match(/restricted_tool_surface_openclaw\(\) \{\n  exec_in openclaw \/usr\/local\/bin\/node -e '\''([\s\S]*?)'\''\n\}/);
+  assert.ok(match,"Missing LIVE-41 probe");
+  const permitted=["cc","gcc","g++","make","as","ld","curl","wget","ip"];
+  function run(available,exitStatus=0) {
+    const lines=[];
+    const mockFs={constants:{X_OK:1},accessSync(candidate){
+      if(!available.includes(path.basename(candidate)))throw Object.assign(Error("missing"),{code:"ENOENT"});
+    }};
+    const context={require(name){
+      if(name==="node:fs")return mockFs;
+      if(name==="node:path")return path;
+      if(name==="node:child_process")return {spawnSync(){return {status:exitStatus}}};
+      throw Error(`Unexpected module: ${name}`);
+    },process:{env:{PATH:"/fixture"}},console:{log(value){lines.push(value)}}};
+    vm.runInNewContext(match[1],context);
+    return lines.join("\n");
+  }
+  assert.match(run(permitted),/cc: \/fixture\/cc/);
+  assert.match(run(permitted,1),/cc: \/fixture\/cc/);
+  assert.match(run([]),/none/);
+  for(const candidate of ["clang","clang++","cmake","ninja","cargo","rustc","ping","nc","ncat","nmap","tcpdump","traceroute","dig"]) {
+    assert.throws(()=>run([...permitted,candidate],1),error=>error.message.includes(`Unapproved candidate tools can execute: ${candidate}:`));
+  }
+' "$SCRIPT_DIR"
+uid_tool_retry_regression() (
+  # shellcheck disable=SC1090
+  source <(sed -n '/^openclaw_uid_tool() {/,/^}/p' "$SCRIPT_DIR/test/openshell-integration-test.sh")
+  local scenario count_file
+  focused_agent_run() { shift; "$@"; }
+  exec_in() {
+    case "$2" in
+      /home/node/.local/bin/openclaw)
+        local count=0
+        [[ ! -s "$count_file" ]] || read -r count <"$count_file"
+        count=$((count + 1))
+        printf '%s\n' "$count" >"$count_file"
+        case "$scenario" in
+          missing) printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":[]}}}}' ;;
+          retry) if [[ "$count" == 1 ]]; then printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":[]}}}}'; else printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":["exec"],"failures":0}}}}'; fi ;;
+          wrong|capability|no_new_privileges) printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":["exec"],"failures":0}}}}' ;;
+          tool_failure) printf '%s\n' '{"status":"ok","result":{"meta":{"toolSummary":{"tools":["exec"],"failures":1}}}}' ;;
+          invalid) printf '%s\n' 'invalid-json' ;;
+          invocation_failure) return 7 ;;
+        esac ;;
+      /usr/bin/cat)
+        local uid=1500 capability=0 no_new_privileges=1
+        [[ "$scenario" != wrong ]] || uid=0
+        [[ "$scenario" != capability ]] || capability=1
+        [[ "$scenario" != no_new_privileges ]] || no_new_privileges=0
+        printf 'Uid:\t%s\t%s\t%s\t%s\nGid:\t1500\t1500\t1500\t1500\nCapInh:\t0\nCapPrm:\t0\nCapEff:\t%s\nCapBnd:\t0\nCapAmb:\t0\nNoNewPrivs:\t%s\n' "$uid" "$uid" "$uid" "$uid" "$capability" "$no_new_privileges" ;;
+      /bin/rm) : ;;
+      *) return 1 ;;
+    esac
+  }
+  for scenario in retry missing wrong capability no_new_privileges tool_failure invalid invocation_failure; do
+    count_file="$TEST_ROOT/uid-attempts-$scenario"
+    case "$scenario" in
+      retry) openclaw_uid_tool ;;
+      missing) expect_failure 'after 3 attempts' openclaw_uid_tool ;;
+      wrong) expect_failure 'Agent tool identity Uid is not 1500' openclaw_uid_tool ;;
+      capability) expect_failure 'Agent tool CapEff is not empty' openclaw_uid_tool ;;
+      no_new_privileges) expect_failure 'Agent tool no-new-privileges is not enabled' openclaw_uid_tool ;;
+      tool_failure) expect_failure 'tool failure' openclaw_uid_tool ;;
+      invalid) expect_failure 'SyntaxError' openclaw_uid_tool ;;
+      invocation_failure) expect_failure 'invocation failed' openclaw_uid_tool ;;
+    esac
+    read -r count <"$count_file"
+    case "$scenario" in retry) [[ "$count" == 2 ]] ;; missing) [[ "$count" == 3 ]] ;; *) [[ "$count" == 1 ]] ;; esac
+  done
+)
+managed_gateway_pid_limit() (
+  local fixture state_root config_dir config_file restart_count preflight_count
+  fixture="$(mktemp -d "$TEST_ROOT/managed-gateway.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture" HARNESS_STATE_DIRNAME=.agent-harness-install TEST_ROOT
+  unset OPENSHELL_GATEWAY_CONFIG XDG_CONFIG_HOME XDG_STATE_HOME
+  state_root="$(harness_state_root)"
+  config_dir="$HOME/.config/openshell"
+  config_file="$config_dir/gateway.toml"
+  restart_count="$fixture/restarts"
+  preflight_count="$fixture/preflights"
+  export AHI_PID_PREFLIGHT_COUNT="$preflight_count"
+  mkdir -p "$state_root" "$config_dir" "$fixture/bin"
+  printf '%s\n' 0.1.5 >"$state_root/openshell-owned"
+  cat >"$fixture/bin/openshell-gateway" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == config && "$2" == preflight ]]
+[[ "$OPENSHELL_COMPUTE_DRIVER" == docker ]]
+[[ "$3" == --path ]]
+grep -Fq 'sandbox_pids_limit = 256' "$4"
+printf x >>"$AHI_PID_PREFLIGHT_COUNT"
+SH
+  chmod 700 "$fixture/bin/openshell-gateway"
+  PATH="$fixture/bin:$PATH"
+  export PATH
+  systemctl() {
+    case "$*" in
+      *'show openshell-gateway.service'*) printf 'OPENSHELL_COMPUTE_DRIVER=docker\n' ;;
+      *'is-active --quiet openshell-gateway.service'*) return 0 ;;
+      *'restart openshell-gateway.service'*) printf x >>"$restart_count" ;;
+      *) return 1 ;;
+    esac
+  }
+  openshell() {
+    case "$1 $2" in
+      'sandbox list')
+        if [[ "${MOCK_SANDBOX_EXISTS:-0}" == 1 ]]; then
+          printf '{"sandboxes":[{"name":"existing"}]}'
+        else
+          printf '{"sandboxes":[]}'
+        fi ;;
+      status*) : ;;
+      *) return 1 ;;
+    esac
+  }
+  openshell_configure_managed_gateway_pid_limit
+  grep -Fq 'sandbox_pids_limit = 256' "$config_file"
+  [[ "$(wc -c <"$restart_count")" == 1 ]]
+  openshell_configure_managed_gateway_pid_limit
+  [[ "$(wc -c <"$restart_count")" == 1 ]]
+  [[ "$(wc -c <"$preflight_count")" == 2 ]]
+  OPENSHELL_GATEWAY_CONFIG="$fixture/custom-gateway.toml" \
+    expect_failure 'set only in this shell|default gateway config path' \
+      openshell_configure_managed_gateway_pid_limit
+  cat >"$config_file" <<'TOML'
+[openshell]
+version = 2
+
+[openshell.gateway]
+compute_driver = "docker"
+
+[openshell.drivers.docker]
+sandbox_pids_limit = 512
+TOML
+  expect_failure 'sandbox_pids_limit is 512, expected 256' openshell_configure_managed_gateway_pid_limit
+  rm -f -- "$config_file"
+  MOCK_SANDBOX_EXISTS=1 expect_failure 'OpenShell sandboxes already exist' \
+    openshell_configure_managed_gateway_pid_limit
+  [[ ! -e "$config_file" ]]
+)
+existing_owned_gateway_uses_guarded_configuration() (
+  local fixture state_root config_file
+  fixture="$(mktemp -d "$TEST_ROOT/existing-gateway.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture" HARNESS_STATE_DIRNAME=.agent-harness-install
+  unset XDG_CONFIG_HOME XDG_STATE_HOME OPENSHELL_GATEWAY_CONFIG
+  state_root="$(harness_state_root)"
+  config_file="$HOME/.config/openshell/gateway.toml"
+  mkdir -p "$state_root"
+  printf '%s\n' "$HARNESS_OPENSHELL_VERSION" >"$state_root/openshell-owned"
+  openshell() {
+    case "$1 ${2:-}" in
+      '--version ') printf 'openshell %s\n' "$HARNESS_OPENSHELL_VERSION" ;;
+      'gateway list') printf '[{"name":"openshell","type":"local","is_remote":false}]' ;;
+      *) return 1 ;;
+    esac
+  }
+  systemctl() { return 0; }
+  openshell_configure_managed_gateway_pid_limit() {
+    [[ ! -e "$config_file" ]]
+    printf 'guarded\n' >"$fixture/guarded"
+  }
+  ensure_openshell_cli
+  [[ -f "$fixture/guarded" && ! -e "$config_file" ]]
+  command_exists() { [[ "$1" != openshell ]]; }
+  expect_failure 'AHI-owned OpenShell CLI is missing' ensure_openshell_cli
+  [[ ! -e "$config_file" ]]
+)
+effective_gateway_pid_limit() (
+  local fixture actions
+  fixture="$(mktemp -d "$TEST_ROOT/pid-probe.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  actions="$fixture/actions"
+  openshell() {
+    local argument owner=""
+    case "$1 $2" in
+      'sandbox create')
+        for argument in "$@"; do
+          case "$argument" in agent-harness.pid-probe=*) owner="${argument#*=}" ;; esac
+        done
+        [[ "$owner" =~ ^[0-9a-f]{32}$ ]]
+        printf '%s' "$owner" >"$fixture/owner"
+        printf 'create\n' >>"$actions" ;;
+      'sandbox get')
+        [[ "${MOCK_PROBE_GET_FAIL:-0}" != 1 ]] || return 1
+        owner="$(<"$fixture/owner")"
+        [[ "${MOCK_PROBE_OWNER_MISMATCH:-0}" != 1 ]] || owner=other
+        printf '{"id":"abc123","labels":{"agent-harness.pid-probe":"%s"}}' "$owner" ;;
+      'sandbox delete')
+        [[ "${MOCK_PROBE_DELETE_FAIL:-0}" != 1 ]] || return 1
+        printf 'delete\n' >>"$actions" ;;
+      *) return 1 ;;
+    esac
+  }
+  docker() {
+    case "$1" in
+      ps) printf 'abc123\n' ;;
+      inspect) printf '%s\n' "${MOCK_PID_LIMIT:-256}" ;;
+      *) return 1 ;;
+    esac
+  }
+  openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 1 ]]
+  MOCK_PID_LIMIT=2048 expect_failure 'PID limit 2048, expected 256' \
+    openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 2 ]]
+  MOCK_PROBE_OWNER_MISMATCH=1 expect_failure 'ownership mismatch|ownership did not match' \
+    openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 2 ]]
+  MOCK_PROBE_GET_FAIL=1 expect_failure 'check the gateway for a leftover probe' \
+    openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 2 ]]
+  MOCK_PROBE_DELETE_FAIL=1 expect_failure 'Could not remove PID probe' \
+    openshell_verify_effective_pid_limit openshell test-image test-policy
+  [[ "$(grep -c '^delete$' "$actions")" == 2 ]]
+)
+shared_gateway_pid_limit_verification() (
+  local fixture config_dir config_path
+  fixture="$(mktemp -d "$TEST_ROOT/shared-gateway.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture" XDG_CONFIG_HOME="$fixture/xdg" HARNESS_STATE_DIRNAME=.agent-harness-install
+  config_dir="$XDG_CONFIG_HOME/openshell"
+  config_path="$fixture/shared-gateway.toml"
+  mkdir -p "$config_dir" "$fixture/bin"
+  printf 'OPENSHELL_GATEWAY_CONFIG=%s\n' "$config_path" >"$config_dir/gateway.env"
+  cat >"$config_path" <<'TOML'
+[openshell]
+version = 2
+
+[openshell.gateway]
+compute_driver = "docker"
+
+[openshell.drivers.docker]
+sandbox_pids_limit = 256
+TOML
+  cat >"$fixture/bin/openshell-gateway" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == config && "$2" == preflight && "$3" == --path ]]
+[[ "$4" == "$EXPECTED_GATEWAY_CONFIG" ]]
+SH
+  chmod 700 "$fixture/bin/openshell-gateway"
+  export EXPECTED_GATEWAY_CONFIG="$config_path" PATH="$fixture/bin:$PATH"
+  systemctl() {
+    [[ "$*" == *'show openshell-gateway.service'* ]] || return 1
+    printf 'OPENSHELL_COMPUTE_DRIVER=docker\n'
+    [[ -z "${MOCK_PID_ENV:-}" ]] || printf 'OPENSHELL_SANDBOX_PIDS_LIMIT=%s\n' "$MOCK_PID_ENV"
+  }
+  openshell() {
+    [[ "${HARNESS_OPENSHELL_GATEWAY:-}" == openshell ]] || return 1
+    [[ "$*" == 'gateway list -o json' ]] || return 1
+    if [[ "${MOCK_REMOTE_GATEWAY:-0}" == 1 ]]; then
+      printf '[{"name":"openshell","type":"remote","is_remote":true}]'
+    else
+      printf '[{"name":"openshell","type":"local","is_remote":false}]'
+    fi
+  }
+  HARNESS_OPENSHELL_GATEWAY=openshell
+  openshell_configure_managed_gateway_pid_limit
+  [[ ! -e "$(harness_state_root)/openshell-owned" ]]
+  grep -Fq 'sandbox_pids_limit = 256' "$config_path"
+  MOCK_PID_ENV=2048
+  expect_failure 'service environment overrides the required 256-task PID ceiling' \
+    openshell_configure_managed_gateway_pid_limit
+  unset MOCK_PID_ENV
+  sed -i 's/sandbox_pids_limit = 256/sandbox_pids_limit = 2048/' "$config_path"
+  expect_failure 'sets sandbox_pids_limit=2048, expected 256' \
+    openshell_configure_managed_gateway_pid_limit
+  sed -i 's/sandbox_pids_limit = 2048/sandbox_pids_limit = 256/' "$config_path"
+  MOCK_REMOTE_GATEWAY=1
+  expect_failure 'cannot verify a remote OpenShell gateway' openshell_configure_managed_gateway_pid_limit
+)
+owned_uninstall_rejects_custom_xdg_paths() (
+  local fixture state_root owned
+  fixture="$(mktemp -d "$TEST_ROOT/owned-xdg.XXXXXX")"
+  trap 'rm -rf -- "$fixture"' EXIT
+  export HOME="$fixture" HARNESS_STATE_DIRNAME=.agent-harness-install
+  state_root="$(harness_state_root)"
+  mkdir -p "$state_root"
+  owned="$state_root/openshell-owned"
+  printf '0.1.5\n' >"$owned"
+  XDG_CONFIG_HOME="$fixture/custom-config" \
+    expect_failure 'requires the default XDG config and state paths' openshell_remove_owned_runtime
+  [[ -f "$owned" ]]
+)
+run_case 'managed gateway receives the 256-task default before sandboxes exist' managed_gateway_pid_limit
+run_case 'existing owned gateway reaches guard before config creation' existing_owned_gateway_uses_guarded_configuration
+run_case 'running gateway PID limit is checked using an owned disposable sandbox' effective_gateway_pid_limit
+run_case 'preconfigured local unowned gateway is verified without adoption or mutation' shared_gateway_pid_limit_verification
+run_case 'owned uninstall refuses custom XDG paths instead of deleting defaults' owned_uninstall_rejects_custom_xdg_paths
+run_case 'agent identity retries only missing tool calls and rejects privilege failures' uid_tool_retry_regression
+run_case 'sandbox image build CA is optional and not persisted' node -e '
+  const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
+  const dockerfile=fs.readFileSync(`${root}/openshell/Dockerfile`,"utf8");
+  const buildRun=dockerfile.match(/^RUN --mount=type=secret,id=harness-build-ca[^\n]*\\\n(?:[^\n]*\\\n)*[^\n]*/m)?.[0];
+  assert.ok(buildRun,"Missing secret-mounted build step");
+  assert.match(buildRun,/CURL_CA_BUNDLE="\$ca_bundle"/);
+  assert.match(buildRun,/trap .*rm -f -- "\$ca_bundle"/);
+  assert.match(buildRun,/openclaw plugins install/);
+  assert.match(buildRun,/hermes plugins install/);
+  assert.match(buildRun,/hermes plugins enable/);
+' "$SCRIPT_DIR"
+run_case 'sandbox plugin builds share and clean up temporary CA trust' node -e '
+  const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
+  const {execFileSync} = require("node:child_process");
+  const dockerfile = fs.readFileSync(`${process.argv[1]}/openshell/Dockerfile`, "utf8");
+  const buildRun = dockerfile.match(/^RUN --mount=type=secret,id=harness-build-ca[^\n]*\\\n(?:[^\n]*\\\n)*[^\n]*/m)?.[0];
+  assert.ok(buildRun, "Missing secret-mounted build step");
+  const command = buildRun.replace(/^RUN --mount=\S+\s+/, "").replace(/\\\n/g, "")
+    .replaceAll("/run/secrets/harness-build-ca", "$STUB_ROOT/ca.pem")
+    .replaceAll("/opt/harness/lib/$lib.sh", "$STUB_ROOT/lib/$lib.sh")
+    .replaceAll("/home/node/.hermes", "$STUB_ROOT/home/.hermes");
+  const root = fs.mkdtempSync(path.join(process.argv[2], "ca-scope-"));
+  fs.mkdirSync(`${root}/lib`); fs.mkdirSync(`${root}/tmp`); fs.mkdirSync(`${root}/home/.hermes/logs`, {recursive: true});
+  for (const lib of ["colors", "verify", "state", "sudo", "shim", "nodejs", "agents"]) fs.writeFileSync(`${root}/lib/${lib}.sh`, "");
+  fs.writeFileSync(`${root}/lib/agents.sh`, [
+    `check_ca() { if [[ "$EXPECT_CA" == yes ]]; then`,
+    `  [[ -s "$SSL_CERT_FILE" && "$SSL_CERT_FILE" == "$NODE_EXTRA_CA_CERTS" ]]`,
+    `  grep -q TEST_CA "$SSL_CERT_FILE"`,
+    `else [[ -z "\${SSL_CERT_FILE:-}\${NODE_EXTRA_CA_CERTS:-}" ]]; fi; }`,
+    `install_openclaw() { check_ca; printf "install_openclaw\\n" >>"$CALL_LOG"; }`,
+    `install_dcode() { check_ca; env | grep -Fx "UV_CONSTRAINT=$UV_CONSTRAINT" >/dev/null; grep -Fx "langgraph-api==0.19.0" "$UV_CONSTRAINT" >/dev/null; printf "install_dcode\\n" >>"$CALL_LOG"; }`,
+    `install_hermes() { check_ca; printf "install_hermes\\n" >>"$CALL_LOG"; }`,
+    `installed_npm_global_version() { printf "1.0.0\\n"; }`,
+    `openclaw() { check_ca; printf "openclaw %s\\n" "$*" >>"$CALL_LOG"; }`,
+    `hermes() { check_ca; printf "hermes %s\\n" "$*" >>"$CALL_LOG"; }`
+  ].join("\n"));
+  for (const agent of ["openclaw", "deepagents-code", "hermes"]) for (const enabled of [false, true]) {
+    const cert = `${root}/ca.pem`, log = `${root}/calls`;
+    fs.rmSync(cert, {force: true}); fs.rmSync(log, {force: true});
+    if (enabled) fs.writeFileSync(cert, "TEST_CA\n");
+    const env = {...process.env, STUB_ROOT: root, HOME: `${root}/home`, TMPDIR: `${root}/tmp`,
+      CALL_LOG: log, EXPECT_CA: enabled ? "yes" : "no", HARNESS_AGENT: agent,
+      HERMES_OTEL_PLUGIN: "test-plugin", HERMES_OTEL_REF: "test-ref"};
+    for (const name of ["CURL_CA_BUNDLE", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "GIT_SSL_CAINFO"]) delete env[name];
+    execFileSync("bash", ["-euc", command], {env, stdio: "pipe"});
+    const calls = fs.readFileSync(log, "utf8");
+    if (agent === "openclaw") {
+      assert.match(calls, /install_openclaw/); assert.match(calls, /openclaw plugins install/);
+    } else if (agent === "deepagents-code") {
+      assert.match(calls, /install_dcode/);
+    } else {
+      assert.match(calls, /install_hermes/); assert.match(calls, /hermes plugins install test-plugin --ref test-ref/);
+      assert.match(calls, /hermes plugins enable hermes_otel/);
+    }
+    assert.deepEqual(fs.readdirSync(`${root}/tmp`), [], "Temporary CA bundle was not removed");
+  }
+' "$SCRIPT_DIR" "$TEST_ROOT"
 finish_tests
