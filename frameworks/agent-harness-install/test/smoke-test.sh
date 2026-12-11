@@ -19,7 +19,7 @@
 #   --only ID[,ID...]       Run only these phases (see --list for IDs)
 #   --skip ID[,ID...]       Skip these phases
 #   --agents "a b c"        Space-separated agent list to install/onboard/
-#                           uninstall (default: "openclaw deepagents-code hermes")
+#                           uninstall (default: "deepagents-code hermes")
 #   --hf-model <id>         Hugging Face model the installer exports+serves via
 #                           OVMS (the installer requires a model; default:
 #                           Qwen/Qwen2.5-0.5B-Instruct -- downloads several
@@ -84,7 +84,7 @@ fi
 cd "$REPO_ROOT" || exit 1
 
 # ---------------------------------------------------------------- options --
-SMOKE_AGENTS="${SMOKE_AGENTS:-openclaw deepagents-code hermes}"
+SMOKE_AGENTS="${SMOKE_AGENTS:-deepagents-code hermes}"
 SMOKE_HF_MODEL="${SMOKE_HF_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}"
 SMOKE_CLEANUP="${SMOKE_CLEANUP:-1}"
 SMOKE_TEST_BOOTSTRAP_CLONE="${SMOKE_TEST_BOOTSTRAP_CLONE:-0}"
@@ -607,8 +607,8 @@ phase_03_libunit() {
   check_fail "safe_agent_data_dir: rejects a parent of \$HOME" lib_eval 'safe_agent_data_dir "$(dirname "$HOME")"'
   check_fail "safe_agent_data_dir: rejects a relative path" lib_eval 'safe_agent_data_dir .hermes'
 
-  check_output_contains "resolve_installed_agent: defaults to openclaw with no marker/env" \
-    "openclaw" lib_eval 'export HOME=$(mktemp -d); unset HARNESS_AGENT; resolve_installed_agent'
+  check_output_contains "resolve_installed_agent: defaults to hermes with no marker/env" \
+    "hermes" lib_eval 'export HOME=$(mktemp -d); unset HARNESS_AGENT; resolve_installed_agent'
   check_output_contains "resolve_installed_agent: HARNESS_AGENT wins over a persisted marker" \
     "hermes" lib_eval '
       export HOME=$(mktemp -d)

@@ -28,7 +28,7 @@
 #   ./test/full-flow-test.sh
 #
 # Options (env vars):
-#   TEST_AGENTS            Space-separated agent list (default: "openclaw deepagents-code hermes")
+#   TEST_AGENTS            Space-separated agent list (default: "deepagents-code hermes"; OpenClaw needs OpenShell)
 #   TEST_OVMS_EXPORTER      HARNESS_OVMS_EXPORTER to exercise (default: docker-pull,
 #                           the installer's default: a raw Hugging Face model is
 #                           downloaded and converted to OpenVINO IR by OVMS's own
@@ -85,7 +85,7 @@ fi
 [[ -f "${REPO_ROOT}/scripts/install.sh" ]] || { echo "Could not locate the repo root (expected scripts/install.sh at ${REPO_ROOT})."; exit 1; }
 cd "$REPO_ROOT" || exit 1
 
-TEST_AGENTS="${TEST_AGENTS:-openclaw deepagents-code hermes}"
+TEST_AGENTS="${TEST_AGENTS:-deepagents-code hermes}"
 TEST_HF_MODEL="${TEST_HF_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}"
 KEEP_FINAL_STATE="${KEEP_FINAL_STATE:-0}"
 # install.sh (like startup.sh's own SKIP_* vars) treats ANY non-empty value
