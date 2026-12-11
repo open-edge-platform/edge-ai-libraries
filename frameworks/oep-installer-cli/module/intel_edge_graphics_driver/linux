@@ -34,7 +34,7 @@ configure_intel_edge_graphics_driver_service_port_scan () {
     case "$name" in
     DP*) sleep 5 ;;
     HDMI*) sleep 2 ;;
-    esacsud
+    esac
 
     if dmesg | awk -F'[][]|:' -v name="$name" -v drv="$driver_name" -v prev="${prev:-0}" '
       BEGIN { display=0;device=0;driver=0;gmbus=1;training=(name~/DP/?0:1) }
