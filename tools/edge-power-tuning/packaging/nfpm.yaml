@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # nfpm config (https://github.com/goreleaser/nfpm)
-name: edge-power-tuning
+name: intel-edge-power-tuning
 arch: amd64
 platform: linux
 version: 0.1.0
@@ -40,7 +40,7 @@ contents:
     file_info:
       mode: 0755
   - src: packaging/copyright
-    dst: /usr/share/doc/edge-power-tuning/copyright
+    dst: /usr/share/doc/intel-edge-power-tuning/copyright
     file_info:
       mode: 0644
   - src: .agents

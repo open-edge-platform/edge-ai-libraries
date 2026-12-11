@@ -8,6 +8,7 @@
   deb:
     urgency: medium
     distributions:
-      - UNRELEASED
+      - unstable
   changes:
-    - note: Power and thermal tuning toolset for Intel edge platforms.
+    - note: Initial release.
+    - note: Introduces power and thermal tuning capabilities for Intel edge platforms.

@@ -1,5 +1,5 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: edge-power-tuning
+Upstream-Name: intel-edge-power-tuning
 Source: https://github.com/open-edge-platform/edge-ai-libraries
 
 Files: *
