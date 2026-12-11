@@ -17,9 +17,6 @@ LPMD_BUILD_DEPS   := autoconf autoconf-archive automake libtool pkg-config gcc m
 	libsystemd-dev systemd-dev libupower-glib-dev
 LPMD_BINS         := $(STAGE)/usr/sbin/intel_lpmd $(STAGE)/usr/bin/intel_lpmd_control $(STAGE)/usr/bin/intel_lpmd_focus_helper
 
-# Binaries scanned by dpkg-shlibdeps
-BINS := $(LPMD_BINS)
-
 # Scripts
 SCRIPTS       := $(wildcard scripts/*.sh)
 MAINT_SCRIPTS := packaging/postinst packaging/prerm packaging/postrm
@@ -96,7 +93,7 @@ build-deb: build-lpmd download-nfpm
 	# Runtime library dependencies of the bundled binaries
 	mkdir -p build/debian
 	printf '%s\n' "Source: intel-edge-power-tuning" "" "Package: intel-edge-power-tuning" "Architecture: amd64" > build/debian/control
-	SHLIBS=$$(cd build && dpkg-shlibdeps -O $(addprefix -e ../,$(BINS)))
+	SHLIBS=$$(cd build && dpkg-shlibdeps -O $(addprefix -e ../,$(LPMD_BINS)))
 	SHLIBS=$${SHLIBS#shlibs:Depends=}
 
 	# Build the package
