@@ -3055,10 +3055,7 @@ configure_intel_edge_graphics_driver_service_port_scan ()
     do
         echo "insmod $driver_name display0=$name,0.0,0,60" 1>&2;
         rmmod -f $driver_name 2> /dev/null || true;
-        prev=0;
-        while read -r line; do
-            [[ "$line" != *" $driver_name: "* ]] || prev="$(echo "$line" | awk '{print $2*1}')";
-        done < <(dmesg);
+        prev="$(dmesg | awk -F'[][]|:' -v drv="$driver_name" -v ts=0 '{gsub(/[ \t]/,"")}$3==drv{ts=$2*1}END{print ts}' || echo 0)";
         insmod "$ko" "display0=$name,0,0,0,60";
         case "$name" in 
             DP*)
@@ -3070,36 +3067,21 @@ configure_intel_edge_graphics_driver_service_port_scan ()
                 dp_training=1
             ;;
         esac;
-        display=0;
-        device=0;
-        driver=0;
-        gmbus=1;
-        cur="$prev";
-        while read -r line; do
-            [[ "$line" = *" $driver_name: "* ]] || continue;
-            cur="$(echo "$line" | awk -v prev="$prev" '{t=$2*1;print t;exit (t>prev)?0:1}')" || continue;
-            case "$line" in 
-                *" $driver_name: Display initialization complete!"*)
-                    display=1
-                ;;
-                *" $driver_name: Device initialized successfully"*)
-                    device=1
-                ;;
-                *" $driver_name: Driver loaded successfully"*)
-                    driver=1
-                ;;
-                *"GMBUS "*"failed"* | *"GMBUS timed out"*)
-                    gmbus=0
-                ;;
-                *"DP link training complete"*)
-                    dp_training=1
-                ;;
-            esac;
-            [[ $display -eq 0 || $device -eq 0 || $driver -eq 0 || $gmbus -eq 0 || $dp_training -eq 0 ]] || { 
-                echo "$driver_name configured" 1>&2;
-                return 0
-            };
-        done < <(dmesg);
+        if dmesg | awk -F'[][]|:' -v name="$name" -v drv="$driver_name" -v prev="${prev:-0}" '
+      BEGIN { display=0;device=0;driver=0;gmbus=1;training=(name~/DP/?0:1) }
+      { gsub(/[ \t]/,"") }
+      $3==drv && $2*1>prev*1 {
+        if (/Displayinitializationcomplete/) display=1
+        if (/Deviceinitializedsuccessfully/) device=1
+        if (/Driverloadedsuccessfully/) driver=1
+        if (/GMBUS/ && /failed|timedout/) gmbus=0
+        if (/DPlinktrainingcomplete/) training=1
+      }
+      END{exit(display&&device&&driver&&gmbus&&training?0:1)}
+    '; then
+            echo "$driver_name configured" 1>&2;
+            return 0;
+        fi;
     done;
     echo "no usable display port and proto found" 1>&2;
     return 1
