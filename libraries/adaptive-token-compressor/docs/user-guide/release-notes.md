@@ -2,7 +2,7 @@
 
 ## Version 2026.3.0
 
-**Release Date:** December 7, 2026
+**Release Date:** December 10, 2026
 
 This release introduces an experimental third compressor type for conversation context, and supports a small reranker model in the tool compressor for faster tool selection.
 
