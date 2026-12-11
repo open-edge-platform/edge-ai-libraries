@@ -108,6 +108,12 @@ public:
     plot_.save("_gearin" + suffix, description, xlabel);
   }
 
+  void plotSubjects(const std::string& description,
+                    const std::string& xlabel) const
+  {
+    plot_.save("_subjects", description, xlabel);
+  }
+
 private:
   test_plot::TestPlot plot_{ "function_block_test", 320, "FB signals" };
 };
@@ -131,6 +137,8 @@ public:
     previous_.clear();
     identities_.clear();
     exercised_.clear();
+    subjects_description_ = "Subjects exercised by this test";
+    subjects_xlabel_      = "Cycle index (per subject)";
   }
 
   void OnTestEnd(const ::testing::TestInfo&) override
@@ -138,8 +146,16 @@ public:
     checks_.save("_checks", "Observed values and comparison references",
                  "Observation index (per expression)");
     if (!signals_.empty())
-      signals_.plot("_subjects", "Subjects exercised by this test",
-                    "Cycle index (per subject)");
+      signals_.plotSubjects(subjects_description_, subjects_xlabel_);
+  }
+
+  static void beginSharedCyclePlot(int replacement_cycle)
+  {
+    auto& self    = instance();
+    self.signals_ = GearInTestPlot();
+    self.subjects_description_ =
+        "Replacement command at cycle " + std::to_string(replacement_cycle);
+    self.subjects_xlabel_ = "Axis cycle since initial move command";
   }
 
   template <typename T>
@@ -193,14 +209,17 @@ public:
   }
 
   template <typename T>
-  static void cycle(T& subject, const std::string& requested_name)
+  static void cycle(T& subject, const std::string& requested_name,
+                    double shared_cycle = NAN)
   {
     auto& self          = instance();
     auto& identities    = self.identities_[requested_name];
     const auto inserted = identities.emplace(&subject, identities.size());
     const std::string name =
         requested_name + "[" + std::to_string(inserted.first->second) + "]";
-    const double cycle = self.samples_["Cycle:" + name]++;
+    const double cycle = std::isfinite(shared_cycle) ?
+                             shared_cycle :
+                             self.samples_["Cycle:" + name]++;
     if constexpr (std::is_base_of_v<FbAxisNode, T>)
     {
       // A fixture also cycles its default gear when a test uses a local block.
@@ -210,7 +229,7 @@ public:
           subject.isEnabled() == mcTRUE || subject.isActive() == mcTRUE ||
           subject.isBusy() == mcTRUE || subject.isDone() == mcTRUE ||
           subject.isAborted() == mcTRUE || subject.isError() != mcFALSE;
-      if (!exercised)
+      if (!exercised && !std::isfinite(shared_cycle))
         return;
     }
     if constexpr (std::is_base_of_v<Axis, T>)
@@ -295,6 +314,8 @@ private:
   std::map<std::string, double> previous_;
   std::map<std::string, std::map<const void*, size_t>> identities_;
   std::map<std::string, bool> exercised_;
+  std::string subjects_description_;
+  std::string subjects_xlabel_;
 };
 
 const bool function_block_observations_registered = [] {
@@ -366,13 +387,14 @@ void plotProfile(Profile& profile, const std::string& suffix, Args&&... args)
 #endif
 
 template <typename T>
-void runObservedCycle(T& subject, const char* name)
+void runObservedCycle(T& subject, const char* name, double shared_cycle = NAN)
 {
   subject.runCycle();
 #ifdef PLOT
-  FunctionBlockObservations::cycle(subject, name);
+  FunctionBlockObservations::cycle(subject, name, shared_cycle);
 #else
   (void)name;
+  (void)shared_cycle;
 #endif
 }
 
@@ -3545,6 +3567,207 @@ TEST(MotionKernelStatusTest, ControlledStopUsesSelectedCommandState)
     EXPECT_NEAR(velocity, selected == mcTRUE ? 1 : 0.5, 0.001);
     EXPECT_NEAR(position, selected == mcTRUE ? 2 : 0, 0.002);
   }
+}
+
+TEST(MotionKernelStatusTest, FailedOverlayStopsFromEffectiveCommand)
+{
+  class FailingOverlay : public ExecutionNode
+  {
+  public:
+    void onExecution(mcLREAL, mcLREAL) override
+    {
+      stopping_on_error_ = error_ = active_ = busy_ = mcTRUE;
+      error_id_ = mcErrorCodeScurveNotFeasible;
+    }
+  };
+  MotionKernel kernel;
+  Axis axis;
+  FbMoveRelative underlying_fb, overlay_fb;
+  underlying_fb.setAxis(&axis);
+  overlay_fb.setAxis(&axis);
+  overlay_fb.setPosition(10);
+  overlay_fb.setVelocity(1);
+  overlay_fb.setAcceleration(4);
+  overlay_fb.setDeceleration(4);
+  overlay_fb.setJerk(40);
+  ExecutionNode underlying;
+  FailingOverlay overlay;
+  underlying.setBasicParams(&underlying_fb, mcMoveRelativeMode, 10, 1, 4, 4, 40,
+                            mcAborting, mcRuckig);
+  overlay.setBasicParams(&overlay_fb, mcMoveSupMode, 10, 1, 4, 4, 40,
+                         mcAborting, mcRuckig);
+  kernel.addFBToQueue(&underlying, 0, 0, 0, 0);
+  kernel.addSupMoveFB(&overlay, 2, 1, 0, 0);
+  MC_AXIS_STATES state = mcDiscreteMotion;
+  OverrideFactors overrides{ 1, 1, 1, mcFALSE };
+  kernel.runCycle(0, 0, 0, 0, 0, &state, overrides, mcTRUE);
+  double position = 0, velocity = 0, acceleration = 0;
+  kernel.getCommands(&position, &velocity, &acceleration);
+#ifdef PLOT
+  FunctionBlockObservations::commands(position, velocity, acceleration, 1);
+#endif
+  EXPECT_EQ(underlying_fb.isAborted(), mcTRUE);
+  EXPECT_EQ(overlay_fb.isError(), mcTRUE);
+  EXPECT_EQ(kernel.isStoppingOnError(), true);
+  EXPECT_EQ(state, mcStopping);
+  EXPECT_NEAR(position, 2.001, 0.00001);
+  EXPECT_NEAR(velocity, 1, 0.001);
+}
+
+TEST(MotionKernelStatusTest, OverlayFaultAtRestOnlyStopsSelectedMotion)
+{
+  for (auto selected : { mcFALSE, mcTRUE })
+  {
+    SCOPED_TRACE(selected == mcTRUE ? "selected" : "deselected");
+    MotionKernel kernel;
+    Axis axis;
+    FbMoveRelative move, overlay_fb;
+    move.setAxis(&axis);
+    overlay_fb.setAxis(&axis);
+    overlay_fb.setPosition(
+        1e15);  // Exceeds Ruckig's trajectory duration limit.
+    overlay_fb.setVelocity(1);
+    overlay_fb.setAcceleration(4);
+    overlay_fb.setDeceleration(4);
+    overlay_fb.setJerk(40);
+    ExecutionNode underlying, overlay;
+    underlying.setBasicParams(&move, mcMoveRelativeMode, 10, 1, 4, 4, 40,
+                              mcAborting, mcRuckig);
+    kernel.addFBToQueue(&underlying, 0, 0, 0, 0);
+    MC_AXIS_STATES state = mcDiscreteMotion;
+    OverrideFactors overrides{ 1, 1, 1, mcFALSE };
+    double p = 0, v = 0, a = 0;
+    for (int i = 0; i < 10; ++i)
+    {
+      kernel.runCycle(0, 0, p, v, a, &state, overrides, mcFALSE);
+      kernel.getCommands(&p, &v, &a);
+    }
+    overlay.setBasicParams(&overlay_fb, mcMoveSupMode, 10, 1, 4, 4, 40,
+                           mcAborting, mcRuckig);
+    kernel.addSupMoveFB(&overlay, 2, 0, 0, 0);
+    const double previous = p;
+    kernel.runCycle(0, 0, p, v, a, &state, overrides, selected);
+    kernel.getCommands(&p, &v, &a);
+#ifdef PLOT
+    FunctionBlockObservations::commands(p, v, a, selected == mcTRUE);
+#endif
+    EXPECT_EQ(move.isAborted(), selected);
+    EXPECT_EQ(overlay_fb.isError(), mcTRUE);
+    if (selected == mcTRUE)
+    {
+      EXPECT_EQ(state, mcStandstill);
+      EXPECT_DOUBLE_EQ(p, 2);
+      EXPECT_DOUBLE_EQ(v, 0);
+    }
+    else
+    {
+      EXPECT_EQ(state, mcDiscreteMotion);
+      EXPECT_GT(p, previous);
+      EXPECT_LT(p - previous, .001);
+    }
+    kernel.runCycle(0, 0, p, v, a, &state, overrides, mcFALSE);
+    EXPECT_FALSE(kernel.isStoppingOnError());
+    EXPECT_EQ(state, selected == mcTRUE ? mcStandstill : mcDiscreteMotion);
+    if (selected == mcTRUE)
+    {
+      FbMoveRelative next_fb;
+      next_fb.setAxis(&axis);
+      ExecutionNode next;
+      next.setBasicParams(&next_fb, mcMoveRelativeMode, 1, 1, 4, 4, 40,
+                          mcAborting, mcRuckig);
+      kernel.addFBToQueue(&next, p, v, a, 0);
+      kernel.runCycle(0, 0, p, v, a, &state, overrides, mcFALSE);
+      EXPECT_EQ(state, mcDiscreteMotion);
+      EXPECT_EQ(next_fb.isError(), mcFALSE);
+    }
+  }
+}
+
+TEST(MotionKernelStatusTest, FailedOverlayStopReportsFailure)
+{
+  class FailingOverlay : public ExecutionNode
+  {
+  public:
+    void onExecution(mcLREAL, mcLREAL) override
+    {
+      stopping_on_error_ = error_ = active_ = busy_ = mcTRUE;
+      error_id_ = mcErrorCodeScurveNotFeasible;
+      jerk_     = NAN;
+    }
+  };
+  MotionKernel kernel;
+  Axis axis;
+  FbMoveRelative overlay_fb;
+  overlay_fb.setAxis(&axis);
+  overlay_fb.setPosition(10);
+  overlay_fb.setVelocity(1);
+  overlay_fb.setAcceleration(4);
+  overlay_fb.setDeceleration(4);
+  overlay_fb.setJerk(40);
+  FailingOverlay overlay;
+  overlay.setBasicParams(&overlay_fb, mcMoveSupMode, 10, 1, 4, 4, 40,
+                         mcAborting, mcRuckig);
+  kernel.addSupMoveFB(&overlay, 2, 1, 0, 0);
+  MC_AXIS_STATES state = mcDiscreteMotion;
+  OverrideFactors overrides{ 1, 1, 1, mcFALSE };
+  kernel.runCycle(0, 0, 0, 0, 0, &state, overrides, mcTRUE);
+  EXPECT_EQ(kernel.getFailedStopError(), mcErrorCodeScurveInvalidInput);
+  EXPECT_EQ(overlay_fb.isError(), mcTRUE);
+  EXPECT_EQ(state, mcErrorStop);
+}
+
+TEST(MotionKernelStatusTest, FailedRunningOverlayStopsFromLastOverlaySample)
+{
+  class FailingOverlay : public ExecutionNode
+  {
+  public:
+    void onExecution(mcLREAL position, mcLREAL velocity) override
+    {
+      if (first_)
+      {
+        first_ = false;
+        ExecutionNode::onExecution(position, velocity);
+      }
+      else
+      {
+        stopping_on_error_ = error_ = active_ = busy_ = mcTRUE;
+        error_id_ = mcErrorCodeScurveNotFeasible;
+      }
+    }
+
+  private:
+    bool first_ = true;
+  };
+  MotionKernel kernel;
+  Axis axis;
+  FbMoveRelative overlay_fb;
+  overlay_fb.setAxis(&axis);
+  overlay_fb.setPosition(10);
+  overlay_fb.setVelocity(1);
+  overlay_fb.setAcceleration(4);
+  overlay_fb.setDeceleration(4);
+  overlay_fb.setJerk(40);
+  FailingOverlay overlay;
+  overlay.setBasicParams(&overlay_fb, mcMoveSupMode, 10, 1, 4, 4, 40,
+                         mcAborting, mcRuckig);
+  kernel.addSupMoveFB(&overlay, 2, 0.5, 0, 0);
+  MC_AXIS_STATES state = mcDiscreteMotion;
+  OverrideFactors overrides{ 1, 1, 1, mcFALSE };
+  kernel.runCycle(0, 0, 0, 0, 0, &state, overrides, mcTRUE);
+  double position = 0, velocity = 0, acceleration = 0;
+  kernel.getSupMoveCommands(&position, &velocity, &acceleration);
+  const double previous_position = position;
+  const double previous_velocity = velocity;
+  kernel.runCycle(0, 0, 0, 0, 0, &state, overrides, mcTRUE);
+  kernel.getCommands(&position, &velocity, &acceleration);
+#ifdef PLOT
+  FunctionBlockObservations::commands(position, velocity, acceleration,
+                                      previous_velocity);
+#endif
+  EXPECT_EQ(overlay_fb.isError(), mcTRUE);
+  EXPECT_EQ(state, mcStopping);
+  EXPECT_NEAR(position, previous_position + previous_velocity * 0.001, 0.00001);
+  EXPECT_NEAR(velocity, previous_velocity, 0.001);
 }
 
 class AxisCycleTimeTest : public FunctionBlockTest,
@@ -7807,6 +8030,335 @@ TEST_F(FunctionBlockTest, MC_MoveSuperimposed3)
   servo = nullptr;
   axis  = nullptr;
   printf("FB test end. Delete axis and servo.\n");
+}
+
+// PLCopen Part 1 Version 2.0, Appendix A Example 2, Figure 58: an
+// MC_MoveAbsolute with mcAborting aborts the active move and takes over. Here
+// the active move is still in its initial jerk phase and is reversed (customer
+// scenario, mm units). Section 2.2: a failure must surface as Error/ErrorID,
+// never as a silent jump of the commanded position.
+class AbortReversalTest : public FunctionBlockTest,
+                          public ::testing::WithParamInterface<int>
+{
+protected:
+  void SetUp() override
+  {
+    config_.frequency_ = 1000;
+    axis_.setAxisId(1);
+    axis_.setAxisConfig(&config_);
+    axis_.setServo(&servo_);
+    power_.setAxis(&axis_);
+    power_.setEnable(mcTRUE);
+    power_.setEnablePositive(mcTRUE);
+    power_.setEnableNegative(mcTRUE);
+    set_pos_.setAxis(&axis_);
+    set_pos_.setMode(mcSetPositionModeRelative);
+    for (int i = 0; i < 3000 && axis_.getHomeState() != mcTRUE; ++i)
+    {
+      runCycle();
+      if (power_.getPowerStatus() == mcTRUE && set_pos_.isEnabled() == mcFALSE)
+        set_pos_.setEnable(mcTRUE);
+    }
+    ASSERT_EQ(axis_.getHomeState(), mcTRUE);
+    ASSERT_EQ(power_.getPowerStatus(), mcTRUE);
+
+    move_.setAxis(&axis_);
+    move_.setVelocity(1400);
+    move_.setAcceleration(3610);
+    move_.setDeceleration(3610);
+    move_.setJerk(36100);
+    move_.setBufferMode(mcAborting);
+
+    replacement_.setAxis(&axis_);
+    replacement_.setVelocity(1400);
+    replacement_.setAcceleration(3610);
+    replacement_.setDeceleration(3610);
+    replacement_.setJerk(36100);
+    replacement_.setBufferMode(mcAborting);
+
+    moveTo(200.0);  // approach from +X so the node last ran a -X move
+    moveTo(65.6997);
+  }
+
+  void runCycle()
+  {
+    runObservedCycle(axis_, "axis", plot_cycle_);
+    power_.runCycle();
+    set_pos_.runCycle();
+  }
+
+  void step()
+  {
+    runCycle();
+    runObservedCycle(move_, "move", plot_cycle_);
+    runObservedCycle(replacement_, "replacement", plot_cycle_);
+    if (std::isfinite(plot_cycle_))
+      ++plot_cycle_;
+  }
+
+  void trigger(double target)
+  {
+    move_.setExecute(mcFALSE);
+    runObservedCycle(move_, "move", plot_cycle_);
+    move_.setPosition(target);
+    move_.setExecute(mcTRUE);
+  }
+
+  void moveTo(double target)
+  {
+    trigger(target);
+    for (int i = 0; i < 5000 && move_.isDone() == mcFALSE; ++i)
+      step();
+    ASSERT_EQ(move_.isDone(), mcTRUE);
+    for (int i = 0; i < 2000; ++i)
+      step();
+  }
+
+  AxisConfig config_;
+  Servo servo_;
+  Axis axis_;
+  FbPower power_;
+  FbSetPosition set_pos_;
+  FbMoveAbsolute move_;
+  FbMoveAbsolute replacement_;
+  double plot_cycle_ = NAN;
+};
+
+TEST_P(AbortReversalTest, MoveAbsoluteAbortReversalStaysContinuous)
+{
+  plot_cycle_ = 0;
+#ifdef PLOT
+  FunctionBlockObservations::beginSharedCyclePlot(GetParam());
+  test_plot::TestPlot plot("function_block_test", 280);
+  int cycle   = 0;
+  auto record = [&]() {
+    const double t = cycle++ * 0.001;
+    plot.add("Position (mm)", "command", t, axis_.toUserPosCmd());
+    plot.add("Velocity (mm/s)", "command", t, axis_.toUserVelCmd());
+    plot.add("Acceleration (mm/s^2)", "command", t, axis_.toUserAccCmd());
+  };
+#else
+  auto record = []() {};
+#endif
+  trigger(1.0);
+  for (int i = 0; i < GetParam(); ++i)
+  {
+    step();
+    record();
+  }
+
+  ASSERT_EQ(move_.isActive(), mcTRUE);
+  replacement_.setPosition(1015.0);
+  replacement_.setExecute(mcTRUE);
+  runObservedCycle(replacement_, "replacement", plot_cycle_);
+  ASSERT_EQ(move_.isAborted(), mcTRUE);
+  double prev                  = axis_.toUserPosCmd();
+  double previous_acceleration = axis_.toUserAccCmd();
+  double max_step = 0, min_pos = prev;
+  for (int i = GetParam(); i < 2000; ++i)
+  {
+    step();
+    record();
+    const double p = axis_.toUserPosCmd();
+    EXPECT_LE(fabs(axis_.toUserVelCmd()), 1400.001);
+    EXPECT_LE(fabs(axis_.toUserAccCmd()), 3610.001);
+    EXPECT_LE(fabs(axis_.toUserAccCmd() - previous_acceleration), 36.101);
+    previous_acceleration = axis_.toUserAccCmd();
+    max_step              = std::max(max_step, fabs(p - prev));
+    min_pos               = std::min(min_pos, p);
+    prev                  = p;
+  }
+
+#ifdef PLOT
+  plot.save("", "MC_MoveAbsolute mcAborting reversal, abort after " +
+                    std::to_string(GetParam()) +
+                    " cycles (move to 1 mm aborted by move to 1015 mm)");
+#endif
+  EXPECT_LE(max_step, 1.5 * 1400 * 0.001)
+      << "commanded position stepped " << max_step << " mm";
+  EXPECT_GE(min_pos, 1.0) << "reversal overshot the aborted move's target";
+  EXPECT_EQ(move_.isAborted(), mcTRUE);
+  EXPECT_EQ(replacement_.isError(), mcFALSE)
+      << "ErrorID " << replacement_.getErrorID();
+  EXPECT_EQ(replacement_.isDone(), mcTRUE);
+}
+
+// The initial jerk phase lasts amax / jmax = 100 cycles; the failing cycle
+// depends on the start state (N = 65 on the customer setup).
+INSTANTIATE_TEST_SUITE_P(AbortCycle, AbortReversalTest,
+                         ::testing::Range(55, 76));
+
+class AbortReversalFaultTest : public AbortReversalTest
+{
+protected:
+  void startOverlay(FbMoveSuperimposed& overlay, double distance)
+  {
+    overlay.setAxis(&axis_);
+    overlay.setDistance(distance);
+    overlay.setVelocityDiff(1);
+    overlay.setAcceleration(4);
+    overlay.setDeceleration(4);
+    overlay.setJerk(40);
+    overlay.setExecute(mcTRUE);
+    runObservedCycle(overlay, "overlay");
+  }
+};
+
+TEST_F(AbortReversalFaultTest, SameInstanceAbortReversalStaysContinuous)
+{
+  trigger(1.0);
+  for (int i = 0; i < 65; ++i)
+    step();
+  trigger(1015.0);
+  double previous = axis_.getPosCmd();
+  for (int i = 0;
+       i < 5000 && move_.isDone() == mcFALSE && move_.isError() == mcFALSE; ++i)
+  {
+    step();
+    EXPECT_LE(fabs(axis_.getPosCmd() - previous), 2.1);
+    previous = axis_.getPosCmd();
+  }
+  EXPECT_EQ(move_.isError(), mcFALSE);
+  EXPECT_EQ(move_.isDone(), mcTRUE);
+  EXPECT_NEAR(axis_.getPosCmd(), 1015, 1e-6);
+}
+
+TEST_F(AbortReversalFaultTest, ReleasingFaultedOverlayPreservesStoppedPosition)
+{
+  const double stopped = axis_.getPosCmd();
+  FbMoveSuperimposed overlay;
+  startOverlay(overlay, 1e15);
+  for (int i = 0; i < 10; ++i)
+  {
+    step();
+    runObservedCycle(overlay, "overlay");
+  }
+  ASSERT_EQ(overlay.getErrorID(), mcErrorCodeScurveNotFeasible);
+  ASSERT_EQ(axis_.getAxisState(), mcStandstill);
+  ASSERT_DOUBLE_EQ(axis_.getPosCmd(), stopped);
+
+  overlay.setExecute(mcFALSE);
+  runObservedCycle(overlay, "overlay");
+  step();
+  EXPECT_DOUBLE_EQ(axis_.getPosCmd(), stopped);
+  EXPECT_NEAR(axis_.getPos(), stopped, 1e-6);
+  EXPECT_EQ(axis_.getAxisState(), mcStandstill);
+  EXPECT_EQ(overlay.isError(), mcFALSE);
+}
+
+TEST_F(AbortReversalFaultTest, NewOverlayAfterErrorStopUsesOnlyItsOwnDistance)
+{
+  trigger(1.0);
+  for (int i = 0; i < 65; ++i)
+    step();
+  trigger(1e15);
+  for (int i = 0; i < 2000; ++i)
+    step();
+  ASSERT_EQ(move_.getErrorID(), mcErrorCodeScurveNotFeasible);
+  ASSERT_EQ(axis_.getAxisState(), mcStandstill);
+
+  const double stopped = axis_.getPosCmd();
+  FbMoveSuperimposed overlay;
+  startOverlay(overlay, 1);
+  for (int i = 0;
+       i < 2000 && overlay.isDone() == mcFALSE && overlay.isError() == mcFALSE;
+       ++i)
+  {
+    step();
+    runObservedCycle(overlay, "overlay");
+  }
+  EXPECT_EQ(overlay.isError(), mcFALSE);
+  EXPECT_EQ(overlay.isDone(), mcTRUE);
+  EXPECT_NEAR(axis_.getPosCmd(), stopped + 1, 1e-6);
+  overlay.setExecute(mcFALSE);
+  runObservedCycle(overlay, "overlay");
+  step();
+  EXPECT_EQ(axis_.getAxisState(), mcStandstill);
+  EXPECT_NEAR(axis_.getPos(), stopped + 1, 1e-6);
+}
+
+TEST_F(AbortReversalFaultTest, NormalizedReversalCompletesWithinLimits)
+{
+  config_.sw_range_limit_     = mcTRUE;
+  config_.pos_negative_limit_ = 1;
+  config_.pos_positive_limit_ = 2000;
+  trigger(1.0);
+  for (int i = 0; i < 65; ++i)
+    step();
+  moveTo(1015);
+  EXPECT_NEAR(axis_.getPosCmd(), 1015, 1e-6);
+  EXPECT_EQ(axis_.getAxisError(), mcErrorCodeGood);
+}
+
+TEST_F(AbortReversalFaultTest, NormalizedReversalRejectsOutOfRangeSample)
+{
+  trigger(1.0);
+  for (int i = 0; i < 65; ++i)
+    step();
+  config_.sw_range_limit_     = mcTRUE;
+  config_.pos_negative_limit_ = 64;
+  config_.pos_positive_limit_ = 2000;
+  trigger(1015);
+  double previous = axis_.getPosCmd();
+  for (int i = 0; i < 20 && axis_.getAxisError() == mcErrorCodeGood; ++i)
+  {
+    previous = axis_.getPosCmd();
+    step();
+  }
+  EXPECT_EQ(axis_.getAxisError(), mcErrorCodePositionOverNegativeLimit);
+  EXPECT_DOUBLE_EQ(axis_.getPosCmd(), previous);
+  EXPECT_NEAR(axis_.getPos(), previous, 1e-6);
+}
+
+TEST_F(AbortReversalFaultTest, PlannerFailureStopsWithinConfiguredLimits)
+{
+  trigger(1.0);
+  for (int i = 0; i < 65; ++i)
+    step();
+  config_.sw_range_limit_     = mcTRUE;
+  config_.pos_negative_limit_ = 1;
+  config_.pos_positive_limit_ = 2000;
+  trigger(1e15);  // Both the native and normalized solves fail.
+  double previous_position     = axis_.getPosCmd();
+  double previous_acceleration = axis_.toUserAccCmd();
+  bool observed_error          = false;
+  for (int i = 0; i < 2000; ++i)
+  {
+    step();
+    const double position = axis_.getPosCmd();
+    EXPECT_LE(fabs(position - previous_position), 2.1);
+    EXPECT_LE(fabs(axis_.toUserAccCmd() - previous_acceleration), 36.101);
+    EXPECT_GE(position, config_.pos_negative_limit_);
+    EXPECT_LE(position, config_.pos_positive_limit_);
+    previous_position     = position;
+    previous_acceleration = axis_.toUserAccCmd();
+    observed_error |= move_.isError() == mcTRUE;
+    if (observed_error && axis_.getAxisState() == mcStandstill)
+      break;
+  }
+  EXPECT_TRUE(observed_error);
+  EXPECT_EQ(move_.getErrorID(), mcErrorCodeScurveNotFeasible);
+  EXPECT_EQ(axis_.getAxisState(), mcStandstill);
+  EXPECT_NEAR(axis_.toUserVelCmd(), 0, 1e-9);
+}
+
+TEST_F(AbortReversalFaultTest, StopOutsidePositionLimitsEscalatesAxisFault)
+{
+  trigger(1.0);
+  for (int i = 0; i < 65; ++i)
+    step();
+  config_.sw_range_limit_     = mcTRUE;
+  config_.pos_negative_limit_ = 64.0;
+  config_.pos_positive_limit_ = 2000;
+  trigger(1e15);
+  for (int i = 0; i < 20 && axis_.getAxisError() == mcErrorCodeGood; ++i)
+    step();
+  EXPECT_EQ(axis_.getAxisError(), mcErrorCodePositionOverNegativeLimit);
+  EXPECT_NE(move_.isError(), mcFALSE);
+  EXPECT_GE(axis_.getPos(), config_.pos_negative_limit_);
+  EXPECT_GE(axis_.getPosCmd(), config_.pos_negative_limit_);
+  step();
+  EXPECT_EQ(axis_.getAxisState(), mcErrorStop);
 }
 
 int main(int argc, char** argv)

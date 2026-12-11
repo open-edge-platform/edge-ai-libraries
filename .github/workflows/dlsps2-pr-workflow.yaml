@@ -1,0 +1,28 @@
+name: "[DLSPS2] PR workflow"
+run-name: "[DLSPS2] PR  workflow (by @${{ github.actor }} via ${{ github.event_name }})"
+on:
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'microservices/dlstreamer-pipeline-server/dlsps2/**'
+      - '.github/workflows/dlsps2-pr-workflow.yaml'
+      - '.github/workflows/dlsps2-build-scans-pr-workflow.yaml'
+  pull_request:
+    paths:
+      - 'microservices/dlstreamer-pipeline-server/dlsps2/**'
+      - '.github/workflows/dlsps2-pr-workflow.yaml'
+      - '.github/workflows/dlsps2-build-scans-pr-workflow.yaml'
+  workflow_call:
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  # ------------------------------------------------ BUILD, TESTS & SCANS -------------------------------------------
+  dlsps2-build-scans-tests:
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: write
+    name: "DLSPS2 BUILD & SCAN & TEST"
+    uses: ./.github/workflows/dlsps2-build-scans-pr-workflow.yaml

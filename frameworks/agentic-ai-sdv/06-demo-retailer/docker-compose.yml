@@ -1,0 +1,136 @@
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: pos-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env or the environment}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init-db.sh:/docker-entrypoint-initdb.d/00-init-db.sh
+      - ./database/grocery/schema.sql:/docker-entrypoint-initdb.d/grocery-schema.sql
+      - ./database/cafe/schema.sql:/docker-entrypoint-initdb.d/cafe-schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Backend API
+  backend:
+    image: edgemart-backend
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      # Compose-driven builds don't inherit the host proxy; bare names forward
+      # the caller's value when set and are omitted otherwise.
+      args:
+        - http_proxy
+        - https_proxy
+        - no_proxy
+    container_name: pos-backend
+    restart: unless-stopped
+    # Host networking lets this loopback-bound process reach host-only services.
+    network_mode: host
+    environment:
+      PORT: 3000
+      DB_HOST: ${DB_HOST:-127.0.0.1}
+      DB_PORT: 5432
+      DB_USER: demo
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env or the environment}
+      GROCERY_DB_NAME: pos_grocery
+      CAFE_DB_NAME: pos_cafe
+      CAFE_TABLE_COUNT: ${CAFE_TABLE_COUNT:-15}
+      HERMES_API_KEY: ${HERMES_API_KEY:?Set HERMES_API_KEY to the operator-provided Hermes API_SERVER_KEY}
+      HERMES_GATEWAY_URL: ${HERMES_GATEWAY_URL:-http://127.0.0.1:3001}
+      VOICE_GATEWAY_URL: ${VOICE_GATEWAY_URL:-http://127.0.0.1:8095}
+      MQTT_BROKER_URL: mqtt://127.0.0.1:${MQTT_HOST_PORT:-1884}
+      QMMD_URL: http://127.0.0.1:9101
+      SNAPSHOT_BASE_URL: ${SNAPSHOT_BASE_URL:-http://127.0.0.1:8088}
+      # Table camera analysis. install.sh writes these into .env pointing at the
+      # model it serves; the defaults assume a stock single-model vLLM on 8000
+      # rather than a second vision-only server, which nothing starts.
+      VISION_MODEL_URL: ${VISION_MODEL_URL:-http://127.0.0.1:8000/v1/chat/completions}
+      VISION_MODEL_NAME: ${VISION_MODEL_NAME:-Qwen3.6-35B-A3B}
+      VISION_TIMEOUT_MS: ${VISION_TIMEOUT_MS:-60000}
+      VISION_MAX_TOKENS: ${VISION_MAX_TOKENS:-768}
+      VISION_ENABLE_THINKING: ${VISION_ENABLE_THINKING:-0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mqtt:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY; wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - backend_uploads:/app/uploads
+
+  # Frontend (Angular + Nginx)
+  frontend:
+    image: edgemart-frontend
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - http_proxy
+        - https_proxy
+        - no_proxy
+    container_name: pos-frontend
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      FRONTEND_HOST_PORT: ${FRONTEND_HOST_PORT:-8088}
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # MQTT Broker (for table status events)
+  # NOTE: a stray host AppArmor profile named "mosquitto" (/etc/apparmor.d/
+  # mosquitto, shipped on Ubuntu) attaches by executable path to this
+  # container's mosquitto binary and denies /mosquitto/config/mosquitto.conf,
+  # crash-looping the broker. Container-level security_opt does NOT prevent that
+  # path-based attachment; 01-host-installer/agent-install-omix.sh disables the
+  # host profile (apparmor_parser -R + disable symlink) during host setup.
+  # Published on host port 1884 (MQTT_HOST_PORT in .env), not 1883: Ubuntu's
+  # mosquitto package runs a host broker on 127.0.0.1:1883, and binding over it
+  # fails with "rootlessport ... address already in use".
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: pos-mqtt
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MQTT_HOST_PORT:-1884}:1883"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - mqtt_data:/mosquitto/data
+
+  # GPU Metrics Daemon (optional — build with ./qmmd/build-image.sh; see edgemart-setup.md)
+  # qmmd:
+  #   image: edgemart-qmmd:latest
+  #   container_name: pos-qmmd
+  #   restart: unless-stopped
+  #   privileged: true
+  #   pid: host
+  #   network_mode: host
+  #   security_opt:
+  #     - apparmor:unconfined
+  #   devices:
+  #     - "/dev/dri:/dev/dri"
+  #   volumes:
+  #     - /sys:/sys
+  #     - /proc:/proc:ro
+  #     - /run:/run:ro
+
+volumes:
+  postgres_data:
+  mqtt_data:
+  backend_uploads:

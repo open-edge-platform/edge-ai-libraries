@@ -18,6 +18,7 @@ import torch
 
 from kvweave import kvweave_quant
 from conftest import (
+    FP8_DTYPES,
     PROD_BLOCK_SIZE,
     PROD_CHUNK_TOKENS,
     PROD_HEAD_DIM,
@@ -51,6 +52,176 @@ def _generate_half_tensor(
     t = torch.randn(element_count, generator=g, dtype=torch.float32) * 0.05
     t = t.clamp(-0.3, 0.3)
     return t.to(dtype)
+
+
+class TestL1RHTableValidation:
+    """CPU kernels reject RH tables that do not match the transform length (they do no bounds checks)."""
+
+    HEAD_DIM = 8
+    TOKENS = 4
+
+    def _table_len(self, scaling_method):
+        # per_channel: head_dim; per_token: one token row (head_num * head_dim = head_dim here); per_tensor: all elements
+        return self.TOKENS * self.HEAD_DIM if scaling_method == "per_tensor" else self.HEAD_DIM
+
+    def _quantize(self, *, scaling_method, head_dim=HEAD_DIM, signs=None, perm=None):
+        src = torch.randn(self.TOKENS * head_dim, dtype=torch.float32)
+        return kvweave_quant.quantize_kvcache(
+            src,
+            scale_id=0x5300,
+            qbit=8,
+            blocks_num=1,
+            block_size=self.TOKENS,
+            head_num=1,
+            head_dim=head_dim,
+            rh=True,
+            asym=False,
+            scaling_method=scaling_method,
+            signs=signs,
+            perm=perm,
+        )
+
+    @pytest.mark.parametrize("scaling_method", ["per_token", "per_channel", "per_tensor"])
+    def test_valid_tables_are_accepted(self, scaling_method):
+        n = self._table_len(scaling_method)
+        self._quantize(
+            scaling_method=scaling_method,
+            signs=torch.ones(n),
+            perm=torch.arange(n, dtype=torch.int32),
+        )
+
+    @pytest.mark.parametrize("scaling_method", ["per_token", "per_channel", "per_tensor"])
+    def test_signs_length_must_match_transform(self, scaling_method):
+        n = self._table_len(scaling_method)
+        with pytest.raises(ValueError, match="signs length"):
+            self._quantize(scaling_method=scaling_method, signs=torch.ones(n // 2))
+
+    @pytest.mark.parametrize("scaling_method", ["per_token", "per_channel", "per_tensor"])
+    def test_perm_entry_must_be_in_range(self, scaling_method):
+        n = self._table_len(scaling_method)
+        perm = torch.arange(n, dtype=torch.int32)
+        perm[0] = n
+        with pytest.raises(ValueError, match="perm entry out of range"):
+            self._quantize(scaling_method=scaling_method, perm=perm)
+
+    @requires_xpu
+    @pytest.mark.parametrize("scaling_method", ["per_token", "per_channel"])
+    def test_xpu_rejects_bad_tables(self, scaling_method):
+        n = self._table_len(scaling_method)
+        src = torch.randn(self.TOKENS * self.HEAD_DIM, dtype=torch.float16, device="xpu")
+        args = (src, 8, 1, self.TOKENS, 1, self.HEAD_DIM, True, False, scaling_method)
+        with pytest.raises(ValueError, match="signs length"):
+            kvweave_quant_xpu.quantize_kvcache(*args, torch.ones(n // 2, device="xpu"), None)
+        perm = torch.arange(n, dtype=torch.int32)
+        perm[0] = n
+        # Device-resident tables are range-checked too (the kernels index with perm unchecked).
+        with pytest.raises(ValueError, match="perm entry out of range"):
+            kvweave_quant_xpu.quantize_kvcache(*args, torch.ones(n, device="xpu"), perm.to("xpu"))
+
+    def test_per_channel_rh_needs_power_of_two_head_dim(self):
+        with pytest.raises(ValueError, match="power of 2"):
+            self._quantize(scaling_method="per_channel", head_dim=6)
+
+
+def _hadamard(n: int) -> torch.Tensor:
+    h = torch.ones(1, 1, dtype=torch.float64)
+    while h.shape[0] < n:
+        h = torch.cat([torch.cat([h, h], 1), torch.cat([h, -h], 1)], 0)
+    return h / n ** 0.5
+
+
+def _per_channel_rh_reference(x: torch.Tensor, cfg: dict) -> torch.Tensor:
+    """Independent torch model of per_channel + RH: rotate every head_dim row (y = H·D·P·x), quantize each
+    channel over all (token, head) rows, dequantize, rotate back."""
+    d = cfg["head_dim"]
+    rows = x.double().reshape(-1, d)
+    h = _hadamard(d)
+    signs = cfg["signs"].double()
+    perm = cfg["perm"].long()
+    y = (rows[:, perm] * signs) @ h
+    qmin, qmax = -(1 << (cfg["qbit"] - 1)), (1 << (cfg["qbit"] - 1)) - 1
+    lo, hi = y.min(0).values, y.max(0).values
+    scale = (hi - lo) / (qmax - qmin)
+    zp = lo - qmin * scale
+    y_hat = torch.clamp(torch.round((y - zp) / scale), qmin, qmax) * scale + zp
+    z = (y_hat @ h) * signs
+    out = torch.empty_like(z)
+    out[:, perm] = z
+    return out.reshape(-1)
+
+
+class TestL1PerChannelRHAxis:
+    """per_channel + RH rotates along head_dim (GHA): the kernels match an independent torch model at the
+    production head_dim. A round trip alone cannot catch a wrong axis (encode and decode would share it)."""
+
+    @pytest.mark.parametrize("backend", ["cpu", pytest.param("xpu", marks=requires_xpu)])
+    @pytest.mark.parametrize("qbit", [4, 8])
+    def test_matches_torch_reference(self, backend, qbit):
+        cfg = build_quant_cfg(qbit=qbit, scaling_method="per_channel", rh=True, asym=True, precond=True,
+                              chunk_tokens=PROD_BLOCK_SIZE, head_dim=PROD_HEAD_DIM)
+        g = torch.Generator().manual_seed(3)
+        x = torch.randn(PROD_BLOCK_SIZE, cfg["head_num"], PROD_HEAD_DIM, generator=g) * 0.05
+        x[..., 7] += 1.0  # outlier channel: the rotation spreads it along head_dim
+        x = x.reshape(-1)
+        roundtrip = quant_dequant_roundtrip if backend == "cpu" else quant_dequant_roundtrip_xpu
+        _, restored = roundtrip(x, cfg)
+        ref = _per_channel_rh_reference(x, cfg)
+        gap = (restored.cpu().double() - ref).norm() / (x.double() - ref).norm()
+        print(f"\nACC | per_channel rh reference {backend} qbit={qbit} | kernel-vs-reference / quant error = {gap:.2e}")
+        assert gap < 0.05
+
+
+class TestL1LayoutValidation:
+    """The layout arguments must agree with the data: the kernels size buffers from the tensors, so a wrong layout
+    would otherwise truncate silently or read past the quantized input."""
+
+    TOKENS, HEADS, HEAD_DIM = 16, 2, 8
+
+    def _quantized(self, qbit):
+        src = torch.randn(self.TOKENS * self.HEADS * self.HEAD_DIM).to(torch.float16)
+        q = kvweave_quant.quantize_kvcache(
+            src, scale_id=0x5400, qbit=qbit, blocks_num=1, block_size=self.TOKENS, head_num=self.HEADS,
+            head_dim=self.HEAD_DIM, rh=False, asym=False, scaling_method="per_channel")
+        return src, q, kvweave_quant.get_scales_for_id(0x5400)
+
+    def test_quantize_rejects_zero_blocks(self):
+        src = torch.randn(self.TOKENS * self.HEADS * self.HEAD_DIM).to(torch.float16)
+        with pytest.raises(ValueError, match="must all be positive"):
+            kvweave_quant.quantize_kvcache(
+                src, scale_id=0x5401, qbit=4, blocks_num=0, block_size=self.TOKENS, head_num=self.HEADS,
+                head_dim=self.HEAD_DIM, rh=False, asym=False, scaling_method="per_channel")
+
+    @pytest.mark.parametrize("blocks_num", [2, 3])
+    def test_quantize_rejects_layout_that_disagrees_with_the_data(self, blocks_num):
+        src = torch.randn(self.TOKENS * self.HEADS * self.HEAD_DIM).to(torch.float16)
+        with pytest.raises(ValueError, match="implies"):
+            kvweave_quant.quantize_kvcache(
+                src, scale_id=0x5402, qbit=4, blocks_num=blocks_num, block_size=self.TOKENS, head_num=self.HEADS,
+                head_dim=self.HEAD_DIM, rh=False, asym=False, scaling_method="per_channel")
+
+    @pytest.mark.parametrize("qbit", [4, 8])
+    @pytest.mark.parametrize("block_size", [8, 32])
+    def test_dequantize_rejects_layout_that_disagrees_with_the_data(self, qbit, block_size):
+        _, q, scales = self._quantized(qbit)
+        kvweave_quant.set_scales_for_id(0x5403, scales)
+        with pytest.raises(ValueError, match="implies"):
+            kvweave_quant.dequantize_kvcache(
+                q, scale_id=0x5403, qbit=qbit, blocks_num=1, block_size=block_size, head_num=self.HEADS,
+                head_dim=self.HEAD_DIM, rh=False, asym=False, scaling_method="per_channel",
+                output_dtype=torch.float16)
+
+    @requires_xpu
+    @pytest.mark.parametrize("qbit", [4, 8])
+    def test_xpu_rejects_layout_that_disagrees_with_the_data(self, qbit):
+        src = torch.randn(self.TOKENS * self.HEADS * self.HEAD_DIM).to(torch.float16).to("xpu")
+        layout = (1, self.TOKENS, self.HEADS, self.HEAD_DIM)
+        q, scales = kvweave_quant_xpu.quantize_kvcache(src, qbit, *layout, False, False, "per_channel", None, None)
+        with pytest.raises(ValueError, match="implies"):
+            kvweave_quant_xpu.quantize_kvcache(src, qbit, 2, *layout[1:], False, False, "per_channel", None, None)
+        with pytest.raises(ValueError, match="implies"):
+            kvweave_quant_xpu.dequantize_kvcache(
+                q, scales, qbit, 1, 2 * self.TOKENS, self.HEADS, self.HEAD_DIM, False, False, "per_channel",
+                torch.float16, None, None)
 
 
 class TestL1QuantRoundtrip:
@@ -439,7 +610,7 @@ class TestL1FusedDirectQuant:
         x = (torch.randn(self._LAYERS, tokens, hidden, generator=g) * 0.05).to(torch.float16)
         signs = perm = None
         if rh:
-            n = tokens if scaling_method == "per_channel" else PROD_HEAD_DIM
+            n = PROD_HEAD_DIM
             signs, perm = generate_preconditioning(n)
 
         header = b"L1FD"
@@ -489,8 +660,7 @@ class TestL1FusedDirectQuant:
         x = (torch.randn(self._LAYERS, tokens, hidden, generator=g) * 0.05).to(torch.float16)
         signs = perm = None
         if rh:
-            signs, perm = generate_preconditioning(
-                tokens if scaling_method == "per_channel" else PROD_HEAD_DIM)
+            signs, perm = generate_preconditioning(PROD_HEAD_DIM)
 
         header = b"L1FD"
         payload = bytes(native.kvweave_serialize_fused_chunk_direct(
@@ -528,3 +698,72 @@ class TestL1FusedDirectQuant:
               f"rh={rh} | max_err={diff.max().item():.6f} mean_err={diff.mean().item():.6f}")
         assert diff.max().item() < _THRESHOLDS[qbit]["max_err"]
         assert diff.mean().item() < _THRESHOLDS[qbit]["mean_err"]
+
+
+class TestL1Fp8Input:
+    """fp8 (e4m3fn / e5m2) KV input, as vLLM ``--kv-cache-dtype fp8`` hands it over, on the production attention configs.
+
+    The kernels widen an fp8 element to float exactly, so an fp8 tensor and the fp32 tensor holding the same values must give the
+    same quantized bytes and scales; an fp8 output is the float result rounded to nearest even -- the same as casting the fp32 output
+    (not the fp16 one: that would round twice).  The error against the fp8 source is then the 4-bit quantization error of these values."""
+
+    _CONFIGS = [("per_channel", True), ("per_token", True), ("per_token", False)]      # (scaling, rh): attention, Mamba-style
+    _MAX_ERR, _MEAN_ERR = 0.10, 0.02
+
+    @staticmethod
+    def _values(fp8, seed):
+        g = torch.Generator().manual_seed(seed)
+        return (torch.randn(PROD_CHUNK_TOKENS * PROD_NUM_KV_HEADS * PROD_HEAD_DIM, generator=g) * 0.05).clamp(-0.3, 0.3).to(fp8)
+
+    @pytest.mark.parametrize("device", ["cpu", pytest.param("xpu", marks=requires_xpu)])
+    @pytest.mark.parametrize("fp8", FP8_DTYPES)
+    @pytest.mark.parametrize("scaling_method,rh", _CONFIGS)
+    def test_plane_roundtrip(self, device, fp8, scaling_method, rh):
+        cfg = build_quant_cfg(qbit=4, scaling_method=scaling_method, rh=rh, asym=True, precond=rh)
+        x8 = self._values(fp8, seed=21)
+        x32 = x8.float()
+        roundtrip = quant_dequant_roundtrip if device == "cpu" else quant_dequant_roundtrip_xpu
+        q8, r8 = roundtrip(x8, cfg)
+        q32, r32 = roundtrip(x32, cfg)
+        assert r8.dtype == fp8
+        assert torch.equal(q8.cpu().view(torch.uint8), q32.cpu().view(torch.uint8))
+        assert torch.equal(r8.cpu().float(), r32.cpu().to(fp8).float())          # by value: a kernel may write -0 for +0
+        diff = (r8.float().cpu() - x8.float()).abs()
+        print(f"ACC | fp8_plane device={device} {fp8} scaling={scaling_method} rh={rh} | "
+              f"max_err={diff.max().item():.6f} mean_err={diff.mean().item():.6f}")
+        assert diff.max().item() < self._MAX_ERR and diff.mean().item() < self._MEAN_ERR
+
+    @pytest.mark.parametrize("device", ["cpu", pytest.param("xpu", marks=requires_xpu)])
+    @pytest.mark.parametrize("fp8", FP8_DTYPES)
+    @pytest.mark.parametrize("scaling_method", ["per_token", "per_channel"])
+    def test_fused_direct_roundtrip(self, device, fp8, scaling_method):
+        """Fused K|V direct kernels: payload equal to the fp32 one of the same values, fp8 output equal to the cast fp32 one."""
+        native = kvweave_quant if device == "cpu" else kvweave_quant_xpu
+        layers, tokens, head_num = 2, PROD_CHUNK_TOKENS, 2 * PROD_NUM_KV_HEADS
+        g = torch.Generator().manual_seed(22)
+        x8 = (torch.randn(layers, tokens, head_num * PROD_HEAD_DIM, generator=g) * 0.05).clamp(-0.3, 0.3).to(fp8)
+        x32 = x8.float()
+        signs, perm = generate_preconditioning(PROD_HEAD_DIM)
+        kw = dict(rh=True, asym=True, scaling_method=scaling_method, signs=signs, perm=perm, num_threads=0)
+
+        def serialize(x):
+            return bytes(native.kvweave_serialize_fused_chunk_direct(
+                x if device == "cpu" else x.to("xpu"), b"L1F8", 4, head_num, PROD_HEAD_DIM, **kw))
+
+        payload = serialize(x8)
+        assert payload == serialize(x32)
+        (scale_len,) = struct.unpack_from(">I", payload, 4)
+        blob, q = payload[8:8 + scale_len], torch.frombuffer(bytearray(payload[8 + scale_len:]), dtype=torch.int8)
+
+        def dequantize(dtype):
+            dst = torch.empty(layers, tokens, head_num * PROD_HEAD_DIM, dtype=dtype)
+            native.kvweave_dequantize_fused_chunk_direct(
+                q, blob, dst, layers, tokens, head_num, PROD_HEAD_DIM, 4, **kw)
+            return dst
+
+        r8, r32 = dequantize(fp8), dequantize(torch.float32)
+        assert torch.equal(r8.float(), r32.to(fp8).float())
+        diff = (r8.float() - x8.float()).abs()
+        print(f"ACC | fp8_fused_direct device={device} {fp8} scaling={scaling_method} | "
+              f"max_err={diff.max().item():.6f} mean_err={diff.mean().item():.6f}")
+        assert diff.max().item() < self._MAX_ERR and diff.mean().item() < self._MEAN_ERR

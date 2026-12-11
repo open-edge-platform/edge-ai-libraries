@@ -3,6 +3,7 @@
 
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -42,20 +43,49 @@ AVX2_FLAGS = [
     "-mf16c",
 ]
 
-# Set KVWEAVE_ISA=avx512 only on hosts that support AVX-512 FP16/BF16.
-# AVX2 is the safe default for client CPUs; using AVX-512 on unsupported
-# machines can make Python terminate with "Illegal instruction".
-isa = os.environ.get("KVWEAVE_ISA", "avx2").lower()
-if isa == "avx2":
-    AVX_FLAGS = AVX2_FLAGS
-elif isa == "avx512":
-    AVX_FLAGS = AVX512_FLAGS
-else:
-    raise ValueError("KVWEAVE_ISA must be 'avx2' or 'avx512'")
+# KVWEAVE_ISA picks which CPU kernel builds are produced:
+#   all     (default) build both; kvweave/kvweave_quant.py loads the best one the
+#           running CPU supports (KVWEAVE_CPU_ISA overrides that choice at runtime).
+#           If the compiler cannot target AVX-512 FP16/BF16 only avx2 is built.
+#   avx2    build only the AVX2 kernels.
+#   avx512  build only the AVX-512 kernels (needs AVX-512 FP16/BF16 on the host
+#           that loads them; the runtime selection refuses them otherwise).
+isa_request = os.environ.get("KVWEAVE_ISA", "all").lower()
+if isa_request not in ("all", "avx2", "avx512"):
+    raise ValueError("KVWEAVE_ISA must be 'all', 'avx2' or 'avx512'")
+ISA_FLAGS = {"avx2": AVX2_FLAGS, "avx512": AVX512_FLAGS}
 
 # Set KVWEAVE_XPU=1 to additionally build the kvweave_quant_xpu extension
 # (SYCL/DPC++ quantize/dequantize kernels for Intel GPUs). Default is CPU-only.
 xpu_enabled = os.environ.get("KVWEAVE_XPU", "0") == "1"
+
+# Set KVWEAVE_XPU_AOT to a comma-separated list of ocloc device names to also
+# compile the XPU kernels ahead of time for those GPUs, e.g. "ptl" (Panther Lake
+# Arc B390, IP 30.0.4), "bmg" (BMG-G21: Arc B580 / Pro B60, IP 20.1.0),
+# "bmg-g31" (BMG-G31: Arc Pro B70, IP 20.2.0); `ocloc ids <name>` shows a name's
+# IP versions, and a binary only runs on the IP version it was built for. Without it the extension carries only
+# SPIR-V, which the driver JIT-compiles on the first kernel launch of each
+# process -- tens of seconds, during which the calling thread holds the GIL and
+# the engine stalls. The generic spir64 image is kept, so GPUs not listed still
+# work through JIT. `sycl-ls --verbose` shows a GPU's architecture
+# (intel_gpu_<name>); `ocloc compile --help` lists the accepted device names.
+xpu_aot_devices = [d.strip() for d in os.environ.get("KVWEAVE_XPU_AOT", "").split(",") if d.strip()]
+# SPV_INTEL_split_barrier (spectral_sycl.cpp launch_jacobi) is enabled at the
+# device link; with more than one SYCL target the translator option has to name
+# each target (-Xspirv-translator=<target>).
+SPIRV_SPLIT_BARRIER = "-spirv-ext=+SPV_INTEL_split_barrier"
+if xpu_aot_devices:
+    XPU_TARGET_COMPILE_FLAGS = ["-fsycl-targets=spir64_gen,spir64"]
+    XPU_TARGET_LINK_FLAGS = [
+        "-fsycl-targets=spir64_gen,spir64",
+        # -Xsycl-target-backend=<triple> takes its value as the NEXT argument.
+        "-Xsycl-target-backend=spir64_gen", f"-device {','.join(xpu_aot_devices)}",
+        "-Xspirv-translator=spir64_gen", SPIRV_SPLIT_BARRIER,
+        "-Xspirv-translator=spir64", SPIRV_SPLIT_BARRIER,
+    ]
+else:
+    XPU_TARGET_COMPILE_FLAGS = []
+    XPU_TARGET_LINK_FLAGS = ["-Xspirv-translator", SPIRV_SPLIT_BARRIER]
 
 # Set KVWEAVE_COMPILER=icpx to force the Intel oneAPI compiler for the Python
 # extension. This keeps the pybind module/API unchanged while matching the
@@ -92,9 +122,34 @@ MT_LINK_FLAGS = [OPENMP_FLAG] if use_mt else []
 
 BUILD_DEFINES = [
     f'-DKVWEAVE_BUILD_COMPILER="{compiler}"',
-    f'-DKVWEAVE_BUILD_ISA="{isa}"',
     f'-DKVWEAVE_BUILD_MULTITHREAD={1 if use_mt else 0}',
 ]
+
+
+def compiler_accepts(flags):
+    """True when the host C++ compiler accepts all of ``flags``."""
+    cxx = os.environ.get("CXX", "c++").split()
+    try:
+        result = subprocess.run(
+            [*cxx, *flags, "-x", "c++", "-fsyntax-only", "-"],
+            input="int main() { return 0; }\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+if isa_request == "all":
+    isas = ["avx2"]
+    if compiler_accepts(AVX512_FLAGS):
+        isas.append("avx512")
+    else:
+        print("kvweave: the compiler cannot target AVX-512 FP16/BF16; building the avx2 kernels only")
+else:
+    isas = [isa_request]
 
 # Intel-required C/C++ compiler hardening flags for release builds (SDL429).
 # Written explicitly rather than relying on a given toolchain's default specs
@@ -138,26 +193,30 @@ HARDENING_LINK_FLAGS = [
     # by Python's import machinery -- enabling it makes the module unimportable.
 ]
 
-quant_extension = CppExtension(
-    name="kvweave.kvweave_quant",
-    sources=[
-        str(BINDINGS_DIR / "kvweave_quant_wrapper.cpp"),
-        str(CSRC_DIR / "quant.cpp"),
-    ],
-    include_dirs=[str(REPO_ROOT / CSRC_DIR)],
-    extra_compile_args=[
-        "-O3",
-        "-std=c++17",
-        *AVX_FLAGS,
-        *MT_COMPILE_FLAGS,
-        *BUILD_DEFINES,
-        *THIRDPARTY_ISYSTEM_FLAGS,
-        *HARDENING_COMPILE_FLAGS,
-    ],
-    extra_link_args=[*MT_LINK_FLAGS, *HARDENING_LINK_FLAGS],
-)
+def make_quant_extension(isa):
+    return CppExtension(
+        # The Python module kvweave.kvweave_quant selects between these at import time.
+        name=f"kvweave._kvweave_quant_{isa}",
+        sources=[
+            str(BINDINGS_DIR / "kvweave_quant_wrapper.cpp"),
+            str(CSRC_DIR / "quant.cpp"),
+        ],
+        include_dirs=[str(REPO_ROOT / CSRC_DIR)],
+        extra_compile_args=[
+            "-O3",
+            "-std=c++20",
+            *ISA_FLAGS[isa],
+            *MT_COMPILE_FLAGS,
+            *BUILD_DEFINES,
+            f'-DKVWEAVE_BUILD_ISA="{isa}"',
+            *THIRDPARTY_ISYSTEM_FLAGS,
+            *HARDENING_COMPILE_FLAGS,
+        ],
+        extra_link_args=[*MT_LINK_FLAGS, *HARDENING_LINK_FLAGS],
+    )
 
-ext_modules = [quant_extension]
+
+ext_modules = [make_quant_extension(isa) for isa in isas]
 
 if xpu_enabled:
     xpu_extension = CppExtension(
@@ -165,18 +224,20 @@ if xpu_enabled:
         sources=[
             str(BINDINGS_DIR / "kvweave_quant_xpu_wrapper.cpp"),
             str(CSRC_DIR / "quant_sycl.cpp"),
+            str(CSRC_DIR / "spectral_sycl.cpp"),
         ],
         include_dirs=[str(REPO_ROOT / CSRC_DIR)],
         extra_compile_args=[
-            "-std=c++17",
+            "-std=c++20",
             "-fsycl",
+            *XPU_TARGET_COMPILE_FLAGS,
             "-O3",
             "-fp-model=precise",
             "-DKVWEAVE_XPU=1",
             *THIRDPARTY_ISYSTEM_FLAGS,
             *HARDENING_COMPILE_FLAGS,
         ],
-        extra_link_args=["-fsycl", *HARDENING_LINK_FLAGS],
+        extra_link_args=["-fsycl", *XPU_TARGET_LINK_FLAGS, *HARDENING_LINK_FLAGS],
     )
     ext_modules.append(xpu_extension)
 
