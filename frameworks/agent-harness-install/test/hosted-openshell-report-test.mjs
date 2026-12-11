@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import vm from "node:vm";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {buildSummary, candidatePins, discoverOpenShellRelease, githubHeaders, githubRequest, publishOpenShellUpgrade, retryAcceptanceCleanup, runStage, stages, writeDiscoveryOutput} from "./hosted-openshell-report.mjs";
@@ -341,6 +342,52 @@ for (const scenario of [
     assert.equal(fs.readFileSync(calls, "utf8"), "cleanup\nuninstall\ninspect\n");
   });
 }
+
+test("hosted provider diagnostic compares thinking settings with synthetic tool requests", async () => {
+  const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
+  const match=/hosted_agent_provider_diagnostic\(\) \{[\s\S]*?node - "\$HARNESS_IR_PORT" "\$HARNESS_LLM_MODEL" <<'JS'\n([\s\S]*?)\nJS/.exec(source);
+  assert.ok(match,"Missing hosted provider diagnostic");
+  const requests=[],lines=[];
+  const context={process:{argv:["node","-","8010","fixture-model"]},AbortSignal,Date,
+    console:{log:line=>lines.push(JSON.parse(line)),error:line=>assert.fail(line)},
+    fetch:async (url,options)=>{
+      requests.push({url,body:JSON.parse(options.body),signal:options.signal});
+      return {ok:true,status:200,json:async()=>({choices:[{finish_reason:"tool_calls",message:{tool_calls:[{}]}}],usage:{completion_tokens:10}})};
+    }};
+  await vm.runInNewContext(match[1],context);
+  assert.equal(requests.length,2);
+  assert.equal(requests[0].url,"http://127.0.0.1:8010/v1/chat/completions");
+  assert.equal(requests[0].body.model,"fixture-model");
+  assert.equal(requests[0].body.tools[0].function.name,"report_result");
+  assert.equal(requests[0].body.chat_template_kwargs,undefined);
+  assert.equal(requests[1].body.chat_template_kwargs.enable_thinking,false);
+  assert.deepEqual(lines.map(line=>line.toolCalls),[1,1]);
+  const failures=[];
+  let attempt=0;
+  const failedContext={...context,console:{log:line=>failures.push(JSON.parse(line)),error:line=>assert.fail(line)},
+    fetch:async ()=>{if(attempt++===0)return {ok:false,status:503};throw new TypeError("sensitive response detail");}};
+  await vm.runInNewContext(match[1],failedContext);
+  assert.equal(failures[0].status,503);
+  assert.equal(failures[1].error,"TypeError");
+  assert.doesNotMatch(JSON.stringify(failures),/sensitive response detail/);
+});
+
+test("agent timeout remains a failure when hosted diagnostics run", {skip: process.platform !== "linux"}, context => {
+  const {directory}=fixture(context);
+  const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
+  const match=/^egress_agent_attempt\(\) \{[\s\S]*?^\}/m.exec(source);
+  assert.ok(match,"Missing agent egress test");
+  const shell=`set -euo pipefail
+TEST_ROOT="$1"
+exec_in() { return 124; }
+hosted_agent_provider_diagnostic() { printf 'diagnostic invoked\\n'; return 1; }
+${match[0]}
+egress_agent_attempt http://fixture.invalid denied`;
+  const result=spawnSync("bash",["-c",shell,"diagnostic-test",directory],{encoding:"utf8"});
+  assert.equal(result.status,1);
+  assert.match(result.stdout,/diagnostic invoked/);
+  assert.match(result.stderr,/OpenClaw agent tool invocation failed \(exit 124\)/);
+});
 
 test("dcode diagnostics select newest regular log tails and bound their output", {skip: process.platform !== "linux"}, context => {
   const {directory} = fixture(context);
