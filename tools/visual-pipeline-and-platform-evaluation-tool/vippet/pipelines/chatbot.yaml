@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: Chatbot
+definition: >-
+  Chat with a large language model served by OpenVINO Model Server. Use the
+  default Qwen3 model or any OpenVINO LLM downloaded by the Model Download service.
+type: audio
+operation: chatbot
+thumbnail: images/chatbot.png
+tags:
+  - LLM
+  - OVMS
+  - Chatbot
+required_models:
+  - Qwen3-0.6B-int4-ov
+variants:
+  - name: GPU
+    device: GPU
+  - name: CPU
+    device: CPU
+  - name: NPU
+    device: NPU
+defaults:
+  model: Qwen/Qwen3-0.6B
+  system_prompt: You are a helpful and concise assistant.
+  temperature: 0.7
+  top_p: 0.9
+  max_tokens: 512

@@ -164,6 +164,7 @@ $(ENV_DIRS_SENTINEL): Makefile
 	mkdir -p shared/videos/video-generator && chmod o+w shared/videos/video-generator
 	mkdir -p shared/audio/input/auto && chmod o+w shared/audio/input/auto
 	mkdir -p shared/audio/output && chmod o+w shared/audio/output
+	mkdir -p shared/ovms && chmod o+w shared/ovms
 	@touch $@
 
 # env-setup must run on every invocation: setup_env.sh detects the

@@ -35,3 +35,9 @@ services:
     environment:
       TEXT_TO_SPEECH__MODELS__TTS__DEVICE: ${VOICE_TTS_DEVICE:-GPU}
       TEXT_TO_SPEECH__MODELS__TTS__DTYPE: ${VOICE_TTS_DTYPE:-fp16}
+  ovms:
+    devices:
+      - "/dev/dri:/dev/dri"
+      - "/dev/accel:/dev/accel"
+    group_add:
+      - ${RENDER_GROUP_ID}
