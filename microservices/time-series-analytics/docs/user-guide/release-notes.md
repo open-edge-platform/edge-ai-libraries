@@ -2,7 +2,7 @@
 
 ## Version 2026.3.0
 
-**Release Date:** December 7, 2026
+**Release Date:** December 10, 2026
 
 This release introduces **pipeline control APIs**, **a source-built Kapacitor 1.8.7**, and **a smaller containerized image**, along with dependency updates and documentation improvements.
 

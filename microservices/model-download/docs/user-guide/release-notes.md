@@ -5,7 +5,7 @@
 
 ## Version 2026.3.0
 
-**Release Date:** December 7, 2026
+**Release Date:** December 10, 2026
 
 This release adds the Model Download Model Context Protocol (MCP) server and Geti™ 3.0 support, optimizes Ollama image packaging, and delivers security and documentation improvements.
 
