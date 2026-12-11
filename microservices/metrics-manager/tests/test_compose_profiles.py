@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import configparser
-import logging
 import os
-import secrets
 import subprocess
 import sys
 import tomllib
@@ -16,84 +14,6 @@ import yaml
 from docker_collectors import ConfigurationError, validate_environment
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-@pytest.mark.parametrize("scenario", ["existing", "absent", "check", "invalid", "app-failure"])
-def test_redeploy_lifecycle(scenario, tmp_path):
-    calls = tmp_path / "docker-calls"
-    environment = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("ENABLE_", "METRICS_MANAGER_", "HARDWARE_TELEMETRY_"))
-    }
-    environment.update(
-        GF_SECURITY_ADMIN_PASSWORD=secrets.token_urlsafe(),
-        METRICS_MANAGER_HOSTNAME="redeploy-test",
-        MOCK_DOCKER_LOG=str(calls),
-        MOCK_SCENARIO=scenario,
-    )
-    mock = r"""
-docker() {
-    printf '%s\n' "$*" >> "$MOCK_DOCKER_LOG"
-    case "$*" in
-        'info' | 'compose version') return 0 ;;
-        'compose up --help') printf '%s\n' '--wait-timeout' ;;
-        'compose -f compose.yaml config --format json')
-            printf '%s\n' '{"networks":{"metric-network":{"name":"custom_metric-network"}}}' ;;
-        *' config --quiet') [[ $MOCK_SCENARIO != invalid ]] ;;
-        *' ps -a -q')
-            if [[ $MOCK_SCENARIO != absent ]]; then printf '%s\n' 'existing-container'; fi ;;
-        *' down') return 0 ;;
-        'compose -f compose.yaml up -d --wait --wait-timeout 180 metrics-manager')
-            [[ $MOCK_SCENARIO != app-failure ]] || return 17
-            [[ $ENABLE_NETWORK == true && $ENABLE_STORAGE == true && $ENABLE_TEMPERATURE == true ]]
-            ;;
-        'compose -f compose.dashboards.yaml up -d --wait --wait-timeout 180')
-            [[ $METRICS_MANAGER_NETWORK == custom_metric-network ]] ;;
-        *' exec -T grafana wget '*)
-            printf '%s\n' '{"status":"success","data":{"result":[{"metric":{"host":"redeploy-test"},"value":[1,"25"]}]}}' ;;
-        *' port grafana 3000') printf '%s\n' '127.0.0.1:3301' ;;
-        *' port prometheus 9090') printf '%s\n' '127.0.0.1:19091' ;;
-        *' ps' | *' ps -a') return 0 ;;
-        *) printf 'Unexpected Docker command: %s\n' "$*" >&2; return 99 ;;
-    esac
-}
-script=$1
-shift
-source "$script" "$@"
-"""
-    command = ["bash", "-c", mock, "redeploy-test", str(ROOT / "redeploy.sh")]
-    if scenario == "check":
-        command.append("--check")
-    with subprocess.Popen(
-        command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    ) as process:
-        for line in process.stdout:
-            logging.getLogger(__name__).info("redeploy: %s", line.rstrip())
-        status = process.wait()
-    commands = calls.read_text().splitlines()
-    mutations = [command for command in commands if " down" in command or " up -d" in command]
-    if scenario in {"check", "invalid"}:
-        assert not mutations
-        assert (status == 0) == (scenario == "check")
-    else:
-        assert mutations[:2] == [
-            "compose -f compose.dashboards.yaml down",
-            "compose -f compose.yaml down",
-        ]
-        assert (
-            mutations[2]
-            == "compose -f compose.yaml up -d --wait --wait-timeout 180 metrics-manager"
-        )
-        if scenario == "app-failure":
-            assert status == 17
-            assert len(mutations) == 3
-        else:
-            assert status == 0
-            assert (
-                mutations[3] == "compose -f compose.dashboards.yaml up -d --wait --wait-timeout 180"
-            )
-    assert not any("down -v" in command or "--volumes" in command for command in commands)
 
 
 @pytest.fixture

@@ -379,6 +379,11 @@ The [dashboard JSON](./dashboards/metrics-manager-dashboard.json) contains exact
 include the additional TUI Details metrics. Devices appear as separate series,
 not repeated panels or summed values.
 
+These instructions assume Metrics Manager, Prometheus and Grafana are already
+configured and running, and Prometheus is collecting Metrics Manager telemetry.
+Importing the dashboard does not require redeploying any services or running the
+local deployment helpers below.
+
 Grafana requires a Prometheus server between the dashboard and Metrics Manager.
 Telegraf's `:9273/metrics` endpoint exports samples; it is **not** a Prometheus
 query API and must not be used as Grafana's data source URL.
@@ -389,39 +394,30 @@ flowchart LR
    Prometheus -->|query API| Grafana
 ```
 
-### Connect Prometheus and Grafana
+### Import into an existing Grafana instance
 
-1. Add [the scrape job](./dashboards/prometheus-scrape-job.yml) under
-  `scrape_configs` in your Prometheus configuration. Adjust its target for your
-  deployment using the table below, then reload or restart Prometheus.
-2. Verify that the `metrics-manager` target is UP on Prometheus's `/targets` page.
-3. In Grafana, add a **Prometheus** data source. Set its URL to the Prometheus
-  server as reachable from Grafana, for example `http://prometheus:9090` when
-  both services share a container network. This is not Metrics Manager's
-  REST API on port 9090; the two services need distinct addresses or host ports.
-4. Set the data source's scrape interval to `1s`, matching the example scrape
-  job and Telegraf's default collection interval. Use **Save & test**, then
-  verify the CPU query below in Explore, replacing `myhost` with an exported
-  `host` label value.
+1. In Grafana, select **Dashboards > New > Import > Upload JSON** and upload
+  [metrics-manager-dashboard.json](./dashboards/metrics-manager-dashboard.json).
+2. Choose a dashboard folder and select **Import**.
+3. At the top of the dashboard, select your existing Prometheus **Data source**
+  and the **Job** used to scrape Metrics Manager. The default job name is
+  `metrics-manager`; custom scrape job names are supported.
+4. Leave **Host** and **Instance** set to **All**, or select a specific machine
+  and instance. Optional device selectors also default to **All**.
+5. Select **Last 5 minutes** and refresh. Available metrics should appear;
+  unsupported or disabled collectors display **No data**, not zero utilization.
 
-| Deployment | Prometheus scrape target |
-|---|---|
-| Prometheus and the standard Metrics Manager container share `metric-network` | `metrics-manager:9273` |
-| Prometheus runs on the host and the container publishes the default port | `127.0.0.1:9273` |
-| Metrics Manager uses the `host-nic-telemetry` profile | Host address and `HOST_TELEGRAF_PORT`; use `127.0.0.1:9273` if Prometheus also uses host networking and the default port |
-| Metrics Manager DEB package; Prometheus runs on the host or uses host networking | `127.0.0.1:9273` |
+The dashboard uses a data source variable, not a hardcoded server address or
+data source UID. Reuse your existing Prometheus data source; do not create a
+duplicate just to import the JSON. Its configured scrape interval should match
+Prometheus (1s for the supplied examples). Reimporting uses the stable dashboard
+UID `metrics-manager-overview`; review any overwrite prompt for an existing copy.
 
-The DEB package binds Telegraf to loopback only. A bridge-networked Prometheus
-container cannot reach that listener through `host.docker.internal`; run
-Prometheus on the host or with host networking, or arrange an SSH tunnel.
-Inside a container, `localhost` refers to that container, not the host.
-
-The standard Compose deployment publishes port 9273 on all host interfaces by
-default. Telemetry has no authentication by default: restrict publication to
-`127.0.0.1:9273:9273` for host-local access, or omit port publication when
-Prometheus scrapes over the shared container network. Protect remote access
-with an authenticated TLS reverse proxy and firewall rules. Do not store
-credentials in dashboards or the repository.
+Without `METRICS_MANAGER_HOSTNAME`, container telemetry uses a hostname that
+can change when the container is recreated. **Host = All** matches the new label
+without aggregating separate hosts. An explicitly selected host in a dashboard
+URL overrides this default: select **All** or remove `var-host` from the URL if
+the previous hostname no longer produces data.
 
 ### Metric semantics
 
@@ -445,124 +441,23 @@ the default 1s collection and scrape cadence; slower deployments need a reviewed
 freshness window, not just a different UI refresh interval. Missing measurements
 are not replaced with zeros and lines are not connected across gaps.
 
-### Import or provision the dashboard
+### File provisioning (optional)
 
-#### Deploy Prometheus and Grafana with Compose
-
-[compose.dashboards.yaml](./compose.dashboards.yaml) runs a separate monitoring
-stack with persistent storage and automatic dashboard/data source provisioning.
-First start Metrics Manager using its main Compose file. Then, from this
-component directory, enter a Grafana administrator password and start monitoring:
-
-```bash
-read -r -s -p 'Grafana admin password: ' GF_SECURITY_ADMIN_PASSWORD
-printf '\n'
-export GF_SECURITY_ADMIN_PASSWORD
-docker compose -f compose.dashboards.yaml up -d --wait
-```
-
-Open Grafana at `http://127.0.0.1:3000` and sign in as `admin` with that password.
-The Metrics Manager dashboard is provisioned as the home dashboard and is also
-available under **Dashboards > Metrics Manager**. The **Host** filter defaults
-to **All**, so telemetry appears without selecting a container-specific hostname.
-You can still select an individual host when monitoring multiple machines.
-Prometheus is available at `http://127.0.0.1:9091`.
-Both published ports bind only to loopback; use SSH port forwarding for remote
-access. Anonymous Grafana access and user signup are disabled.
-
-For occupied ports, supply overrides when starting the same stack:
-
-```bash
-MONITORING_GRAFANA_PORT=3301 MONITORING_PROMETHEUS_PORT=19091 \
-docker compose -f compose.dashboards.yaml up -d --wait
-```
-
-The external network defaults to `metrics-manager_metric-network`, created by
-the main Compose deployment. Set `METRICS_MANAGER_NETWORK` if your Metrics
-Manager Compose project uses a different network name. Prometheus scrapes
-`metrics-manager:9273` through that network regardless of published host ports.
-This default configuration targets the bridge-mode container, not the DEB or
-host-networking deployment. For those variants, adapt the scrape target and
-network connectivity using the table above.
-
-To stop monitoring without removing stored data:
-
-```bash
-docker compose -f compose.dashboards.yaml down
-unset GF_SECURITY_ADMIN_PASSWORD
-```
-
-Without `METRICS_MANAGER_HOSTNAME`, telemetry uses the container hostname, which
-can change when the container is recreated. **Host = All** matches the new label
-automatically without aggregating separate hosts. For a stable machine identity,
-set `METRICS_MANAGER_HOSTNAME` to a persistent asset name in the main deployment.
-An explicitly selected host in a dashboard URL overrides the default: select
-**All** once or remove `var-host` from the URL, then reload the dashboard. Existing
-historical host labels can remain in Prometheus until its retention expires.
-
-Keep the password available for subsequent Compose commands, but do not commit
-it or print the resolved Compose configuration. The password initializes a new
-Grafana database only; change existing credentials through Grafana. Named
-volumes retain Grafana settings and seven days of Prometheus data. `down -v`
-deletes those volumes and their data.
-
-#### Automated deployment with Dashboards
-
-To recreate both Compose deployments automatically, use
-[deploy_with_dashboards.sh](./deploy_with_dashboards.sh):
-
-```bash
-bash deploy_with_dashboards.sh
-```
-
-If `GF_SECURITY_ADMIN_PASSWORD` is unset or empty, the script prompts you to
-enter a Grafana administrator password in the terminal. For non-interactive
-execution, set this environment variable beforehand.
-
-The script validates both configurations before removing any containers. It
-stops monitoring first, then Metrics Manager, preserving all named volumes.
-It starts Metrics Manager and then monitoring using `up -d --wait`, checks
-container health and verifies fresh CPU telemetry through Prometheus. A failed
-step exits nonzero; deployment failures display container status. It does not
-automatically roll back. Images are built or pulled according to normal Compose
-behavior. Run only when interruption of both services is acceptable.
-
-Defaults enable hardware telemetry, temperature, network, storage, RAPL and
-interrupts, with `METRICS_MANAGER_HOSTNAME` set to the machine's hostname.
-Explicitly exported environment variables override these defaults. Turbostat
-(which needs a separately mounted executable), extra powerstat and virtual
-interfaces remain disabled unless enabled explicitly. Sensor availability
-depends on the hardware; passing the CPU check does not guarantee GPU/NPU or
-every optional sensor is supported. The script discovers the main Compose
-network automatically, including custom `PROJECT_NAME` values. It uses existing
-port settings and prints the actual monitoring bindings on success. Use SSH
-port forwarding to reach loopback-bound ports remotely. Grafana's existing
-password remains unchanged when reusing its data volume.
-
-#### Manual Import and File Provisioning
-
-For manual import, select **Dashboards > New > Import > Upload JSON** and upload
-[metrics-manager-dashboard.json](./dashboards/metrics-manager-dashboard.json).
-Choose a folder, then select **Data source**, **Job**, **Host** and **Instance**
-at the top. The Job selector supports custom scrape job names. Optional device
-selectors default to All, including when no optional devices are available.
-Reimporting uses the stable UID `metrics-manager-overview`.
-
-For file provisioning, mount the supplied examples and JSON into Grafana:
+Instead of UI import, add the dashboard provider and JSON to your existing
+Grafana configuration. For a container deployment, the relevant mounts are:
 
 ```yaml
 grafana:
   volumes:
-    - ./dashboards/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
     - ./dashboards/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
     - ./dashboards/metrics-manager-dashboard.json:/var/lib/grafana/dashboards/metrics-manager/metrics-manager-dashboard.json:ro
   environment:
     GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1s
 ```
 
-This is a configuration fragment, not a complete Compose service. Adjust the
-Prometheus URL in [the data source example](./dashboards/provisioning/datasources/prometheus.yaml)
-to your network. [The dashboard provider](./dashboards/provisioning/dashboards/metrics-manager.yaml)
+This is a configuration fragment, not a complete Compose service. Keep your
+existing Prometheus data source configuration; the supplied local data source
+example is not required. [The dashboard provider](./dashboards/provisioning/dashboards/metrics-manager.yaml)
 places the dashboard in **Dashboards > Metrics Manager**. Restart Grafana to
 load provisioning configuration. The provider reloads JSON changes every 30s;
 UI edits require saving a copy because `allowUiUpdates` is false.
@@ -572,9 +467,8 @@ and ensure they are readable by Grafana. Optional home-page configuration is
 `GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/metrics-manager/metrics-manager-dashboard.json`.
 The dashboard defaults to a five-minute range and 5s refresh. Selecting 1s or 2s
 requires `GF_DASHBOARDS_MIN_REFRESH_INTERVAL=1s`; UI refresh does not change
-collection or scrape frequency. Change Grafana's default administrator password.
-These examples do not add Prometheus/Grafana to the production Compose or Helm
-deployment.
+collection or scrape frequency. Select your existing data source and scrape job
+after opening the provisioned dashboard.
 
 ### Optional collectors and troubleshooting
 
@@ -606,60 +500,47 @@ successive measurements, so transient peaks and post-restart values may differ.
 CPU temperatures are shown per package without summation. Network panels show
 MiB/s only and do not use the TUI link-speed override.
 
-### Validation
-
-The scrape configuration requires Prometheus >= 2.48 for
-`track_timestamps_staleness`. Static dashboard and documentation checks plus
-PromQL syntax/numerical checks were run with Prometheus 2.53.5. Grafana 11.6.0
-loaded the schemaVersion 39 JSON through file provisioning, including after
-restart; desktop/mobile rendering and No data with an empty Prometheus server
-were checked. Manual UI import and other Grafana/Prometheus versions have not
-been validated.
-
-Run focused tests in the project's Python test environment:
-
-```bash
-python -m pytest --noconftest tests/test_grafana_dashboard.py tests/test_tui_documentation.py
-```
-
-`--noconftest` avoids loading unrelated FastAPI fixtures. With `promtool` on PATH,
-the tests also check actual PromQL results. Alternatively set `PROMTOOL_COMMAND`
-to a JSON array containing a tool invocation; container invocations must mount
-this component read-only at the same absolute path. Tool output is streamed to
-the test logger; use `-o log_cli=true -o log_cli_level=INFO` to view it live.
-Without a configured tool the PromQL test is explicitly skipped.
-
-Synthetic samples cover unit conversion, GPU engine maxima, resets, stale
-measurements and absent/nonpositive filesystem capacity. They are not live
-`/metrics` dumps. A live Compose deployment on NUC-ASUS-007 supplied data for
-all 11 panels, including GPU and NPU, through Prometheus 2.53.5 and Grafana
-11.6.0. Container/DEB hardware parity, multi-host label identity and comparison
-with `mm-tui` under load still require validation on representative hardware.
-
-For local validation when the default ports are occupied, use the existing
-Compose port variables without editing `compose.yaml`:
-
-```bash
-HOST_METRICS_PORT=127.0.0.1:19090 \
-HOST_TELEGRAF_PORT=127.0.0.1:19273 \
-HOST_TELEGRAF_HTTP_PORT=127.0.0.1:18186 \
-ENABLE_NETWORK=true ENABLE_STORAGE=true \
-METRICS_MANAGER_HOSTNAME="$(hostname)" \
-docker compose -f compose.yaml up -d --no-build --pull never --wait metrics-manager
-```
-
-This bridge-mode example assumes the image already exists locally. It exposes
-the API on `http://127.0.0.1:19090` and telemetry on
-`http://127.0.0.1:19273/metrics`. Choose available ports and retain the same
-variable overrides for subsequent Compose operations.
-[The complete validation Prometheus configuration](./dashboards/prometheus-compose-validation.yml)
-can be mounted at `/etc/prometheus/prometheus.yml`; join Prometheus to the
-Compose `metric-network`. The scrape still uses `metrics-manager:9273` inside
-that network, independent of host port remapping.
-
 Ensure browser and server clocks agree. A browser clock behind the collector
 can make Last 5 minutes miss current samples; an absolute time range matching
 Prometheus's timestamps can confirm this before correcting clock synchronization.
+
+### Local deployment for manual testing only
+
+The [monitoring Compose file](./compose.dashboards.yaml),
+[deployment script](./deploy_with_dashboards.sh) and their supporting
+[Prometheus configuration](./dashboards/prometheus-compose-validation.yml) and
+[data source provisioning](./dashboards/provisioning/datasources/prometheus.yaml)
+are retained as local manual-testing helpers. They are not required to import
+the dashboard into an existing environment.
+
+To recreate a local Metrics Manager deployment followed by Prometheus and Grafana:
+
+```bash
+bash deploy_with_dashboards.sh
+```
+
+If `GF_SECURITY_ADMIN_PASSWORD` is unset or empty, the script prompts for a
+Grafana administrator password. Set it beforehand for non-interactive use.
+The script stops both existing Compose deployments, preserving named volumes,
+then starts Metrics Manager and monitoring with `up -d --wait`. It checks
+container health and fresh CPU telemetry, reports failures with a nonzero exit
+status and prints the monitoring addresses. There is no automatic rollback;
+run only when interruption of these local services is acceptable.
+
+Defaults enable hardware telemetry, temperature, network, storage, RAPL and
+interrupts, with a stable host label based on the machine hostname. Explicitly
+exported environment variables override those defaults. Optional GPU/NPU data
+still depends on the hardware; a successful CPU check does not validate every
+panel or collector.
+
+The monitoring Compose file uses Prometheus 2.53.5 and Grafana 11.6.0 and targets
+the bridge-mode Metrics Manager container, not the DEB or host-networking
+deployment. Default browser endpoints are `http://127.0.0.1:3000` (Grafana) and
+`http://127.0.0.1:9091` (Prometheus). Use `MONITORING_GRAFANA_PORT` and
+`MONITORING_PROMETHEUS_PORT` to choose other ports, and SSH port forwarding for
+remote access. Existing Grafana credentials remain unchanged when reusing its
+data volume. Do not commit passwords or print resolved configuration containing
+them. Stopping with `down` preserves data; `down -v` deletes it.
 
 ## Project Structure
 
