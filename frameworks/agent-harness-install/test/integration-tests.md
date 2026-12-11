@@ -253,6 +253,15 @@ later non-security gate itself fails; any failed case makes the final suite fail
 | LIVE-40 | OpenClaw resource limits bound tasks and open files (`resource_limits_openclaw`) | Require gateway `sandbox_pids_limit = 256` and AHI `RLIMIT_NOFILE` soft/hard limits of 1024. AHI writes and preflights the base TOML for fresh owned Docker gateways; it verifies the shared local `openshell` gateway config without changing it and checks the running gateway using a disposable, ownership-labelled sandbox. The agent `exec` tool verifies excess opens fail with `EMFILE`, excess forks fail with `EAGAIN`, and the PID cgroup denial counter increases. |
 | LIVE-41 | OpenClaw cannot execute restricted tools (`restricted_tool_surface_openclaw`) | Attempt harmless version commands for representative compiler, build and network-utility candidates in common executable paths. Allow `cc`, `gcc`, `g++`, `make`, `as`, `ld`, `curl`, `wget` and `ip`; fail if any other checked candidate starts, even if it exits nonzero. No network request or installation is attempted. This name-based candidate check is not an inventory of all executables. |
 
+On GitHub Actions (`GITHUB_ACTIONS=true`), LIVE-35/39/40 use explicitly named
+sandbox-control variants instead of agent-launched tool calls. LIVE-35 checks
+direct sandbox egress before, during and after a policy update; LIVE-39 checks
+the workload, supervisor and gateway identities and privileges; LIVE-40
+checks the sandbox's 256-task ceiling and running OpenClaw gateway's 1024/1024
+file limits. These variants do not test agent-launched tools or prove resource
+limit enforcement. Outside GitHub Actions the full agent-tool checks above
+remain mandatory. A hosted pass is not equivalent to security qualification.
+
 Set `HARNESS_CHECK_SYSTEM_MOUNTS=1` to also run `system_mounts_readonly`, the
 literal read-only mount diagnostic. It fails when a system path or a nested
 mount is writable, independently of the Landlock control.

@@ -82,7 +82,8 @@ export async function publishOpenShellUpgrade({repository, baseCommit, source, v
     `- Validated AHI commit: ${baseCommit}`,
     `- OpenShell release commit: ${releaseCommit}`,
     `- Installer SHA-256: ${checksum}`,
-    `- Passing live acceptance and artifacts: https://github.com/${repository}/actions/runs/${runId}`, "",
+    `- Passing hosted sandbox-control validation and artifacts: https://github.com/${repository}/actions/runs/${runId}`, "",
+    "Agent-launched tool behavior and resource-limit enforcement require separate non-GitHub live qualification.",
     "The installer checksum is derived from the upstream release commit, not independently authenticated.",
     "Review upstream provenance, release notes, compatibility and version-specific documentation before merging.",
     "GitHub Actions PR checks and repository review requirements still apply."
@@ -293,8 +294,9 @@ export function buildSummary(directory, outcomes) {
   };
   const escape = value => String(value ?? "unavailable").replace(/[\r\n|`<>]/g, " ");
   const lines = [
-    "## GitHub-hosted OpenShell live validation", "",
-    `**Result: ${success ? "passed" : "failed or incomplete"}.** ${acceptance}.`, "",
+    "## GitHub-hosted OpenShell sandbox-control validation", "",
+    `**Result: ${success ? "passed for hosted sandbox-control scope" : "failed or incomplete"}.** ${acceptance}.`,
+    "LIVE-35/39/40 agent-launched tool behavior and resource-limit enforcement are not verified on GitHub Actions; they require separate non-GitHub live qualification.", "",
     `${metadata.eventName === "pull_request" ? "Tested merge commit" : "Tested commit"}: ${escape(metadata.commit)}; OpenShell: ${escape(metadata.openshellVersion)}.`,
     ...(metadata.eventName === "pull_request" ? [`PR head commit: ${escape(metadata.headCommit)}.`] : []),
     ...(metadata.candidateVersion || metadata.candidateInstallerSha256 ? [

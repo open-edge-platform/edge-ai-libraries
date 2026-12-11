@@ -91,6 +91,8 @@ test("upgrade publisher creates a pin commit and PR with acceptance evidence", a
   assert.equal(Buffer.from(commit.body.content, "base64").toString(), candidatePins(input.source, input.version, input.checksum));
   const pr = calls.find(call => call.method === "POST" && call.resource.endsWith("/pulls"));
   assert.match(pr.body.body, /actions\/runs\/123/);
+  assert.match(pr.body.body, /sandbox-control validation/);
+  assert.match(pr.body.body, /require separate non-GitHub live qualification/);
   assert.match(pr.body.body, /not independently authenticated/);
   assert.equal(pr.body.head, "automation/openshell-0.1.10");
 });
@@ -381,6 +383,68 @@ test("hosted workflow captures inference diagnostics before cleanup", () => {
     after=workflow.indexOf("name: Capture inference diagnostics before cleanup"),uninstall=workflow.indexOf("name: Uninstall owned runtime and verify removal");
   assert.ok(baseline>=0 && baseline<integration && integration<after && after<uninstall);
   assert.match(workflow.slice(after,uninstall),/always\(\).*steps\.prepare\.outcome == 'success'/);
+});
+
+test("hosted summary makes the narrower security scope explicit", context => {
+  const {directory,outcomes}=fixture(context);
+  const result=buildSummary(directory,outcomes);
+  assert.equal(result.success,true);
+  assert.match(result.markdown,/passed for hosted sandbox-control scope/);
+  assert.match(result.markdown,/agent-launched tool behavior and resource-limit enforcement are not verified/);
+});
+
+test("hosted security selection preserves full agent checks outside GitHub", {skip: process.platform !== "linux"}, () => {
+  const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
+  const selection=source.match(/if \[\[ "\$\{GITHUB_ACTIONS:-\}" == true \]\]; then\n  security_gate 'LIVE-35[\s\S]*?^fi$/m)?.[0];
+  const identity=source.match(/if \[\[ "\$\{GITHUB_ACTIONS:-\}" == true \]\]; then\n  security_gate 'LIVE-39[\s\S]*?^fi$/m)?.[0];
+  assert.ok(selection && identity,"Missing hosted security selection");
+  const shell=`set -euo pipefail\nsecurity_gate() { printf '%s|%s|%s\\n' "$1" "$2" "${"${3:-}"}"; }\n${selection}\n${identity}`;
+  const run=value=>spawnSync("bash",["-c",shell],{encoding:"utf8",env:{...process.env,GITHUB_ACTIONS:value}});
+  const hosted=run("true"),local=run("false");
+  assert.equal(hosted.status,0,hosted.stderr); assert.equal(local.status,0,local.stderr);
+  assert.match(hosted.stdout,/LIVE-35 sandbox egress policy \(agent tool unverified\)\|egress_dynamic_policy\|0/);
+  assert.match(hosted.stdout,/LIVE-39 sandbox identities and privileges \(agent tool unverified\)/);
+  assert.match(hosted.stdout,/LIVE-40 sandbox resource limits \(agent tool unverified\)/);
+  assert.match(local.stdout,/LIVE-35 OpenClaw agent tool follows sandbox egress policy\|egress_dynamic_policy\|1/);
+  assert.match(local.stdout,/LIVE-39 OpenClaw and OpenShell identities and privileges/);
+  assert.match(local.stdout,/LIVE-40 OpenClaw resource limits bound tasks and open files/);
+});
+
+test("hosted process limit check rejects missing gateways and incorrect limits", {skip: process.platform !== "linux"}, context => {
+  const {directory}=fixture(context);
+  const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
+  const check=source.match(/^verify_openclaw_process_limits\(\) \{[\s\S]*?^\}/m)?.[0];
+  assert.ok(check,"Missing hosted process limit check");
+  fs.mkdirSync(path.join(directory,"42"));
+  const limits=path.join(directory,"42","limits");
+  const run=command=>spawnSync("bash",["-c",`${check}\nverify_openclaw_process_limits "$1"`,"limit-test",directory],{encoding:"utf8",input:`PID COMMAND\n42 ${command}\n`});
+  fs.writeFileSync(limits,"Max open files            1024                 1024                 files\n");
+  assert.equal(run("openclaw-gatewa").status,0);
+  assert.notEqual(run("other").status,0);
+  fs.writeFileSync(limits,"Max open files            1024                 2048                 files\n");
+  assert.notEqual(run("openclaw-gatewa").status,0);
+});
+
+test("agent identity check is mandatory outside GitHub", {skip: process.platform !== "linux"}, () => {
+  const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
+  const check=source.match(/if \[\[ "\$\{GITHUB_ACTIONS:-\}" != true \]\]; then\n    openclaw_uid_tool\n  fi/)?.[0];
+  assert.ok(check,"Missing hosted identity boundary");
+  const shell=`set -euo pipefail\nopenclaw_uid_tool() { exit 7; }\n${check}`;
+  const run=value=>spawnSync("bash",["-c",shell],{encoding:"utf8",env:{...process.env,GITHUB_ACTIONS:value}});
+  assert.equal(run("true").status,0);
+  assert.equal(run("false").status,7);
+});
+
+test("hosted resource control fails when process-limit verification fails", {skip: process.platform !== "linux"}, () => {
+  const source=fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh",import.meta.url)),"utf8");
+  const check=source.match(/if \[\[ "\$\{GITHUB_ACTIONS:-\}" == true \]\]; then\n    docker top "\$container" -eo pid,comm \| verify_openclaw_process_limits \/proc[\s\S]*?^  fi/m)?.[0];
+  assert.ok(check,"Missing hosted resource boundary");
+  const shell=`set -euo pipefail\ncontainer=fixture VERIFY_RESULT="$1"\ndocker() { printf 'fixture\\n'; }\nverify_openclaw_process_limits() { return "$VERIFY_RESULT"; }\nrun() { ${check}\nexit 99; }\nrun`;
+  const run=code=>spawnSync("bash",["-c",shell,"resource-test",String(code)],{encoding:"utf8",env:{...process.env,GITHUB_ACTIONS:"true"}});
+  assert.equal(run(0).status,0);
+  assert.notEqual(run(1).status,0);
+  const nonHosted=spawnSync("bash",["-c",shell,"resource-test","0"],{encoding:"utf8",env:{...process.env,GITHUB_ACTIONS:"false"}});
+  assert.equal(nonHosted.status,99);
 });
 
 test("focused hosted diagnostics remain separate from full acceptance", () => {

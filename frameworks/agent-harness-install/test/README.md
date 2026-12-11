@@ -394,7 +394,7 @@ job only starts after those checks pass. On a fresh disposable VM it:
   GitHub discards the VM after execution, including when a hard cancellation
   prevents either cleanup attempt.
 
-The live suite's [31 individual cases and objectives](integration-tests.md#individual-cases-and-objectives)
+The live suite's [individual cases and objectives](integration-tests.md#individual-cases-and-objectives)
 describe the checks for each agent, including inference, policy boundaries,
 restart persistence and cleanup. The hosted preflight, provisioning and full
 runtime uninstall above are workflow stages outside those top-level TAP cases.
@@ -403,8 +403,8 @@ Runs are serialized per ref and candidate version; the live job has a 120-minute
 must not weaken sandbox policies or disable kernel security controls to pass.
 Kernel/runtime incompatibilities or insufficient disk/RAM are failures to
 investigate, not successful skipped validation. The hosted runner's ability to
-start OpenShell and complete the full suite must be established by actual runs;
-local reporting-unit-test success is not hosted acceptance evidence.
+start OpenShell and complete the hosted-scope suite must be established by actual
+runs; local reporting-unit-test success is not hosted acceptance evidence.
 
 ### Execution and acceptance
 
@@ -432,16 +432,16 @@ checksum for the exact NVIDIA OpenShell release's `install.sh` before using
 it: a caller-provided digest establishes byte integrity, not publisher identity.
 Both inputs are required together and invalid values fail closed. The job updates
 the pins only in its disposable checkout and then uses the normal installer,
-version checks, live acceptance and ownership-aware cleanup. The report records
+version checks, hosted sandbox-control validation and ownership-aware cleanup. The report records
 the requested version, installer checksum, actual CLI version and tested commit;
 a version mismatch cannot pass. Preserve the workflow URL and uploaded
 `openshell-hosted-results` artifact as evidence for a separately reviewed
-upgrade PR. Passing acceptance is not a security review or a guarantee for
-other models, hardware or deployments.
+upgrade PR. A passing hosted result is not full agent-tool security qualification
+or a guarantee for other models, hardware or deployments.
 
 The separate upgrade workflow discovers only the latest stable release. PR
 validation runs that latest candidate without write permissions. A push to
-`main`, the weekly schedule, or manual dispatch runs the same acceptance; only
+`main`, the weekly schedule, or manual dispatch runs the same hosted checks; only
 a successful latest-candidate run on `main` can commit the version/checksum pin
 and create an upgrade PR. The workflow does not replay historical releases.
 
@@ -484,13 +484,18 @@ No raw log messages, prompts, response bodies, or credentials are retained in
 these snapshots. They issue no inference requests and do not replace the live
 acceptance assertions.
 
-The separate `agent-harness-openshell-focused.yml` diagnostic runs LIVE-35,
-LIVE-39 and LIVE-40 with isolated acceptance state and the same CPU fixture.
-Its artifact records each agent invocation's elapsed time and exit status, and
-before/after router and model-server snapshots. Log categories, including HTTP
-429 indicators, are heuristic and cannot alone establish response origin.
-Agent invocation timings include sandbox and agent overhead, not just HTTP
-request time. This focused diagnostic does not establish full acceptance.
+On GitHub Actions, LIVE-35/39/40 report explicitly labeled sandbox-control
+variants rather than invoking an agent-launched tool. They check direct egress,
+workload and gateway identities, the sandbox PID ceiling, and the running
+OpenClaw gateway's file limits. They do not prove agent-tool behavior or
+resource-limit enforcement. Non-GitHub live runs retain the full agent-tool
+assertions and are required for that qualification.
+
+The separate `agent-harness-openshell-focused.yml` diagnostic runs the hosted
+LIVE-35/39/40 sandbox-control variants with isolated state and the same CPU
+fixture. Its before/after router and model-server snapshots include heuristic
+log categories; HTTP 429 indicators cannot alone establish response origin.
+The diagnostic does not establish full acceptance.
 
 This workflow uses standard GitHub-hosted runners. Consult
 [GitHub's billing policy](https://docs.github.com/en/billing/concepts/product-billing/github-actions)

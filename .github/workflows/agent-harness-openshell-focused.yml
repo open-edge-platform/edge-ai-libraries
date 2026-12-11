@@ -91,9 +91,9 @@ jobs:
           result=0
           for number in 35 39 40; do
             case "$number" in
-              35) filter='LIVE-35 OpenClaw agent tool follows sandbox egress policy' ;;
-              39) filter='LIVE-39 OpenClaw and OpenShell identities and privileges' ;;
-              40) filter='LIVE-40 OpenClaw resource limits bound tasks and open files' ;;
+              35) filter='LIVE-35 sandbox egress policy (agent tool unverified)' ;;
+              39) filter='LIVE-39 sandbox identities and privileges (agent tool unverified)' ;;
+              40) filter='LIVE-40 sandbox resource limits (agent tool unverified)' ;;
             esac
             state=".agent-harness-ci-$(node -e 'console.log(require("node:crypto").randomBytes(8).toString("hex"))')"
             printf '%s\n' "$state" >>"$HOSTED_REPORT_DIR/acceptance-roots.txt"
@@ -127,8 +127,8 @@ jobs:
         run: |
           {
             printf '## Focused inference diagnostics\n\n'
-            printf 'Diagnostic only: this is not full security acceptance.\n\n'
-            printf 'Agent invocation timings and sanitized per-service log categories are in the artifact. '
+            printf 'Diagnostic only: agent-tool checks are not exercised on GitHub Actions. This is not full security acceptance.\n\n'
+            printf 'Sanitized per-service log categories are in the artifact. '
             printf 'A logged 429 does not by itself establish where a response originated.\n'
           } >>"$GITHUB_STEP_SUMMARY"
       - name: Upload diagnostic evidence
