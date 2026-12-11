@@ -1,8 +1,8 @@
 configure_cdi () {
   workspace="$(ensure_project_path)/cdi"
+  version="$(ensure_parse_value_option version --version=6bc50bf2de12f4b7c285afc1142950126fdd619e "$@")"
   repository="https://github.com/open-edge-platform/edge-ai-libraries.git"
   asset_path="frameworks/oep-installer-cli/module/cdi/asset"
-  version=6bc50bf2de12f4b7c285afc1142950126fdd619e
 
   cdi_path="/opt/edge/scripts/cdi"
   docker_config="/etc/docker/daemon.json"
@@ -20,7 +20,7 @@ debian_55_profile_cdi () {
 }
 
 debian_55_install_cdi () {
-  configure_cdi
+  configure_cdi "$@"
   if verify_cdi && ! ensure_parse_reinstall "$@"; then
     echo "CDI scripts are installed" >&2
   else
@@ -58,7 +58,7 @@ f.close()
 }
 
 debian_55_remove_cdi () {
-  configure_cdi
+  configure_cdi "$@"
   [ "$(ensure_prop get installed/cdi/owned)" = "true" ] || return 0
 
   if [ -e "$workspace"/${docker_config##*/}.bak ]; then
