@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Version 2026.3.0
 
-**Release Date**: December 7, 2026
+**Release Date**: December 10, 2026
 
 This release adds XPU quantization in the LMCache transfer path and hybrid model support, based on vLLM v0.26.0 and LMCache v0.5.5.
 
