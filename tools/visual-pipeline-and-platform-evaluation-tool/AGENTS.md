@@ -110,7 +110,7 @@ make format      # Auto-format with ruff
 
 | Target              | Description                                                          |
 | ------------------- | -------------------------------------------------------------------- |
-| `make build`        | Build core images (DLSPS 2.0 skipped if `DLSPS2_IMAGE` is set)       |
+| `make build`        | Build core images (`vippet`, `vippet-ui`, `sensor-manager`)          |
 | `make run`          | Start all services via Docker Compose                                |
 | `make run-prebuilt` | Pull and start the published images (`latest` on main); never builds |
 | `make stop`         | Stop all services                                                    |
@@ -120,8 +120,9 @@ make format      # Auto-format with ruff
 | `make shell-dlsps`  | Open shell in DL Streamer Pipeline Server 2.0 container              |
 | `make test`         | Run tests in Docker                                                  |
 
-`make build` does not build the Voice images (`audio-analyzer`, `text-to-speech`): `make run` pulls the published
-images, and only `make build-dev` builds them from source. `make clean` does not stop containers or remove named
+`make build` does not build the Voice images (`audio-analyzer`, `text-to-speech`) or DL Streamer Pipeline Server 2.0
+(`dlstreamer-pipeline-server`): `make run` pulls the published images, and only `make build-dev` builds them from
+source. `make clean` does not stop containers or remove named
 volumes. See `docs/user-guide/user-guide/voice-conversion.md`.
 
 ## API
@@ -208,11 +209,10 @@ Hardware profiles (`COMPOSE_PROFILES`): `cpu`, `gpu`, `npu` — set automaticall
 | `COMPOSE_PROFILES`                 | Hardware profile (cpu/gpu/npu)                               | Auto-detected                                              |
 | `PYTHONPATH`                       | Python module search path                                    | `/app`                                                     |
 
-Build and compose variables for the pipeline server: `DLSPS2_IMAGE` (use a published
-`intel/dlstreamer-pipeline-server:<tag>-2.0` image instead of building it), `DLSPS2_BASE_IMAGE` (base image of the
-source build, defaults to `DLSTREAMER_IMAGE`) and `DLSPS2_REST_SERVER_PORT` (port its REST API binds on the host with
-`GIGE=1`, default `8081`). `make run-prebuilt` uses `DLSPS2_IMAGE`, or `PREBUILT_DLSPS2_IMAGE` from the `Makefile`.
-The REST API is not published on the host otherwise.
+Build and compose variables for the pipeline server: `DLSPS2_IMAGE` (another published
+`intel/dlstreamer-pipeline-server:<tag>-2.0` image than the `compose.yml` default), `DLSPS2_BASE_IMAGE` (base image
+of the `make build-dev` source build, defaults to `DLSTREAMER_IMAGE`) and `DLSPS2_REST_SERVER_PORT` (port its REST API
+binds on the host with `GIGE=1`, default `8081`). The REST API is not published on the host otherwise.
 
 ## Important Notes for AI Agents
 

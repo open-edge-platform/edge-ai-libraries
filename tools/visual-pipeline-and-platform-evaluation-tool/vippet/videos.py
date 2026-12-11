@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 import tempfile
 import time
 import threading
@@ -294,19 +295,36 @@ class VideosManager:
     @staticmethod
     def _ensure_subdirs() -> None:
         """
-        Ensure AUTO_VIDEO_DIR and UPLOADED_VIDEO_DIR exist on disk with
-        mode 0o755.
+        Ensure AUTO_VIDEO_DIR and UPLOADED_VIDEO_DIR exist on disk and are
+        group-writable.
 
-        Any OS error is re-raised as RuntimeError since the application
-        cannot function without these folders.
+        dlstreamer-pipeline-server writes the TS copy of a video next to its
+        source and runs as its own user in vippet's group, so it needs group
+        write access. Folders an older version created with mode 0o755 are
+        widened in place; if that fails, only TS conversion in that folder is
+        affected, so it is logged rather than raised.
+
+        Any OS error while creating a folder is re-raised as RuntimeError
+        since the application cannot function without these folders.
         """
         for subdir in (AUTO_VIDEO_DIR, UPLOADED_VIDEO_DIR):
             try:
-                os.makedirs(subdir, mode=0o755, exist_ok=True)
+                os.makedirs(subdir, mode=0o775, exist_ok=True)
             except OSError as e:
                 raise RuntimeError(
                     f"Failed to create video subdirectory '{subdir}': {e}"
                 ) from e
+            try:
+                mode = stat.S_IMODE(os.stat(subdir).st_mode)
+                if not mode & stat.S_IWGRP:
+                    os.chmod(subdir, mode | stat.S_IWGRP)
+            except OSError as e:
+                logger.warning(
+                    "Cannot make video subdirectory '%s' group-writable, so "
+                    "videos in it cannot be converted to TS: %s",
+                    subdir,
+                    e,
+                )
 
     def get_default_recordings(self) -> List[dict]:
         """Return valid sample recordings from the configured manifest."""
