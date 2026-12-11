@@ -9,7 +9,7 @@ SHELL := bash -eu -o pipefail
 	shell shell-vippet shell-model-download shell-metrics-manager shell-videogenerator shell-dlsps stop clean clean-output-videos clean-output-audio help \
 	build-videogenerator build-sensor-manager build-onvif-discovery docker-build env-setup build-test \
 	test-smoke test-full test-performance build-experimental run-experimental stop-experimental clean-experimental \
-	ui-e2e-setup ui-e2e-setup-cross-browser ui-lint ui-e2e
+	ui-e2e-setup ui-e2e-setup-cross-browser ui-lint ui-e2e db-migration
 
 # Project Variables
 PROJECT_NAME := vippet
@@ -147,6 +147,24 @@ generate_openapi: $(VENV_SENTINEL) env-setup ## Generate OpenAPI schema file
 	cd $(PROJECT_NAME) ;\
 	PYTHONPATH=. AUTO_VIDEO_DIR=../shared/videos/input/auto UPLOADED_VIDEO_DIR=../shared/videos/input/uploaded VIPPET_VERSION="$$DOCKER_TAG" VIPPET_REVISION="docs" python ../generate_openapi.py
 
+# Generates a migration in vippet/migrations/versions/ by comparing the ORM
+# models with a throwaway SQLite database upgraded to the current head. Runs in
+# the local venv so the new file belongs to the developer. NAME is passed
+# through the environment, never through the shell command line. Only a NAME
+# given on the make command line counts: some shells (e.g. WSL) export NAME.
+db-migration: export DB_MIGRATION_NAME = $(if $(filter command line,$(origin NAME)),$(NAME))
+db-migration: $(VENV_SENTINEL) ## Create a DB migration from ORM changes: make db-migration NAME="add foo column" [EMPTY=1 for data-only changes filled in manually]
+	@if [[ ! "$$DB_MIGRATION_NAME" =~ [[:alnum:]] ]]; then \
+		echo 'NAME is required, e.g. make db-migration NAME="add foo column"' >&2; exit 1; \
+	fi
+	set +u; . ./$(VENV_DIR)/bin/activate; set -u ;\
+	cd $(PROJECT_NAME) ;\
+	tmp_dir=$$(mktemp -d) ;\
+	trap 'rm -rf "$$tmp_dir"' EXIT ;\
+	export DATABASE_URL="sqlite+aiosqlite:///$$tmp_dir/app.db" ;\
+	alembic upgrade head ;\
+	alembic revision $(if $(filter 1,$(EMPTY)),,--autogenerate) -m "$$DB_MIGRATION_NAME"
+
 # Directory layout for the shared/ runtime volumes. Cheap and idempotent
 # but sentinel-gated so repeated invocations skip the chmod chatter.
 $(ENV_DIRS_SENTINEL): Makefile
@@ -238,9 +256,12 @@ test: build-test ## Run unit tests and generate coverage report
     # Override DOCKER_TAG with '-test' suffix only for this docker compose run
     # NOTE: `--build` is intentionally omitted — image is built by the
     # `build-test` prerequisite, and only when its inputs change.
+    # DATABASE_URL overrides the compose value (/db/app.db, mounted from
+    # shared/db) so unit tests can never migrate or back up the dev database.
 	. .env && TARGET=test DOCKER_TAG="test" docker compose -f $(COMPOSE_FILE) -f compose.$$COMPOSE_PROFILES.yml run \
 	--rm --no-deps --volume $(PROJECT_DIR):/home/dlstreamer/vippet vippet bash -c "\
 		cd $(PROJECT_NAME) && \
+		DATABASE_URL=sqlite+aiosqlite:///:memory: \
 		AUTO_VIDEO_DIR=/tmp/auto \
 		UPLOADED_VIDEO_DIR=/tmp/uploaded \
 		OUTPUT_VIDEO_DIR=/tmp \

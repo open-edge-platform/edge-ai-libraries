@@ -20,8 +20,11 @@ tools/visual-pipeline-and-platform-evaluation-tool/
 │   ├── models/           # Model catalog (one YAML file per model, baked into image)
 │   ├── benchmarks/       # Built-in benchmark suite definitions (YAML)
 │   ├── db_seed.py        # Startup DB seeding from pipelines/, benchmarks/, models/
-│   ├── database.py       # Async SQLAlchemy engine/session setup
+│   ├── database.py       # Async SQLAlchemy engine/session setup, init_db()
+│   ├── db_migrations.py  # Startup migration: upgrade, adopt 2026.3 DBs, or back up and recreate
 │   ├── orm_models.py     # SQLAlchemy ORM models
+│   ├── alembic.ini       # Alembic configuration (no logging sections)
+│   ├── migrations/       # Alembic env.py, script template, versions/ (one file per migration)
 │   ├── benchmark.py      # Density benchmarking logic
 │   ├── dlsps2_runner.py  # Runs pipelines on DL Streamer Pipeline Server 2.0 (REST)
 │   ├── dlsps2_optimizer.py # Runs the DL Streamer pipeline optimizer on the server (REST)
@@ -207,6 +210,9 @@ Hardware profiles (`COMPOSE_PROFILES`): `cpu`, `gpu`, `npu` — set automaticall
 | `DLSPS2_GST_TRACERS`               | Server `GST_TRACERS`; `latency_tracer` for latency metrics   | `latency_tracer(...,post-metrics=true)`; empty disables    |
 | `COMPOSE_PROFILES`                 | Hardware profile (cpu/gpu/npu)                               | Auto-detected                                              |
 | `PYTHONPATH`                       | Python module search path                                    | `/app`                                                     |
+| `DATABASE_URL`                     | SQLAlchemy URL of the SQLite database                        | `sqlite+aiosqlite:////db/app.db`                           |
+| `DB_SEED_ON_STARTUP`               | Seed pipelines, benchmarks and models into the DB at startup | `true`                                                     |
+| `DB_ECHO`                          | Log every SQL statement (SQLAlchemy `echo`)                  | `false`                                                    |
 
 Build and compose variables for the pipeline server: `DLSPS2_IMAGE` (use a published
 `intel/dlstreamer-pipeline-server:<tag>-2.0` image instead of building it), `DLSPS2_BASE_IMAGE` (base image of the
@@ -228,6 +234,10 @@ The REST API is not published on the host otherwise.
 - The model catalog lives in `vippet/models/` (one YAML file per model), baked into the
   image at build time and synced insert-only into the DB at startup via `db_seed.py`;
   adding/editing a model requires an image rebuild (`make build`), not just a restart
+- The DB schema is managed by Alembic migrations in `vippet/migrations/`, applied by `init_db()` at startup.
+  Any change to `orm_models.py` needs a migration: run `make db-migration NAME="<what changed>"`, review the
+  generated file and commit it (unit tests fail otherwise). Changes to existing rows go into the migration's
+  `upgrade()`, never into `db_seed.py`. See `docs/user-guide/developer-guide/contributing/database-migrations.md`
 - Video input sources: files from `shared/videos/input/`, USB cameras (`/dev/video*`), RTSP/ONVIF cameras,
   custom RTSP URLs (validated by `vippet/rtsp_utils.py`, codec probed with `gst-discoverer-1.0`)
 
@@ -432,3 +442,6 @@ Optional[str]
 - **Permission denied on /dev/video***: Add user to `video` group
 - **GPU not detected**: Check `setup_env.sh` output and Docker GPU support
 - **Port conflicts**: Check if ports 80, 7860, 8554 are available
+- **Database backed up at startup** (`shared/db/app.db.bak-*` and a WARNING/ERROR in `docker logs vippet`): the
+  database could not be migrated, so a new one was created. Do not delete `shared/db` to fix schema errors;
+  add a migration instead

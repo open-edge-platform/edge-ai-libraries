@@ -87,6 +87,7 @@ listed at the bottom of each contributing page.
 :hidden:
 
 ./contributing/backend
+./contributing/database-migrations
 ./contributing/new-pipeline
 ./contributing/new-element
 ./contributing/ui-e2e-testing
