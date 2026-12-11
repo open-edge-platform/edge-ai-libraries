@@ -3050,7 +3050,7 @@ configure_intel_edge_graphics_driver_service_port_scan ()
         echo "$driver_name-port-scan: $ko not found" 1>&2;
         return 1
     };
-    local name line prev display device driver dp_training gmbus cur;
+    local name line prev;
     for name in "$@";
     do
         echo "insmod $driver_name display0=$name,0.0,0,60" 1>&2;
@@ -3059,12 +3059,10 @@ configure_intel_edge_graphics_driver_service_port_scan ()
         insmod "$ko" "display0=$name,0,0,0,60";
         case "$name" in 
             DP*)
-                sleep 5;
-                dp_training=0
+                sleep 5
             ;;
             HDMI*)
-                sleep 2;
-                dp_training=1
+                sleep 2
             ;;
         esac;
         if dmesg | awk -F'[][]|:' -v name="$name" -v drv="$driver_name" -v prev="${prev:-0}" '
