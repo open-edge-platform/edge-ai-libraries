@@ -144,8 +144,9 @@ install_agent() {
           const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
           try {
             const buffer = Buffer.alloc(8192);
-            const bytes = fs.readSync(fd, buffer, 0, buffer.length, 0);
-            console.log(`Server startup log (first 8 KiB): ${name}`);
+            const offset = Math.max(0, fs.fstatSync(fd).size - buffer.length);
+            const bytes = fs.readSync(fd, buffer, 0, buffer.length, offset);
+            console.log(`Server startup log (last 8 KiB): ${name}`);
             console.log(buffer.toString("utf8", 0, bytes));
           } finally {
             fs.closeSync(fd);

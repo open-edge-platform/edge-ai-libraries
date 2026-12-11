@@ -342,7 +342,7 @@ for (const scenario of [
   });
 }
 
-test("dcode diagnostics select newest regular logs and bound their output", {skip: process.platform !== "linux"}, context => {
+test("dcode diagnostics select newest regular log tails and bound their output", {skip: process.platform !== "linux"}, context => {
   const {directory} = fixture(context);
   const source = fs.readFileSync(fileURLToPath(new URL("./openshell-integration-test.sh", import.meta.url)), "utf8");
   const match = /exec_in "\$agent" \/usr\/local\/bin\/node -e '([\s\S]*?)' \/tmp \|\| true/.exec(source);
@@ -356,10 +356,10 @@ test("dcode diagnostics select newest regular logs and bound their output", {ski
     path.join(directory, "deepagents_server_log_link.txt"));
   const result = spawnSync(process.execPath, ["-e", match[1], directory], {encoding: "utf8"});
   assert.equal(result.status, 0, result.stderr);
-  assert.doesNotMatch(result.stdout, /log-1|END-|log_link/);
-  for (const i of [2, 3, 4]) assert.match(result.stdout, new RegExp(`log-${i}`));
-  assert.ok(result.stdout.indexOf("log-4") < result.stdout.indexOf("log-3"));
-  assert.ok(result.stdout.indexOf("log-3") < result.stdout.indexOf("log-2"));
+  assert.doesNotMatch(result.stdout, /log-[1-4]|END-1|log_link/);
+  for (const i of [2, 3, 4]) assert.match(result.stdout, new RegExp(`END-${i}`));
+  assert.ok(result.stdout.indexOf("END-4") < result.stdout.indexOf("END-3"));
+  assert.ok(result.stdout.indexOf("END-3") < result.stdout.indexOf("END-2"));
   assert.ok(Buffer.byteLength(result.stdout) < 3 * 8192 + 300);
 });
 
