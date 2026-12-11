@@ -3050,7 +3050,7 @@ configure_intel_edge_graphics_driver_service_port_scan ()
         echo "$driver_name-port-scan: $ko not found" 1>&2;
         return 1
     };
-    local name line prev;
+    local name prev;
     for name in "$@";
     do
         echo "insmod $driver_name display0=$name,0.0,0,60" 1>&2;
