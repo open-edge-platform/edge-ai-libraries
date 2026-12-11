@@ -103,6 +103,40 @@ class TestHealthEndpoints:
 
 
 class TestCapabilitiesEndpoint:
+    @pytest.mark.parametrize("profile", ["minimal", "expanded"])
+    def test_capabilities_reports_cpu_membership_by_type(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, profile: str
+    ):
+        files = {
+            "/sys/devices/cpu_core/cpus": "0-5",
+            "/sys/devices/cpu_atom/cpus": "6-13",
+            "/sys/devices/cpu_lowpower/cpus": "14-15",
+            "/proc/cpuinfo": "\n\n".join(
+                f"processor\t: {cpu}\nphysical id\t: 0\ncore id\t: {cpu}" for cpu in range(16)
+            ),
+        }
+        monkeypatch.setattr(capabilities, "_read_text", files.get)
+        monkeypatch.setattr(capabilities, "_detect_inference_runtimes", lambda: {})
+        monkeypatch.setattr(capabilities, "_detect_openvino_available_devices", set)
+        monkeypatch.setattr(capabilities, "_detect_runtime_media_codecs", lambda: {})
+
+        response = client.get(f"/api/v1/capabilities?profile={profile}")
+
+        assert response.status_code == 200
+        cpu = next(device for device in response.json()["devices"] if device["category"] == "cpu")
+        if profile == "minimal":
+            cores = cpu["details"]["cores"]
+            assert cores["logical"] == 16
+        else:
+            cores = cpu["specs"]["topology"]
+            assert cores["logical_cores"] == 16
+        assert cores["p_core_cpus"] == list(range(6))
+        assert cores["e_core_cpus"] == list(range(6, 14))
+        assert cores["lp_e_core_cpus"] == [14, 15]
+        assert cores["p_cores"] == 6
+        assert cores["e_cores"] == 8
+        assert cores["lp_e_cores"] == 2
+
     def test_capabilities_minimal_returns_categorized_high_level_data(self, client: TestClient):
         response = client.get("/api/v1/capabilities")
         assert response.status_code == 200
