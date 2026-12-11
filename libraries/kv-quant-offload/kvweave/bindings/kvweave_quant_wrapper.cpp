@@ -104,33 +104,6 @@ void copy_mamba_page_substate(
     }
 }
 
-void set_mamba_rh_vectors(
-    quantization_args& args,
-    torch::Tensor& signs,
-    torch::Tensor& perm,
-    int64_t elements_per_layer
-) {
-    if (signs.scalar_type() != torch::kFloat32
-        || perm.scalar_type() != torch::kInt32) {
-        throw std::invalid_argument(
-            "RH signs must be float32 and perm must be int32.");
-    }
-    validate_quant_args(elements_per_layer, args);
-    int64_t chunks = 1;
-    if (args.scaling_method == "per_token") {
-        chunks = static_cast<int64_t>(args.blocks_num) * args.block_size;
-    } else if (args.scaling_method == "per_channel") {
-        chunks = args.head_dim;
-    }
-    const int64_t transform_size = elements_per_layer / chunks;
-    if (signs.numel() != transform_size || perm.numel() != transform_size) {
-        throw std::invalid_argument(
-            "RH signs and perm lengths must match the transform size.");
-    }
-    args.signs = signs.data_ptr<float>();
-    args.perm = perm.data_ptr<int32_t>();
-}
-
 quantization_args build_quant_args(
     int qbit,
     int blocks_num,
@@ -151,6 +124,20 @@ quantization_args build_quant_args(
     args.asym = asym;
     args.scaling_method = scaling_method;
     return args;
+}
+
+// The layout arguments only choose the chunking; the kernels size everything from the tensors. Reject a layout that
+// disagrees with the data (a larger layout would read past the quantized input, a smaller one silently truncates).
+void check_layout_matches(int64_t tensor_numel, const char* what,
+                          int blocks_num, int block_size, int head_num, int head_dim, int64_t expected_numel) {
+    if (blocks_num <= 0 || block_size <= 0 || head_num <= 0 || head_dim <= 0) {
+        throw std::invalid_argument("blocks_num, block_size, head_num and head_dim must all be positive");
+    }
+    if (tensor_numel != expected_numel) {
+        throw std::invalid_argument(
+            std::string(what) + " has " + std::to_string(tensor_numel) + " elements but blocks_num*block_size*head_num*head_dim"
+            " implies " + std::to_string(expected_numel));
+    }
 }
 
 int64_t logical_numel_from_layout(
@@ -180,12 +167,13 @@ void run_quantize_kernel(torch::Tensor& src, torch::Tensor& dst, int64_t scale_i
 template <typename KVType, typename QType>
 void run_quantize(torch::Tensor& src, torch::Tensor& dst, int64_t scale_id, quantization_args& args) {
     // Ensure contiguous storage before raw-pointer casts
+    // dst is written in place; contiguous() on a strided view would silently write to a discarded copy.
+    TORCH_CHECK(dst.is_contiguous(), "run_quantize: dst must be contiguous");
     src = src.contiguous();
-    dst = dst.contiguous();
-    // Release the GIL via PyEval_SaveThread/RestoreThread (avoids pybind11's decref_pyobject).
-    Py_BEGIN_ALLOW_THREADS
+    // Release the GIL for the kernel; the RAII guard reacquires it even when the kernel throws.
+    { pybind11::gil_scoped_release gil_release_guard;
     run_quantize_kernel<KVType, QType>(src, dst, scale_id, args);
-    Py_END_ALLOW_THREADS
+    }
 }
 
 template <typename KVType, typename QType>
@@ -198,12 +186,13 @@ void run_dequantize_kernel(torch::Tensor& src, torch::Tensor& dst, int64_t scale
 
 template <typename KVType, typename QType>
 void run_dequantize(torch::Tensor& src, torch::Tensor& dst, int64_t scale_id, quantization_args& args) {
+    // dst is written in place; contiguous() on a strided view would silently write to a discarded copy.
+    TORCH_CHECK(dst.is_contiguous(), "run_dequantize: dst must be contiguous");
     src = src.contiguous();
-    dst = dst.contiguous();
     // Release GIL for kernel
-    Py_BEGIN_ALLOW_THREADS
+    { pybind11::gil_scoped_release gil_release_guard;
     run_dequantize_kernel<KVType, QType>(src, dst, scale_id, args);
-    Py_END_ALLOW_THREADS
+    }
 }
 
 void dispatch_quantization(
@@ -222,6 +211,10 @@ void dispatch_quantization(
             run_quantize<_Float16, int8_t>(src, dst, scale_id, args);
         } else if (src_type == torch::kBFloat16) {
             run_quantize<__bf16, int8_t>(src, dst, scale_id, args);
+        } else if (src_type == torch::kFloat8_e4m3fn) {
+            run_quantize<kvweave_fp8_e4m3, int8_t>(src, dst, scale_id, args);
+        } else if (src_type == torch::kFloat8_e5m2) {
+            run_quantize<kvweave_fp8_e5m2, int8_t>(src, dst, scale_id, args);
         } else {
             throw std::invalid_argument("Unsupported src dtype for quantization (int8 destination).");
         }
@@ -232,6 +225,10 @@ void dispatch_quantization(
             run_quantize<_Float16, int16_t>(src, dst, scale_id, args);
         } else if (src_type == torch::kBFloat16) {
             run_quantize<__bf16, int16_t>(src, dst, scale_id, args);
+        } else if (src_type == torch::kFloat8_e4m3fn) {
+            run_quantize<kvweave_fp8_e4m3, int16_t>(src, dst, scale_id, args);
+        } else if (src_type == torch::kFloat8_e5m2) {
+            run_quantize<kvweave_fp8_e5m2, int16_t>(src, dst, scale_id, args);
         } else {
             throw std::invalid_argument("Unsupported src dtype for quantization (int16 destination).");
         }
@@ -256,6 +253,10 @@ void dispatch_quantization_kernel(
             run_quantize_kernel<_Float16, int8_t>(src, dst, scale_id, args);
         } else if (src_type == torch::kBFloat16) {
             run_quantize_kernel<__bf16, int8_t>(src, dst, scale_id, args);
+        } else if (src_type == torch::kFloat8_e4m3fn) {
+            run_quantize_kernel<kvweave_fp8_e4m3, int8_t>(src, dst, scale_id, args);
+        } else if (src_type == torch::kFloat8_e5m2) {
+            run_quantize_kernel<kvweave_fp8_e5m2, int8_t>(src, dst, scale_id, args);
         } else {
             throw std::invalid_argument("Unsupported src dtype for quantization (int8 destination).");
         }
@@ -266,6 +267,10 @@ void dispatch_quantization_kernel(
             run_quantize_kernel<_Float16, int16_t>(src, dst, scale_id, args);
         } else if (src_type == torch::kBFloat16) {
             run_quantize_kernel<__bf16, int16_t>(src, dst, scale_id, args);
+        } else if (src_type == torch::kFloat8_e4m3fn) {
+            run_quantize_kernel<kvweave_fp8_e4m3, int16_t>(src, dst, scale_id, args);
+        } else if (src_type == torch::kFloat8_e5m2) {
+            run_quantize_kernel<kvweave_fp8_e5m2, int16_t>(src, dst, scale_id, args);
         } else {
             throw std::invalid_argument("Unsupported src dtype for quantization (int16 destination).");
         }
@@ -290,6 +295,10 @@ void dispatch_dequantization(
             run_dequantize<_Float16, int8_t>(src, dst, scale_id, args);
         } else if (dst_type == torch::kBFloat16) {
             run_dequantize<__bf16, int8_t>(src, dst, scale_id, args);
+        } else if (dst_type == torch::kFloat8_e4m3fn) {
+            run_dequantize<kvweave_fp8_e4m3, int8_t>(src, dst, scale_id, args);
+        } else if (dst_type == torch::kFloat8_e5m2) {
+            run_dequantize<kvweave_fp8_e5m2, int8_t>(src, dst, scale_id, args);
         } else {
             throw std::invalid_argument("Unsupported destination dtype for int8 source.");
         }
@@ -300,6 +309,10 @@ void dispatch_dequantization(
             run_dequantize<_Float16, int16_t>(src, dst, scale_id, args);
         } else if (dst_type == torch::kBFloat16) {
             run_dequantize<__bf16, int16_t>(src, dst, scale_id, args);
+        } else if (dst_type == torch::kFloat8_e4m3fn) {
+            run_dequantize<kvweave_fp8_e4m3, int16_t>(src, dst, scale_id, args);
+        } else if (dst_type == torch::kFloat8_e5m2) {
+            run_dequantize<kvweave_fp8_e5m2, int16_t>(src, dst, scale_id, args);
         } else {
             throw std::invalid_argument("Unsupported destination dtype for int16 source.");
         }
@@ -324,6 +337,10 @@ void dispatch_dequantization_kernel(
             run_dequantize_kernel<_Float16, int8_t>(src, dst, scale_id, args);
         } else if (dst_type == torch::kBFloat16) {
             run_dequantize_kernel<__bf16, int8_t>(src, dst, scale_id, args);
+        } else if (dst_type == torch::kFloat8_e4m3fn) {
+            run_dequantize_kernel<kvweave_fp8_e4m3, int8_t>(src, dst, scale_id, args);
+        } else if (dst_type == torch::kFloat8_e5m2) {
+            run_dequantize_kernel<kvweave_fp8_e5m2, int8_t>(src, dst, scale_id, args);
         } else {
             throw std::invalid_argument("Unsupported destination dtype for int8 source.");
         }
@@ -334,6 +351,10 @@ void dispatch_dequantization_kernel(
             run_dequantize_kernel<_Float16, int16_t>(src, dst, scale_id, args);
         } else if (dst_type == torch::kBFloat16) {
             run_dequantize_kernel<__bf16, int16_t>(src, dst, scale_id, args);
+        } else if (dst_type == torch::kFloat8_e4m3fn) {
+            run_dequantize_kernel<kvweave_fp8_e4m3, int16_t>(src, dst, scale_id, args);
+        } else if (dst_type == torch::kFloat8_e5m2) {
+            run_dequantize_kernel<kvweave_fp8_e5m2, int16_t>(src, dst, scale_id, args);
         } else {
             throw std::invalid_argument("Unsupported destination dtype for int16 source.");
         }
@@ -468,6 +489,15 @@ static std::string get_scales_bytes_for_id(int64_t scale_id) {
             entries.emplace_back(chunk_idx, scale, zp);
         }
     }
+    // The TLS maps are unordered: their iteration order depends on the map's history (bucket count, other scale
+    // ids), so sort by chunk index to make the payload a function of the input only. Readers look entries up by
+    // chunk index, so the wire format and old payloads are unaffected.
+    std::sort(entries.begin(), entries.end(),
+              [](const auto& a, const auto& b) { return std::get<0>(a) < std::get<0>(b); });
+
+    // unordered_map iteration order depends on its history; sort so equal input gives equal bytes.
+    std::sort(entries.begin(), entries.end(),
+              [](const auto& a, const auto& b) { return std::get<0>(a) < std::get<0>(b); });
 
     uint32_t count = static_cast<uint32_t>(entries.size());
     constexpr size_t entry_size = sizeof(uint32_t) + 2 * sizeof(float);
@@ -618,23 +648,33 @@ static void dequantize_one_half_per_layer(
 ) {
     int64_t layer_q_numel = src.numel() / num_layers;
     int64_t layer_numel = dst.numel() / num_layers;
+    // An exception escaping an OpenMP region terminates the process; keep the first one and rethrow after.
+    std::exception_ptr error = nullptr;
 #ifdef USE_MULTITHREADING
     const int outer_threads = std::max(1, std::min(layer_num_threads, static_cast<int>(num_layers)));
     #pragma omp parallel for schedule(static) num_threads(outer_threads) if(outer_threads > 1 && num_layers > 1)
 #endif
     for (int64_t l = 0; l < num_layers; ++l) {
-        auto layer_src = torch::from_blob(
-            static_cast<char*>(src.data_ptr()) + l * layer_q_numel * src.element_size(),
-            {layer_q_numel}, src.options()
-        );
-        auto layer_dst = torch::from_blob(
-            static_cast<char*>(dst.data_ptr()) + l * layer_numel * dst.element_size(),
-            {layer_numel}, dst.options()
-        );
-        quantization_args layer_args = args;
-        ScaleIdGuard guard(scale_id, layer_scales[static_cast<size_t>(l)]);
-        dispatch_dequantization_kernel(layer_src, layer_dst, scale_id, layer_args);
+        try {
+            auto layer_src = torch::from_blob(
+                static_cast<char*>(src.data_ptr()) + l * layer_q_numel * src.element_size(),
+                {layer_q_numel}, src.options()
+            );
+            auto layer_dst = torch::from_blob(
+                static_cast<char*>(dst.data_ptr()) + l * layer_numel * dst.element_size(),
+                {layer_numel}, dst.options()
+            );
+            quantization_args layer_args = args;
+            ScaleIdGuard guard(scale_id, layer_scales[static_cast<size_t>(l)]);
+            dispatch_dequantization_kernel(layer_src, layer_dst, scale_id, layer_args);
+        } catch (...) {
+#ifdef USE_MULTITHREADING
+            #pragma omp critical(kvweave_per_layer_error)
+#endif
+            if (!error) error = std::current_exception();
+        }
     }
+    if (error) std::rethrow_exception(error);
 }
 
 static void dequantize_one_half(
@@ -692,6 +732,8 @@ torch::Tensor quantize_kvcache_py(
 ) {
     ensure_cpu_tensor(src, "src");
     auto src_contig = src.contiguous();
+    check_layout_matches(src_contig.numel(), "src", blocks_num, block_size, head_num, head_dim,
+                         logical_numel_from_layout(blocks_num, block_size, head_num, head_dim));
     auto dst_dtype = (qbit <= 8) ? torch::kInt8 : torch::kInt16;
     torch::Tensor dst;
     if (qbit == 4) {
@@ -708,10 +750,12 @@ torch::Tensor quantize_kvcache_py(
     if (signs_opt.has_value() && signs_opt->defined()) {
         signs_t = signs_opt->to(torch::kFloat32).contiguous();
         args.signs = signs_t.data_ptr<float>();
+        args.signs_len = signs_t.numel();
     }
     if (perm_opt.has_value() && perm_opt->defined()) {
         perm_t = perm_opt->to(torch::kInt32).contiguous();
         args.perm = perm_t.data_ptr<int32_t>();
+        args.perm_len = perm_t.numel();
     }
 
     dispatch_quantization(src_contig, dst, scale_id, args);
@@ -736,6 +780,11 @@ torch::Tensor dequantize_kvcache_py(
 ) {
     ensure_cpu_tensor(src, "src");
     auto src_contig = src.contiguous();
+    {
+        const int64_t logical = logical_numel_from_layout(blocks_num, block_size, head_num, head_dim);
+        check_layout_matches(src_contig.numel(), "quantized src", blocks_num, block_size, head_num, head_dim,
+                             qbit == 4 ? q4_detail::packed_size(logical) : logical);
+    }
     torch::Tensor dst;
     if (qbit == 4) {
         int64_t logical_numel = logical_numel_from_layout(blocks_num, block_size, head_num, head_dim);
@@ -752,10 +801,12 @@ torch::Tensor dequantize_kvcache_py(
     if (signs_opt.has_value() && signs_opt->defined()) {
         signs_t = signs_opt->to(torch::kFloat32).contiguous();
         args.signs = signs_t.data_ptr<float>();
+        args.signs_len = signs_t.numel();
     }
     if (perm_opt.has_value() && perm_opt->defined()) {
         perm_t = perm_opt->to(torch::kInt32).contiguous();
         args.perm = perm_t.data_ptr<int32_t>();
+        args.perm_len = perm_t.numel();
     }
 
     dispatch_dequantization(src_contig, dst, scale_id, args);
@@ -830,10 +881,12 @@ torch::Tensor kvweave_dequantize_chunk_py(
     if (signs_opt.has_value() && signs_opt->defined()) {
         signs_t = signs_opt->to(torch::kFloat32).contiguous();
         args.signs = signs_t.data_ptr<float>();
+        args.signs_len = signs_t.numel();
     }
     if (perm_opt.has_value() && perm_opt->defined()) {
         perm_t = perm_opt->to(torch::kInt32).contiguous();
         args.perm = perm_t.data_ptr<int32_t>();
+        args.perm_len = perm_t.numel();
     }
 
     constexpr int64_t scale_id_k = 0xD001;
@@ -857,7 +910,7 @@ torch::Tensor kvweave_dequantize_chunk_py(
             k_args.num_threads = inner_threads;
             v_args.num_threads = inner_threads;
 
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             #pragma omp parallel sections num_threads(2)
             {
                 #pragma omp section
@@ -879,19 +932,19 @@ torch::Tensor kvweave_dequantize_chunk_py(
                     }
                 }
             }
-            Py_END_ALLOW_THREADS
+            }
 
             if (k_error) std::rethrow_exception(k_error);
             if (v_error) std::rethrow_exception(v_error);
         } else
 #endif
         {
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             dequantize_one_half_per_layer(
                 q_k, out_k, scale_id_k, k_layer_scales, num_layers, args);
             dequantize_one_half_per_layer(
                 q_v, out_v, scale_id_v, v_layer_scales, num_layers, args);
-            Py_END_ALLOW_THREADS
+            }
         }
     } else {
 #ifdef USE_MULTITHREADING
@@ -905,7 +958,7 @@ torch::Tensor kvweave_dequantize_chunk_py(
             k_args.num_threads = inner_threads;
             v_args.num_threads = inner_threads;
 
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             #pragma omp parallel sections num_threads(2)
             {
                 #pragma omp section
@@ -925,7 +978,7 @@ torch::Tensor kvweave_dequantize_chunk_py(
                     }
                 }
             }
-            Py_END_ALLOW_THREADS
+            }
 
             if (k_error) std::rethrow_exception(k_error);
             if (v_error) std::rethrow_exception(v_error);
@@ -1025,10 +1078,12 @@ void kvweave_dequantize_chunk_into_4d_py(
     if (signs_opt.has_value() && signs_opt->defined()) {
         signs_t = signs_opt->to(torch::kFloat32).contiguous();
         args.signs = signs_t.data_ptr<float>();
+        args.signs_len = signs_t.numel();
     }
     if (perm_opt.has_value() && perm_opt->defined()) {
         perm_t = perm_opt->to(torch::kInt32).contiguous();
         args.perm = perm_t.data_ptr<int32_t>();
+        args.perm_len = perm_t.numel();
     }
 
     constexpr int64_t scale_id_k = 0xD201;
@@ -1041,12 +1096,12 @@ void kvweave_dequantize_chunk_into_4d_py(
         auto v_layer_scales = split_scale_blob(v_scales, num_layers);
 
         if (layer_num_threads > 1) {
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             dequantize_one_half_per_layer(
                 q_k, out_k, scale_id_k, k_layer_scales, num_layers, args, layer_num_threads);
             dequantize_one_half_per_layer(
                 q_v, out_v, scale_id_v, v_layer_scales, num_layers, args, layer_num_threads);
-            Py_END_ALLOW_THREADS
+            }
             return;
         }
 
@@ -1061,7 +1116,7 @@ void kvweave_dequantize_chunk_into_4d_py(
             k_args.num_threads = inner_threads;
             v_args.num_threads = inner_threads;
 
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             #pragma omp parallel sections num_threads(2)
             {
                 #pragma omp section
@@ -1083,19 +1138,19 @@ void kvweave_dequantize_chunk_into_4d_py(
                     }
                 }
             }
-            Py_END_ALLOW_THREADS
+            }
 
             if (k_error) std::rethrow_exception(k_error);
             if (v_error) std::rethrow_exception(v_error);
             return;
         }
 #endif
-        Py_BEGIN_ALLOW_THREADS
+        { pybind11::gil_scoped_release gil_release_guard;
         dequantize_one_half_per_layer(
             q_k, out_k, scale_id_k, k_layer_scales, num_layers, args);
         dequantize_one_half_per_layer(
             q_v, out_v, scale_id_v, v_layer_scales, num_layers, args);
-        Py_END_ALLOW_THREADS
+        }
         return;
     }
 
@@ -1110,7 +1165,7 @@ void kvweave_dequantize_chunk_into_4d_py(
         k_args.num_threads = inner_threads;
         v_args.num_threads = inner_threads;
 
-        Py_BEGIN_ALLOW_THREADS
+        { pybind11::gil_scoped_release gil_release_guard;
         #pragma omp parallel sections num_threads(2)
         {
             #pragma omp section
@@ -1130,7 +1185,7 @@ void kvweave_dequantize_chunk_into_4d_py(
                 }
             }
         }
-        Py_END_ALLOW_THREADS
+        }
 
         if (k_error) std::rethrow_exception(k_error);
         if (v_error) std::rethrow_exception(v_error);
@@ -1216,10 +1271,12 @@ pybind11::bytes kvweave_serialize_chunk_py(
     if (signs_opt.has_value() && signs_opt->defined()) {
         signs_t = signs_opt->to(torch::kFloat32).contiguous();
         args.signs = signs_t.data_ptr<float>();
+        args.signs_len = signs_t.numel();
     }
     if (perm_opt.has_value() && perm_opt->defined()) {
         perm_t = perm_opt->to(torch::kInt32).contiguous();
         args.perm = perm_t.data_ptr<int32_t>();
+        args.perm_len = perm_t.numel();
     }
 
     std::string k_scale_data;
@@ -1237,7 +1294,7 @@ pybind11::bytes kvweave_serialize_chunk_py(
             k_args.num_threads = inner_threads;
             v_args.num_threads = inner_threads;
 
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             #pragma omp parallel sections num_threads(2)
             {
                 #pragma omp section
@@ -1259,19 +1316,19 @@ pybind11::bytes kvweave_serialize_chunk_py(
                     }
                 }
             }
-            Py_END_ALLOW_THREADS
+            }
 
             if (k_error) std::rethrow_exception(k_error);
             if (v_error) std::rethrow_exception(v_error);
         } else
 #endif
         {
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             k_scale_data = quantize_one_half_per_layer(
                 src_k, q_k, scale_id_k, num_layers, args);
             v_scale_data = quantize_one_half_per_layer(
                 src_v, q_v, scale_id_v, num_layers, args);
-            Py_END_ALLOW_THREADS
+            }
         }
     } else {
 #ifdef USE_MULTITHREADING
@@ -1285,7 +1342,7 @@ pybind11::bytes kvweave_serialize_chunk_py(
             k_args.num_threads = inner_threads;
             v_args.num_threads = inner_threads;
 
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             #pragma omp parallel sections num_threads(2)
             {
                 #pragma omp section
@@ -1305,17 +1362,17 @@ pybind11::bytes kvweave_serialize_chunk_py(
                     }
                 }
             }
-            Py_END_ALLOW_THREADS
+            }
 
             if (k_error) std::rethrow_exception(k_error);
             if (v_error) std::rethrow_exception(v_error);
         } else
 #endif
         {
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             k_scale_data = quantize_one_half(src_k, q_k, scale_id_k, args);
             v_scale_data = quantize_one_half(src_v, q_v, scale_id_v, args);
-            Py_END_ALLOW_THREADS
+            }
         }
     }
 
@@ -1402,21 +1459,23 @@ pybind11::bytes kvweave_serialize_chunk_state_py(
     if (signs_opt.has_value() && signs_opt->defined()) {
         signs_t = signs_opt->to(torch::kFloat32).contiguous();
         args.signs = signs_t.data_ptr<float>();
+        args.signs_len = signs_t.numel();
     }
     if (perm_opt.has_value() && perm_opt->defined()) {
         perm_t = perm_opt->to(torch::kInt32).contiguous();
         args.perm = perm_t.data_ptr<int32_t>();
+        args.perm_len = perm_t.numel();
     }
 
     std::string scale_data;
     if (per_layer_quant) {
-        Py_BEGIN_ALLOW_THREADS
+        { pybind11::gil_scoped_release gil_release_guard;
         scale_data = quantize_one_half_per_layer(src_view, q_data, scale_id, num_layers, args);
-        Py_END_ALLOW_THREADS
+        }
     } else {
-        Py_BEGIN_ALLOW_THREADS
+        { pybind11::gil_scoped_release gil_release_guard;
         scale_data = quantize_one_half(src_view, q_data, scale_id, args);
-        Py_END_ALLOW_THREADS
+        }
     }
 
     // Pack: header | scale_len(4BE) | scales | q_data
@@ -1508,10 +1567,12 @@ torch::Tensor kvweave_dequantize_chunk_state_py(
     if (signs_opt.has_value() && signs_opt->defined()) {
         signs_t = signs_opt->to(torch::kFloat32).contiguous();
         args.signs = signs_t.data_ptr<float>();
+        args.signs_len = signs_t.numel();
     }
     if (perm_opt.has_value() && perm_opt->defined()) {
         perm_t = perm_opt->to(torch::kInt32).contiguous();
         args.perm = perm_t.data_ptr<int32_t>();
+        args.perm_len = perm_t.numel();
     }
 
     constexpr int64_t scale_id = 0xD003;
@@ -1519,9 +1580,9 @@ torch::Tensor kvweave_dequantize_chunk_state_py(
 
     if (per_layer_quant) {
         auto layer_scales = split_scale_blob(scales, num_layers);
-        Py_BEGIN_ALLOW_THREADS
+        { pybind11::gil_scoped_release gil_release_guard;
         dequantize_one_half_per_layer(q_view, out_view, scale_id, layer_scales, num_layers, args);
-        Py_END_ALLOW_THREADS
+        }
     } else {
         try {
             set_scales_for_id_impl(scale_id, scales);
@@ -1534,275 +1595,6 @@ torch::Tensor kvweave_dequantize_chunk_state_py(
     }
 
     return result;
-}
-
-// Copy one Mamba sub-state's bytes out of an opaque page view.
-// Precondition: the byte range must not cross a plane boundary.
-// page_count is layers*blocks; consecutive pages are page_bytes apart.
-void gather_mamba_substate_bytes(
-    const uint8_t* raw_bytes,
-    uint8_t* dst_bytes,
-    int64_t page_count,
-    int64_t page_bytes,
-    int64_t byte_offset,
-    int64_t byte_length
-) {
-    for (int64_t p = 0; p < page_count; ++p) {
-        std::memcpy(
-            dst_bytes + p * byte_length,
-            raw_bytes + p * page_bytes + byte_offset,
-            static_cast<size_t>(byte_length)
-        );
-    }
-}
-
-// Inverse of gather_mamba_substate_bytes: scatter bytes back into the page.
-void scatter_mamba_substate_bytes(
-    const uint8_t* src_bytes,
-    uint8_t* raw_bytes,
-    int64_t page_count,
-    int64_t page_bytes,
-    int64_t byte_offset,
-    int64_t byte_length
-) {
-    for (int64_t p = 0; p < page_count; ++p) {
-        std::memcpy(
-            raw_bytes + p * page_bytes + byte_offset,
-            src_bytes + p * byte_length,
-            static_cast<size_t>(byte_length)
-        );
-    }
-}
-
-// Fused gather + quantize of one Mamba sub-state straight from the opaque page.
-// Payload is identical to gather followed by kvweave_serialize_chunk_state.
-// Args as in kvweave_serialize_chunk_state_py, plus raw (opaque CPU page tensor,
-// read as bytes), page_bytes, byte_offset/byte_length (sub-state range within a
-// page), layers, blocks, is_two_plane (sub-state must not straddle planes).
-pybind11::bytes kvweave_serialize_mamba_page_substate_py(
-    torch::Tensor raw,
-    int64_t page_bytes,
-    int64_t byte_offset,
-    int64_t byte_length,
-    int64_t layers,
-    int64_t blocks,
-    bool is_two_plane,
-    pybind11::bytes header_bytes,
-    int64_t scale_id,
-    int qbit,
-    int blocks_num,
-    int block_size,
-    int head_num,
-    int head_dim,
-    int64_t num_layers,
-    bool rh,
-    bool asym,
-    const std::string& scaling_method,
-    torch::ScalarType substate_dtype,
-    c10::optional<torch::Tensor> signs_opt,
-    c10::optional<torch::Tensor> perm_opt,
-    int num_threads = 0
-) {
-    ensure_cpu_tensor(raw, "raw");
-    if (is_two_plane) {
-        throw std::invalid_argument(
-            "kvweave_serialize_mamba_page_substate: two-plane pages are not "
-            "yet supported by this entry point; caller must fall back to "
-            "split_mamba_chunk for two-plane chunks.");
-    }
-    auto raw_contig = raw.contiguous();
-    const int64_t page_count = layers * blocks;
-    if (raw_contig.numel() * raw_contig.element_size() < page_count * page_bytes) {
-        throw std::invalid_argument(
-            "raw tensor is smaller than layers*blocks*page_bytes.");
-    }
-
-    const int64_t elem_size = static_cast<int64_t>(c10::elementSize(substate_dtype));
-    if (byte_length % elem_size != 0) {
-        throw std::invalid_argument(
-            "byte_length is not a multiple of substate_dtype's element size.");
-    }
-    const int64_t numel = page_count * (byte_length / elem_size);
-
-    auto gathered = torch::empty({page_count * byte_length}, torch::dtype(torch::kUInt8));
-    gather_mamba_substate_bytes(
-        reinterpret_cast<const uint8_t*>(raw_contig.data_ptr()),
-        gathered.data_ptr<uint8_t>(),
-        page_count, page_bytes, byte_offset, byte_length
-    );
-
-    auto src_view = torch::from_blob(
-        gathered.data_ptr(), {numel}, torch::TensorOptions().dtype(substate_dtype)
-    );
-
-    auto dst_dtype = (qbit <= 8) ? torch::kInt8 : torch::kInt16;
-    auto q_data = torch::empty({quantized_numel_for_qbit(numel, qbit)}, torch::TensorOptions().dtype(dst_dtype));
-
-    const bool per_layer_quant = use_per_layer_quantization(num_layers, scaling_method);
-
-    auto args = build_quant_args(qbit, blocks_num, block_size, head_num, head_dim, rh, asym, scaling_method);
-    args.num_threads = num_threads;
-
-    torch::Tensor signs_t, perm_t;
-    if (signs_opt.has_value() && signs_opt->defined()) {
-        signs_t = signs_opt->to(torch::kFloat32).contiguous();
-        args.signs = signs_t.data_ptr<float>();
-    }
-    if (perm_opt.has_value() && perm_opt->defined()) {
-        perm_t = perm_opt->to(torch::kInt32).contiguous();
-        args.perm = perm_t.data_ptr<int32_t>();
-    }
-
-    std::string scale_data;
-    if (per_layer_quant) {
-        Py_BEGIN_ALLOW_THREADS
-        scale_data = quantize_one_half_per_layer(src_view, q_data, scale_id, num_layers, args);
-        Py_END_ALLOW_THREADS
-    } else {
-        Py_BEGIN_ALLOW_THREADS
-        scale_data = quantize_one_half(src_view, q_data, scale_id, args);
-        Py_END_ALLOW_THREADS
-    }
-
-    std::string hdr_str(header_bytes);
-    if (scale_data.size() > UINT32_MAX) {
-        throw std::runtime_error(
-            "kvweave scale blob exceeds uint32 length framing limit");
-    }
-    uint32_t scale_len = static_cast<uint32_t>(scale_data.size());
-    size_t item_bytes = (qbit <= 8) ? 1 : 2;
-
-    size_t total = hdr_str.size()
-                 + 4u + scale_len
-                 + static_cast<size_t>(q_data.numel()) * item_bytes;
-
-    std::string out;
-    out.reserve(total);
-    out += hdr_str;
-
-    auto append_be32 = [&](uint32_t v) {
-        out += static_cast<char>((v >> 24) & 0xFF);
-        out += static_cast<char>((v >> 16) & 0xFF);
-        out += static_cast<char>((v >>  8) & 0xFF);
-        out += static_cast<char>((v >>  0) & 0xFF);
-    };
-
-    append_be32(scale_len);
-    out += scale_data;
-
-    auto q_data_contig = q_data.contiguous();
-    out.append(reinterpret_cast<const char*>(q_data_contig.data_ptr()),
-               static_cast<size_t>(q_data_contig.numel()) * item_bytes);
-
-    return pybind11::bytes(out);
-}
-
-// Fused dequantize + scatter of one Mamba sub-state into the opaque page `out`
-// (in place; contiguous CPU tensor with the page's real shape/dtype).
-void kvweave_dequantize_mamba_page_substate_py(
-    torch::Tensor q_data,
-    pybind11::bytes scale_bytes,
-    torch::Tensor out,
-    int64_t page_bytes,
-    int64_t byte_offset,
-    int64_t byte_length,
-    int64_t layers,
-    int64_t blocks,
-    bool is_two_plane,
-    int qbit,
-    int blocks_num,
-    int block_size,
-    int head_num,
-    int head_dim,
-    bool rh,
-    bool asym,
-    const std::string& scaling_method,
-    torch::ScalarType substate_dtype,
-    c10::optional<torch::Tensor> signs_opt,
-    c10::optional<torch::Tensor> perm_opt,
-    int num_threads = 0
-) {
-    ensure_cpu_tensor(q_data, "q_data");
-    ensure_cpu_tensor(out, "out");
-    if (is_two_plane) {
-        throw std::invalid_argument(
-            "kvweave_dequantize_mamba_page_substate: two-plane pages are not "
-            "yet supported by this entry point; caller must fall back to "
-            "merge_mamba_chunk for two-plane chunks.");
-    }
-    if (!out.is_contiguous()) {
-        throw std::invalid_argument("out must be a contiguous tensor.");
-    }
-    auto q_contig = q_data.contiguous();
-
-    auto q_dtype = (qbit <= 8) ? torch::kInt8 : torch::kInt16;
-    if (q_contig.scalar_type() != q_dtype) {
-        throw std::invalid_argument("q_data dtype does not match qbit.");
-    }
-
-    const int64_t page_count = layers * blocks;
-    const int64_t elem_size = static_cast<int64_t>(c10::elementSize(substate_dtype));
-    if (byte_length % elem_size != 0) {
-        throw std::invalid_argument(
-            "byte_length is not a multiple of substate_dtype's element size.");
-    }
-    const int64_t numel = page_count * (byte_length / elem_size);
-    const int64_t q_numel = quantized_numel_for_qbit(numel, qbit);
-    if (q_contig.numel() < q_numel) {
-        throw std::invalid_argument("q_data is smaller than expected for the state payload.");
-    }
-    if (out.numel() * out.element_size() < page_count * page_bytes) {
-        throw std::invalid_argument("out tensor is smaller than layers*blocks*page_bytes.");
-    }
-
-    auto dequantized = torch::empty({numel}, torch::TensorOptions().dtype(substate_dtype));
-
-    auto q_view = torch::from_blob(
-        q_contig.data_ptr(), {q_numel}, q_contig.options()
-    );
-    auto out_view = torch::from_blob(
-        dequantized.data_ptr(), {numel}, dequantized.options()
-    );
-
-    const bool per_layer_quant = use_per_layer_quantization(layers, scaling_method);
-
-    auto args = build_quant_args(qbit, blocks_num, block_size, head_num, head_dim, rh, asym, scaling_method);
-    args.num_threads = num_threads;
-
-    torch::Tensor signs_t, perm_t;
-    if (signs_opt.has_value() && signs_opt->defined()) {
-        signs_t = signs_opt->to(torch::kFloat32).contiguous();
-        args.signs = signs_t.data_ptr<float>();
-    }
-    if (perm_opt.has_value() && perm_opt->defined()) {
-        perm_t = perm_opt->to(torch::kInt32).contiguous();
-        args.perm = perm_t.data_ptr<int32_t>();
-    }
-
-    constexpr int64_t scale_id = 0xD004;
-    const std::string scales = std::string(scale_bytes);
-
-    if (per_layer_quant) {
-        auto layer_scales = split_scale_blob(scales, layers);
-        Py_BEGIN_ALLOW_THREADS
-        dequantize_one_half_per_layer(q_view, out_view, scale_id, layer_scales, layers, args);
-        Py_END_ALLOW_THREADS
-    } else {
-        try {
-            set_scales_for_id_impl(scale_id, scales);
-            dispatch_dequantization(q_view, out_view, scale_id, args);
-            clear_scales_for_id_impl(scale_id);
-        } catch (...) {
-            clear_scales_for_id_impl(scale_id);
-            throw;
-        }
-    }
-
-    scatter_mamba_substate_bytes(
-        reinterpret_cast<const uint8_t*>(dequantized.data_ptr()),
-        reinterpret_cast<uint8_t*>(out.data_ptr()),
-        page_count, page_bytes, byte_offset, byte_length
-    );
 }
 
 template <typename KVType, typename QType>
@@ -1995,8 +1787,7 @@ void dispatch_dequantization_kernel_mamba_page_2plane(
 
 // Encode one Mamba sub-state directly from its opaque page range. Other
 // geometries reuse the standard kernels via contiguous scratch.
-// Two-plane pages require element-aligned boundaries and substate offsets;
-// per_tensor without RH still requires the split path.
+// Two-plane pages require element-aligned boundaries and substate offsets.
 pybind11::bytes kvweave_serialize_mamba_page_substate_direct_py(
     torch::Tensor raw,
     int64_t page_bytes,
@@ -2017,16 +1808,13 @@ pybind11::bytes kvweave_serialize_mamba_page_substate_direct_py(
     const std::string& scaling_method,
     torch::ScalarType substate_dtype,
     int64_t col_offset = 0,
-    int num_threads = 0,
-    bool rh = false,
-    c10::optional<torch::Tensor> signs = c10::nullopt,
-    c10::optional<torch::Tensor> perm = c10::nullopt
+    int num_threads = 0
 ) {
     ensure_cpu_tensor(raw, "raw");
-    if (is_two_plane && scaling_method == "per_tensor" && !rh) {
+    if (is_two_plane && scaling_method == "per_tensor") {
         throw std::invalid_argument(
             "kvweave_serialize_mamba_page_substate_direct: two-plane pages "
-            "require split_mamba_chunk for per_tensor without RH.");
+            "require split_mamba_chunk for per_tensor.");
     }
     if (col_offset < 0 || col_offset + head_dim > row_width) {
         throw std::invalid_argument(
@@ -2090,24 +1878,9 @@ pybind11::bytes kvweave_serialize_mamba_page_substate_direct_py(
             "kvweave_serialize_mamba_page_substate_direct: scaling_method "
             "must be one of 'per_channel', 'per_token', 'per_tensor'");
     }
-    if (rh && (!signs.has_value() || !perm.has_value())) {
-        throw std::invalid_argument(
-            "RH direct quantization requires both signs and perm tensors.");
-    }
-    torch::Tensor signs_contig;
-    torch::Tensor perm_contig;
-    if (rh) {
-        ensure_cpu_tensor(*signs, "signs");
-        ensure_cpu_tensor(*perm, "perm");
-        signs_contig = signs->contiguous();
-        perm_contig = perm->contiguous();
-    }
     auto args = build_quant_args(
-        qbit, blocks_num, block_size, head_num, head_dim, rh, asym, scaling_method);
+        qbit, blocks_num, block_size, head_num, head_dim, false, asym, scaling_method);
     args.num_threads = num_threads;
-    if (rh) {
-        set_mamba_rh_vectors(args, signs_contig, perm_contig, numel / layers);
-    }
 
     uint8_t* page_base = nullptr;
     uint8_t* page_base0 = nullptr;
@@ -2138,14 +1911,8 @@ pybind11::bytes kvweave_serialize_mamba_page_substate_direct_py(
             substate_dtype, page_base0 ? page_base0 : page_base, page_base1,
             q_data, row_scales, row_zps, params, args);
         scale_data = pack_mamba_dense_scales(row_scales, row_zps, layers, scale_count);
-    } else if (rh || (scaling_method == "per_token"
+    } else if ((scaling_method == "per_token"
                      && (is_two_plane || row_width != head_dim || col_offset != 0))) {
-        if (!is_two_plane && (row_width != head_dim || col_offset != 0)
-            && scaling_method != "per_channel" && scaling_method != "per_token"
-            && scaling_method != "per_tensor") {
-            throw std::invalid_argument(
-                "unsupported RH direct column sub-range scaling method.");
-        }
         auto gathered = torch::empty(
             {numel}, torch::TensorOptions().dtype(substate_dtype));
         copy_mamba_page_substate(
@@ -2179,7 +1946,7 @@ pybind11::bytes kvweave_serialize_mamba_page_substate_direct_py(
                 static_cast<char*>(q_data.data_ptr()) + l * q_numel_per_layer * q_data.element_size(),
                 {q_numel_per_layer}, q_data.options()
             );
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             if (is_two_plane) {
                 dispatch_quantization_kernel_mamba_page_2plane(
                     substate_dtype, page_base0 + l * pages_per_layer * plane_bytes,
@@ -2192,12 +1959,12 @@ pybind11::bytes kvweave_serialize_mamba_page_substate_direct_py(
                     page_bytes, byte_offset, layer_q_data, numel_per_layer,
                     rows_per_page, row_width, col_offset, head_dim, layer_scale_id, args);
             }
-            Py_END_ALLOW_THREADS
+            }
             scale_data += get_scales_bytes_for_id(layer_scale_id);
         }
     } else {
         ClearScaleIdGuard scales(scale_id);
-        Py_BEGIN_ALLOW_THREADS
+        { pybind11::gil_scoped_release gil_release_guard;
         if (is_two_plane) {
             dispatch_quantization_kernel_mamba_page_2plane(
                 substate_dtype, page_base0, page_base1, plane_bytes,
@@ -2208,7 +1975,7 @@ pybind11::bytes kvweave_serialize_mamba_page_substate_direct_py(
                 substate_dtype, page_base, page_bytes, byte_offset, q_data,
                 numel, rows_per_page, row_width, col_offset, head_dim, scale_id, args);
         }
-        Py_END_ALLOW_THREADS
+        }
         scale_data = get_scales_bytes_for_id(scale_id);
     }
 
@@ -2245,8 +2012,7 @@ pybind11::bytes kvweave_serialize_mamba_page_substate_direct_py(
     return pybind11::bytes(out);
 }
 
-// Decode one Mamba sub-state directly into its opaque page range. RH-disabled
-// and per-token row-RH paths scatter in place; other RH modes use scratch.
+// Decode one Mamba sub-state directly into its opaque page range (in place).
 void kvweave_dequantize_mamba_page_substate_direct_py(
     torch::Tensor q_data,
     pybind11::bytes scale_bytes,
@@ -2267,17 +2033,14 @@ void kvweave_dequantize_mamba_page_substate_direct_py(
     const std::string& scaling_method,
     torch::ScalarType substate_dtype,
     int64_t col_offset = 0,
-    int num_threads = 0,
-    bool rh = false,
-    c10::optional<torch::Tensor> signs = c10::nullopt,
-    c10::optional<torch::Tensor> perm = c10::nullopt
+    int num_threads = 0
 ) {
     ensure_cpu_tensor(q_data, "q_data");
     ensure_cpu_tensor(out, "out");
-    if (is_two_plane && scaling_method == "per_tensor" && !rh) {
+    if (is_two_plane && scaling_method == "per_tensor") {
         throw std::invalid_argument(
             "kvweave_dequantize_mamba_page_substate_direct: two-plane pages "
-            "require merge_mamba_chunk for per_tensor without RH.");
+            "require merge_mamba_chunk for per_tensor.");
     }
     if (col_offset < 0 || col_offset + head_dim > row_width) {
         throw std::invalid_argument(
@@ -2348,24 +2111,9 @@ void kvweave_dequantize_mamba_page_substate_direct_py(
             "kvweave_dequantize_mamba_page_substate_direct: scaling_method "
             "must be one of 'per_channel', 'per_token', 'per_tensor'");
     }
-    if (rh && (!signs.has_value() || !perm.has_value())) {
-        throw std::invalid_argument(
-            "RH direct dequantization requires both signs and perm tensors.");
-    }
-    torch::Tensor signs_contig;
-    torch::Tensor perm_contig;
-    if (rh) {
-        ensure_cpu_tensor(*signs, "signs");
-        ensure_cpu_tensor(*perm, "perm");
-        signs_contig = signs->contiguous();
-        perm_contig = perm->contiguous();
-    }
     auto args = build_quant_args(
-        qbit, blocks_num, block_size, head_num, head_dim, rh, asym, scaling_method);
+        qbit, blocks_num, block_size, head_num, head_dim, false, asym, scaling_method);
     args.num_threads = num_threads;
-    if (rh) {
-        set_mamba_rh_vectors(args, signs_contig, perm_contig, numel / layers);
-    }
 
     uint8_t* page_base = nullptr;
     uint8_t* page_base0 = nullptr;
@@ -2394,14 +2142,8 @@ void kvweave_dequantize_mamba_page_substate_direct_py(
         dispatch_mamba_fused_scaling<false>(
             substate_dtype, page_base0 ? page_base0 : page_base, page_base1,
             q_contig, row_scales, row_zps, params, args);
-    } else if (rh || (scaling_method == "per_token"
+    } else if ((scaling_method == "per_token"
                      && (is_two_plane || row_width != head_dim || col_offset != 0))) {
-        if (!is_two_plane && (row_width != head_dim || col_offset != 0)
-            && scaling_method != "per_channel" && scaling_method != "per_token"
-            && scaling_method != "per_tensor") {
-            throw std::invalid_argument(
-                "unsupported RH direct column sub-range scaling method.");
-        }
         auto gathered = torch::empty(
             {numel}, torch::TensorOptions().dtype(substate_dtype));
         if (per_layer) {
@@ -2445,7 +2187,7 @@ void kvweave_dequantize_mamba_page_substate_direct_py(
             );
             try {
                 set_scales_for_id_impl(scale_id, layer_scales[static_cast<size_t>(l)]);
-                Py_BEGIN_ALLOW_THREADS
+                { pybind11::gil_scoped_release gil_release_guard;
                 if (is_two_plane) {
                     dispatch_dequantization_kernel_mamba_page_2plane(
                         substate_dtype, layer_q_data,
@@ -2458,7 +2200,7 @@ void kvweave_dequantize_mamba_page_substate_direct_py(
                         substate_dtype, layer_q_data, page_base + l * pages_per_layer * page_bytes,
                         page_bytes, byte_offset, numel_per_layer, rows_per_page, row_width, col_offset, head_dim, scale_id, args);
                 }
-                Py_END_ALLOW_THREADS
+                }
                 clear_scales_for_id_impl(scale_id);
             } catch (...) {
                 clear_scales_for_id_impl(scale_id);
@@ -2468,7 +2210,7 @@ void kvweave_dequantize_mamba_page_substate_direct_py(
     } else {
         try {
             set_scales_for_id_impl(scale_id, scales);
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             if (is_two_plane) {
                 dispatch_dequantization_kernel_mamba_page_2plane(
                     substate_dtype, q_contig, page_base0, page_base1, plane_bytes,
@@ -2479,7 +2221,7 @@ void kvweave_dequantize_mamba_page_substate_direct_py(
                     substate_dtype, q_contig, page_base, page_bytes, byte_offset,
                     numel, rows_per_page, row_width, col_offset, head_dim, scale_id, args);
             }
-            Py_END_ALLOW_THREADS
+            }
             clear_scales_for_id_impl(scale_id);
         } catch (...) {
             clear_scales_for_id_impl(scale_id);
@@ -2519,14 +2261,25 @@ torch::Tensor kvweave_split_fused_heads_py(
         dst = torch::empty({layers * head_num, tokens, head_dim}, src_contig.options());
     }
 
+    if (src_contig.scalar_type() == torch::kFloat8_e4m3fn || src_contig.scalar_type() == torch::kFloat8_e5m2) {
+        // fp8 is only moved, never converted: copy it as raw bytes.
+        { pybind11::gil_scoped_release gil_release_guard;
+        split_fused_attention_heads_native<uint8_t>(
+            static_cast<const uint8_t*>(src_contig.data_ptr()), static_cast<uint8_t*>(dst.data_ptr()),
+            layers, tokens, head_num, head_dim, num_threads
+        );
+        }
+        return dst;
+    }
+
     AT_DISPATCH_FLOATING_TYPES_AND2(
         at::kHalf, at::kBFloat16, src_contig.scalar_type(), "kvweave_split_fused_heads", [&] {
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             split_fused_attention_heads_native<scalar_t>(
                 src_contig.data_ptr<scalar_t>(), dst.data_ptr<scalar_t>(),
                 layers, tokens, head_num, head_dim, num_threads
             );
-            Py_END_ALLOW_THREADS
+            }
         }
     );
     return dst;
@@ -2563,17 +2316,99 @@ torch::Tensor kvweave_merge_fused_heads_py(
         dst = torch::empty({layers, tokens, head_num * head_dim}, src_contig.options());
     }
 
+    if (src_contig.scalar_type() == torch::kFloat8_e4m3fn || src_contig.scalar_type() == torch::kFloat8_e5m2) {
+        // fp8 is only moved, never converted: copy it as raw bytes.
+        { pybind11::gil_scoped_release gil_release_guard;
+        merge_fused_attention_heads_native<uint8_t>(
+            static_cast<const uint8_t*>(src_contig.data_ptr()), static_cast<uint8_t*>(dst.data_ptr()),
+            layers, tokens, head_num, head_dim, num_threads
+        );
+        }
+        return dst;
+    }
+
     AT_DISPATCH_FLOATING_TYPES_AND2(
         at::kHalf, at::kBFloat16, src_contig.scalar_type(), "kvweave_merge_fused_heads", [&] {
-            Py_BEGIN_ALLOW_THREADS
+            { pybind11::gil_scoped_release gil_release_guard;
             merge_fused_attention_heads_native<scalar_t>(
                 src_contig.data_ptr<scalar_t>(), dst.data_ptr<scalar_t>(),
                 layers, tokens, head_num, head_dim, num_threads
             );
-            Py_END_ALLOW_THREADS
+            }
         }
     );
     return dst;
+}
+
+// Preconditioning tables of the fused direct entries. Without a bundle: one head_dim table shared by every layer/head.
+// bundle_mode 1 (per_head) takes [layers*head_num, head_dim] tables, 2 (per_layer) [layers*2, (head_num/2)*head_dim]
+// (kvbundle layouts, see BUNDLE_FORMAT.md) with a Hadamard block of bundle_block.
+static void set_fused_direct_tables(
+    fused_direct_params& params, bool rh, const c10::optional<torch::Tensor>& signs_opt,
+    const c10::optional<torch::Tensor>& perm_opt, int bundle_mode, int64_t bundle_block,
+    torch::Tensor& signs_t, torch::Tensor& perm_t)
+{
+    const int64_t head_dim = params.head_dim;
+    const bool has_signs = signs_opt.has_value() && signs_opt->defined();
+    const bool has_perm = perm_opt.has_value() && perm_opt->defined();
+    if (bundle_mode != 0) {
+        if (!rh || !has_signs || !has_perm) {
+            throw std::invalid_argument("bundle preconditioning needs rh with signs and perm tables");
+        }
+        if (bundle_mode != 1 && bundle_mode != 2) {
+            throw std::invalid_argument("bundle_mode must be 0, 1 (per_head) or 2 (per_layer)");
+        }
+        if (bundle_mode == 2 && params.head_num % 2 != 0) {
+            throw std::invalid_argument("per_layer bundle tables need fused K|V heads");
+        }
+        const int64_t width = bundle_mode == 2 ? (params.head_num / 2) * head_dim : head_dim;
+        const int64_t rows = params.layers * (bundle_mode == 2 ? 2 : params.head_num);
+        if (bundle_block <= 0 || (bundle_block & (bundle_block - 1)) != 0 || width % bundle_block != 0) {
+            throw std::invalid_argument("bundle_block must be a power of two dividing the table width");
+        }
+        signs_t = signs_opt->to(torch::kFloat32).contiguous();
+        perm_t = perm_opt->to(torch::kInt32).contiguous();
+        if (signs_t.numel() != rows * width || perm_t.numel() != rows * width) {
+            throw std::invalid_argument("bundle signs/perm must hold layers x table-rows x width entries");
+        }
+        const int32_t* perm = perm_t.data_ptr<int32_t>();
+        for (int64_t r = 0; r < rows; ++r) {
+            for (int64_t i = 0; i < width; ++i) {
+                if (perm[r * width + i] < 0 || perm[r * width + i] >= width) {
+                    throw std::invalid_argument("bundle perm entry out of range");
+                }
+            }
+        }
+        params.bundle_mode = bundle_mode;
+        params.bundle_perm = perm;
+        params.bundle_signs = signs_t.data_ptr<float>();
+        params.bundle_block = bundle_block;
+        return;
+    }
+    const int64_t transform_len = head_dim;
+    if (rh && (transform_len & (transform_len - 1)) != 0) {
+        throw std::invalid_argument("rh (Hadamard) requires the transform length to be a power of 2");
+    }
+    if (rh && has_signs) {
+        signs_t = signs_opt->to(torch::kFloat32).contiguous();
+        if (signs_t.numel() != transform_len) {
+            throw std::invalid_argument("signs length must equal the RH transform length");
+        }
+        params.signs = signs_t.data_ptr<float>();
+    }
+    if (rh && has_perm) {
+        perm_t = perm_opt->to(torch::kInt32).contiguous();
+        if (perm_t.numel() != transform_len) {
+            throw std::invalid_argument("perm length must equal the RH transform length");
+        }
+        const int32_t* perm = perm_t.data_ptr<int32_t>();
+        for (int64_t i = 0; i < transform_len; ++i) {
+            if (perm[i] < 0 || perm[i] >= transform_len) {
+                throw std::invalid_argument("perm entry out of range");
+            }
+        }
+        params.perm = perm;
+    }
 }
 
 // Quantizes fused [layers, tokens, head_num*head_dim] attention without a head
@@ -2591,7 +2426,9 @@ pybind11::object kvweave_serialize_fused_chunk_direct_py(
     c10::optional<torch::Tensor> signs_opt,
     c10::optional<torch::Tensor> perm_opt,
     int num_threads,
-    c10::optional<torch::Tensor> out_opt
+    c10::optional<torch::Tensor> out_opt,
+    int bundle_mode,
+    int64_t bundle_block
 ) {
     ensure_cpu_tensor(src, "src");
     auto src_contig = src.contiguous();
@@ -2615,8 +2452,9 @@ pybind11::object kvweave_serialize_fused_chunk_direct_py(
         throw std::invalid_argument("4-bit direct fused quantization requires an even head_dim");
     }
     const auto dtype = src_contig.scalar_type();
-    if (dtype != torch::kHalf && dtype != torch::kBFloat16 && dtype != torch::kFloat32) {
-        throw std::invalid_argument("src dtype must be float16, bfloat16 or float32");
+    if (dtype != torch::kHalf && dtype != torch::kBFloat16 && dtype != torch::kFloat32 &&
+        dtype != torch::kFloat8_e4m3fn && dtype != torch::kFloat8_e5m2) {
+        throw std::invalid_argument("src dtype must be float16, bfloat16, float32, float8_e4m3fn or float8_e5m2");
     }
 
     fused_direct_params params;
@@ -2630,31 +2468,8 @@ pybind11::object kvweave_serialize_fused_chunk_direct_py(
     params.per_channel = per_channel;
     params.num_threads = num_threads;
 
-    const int64_t transform_len = per_channel ? tokens : head_dim;
-    if (rh && (transform_len & (transform_len - 1)) != 0) {
-        throw std::invalid_argument("rh (Hadamard) requires the transform length to be a power of 2");
-    }
     torch::Tensor signs_t, perm_t;
-    if (rh && signs_opt.has_value() && signs_opt->defined()) {
-        signs_t = signs_opt->to(torch::kFloat32).contiguous();
-        if (signs_t.numel() != transform_len) {
-            throw std::invalid_argument("signs length must equal the RH transform length");
-        }
-        params.signs = signs_t.data_ptr<float>();
-    }
-    if (rh && perm_opt.has_value() && perm_opt->defined()) {
-        perm_t = perm_opt->to(torch::kInt32).contiguous();
-        if (perm_t.numel() != transform_len) {
-            throw std::invalid_argument("perm length must equal the RH transform length");
-        }
-        const int32_t* perm = perm_t.data_ptr<int32_t>();
-        for (int64_t i = 0; i < transform_len; ++i) {
-            if (perm[i] < 0 || perm[i] >= transform_len) {
-                throw std::invalid_argument("perm entry out of range");
-            }
-        }
-        params.perm = perm;
-    }
+    set_fused_direct_tables(params, rh, signs_opt, perm_opt, bundle_mode, bundle_block, signs_t, perm_t);
 
     const int64_t units = layers * head_num;
     const int64_t nchunks = per_channel ? head_dim : tokens;
@@ -2703,18 +2518,24 @@ pybind11::object kvweave_serialize_fused_chunk_direct_py(
     std::vector<float> scales(static_cast<size_t>(units * nchunks));
     std::vector<float> zps(static_cast<size_t>(units * nchunks));
     const void* src_ptr = src_contig.data_ptr();
-    Py_BEGIN_ALLOW_THREADS
+    { pybind11::gil_scoped_release gil_release_guard;
     if (dtype == torch::kHalf) {
         quantize_fused_direct<_Float16>(static_cast<const _Float16*>(src_ptr), q_dst,
                                         scales.data(), zps.data(), params);
     } else if (dtype == torch::kBFloat16) {
         quantize_fused_direct<__bf16>(static_cast<const __bf16*>(src_ptr), q_dst,
                                       scales.data(), zps.data(), params);
+    } else if (dtype == torch::kFloat8_e4m3fn) {
+        quantize_fused_direct<kvweave_fp8_e4m3>(static_cast<const kvweave_fp8_e4m3*>(src_ptr), q_dst,
+                                                scales.data(), zps.data(), params);
+    } else if (dtype == torch::kFloat8_e5m2) {
+        quantize_fused_direct<kvweave_fp8_e5m2>(static_cast<const kvweave_fp8_e5m2*>(src_ptr), q_dst,
+                                                scales.data(), zps.data(), params);
     } else {
         quantize_fused_direct<float>(static_cast<const float*>(src_ptr), q_dst,
                                      scales.data(), zps.data(), params);
     }
-    Py_END_ALLOW_THREADS
+    }
 
     uint8_t* sp = scale_blob;
     const uint32_t count = static_cast<uint32_t>(nchunks);
@@ -2752,7 +2573,9 @@ void kvweave_dequantize_fused_chunk_direct_py(
     const std::string& scaling_method,
     c10::optional<torch::Tensor> signs_opt,
     c10::optional<torch::Tensor> perm_opt,
-    int num_threads
+    int num_threads,
+    int bundle_mode,
+    int64_t bundle_block
 ) {
     ensure_cpu_tensor(q_data, "q_data");
     ensure_cpu_tensor(dst, "dst");
@@ -2770,8 +2593,9 @@ void kvweave_dequantize_fused_chunk_direct_py(
         throw std::invalid_argument("4-bit direct fused dequantization requires an even head_dim");
     }
     const auto dtype = dst.scalar_type();
-    if (dtype != torch::kHalf && dtype != torch::kBFloat16 && dtype != torch::kFloat32) {
-        throw std::invalid_argument("dst dtype must be float16, bfloat16 or float32");
+    if (dtype != torch::kHalf && dtype != torch::kBFloat16 && dtype != torch::kFloat32 &&
+        dtype != torch::kFloat8_e4m3fn && dtype != torch::kFloat8_e5m2) {
+        throw std::invalid_argument("dst dtype must be float16, bfloat16, float32, float8_e4m3fn or float8_e5m2");
     }
     if (!dst.is_contiguous() || dst.numel() != layers * tokens * head_num * head_dim) {
         throw std::invalid_argument("dst must be contiguous with layers*tokens*head_num*head_dim elements");
@@ -2799,31 +2623,8 @@ void kvweave_dequantize_fused_chunk_direct_py(
     params.per_channel = per_channel;
     params.num_threads = num_threads;
 
-    const int64_t transform_len = per_channel ? tokens : head_dim;
-    if (rh && (transform_len & (transform_len - 1)) != 0) {
-        throw std::invalid_argument("rh (Hadamard) requires the transform length to be a power of 2");
-    }
     torch::Tensor signs_t, perm_t;
-    if (rh && signs_opt.has_value() && signs_opt->defined()) {
-        signs_t = signs_opt->to(torch::kFloat32).contiguous();
-        if (signs_t.numel() != transform_len) {
-            throw std::invalid_argument("signs length must equal the RH transform length");
-        }
-        params.signs = signs_t.data_ptr<float>();
-    }
-    if (rh && perm_opt.has_value() && perm_opt->defined()) {
-        perm_t = perm_opt->to(torch::kInt32).contiguous();
-        if (perm_t.numel() != transform_len) {
-            throw std::invalid_argument("perm length must equal the RH transform length");
-        }
-        const int32_t* perm = perm_t.data_ptr<int32_t>();
-        for (int64_t i = 0; i < transform_len; ++i) {
-            if (perm[i] < 0 || perm[i] >= transform_len) {
-                throw std::invalid_argument("perm entry out of range");
-            }
-        }
-        params.perm = perm;
-    }
+    set_fused_direct_tables(params, rh, signs_opt, perm_opt, bundle_mode, bundle_block, signs_t, perm_t);
 
     const int64_t nchunks = per_channel ? head_dim : tokens;
     constexpr size_t entry_size = sizeof(uint32_t) + 2 * sizeof(float);
@@ -2857,21 +2658,29 @@ void kvweave_dequantize_fused_chunk_direct_py(
 
     const int8_t* q_ptr = reinterpret_cast<const int8_t*>(q_contig.data_ptr());
     void* dst_ptr = dst.data_ptr();
-    Py_BEGIN_ALLOW_THREADS
+    { pybind11::gil_scoped_release gil_release_guard;
     if (dtype == torch::kHalf) {
         dequantize_fused_direct<_Float16>(q_ptr, static_cast<_Float16*>(dst_ptr),
                                           scales.data(), zps.data(), params);
     } else if (dtype == torch::kBFloat16) {
         dequantize_fused_direct<__bf16>(q_ptr, static_cast<__bf16*>(dst_ptr),
                                         scales.data(), zps.data(), params);
+    } else if (dtype == torch::kFloat8_e4m3fn) {
+        dequantize_fused_direct<kvweave_fp8_e4m3>(q_ptr, static_cast<kvweave_fp8_e4m3*>(dst_ptr),
+                                                  scales.data(), zps.data(), params);
+    } else if (dtype == torch::kFloat8_e5m2) {
+        dequantize_fused_direct<kvweave_fp8_e5m2>(q_ptr, static_cast<kvweave_fp8_e5m2*>(dst_ptr),
+                                                  scales.data(), zps.data(), params);
     } else {
         dequantize_fused_direct<float>(q_ptr, static_cast<float*>(dst_ptr),
                                        scales.data(), zps.data(), params);
     }
-    Py_END_ALLOW_THREADS
+    }
 }
 
-PYBIND11_MODULE(kvweave_quant, m) {
+// TORCH_EXTENSION_NAME is the extension's own name (_kvweave_quant_avx2 / _kvweave_quant_avx512);
+// kvweave/kvweave_quant.py picks one at import time.
+PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.attr("MAMBA_FUSED_SCALING") = true;
     m.doc() = "PyBind11 bindings for kvweave quantization utilities";
 
@@ -2965,8 +2774,9 @@ Arguments:
     rh (bool): Apply randomized Hadamard transform before quantization.
     asym (bool): Use asymmetric quantization.
     scaling_method (str): "per_token" or "per_channel".
-    signs (torch.Tensor, optional): 1D sign-flip diagonal ({+1,-1}), length = chunk_size.
-    perm (torch.Tensor, optional): 1D permutation indices, length = chunk_size.
+    signs (torch.Tensor, optional): 1D sign-flip diagonal ({+1,-1}), length = RH transform length
+        (head_dim for per_channel, one token row for per_token, the whole tensor for per_tensor).
+    perm (torch.Tensor, optional): 1D permutation indices, same length as signs.
     num_threads (int): OpenMP thread count for this call. 0 = omp_get_max_threads().
         Set to 1 when called from a multi-worker pool to avoid oversubscription.
 )doc"
@@ -3000,8 +2810,9 @@ Arguments:
     asym (bool): Whether asymmetric quantization was used.
     scaling_method (str): "per_token" or "per_channel".
     output_dtype (torch.dtype): Destination dtype (float32/float16/bfloat16).
-    signs (torch.Tensor, optional): 1D sign-flip diagonal ({+1,-1}), length = chunk_size.
-    perm (torch.Tensor, optional): 1D permutation indices, length = chunk_size.
+    signs (torch.Tensor, optional): 1D sign-flip diagonal ({+1,-1}), length = RH transform length
+        (head_dim for per_channel, one token row for per_token, the whole tensor for per_tensor).
+    perm (torch.Tensor, optional): 1D permutation indices, same length as signs.
     num_threads (int): OpenMP thread count for this call. 0 = omp_get_max_threads().
         Set to 1 when called from a multi-worker pool to avoid oversubscription.
 )doc"
@@ -3154,9 +2965,8 @@ Arguments:
     signs, perm (torch.Tensor, optional): Preconditioning tensors.
     num_threads (int): OpenMP threads. 0 = omp_get_max_threads().
 
-    rh (bool): Apply randomized Hadamard preconditioning. RH uses a
-        contiguous native scratch sub-state; the RH-disabled path remains
-        zero-copy. ``signs`` and ``perm`` are required when RH is enabled.
+    rh (bool): Apply randomized Hadamard preconditioning along the channel axis.
+        ``signs`` and ``perm`` are required when RH is enabled.
 
 Returns: bytes — complete payload (header + scale_section + q_data).
 )doc"
@@ -3190,111 +3000,7 @@ K/V split (e.g. Mamba conv_state/ssm_state). Returns shape
 )doc"
     );
 
-    m.def(
-        "kvweave_serialize_mamba_page_substate",
-        &kvweave_serialize_mamba_page_substate_py,
-        pybind11::arg("raw"),
-        pybind11::arg("page_bytes"),
-        pybind11::arg("byte_offset"),
-        pybind11::arg("byte_length"),
-        pybind11::arg("layers"),
-        pybind11::arg("blocks"),
-        pybind11::arg("is_two_plane"),
-        pybind11::arg("header_bytes"),
-        pybind11::arg("scale_id"),
-        pybind11::arg("qbit"),
-        pybind11::arg("blocks_num"),
-        pybind11::arg("block_size"),
-        pybind11::arg("head_num"),
-        pybind11::arg("head_dim"),
-        pybind11::arg("num_layers") = static_cast<int64_t>(1),
-        pybind11::arg("rh") = false,
-        pybind11::arg("asym") = false,
-        pybind11::arg("scaling_method") = "per_token",
-        pybind11::arg("substate_dtype"),
-        pybind11::arg("signs") = c10::optional<torch::Tensor>(),
-        pybind11::arg("perm") = c10::optional<torch::Tensor>(),
-        pybind11::arg("num_threads") = 0,
-        R"doc(Gather one Mamba sub-state's bytes directly out of an opaque page
-tensor (C++ memcpy loop) and quantize it in the same call.
 
-Payload bytes are bit-identical to calling
-_KVWeaveCodec.split_mamba_chunk followed by kvweave_serialize_chunk_state
-on the recovered sub-state tensor -- this only replaces the Python-level
-strided copy_() with a tighter C++ gather, it does not change the wire
-format or the quantization math.
-
-Arguments:
-    raw (torch.Tensor): the opaque CPU page tensor (contiguous), shape
-        [layers, blocks*block_size, hidden].
-    page_bytes (int): bytes per (layer, block) page.
-    byte_offset, byte_length (int): the sub-state's byte range within one
-        page (same semantics as MambaSubStateWireLayout).
-    layers, blocks (int): opaque page's logical layer/block counts.
-    is_two_plane (bool): must be False -- two-plane pages are not yet
-        supported by this entry point; callers must fall back to
-        split_mamba_chunk for those.
-    header_bytes, scale_id, qbit, blocks_num, block_size, head_num,
-    head_dim, num_layers, rh, asym, scaling_method, signs, perm,
-    num_threads: same as kvweave_serialize_chunk_state.
-    substate_dtype (torch.dtype): the sub-state's real dtype (may differ
-        from raw's dtype -- the gathered bytes are reinterpreted as this
-        dtype before quantizing).
-
-Returns: bytes — complete payload (header + scale_section + q_data).
-)doc"
-    );
-
-    m.def(
-        "kvweave_dequantize_mamba_page_substate",
-        &kvweave_dequantize_mamba_page_substate_py,
-        pybind11::arg("q_data"),
-        pybind11::arg("scale_bytes"),
-        pybind11::arg("out"),
-        pybind11::arg("page_bytes"),
-        pybind11::arg("byte_offset"),
-        pybind11::arg("byte_length"),
-        pybind11::arg("layers"),
-        pybind11::arg("blocks"),
-        pybind11::arg("is_two_plane"),
-        pybind11::arg("qbit"),
-        pybind11::arg("blocks_num"),
-        pybind11::arg("block_size"),
-        pybind11::arg("head_num"),
-        pybind11::arg("head_dim"),
-        pybind11::arg("rh") = false,
-        pybind11::arg("asym") = false,
-        pybind11::arg("scaling_method") = "per_token",
-        pybind11::arg("substate_dtype"),
-        pybind11::arg("signs") = c10::optional<torch::Tensor>(),
-        pybind11::arg("perm") = c10::optional<torch::Tensor>(),
-        pybind11::arg("num_threads") = 0,
-        R"doc(Dequantize one Mamba sub-state payload and scatter it directly into
-the caller's opaque page tensor (C++ memcpy loop), in place.
-
-Mirrors kvweave_serialize_mamba_page_substate: writes bytes identical to
-calling kvweave_dequantize_chunk_state followed by
-_KVWeaveCodec.merge_mamba_chunk's out= write path -- only the scatter
-implementation differs (C++ memcpy vs. Python slice-assign).
-
-Arguments:
-    q_data, scale_bytes: quantized payload pieces (as produced by
-        kvweave_serialize_mamba_page_substate or kvweave_serialize_chunk_state).
-    out (torch.Tensor): contiguous CPU opaque page tensor to write into,
-        shape [layers, blocks*block_size, hidden]. Modified in place.
-    page_bytes, byte_offset, byte_length, layers, blocks, is_two_plane:
-        same as kvweave_serialize_mamba_page_substate (is_two_plane must
-        be False).
-        qbit, blocks_num, block_size, head_num, head_dim, asym,
-        scaling_method, num_threads: same as kvweave_dequantize_chunk_state.
-        rh (bool): Apply inverse randomized Hadamard preconditioning using the
-            supplied signs and perm tensors. RH uses a contiguous native
-            scratch sub-state; the RH-disabled path remains zero-copy.
-    substate_dtype (torch.dtype): the sub-state's real dtype.
-
-Returns: None (writes into out).
-)doc"
-    );
 
     m.def(
         "kvweave_serialize_mamba_page_substate_direct",
@@ -3319,15 +3025,12 @@ Returns: None (writes into out).
         pybind11::arg("substate_dtype"),
         pybind11::arg("col_offset") = static_cast<int64_t>(0),
         pybind11::arg("num_threads") = 0,
-        pybind11::arg("rh") = false,
-        pybind11::arg("signs") = c10::optional<torch::Tensor>(),
-        pybind11::arg("perm") = c10::optional<torch::Tensor>(),
         R"doc(Quantize one Mamba sub-state (or a column sub-range of one, e.g.
 one of conv's q/k/v segments) directly out of an opaque page tensor.
 
-Supports per_channel/per_token with or without RH, including column
+Supports per_channel/per_token, including column
 sub-ranges (conv Q/K/V) and element-aligned two-plane pages. For qbit 4/8,
-eligible token rows or channel tiles fuse page access, optional RH and
+eligible token rows or channel tiles fuse page access and
 packing across layers, with per-thread scratch instead of a full sub-state.
 Int4 requires even head_dim for fused packing; other geometries retain the
 standard kernels. Per_tensor retains its existing paths and restrictions.
@@ -3348,7 +3051,7 @@ Arguments:
     is_two_plane (bool): when True, `raw` must be shaped
         [2, layers, blocks*block_size, hidden] (vLLM's two-plane KV
         layout -- raw[0]/raw[1] are each treated as a page_bytes/2-sized
-        plane). Without RH per_channel/per_token are supported (ssm is
+        plane). per_channel/per_token are supported (ssm is
         the only substate expected to need this; conv always fits in plane
         0, so callers should pass raw[0] as a single-plane 3-D tensor with
         page_bytes halved for conv instead of setting this True). When
@@ -3357,8 +3060,6 @@ Arguments:
     asym, scaling_method, num_threads: same as kvweave_serialize_chunk_state.
     head_dim (int): width of the segment actually being quantized (equals
         row_width when col_offset=0).
-    rh (bool): Apply RH using the supplied signs and perm tensors.
-    signs, perm (torch.Tensor, optional): Required when rh=True.
     substate_dtype (torch.dtype): the sub-state's real dtype (may differ
         from raw's dtype -- read bytes are reinterpreted as this dtype
         before quantizing).
@@ -3393,20 +3094,14 @@ Returns: bytes — complete payload (header + scale_section + q_data).
         pybind11::arg("substate_dtype"),
         pybind11::arg("col_offset") = static_cast<int64_t>(0),
         pybind11::arg("num_threads") = 0,
-        pybind11::arg("rh") = false,
-        pybind11::arg("signs") = c10::optional<torch::Tensor>(),
-        pybind11::arg("perm") = c10::optional<torch::Tensor>(),
         R"doc(Dequantize one Mamba sub-state (or column sub-range) payload
 directly into an opaque page tensor.
 
 Mirrors kvweave_serialize_mamba_page_substate_direct -- see its docstring
 for row_width/col_offset/is_two_plane semantics. Eligible per_token rows and
-per_channel tiles fuse optional inverse RH and page scatter using per-thread
-scratch; other geometries retain the standard kernels.
-With RH disabled, it scatters directly from the native kernel into the page.
-
-    rh (bool): Apply inverse RH using the supplied signs and perm tensors.
-    signs, perm (torch.Tensor, optional): Required when rh=True.
+per_channel tiles fuse page scatter using per-thread scratch; other
+geometries retain the standard kernels. It scatters directly from the native
+kernel into the page.
 
 Returns: None (writes into out).
 )doc"
@@ -3458,11 +3153,16 @@ Pass `out` to write directly into a pre-allocated buffer.
         pybind11::arg("perm") = c10::optional<torch::Tensor>(),
         pybind11::arg("num_threads") = 0,
         pybind11::arg("out") = c10::optional<torch::Tensor>(),
+        pybind11::arg("bundle_mode") = 0,
+        pybind11::arg("bundle_block") = 0,
         R"doc(Quantize fused [layers, tokens, head_num*head_dim] attention per
 (layer, head) without a separate head-split copy. Produces the same payload as
 kvweave_serialize_chunk_state on the split tensor with num_layers=layers*head_num.
 Supports per_channel/per_token. Returns bytes, or the written length when `out`
-(contiguous uint8 tensor) is given.
+(contiguous uint8 tensor) is given. bundle_mode 1/2 (per_head/per_layer) rotates with
+kvbundle tables: signs/perm are [layers*head_num, head_dim] (per_head) or
+[layers*2, (head_num/2)*head_dim] (per_layer, K plane then V plane per layer) with
+Hadamard blocks of bundle_block, and the plain quantizer runs on the rotated data.
 )doc"
     );
 
@@ -3483,6 +3183,8 @@ Supports per_channel/per_token. Returns bytes, or the written length when `out`
         pybind11::arg("signs") = c10::optional<torch::Tensor>(),
         pybind11::arg("perm") = c10::optional<torch::Tensor>(),
         pybind11::arg("num_threads") = 0,
+        pybind11::arg("bundle_mode") = 0,
+        pybind11::arg("bundle_block") = 0,
         R"doc(Inverse of kvweave_serialize_fused_chunk_direct: dequantize the per-(layer,
 head) q planes + scale blob and write straight into the contiguous fused dst
 [layers, tokens, head_num*head_dim] (no split temporary, no head merge).

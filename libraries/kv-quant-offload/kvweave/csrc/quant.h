@@ -14,11 +14,99 @@
 #include <stdexcept>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 #ifdef USE_MULTITHREADING
 #include <omp.h>
 #endif
 
+
+// ---------------------------------------------------------------------------
+// 8-bit float KV element types (vLLM --kv-cache-dtype fp8).
+//
+// One-byte wrappers that only convert to/from float, so every kernel that reads with
+// static_cast<float>(x) and writes with static_cast<kvtype>(f) works unchanged. Decoding
+// is a 256-entry table lookup; encoding rounds to nearest even and saturates to the
+// largest finite value (never inf/NaN from a finite input). Layouts match
+// torch.float8_e4m3fn and torch.float8_e5m2, and the results match the XPU kernels.
+// ---------------------------------------------------------------------------
+namespace kvweave_fp8 {
+
+template<int EB, int MB, int BIAS, bool HAS_INF>
+inline float decode_scalar(uint8_t b) {
+    const int e = (b >> MB) & ((1 << EB) - 1);
+    const int m = b & ((1 << MB) - 1);
+    float v;
+    if (e == (1 << EB) - 1 && (HAS_INF || m == (1 << MB) - 1)) {
+        // e5m2: exponent all-ones is inf (m == 0) or NaN; e4m3fn: only mantissa all-ones is NaN.
+        v = (HAS_INF && m == 0) ? std::numeric_limits<float>::infinity()
+                                : std::numeric_limits<float>::quiet_NaN();
+    } else if (e == 0) {
+        v = std::ldexp(static_cast<float>(m), 1 - BIAS - MB);
+    } else {
+        v = std::ldexp(static_cast<float>(m | (1 << MB)), e - BIAS - MB);
+    }
+    return (b & 0x80) ? -v : v;
+}
+
+template<int EB, int MB, int BIAS, uint8_t MAX_BITS, bool HAS_INF>
+inline uint8_t encode_scalar(float f) {
+    if (f != f) return 0x7F;
+    const uint8_t sign = std::signbit(f) ? 0x80 : 0x00;
+    const float a = std::fabs(f);
+    if (a >= decode_scalar<EB, MB, BIAS, HAS_INF>(MAX_BITS)) {
+        return static_cast<uint8_t>(sign | MAX_BITS);
+    }
+    if (a == 0.0f) return sign;
+    int e;
+    (void)std::frexp(a, &e);  // a = frac * 2^e, frac in [0.5, 1): unbiased exponent is e - 1
+    e -= 1;
+    uint32_t bits;
+    if (e < 1 - BIAS) {
+        // Subnormal range: fixed step 2^(1 - BIAS - MB); a carry to 1<<MB is the smallest normal.
+        bits = static_cast<uint32_t>(std::nearbyint(std::ldexp(a, MB + BIAS - 1)));
+    } else {
+        const uint32_t q = static_cast<uint32_t>(std::nearbyint(std::ldexp(a, MB - e)));  // [2^MB, 2^(MB+1)]
+        bits = (static_cast<uint32_t>(e + BIAS) << MB) + (q - (1u << MB));  // a carry bumps the exponent
+    }
+    if (bits > MAX_BITS) bits = MAX_BITS;
+    return static_cast<uint8_t>(sign | bits);
+}
+
+template<int EB, int MB, int BIAS, bool HAS_INF>
+inline const float* decode_table() {
+    static const std::vector<float> table = [] {
+        std::vector<float> t(256);
+        for (int i = 0; i < 256; ++i) t[static_cast<size_t>(i)] = decode_scalar<EB, MB, BIAS, HAS_INF>(static_cast<uint8_t>(i));
+        return t;
+    }();
+    return table.data();
+}
+
+}  // namespace kvweave_fp8
+
+// torch.float8_e4m3fn: 1 sign, 4 exponent (bias 7), 3 mantissa, no inf, max 448.
+struct kvweave_fp8_e4m3 {
+    uint8_t bits;
+    kvweave_fp8_e4m3() = default;
+    explicit kvweave_fp8_e4m3(float f) : bits(kvweave_fp8::encode_scalar<4, 3, 7, 0x7E, false>(f)) {}
+    explicit operator float() const { return kvweave_fp8::decode_table<4, 3, 7, false>()[bits]; }
+};
+
+// torch.float8_e5m2: 1 sign, 5 exponent (bias 15), 2 mantissa, IEEE-like, max 57344.
+struct kvweave_fp8_e5m2 {
+    uint8_t bits;
+    kvweave_fp8_e5m2() = default;
+    explicit kvweave_fp8_e5m2(float f) : bits(kvweave_fp8::encode_scalar<5, 2, 15, 0x7B, true>(f)) {}
+    explicit operator float() const { return kvweave_fp8::decode_table<5, 2, 15, true>()[bits]; }
+};
+static_assert(sizeof(kvweave_fp8_e4m3) == 1 && sizeof(kvweave_fp8_e5m2) == 1, "fp8 types must be one byte");
+
+// The hand-vectorized paths below exist only for these element types; every other type
+// (the fp8 wrappers) takes the scalar loops.
+template<typename T>
+inline constexpr bool kvweave_has_simd_convert_v =
+    std::is_same_v<T, float> || std::is_same_v<T, _Float16> || std::is_same_v<T, __bf16>;
 
 void fast_walsh_hadamard_transform(float* x, int64_t n);
 
@@ -95,8 +183,10 @@ struct quantization_args {
     int num_threads = 0;   // 0 = use OMP_NUM_THREADS / all available cores
 
     // Preconditioning: perm (P), signs (D) for H·D·P·x transform
-    const int32_t* perm = nullptr;       // permutation indices, length = chunk_size
-    const float*   signs = nullptr;      // sign-flip diagonal (±1), length = chunk_size
+    const int32_t* perm = nullptr;       // permutation indices, length = rh transform length
+    const float*   signs = nullptr;      // sign-flip diagonal (±1), length = rh transform length
+    int64_t perm_len = 0;                // table lengths, checked against the transform length in validate_quant_args
+    int64_t signs_len = 0;
 };
 
 namespace q4_detail {
@@ -240,15 +330,14 @@ inline void unpack_buffer(const int8_t* packed, int8_t* logical, int64_t logical
 } // namespace q4_detail
 
 // ipex: 2(k&v) x [block_num, block_size, head_num, head_dim](src)
+// RH over token rows (per_token) or the whole tensor (per_tensor); per_channel uses quantize_block_rh_channel.
 template<typename kvtype, typename qtype>
 void quantize_block_rh(kvtype* src, qtype* dst, int64_t element_count, int64_t scale_id, quantization_args& args)
 {
     int64_t num_chunks = 1;
     if (args.scaling_method == "per_token") {
         num_chunks = args.blocks_num * args.block_size;
-    } else if (args.scaling_method == "per_channel") {
-        num_chunks = args.head_dim;
-    } 
+    }
     
     int64_t chunk_size = element_count / num_chunks;
 
@@ -257,20 +346,11 @@ void quantize_block_rh(kvtype* src, qtype* dst, int64_t element_count, int64_t s
     float qmax_float = static_cast<float>(qmax_int);
     float qmin_float = static_cast<float>(qmin_int);
     
-    bool is_per_channel = (args.scaling_method == "per_channel");
-    int64_t stride = is_per_channel ? args.head_dim : 1;
-
 #ifdef USE_MULTITHREADING
     {
         std::vector<float> p_scales(static_cast<size_t>(num_chunks));
         std::vector<float> p_zps(static_cast<size_t>(num_chunks));
         int nthreads = (args.num_threads > 0) ? args.num_threads : omp_get_max_threads();
-        // Per-channel: dst writes are strided (stride=head_dim). Cap threads so each thread
-        // owns at least one cache line worth of chunks, preventing false sharing.
-        if (is_per_channel) {
-            int cl_chunks = std::max(1, 64 / static_cast<int>(sizeof(qtype)));
-            nthreads = std::min(nthreads, std::max(1, static_cast<int>(num_chunks) / cl_chunks));
-        }
         #pragma omp parallel num_threads(nthreads) if(nthreads > 1 && num_chunks > 1)
         {
             // Per-thread scratch, reused across chunks.
@@ -278,9 +358,9 @@ void quantize_block_rh(kvtype* src, qtype* dst, int64_t element_count, int64_t s
             std::vector<float> fused_out(static_cast<size_t>(chunk_size));
             #pragma omp for schedule(static)
             for (int64_t chunk = 0; chunk < num_chunks; ++chunk) {
-                int64_t offset = is_per_channel ? chunk : chunk * chunk_size;
+                int64_t offset = chunk * chunk_size;
                 for (int64_t i = 0; i < chunk_size; ++i)
-                    local_buf[static_cast<size_t>(i)] = static_cast<float>(src[i * stride + offset]);
+                    local_buf[static_cast<size_t>(i)] = static_cast<float>(src[i + offset]);
                 fast_walsh_hadamard_transform_fused(local_buf.data(), fused_out.data(), chunk_size, args.perm, args.signs);
                 std::copy(fused_out.begin(), fused_out.end(), local_buf.begin());
                 float min_val = local_buf[0], max_val = local_buf[0];
@@ -300,7 +380,7 @@ void quantize_block_rh(kvtype* src, qtype* dst, int64_t element_count, int64_t s
                 float inv_scale = (scale != 0.0f) ? (1.0f / scale) : 0.0f;
                 for (int64_t i = 0; i < chunk_size; ++i) {
                     float q_val = std::clamp(std::round((local_buf[static_cast<size_t>(i)] - zeropoint) * inv_scale), qmin_float, qmax_float);
-                    dst[i * stride + offset] = static_cast<qtype>(q_val);
+                    dst[i + offset] = static_cast<qtype>(q_val);
                 }
             }
         }
@@ -315,10 +395,10 @@ void quantize_block_rh(kvtype* src, qtype* dst, int64_t element_count, int64_t s
     std::vector<float> fused_out(static_cast<size_t>(chunk_size));
     for (int64_t chunk = 0; chunk < num_chunks; ++chunk) {
         uint64_t scale_key = (static_cast<uint64_t>(scale_id) << 32) | static_cast<uint64_t>(chunk);
-        int64_t offset = is_per_channel ? chunk : chunk * chunk_size;
+        int64_t offset = chunk * chunk_size;
 
         for (int64_t i = 0; i < chunk_size; ++i) {
-            transformed_src[static_cast<size_t>(i)] = static_cast<float>(src[i * stride + offset]);
+            transformed_src[static_cast<size_t>(i)] = static_cast<float>(src[i + offset]);
         }
 
         fast_walsh_hadamard_transform_fused(transformed_src.data(), fused_out.data(), chunk_size, args.perm, args.signs);
@@ -347,7 +427,7 @@ void quantize_block_rh(kvtype* src, qtype* dst, int64_t element_count, int64_t s
 
         for (int64_t i = 0; i < chunk_size; ++i) {
             float q_val = std::clamp(std::round((transformed_src[static_cast<size_t>(i)] - zeropoint) * inv_scale), qmin_float, qmax_float);
-            dst[i * stride + offset] = static_cast<qtype>(q_val);
+            dst[i + offset] = static_cast<qtype>(q_val);
         }
     }
 #endif
@@ -453,14 +533,9 @@ void dequantize_block_rh(qtype* src, kvtype* dst, int64_t element_count, int64_t
     int64_t num_chunks = 1;
     if (args.scaling_method == "per_token") {
         num_chunks = args.blocks_num * args.block_size;
-    } else if (args.scaling_method == "per_channel") {
-        num_chunks = args.head_dim;
-    } 
+    }
     
     int64_t chunk_size = element_count / num_chunks;
-
-    bool is_per_channel = (args.scaling_method == "per_channel");
-    int64_t stride = is_per_channel ? args.head_dim : 1;
 
 #ifdef USE_MULTITHREADING
     {
@@ -472,11 +547,6 @@ void dequantize_block_rh(qtype* src, kvtype* dst, int64_t element_count, int64_t
             p_zps[static_cast<size_t>(chunk)] = args.asym ? args.quantize_block_zps[scale_key] : 0.0f;
         }
         int nthreads = (args.num_threads > 0) ? args.num_threads : omp_get_max_threads();
-        // dst writes are strided for per_channel; cap to avoid false sharing
-        if (is_per_channel) {
-            int cl_chunks = std::max(1, 64 / static_cast<int>(sizeof(kvtype)));
-            nthreads = std::min(nthreads, std::max(1, static_cast<int>(num_chunks) / cl_chunks));
-        }
         #pragma omp parallel num_threads(nthreads) if(nthreads > 1 && num_chunks > 1)
         {
             // Per-thread scratch, reused across chunks.
@@ -484,15 +554,15 @@ void dequantize_block_rh(qtype* src, kvtype* dst, int64_t element_count, int64_t
             std::vector<float> inv_out(static_cast<size_t>(chunk_size));
             #pragma omp for schedule(static)
             for (int64_t chunk = 0; chunk < num_chunks; ++chunk) {
-                int64_t offset = is_per_channel ? chunk : chunk * chunk_size;
+                int64_t offset = chunk * chunk_size;
                 float scale = p_scales[static_cast<size_t>(chunk)];
                 float zeropoint = p_zps[static_cast<size_t>(chunk)];
                 for (int64_t i = 0; i < chunk_size; ++i)
-                    local_buf[static_cast<size_t>(i)] = static_cast<float>(src[i * stride + offset]) * scale + zeropoint;
+                    local_buf[static_cast<size_t>(i)] = static_cast<float>(src[i + offset]) * scale + zeropoint;
                 fast_walsh_hadamard_inverse_fused(local_buf.data(), inv_out.data(), chunk_size, args.perm, args.signs);
                 std::copy(inv_out.begin(), inv_out.end(), local_buf.begin());
                 for (int64_t i = 0; i < chunk_size; ++i)
-                    dst[i * stride + offset] = static_cast<kvtype>(local_buf[static_cast<size_t>(i)]);
+                    dst[i + offset] = static_cast<kvtype>(local_buf[static_cast<size_t>(i)]);
             }
         }
     }
@@ -503,19 +573,19 @@ void dequantize_block_rh(qtype* src, kvtype* dst, int64_t element_count, int64_t
     for (int64_t chunk = 0; chunk < num_chunks; ++chunk) {
 
         uint64_t scale_key = (static_cast<uint64_t>(scale_id) << 32) | static_cast<uint64_t>(chunk);
-        int64_t offset = is_per_channel ? chunk : chunk * chunk_size;
+        int64_t offset = chunk * chunk_size;
         float scale = args.quantize_block_scales[scale_key];
         float zeropoint = 0.0f;
         if (args.asym) zeropoint = args.quantize_block_zps[scale_key];
 
         for (int64_t i = 0; i < chunk_size; ++i) {
-            transformed_src[static_cast<size_t>(i)] = static_cast<float>(src[i * stride + offset]) * scale + zeropoint;
+            transformed_src[static_cast<size_t>(i)] = static_cast<float>(src[i + offset]) * scale + zeropoint;
         }
 
         fast_walsh_hadamard_inverse_fused(transformed_src.data(), inv_out.data(), chunk_size, args.perm, args.signs);
         std::copy(inv_out.begin(), inv_out.end(), transformed_src.begin());
         for (int64_t i = 0; i < chunk_size; ++i) {
-            dst[i * stride + offset] =  static_cast<kvtype>(transformed_src[static_cast<size_t>(i)]);
+            dst[i + offset] =  static_cast<kvtype>(transformed_src[static_cast<size_t>(i)]);
         }
     }
 #endif
@@ -589,7 +659,10 @@ void dequantize_block(qtype* src, kvtype* dst, int64_t element_count, int64_t sc
                             __m256i packed = _mm512_cvtps_ph(data_scaled, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
                             _mm256_storeu_si256(reinterpret_cast<__m256i*>(&dst[i * stride + offset]), packed);
                         } else {
-                            static_assert(sizeof(kvtype) == 0, "Unsupported kvtype for dequantization.");
+                            for (int k = 0; k < 16; ++k) {
+                                float value = static_cast<float>(src[(i + k) * stride + offset]) * scale + zeropoint;
+                                dst[(i + k) * stride + offset] = static_cast<kvtype>(value);
+                            }
                         }
                     }
 
@@ -658,7 +731,10 @@ void dequantize_block(qtype* src, kvtype* dst, int64_t element_count, int64_t sc
                             __m256i packed = _mm512_cvtps_ph(data_scaled, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
                             _mm256_storeu_si256(reinterpret_cast<__m256i*>(&dst[i * stride + offset]), packed);
                         } else {
-                            static_assert(sizeof(kvtype) == 0, "Unsupported kvtype for dequantization.");
+                            for (int k = 0; k < 16; ++k) {
+                                float value = static_cast<float>(src[(i + k) * stride + offset]) * scale + zeropoint;
+                                dst[(i + k) * stride + offset] = static_cast<kvtype>(value);
+                            }
                         }
                     }
 
@@ -749,7 +825,10 @@ void dequantize_block(qtype* src, kvtype* dst, int64_t element_count, int64_t sc
                         __m256i packed = _mm512_cvtps_ph(data_scaled, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
                         _mm256_storeu_si256(reinterpret_cast<__m256i*>(&dst[i * stride + offset]), packed);
                     } else {
-                        static_assert(sizeof(kvtype) == 0, "Unsupported kvtype for dequantization.");
+                        for (int k = 0; k < 16; ++k) {
+                            float value = static_cast<float>(src[(i + k) * stride + offset]) * scale + zeropoint;
+                            dst[(i + k) * stride + offset] = static_cast<kvtype>(value);
+                        }
                     }
                 }
 
@@ -818,7 +897,10 @@ void dequantize_block(qtype* src, kvtype* dst, int64_t element_count, int64_t sc
                         __m256i packed = _mm512_cvtps_ph(data_scaled, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
                         _mm256_storeu_si256(reinterpret_cast<__m256i*>(&dst[i * stride + offset]), packed);
                     } else {
-                        static_assert(sizeof(kvtype) == 0, "Unsupported kvtype for dequantization.");
+                        for (int k = 0; k < 16; ++k) {
+                            float value = static_cast<float>(src[(i + k) * stride + offset]) * scale + zeropoint;
+                            dst[(i + k) * stride + offset] = static_cast<kvtype>(value);
+                        }
                     }
                 }
 
@@ -1464,6 +1546,88 @@ void dequantize_block_mamba_page_per_token(
 #endif
 }
 
+// per_channel with rh: the Hadamard runs along head_dim of every token row (the channel axis, as for per_token); the
+// per-channel min/max then run over the rotated rows. src/dst are viewed as [element_count/head_dim, head_dim].
+template<typename kvtype, typename qtype>
+void quantize_block_rh_channel(kvtype* src, qtype* dst, int64_t element_count, int64_t scale_id, quantization_args& args)
+{
+    const int64_t hd = args.head_dim;
+    const int64_t rows = element_count / hd;
+    std::vector<float> rotated(static_cast<size_t>(element_count));
+#ifdef USE_MULTITHREADING
+    int nthreads = (args.num_threads > 0) ? args.num_threads : omp_get_max_threads();
+    #pragma omp parallel num_threads(nthreads) if(nthreads > 1 && rows > 1)
+#endif
+    {
+        std::vector<float> row(static_cast<size_t>(hd));
+#ifdef USE_MULTITHREADING
+        #pragma omp for schedule(static)
+#endif
+        for (int64_t r = 0; r < rows; ++r) {
+            for (int64_t i = 0; i < hd; ++i) row[static_cast<size_t>(i)] = static_cast<float>(src[r * hd + i]);
+            fast_walsh_hadamard_transform_fused(row.data(), rotated.data() + r * hd, hd, args.perm, args.signs);
+        }
+    }
+    quantize_block<float, qtype>(rotated.data(), dst, element_count, scale_id, args);
+}
+
+template<typename kvtype, typename qtype>
+void dequantize_block_rh_channel(qtype* src, kvtype* dst, int64_t element_count, int64_t scale_id, quantization_args& args)
+{
+    const int64_t hd = args.head_dim;
+    const int64_t rows = element_count / hd;
+    std::vector<float> rotated(static_cast<size_t>(element_count));
+    dequantize_block<float, qtype>(src, rotated.data(), element_count, scale_id, args);
+#ifdef USE_MULTITHREADING
+    int nthreads = (args.num_threads > 0) ? args.num_threads : omp_get_max_threads();
+    #pragma omp parallel num_threads(nthreads) if(nthreads > 1 && rows > 1)
+#endif
+    {
+        std::vector<float> row(static_cast<size_t>(hd));
+#ifdef USE_MULTITHREADING
+        #pragma omp for schedule(static)
+#endif
+        for (int64_t r = 0; r < rows; ++r) {
+            fast_walsh_hadamard_inverse_fused(rotated.data() + r * hd, row.data(), hd, args.perm, args.signs);
+            for (int64_t i = 0; i < hd; ++i) dst[r * hd + i] = static_cast<kvtype>(row[static_cast<size_t>(i)]);
+        }
+    }
+}
+
+// rh quantize / dequantize for any scaling method.
+template<typename kvtype, typename qtype>
+void quantize_rh(kvtype* src, qtype* dst, int64_t element_count, int64_t scale_id, quantization_args& args)
+{
+    if (args.scaling_method == "per_channel") {
+        quantize_block_rh_channel<kvtype, qtype>(src, dst, element_count, scale_id, args);
+    } else {
+        quantize_block_rh<kvtype, qtype>(src, dst, element_count, scale_id, args);
+    }
+}
+
+template<typename kvtype, typename qtype>
+void dequantize_rh(qtype* src, kvtype* dst, int64_t element_count, int64_t scale_id, quantization_args& args)
+{
+    if (args.scaling_method == "per_channel") {
+        dequantize_block_rh_channel<kvtype, qtype>(src, dst, element_count, scale_id, args);
+    } else {
+        dequantize_block_rh<kvtype, qtype>(src, dst, element_count, scale_id, args);
+    }
+}
+
+// Length of the RH transform (the signs/perm table length) for one call: head_dim for per_channel (the channel axis),
+// one token row (element_count / (blocks_num * block_size)) for per_token, the whole tensor for per_tensor.
+inline int64_t rh_transform_length(const quantization_args& args, int64_t element_count) {
+    if (args.scaling_method == "per_channel") {
+        return args.head_dim;
+    }
+    if (args.scaling_method == "per_tensor") {
+        return element_count;
+    }
+    const int64_t chunks = static_cast<int64_t>(args.blocks_num) * args.block_size;
+    return chunks > 0 ? element_count / chunks : 0;  // 0 is rejected by the caller's checks
+}
+
 // Validate runtime args before dispatch; the kernels do no internal checks (OOB / divide-by-zero otherwise).
 inline void validate_quant_args(int64_t element_count,
                                 const quantization_args& args) {
@@ -1487,10 +1651,26 @@ inline void validate_quant_args(int64_t element_count,
             "element_count must be divisible by num_chunks");
     }
     if (args.rh) {
-        int64_t chunk_size = element_count / num_chunks;
-        if (chunk_size < 1 || (chunk_size & (chunk_size - 1)) != 0) {
+        const int64_t transform_len = rh_transform_length(args, element_count);
+        if (transform_len < 1 || (transform_len & (transform_len - 1)) != 0) {
             throw std::invalid_argument(
-                "rh (Hadamard) requires chunk_size to be a power of 2");
+                "rh (Hadamard) requires the transform length to be a power of 2");
+        }
+        if (element_count % transform_len != 0) {
+            throw std::invalid_argument("element_count must be divisible by the rh transform length");
+        }
+        if (args.signs != nullptr && args.signs_len != transform_len) {
+            throw std::invalid_argument("signs length must equal the RH transform length");
+        }
+        if (args.perm != nullptr) {
+            if (args.perm_len != transform_len) {
+                throw std::invalid_argument("perm length must equal the RH transform length");
+            }
+            for (int64_t i = 0; i < transform_len; ++i) {
+                if (args.perm[i] < 0 || args.perm[i] >= transform_len) {
+                    throw std::invalid_argument("perm entry out of range");
+                }
+            }
         }
     }
 }
@@ -1504,7 +1684,7 @@ void quantize_kvcache(kvtype *src, qtype *dst, int64_t element_count, int64_t sc
         if (args.qbit == 4) {
             std::vector<int8_t> logical(static_cast<size_t>(element_count));
             if (args.rh) {
-                quantize_block_rh<kvtype, int8_t>(src, logical.data(), element_count, scale_id, args);
+                quantize_rh<kvtype, int8_t>(src, logical.data(), element_count, scale_id, args);
             } else {
                 quantize_block<kvtype, int8_t>(src, logical.data(), element_count, scale_id, args);
             }
@@ -1514,7 +1694,7 @@ void quantize_kvcache(kvtype *src, qtype *dst, int64_t element_count, int64_t sc
     }
 
     if (args.rh) {
-        quantize_block_rh<kvtype, qtype>(
+        quantize_rh<kvtype, qtype>(
             src, dst, element_count, scale_id, args);
     } else {
         quantize_block<kvtype, qtype>(
@@ -1536,7 +1716,7 @@ void dequantize_kvcache(qtype *src, kvtype *dst, int64_t element_count, int64_t 
             std::vector<int8_t> logical(static_cast<size_t>(element_count));
             q4_detail::unpack_buffer(src, logical.data(), element_count);
             if (args.rh) {
-                dequantize_block_rh<kvtype, int8_t>(logical.data(), dst, element_count, scale_id, args);
+                dequantize_rh<kvtype, int8_t>(logical.data(), dst, element_count, scale_id, args);
             } else {
                 dequantize_block<kvtype, int8_t>(logical.data(), dst, element_count, scale_id, args);
             }
@@ -1545,7 +1725,7 @@ void dequantize_kvcache(qtype *src, kvtype *dst, int64_t element_count, int64_t 
     }
 
     if (args.rh) {
-        dequantize_block_rh<kvtype, qtype>(
+        dequantize_rh<kvtype, qtype>(
             src, dst, element_count, scale_id, args);
     } else {
         dequantize_block<kvtype, qtype>(
@@ -1559,7 +1739,7 @@ void dequantize_kvcache(qtype *src, kvtype *dst, int64_t element_count, int64_t 
 }
 
 // Mamba opaque-page analog of quantize_kvcache. Supports per_channel/per_token/
-// per_tensor, not rh (callers fall back to the non-direct path). element_count
+// per_tensor, no RH (the wrappers reject rh). element_count
 // is the total over all pages; rows_per_page and head_dim are passed explicitly.
 template<typename kvtype, typename qtype>
 void quantize_kvcache_mamba_page(
@@ -1783,6 +1963,13 @@ struct fused_direct_params {
     const int32_t* perm = nullptr;
     const float* signs = nullptr;
     int num_threads = 0;
+    // kvbundle tables (take precedence over rh/perm/signs): mode 1 = per_head, table [layers*head_num, head_dim];
+    // mode 2 = per_layer, table [layers*2, (head_num/2)*head_dim] spanning all heads of one K or V plane.
+    // `bundle_block` is the Hadamard block size over the table width.
+    int bundle_mode = 0;
+    const int32_t* bundle_perm = nullptr;
+    const float* bundle_signs = nullptr;
+    int64_t bundle_block = 0;
 };
 
 namespace fused_direct_detail {
@@ -1810,7 +1997,7 @@ inline void store_logical(const int8_t* logical, int8_t* unit_dst, int64_t logic
 // Same expressions as quantize_block / quantize_block_rh.
 inline void scale_and_zeropoint(float min_val, float max_val, bool asym, float qmin_float,
                                 float qmax_float, float& scale, float& zeropoint,
-                                bool exact_division = false, [[maybe_unused]] bool rh = false) {
+                                bool exact_division = false) {
     scale = 0.0f;
     zeropoint = 0.0f;
     if (exact_division) {
@@ -1819,7 +2006,7 @@ inline void scale_and_zeropoint(float min_val, float max_val, bool asym, float q
         scale = (asym ? max_val - min_val : std::max(std::abs(min_val), std::abs(max_val)))
             / denominator;
 #ifdef __INTEL_LLVM_COMPILER
-        if (!asym && !rh) {
+        if (!asym) {
             volatile float reciprocal = 1.0f / qmax_float;
             scale = std::max(std::abs(min_val), std::abs(max_val)) * reciprocal;
         }
@@ -1838,55 +2025,36 @@ inline void scale_and_zeropoint(float min_val, float max_val, bool asym, float q
 }
 
 // One (layer, head) unit, columns [c0, c0+cb): every column is its own scale group over tokens.
+// With rh the tile must span the whole row (cb == head_dim, c0 == 0): every token row is rotated along the channel axis
+// before the per-channel statistics are taken over tokens.
 template<typename kvtype>
 void per_channel_block(const kvtype* unit_src, int64_t row_stride, int64_t c0, int64_t cb,
                        const fused_direct_params& p, float qmin_float, float qmax_float,
                        float* buf, int8_t* qrow, float* scales, float* zps, int8_t* unit_dst,
                        bool exact_division = false) {
     const int64_t tokens = p.tokens;
-    const int32_t* perm = p.rh ? p.perm : nullptr;
-    const float* signs = p.rh ? p.signs : nullptr;
+    std::vector<float> row_in(p.rh ? static_cast<size_t>(cb) : 0);
 
     for (int64_t t = 0; t < tokens; ++t) {
-        const int64_t src_t = perm ? static_cast<int64_t>(perm[t]) : t;
-        const kvtype* row = unit_src + src_t * row_stride + c0;
+        const kvtype* row = unit_src + t * row_stride + c0;
         float* out = buf + t * cb;
-        for (int64_t c = 0; c < cb; ++c) {
-            out[c] = static_cast<float>(row[c]);
-        }
-        if (signs) {
-            const float s = signs[t];
+        if (p.rh) {
             for (int64_t c = 0; c < cb; ++c) {
-                out[c] *= s;
+                row_in[static_cast<size_t>(c)] = static_cast<float>(row[c]);
+            }
+            fast_walsh_hadamard_transform_fused(row_in.data(), out, cb, p.perm, p.signs);
+        } else {
+            for (int64_t c = 0; c < cb; ++c) {
+                out[c] = static_cast<float>(row[c]);
             }
         }
     }
 
-    if (p.rh) {
-        for (int64_t h = 1; h < tokens; h <<= 1) {
-            for (int64_t i = 0; i < tokens; i += h << 1) {
-                for (int64_t j = i; j < i + h; ++j) {
-                    float* __restrict a = buf + j * cb;
-                    float* __restrict b = buf + (j + h) * cb;
-                    for (int64_t c = 0; c < cb; ++c) {
-                        const float x = a[c];
-                        const float y = b[c];
-                        a[c] = x + y;
-                        b[c] = x - y;
-                    }
-                }
-            }
-        }
-        const float inv_sqrt_n = 1.0f / std::sqrt(static_cast<float>(tokens));
-        for (int64_t i = 0; i < tokens * cb; ++i) {
-            buf[i] *= inv_sqrt_n;
-        }
-    }
-
-    float min_vals[kMaxColumnBlock];
-    float max_vals[kMaxColumnBlock];
-    float zero_points[kMaxColumnBlock];
-    float inv_scales[kMaxColumnBlock];
+    std::vector<float> stats(static_cast<size_t>(4 * cb));
+    float* min_vals = stats.data();
+    float* max_vals = min_vals + cb;
+    float* zero_points = max_vals + cb;
+    float* inv_scales = zero_points + cb;
     for (int64_t c = 0; c < cb; ++c) {
         min_vals[c] = buf[c];
         max_vals[c] = buf[c];
@@ -1902,7 +2070,7 @@ void per_channel_block(const kvtype* unit_src, int64_t row_stride, int64_t c0, i
         float scale = 0.0f;
         float zeropoint = 0.0f;
         scale_and_zeropoint(min_vals[c], max_vals[c], p.asym, qmin_float, qmax_float,
-                            scale, zeropoint, exact_division, p.rh);
+                            scale, zeropoint, exact_division);
         scales[c0 + c] = scale;
         zps[c0 + c] = zeropoint;
         zero_points[c] = zeropoint;
@@ -2020,8 +2188,7 @@ void mamba_page_per_token(
 #endif
     {
         std::vector<kvtype> row(static_cast<size_t>(p.head_dim));
-        std::vector<float> values(static_cast<size_t>(p.head_dim));
-        std::vector<float> transformed(quantize ? static_cast<size_t>(p.head_dim) : 0);
+        std::vector<float> values(quantize ? static_cast<size_t>(p.head_dim) : 0);
         std::vector<int8_t> logical(static_cast<size_t>(p.head_dim));
 #ifdef USE_MULTITHREADING
         #pragma omp for schedule(static)
@@ -2040,11 +2207,6 @@ void mamba_page_per_token(
                     values[static_cast<size_t>(i)] = static_cast<float>(row[static_cast<size_t>(i)]);
                 }
                 const float* vals = values.data();
-                if (args.rh) {
-                    fast_walsh_hadamard_transform_fused(
-                        values.data(), transformed.data(), p.head_dim, args.perm, args.signs);
-                    vals = transformed.data();
-                }
                 float min_val = vals[0], max_val = vals[0];
                 for (int64_t i = 0; i < p.head_dim; ++i) {
                     const float value = vals[i];
@@ -2053,7 +2215,7 @@ void mamba_page_per_token(
                 }
                 float scale, zp;
                 fused_direct_detail::scale_and_zeropoint(
-                    min_val, max_val, args.asym, qmin, qmax, scale, zp, !args.rh, args.rh);
+                    min_val, max_val, args.asym, qmin, qmax, scale, zp, true);
                 scales[r] = scale;
                 zps[r] = zp;
                 const float inv_scale = scale != 0.0f ? 1.0f / scale : 0.0f;
@@ -2067,85 +2229,155 @@ void mamba_page_per_token(
             } else {
                 const float scale = scales[r];
                 const float zp = args.asym ? zps[r] : 0.0f;
-                if (!args.rh) {
-                    if (args.qbit == 4) {
-                        q4_detail::unpack_buffer(q_row, logical.data(), p.head_dim);
-                    } else {
-                        std::memcpy(logical.data(), q_row, static_cast<size_t>(p.head_dim));
-                    }
-                    int64_t i = 0;
-                    // Match dequantize_block's SIMD prefix and scalar tail.
+                if (args.qbit == 4) {
+                    q4_detail::unpack_buffer(q_row, logical.data(), p.head_dim);
+                } else {
+                    std::memcpy(logical.data(), q_row, static_cast<size_t>(p.head_dim));
+                }
+                int64_t i = 0;
+                // Match dequantize_block's SIMD prefix and scalar tail.
 #if defined(__AVX512F__)
-                    if constexpr (!std::is_same_v<kvtype, __bf16>
+                if constexpr (kvweave_has_simd_convert_v<kvtype>
+                              && (!std::is_same_v<kvtype, __bf16>
 #ifdef __AVX512BF16__
                                   || std::is_same_v<kvtype, __bf16>
 #endif
-                    ) {
-                        for (; i + 16 <= p.head_dim; i += 16) {
-                            const __m128i q = _mm_loadu_si128(
-                                reinterpret_cast<const __m128i*>(logical.data() + i));
-                            const __m512 v = _mm512_add_ps(
-                                _mm512_mul_ps(_mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(q)),
-                                              _mm512_set1_ps(scale)), _mm512_set1_ps(zp));
-                            if constexpr (std::is_same_v<kvtype, float>) {
-                                _mm512_storeu_ps(row.data() + i, v);
-                            } else if constexpr (std::is_same_v<kvtype, _Float16>) {
-                                _mm256_storeu_si256(reinterpret_cast<__m256i*>(row.data() + i),
-                                    _mm512_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
+                              )) {
+                    for (; i + 16 <= p.head_dim; i += 16) {
+                        const __m128i q = _mm_loadu_si128(
+                            reinterpret_cast<const __m128i*>(logical.data() + i));
+                        const __m512 v = _mm512_add_ps(
+                            _mm512_mul_ps(_mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(q)),
+                                          _mm512_set1_ps(scale)), _mm512_set1_ps(zp));
+                        if constexpr (std::is_same_v<kvtype, float>) {
+                            _mm512_storeu_ps(row.data() + i, v);
+                        } else if constexpr (std::is_same_v<kvtype, _Float16>) {
+                            _mm256_storeu_si256(reinterpret_cast<__m256i*>(row.data() + i),
+                                _mm512_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
 #ifdef __AVX512BF16__
-                            } else {
-                                _mm256_storeu_si256(reinterpret_cast<__m256i*>(row.data() + i),
-                                                    (__m256i)_mm512_cvtneps_pbh(v));
+                        } else {
+                            _mm256_storeu_si256(reinterpret_cast<__m256i*>(row.data() + i),
+                                                (__m256i)_mm512_cvtneps_pbh(v));
 #endif
-                            }
                         }
-                    }
-#elif defined(__AVX2__)
-                    if constexpr (!std::is_same_v<kvtype, __bf16>) {
-                        for (; i + 8 <= p.head_dim; i += 8) {
-                            const __m128i q = _mm_loadl_epi64(
-                                reinterpret_cast<const __m128i*>(logical.data() + i));
-                            const __m256 v = _mm256_add_ps(
-                                _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(q)),
-                                              _mm256_set1_ps(scale)), _mm256_set1_ps(zp));
-                            if constexpr (std::is_same_v<kvtype, float>) {
-                                _mm256_storeu_ps(row.data() + i, v);
-                            } else {
-                                _mm_storeu_si128(reinterpret_cast<__m128i*>(row.data() + i),
-                                    _mm256_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
-                            }
-                        }
-                    }
-#endif
-                    for (; i < p.head_dim; ++i) {
-                        row[static_cast<size_t>(i)] = static_cast<kvtype>(
-                            static_cast<float>(logical[static_cast<size_t>(i)]) * scale + zp);
-                    }
-                } else {
-                    for (int64_t i = 0; i < p.head_dim; ++i) {
-                        const int8_t q = args.qbit == 4
-                            ? q4_detail::unpack_value(q_row, i) : q_row[i];
-#ifdef __FMA__
-                        // Match dequantize_block_rh's contracted multiply/add.
-                        values[static_cast<size_t>(i)] = std::fma(static_cast<float>(q), scale, zp);
-#else
-                        values[static_cast<size_t>(i)] =
-                            static_cast<float>(q) * scale + zp;
-#endif
-                    }
-                    // Same H, D, P^T as the reference inverse, with no per-row temporary.
-                    fast_walsh_hadamard_transform(values.data(), p.head_dim);
-                    for (int64_t i = 0; i < p.head_dim; ++i) {
-                        row[static_cast<size_t>(args.perm[i])] = static_cast<kvtype>(
-                            values[static_cast<size_t>(i)] * args.signs[i]);
                     }
                 }
+#elif defined(__AVX2__)
+                if constexpr (kvweave_has_simd_convert_v<kvtype> && !std::is_same_v<kvtype, __bf16>) {
+                    for (; i + 8 <= p.head_dim; i += 8) {
+                        const __m128i q = _mm_loadl_epi64(
+                            reinterpret_cast<const __m128i*>(logical.data() + i));
+                        const __m256 v = _mm256_add_ps(
+                            _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(q)),
+                                          _mm256_set1_ps(scale)), _mm256_set1_ps(zp));
+                        if constexpr (std::is_same_v<kvtype, float>) {
+                            _mm256_storeu_ps(row.data() + i, v);
+                        } else {
+                            _mm_storeu_si128(reinterpret_cast<__m128i*>(row.data() + i),
+                                _mm256_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
+                        }
+                    }
+                }
+#endif
+                for (; i < p.head_dim; ++i) {
+                    row[static_cast<size_t>(i)] = static_cast<kvtype>(
+                        static_cast<float>(logical[static_cast<size_t>(i)]) * scale + zp);
+                }
+
                 copy_mamba_page_run<false>(
                     page0, page1, row_data, page, offset, row_bytes, p.page_bytes);
             }
         }
     }
 }
+
+
+// ---------------------------------------------------------------------------
+// kvbundle rotation of a fused [layer, token, head_num*head_dim] tensor ([NH, K|V, HS] with head_num = 2*NH): the
+// rotation runs on the original fp-typed data and lands in an fp32 buffer of the same layout (rotated channel q of a
+// plane goes to head q/head_dim, channel q%head_dim, so the quantization groups see head_dim-wide rotated groups), and
+// the plain quantizer takes over from there.
+// ---------------------------------------------------------------------------
+namespace bundle_detail {
+
+// Offset of channel c of plane `kv` of one token row: planes are [head][K|V][head_dim].
+inline int64_t plane_offset(int64_t c, int64_t kv, int64_t head_dim) {
+    return ((c / head_dim) * 2 + kv) * head_dim + c % head_dim;
+}
+
+inline void check_table(const fused_direct_params& p) {
+    const int64_t width = p.bundle_mode == 2 ? (p.head_num / 2) * p.head_dim : p.head_dim;
+    if (p.bundle_mode != 1 && p.bundle_mode != 2) throw std::invalid_argument("bundle mode must be 1 or 2");
+    if (p.bundle_perm == nullptr || p.bundle_signs == nullptr) throw std::invalid_argument("bundle tables missing");
+    if (p.bundle_block <= 0 || (p.bundle_block & (p.bundle_block - 1)) != 0 || width % p.bundle_block != 0) {
+        throw std::invalid_argument("bundle block must be a power of two dividing the table width");
+    }
+    if (p.bundle_mode == 2 && p.head_num % 2 != 0) throw std::invalid_argument("per_layer bundle needs K|V planes");
+}
+
+// Forward (inverse == false): rot = rotated src; inverse: dst = unrotated rot. Only `layer` of the tables is used and
+// src/rot/dst address one layer of `tokens` rows.
+template<typename kvtype, bool inverse>
+void rotate_layer(const kvtype* src, const float* rot_in, float* rot_out, kvtype* dst, int64_t layer,
+                  const fused_direct_params& p) {
+    const int64_t head_dim = p.head_dim;
+    const int64_t hidden = p.head_num * head_dim;
+    const int64_t tokens = p.tokens;
+    const int64_t width = p.bundle_mode == 2 ? (p.head_num / 2) * head_dim : head_dim;
+    const int64_t block = p.bundle_block;
+    const int64_t planes = p.bundle_mode == 2 ? 2 : p.head_num;  // table rows per layer
+#ifdef USE_MULTITHREADING
+    const int nthreads = (p.num_threads > 0) ? p.num_threads : omp_get_max_threads();
+    #pragma omp parallel num_threads(nthreads) if(nthreads > 1 && tokens > 1)
+#endif
+    {
+        std::vector<float> z(static_cast<size_t>(width));
+#ifdef USE_MULTITHREADING
+        #pragma omp for schedule(static)
+#endif
+        for (int64_t t = 0; t < tokens; ++t) {
+            for (int64_t row = 0; row < planes; ++row) {
+                const int64_t table = (layer * planes + row) * width;
+                const int32_t* perm = p.bundle_perm + table;
+                const float* signs = p.bundle_signs + table;
+                // Offset of channel c of this table row inside a token row.
+                auto off = [&](int64_t c) {
+                    return p.bundle_mode == 2 ? plane_offset(c, row & 1, head_dim) : row * head_dim + c;
+                };
+                const int64_t tok = t * hidden;
+                if constexpr (!inverse) {
+                    for (int64_t i = 0; i < width; ++i) {
+                        z[static_cast<size_t>(i)] =
+                            static_cast<float>(src[tok + off(perm[i])]) * signs[i];
+                    }
+                    for (int64_t j = 0; j < width; j += block) fast_walsh_hadamard_transform(z.data() + j, block);
+                    for (int64_t i = 0; i < width; ++i) rot_out[tok + off(i)] = z[static_cast<size_t>(i)];
+                } else {
+                    for (int64_t i = 0; i < width; ++i) z[static_cast<size_t>(i)] = rot_in[tok + off(i)];
+                    for (int64_t j = 0; j < width; j += block) fast_walsh_hadamard_transform(z.data() + j, block);
+                    for (int64_t i = 0; i < width; ++i) {
+                        dst[tok + off(perm[i])] = static_cast<kvtype>(z[static_cast<size_t>(i)] * signs[i]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+inline fused_direct_params plain_layer_params(const fused_direct_params& p) {
+    fused_direct_params plain = p;
+    plain.layers = 1;
+    plain.rh = false;
+    plain.perm = nullptr;
+    plain.signs = nullptr;
+    plain.bundle_mode = 0;
+    plain.bundle_perm = nullptr;
+    plain.bundle_signs = nullptr;
+    plain.bundle_block = 0;
+    return plain;
+}
+
+}  // namespace bundle_detail
 
 // q_dst: units*unit_q_bytes; scales/zps: [layers*head_num, nchunks] with
 // nchunks = head_dim (per_channel) or tokens (per_token).
@@ -2159,6 +2391,20 @@ void quantize_fused_direct(const kvtype* src, int8_t* q_dst, float* scales, floa
     const int64_t hidden = head_num * head_dim;
     const int64_t unit_elems = tokens * head_dim;
     const int64_t unit_q_bytes = (p.qbit == 4) ? unit_elems / 2 : unit_elems;
+    if (p.bundle_mode != 0) {
+        bundle_detail::check_table(p);
+        const fused_direct_params plain = bundle_detail::plain_layer_params(p);
+        const int64_t nchunks = p.per_channel ? head_dim : tokens;
+        std::vector<float> rot(static_cast<size_t>(tokens * hidden));
+        for (int64_t layer = 0; layer < p.layers; ++layer) {
+            bundle_detail::rotate_layer<kvtype, false>(
+                src + layer * tokens * hidden, nullptr, rot.data(), nullptr, layer, p);
+            quantize_fused_direct<float>(
+                rot.data(), q_dst + layer * head_num * unit_q_bytes, scales + layer * head_num * nchunks,
+                zps + layer * head_num * nchunks, plain);
+        }
+        return;
+    }
     const int64_t qmax_int = (1 << (p.qbit - 1)) - 1;
     const int64_t qmin_int = -(1 << (p.qbit - 1));
     const float qmax_float = static_cast<float>(qmax_int);
@@ -2168,7 +2414,7 @@ void quantize_fused_direct(const kvtype* src, int8_t* q_dst, float* scales, floa
 #endif
 
     if (p.per_channel) {
-        const int64_t cb = column_block(head_dim);
+        const int64_t cb = p.rh ? head_dim : column_block(head_dim);
         const int64_t blocks_per_unit = head_dim / cb;
         const int64_t tasks = p.layers * head_num * blocks_per_unit;
 #ifdef USE_MULTITHREADING
@@ -2236,10 +2482,9 @@ void dequant_per_channel_block(const int8_t* unit_q, kvtype* unit_dst, int64_t r
                                const float* scales, const float* zps, float* buf,
                                int8_t* qrow) {
     const int64_t tokens = p.tokens;
-    const int32_t* perm = p.rh ? p.perm : nullptr;
-    const float* signs = p.rh ? p.signs : nullptr;
-    float col_scale[kMaxColumnBlock];
-    float col_zp[kMaxColumnBlock];
+    std::vector<float> col_params(static_cast<size_t>(2 * cb));
+    float* col_scale = col_params.data();
+    float* col_zp = col_scale + cb;
     for (int64_t c = 0; c < cb; ++c) {
         col_scale[c] = scales[c0 + c];
         col_zp[c] = p.asym ? zps[c0 + c] : 0.0f;
@@ -2252,35 +2497,17 @@ void dequant_per_channel_block(const int8_t* unit_q, kvtype* unit_dst, int64_t r
         }
     }
 
-    if (p.rh) {
-        for (int64_t h = 1; h < tokens; h <<= 1) {
-            for (int64_t i = 0; i < tokens; i += h << 1) {
-                for (int64_t j = i; j < i + h; ++j) {
-                    float* __restrict a = buf + j * cb;
-                    float* __restrict b = buf + (j + h) * cb;
-                    for (int64_t c = 0; c < cb; ++c) {
-                        const float x = a[c];
-                        const float y = b[c];
-                        a[c] = x + y;
-                        b[c] = x - y;
-                    }
-                }
-            }
-        }
-        const float inv_sqrt_n = 1.0f / std::sqrt(static_cast<float>(tokens));
-        for (int64_t i = 0; i < tokens * cb; ++i) {
-            buf[i] *= inv_sqrt_n;
-        }
-    }
-
-    // Forward gathered row perm[t] into slot t; the inverse scatters slot t back.
+    // With rh the tile spans the whole row (cb == head_dim): undo the channel-axis rotation of every token row.
+    std::vector<float> row_out(p.rh ? static_cast<size_t>(cb) : 0);
     for (int64_t t = 0; t < tokens; ++t) {
-        const int64_t dst_t = perm ? static_cast<int64_t>(perm[t]) : t;
-        const float s = signs ? signs[t] : 1.0f;
         const float* row = buf + t * cb;
-        kvtype* out = unit_dst + dst_t * row_stride + c0;
+        kvtype* out = unit_dst + t * row_stride + c0;
+        if (p.rh) {
+            fast_walsh_hadamard_inverse_fused(row, row_out.data(), cb, p.perm, p.signs);
+            row = row_out.data();
+        }
         for (int64_t c = 0; c < cb; ++c) {
-            out[c] = static_cast<kvtype>(row[c] * s);
+            out[c] = static_cast<kvtype>(row[c]);
         }
     }
 }
@@ -2348,10 +2575,7 @@ void mamba_page_per_channel(
     tile_params.tokens = p.rows_per_layer;
     tile_params.head_dim = cb;
     tile_params.qbit = args.qbit;
-    tile_params.rh = args.rh;
     tile_params.asym = args.asym;
-    tile_params.perm = args.perm;
-    tile_params.signs = args.signs;
 #ifdef USE_MULTITHREADING
     const int nthreads = args.num_threads > 0 ? args.num_threads : omp_get_max_threads();
     #pragma omp parallel num_threads(nthreads) if(nthreads > 1 && units > 1)
@@ -2361,8 +2585,8 @@ void mamba_page_per_channel(
         std::vector<float> buffer(static_cast<size_t>(tile_elems));
         std::vector<int8_t> tile_q(static_cast<size_t>(tile_q_bytes));
         std::vector<int8_t> logical(static_cast<size_t>(cb));
-        float tile_scales[kMaxColumnBlock];
-        float tile_zps[kMaxColumnBlock];
+        std::vector<float> tile_scales(static_cast<size_t>(cb));
+        std::vector<float> tile_zps(static_cast<size_t>(cb));
 #ifdef USE_MULTITHREADING
         #pragma omp for schedule(static)
 #endif
@@ -2388,10 +2612,10 @@ void mamba_page_per_channel(
             if constexpr (quantize) {
                 per_channel_block(
                     tile.data(), cb, 0, cb, tile_params, qmin, qmax, buffer.data(),
-                    logical.data(), tile_scales, tile_zps, tile_q.data(), true);
+                    logical.data(), tile_scales.data(), tile_zps.data(), tile_q.data(), true);
                 for (int64_t c = 0; c < cb; ++c) {
-                    scales[layer * p.head_dim + c0 + c] = tile_scales[c];
-                    zps[layer * p.head_dim + c0 + c] = tile_zps[c];
+                    scales[layer * p.head_dim + c0 + c] = tile_scales.data()[c];
+                    zps[layer * p.head_dim + c0 + c] = tile_zps.data()[c];
                 }
             } else {
                 dequant_per_channel_block(
@@ -2430,12 +2654,26 @@ void dequantize_fused_direct(const int8_t* q_src, kvtype* dst, const float* scal
     const int64_t hidden = head_num * head_dim;
     const int64_t unit_elems = tokens * head_dim;
     const int64_t unit_q_bytes = (p.qbit == 4) ? unit_elems / 2 : unit_elems;
+    if (p.bundle_mode != 0) {
+        bundle_detail::check_table(p);
+        const fused_direct_params plain = bundle_detail::plain_layer_params(p);
+        const int64_t nchunks = p.per_channel ? head_dim : tokens;
+        std::vector<float> rot(static_cast<size_t>(tokens * hidden));
+        for (int64_t layer = 0; layer < p.layers; ++layer) {
+            dequantize_fused_direct<float>(
+                q_src + layer * head_num * unit_q_bytes, rot.data(), scales + layer * head_num * nchunks,
+                zps + layer * head_num * nchunks, plain);
+            bundle_detail::rotate_layer<kvtype, true>(
+                nullptr, rot.data(), nullptr, dst + layer * tokens * hidden, layer, p);
+        }
+        return;
+    }
 #ifdef USE_MULTITHREADING
     const int nthreads = (p.num_threads > 0) ? p.num_threads : omp_get_max_threads();
 #endif
 
     if (p.per_channel) {
-        const int64_t cb = column_block(head_dim);
+        const int64_t cb = p.rh ? head_dim : column_block(head_dim);
         const int64_t blocks_per_unit = head_dim / cb;
         const int64_t tasks = p.layers * head_num * blocks_per_unit;
 #ifdef USE_MULTITHREADING
