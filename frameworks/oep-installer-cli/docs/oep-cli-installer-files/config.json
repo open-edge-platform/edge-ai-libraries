@@ -242,17 +242,6 @@
           "remove": true
         },
         {
-          "label": "Enterprise Data Intelligence",
-          "value": "enterprise_data_intelligence",
-          "supports": {
-            "PROFILE": [
-              "metro_ai_suite"
-            ]
-          },
-          "startStop": true,
-          "remove": true
-        },
-        {
           "label": "Image Based Video Search",
           "value": "image_based_video_search",
           "supports": {
