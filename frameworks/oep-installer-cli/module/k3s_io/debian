@@ -1,8 +1,9 @@
 
 configure_k3s_io () {
   workspace="$(ensure_project_path)/k3s_io"
-  repository="https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git"
-  version=6adeb8ad778d8700b2f9773cbd438e10a718bf79
+  version=97f48be4d4e0be012534cbade5fc3063e86e839c
+  repository=https://github.com/open-edge-platform/edge-ai-libraries.git
+  asset_path=frameworks/oep-installer-cli/module/k3s_io/asset
   install_sh_sha256=d75e014f2d2ab5d30a318efa5c326f3b0b7596f194afcff90fa7a7a91166d5f7
 }
 
@@ -55,7 +56,6 @@ install_k3s_io_sriov () {
 
   local script=/opt/edge/scripts/container_setup_sriov.sh
   local unit=/etc/systemd/system/intel-sriov-vf.service
-  local source="$workspace/infrastructure/installation-scripts"
   if [ "$(ensure_prop get installed/k3s_io/sriov_owned)" != true ]; then
     local load
     if ! load="$(systemctl show -p LoadState --value intel-sriov-vf.service)"; then
@@ -71,10 +71,10 @@ install_k3s_io_sriov () {
   fi
   echo "@@STEP Configuring Intel GPU SR-IOV"
   ensure_sudo install -d -m 755 -o root -g root /opt/edge/scripts
-  ensure_sudo install -m 755 -o root -g root "$source/container_setup_sriov.sh" "$script"
+  ensure_sudo install -m 755 -o root -g root "$workspace/$asset_path/container_setup_sriov.sh" "$script"
   # Keep the upstream boot ordering, but make setup errors fail the service.
   sed 's|^ExecStart=/bin/bash |ExecStart=/bin/bash -e -o pipefail |' \
-    "$source/systemd/intel-sriov-vf.service" |
+    "$workspace/$asset_path/systemd/intel-sriov-vf.service" |
     ensure_sudo install -m 644 -o root -g root /dev/stdin "$unit"
   ensure_sudo systemctl daemon-reload
   ensure_sudo systemctl enable intel-sriov-vf.service
@@ -100,9 +100,9 @@ debian_31_install_k3s_io () {
   configure_k3s_io "$@"
 
   echo "@@STEP Clone repository"
-  ensure_git_export "$workspace" "$version" "$repository" infrastructure/installation-scripts
+  ensure_git_export "$workspace" "$version" "$repository" "$asset_path"
 
-  cd "$workspace"/infrastructure/installation-scripts || return 1
+  cd "$workspace/$asset_path" || return 1
   # Docker is already supplied by the module dependency.
   sed -i '/^DOCKER_STATIC_URL/,/^success "docker-compose saved"/{d}' download-resources.sh
 
@@ -126,8 +126,7 @@ debian_31_install_k3s_io () {
       "CONTAINERD_NO_PROXY=$NO_PROXY"
     )
     local kubectl_wrapper_dir
-    kubectl_wrapper_dir="$(mktemp -d "${TMPDIR:-/tmp}/oep-k3s-kubectl.XXXXXX")"
-    trap 'rm -rf -- "$kubectl_wrapper_dir"' EXIT
+    kubectl_wrapper_dir="$(ensure_tmp_dir k3s-kubectl)" || return 3
     printf '#!/bin/bash\nexec %q kubectl "$@"\n' "$k3s_binary" > "$kubectl_wrapper_dir/kubectl"
     chmod 755 "$kubectl_wrapper_dir/kubectl"
     ensure_sudo env PATH="$kubectl_wrapper_dir:$PATH" \
@@ -194,5 +193,4 @@ debian_31_remove_k3s_io () {
   fi
   remove_k3s_io_sriov
   ensure_rm "$workspace"
-  ensure_prop remove installed/k3s_io/owned
 }

@@ -1,7 +1,8 @@
 configure_system_info () {
   workspace="$(ensure_project_path)/system_info"
-  repository=https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git
-  version=6adeb8ad778d8700b2f9773cbd438e10a718bf79
+  version=212ca8f5a69da4c633dad5608785c7037386c894
+  repository=https://github.com/open-edge-platform/edge-ai-libraries.git
+  asset_path=frameworks/oep-installer-cli/module/system_info/asset
   system_info_path=/opt/edge/developer/tools/system-info
 }
 
@@ -18,25 +19,17 @@ debian_40_install_system_info () {
   if verify_system_info && ! ensure_parse_reinstall "$@"; then
     echo "System info script is installed." >&2
   else
-    ensure_git_export "$workspace" "$version" "$repository" tools/system-info || return $?
-    if [ ! -r "$workspace/tools/system-info/system-info.sh" ]; then
-      echo "System info script is missing from the exported blueprint." >&2
-      return 1
-    fi
-    if [ ! -e "$system_info_path/system-info.sh" ] && [ ! -L "$system_info_path/system-info.sh" ]; then
-      ensure_prop set installed/system_info/owned true
-    fi
-    ensure_sudo install -D -m 755 "$workspace/tools/system-info/system-info.sh" \
-      "$system_info_path/system-info.sh" || return $?
-    verify_system_info || return $?
+    ensure_git_export "$workspace" "$version" "$repository" "$asset_path"
+    ensure_prop set installed/system_info/owned true
+    ensure_sudo install -D -m 755 "$workspace/$asset_path/system-info.sh" "$system_info_path/system-info.sh"
+    verify_system_info
   fi
   echo "@@HIGHLIGHT system info: $system_info_path/system-info.sh"
 }
 
 debian_40_remove_system_info () {
   configure_system_info
-  if [ "$(ensure_prop get installed/system_info/owned)" = true ]; then
-    ensure_rm "$system_info_path/system-info.sh" || return $?
-  fi
+  [ "$(ensure_prop get installed/system_info/owned)" = "true" ] || return 0
+  ensure_rm "$system_info_path/system-info.sh" || true
   ensure_rm "$workspace"
 }
