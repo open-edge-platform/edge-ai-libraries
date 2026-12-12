@@ -7,7 +7,6 @@
   "modules": [
     { "label": "Agentic Predictive Maintenance Pipeline", "value": "agentic_predictive_maintenance_pipeline", "startStop": true, "remove": true, "options": ["--gpu", "--cpu", "--npu"] },
     { "label": "Agentic Smart Community", "value": "agentic_smart_community", "startStop": true, "remove": true },
-    { "label": "Enterprise Data Intelligence", "value": "enterprise_data_intelligence", "startStop": true, "remove": true },
     { "label": "Image Based Video Search", "value": "image_based_video_search", "startStop": true, "remove": true },
     { "label": "Live Video Captioning", "value": "live_video_captioning", "startStop": true, "remove": true, "options": ["--gpu", "--cpu", "--npu"] },
     { "label": "Live Video Captioning RAG", "value": "live_video_captioning_rag", "startStop": true, "remove": true, "options": ["--gpu", "--cpu", "--npu"] },
