@@ -5,18 +5,24 @@ on:
     paths:
       - '.github/workflows/agent-harness-openshell-upgrade.yml'
       - '.github/workflows/agent-harness-openshell-hosted.yml'
-      - 'frameworks/agent-harness-install/scripts/lib/openshell.sh'
-      - 'frameworks/agent-harness-install/test/hosted-openshell-report*.mjs'
+      - '.github/workflows/agent-harness-openshell.yml'
+      - 'frameworks/agent-harness-install/**'
   push:
     branches: [main]
     paths:
       - '.github/workflows/agent-harness-openshell-upgrade.yml'
       - '.github/workflows/agent-harness-openshell-hosted.yml'
-      - 'frameworks/agent-harness-install/scripts/lib/openshell.sh'
-      - 'frameworks/agent-harness-install/test/hosted-openshell-report*.mjs'
+      - '.github/workflows/agent-harness-openshell.yml'
+      - 'frameworks/agent-harness-install/**'
   schedule:
     - cron: '41 3 * * 2'
   workflow_dispatch:
+    inputs:
+      stale_retry_count:
+        description: Automatic retry count after acceptance is invalidated
+        required: false
+        type: number
+        default: 0
 
 permissions: {}
 
@@ -74,8 +80,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -83,9 +88,45 @@ jobs:
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: 24.21.0
+      - name: Validate OpenShell publisher configuration
+        env:
+          FORK_OWNER: ${{ vars.OPENSHELL_UPGRADE_FORK_OWNER }}
+          APP_ID: ${{ secrets.OPENSHELL_UPGRADE_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.OPENSHELL_UPGRADE_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$FORK_OWNER" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+            echo "OPENSHELL_UPGRADE_FORK_OWNER must be configured"
+            exit 1
+          fi
+          if [[ -z "$APP_ID" || -z "$APP_PRIVATE_KEY" ]]; then
+            echo "OpenShell upgrade GitHub App secrets must be configured"
+            exit 1
+          fi
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: upstream-token
+        with:
+          app-id: ${{ secrets.OPENSHELL_UPGRADE_APP_ID }}
+          private-key: ${{ secrets.OPENSHELL_UPGRADE_APP_PRIVATE_KEY }}
+          owner: open-edge-platform
+          repositories: edge-ai-libraries
+          permission-actions: write
+          permission-contents: read
+          permission-pull-requests: write
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: fork-token
+        with:
+          app-id: ${{ secrets.OPENSHELL_UPGRADE_APP_ID }}
+          private-key: ${{ secrets.OPENSHELL_UPGRADE_APP_PRIVATE_KEY }}
+          owner: ${{ vars.OPENSHELL_UPGRADE_FORK_OWNER }}
+          repositories: edge-ai-libraries
+          permission-contents: write
       - name: Commit verified pins and open upgrade PR
         env:
-          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_GH_TOKEN: ${{ steps.upstream-token.outputs.token }}
+          FORK_GH_TOKEN: ${{ steps.fork-token.outputs.token }}
+          OPENSHELL_UPGRADE_FORK_OWNER: ${{ vars.OPENSHELL_UPGRADE_FORK_OWNER }}
+          STALE_RETRY_COUNT: ${{ github.event.inputs.stale_retry_count || '0' }}
           CANDIDATE_VERSION: ${{ needs.discovery.outputs.version }}
           CANDIDATE_CHECKSUM: ${{ needs.discovery.outputs.checksum }}
           CANDIDATE_RELEASE_COMMIT: ${{ needs.discovery.outputs.releaseCommit }}

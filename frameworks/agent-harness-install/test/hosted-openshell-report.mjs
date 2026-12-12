@@ -9,6 +9,23 @@ import {fileURLToPath, pathToFileURL} from "node:url";
 import {validateRuntimeTap} from "./tap-summary.mjs";
 
 export const stages = ["preflight", "prepare", "integration", "uninstall"];
+const MAX_STALE_ACCEPTANCE_RETRIES = 2;
+
+function staleAcceptanceError(message) {
+  const error = Error(message);
+  error.code = "STALE_ACCEPTANCE";
+  return error;
+}
+
+async function dispatchFreshAcceptance(repository, retryCount, request) {
+  if (retryCount >= MAX_STALE_ACCEPTANCE_RETRIES)
+    throw Error(`Acceptance remained stale after ${retryCount} automatic retries`);
+  const nextRetryCount = retryCount + 1;
+  await request("POST", `/repos/${repository}/actions/workflows/agent-harness-openshell-upgrade.yml/dispatches`, {
+    ref: "main", inputs: {stale_retry_count: String(nextRetryCount)}
+  });
+  throw Error(`Acceptance became stale; dispatched fresh validation retry ${nextRetryCount}/${MAX_STALE_ACCEPTANCE_RETRIES}`);
+}
 
 export function candidatePins(source, version, checksum) {
   if (typeof version !== "string" || version.length > 128 ||
@@ -52,34 +69,85 @@ export async function discoverOpenShellRelease(source, {getJson, getBytes}) {
   return {available: true, version, checksum, releaseCommit: commit.sha};
 }
 
-export async function publishOpenShellUpgrade({repository, baseCommit, source, version, checksum, releaseCommit, runId}, request) {
+export async function resolveValidatedMain(repository, validatedCommit, request) {
+  const repo = `/repos/${repository}`;
+  const main = await request("GET", `${repo}/git/ref/heads/main`);
+  const mainSha = main?.object?.sha;
+  if (typeof mainSha !== "string" || !/^[a-f0-9]{40}$/.test(mainSha))
+    throw Error("Could not resolve current main commit");
+  if (mainSha === validatedCommit) return mainSha;
+  const comparison = await request("GET", `${repo}/compare/${validatedCommit}...${mainSha}?per_page=100`);
+  if (comparison.status !== "ahead" || comparison.merge_base_commit?.sha !== validatedCommit)
+    throw staleAcceptanceError("Main history diverged after acceptance; fresh validation is required");
+  if (!Array.isArray(comparison.files) || comparison.files.length >= 100)
+    throw staleAcceptanceError("Could not safely inspect all changes on main after acceptance; fresh validation is required");
+  const relevant = comparison.files.map(file => file.filename).filter(file =>
+    file.startsWith("frameworks/agent-harness-install/") ||
+    [".github/workflows/agent-harness-openshell-hosted.yml",
+      ".github/workflows/agent-harness-openshell-upgrade.yml",
+      ".github/workflows/agent-harness-openshell.yml"].includes(file));
+  if (relevant.length)
+    throw staleAcceptanceError(`Acceptance is stale after main changed: ${relevant.join(", ")}`);
+  return mainSha;
+}
+
+export async function publishOpenShellUpgrade(input, request, requestFork = request) {
+  const {repository, baseCommit, source, version, checksum, releaseCommit, runId, retryCount = 0} = input;
+  const forkRepository = input.forkRepository ?? repository;
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[a-f0-9]{40}$/.test(baseCommit) ||
-      !/^[a-f0-9]{40}$/.test(releaseCommit) || !/^[0-9]+$/.test(runId)) throw Error("Invalid upgrade metadata");
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(forkRepository) ||
+      !/^[a-f0-9]{40}$/.test(releaseCommit) || !/^[0-9]+$/.test(runId) ||
+      !Number.isInteger(retryCount) || retryCount < 0 || retryCount > MAX_STALE_ACCEPTANCE_RETRIES)
+    throw Error("Invalid upgrade metadata");
   const updated = candidatePins(source, version, checksum);
-  const [owner] = repository.split("/");
+  const [forkOwner] = forkRepository.split("/");
   const repo = `/repos/${repository}`;
   const branch = `automation/openshell-${version}`;
-  const query = new URLSearchParams({state: "open", head: `${owner}:${branch}`, base: "main"});
+  const query = new URLSearchParams({state: "open", head: `${forkOwner}:${branch}`, base: "main"});
   const existing = await request("GET", `${repo}/pulls?${query}`);
   if (!Array.isArray(existing)) throw Error("Invalid pull request response");
   if (existing.length) return {existing: true, url: existing[0].html_url};
-  const base = await request("GET", `${repo}/git/ref/heads/main`);
-  if (base?.object?.sha !== baseCommit) throw Error("Main changed after acceptance; rerun validation");
-  if (await request("GET", `${repo}/git/ref/heads/${branch}`, undefined, true))
+  let branchBase;
+  try {
+    branchBase = await resolveValidatedMain(repository, baseCommit, request);
+  } catch (error) {
+    if (error.code === "STALE_ACCEPTANCE") await dispatchFreshAcceptance(repository, retryCount, request);
+    throw error;
+  }
+  if (forkRepository !== repository) {
+    const fork = await requestFork("GET", `/repos/${forkRepository}`);
+    if (fork?.fork !== true || fork.full_name?.toLowerCase() !== forkRepository.toLowerCase() ||
+        fork.parent?.full_name?.toLowerCase() !== repository.toLowerCase() ||
+        fork.owner?.login?.toLowerCase() !== forkOwner.toLowerCase())
+      throw Error("Configured upgrade repository is not a fork of the upstream repository");
+  }
+  if (await requestFork("GET", `/repos/${forkRepository}/git/ref/heads/${branch}`, undefined, true))
     throw Error("Upgrade branch already exists without an open PR; manual review required");
-  await request("POST", `${repo}/git/refs`, {ref: `refs/heads/${branch}`, sha: baseCommit});
+  await requestFork("POST", `/repos/${forkRepository}/git/refs`, {ref: `refs/heads/${branch}`, sha: branchBase});
   const file = "frameworks/agent-harness-install/scripts/lib/openshell.sh";
   const bytes = Buffer.from(source);
   const blob = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
-  await request("PUT", `${repo}/contents/${file}`, {
+  const pinUpdate = await requestFork("PUT", `/repos/${forkRepository}/contents/${file}`, {
     message: `chore(agent-harness): upgrade OpenShell to ${version}`,
     content: Buffer.from(updated).toString("base64"), sha: blob, branch
   });
-  const current = await request("GET", `${repo}/git/ref/heads/main`);
-  if (current?.object?.sha !== baseCommit) throw Error("Main changed after acceptance; review the generated branch and rerun validation");
+  const pinCommit = pinUpdate?.commit?.sha;
+  if (typeof pinCommit !== "string" || !/^[a-f0-9]{40}$/.test(pinCommit))
+    throw Error("GitHub did not return the generated pin commit SHA");
+  try {
+    await resolveValidatedMain(repository, baseCommit, request);
+  } catch (error) {
+    const ref = await requestFork("GET", `/repos/${forkRepository}/git/ref/heads/${branch}`);
+    if (ref?.object?.sha === pinCommit)
+      await requestFork("DELETE", `/repos/${forkRepository}/git/refs/heads/${branch}`);
+    if (error.code === "STALE_ACCEPTANCE") await dispatchFreshAcceptance(repository, retryCount, request);
+    throw error;
+  }
   const body = [
     `Updates the OpenShell version and installer SHA-256 to ${version}.`, "",
     `- Validated AHI commit: ${baseCommit}`,
+    `- Upgrade branch repository: ${forkRepository}`,
+    `- Upgrade branch base: ${branchBase}`,
     `- OpenShell release commit: ${releaseCommit}`,
     `- Installer SHA-256: ${checksum}`,
     `- Passing live acceptance and artifacts: https://github.com/${repository}/actions/runs/${runId}`, "",
@@ -87,7 +155,9 @@ export async function publishOpenShellUpgrade({repository, baseCommit, source, v
     "Review upstream provenance, release notes, compatibility and version-specific documentation before merging.",
     "GitHub Actions PR checks and repository review requirements still apply."
   ].join("\n");
-  const pr = await request("POST", `${repo}/pulls`, {title: `chore(agent-harness): upgrade OpenShell to ${version}`, head: branch, base: "main", body});
+  const pr = await request("POST", `${repo}/pulls`, {
+    title: `chore(agent-harness): upgrade OpenShell to ${version}`, head: `${forkOwner}:${branch}`, base: "main", body
+  });
   if (!pr?.html_url) throw Error("Pull request creation did not return a URL");
   return {existing: false, url: pr.html_url};
 }
@@ -106,16 +176,25 @@ export function writeDiscoveryOutput(release, outputFile = process.env.GITHUB_OU
   }
 }
 
-export async function githubRequest(method, resource, body, allowMissing = false) {
-  if (method !== "GET" && !process.env.GH_TOKEN) throw Error("GH_TOKEN is required for GitHub write operations");
+export async function githubRequest(method, resource, body, allowMissing = false, token = process.env.GH_TOKEN) {
+  if (method !== "GET" && !token) throw Error("GitHub token is required for write operations");
   const response = await fetch(`https://api.github.com${resource}`, {
     method,
-    headers: githubHeaders(process.env.GH_TOKEN),
+    headers: githubHeaders(token),
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(30000)
   });
   if (allowMissing && response.status === 404) return null;
-  if (!response.ok) throw Error(`GitHub API ${method} ${resource.split("?")[0]} failed: ${response.status}`);
+  if (response.status === 204) return null;
+  if (!response.ok) {
+    const errorBody = typeof response.json === "function" ? await response.json().catch(() => null) : null;
+    const details = [
+      errorBody?.message,
+      ...(Array.isArray(errorBody?.errors) ? errorBody.errors.map(item => typeof item === "string" ? item :
+        [item.resource, item.field, item.code, item.message].filter(value => typeof value === "string").join(" ")) : [])
+    ].filter(value => typeof value === "string" && value.length > 0).join("; ").replace(/\s+/g, " ").slice(0, 500);
+    throw Error(`GitHub API ${method} ${resource.split("?")[0]} failed: ${response.status}${details ? `: ${details}` : ""}`);
+  }
   return response.json();
 }
 
@@ -285,12 +364,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     writeDiscoveryOutput(release);
     console.log(release.available ? `New stable OpenShell release: ${release.version}` : `No newer stable OpenShell release: ${release.version}`);
   } else if (operation === "open-pr" && args.length === 1) {
+    const upstreamToken = process.env.UPSTREAM_GH_TOKEN ?? process.env.GH_TOKEN;
+    const forkToken = process.env.FORK_GH_TOKEN ?? upstreamToken;
+    const forkOwner = process.env.OPENSHELL_UPGRADE_FORK_OWNER;
+    if (!/^[A-Za-z0-9_.-]+$/.test(forkOwner ?? ""))
+      throw Error("OPENSHELL_UPGRADE_FORK_OWNER must be configured");
+    const upstreamRequest = (method, resource, body, allowMissing) =>
+      githubRequest(method, resource, body, allowMissing, upstreamToken);
+    const forkRequest = (method, resource, body, allowMissing) =>
+      githubRequest(method, resource, body, allowMissing, forkToken);
     const result = await publishOpenShellUpgrade({
       repository: process.env.GITHUB_REPOSITORY, baseCommit: process.env.GITHUB_SHA,
+      forkRepository: `${forkOwner}/edge-ai-libraries`,
       source: fs.readFileSync(args[0], "utf8"), version: process.env.CANDIDATE_VERSION,
       checksum: process.env.CANDIDATE_CHECKSUM, releaseCommit: process.env.CANDIDATE_RELEASE_COMMIT,
-      runId: process.env.GITHUB_RUN_ID
-    }, githubRequest);
+      runId: process.env.GITHUB_RUN_ID, retryCount: Number(process.env.STALE_RETRY_COUNT ?? "0")
+    }, upstreamRequest, forkRequest);
     console.log(`${result.existing ? "Existing" : "Created"} upgrade PR: ${result.url}`);
   }
   else if (operation === "candidate" && args.length === 3)
