@@ -1,6 +1,6 @@
 configure_cdi () {
   workspace="$(ensure_project_path)/cdi"
-  version="$(ensure_parse_value_option version --version=6bc50bf2de12f4b7c285afc1142950126fdd619e "$@")"
+  version=97f48be4d4e0be012534cbade5fc3063e86e839c
   repository="https://github.com/open-edge-platform/edge-ai-libraries.git"
   asset_path="frameworks/oep-installer-cli/module/cdi/asset"
 
