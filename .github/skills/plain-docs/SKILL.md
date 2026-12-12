@@ -27,8 +27,8 @@ This skill covers READMEs only. Architecture docs, user guides, and API referenc
 
 Based on a subset of [ASD-STE100](https://www.asd-ste100.org/) (Simplified Technical English). This is not strict STE: its dictionary has no software terms such as "container" or "endpoint", so use the terms the project already uses.
 
-- **Sentence length:** 20 words or fewer. Steps that give instructions: 25 words or fewer.
-- **Paragraph length:** 6 sentences or fewer.
+- **Sentence length:** 25 words or fewer in descriptions. Instructions (steps): 20 words or fewer.
+- **Paragraph length:** 6 sentences or fewer, and one topic for each paragraph.
 - **One instruction per sentence.** Write steps as commands: "Run `make build`."
 - **Active voice.** Write "The service reads the file", not "The file is read by the service".
 - **Simple verbs.** Use "use", not "leverage"; "make", not "instantiate"; "start", not "orchestrate".
@@ -36,6 +36,8 @@ Based on a subset of [ASD-STE100](https://www.asd-ste100.org/) (Simplified Techn
 - **Short noun groups.** Use 3 nouns or fewer in a row. Write "settings for the model server", not "model server configuration settings file".
 - **No idioms or figures of speech.** Write "works with", not "plays nicely with".
 - **Keep articles.** Write "Open the file", not "Open file".
+- **Simple verb forms.** Use the command form, simple present, simple past, and simple future. Avoid "has been run" and "is running". Use an "-ing" word only as a name, for example "the logging service".
+- **Common words.** Write "use", not "utilize"; "start", not "initiate"; "near", not "in close proximity".
 
 ## Length
 
@@ -93,7 +95,7 @@ Expected output: <what the user should see>
 Check the draft:
 
 - Can a new developer run the quick start without reading anything else?
-- Is any sentence longer than 20 words (25 for steps)? Split it.
+- Is any description longer than 25 words, or any step longer than 20 words? Split it.
 - Is any step more than one instruction, or in passive voice? Rewrite it as one command.
 - Does the same concept have two names? Pick one.
 - Is any section there "for completeness" only? Remove it or link out.
