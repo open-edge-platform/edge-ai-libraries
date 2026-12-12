@@ -1,6 +1,6 @@
 configure_system_info () {
   workspace="$(ensure_project_path)/system_info"
-  version=212ca8f5a69da4c633dad5608785c7037386c894
+  version=97f48be4d4e0be012534cbade5fc3063e86e839c
   repository=https://github.com/open-edge-platform/edge-ai-libraries.git
   asset_path=frameworks/oep-installer-cli/module/system_info/asset
   system_info_path=/opt/edge/developer/tools/system-info
