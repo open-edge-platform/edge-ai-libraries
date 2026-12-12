@@ -4,6 +4,11 @@ description: "Use when writing or rewriting a README.md for a component, library
 license: Apache-2.0
 ---
 
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Plain Docs
 
 Write a README a new developer can follow without rereading.

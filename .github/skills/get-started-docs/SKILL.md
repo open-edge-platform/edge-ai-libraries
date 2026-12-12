@@ -4,6 +4,11 @@ description: "Use when writing or rewriting a Get Started page (get-started.md o
 license: Apache-2.0
 ---
 
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Get Started Docs
 
 Write a Get Started page that takes a new user from a clean machine to a working result. Every step must work when the user copies it.

@@ -4,6 +4,11 @@ description: "Use when writing or rewriting a How It Works page (how-it-works.md
 license: Apache-2.0
 ---
 
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # How It Works Docs
 
 Write a How It Works page that explains what the product is made of and how data moves through it. The reader already knows what the product does. The page answers: "What are the parts, and what happens when I use it?"
