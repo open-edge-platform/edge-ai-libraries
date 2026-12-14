@@ -167,7 +167,7 @@ native generation time and token counts but no TTFT/decode rate. NPU GenAI
 can report both when native timing fields are present. Ollama may report
 terminal token counts and an aggregate evaluation rate, not native TTFT or
 decode rate. Missing runtime data is unsupported, not a zero observation.
-See the [API-reference metric matrix](../../../docs/user-guide/api-reference.md#get-metrics)
+See the metric matrix in `docs/user-guide/api-reference.md#get-metrics`
 for exact populations and boundaries.
 
 ### 4. Chat API Check
