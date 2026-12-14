@@ -14,7 +14,7 @@ from utilities import common
 from utilities.api_client import APIClient
 from utilities.containers import save_container_logs
 from utilities.logs import TESTS_DIR, logger
-from utilities.video import CLIP_DURATION_SEC, make_clip
+from utilities.video import CLIP_DURATION_SEC, fetch_sample_video, make_clip
 
 REPORTS_DIR = os.environ.get("VSS_REPORT_DIR") or os.path.join(TESTS_DIR, "reports")
 CONTAINER_LOG_DIR = os.path.join(REPORTS_DIR, "container-logs")
@@ -126,15 +126,15 @@ def vss_ready(pytestconfig, execution_setup):
 
 @pytest.fixture(scope="session")
 def clip_path(tmp_path_factory):
-    """60-second clip (video + audio) generated from car-detection.mp4."""
-    dest = tmp_path_factory.mktemp("clip") / "car-detection-60s.mp4"
-    return str(make_clip(common.resolve_path("testdata/files/car-detection.mp4"), dest))
+    """60-second clip (video + audio) generated from the open-source ParkingVideo.mp4."""
+    dest = tmp_path_factory.mktemp("clip") / "parking-60s.mp4"
+    return str(make_clip(fetch_sample_video(), dest))
 
 
 @pytest.fixture(scope="session")
 def summary_payload():
     return {
-        "title": "car-detection-60s.mp4",
+        "title": "parking-60s.mp4",
         "evam": {"evamPipeline": "object_detection"},
         "audio": {"audioModel": os.getenv("ASR_MODEL", "whisper-base")},
         "sampling": {
@@ -186,6 +186,7 @@ def rtsp_base(pytestconfig):
     if manage:
         if not docker:
             pytest.fail("docker is required to start the test RTSP server.", pytrace=False)
+        fetch_sample_video()
         result = subprocess.run(  # nosec B603
             [docker, "compose", "-f", RTSP_COMPOSE, "up", "-d", "--wait"],
             capture_output=True, text=True, check=False, timeout=300,

@@ -35,7 +35,7 @@ import { Logger } from '../../utils/logs';
 // Constants
 // ─────────────────────────────────────────────────────────────────────────────
 
-const TEST_VIDEO_PATH = path.join(__dirname, '../../fixtures/files/car-detection-60s.mp4');
+const TEST_VIDEO_PATH = path.join(__dirname, '../../fixtures/files/parking-60s.mp4');
 
 // Search query for natural language semantic search against embedded video frames
 const SEARCH_QUERY = process.env.SEARCH_QUERY || 'person walking';

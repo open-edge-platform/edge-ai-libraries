@@ -33,7 +33,7 @@ import { Logger } from '../../utils/logs';
 // Test fixtures / constants
 // ─────────────────────────────────────────────────────────────────────────────
 
-const TEST_VIDEO_PATH = path.join(__dirname, '../../fixtures/files/car-detection-60s.mp4');
+const TEST_VIDEO_PATH = path.join(__dirname, '../../fixtures/files/parking-60s.mp4');
 
 // Custom tag attached on Step 2 of the summary modal
 const SUMMARY_TAG = process.env.SUMMARY_TAG || 'car';
