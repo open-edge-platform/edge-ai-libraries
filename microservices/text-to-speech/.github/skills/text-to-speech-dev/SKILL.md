@@ -14,9 +14,10 @@ description: >
   "configure Qwen voice design", "Qwen3-TTS not installed", "GPU context not
   initialized", "permission denied storage", "text-to-speech won't start",
   "model download times out", or "container name already in use".
-argument-hint: >
-  Describe what you want to deploy or debug (e.g. "deploy text-to-speech with
-  Qwen3-TTS on GPU" or "switch the default model to SpeechT5")
+metadata:
+  argument-hint: >
+    Describe what you want to deploy or debug (e.g. "deploy text-to-speech with
+    Qwen3-TTS on GPU" or "switch the default model to SpeechT5")
 ---
 
 # Text To Speech Developer Skill
@@ -50,7 +51,7 @@ Text To Speech microservice.
 | Device support | Kokoro is CPU-only; SpeechT5 supports OpenVINO CPU/GPU. `NPU` is **accepted** as a config/request value but **non-functional for every model** — see `model-and-device-config.md` for the per-model failure behavior |
 | Known-broken models | **Qwen3-TTS** cannot run on any device (CPU/GPU/NPU) — fails at service startup due to a `qwen-tts`/`transformers` version conflict. **SpeechT5** has no working PyTorch runtime (`openvino` only). Do not recommend deploying either gap as if it works. |
 | Health check | `GET /health` → `{"status": "ok"}` |
-| Metrics | `GET /metrics` (Prometheus text); use the [KPI matrix](../../../docs/user-guide/api-reference.md#get-metrics) to distinguish request KPIs, synthesis mode, and native call timing. |
+| Metrics | `GET /metrics` (Prometheus text); use the KPI matrix in `docs/user-guide/api-reference.md#get-metrics` to distinguish request KPIs, synthesis mode, and native call timing. |
 
 Scrape with `curl --noproxy '*' -fsS http://127.0.0.1:8011/metrics`.
 For `TEXT_TO_SPEECH_WORKERS` > 1, set `PROMETHEUS_MULTIPROC_DIR` to an empty
@@ -73,10 +74,10 @@ and Parler-TTS cannot be validated with the stock image's dependencies.
 
 | File | Covers |
 |------|--------|
-| [examples-prompts/docker-compose-deploy.md](./examples-prompts/docker-compose-deploy.md) | Standing up the service with Docker Compose and verifying health |
-| [examples-prompts/switch-tts-model.md](./examples-prompts/switch-tts-model.md) | Switching between Kokoro and SpeechT5 (and why Qwen3-TTS can't be switched to yet) |
-| [examples-prompts/enable-gpu-acceleration.md](./examples-prompts/enable-gpu-acceleration.md) | Configuring OpenVINO GPU device passthrough end-to-end |
-| [examples-prompts/diagnose-qwen-dependency-failure.md](./examples-prompts/diagnose-qwen-dependency-failure.md) | Recognizing the Qwen3-TTS/Parler-TTS startup dependency failures as known limitations |
+| [example-prompts/docker-compose-deploy.md](./example-prompts/docker-compose-deploy.md) | Standing up the service with Docker Compose and verifying health |
+| [example-prompts/switch-tts-model.md](./example-prompts/switch-tts-model.md) | Switching between Kokoro and SpeechT5 (and why Qwen3-TTS can't be switched to yet) |
+| [example-prompts/enable-gpu-acceleration.md](./example-prompts/enable-gpu-acceleration.md) | Configuring OpenVINO GPU device passthrough end-to-end |
+| [example-prompts/diagnose-qwen-dependency-failure.md](./example-prompts/diagnose-qwen-dependency-failure.md) | Recognizing the Qwen3-TTS/Parler-TTS startup dependency failures as known limitations |
 
 ---
 
