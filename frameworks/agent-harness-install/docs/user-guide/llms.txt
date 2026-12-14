@@ -1,0 +1,35 @@
+# Agent Harness Installer
+
+> Agent Harness Installer (AHI) installs an agent harness (OpenClaw, Hermes, or Deep Agents Code) on Intel hardware and connects it to a local model through the Inference Router. It adds routing, observability, and optional sandboxing. Open Edge Platform agent blueprints use it, including Virtual Security Guard Agent, QSR Store Agent, and Factory Defects Inspector Agent.
+
+Important notes:
+
+- Agents always call the Inference Router. They never call the model server directly.
+- The `--runtime` option is `host` by default. Use `--runtime openshell` to run the agent in a sandbox.
+- AHI is for demonstration and reference use. Authentication and TLS must come from the infrastructure.
+- Read Known Limitations before you plan a deployment.
+- OpenShell is the sandbox runtime. OVMS is OpenVINO Model Server, which serves the local model.
+
+## Get started
+
+- [Get Started](get-started.md): Prerequisites, install flow, usage, observability, and model sources.
+- [Run Without a Checkout](get-started/run-without-a-checkout.md): Install with the standalone bootstrap script, without cloning the repository.
+- [Uninstall](get-started/uninstall.md): Remove host installations and OpenShell sandbox profiles.
+
+## Concepts
+
+- [Overview](overview.md): What AHI does and why it matters, for non-technical readers.
+- [How It Works](how-it-works.md): Host install flow, runtime architecture, and the OpenShell sandbox runtime.
+
+## Security
+
+- [Agentic AI Security](agentic-ai-security.md): Security controls for agent deployments, starting with sandboxing.
+- [Agent Sandboxing](agentic-ai-security/agent-sandboxing.md): Prerequisites, setup, policies, and model lifecycle for OpenShell sandboxes.
+
+## Limits and changes
+
+- [Known Limitations](known-limitations.md): Gaps in OpenShell support, model export, the Inference Router, and OVMS.
+
+## Optional
+
+- [Release Notes](release-notes.md): Changes in each version.

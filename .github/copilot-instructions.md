@@ -27,6 +27,7 @@ Consult these based on the code you're working with. Skills reside under `.githu
 | `.github/skills/plain-docs/SKILL.md` | Writing or rewriting a component `README.md` |
 | `.github/skills/get-started-docs/SKILL.md` | Writing or rewriting a Get Started page (`get-started.md` or a page under `get-started/`) |
 | `.github/skills/how-it-works-docs/SKILL.md` | Writing or rewriting a How It Works page (`how-it-works.md`): architecture, components, data flow, diagrams |
+| `.github/skills/generate-llms-txt/SKILL.md` | Writing or updating a component `llms.txt` file (agent-readable docs index) |
 
 > **Instruction Placement Policy**: Keep this file focused on high-level routing and architecture context. Detailed procedural checklists belong in skill files under `.github/skills/`. Avoid duplicating checklist content between this file and skills.
 
