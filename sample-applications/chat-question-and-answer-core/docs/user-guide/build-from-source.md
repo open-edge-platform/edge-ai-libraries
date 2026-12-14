@@ -54,6 +54,16 @@ To build the Docker image for the `Chat Q&A Core` application, follow these step
 
    You should see an entry for `chatqna` with the `core_latest` or `core_ollama_latest` tag.
 
+   > [!NOTE]
+   >
+   > (Optional) To additionally download the source archives of any copyleft-licensed (e.g. GPL, LGPL, MPL, EPL, CDDL) OS and Python packages bundled in the image, pass `--build-arg COPYLEFT_SOURCES=true`. This is disabled by default and not required for a normal build:
+   >
+   > ```bash
+   > docker build -t chatqna:latest -f docker/Dockerfile --build-arg COPYLEFT_SOURCES=true .
+   > ```
+   >
+   > The downloaded sources are stored under `/copyleft_sources` inside the built image.
+
 ## Building the UI image
 
 To build the Docker image for the `chatqna-ui` application, follow these steps:
@@ -120,6 +130,15 @@ This guide explains how to build the images using the `compose.yaml` file via th
    ```bash
    docker compose -f docker/compose.yaml build
    ```
+
+   > [!NOTE]
+   >
+   > (Optional) To additionally download the source archives of any copyleft-licensed (e.g. GPL, LGPL, MPL, EPL, CDDL) OS and Python packages bundled in the backend image, export `COPYLEFT_SOURCES=true` before building. This is disabled by default and not required for a normal build:
+   >
+   > ```bash
+   > export COPYLEFT_SOURCES=true
+   > docker compose -f docker/compose.yaml build
+   > ```
 
 4. Verify that the Docker images have been built successfully:
 
