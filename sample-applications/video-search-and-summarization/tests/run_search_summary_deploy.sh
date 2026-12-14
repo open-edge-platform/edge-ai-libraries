@@ -39,9 +39,9 @@ export MINIO_ROOT_USER="${MINIO_ROOT_USER:-minioadmin}"
 export POSTGRES_USER="${POSTGRES_USER:-postgres}"
 export RABBITMQ_USER="${RABBITMQ_USER:-rabbitmq}"
 export CONFIRM="${CONFIRM:-yes}"
-
-
 export HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-300}"
+# Containers and the RTSP server need a routable host address, not localhost.
+export HOST_IP="${HOST_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
 
 # Order matters: clean first, create .env, build images, then deploy and verify.
 STEPS=(
@@ -86,7 +86,7 @@ if [ "${RUN_API_TESTS:-yes}" = "yes" ]; then
   API_HOST="http://${HOST_IP:-localhost}:${APP_HOST_PORT:-12345}"
 
   # Python requests ignores CIDR entries in no_proxy, so add the target host.
-  export no_proxy="${no_proxy},${HOST_IP:-localhost}" NO_PROXY="${NO_PROXY},${HOST_IP:-localhost}"
+  export no_proxy="${no_proxy:-},${HOST_IP:-localhost}" NO_PROXY="${NO_PROXY:-},${HOST_IP:-localhost}"
 
   echo "=============================================================="
   echo ">>> API tests against ${API_HOST}"
@@ -108,7 +108,7 @@ fi
 if [ "${RUN_UI_TESTS:-yes}" = "yes" ]; then
   UI_DIR="${APP_DIR}/tests/ui"
   UI_HOST="http://${HOST_IP:-localhost}:${APP_HOST_PORT:-12345}"
-  export no_proxy="${no_proxy},${HOST_IP:-localhost}" NO_PROXY="${NO_PROXY},${HOST_IP:-localhost}"
+  export no_proxy="${no_proxy:-},${HOST_IP:-localhost}" NO_PROXY="${NO_PROXY:-},${HOST_IP:-localhost}"
 
   echo "=============================================================="
   echo ">>> UI tests against ${UI_HOST}"
