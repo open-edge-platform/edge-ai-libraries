@@ -17,7 +17,7 @@ This skill covers READMEs only. Architecture docs, user guides, and API referenc
 
 ## Rules
 
-1. **Lead with what and why.** Start with 2-3 lines: what this is, who uses it, what problem it solves. Name the real products or teams that use it.
+1. **Lead with what and why.** Start with 2-3 lines: what this is, who uses it, what problem it solves. Name the real products or teams that use it. Find this in the repo docs and code first. If the repo does not name the users or products, ask the user. Do not invent them.
 2. **Quick start first.** Give copy-paste commands and the expected output before any explanation. For a larger project with a Get Started doc, link to it near the top instead of copying it.
 3. **Short sentences, plain words.** Follow the writing style below.
 4. **Define terms once.** Explain any acronym or project-specific term the first time it appears.
