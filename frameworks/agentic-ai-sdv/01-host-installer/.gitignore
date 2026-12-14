@@ -1,0 +1,11 @@
+# Editor / OS cruft
+*.swp
+*~
+.DS_Store
+
+# Local logs / runtime artifacts (script writes to /var/log, but ignore any local copies)
+*.log
+
+# Backups
+*.bak
+*.orig

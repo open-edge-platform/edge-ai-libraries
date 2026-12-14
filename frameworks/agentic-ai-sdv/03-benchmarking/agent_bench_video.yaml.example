@@ -1,0 +1,37 @@
+# Agent E2E benchmark config — video-analysis scenario (Tier 2).
+#
+# The agent must call the video-analysis MCP tool exposed by
+# fixtures/video/mcp-server/server.py. Register that server in
+# ~/.hermes/config.yaml first; see fixtures/video/mcp-server/README.md.
+#
+# Run:
+#   ./run_agent_bench.sh --config agent_bench_video.yaml.example --scenario task_video_analysis
+#
+# While Hermes is down:
+#   ./run_agent_bench.sh --config agent_bench_video.yaml.example --dry-run
+#   ./run_agent_bench.sh --config agent_bench_video.yaml.example --list-scenarios
+
+defaults:
+  gateway_url: http://127.0.0.1:3001/v1
+  reps: 1
+  cooldown_sec: 10
+  timeout_sec: 300
+
+scenarios:
+  - id: task_video_analysis
+    enabled: true
+    description: |
+      Video-analysis task through Hermes + MCP. The agent must call the
+      analyze_video tool exposed by fixtures/video/mcp-server/server.py; that
+      tool samples frames from lion_480p.mp4, calls the configured vision model,
+      and returns both the narrative description and video benchmark metrics.
+      Not auto-scored — review the saved response artifact by hand.
+    messages:
+      - role: user
+        file: agent_scenarios/video_analysis_user.md
+    fixtures:
+      video_path: fixtures/video/lion_480p.mp4
+    matrix:
+      frames: [8]
+      width: [640]
+      max_tokens: [512]

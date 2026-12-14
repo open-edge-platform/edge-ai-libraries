@@ -1,0 +1,31 @@
+{
+  "status": "gateway_unavailable",
+  "generated_at": "2026-08-24 09:00:00",
+  "gateway_url": "http://127.0.0.1:3001/v1",
+  "preflight": {
+    "health_ok": false,
+    "health_detail": "ClientConnectorError: Connection refused",
+    "models_ok": false,
+    "models": [],
+    "models_detail": "ClientConnectorError: Connection refused",
+    "gateway_url": "http://127.0.0.1:3001/v1"
+  },
+  "matrix_runs": [
+    {
+      "scenario": "ocr_batch",
+      "rep": 1,
+      "cell": {"n_images": 1, "cpu_threads": 1},
+      "prompt_hash": "example00000000",
+      "ok": false,
+      "skipped": true,
+      "skip_reason": "gateway_unavailable",
+      "e2e_ms": null,
+      "first_content_ms": null,
+      "completion_tokens": null,
+      "tool_results": 0,
+      "error": "gateway_unavailable"
+    }
+  ],
+  "summary": {},
+  "note": "Matrix skipped — start Hermes gateway and re-run."
+}

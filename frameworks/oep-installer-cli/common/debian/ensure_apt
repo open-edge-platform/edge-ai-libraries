@@ -1,15 +1,18 @@
 
 # apt with apt update executed only once
 ensure_apt () {
-  while fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock >/dev/null 2>&1; do
-    echo "Waiting for apt/unattended-upgrades to finish..." 1>&2
-    sleep 5
-  done
+  if command -v fuser > /dev/null 2>&1; then
+    while ensure_sudo fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; do
+      echo "Waiting for apt/unattended-upgrades to finish..." 1>&2
+      sleep 5
+    done
+  fi
 
+  local lock_option="-o DPkg::Lock::Timeout=600"
   case "$1" in
   update)
     # apt-get update got executed only once unless -y is specified
-    [[ "$(ensure_prop get apt_update)" = "true" && " $* " != *" -y "* ]] || ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get "$@"
+    [[ "$(ensure_prop get apt_update)" = "true" && " $* " != *" -y "* ]] || ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $lock_option "$@"
     ensure_prop set apt_update true
     ;;
   autoremove|remove|purge)
@@ -26,14 +29,14 @@ ensure_apt () {
     if [ ${#package_list[*]} -gt 0 ]; then
       local valid_packages=($(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${package_list[@]}" 2>/dev/null | awk '$1!="not-installed"{print $2}'))
       if [ ${#valid_packages[*]} -gt 0 ]; then
-        ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $1 -y ${options[*]} ${valid_packages[*]}
+        ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $lock_option $1 -y ${options[*]} ${valid_packages[*]}
       fi
     fi
     ;;
   *)
     # apt-get update runs at least once on the system before apt-get install
     [ "$1" != "install" ] || [ "$(ensure_prop get apt_update)" = "true" ] || ensure_apt update -y
-    ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get -y "$@"
+    ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $lock_option -y "$@"
     ;;
   esac
 }

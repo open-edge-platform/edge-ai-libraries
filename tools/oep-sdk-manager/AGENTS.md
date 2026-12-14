@@ -25,11 +25,10 @@ OEP SDK Manager is a comprehensive development tool that streamlines discovering
 
 The Metro SDKs install Docker container images and clone `metro-ai-suite` plus their library dependencies.
 The UAV SDK clones `federal-and-aerospace-ai-suite`.
-Current source clones and the selector's `latest` installer commands use `main`.
-The 2026.3.0-rc1 selection uses the current installers, pinned to the RC1 component images.
-The 2026.1 and 2026.2 selections retain the original `edge-ai-suites` release URLs and installer filenames.
-The selector does not offer 2026.0.
-Supported hosts are Ubuntu 24.04 LTS and Ubuntu 26.04 LTS; container image OS tags are independent of the host version.
+The installer scripts define source refs, image versions, and supported hosts.
+The selector configuration defines available versions, installer URLs, and compatibility.
+Consult those files for current values instead of assuming a particular release.
+Container image OS tags are independent of the host version.
 
 ## Repository Structure
 
@@ -63,12 +62,11 @@ tools/oep-sdk-manager/
 
 ## Tech Stack
 
-- **Documentation**: Sphinx 8.2, pydata-sphinx-theme, MyST Markdown
+- **Documentation**: Sphinx, pydata-sphinx-theme, MyST Markdown
 - **Installer UI**: Vanilla HTML/CSS/JS (embedded via iframe in Sphinx output)
 - **Install Scripts**: Bash (strict mode: `set -euo pipefail`)
 - **Docker Images**: Each SDK defines its images array in the install script
-- **Source Repos**: GitHub repos (edge-ai-libraries, metro-ai-suite) cloned from `main`
-- **Source Branch**: `main` — Docker images are pinned to the latest available stable tags where possible
+- **Source Repos**: Each installer defines the repositories and refs it clones.
 - **Linting**: ShellCheck, markdownlint, doc8, pylint, black, yamllint, reuse (license), Trivy
 - **Build System**: GNU Make with Python virtualenv (provided by CI; `Makefile` and `requirements.txt` are gitignored)
 
@@ -123,6 +121,8 @@ markdownlint-cli2 "**/*.md"
 - One sentence per line for cleaner diffs
 - Images go in `images/` subdirectory next to the tutorial
 - Use `<!--hide_directive ... hide_directive-->` for Sphinx-only directives that should not render on GitHub
+- In `docs/user-guide/release-notes.md`, only the newest release section may contain the `**New**:` label.
+  When adding a new release, remove `**New**:` from all previous release sections; more than one occurrence breaks the docs CI pipeline.
 
 ### Installer UI (`docs/oep-sdk-manager-files/`)
 
@@ -161,6 +161,8 @@ Use the language-appropriate comment syntax (`#`, `//`, `/* */`).
 1. When updating Docker image versions in `scripts/`, also update the corresponding component lists in `docs/oep-sdk-manager-files/config.js`.
 2. Do not add gitignored build/config files (`Makefile`, `requirements.txt`, `VERSION`, `docconf/`, `docs/conf.py`, etc.) — those are managed by CI.
 3. Test install scripts with `--skip-images` for a dry-run validation.
+4. When updating release refs or image tags, verify they exist; if a requested ref is unavailable, ask before substituting a branch or another version.
+5. Preserve historical versions and unrelated links unless the requested change includes them.
 
 ## Test Suite
 

@@ -48,6 +48,13 @@ Before you begin, ensure that you have the following prerequisites:
       export TAG=latest
       ```
 
+      CPU is the default target. To use an Intel GPU, set the target and GPU device group before sourcing `setup.sh`:
+
+      ```bash
+      export TARGET_DEVICE=GPU
+      export GPU_GID="$(stat -c '%g' /dev/dri/renderD128)"
+      ```
+
       To run a **GATED MODEL** like Llama models, the user will need to pass their [huggingface token](https://huggingface.co/docs/hub/security-tokens#user-access-tokens). The user will need to request access to specific model by going to the respective model page on HuggingFace.
 
       _Go to [huggingface tokens page](https://huggingface.co/settings/tokens) to get your token._

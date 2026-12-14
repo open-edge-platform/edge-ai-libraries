@@ -1,0 +1,18 @@
+#!/bin/sh
+
+set -e
+
+#DEBHELPER#
+
+# Remove runtime state and the group on apt-get purge. logs/, .venv/, .env and
+# benchmark results are created after install so dpkg does not track them.
+if [ "$1" = purge ]; then
+	rm -rf /opt/intel/agentic-ai-sdv
+	# dpkg removes the conffiles themselves; drop the dirs if now empty.
+	# --ignore-fail-on-non-empty keeps oneAPI and other /opt/intel or
+	# /etc/intel tenants safe.
+	rmdir --ignore-fail-on-non-empty /etc/intel/agentic-ai-sdv 2>/dev/null || true
+	rmdir --ignore-fail-on-non-empty /etc/intel 2>/dev/null || true
+	rmdir --ignore-fail-on-non-empty /opt/intel 2>/dev/null || true
+	groupdel agentic-ai-sdv 2>/dev/null || true
+fi

@@ -155,8 +155,7 @@ Efficient data management and retrieval are crucial for AI performance
 and scalability. This group offers components for dataset curation,
 vector search, and document ingestion across multimodal data. 
 
-- [Vector Retriever (Milvus)](./microservices/visual-data-preparation-for-retrieval/milvus)
-  & [Visual Data Preparation (Milvus and Multimodal-dataprep)](./microservices/visual-data-preparation-for-retrieval/multimodal-dataprep)
+- [Visual Data Preparation (Multimodal-dataprep)](./microservices/visual-data-preparation-for-retrieval/multimodal-dataprep)
 
   High-performance vector similarity search and visual data indexing. 
 
@@ -245,7 +244,9 @@ Python) APIs for feature extraction and related primitives on Intel CPUs/GPUs.
   SIFT feature extraction and matching for Intel CPUs and GPUs, with OpenCL
   and SYCL backends, optional Python bindings, and OpenCV type adapters.
   Suited to image registration, localization, reconstruction, inspection,
-  and retrieval.
+  and retrieval. Robotics AI Suite packaging lives in
+  [robotics-ai-libraries/sift-extractor](./libraries/robotics-ai-libraries/sift-extractor)
+  and consumes this core without copying kernels.
 
 ### Robotics Libraries
 
@@ -265,6 +266,12 @@ advanced robotic workloads at the edge.
   Efficient ORB feature and descriptor extraction for visual
   SLAM, mapping, and tracking; designed for multicamera and GPU
   acceleration scenarios.
+
+- [SIFT Extractor (robotics wrapper)](./libraries/robotics-ai-libraries/sift-extractor)
+
+  ORB-aligned packaging of the horizontal SIFT core for Robotics AI Suite
+  consumers. Multi-camera extract API, OpenCV and OpenCV-free libraries,
+  Humble/Jammy and Jazzy/Noble debs. Descriptors are float L2 (not ORB Hamming).
 
 - [Point Cloud Library Optimized with Intel oneAPI DPC++](./libraries/robotics-ai-libraries/pcl)
 
@@ -349,6 +356,18 @@ architectures.
   Framework for Intel® platform enablement and streamlining
   edge AI application deployment across heterogeneous device platforms.
 
+### Agentic AI SDV
+
+An evaluation stack for running an agentic AI assistant on Intel platforms,
+fully on-premises. It combines local model inference, agent orchestration,
+benchmarking, and an end-to-end retail demonstration.
+
+- [Agentic AI SDV](./frameworks/agentic-ai-sdv)
+
+  Demo and evaluation environment with host provisioning, local vLLM or OVMS
+  inference, Hermes agent orchestration, benchmark tooling, and a simulated
+  point-of-sale application.
+
 
 ## AI Agent Skills
 
@@ -412,6 +431,8 @@ The **Edge AI Libraries** project is licensed under the [APACHE 2.0](./LICENSE) 
 | Dataset Management Framework (Datumaro) | [MIT License](https://github.com/open-edge-platform/datumaro/blob/develop/LICENSE) |
 | Intel® Geti™ | [Limited Edge Software Distribution License](https://github.com/open-edge-platform/geti/blob/develop/LICENSE) |
 | Deep Learning Streamer | [MIT License](https://github.com/open-edge-platform/dlstreamer/blob/main/LICENSE) |
+| Agentic AI SDV | [MIT License](./frameworks/agentic-ai-sdv/LICENSE) |
+| EtherCAT Masterstack | [GPL License](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/edge-control-libraries/fieldbus/ethercat-masterstack/COPYING)/ [LGPL License](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/edge-control-libraries/fieldbus/ethercat-masterstack/COPYING.LESSER)
 
 ## Intended Use
 

@@ -1,0 +1,5 @@
+01-host-installer/hermes-pinned.version /etc/intel/agentic-ai-sdv/
+02-local-inferencing/deploy.conf /etc/intel/agentic-ai-sdv/
+02-local-inferencing/deploy-ovms.conf /etc/intel/agentic-ai-sdv/
+02-local-inferencing/deploy-sglang.conf /etc/intel/agentic-ai-sdv/
+02-local-inferencing/hw-profiles.conf /etc/intel/agentic-ai-sdv/

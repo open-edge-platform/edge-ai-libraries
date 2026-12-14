@@ -21,7 +21,7 @@ debian_90_install_scenescape () {
     echo "Scenescape is installed." >&2
   else
     ensure_disk_size 300
-    ensure_ports_open install scenescape "${used_ports[@]}"
+    ensure_container_namespace install scenescape "${used_ports[@]/#/port:}"
 
     echo "@@STEP Cloning git repository"
     ensure_git_export "$workspace" "$version" "$repository"
@@ -40,10 +40,8 @@ debian_90_install_scenescape () {
 
 debian_90_start_scenescape () {
   configure_scenescape "$@"
-  ensure_ports_open start scenescape "${used_ports[@]}"
-
   cd "$workspace"
-  ensure_container_namespace start scenescape $(
+  ensure_container_namespace start scenescape "${used_ports[@]/#/port:}" $(
     find . \( -path ./tests -o -path ./tools -o -path ./kubernetes -o -name .git \) -prune -o \
        -type f \( -name 'compose*.y*ml' -o -name 'docker-compose*.y*ml' \) -print |
     while read -r f; do

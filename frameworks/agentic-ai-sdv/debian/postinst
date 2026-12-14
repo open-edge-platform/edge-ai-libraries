@@ -1,0 +1,30 @@
+#!/bin/sh
+
+set -e
+
+INSTALL_ROOT=/opt/intel/agentic-ai-sdv
+SDV_GROUP=agentic-ai-sdv
+
+# The orchestrators are designed to run as a normal user and write back into
+# their own tree: install.sh/benchmark.sh append to logs/, the demo stack
+# creates and rewrites 06-demo-retailer/.env in place, the benchmark harness
+# builds 03-benchmarking/.venv and drops results next to it, and
+# 02-local-inferencing caches the ze_peer binary plus docker-load tarballs
+# alongside its scripts. Hand those subtrees to a system group so operators
+# can be added to it instead of running the whole stack as root.
+#
+# 01-host-installer stays root-owned: its only mutable input is
+# hermes-pinned.version, which is a conffile under /etc/intel/agentic-ai-sdv.
+groupadd -f --system "$SDV_GROUP"
+
+for dir in logs 02-local-inferencing 03-benchmarking 06-demo-retailer; do
+    [ -d "$INSTALL_ROOT/$dir" ] || continue
+    # -h so the conffile symlinks are retargeted, not their /etc referents
+    chgrp -Rh "$SDV_GROUP" "$INSTALL_ROOT/$dir"
+    # chmod never alters symlink modes, so the conffiles keep their own perms
+    chmod -R g+w "$INSTALL_ROOT/$dir"
+    # setgid so files created at runtime stay in the group
+    find "$INSTALL_ROOT/$dir" -type d -exec chmod g+s {} +
+done
+
+#DEBHELPER#

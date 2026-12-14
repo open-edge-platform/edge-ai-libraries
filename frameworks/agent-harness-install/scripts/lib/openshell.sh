@@ -349,8 +349,7 @@ ensure_openshell_cli() {
         || error "Fresh managed OpenShell setup uses the local 'openshell' gateway."
     fi
     installer="$(mktemp)"
-    fetch_and_verify \
-      "https://raw.githubusercontent.com/NVIDIA/OpenShell/v${HARNESS_OPENSHELL_VERSION}/install.sh" \
+    fetch_and_verify "https://raw.githubusercontent.com/ai-openshell/openshell/v${HARNESS_OPENSHELL_VERSION}/install.sh" \
       "$installer" "OpenShell installer" "$HARNESS_OPENSHELL_INSTALL_SHA256"
     assert_shell_script "$installer" "OpenShell installer"
     atomic_write_file "$(ensure_state_dir)/openshell-owned" "$HARNESS_OPENSHELL_VERSION"
@@ -613,7 +612,9 @@ _install_openshell_agent() {
     --env "HERMES_HOME=/home/node/.hermes"
     --env "HARNESS_SANDBOX_ENDPOINT=http://host.openshell.internal:${HARNESS_IR_PORT}/v1")
   if [[ "$agent" == deepagents-code ]]; then
-    agent_env+=(--env "DEEPAGENTS_CODE_NO_UPDATE_CHECK=1")
+    # OpenShell 0.1.5 denies LangGraph's gRPC bind to IPv4-mapped loopback (::ffff:127.0.0.1); remove when fixed upstream.
+    agent_env+=(--env "DEEPAGENTS_CODE_NO_UPDATE_CHECK=1"
+      --env "FF_INMEM_CORE=false" --env "PYTHON_GRPC_BIND_HOST=::1")
   else
     agent_env+=(--env "OPENAI_API_KEY=not-needed")
   fi
@@ -775,6 +776,15 @@ JS
   error "Agent model configuration did not become ready for ${OPENSHELL_NAME}."
 }
 
+openshell_print_dcode_output() {
+  local output
+  output="$(printf '%s' "$1" | sed -E 's#(https?://)[^/@[:space:]]+@#\1[REDACTED]@#g')"
+  printf '%s\n' "${output:0:8192}"
+  if (( ${#output} > 8192 )); then
+    printf '[output truncated after 8192 characters]\n'
+  fi
+}
+
 onboard_openshell_agent() {
   openshell_load_profile
   openshell_assert_owned
@@ -808,17 +818,27 @@ onboard_openshell_agent() {
       printf '%s\n' "$hermes_response"
       ok "Sandboxed Hermes inference returned output; verify task effects separately."
     else
-      local dcode_response
-      dcode_response="$(openshell_agent_exec /usr/bin/env \
-        -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy \
-        HARNESS_DCODE_API_KEY=not-needed DEEPAGENTS_CODE_NO_UPDATE_CHECK=1 \
-        /home/node/.local/bin/dcode -n "Say hello briefly. Do not use any tools." \
-        --model "openai:${OPENSHELL_MODEL}" --no-interpreter)" \
-        || error "Sandboxed Deep Agents Code inference failed."
+      local dcode_response dcode_rc=0
+      local -a dcode_command=(
+        /usr/bin/env
+        -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u all_proxy
+        HARNESS_DCODE_API_KEY=not-needed DEEPAGENTS_CODE_NO_UPDATE_CHECK=1
+        /home/node/.local/bin/dcode -n "Say hello briefly. Do not use any tools."
+        --model "openai:${OPENSHELL_MODEL}" --no-interpreter
+      )
+      if dcode_response="$(openshell_agent_exec "${dcode_command[@]}" 2>&1)"; then
+        :
+      else
+        dcode_rc=$?
+      fi
+      if ((dcode_rc != 0)); then
+        openshell_print_dcode_output "$dcode_response" >&2
+        error "Sandboxed Deep Agents Code inference failed (exit ${dcode_rc})."
+      fi
       if [[ -z "${dcode_response//[[:space:]]/}" ]] || grep -q '^\[ERROR\]' <<<"$dcode_response"; then
         error "Sandboxed Deep Agents Code returned no successful inference output."
       fi
-      printf '%s\n' "$dcode_response"
+      openshell_print_dcode_output "$dcode_response"
       ok "Sandboxed Deep Agents Code inference returned output; verify task effects separately."
     fi
   fi

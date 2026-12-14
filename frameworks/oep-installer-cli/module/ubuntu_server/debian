@@ -1,0 +1,55 @@
+debian_28_install_ubuntu_server () {
+  if { ensure_apt_is_installed ubuntu-desktop || ensure_apt_is_installed ubuntu-desktop-minimal || ensure_apt_is_installed gdm3; } && [[ " $* " != *" --reinstall "* ]]; then
+    ensure_sudo systemctl set-default multi-user.target
+
+    if (
+      # No display manager running
+      systemctl is-active --quiet display-manager.service || exit 1
+      # Over SSH, stopping the GUI doesn't affect us
+      [[ -z "${SSH_CONNECTION:-}${SSH_TTY:-}" ]] || exit 1
+      # On a real text console (/dev/ttyN), stopping the GUI doesn't affect us
+      [[ "$(tty 2>/dev/null)" != /dev/tty[0-9]* ]] || exit 1
+      # Otherwise this is a pseudo-terminal while the GUI is up, most likely a desktop terminal
+      exit 0
+    ); then
+
+      # if reboot is scheduled, let it take care of switching to text mode
+      if [ "$(ensure_prop get reboot_requested)" = "true" ]; then
+        return 0
+      else
+        subcommand_setup
+
+        local delay=15
+        echo "@@ATTENTION @@BR"
+        echo "@@ATTENTION GRAPHICS SESSION SHUTTING DOWN"
+        echo "@@ATTENTION @@BR"
+        echo "@@ATTENTION Switching to ubuntu-server..."
+        echo "@@ATTENTION Re-login and run: $installer_name resume"
+        echo "@@ATTENTION @@BR"
+        echo "@@ATTENTION @@UNTIL +$delay Switching in %s "
+        echo "@@ATTENTION @@BR"
+        sleep $delay
+
+        if ! ensure_sudo systemctl --no-block isolate multi-user.target; then
+          echo "Failed to stop the graphical session. Switch to a console (Ctrl+Alt+F3) and run: $installer_name resume" >&2
+          return 3
+        fi
+        ensure_sudo chvt 1 || true
+        sleep infinity    # stop here. Let console reenter.
+      fi
+    fi
+
+    if systemctl is-active --quiet display-manager.service; then
+      ensure_sudo systemctl isolate multi-user.target   # SSH case: stop the GUI before apt
+    fi
+    ensure_apt  update
+    ensure_apt  install -y --no-install-recommends ubuntu-server
+    ensure_sudo apt-mark manual network-manager || true
+    ensure_sudo apt-mark manual wpasupplicant || true
+    ensure_apt purge -y --auto-remove ubuntu-desktop ubuntu-desktop-minimal gdm3
+  fi
+}
+
+debian_28_sbom_ubuntu_server () {
+  ensure_sbom_format pkg-list ubuntu-server -ubuntu-desktop -ubuntu-desktop-minimal -gdm3
+}

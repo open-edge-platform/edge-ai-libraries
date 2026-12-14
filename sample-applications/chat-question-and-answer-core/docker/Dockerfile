@@ -5,27 +5,37 @@ FROM python:3.11-slim AS python-base
 ARG UID=1000
 ARG GID=1000
 
-# Copy drivers and set execute permission on sh files
-COPY ./drivers/install_gpu_drivers.sh /tmp/drivers/install_gpu_drivers.sh
-RUN chmod +x /tmp/drivers/install_gpu_drivers.sh
+# Install the Intel GPU user-space stack: the compute-runtime Level Zero GPU driver and
+# OpenCL ICD, the graphics compiler (IGC) and gmmlib, from their GitHub releases.
+ARG GPU_COMPUTE_RUNTIME_VERSION="26.40.40196.8"
+ARG GPU_IGC_VERSION="2.42.6"
+ARG GPU_IGC_BUILD="23070"
+ARG GPU_GMMLIB_VERSION="22.10.2"
 
-# Install GPU drivers
-ARG INSTALL_DRIVER_VERSION="26.31.39395"
-
-RUN echo "Installing GPU drivers version $INSTALL_DRIVER_VERSION"; \
-    apt-get update && apt-get install -y --no-install-recommends ca-certificates libxml2; \
-    /tmp/drivers/install_gpu_drivers.sh; \
+RUN mkdir -p /tmp/gpu_deps && cd /tmp/gpu_deps && \
+    apt-get update && apt-get install -y --no-install-recommends libnuma1 ocl-icd-libopencl1 curl ca-certificates && \
+    curl -fL --retry 5 --retry-delay 5 --retry-all-errors -O https://github.com/intel/intel-graphics-compiler/releases/download/v${GPU_IGC_VERSION}/intel-igc-core-2_${GPU_IGC_VERSION}+${GPU_IGC_BUILD}_amd64.deb && \
+    curl -fL --retry 5 --retry-delay 5 --retry-all-errors -O https://github.com/intel/intel-graphics-compiler/releases/download/v${GPU_IGC_VERSION}/intel-igc-opencl-2_${GPU_IGC_VERSION}+${GPU_IGC_BUILD}_amd64.deb && \
+    curl -fL --retry 5 --retry-delay 5 --retry-all-errors -O https://github.com/intel/compute-runtime/releases/download/${GPU_COMPUTE_RUNTIME_VERSION}/intel-ocloc_${GPU_COMPUTE_RUNTIME_VERSION}-0_amd64.deb && \
+    curl -fL --retry 5 --retry-delay 5 --retry-all-errors -O https://github.com/intel/compute-runtime/releases/download/${GPU_COMPUTE_RUNTIME_VERSION}/intel-opencl-icd_${GPU_COMPUTE_RUNTIME_VERSION}-0_amd64.deb && \
+    curl -fL --retry 5 --retry-delay 5 --retry-all-errors -O https://github.com/intel/compute-runtime/releases/download/${GPU_COMPUTE_RUNTIME_VERSION}/libigdgmm12_${GPU_GMMLIB_VERSION}_amd64.deb && \
+    curl -fL --retry 5 --retry-delay 5 --retry-all-errors -O https://github.com/intel/compute-runtime/releases/download/${GPU_COMPUTE_RUNTIME_VERSION}/libze-intel-gpu1_${GPU_COMPUTE_RUNTIME_VERSION}-0_amd64.deb && \
+    dpkg -i ./*.deb && cd / && rm -Rf /tmp/gpu_deps && \
+    ldconfig && \
+    test -e /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1 && \
+    test -e /etc/OpenCL/vendors/intel.icd && \
+    apt-get purge -y curl && apt-get autoremove -y && \
     apt-get clean && \
-    rm -rf /tmp/drivers /var/lib/apt/lists/* /tmp/*
+    rm -rf /var/lib/apt/lists/*
 
 # Install the Intel NPU user-space stack: the NPU
 # driver/compiler/firmware plus the oneAPI Level Zero loader (libze1). The
 # loader is mandatory — without libze_loader.so.1 the NPU plugin cannot
 # enumerate the device. The final test fails the build if it is missing.
-ARG NPU_DRIVER_VERSION="1.38.0"
-ARG NPU_DRIVER_BUILD="v1.38.0.20260910-34487311128-ubuntu2404"
-ARG LEVEL_ZERO_VERSION="1.32.0-1~24.04~ppa1"
-ARG LEVEL_ZERO_PPA_SNAPSHOT="20260830T100000Z"
+ARG NPU_DRIVER_VERSION="1.39.1"
+ARG NPU_DRIVER_BUILD="v1.39.1.20261119-44517102376-ubuntu2404"
+ARG LEVEL_ZERO_VERSION="1.34.0-1~24.04~ppa1"
+ARG LEVEL_ZERO_PPA_SNAPSHOT="20261110T100000Z"
 
 RUN mkdir -p /tmp/npu_deps && cd /tmp/npu_deps \
     && echo "Installing Intel NPU driver version ${NPU_DRIVER_VERSION}" \

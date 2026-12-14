@@ -1,0 +1,20 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+# Nothing to compile: the payload is Bash orchestrators plus Python/Node
+# sub-projects that build inside containers at deploy time. `make build` only
+# validates that the payload is present and executable, so run it here rather
+# than letting dh invoke the Makefile's default goal.
+override_dh_auto_build:
+	$(MAKE) build
+
+# No test suite is wired into the package build; `make lint` (shellcheck) is
+# run separately so a clean checkout can build without shellcheck installed.
+override_dh_auto_test:
+
+override_dh_auto_install:
+	$(MAKE) DESTDIR=$$(pwd)/debian/agentic-ai-sdv PREFIX=/opt/intel install
+
+override_dh_builddeb:
+	dh_builddeb -- -Zxz

@@ -1,0 +1,4 @@
+enabled: true
+command: node
+args: []
+env: {}

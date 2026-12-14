@@ -1,0 +1,3 @@
+Work in the directory `{workspace_dir}`. It already contains the Python modules `telemetry.py`, `dashboard.py`, `trip_log.py` and `alerts.py`. Write any output files there.
+
+The helper `parse_can_frame` in `telemetry.py` is being renamed to `decode_can_frame`. Carry out the rename everywhere in the workspace: the definition, every import (including module-attribute access such as `telemetry.parse_can_frame`), every call, and every mention in comments, docstrings and string literals. When you are done, the old name must not appear in any file. Keep everything else exactly as it is — no behaviour, formatting or unrelated wording changes.

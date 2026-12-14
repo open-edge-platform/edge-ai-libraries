@@ -1,0 +1,41 @@
+Source: agentic-ai-sdv
+Maintainer: Cherng Xi Chia <cherng.xi.chia@intel.com>
+Section: misc
+Priority: optional
+Standards-Version: 1.0.0
+Build-Depends: debhelper-compat (= 12)
+
+Package: agentic-ai-sdv
+Architecture: all
+Depends: ${misc:Depends},
+ ca-certificates,
+ curl,
+ wget,
+ gnupg,
+ apt-transport-https,
+ git,
+ jq,
+ yq,
+ tmux,
+ podman,
+ podman-docker,
+ podman-compose,
+ uidmap,
+ slirp4netns,
+ passt,
+ fuse-overlayfs,
+ aardvark-dns,
+ linux-firmware,
+ tesseract-ocr,
+ python3,
+ python3-venv,
+ nodejs,
+ npm
+# Intel Level Zero UMD / OMIX. Not in the Ubuntu archive — agent-install-omix.sh
+# adds the Intel apt repos and installs these, so they cannot be hard Depends.
+Suggests: intel-omix, libze1, libze-intel-gpu1, xpu-smi
+Description: agentic AI evaluation stack for on-prem Intel platforms
+ Local LLM inference (vLLM or OVMS) on Intel GPUs with the Hermes agent
+ gateway layered on top, a benchmark harness, and the EdgeMart
+ point-of-sale sample demo. All stages are driven by a single
+ install.sh orchestrator.

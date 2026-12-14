@@ -1,0 +1,28 @@
+# These overrides are exceptions to rules used by Lintian
+
+# The stack ships as one self-contained tree under /opt because install.sh and
+# benchmark.sh derive every stage directory from their own location, and the
+# tree is mutated at runtime. Splitting it across /usr, /etc and /var would
+# break path resolution.
+agentic-ai-sdv: dir-or-file-in-opt [opt/intel/*]
+
+# /usr/bin entries are symlinks into that tree; usage lives behind
+# `agentic-ai-sdv --help` and in README.md, as in the reference package.
+agentic-ai-sdv: no-manual-page [usr/bin/agentic-ai-sdv]
+agentic-ai-sdv: no-manual-page [usr/bin/agentic-ai-sdv-benchmark]
+
+# postinst hands the runtime-writable subtrees to the agentic-ai-sdv group.
+# Recursive by necessity, but scoped to fixed paths under the install root.
+agentic-ai-sdv: recursive-privilege-change "chmod -R" [postinst:*]
+agentic-ai-sdv: recursive-privilege-change "find*chmod" [postinst:*]
+
+# Python modules run via `python -m bench.*` or an explicit interpreter; they
+# are not executables and match their mode in the source tree. The nginx
+# entrypoint script is made executable by the frontend image build.
+agentic-ai-sdv: script-not-executable [opt/intel/agentic-ai-sdv/03-benchmarking/*]
+agentic-ai-sdv: script-not-executable [opt/intel/agentic-ai-sdv/06-demo-retailer/frontend/docker-entrypoint.d/*]
+
+# The EdgeMart demo frontend references Google Fonts from its index.html. That
+# is pre-existing application behaviour, not something packaging introduces.
+# The tag's context is the matched <link> markup, so override the bare tag.
+agentic-ai-sdv: privacy-breach-generic

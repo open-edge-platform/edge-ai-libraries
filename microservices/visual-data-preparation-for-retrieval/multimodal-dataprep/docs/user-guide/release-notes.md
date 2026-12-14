@@ -22,6 +22,7 @@
 
 - **GPU driver install fails loudly:** the Dockerfile installs the Intel® GPU compute runtime `26.35.39758.10` (IGC `2.41.5`) directly instead of through `install_ubuntu_gpu_drivers.sh`, retries downloads, and fails the build if the Level Zero GPU driver or OpenCL ICD is missing. Versions are build arguments (`GPU_COMPUTE_RUNTIME_VERSION`, `GPU_IGC_VERSION`, `GPU_IGC_BUILD`, `GPU_GMMLIB_VERSION`).
 - Refreshed Python dependencies within the existing constraints to clear fixable image vulnerabilities.
+- Updated the bundled multimodal embedding dependency to use the stable `optimum-intel` `2.3.0` release.
 
 **Fixed**:
 

@@ -30,6 +30,20 @@ _FILE_URI_PREFIX = "file://"
 _DESTINATION_FILE_MODE = 0o640
 
 
+def _resolve_in_resources_dir(path: str) -> str | None:
+    """Normalize `path` and return it only if it falls inside
+    RESOURCES_BASE_DIR, otherwise return None. Uses os.path.realpath (pure
+    normalization) followed by a startswith containment check so static
+    analysis can recognize this as a sanitized path, rather than resolving
+    the raw untrusted value directly in a filesystem-access call.
+    """
+    base = os.path.realpath(str(RESOURCES_BASE_DIR)) + os.sep
+    resolved = os.path.realpath(path)
+    if not resolved.startswith(base):
+        return None
+    return resolved
+
+
 def validate_file_uri(uri: str | None) -> bool:
     """Return True if `uri` is not a file:// URI, or if it is one that resolves
     inside RESOURCES_BASE_DIR. Return False for any file:// URI that escapes it
@@ -39,13 +53,7 @@ def validate_file_uri(uri: str | None) -> bool:
         return True
 
     raw_path = uri[len(_FILE_URI_PREFIX):]
-    try:
-        resolved = pathlib.Path(raw_path).resolve()
-        base = RESOURCES_BASE_DIR.resolve()
-        resolved.relative_to(base)
-    except (ValueError, OSError):
-        return False
-    return True
+    return _resolve_in_resources_dir(raw_path) is not None
 
 
 def validate_file_path(path: str | None) -> bool:
@@ -54,13 +62,7 @@ def validate_file_path(path: str | None) -> bool:
     """
     if not path:
         return True
-    try:
-        resolved = pathlib.Path(path).resolve()
-        base = RESOURCES_BASE_DIR.resolve()
-        resolved.relative_to(base)
-    except (ValueError, OSError):
-        return False
-    return True
+    return _resolve_in_resources_dir(path) is not None
 
 
 def validate_source_destination(
@@ -93,10 +95,19 @@ def restrict_file_destination_permissions(
     meta = destination.metadata
     if (meta.type or "").lower() != "file" or not meta.path:
         return
+
+    safe_path = _resolve_in_resources_dir(meta.path)
+    if safe_path is None:
+        if logger is not None:
+            logger.warning(
+                "Refusing to restrict permissions on destination file outside allowed resources directory"
+            )
+        return
+
     try:
-        fd = os.open(meta.path, os.O_CREAT | os.O_WRONLY, _DESTINATION_FILE_MODE)
+        fd = os.open(safe_path, os.O_CREAT | os.O_WRONLY, _DESTINATION_FILE_MODE)
         os.close(fd)
-        os.chmod(meta.path, _DESTINATION_FILE_MODE)
+        os.chmod(safe_path, _DESTINATION_FILE_MODE)
     except OSError as e:
         if logger is not None:
             logger.warning("Could not restrict permissions on destination file: %s", e)
