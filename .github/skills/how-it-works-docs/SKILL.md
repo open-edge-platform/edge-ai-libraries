@@ -49,7 +49,8 @@ Use a diagram when a picture is faster to read than the text. Do not draw a diag
 
 **draw.io rules:**
 
-- Use the draw.io desktop app. Do not use the online version.
+- Use the draw.io desktop app. It is free and open source. Download it from the draw.io releases page on GitHub (`jgraph/drawio-desktop`). Do not use the online version, because it does not keep the OEP libraries and the export settings below.
+- If the user cannot install the app, use Mermaid (see below). Do not use the online version as a substitute.
 - Use the two Open Edge Platform shape libraries from the Docs Team: `OEP_diagram_library.xml` (text blocks, icons, arrows) and `OEP_diagram_library_img.xml` (fixed images, such as Intel badges). In draw.io, go to File > Open library.
 - Export: select the whole diagram. Go to File > Export as > SVG. Set Size to Diagram, Appearance to Automatic, and Include a copy of my diagram to Current page. Embed images and fonts. The SVG then works in light and dark mode and stays editable.
 - If you cannot run the app, write the diagram as Mermaid. Tell the user which diagrams to redraw in draw.io. Do not invent an image file.
