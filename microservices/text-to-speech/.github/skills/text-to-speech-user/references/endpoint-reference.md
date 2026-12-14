@@ -77,7 +77,7 @@ unavailable, not that synthesis is unhealthy. Series: `tts_time_to_first_audio_s
 `tts_requests_in_flight` (gauge). Labels: `model`, `device`, `precision`,
 `outcome`. Kokoro always runs on ONNX Runtime CPU, so its fixed weights are
 labelled `precision="default"` regardless of the configured `dtype`.
-Those legacy counters exclude caller-input rejections (400/422), client
+Those request counters exclude caller-input rejections (400/422), client
 disconnects and startup warm-up; 5xx and streams that fail after HTTP 200
 count as `error`. For new integrations use:
 

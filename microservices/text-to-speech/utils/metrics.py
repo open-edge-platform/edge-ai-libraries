@@ -3,7 +3,7 @@
 """Best-effort Prometheus metrics, exported on ``GET /metrics``.
 
 Native measurements are scoped to calls from speech endpoints, not startup
-warm-up. Keep the legacy HTTP measurements separate from the new timings.
+warm-up. Keep the request measurements separate from the backend timings.
 
 Labels are bounded: ``model`` and ``precision`` come from config, ``device``
 is the resolved inference device (``unknown`` if resolution never finished),
@@ -278,7 +278,7 @@ class SpeechRequestMetrics:
         if self._active or self._finished:
             return
         self._active = True
-        self._gauge = _update_legacy(IN_FLIGHT, "inc", self.device)
+        self._gauge = _update_request(IN_FLIGHT, "inc", self.device)
 
     def audio_ready(self) -> None:
         """Timestamp each encoded chunk, observing first-audio latency once."""
@@ -289,7 +289,7 @@ class SpeechRequestMetrics:
         if self._first_audio_seen:
             return
         self._first_audio_seen = True
-        _update_legacy(TIME_TO_FIRST_AUDIO, "observe", self.device, elapsed_s)
+        _update_request(TIME_TO_FIRST_AUDIO, "observe", self.device, elapsed_s)
 
     def ok(self, audio_duration_s: float, queue_wait_s: float | None = None) -> None:
         if self._finished:
@@ -300,20 +300,20 @@ class SpeechRequestMetrics:
             generate_s = time.perf_counter() - self.start
         self._record_outcome("ok")
         if not self._first_audio_seen:
-            _update_legacy(TIME_TO_FIRST_AUDIO, "observe", self.device, generate_s)
-        _update_legacy(GENERATE, "observe", self.device, generate_s)
+            _update_request(TIME_TO_FIRST_AUDIO, "observe", self.device, generate_s)
+        _update_request(GENERATE, "observe", self.device, generate_s)
         if math.isfinite(audio_duration_s) and audio_duration_s > 0:
-            _update_legacy(RTF, "observe", self.device, generate_s / audio_duration_s)
+            _update_request(RTF, "observe", self.device, generate_s / audio_duration_s)
         if _valid_queue_wait(queue_wait_s):
-            _update_legacy(QUEUE_WAIT, "observe", self.device, queue_wait_s)
-        _update_legacy(REQUESTS, "inc", self.device, outcome="ok")
+            _update_request(QUEUE_WAIT, "observe", self.device, queue_wait_s)
+        _update_request(REQUESTS, "inc", self.device, outcome="ok")
 
     def error(self) -> None:
         if self._finished:
             return
         self._finished = True
         self._record_outcome("error")
-        _update_legacy(REQUESTS, "inc", self.device, outcome="error")
+        _update_request(REQUESTS, "inc", self.device, outcome="error")
 
     def reject(self) -> None:
         """Caller-input rejection (HTTP 400 or its in-stream equivalent): not counted."""
@@ -394,7 +394,7 @@ def _update(metric, method, labels, *args):
         return None
 
 
-def _update_legacy(metric, method, device, *args, **extra):
+def _update_request(metric, method, device, *args, **extra):
     try:
         return _update(metric, method, {**_labels(device), **extra}, *args)
     except Exception:

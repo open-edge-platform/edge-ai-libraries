@@ -50,7 +50,7 @@ Text To Speech microservice.
 | Device support | Kokoro is CPU-only; SpeechT5 supports OpenVINO CPU/GPU. `NPU` is **accepted** as a config/request value but **non-functional for every model** — see `model-and-device-config.md` for the per-model failure behavior |
 | Known-broken models | **Qwen3-TTS** cannot run on any device (CPU/GPU/NPU) — fails at service startup due to a `qwen-tts`/`transformers` version conflict. **SpeechT5** has no working PyTorch runtime (`openvino` only). Do not recommend deploying either gap as if it works. |
 | Health check | `GET /health` → `{"status": "ok"}` |
-| Metrics | `GET /metrics` (Prometheus text); use the [KPI matrix](../../../docs/user-guide/api-reference.md#get-metrics) to distinguish legacy KPIs, synthesis mode, and native call timing. |
+| Metrics | `GET /metrics` (Prometheus text); use the [KPI matrix](../../../docs/user-guide/api-reference.md#get-metrics) to distinguish request KPIs, synthesis mode, and native call timing. |
 
 Scrape with `curl --noproxy '*' -fsS http://127.0.0.1:8011/metrics`.
 For `TEXT_TO_SPEECH_WORKERS` > 1, set `PROMETHEUS_MULTIPROC_DIR` to an empty
@@ -58,7 +58,7 @@ writable directory before startup. Counters and histograms aggregate; active
 gauges sum live workers. Scrape failures do not block synthesis. Check that
 Kokoro native samples say `onnxruntime`/`CPU`/`default` under all selectors.
 SpeechT5 emits one native call per request with the OpenVINO device and
-export precision. Do not infer native throughput from legacy RTF. Qwen3-TTS
+export precision. Do not infer native throughput from request RTF (`tts_rtf`). Qwen3-TTS
 and Parler-TTS cannot be validated with the stock image's dependencies.
 
 ## Reference Lookup

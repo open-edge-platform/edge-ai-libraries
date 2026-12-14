@@ -25,7 +25,7 @@ def _sample(name, **labels):
 
 
 class _Snapshot:
-    """Reads every legacy series once so tests can assert deltas."""
+    """Reads every request series once so tests can assert deltas."""
 
     SERIES = (
         ("ttfa_count", "tts_time_to_first_audio_seconds_count", {}),
@@ -109,11 +109,11 @@ class SpeechMetricsTests(unittest.TestCase):
             response = app.client.get("/metrics")
         self.assertEqual(response.status_code, 200)
         families = {f.name: f.samples for f in text_string_to_metric_families(response.text)}
-        legacy = (
+        request = (
             "tts_time_to_first_audio_seconds", "tts_generate_seconds", "tts_rtf",
             "tts_queue_wait_seconds", "tts_requests", "tts_requests_in_flight",
         )
-        for name in legacy:
+        for name in request:
             self.assertTrue(families.get(name), name)
         self.assertIn("tts_requests_total{", response.text)
         for name in (

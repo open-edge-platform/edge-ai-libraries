@@ -113,7 +113,7 @@ curl --noproxy '*' -fsS http://127.0.0.1:8011/metrics
 Use the port mapped by your deployment if it differs from the default.
 Send a successful speech request before checking for timing samples.
 
-### Legacy synthesis KPIs
+### Synthesis request KPIs
 
 | Series | Type | Meaning |
 | --- | --- | --- |
