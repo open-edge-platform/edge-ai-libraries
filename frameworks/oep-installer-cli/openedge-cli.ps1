@@ -389,6 +389,12 @@ function Get-RenderedCommonPaths {
             [void]$resolvedPaths.Add($item.FullName)
         }
     }
+    $licenseRoot = Join-Path $root 'license/windows'
+    if (Test-Path $licenseRoot) {
+        foreach ($item in @(Get-ChildItem -Path $licenseRoot -Filter '*.ps1' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            [void]$resolvedPaths.Add($item.FullName)
+        }
+    }
 
     return @($resolvedPaths)
 }
@@ -809,9 +815,19 @@ function SubcommandBootstrap {
     }
 
     $orderedScripts = @($selectedScripts.Keys | Sort-Object)
+    $requiresLicenses = $false
     foreach ($scriptFile in $orderedScripts) {
         $relativePath = $scriptFile.Substring($root.Length).TrimStart([char[]]@(92, 47))
         Write-Output ('==== bootstrapping {0} ====' -f $relativePath)
+        $tokens = $null
+        $parseErrors = $null
+        $sourceAst = [System.Management.Automation.Language.Parser]::ParseFile($scriptFile, [ref]$tokens, [ref]$parseErrors)
+        foreach ($statement in $sourceAst.EndBlock.Statements) {
+            if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $statement.Name -match '^Windows\d+License(.+)$') {
+                $licenseModule = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
+                if ($seenNames.ContainsKey($licenseModule)) { $requiresLicenses = $true; break }
+            }
+        }
     }
 
     if ($dryRun) {
@@ -840,7 +856,12 @@ function SubcommandBootstrap {
     }
     [void]$builder.Add('')
 
-    foreach ($commonPath in @(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath)) {
+    $commonPaths = @(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath)
+    if (-not $requiresLicenses) {
+        $licenseDirectory = [System.IO.Path]::GetFullPath((Join-Path $root 'license/windows'))
+        $commonPaths = @($commonPaths | Where-Object { [System.IO.Path]::GetDirectoryName($_) -ne $licenseDirectory })
+    }
+    foreach ($commonPath in $commonPaths) {
         foreach ($line in @(Get-Content -LiteralPath $commonPath)) {
             [void]$builder.Add($line)
         }
@@ -855,7 +876,7 @@ function SubcommandBootstrap {
     }
 
     $completionFunctionAsts = @{}
-    foreach ($sourcePath in @(@(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath) + $orderedScripts)) {
+    foreach ($sourcePath in @($commonPaths + $orderedScripts)) {
         $sourceTokens = $null
         $sourceErrors = $null
         $sourceAst = [System.Management.Automation.Language.Parser]::ParseFile($sourcePath, [ref]$sourceTokens, [ref]$sourceErrors)
