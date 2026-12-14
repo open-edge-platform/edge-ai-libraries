@@ -24,11 +24,6 @@
 # attachment or service name to resolve — address the host directly via
 # `host.docker.internal:${HOST_TELEGRAF_PORT:-9273}` (or `localhost:...` if
 # Prometheus also runs with host networking).
-# For the DEB package, Telegraf binds only to 127.0.0.1:9273: run Prometheus
-# on the host or with host networking and target 127.0.0.1:9273. A bridge
-# container cannot reach this loopback listener through host.docker.internal.
-# A host-local Prometheus can also target a container's published port at
-# 127.0.0.1:9273 (adjust for HOST_TELEGRAF_PORT).
 
 - job_name: metrics-manager
   # MM's :9273 endpoint already serves /metrics in Prometheus format.
@@ -40,12 +35,9 @@
   # sub-2s transients never reach Grafana. Over-scraping is safe: repeats are
   # rejected as duplicate timestamps, not stored as fabricated points.
   scrape_interval: 1s
-  scrape_timeout: 1s
-  honor_timestamps: true
-  track_timestamps_staleness: true
   static_configs:
     - targets:
-        - metrics-manager:9273
+        - host.docker.internal:9273
       labels:
         # Distinguishes MM-sourced series from any legacy exporter during the
         # TCMI -> Metrics Manager migration.
