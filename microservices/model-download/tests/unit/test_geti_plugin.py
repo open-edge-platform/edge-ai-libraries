@@ -23,9 +23,14 @@ def rest_client(monkeypatch):
     requests = []
     models = [{
         "id": "model-1", "name": "Vehicle Detector", "task": "detection",
-        "architecture": "YOLOX", "training_info": {"status": "successful"},
+        "architecture": "YOLOX", "training_info": {"status": "successful", "device": {"type": "cuda", "name": "GPU"}},
         "variants": [
-            {"id": "variant-fp16", "format": "openvino", "precision": "fp16"},
+            {"id": "variant-fp16", "format": "openvino", "precision": "fp16", "weights_size": 1024,
+             "optimal_confidence_threshold": 0.65,
+             "evaluations": [{"subset": "testing", "metrics": [
+                 {"name": "mAP", "value": 0.5, "primary": False},
+                 {"name": "mAP@0.5", "value": 0.8, "primary": True},
+             ]}]},
             {"id": "variant-int8", "format": "openvino", "precision": "int8"},
         ],
     }, {
@@ -42,7 +47,8 @@ def rest_client(monkeypatch):
         requests.append(request)
         assert "Authorization" not in request.headers
         if request.url.path == "/api/projects":
-            return httpx.Response(200, json=[{"id": "project-1", "name": "Vision"}])
+            return httpx.Response(200, json=[{"id": "project-1", "name": "Vision",
+                                              "task": {"task_type": "detection", "labels": [{"id": "l1", "name": "car"}]}}])
         if request.url.path == "/api/projects/project-1/models":
             return httpx.Response(200, json=models)
         for model in models:
@@ -95,6 +101,23 @@ async def test_list_models_applies_architecture_and_variant_filters(rest_client)
 
 
 @pytest.mark.asyncio
+async def test_list_models_includes_variant_and_model_metadata(rest_client):
+    plugin = GetiPlugin()
+    session = plugin._build_session({"GETI_HOST": "https://geti.test"})
+    result = await plugin._list_models_async(session, {"model_name": "vehicle"})
+
+    metadata = result["items"][0]["metadata"]
+    assert metadata["task_labels"] == ["car"]
+    assert metadata["training_device"] == "cuda"
+    fp16, int8 = metadata["variants"]
+    assert fp16["weights_size"] == 1024
+    assert fp16["optimal_confidence_threshold"] == 0.65
+    assert fp16["metrics"] == {"mAP": 0.5, "mAP@0.5": 0.8}
+    assert fp16["primary_metric"] == {"name": "mAP@0.5", "value": 0.8}
+    assert int8["metrics"] == {} and int8["primary_metric"] is None
+
+
+@pytest.mark.asyncio
 async def test_list_models_includes_training_status_and_models_without_variants(rest_client):
     plugin = GetiPlugin()
     session = plugin._build_session({"GETI_HOST": "https://geti.test"})
@@ -137,6 +160,129 @@ async def test_list_models_rejects_invalid_training_status_filter(rest_client, r
         await plugin._list_models_async(session, {"training_status": requested_training_status})
 
     assert not rest_client
+
+
+@pytest.fixture
+def filter_catalog(monkeypatch):
+    def variant(variant_id, fmt, precision, size, threshold, primary):
+        metrics = [] if primary is None else [{"name": "mAP@0.5", "value": primary, "primary": True}]
+        return {"id": variant_id, "format": fmt, "precision": precision, "weights_size": size,
+                "optimal_confidence_threshold": threshold,
+                "evaluations": [{"subset": "testing", "metrics": metrics}]}
+
+    models = [
+        {"id": "cpu-model", "name": "Cpu Model",
+         "training_info": {"status": "successful", "device": {"type": "cpu", "name": "CPU"}},
+         "variants": [variant("cpu-ov", "openvino", "fp16", 1000, 0.5, 0.6)]},
+        {"id": "gpu-model", "name": "Gpu Model",
+         "training_info": {"status": "successful", "device": {"type": "cuda", "name": "Tesla V100"}},
+         "variants": [variant("gpu-pt", "pytorch", "fp32", 5000, None, 0.9),
+                      variant("gpu-ov", "openvino", "fp16", 2000, 0.5750000000000001, 0.9)]},
+        {"id": "old-model", "name": "Old Model",
+         "training_info": {"status": "successful", "device": None},
+         "variants": [variant("old-ov", "openvino", "fp16", 3000, 0.8, None)]},
+    ]
+
+    async def get_projects(self, session, project_id=None):
+        return [{"id": "project-1", "name": "Vision", "project": {"task": {"task_type": "detection"}}}]
+
+    async def get_models(self, session, project_id):
+        return models
+
+    monkeypatch.setattr(GetiPlugin, "get_projects", get_projects)
+    monkeypatch.setattr(GetiPlugin, "_get_project_models", get_models)
+    plugin = GetiPlugin()
+    return plugin, plugin._build_session({"GETI_HOST": "https://geti.test"})
+
+
+def listed_variants(result):
+    return {item["metadata"]["model_id"]: [v["variant_id"] for v in item["metadata"]["variants"]]
+            for item in result["items"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requested,expected", [("CUDA", ["gpu-model"]), ("cpu", ["cpu-model"]), ("xpu", [])])
+async def test_list_models_filters_training_device(filter_catalog, requested, expected):
+    plugin, session = filter_catalog
+
+    result = await plugin._list_models_async(session, {"training_device": requested})
+
+    assert [item["metadata"]["model_id"] for item in result["items"]] == expected
+
+
+@pytest.mark.asyncio
+async def test_list_models_filters_variants_by_weights_size_range(filter_catalog):
+    plugin, session = filter_catalog
+
+    result = await plugin._list_models_async(session, {"weights_size": {"min": 1500, "max": 3000}})
+
+    assert listed_variants(result) == {"gpu-model": ["gpu-ov"], "old-model": ["old-ov"]}
+
+
+@pytest.mark.asyncio
+async def test_list_models_filters_exact_weights_size(filter_catalog):
+    plugin, session = filter_catalog
+
+    result = await plugin._list_models_async(session, {"weights_size": 5000})
+
+    assert listed_variants(result) == {"gpu-model": ["gpu-pt"]}
+
+
+@pytest.mark.asyncio
+async def test_list_models_filters_threshold_with_float_tolerance_and_skips_null(filter_catalog):
+    plugin, session = filter_catalog
+
+    result = await plugin._list_models_async(session, {"optimal_confidence_threshold": 0.575})
+
+    assert listed_variants(result) == {"gpu-model": ["gpu-ov"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("primary_filter,expected", [
+    ({"min": 0.8}, {"gpu-model": ["gpu-pt", "gpu-ov"]}),
+    ({"max": 0.7}, {"cpu-model": ["cpu-ov"]}),
+    (0.9, {"gpu-model": ["gpu-pt", "gpu-ov"]}),
+])
+async def test_list_models_filters_primary_metric_value(filter_catalog, primary_filter, expected):
+    plugin, session = filter_catalog
+
+    result = await plugin._list_models_async(session, {"primary_metric": primary_filter})
+
+    assert listed_variants(result) == expected
+
+
+@pytest.mark.asyncio
+async def test_list_models_combines_numeric_filters(filter_catalog):
+    plugin, session = filter_catalog
+
+    result = await plugin._list_models_async(session, {
+        "training_device": "cuda", "weights_size": {"max": 3000}, "primary_metric": {"min": 0.8},
+    })
+
+    assert listed_variants(result) == {"gpu-model": ["gpu-ov"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("filter_name,value,message", [
+    ("training_device", "gpu", "training_device must be one of"),
+    ("training_device", ["cpu"], "training_device must be one of"),
+    ("weights_size", 0, "weights_size must be a finite integer greater than or equal to 1"),
+    ("weights_size", -5, "weights_size must be a finite integer greater than or equal to 1"),
+    ("weights_size", 1500.5, "weights_size must be a finite integer"),
+    ("weights_size", True, "weights_size must be a finite integer"),
+    ("weights_size", "10", "weights_size must be a finite integer"),
+    ("weights_size", {"min": 5, "max": 1}, "'min' must not be greater than 'max'"),
+    ("weights_size", {}, "needs 'min' and/or 'max'"),
+    ("optimal_confidence_threshold", 1.5, "between 0 and 1"),
+    ("optimal_confidence_threshold", {"min": -0.1}, "between 0 and 1"),
+    ("primary_metric", {"name": "mAP@0.5", "min": 0.7}, "accepts only 'min' and 'max'"),
+    ("primary_metric", float("nan"), "primary_metric must be a finite number"),
+])
+async def test_list_models_rejects_invalid_new_filters(filter_catalog, filter_name, value, message):
+    plugin, session = filter_catalog
+
+    with pytest.raises(ValueError, match=message):
+        await plugin._list_models_async(session, {filter_name: value})
 
 
 @pytest.mark.asyncio
