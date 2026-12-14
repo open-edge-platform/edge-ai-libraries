@@ -18,10 +18,14 @@ import { Logger } from '../../utils/logs';
  * Preconditions:
  *   - VSS deployed in --summary mode (HOST_IP set in .env or via $env:HOST_IP)
  *   - At least one video previously summarised (for recent uploads test)
- *   - Test video present at fixtures/files/car-detection-60s.mp4
+ *   - Test video present at fixtures/files/parking-60s.mp4
+ *   - Headphone tests use fixtures/files/war-trailer-audio.mp4 (downloaded by global-setup)
  */
 
-const TEST_VIDEO_PATH = path.join(__dirname, '../../fixtures/files/car-detection-60s.mp4');
+const TEST_VIDEO_PATH = path.join(__dirname, '../../fixtures/files/parking-60s.mp4');
+
+// Headphone (audio transcript) tests need a video with an audio track.
+const AUDIO_VIDEO_PATH = path.join(__dirname, '../../fixtures/files/war-trailer-audio.mp4');
 
 const SUMMARY_TAG      = process.env.SUMMARY_TAG      || 'car';
 const CHUNK_DURATION   = parseInt(process.env.CHUNK_DURATION           || '30', 10);
@@ -37,10 +41,10 @@ const PROCESSING_TIMEOUT = parseInt(process.env.PROCESSING_TIMEOUT     || '30000
 async function createSummaryWithNewUpload(
   vssPage: VideoSummaryPage,
   logger: Logger,
-  options: { enableAudio?: boolean } = {}
+  options: { enableAudio?: boolean; videoPath?: string } = {}
 ) {
   await vssPage.openUploadDialog();
-  await vssPage.setVideoFile(TEST_VIDEO_PATH);
+  await vssPage.setVideoFile(options.videoPath ?? TEST_VIDEO_PATH);
   await vssPage.clickNext();                          // Step 1 → Step 2
   await vssPage.addTag(SUMMARY_TAG);
   await vssPage.setChunkDuration(CHUNK_DURATION);
@@ -176,7 +180,7 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
 
       // ── Step 2: Create summary with audio enabled ─────────────────────
       logger.info('Step 2: Create summary with audio transcript enabled');
-      await createSummaryWithNewUpload(vssPage, logger, { enableAudio: true });
+      await createSummaryWithNewUpload(vssPage, logger, { enableAudio: true, videoPath: AUDIO_VIDEO_PATH });
 
       // ── Step 3: Wait for chunks ───────────────────────────────────────
       logger.info('Step 3: Wait for chunk processing to complete');
@@ -227,7 +231,7 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
 
       // ── Step 2: Create summary with audio enabled ─────────────────────
       logger.info('Step 2: Create summary with audio transcript enabled');
-      await createSummaryWithNewUpload(vssPage, logger, { enableAudio: true });
+      await createSummaryWithNewUpload(vssPage, logger, { enableAudio: true, videoPath: AUDIO_VIDEO_PATH });
 
       // ── Step 3: Wait for full summary ────────────────────────────────
       logger.info('Step 3: Wait for summary generation to complete');
