@@ -50,14 +50,12 @@ jobs:
         restore-keys: |
           vss-models-${{ runner.os }}-
 
+    # User names default in run_search_summary_deploy.sh; only passwords are generated here.
     - name: Generate runtime secrets
       run: |
         {
-          echo "MINIO_ROOT_USER=minioadmin"
           echo "MINIO_ROOT_PASSWORD=$(openssl rand -base64 24)"
-          echo "POSTGRES_USER=postgres"
           echo "POSTGRES_PASSWORD=$(openssl rand -base64 24)"
-          echo "RABBITMQ_USER=rabbitmq"
           echo "RABBITMQ_PASSWORD=$(openssl rand -base64 24)"
         } >> "$GITHUB_ENV"
 
@@ -69,20 +67,18 @@ jobs:
     #     cd sample-applications/video-search-and-summarization/
     #     make deploy-dual
 
+    - name: Set up test virtual environment
+      run: |
+        cd sample-applications/video-search-and-summarization/tests/
+        python -m venv .venv
+        .venv/bin/pip install --quiet -r requirements.txt
+
     - name: Run search and summary deploy test
+      env:
+        SKIP_VENV_SETUP: "yes"
       run: |
         cd sample-applications/video-search-and-summarization/tests/
         bash run_search_summary_deploy.sh
-
-    - name: Functional test
-      run: |
-        cd sample-applications/video-search-and-summarization/tests/
-        mkdir -p reports
-        python -m venv .venv
-        .venv/bin/pip install --quiet -r requirements.txt
-        # One summary + one ingest are shared by all tests; no retries.
-        # The RTSP server (mediamtx + ffmpeg) is started by the test session.
-        HOST_IP="$(hostname -I | awk '{print $1}')" .venv/bin/python -m pytest -v
 
     - name: Upload test reports
       uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f

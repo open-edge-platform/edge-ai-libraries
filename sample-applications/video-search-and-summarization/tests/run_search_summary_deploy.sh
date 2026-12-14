@@ -12,6 +12,7 @@
 # User names default to minioadmin / postgres / rabbitmq if not exported.
 # Behind a proxy, export http(s)_proxy / HTTP(S)_PROXY before running.
 #
+# SKIP_VENV_SETUP=yes skips creating tests/.venv and installing requirements.
 # Optional overrides (environment): TAG, REGISTRY, REGISTRY_URL, PROJECT_NAME,
 # HEALTH_TIMEOUT (default 300), CONFIRM (default yes, skips clean-data prompt),
 # REPORTS_ROOT (default tests/reports; each run writes report-<date>-<time>/vss_deploy.log
@@ -90,8 +91,11 @@ if [ "${RUN_API_TESTS:-yes}" = "yes" ]; then
   echo "=============================================================="
   echo ">>> API tests against ${API_HOST}"
   echo "=============================================================="
-  [ -d "${VENV_DIR}" ] || python3 -m venv "${VENV_DIR}"
-  "${VENV_DIR}/bin/python" -m pip install --quiet -r "${TESTS_DIR}/requirements.txt"
+  # SKIP_VENV_SETUP=yes: caller (e.g. CI) already created the venv and installed requirements.
+  if [ "${SKIP_VENV_SETUP:-no}" != "yes" ]; then
+    [ -d "${VENV_DIR}" ] || python3 -m venv "${VENV_DIR}"
+    "${VENV_DIR}/bin/python" -m pip install --quiet -r "${TESTS_DIR}/requirements.txt"
+  fi
   cd "${TESTS_DIR}"
   # shellcheck disable=SC2086
   eval "\"${VENV_DIR}/bin/python\" -m pytest -v --host \"${API_HOST}\" ${API_TEST_ARGS:-}" || TEST_RC=1
