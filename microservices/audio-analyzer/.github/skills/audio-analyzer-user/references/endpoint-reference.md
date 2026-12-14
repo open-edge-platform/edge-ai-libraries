@@ -55,7 +55,7 @@ Use the paired `audio_analyzer_native_audio_seconds` and
 user audio; repeated preview work counts. Scrapes and startup warm-up are not
 counted.
 
-The legacy series below still measure only `POST /v1/audio/transcriptions`
+The upload series below measure only `POST /v1/audio/transcriptions`
 (with and without `stream=true`):
 
 - `audio_analyzer_inference_seconds` (histogram): time in the native

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Operation, stage and native compute telemetry, separate from the legacy upload KPIs."""
+"""Operation, stage and native compute telemetry, separate from the upload KPIs."""
 
 import asyncio
 import logging

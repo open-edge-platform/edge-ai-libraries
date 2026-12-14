@@ -181,8 +181,7 @@ network time.
 ### `GET /metrics`
 
 Scrape the service directly; no collector or metric storage is needed for
-transcription. The legacy upload metrics and `/v1/performance` are unchanged:
-do not mix legacy per-upload RTFx with the native per-call ratio.
+transcription. `/v1/performance` is unchanged. Do not mix per-upload RTFx with the native per-call ratio.
 
 ```bash
 curl --noproxy '*' -fsS http://127.0.0.1:8010/metrics | grep '^audio_analyzer_'

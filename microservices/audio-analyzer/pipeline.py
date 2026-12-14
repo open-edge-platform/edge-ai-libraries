@@ -51,7 +51,7 @@ class Pipeline:
                 caller then persists it with :meth:`append_precomputed`.
             request_stats: Per-request timing accumulator
                 (``utils.metrics.RequestStats``) for a counted request; passed
-                on to the ASR component. ``None`` disables legacy metrics.
+                on to the ASR component. ``None`` disables upload metrics.
             metrics_operation: Fixed operation and mode for native and stage
                 metrics. ``None`` leaves warm-ups and internal calls untracked.
         """

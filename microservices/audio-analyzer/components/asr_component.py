@@ -199,7 +199,7 @@ class ASRComponent(PipelineComponent):
 
         self.session_id = session_id
         # Per-request timing accumulator (utils.metrics.RequestStats), passed
-        # explicitly by Pipeline for legacy upload KPIs only.
+        # explicitly by Pipeline for upload KPIs only.
         self.request_stats = request_stats
         self.metrics_operation = metrics_operation
         self.decode_labels = None

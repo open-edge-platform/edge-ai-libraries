@@ -20,7 +20,7 @@ the counter). Values come from configuration only, never from request data.
 Recording is explicit: the endpoint creates a :class:`TranscriptionMetrics`,
 passes its :class:`RequestStats` through ``Pipeline`` to ``ASRComponent``, and
 finishes it once with one outcome. Warm-up, VSS, Realtime and NDJSON do not
-contribute to these legacy series. See ``utils.service_metrics`` for operation
+contribute to these upload series. See ``utils.service_metrics`` for operation
 and native compute telemetry. Metric failures never break a transcription.
 """
 

@@ -49,7 +49,7 @@ Audio Analyzer microservice.
 | ASR provider/device matrix | `openai`: CPU only · `whispercpp`: CPU only · `openvino`: CPU \| GPU \| NPU |
 | Health check | `GET /health` → `{"status": "ok"}` |
 | Debug endpoints | `GET /v1/model-info` (active model/provider/device), `GET /v1/performance` (last ASR call latency) — not in the published API reference |
-| Metrics | `GET /metrics` — legacy upload KPIs plus separate HTTP, VSS and Realtime operations, stages and native compute; see the API reference |
+| Metrics | `GET /metrics` — upload KPIs plus separate HTTP, VSS and Realtime operations, stages and native compute; see the API reference |
 | Test suites | Root-level `tests/*.py` (unmarked, no model weights/GPU needed) **and** tiered `tests/functional/` (`tier1`/`tier2`/`tier3`) — different invocations, see below |
 
 ## Reference Lookup
@@ -90,7 +90,7 @@ audio-analyzer/
 │   ├── config_loader.py        ← config.yaml + AUDIO_ANALYZER__ env merge
 │   ├── openvino_runtime_validation.py ← provider/device validation, NPU checks
 │   ├── latency_store.py        ← thread-safe last-call latency, backs /v1/performance
-│   ├── metrics.py              ← legacy per-upload KPIs
+│   ├── metrics.py              ← per-upload KPIs
 │   ├── service_metrics.py      ← operation, stage and native decode metrics
 │   ├── ensure_model.py / preload_models.py
 │   └── session_manager.py / storage_manager.py / session_state_manager.py

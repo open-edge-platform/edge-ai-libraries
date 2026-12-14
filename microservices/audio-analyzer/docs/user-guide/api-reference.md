@@ -36,7 +36,7 @@ Use the port mapped by your deployment if it differs from the default. Send
 a successful request before looking for timing samples. Scrapes do not count
 themselves, and an unavailable collector or scrape does not block requests.
 
-### Legacy upload KPIs
+### Upload KPIs
 
 These series still cover only `POST /v1/audio/transcriptions` (both buffered
 and SSE), not NDJSON, VSS, Realtime or startup warm-up.
@@ -139,7 +139,7 @@ sum(rate(audio_analyzer_native_inference_seconds_sum{pool="preview"}[5m]))
 ```
 
 This is audio processed per inference second, including repeated preview
-audio. It is not unique user audio throughput or the legacy per-upload RTFx.
+audio. It is not unique user audio throughput or the per-upload RTFx.
 
 ## `POST /v1/audio/transcriptions`
 

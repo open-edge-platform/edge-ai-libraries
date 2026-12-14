@@ -94,7 +94,7 @@ async def startup_event():
 
 @app.get("/metrics", include_in_schema=False)
 def prometheus_metrics():
-    """Expose legacy and whole-service metrics without counting the scrape."""
+    """Expose upload and whole-service metrics without counting the scrape."""
     try:
         return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
     except Exception:  # noqa: BLE001 - a broken collector must not affect service operations

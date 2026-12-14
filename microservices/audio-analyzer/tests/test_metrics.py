@@ -13,8 +13,8 @@ import main
 from utils import metrics, preload_models
 from utils.service_metrics import NativeDecode
 
-LEGACY_LABELS = {"model", "device", "precision"}
-# mode -> (operation, path, form data, counted by the legacy upload KPIs)
+UPLOAD_LABELS = {"model", "device", "precision"}
+# mode -> (operation, path, form data, counted by the upload KPIs)
 PATHS = {
     "buffered": ("upload", "/v1/audio/transcriptions", {}, True),
     "sse": ("upload", "/v1/audio/transcriptions", {"stream": "true"}, True),
@@ -72,16 +72,16 @@ def _sample(name, **labels):
 
 def _snapshot(mode):
     op = {"operation": PATHS[mode][0], "mode": mode}
-    legacy = metrics.default_labels()
+    upload = metrics.default_labels()
     return {
         "ok": _sample("operations_total", **op, outcome="ok", reason="response"),
         "late_error": _sample("operations_total", **op, outcome="error", reason="incomplete_response"),
         "rejected": _sample("operations_total", **op, outcome="rejected", reason="response"),
         "first_text": _sample("first_text_seconds_count", **op),
-        "legacy_ok": _sample("requests_total", **legacy, outcome="ok"),
-        "legacy_error": _sample("requests_total", **legacy, outcome="error"),
-        "legacy_inference": _sample("inference_seconds_count", **legacy),
-        "in_flight": _sample("operations_in_flight", **op) + _sample("requests_in_flight", **legacy),
+        "upload_ok": _sample("requests_total", **upload, outcome="ok"),
+        "upload_error": _sample("requests_total", **upload, outcome="error"),
+        "upload_inference": _sample("inference_seconds_count", **upload),
+        "in_flight": _sample("operations_in_flight", **op) + _sample("requests_in_flight", **upload),
     }
 
 
@@ -94,21 +94,21 @@ class MetricsTests(unittest.TestCase):
     def setUp(self):
         FakePipeline.fail_after_first_text = False
 
-    def test_scrape_keeps_legacy_series_and_labels_and_adds_new_families(self):
+    def test_scrape_keeps_upload_series_and_labels_and_adds_new_families(self):
         with _service() as client:
             self.assertEqual(_post(client, "buffered").status_code, 200)
             response = client.get("/metrics")
 
         self.assertEqual(response.status_code, 200)
         families = {f.name: f for f in text_string_to_metric_families(response.text)}
-        legacy = {
-            "audio_analyzer_inference_seconds": LEGACY_LABELS,
-            "audio_analyzer_audio_duration_seconds": LEGACY_LABELS,
-            "audio_analyzer_queue_wait_seconds": LEGACY_LABELS,
-            "audio_analyzer_requests": LEGACY_LABELS | {"outcome"},  # exposed as requests_total
-            "audio_analyzer_requests_in_flight": LEGACY_LABELS,
+        upload = {
+            "audio_analyzer_inference_seconds": UPLOAD_LABELS,
+            "audio_analyzer_audio_duration_seconds": UPLOAD_LABELS,
+            "audio_analyzer_queue_wait_seconds": UPLOAD_LABELS,
+            "audio_analyzer_requests": UPLOAD_LABELS | {"outcome"},  # exposed as requests_total
+            "audio_analyzer_requests_in_flight": UPLOAD_LABELS,
         }
-        for name, labels in legacy.items():
+        for name, labels in upload.items():
             with self.subTest(name=name):
                 self.assertEqual({k for s in families[name].samples for k in s.labels} - {"le"}, labels)
         for name in ("operations", "operations_in_flight", "operation_seconds", "first_text_seconds",
@@ -118,15 +118,15 @@ class MetricsTests(unittest.TestCase):
 
     def test_each_path_records_one_ok_operation(self):
         with _service() as client:
-            for mode, (_, _, _, legacy) in PATHS.items():
+            for mode, (_, _, _, counted) in PATHS.items():
                 with self.subTest(mode=mode):
                     before = _snapshot(mode)
                     self.assertEqual(_post(client, mode).status_code, 200)
                     expected = {"ok": 1}
                     if mode in ("sse", "ndjson"):
                         expected["first_text"] = 1
-                    if legacy:
-                        expected.update(legacy_ok=1, legacy_inference=1)
+                    if counted:
+                        expected.update(upload_ok=1, upload_inference=1)
                     self.assertEqual(_delta(before, mode), expected)
 
     def test_stream_failure_after_200_counts_as_error(self):
@@ -138,10 +138,10 @@ class MetricsTests(unittest.TestCase):
                     self.assertEqual(_post(client, mode).status_code, 200)
                     expected = {"late_error": 1, "first_text": 1}
                     if mode == "sse":
-                        expected["legacy_error"] = 1
+                        expected["upload_error"] = 1
                     self.assertEqual(_delta(before, mode), expected)
 
-    def test_caller_rejection_is_not_an_error_or_a_legacy_request(self):
+    def test_caller_rejection_is_not_an_error_or_an_upload_request(self):
         with _service() as client:
             before = _snapshot("buffered")
             self.assertEqual(_post(client, "buffered", response_format="xml").status_code, 400)
