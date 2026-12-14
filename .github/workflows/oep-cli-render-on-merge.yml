@@ -36,12 +36,13 @@ concurrency:
   group: oep-cli-render-${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   render:
     name: Regenerate rendered installers
+    permissions:
+      contents: write # push regenerated rendered/ files
     # Loop guard: never act on the bot's own render commit.
     if: >-
       github.actor != 'github-actions[bot]' &&
