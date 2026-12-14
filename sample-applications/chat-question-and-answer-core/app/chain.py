@@ -1,7 +1,7 @@
 from .config import config
 from .document import load_file_document
 from .logger import logger
-from . import metrics
+from . import metrics, service_metrics
 from .metrics import count_steps as _count_steps
 from .openvino_xpu import PromptTooLongError
 from langchain_classic.retrievers.contextual_compression import ContextualCompressionRetriever
@@ -141,7 +141,14 @@ def build_chain(retriever=None):
 
 def invoke_chain(chain, query: str) -> str:
     with _generation_lock:
-        return chain.invoke(query)
+        return _invoke_buffered(chain, query)
+
+
+def _invoke_buffered(chain, inputs):
+    callback = metrics.GenerationCallback(legacy=False)
+    if callback.generation_stats.native is None:
+        return chain.invoke(inputs)
+    return chain.invoke(inputs, config={"callbacks": [callback]})
 
 
 def _timed_retrieve(retriever, query: str):
@@ -151,19 +158,20 @@ def _timed_retrieve(retriever, query: str):
     ContextualCompressionRetriever does.
     """
 
-    start = time.perf_counter()
     if not isinstance(retriever, ContextualCompressionRetriever):
-        docs = retriever.invoke(query)
-        metrics.observe_since(metrics.RETRIEVAL_SECONDS, start)
+        with service_metrics.stage("retrieval") as attempt:
+            docs = retriever.invoke(query)
+        metrics.observe(metrics.RETRIEVAL_SECONDS, attempt.elapsed)
         return docs
 
-    docs = retriever.base_retriever.invoke(query)
-    metrics.observe_since(metrics.RETRIEVAL_SECONDS, start)
+    with service_metrics.stage("retrieval") as attempt:
+        docs = retriever.base_retriever.invoke(query)
+    metrics.observe(metrics.RETRIEVAL_SECONDS, attempt.elapsed)
     if not docs:
         return []
-    start = time.perf_counter()
-    docs = list(retriever.base_compressor.compress_documents(docs, query))
-    metrics.observe_since(metrics.RERANK_SECONDS, start)
+    with service_metrics.stage("rerank") as attempt:
+        docs = list(retriever.base_compressor.compress_documents(docs, query))
+    metrics.observe(metrics.RERANK_SECONDS, attempt.elapsed)
     return docs
 
 
@@ -217,17 +225,17 @@ def retrieve_documents(query: str):
         },
         search_type=config._SEARCH_METHOD,
     )
-    start = time.perf_counter()
-    candidates = base_retriever.invoke(query)
-    metrics.observe_since(metrics.RETRIEVAL_SECONDS, start)
+    with service_metrics.stage("retrieval") as attempt:
+        candidates = base_retriever.invoke(query)
+    metrics.observe(metrics.RETRIEVAL_SECONDS, attempt.elapsed)
 
     if not config._ENABLE_RERANK or not candidates:
         return list(candidates)
 
     reranker.top_n = config.RERANK_TOP_N
-    start = time.perf_counter()
-    reranked = reranker.compress_documents(candidates, query)
-    metrics.observe_since(metrics.RERANK_SECONDS, start)
+    with service_metrics.stage("rerank") as attempt:
+        reranked = reranker.compress_documents(candidates, query)
+    metrics.observe(metrics.RERANK_SECONDS, attempt.elapsed)
     results = []
     for doc in reranked:
         idx = doc.metadata.get("id")
@@ -397,10 +405,13 @@ def retrieval_query(query: str) -> str:
 
     with _generation_lock:
         try:
+            native = service_metrics.native_generation("retrieval_rewrite")
             if _is_genai():
-                generated = llm.generate_text(template.replace("{question}", query), max_new_tokens=64)
+                kwargs = {"stats": metrics.GenerationStats(native, legacy=False)} if native else {}
+                generated = llm.generate_text(template.replace("{question}", query), max_new_tokens=64, **kwargs)
             else:
-                out = llm.pipeline(
+                pipeline = service_metrics.measure_hf_forward(llm.pipeline, native)
+                out = pipeline(
                     template.replace("{question}", query),
                     max_new_tokens=64,
                     do_sample=False,
@@ -430,8 +441,8 @@ def answer_with_sources(query: str):
     wait = time.perf_counter()
     with _generation_lock:
         metrics.observe_since(metrics.QUEUE_WAIT_SECONDS, wait)
-        answer = build_answer_chain().invoke(
-            {"context": format_labelled_context(docs), "question": query}
+        answer = _invoke_buffered(
+            build_answer_chain(), {"context": format_labelled_context(docs), "question": query}
         )
 
     return answer, build_sources(docs)
@@ -468,7 +479,10 @@ def _generate(prompt_text: str, streamer, cancel: threading.Event, errors: list,
                         return cancel.is_set()
 
                 stats.start(engine=True)
-                llm.pipeline(
+                pipeline = service_metrics.measure_hf_forward(
+                    llm.pipeline, stats.native, stream_stats=stats, cancel=cancel,
+                )
+                pipeline(
                     prompt_text,
                     streamer=streamer,
                     stopping_criteria=StoppingCriteriaList([Cancelled()]),
@@ -501,7 +515,7 @@ async def stream_answer(prompt_text: str):
         streamer = TextIteratorStreamer(
             llm.pipeline.tokenizer, timeout=None, skip_prompt=True, skip_special_tokens=True
         )
-    stats = metrics.GenerationStats()
+    stats = metrics.GenerationStats(service_metrics.native_generation())
     if not _is_genai():
         _count_steps(streamer, stats)
     cancel = threading.Event()
@@ -597,18 +611,19 @@ def save_index() -> None:
     if not config.INDEX_DIR or vectorstore is None:
         return
 
-    os.makedirs(config.INDEX_DIR, exist_ok=True)
-    if not vectorstore.docstore._dict:
-        # Restart with no index, as without INDEX_DIR, rather than an empty one.
-        _remove(os.path.join(config.INDEX_DIR, FINGERPRINT_FILE))
-        _remove(os.path.join(config.INDEX_DIR, INDEX_FILE))
-        return
-    # Index first: a crash before the fingerprint is written leaves an index that is dropped at load.
-    _write_atomic(os.path.join(config.INDEX_DIR, INDEX_FILE), vectorstore.serialize_to_bytes())
-    _write_atomic(
-        os.path.join(config.INDEX_DIR, FINGERPRINT_FILE),
-        json.dumps(index_fingerprint(), sort_keys=True).encode(),
-    )
+    with service_metrics.stage("index_save"):
+        os.makedirs(config.INDEX_DIR, exist_ok=True)
+        if not vectorstore.docstore._dict:
+            # Restart with no index, as without INDEX_DIR, rather than an empty one.
+            _remove(os.path.join(config.INDEX_DIR, FINGERPRINT_FILE))
+            _remove(os.path.join(config.INDEX_DIR, INDEX_FILE))
+            return
+        # Index first: a crash before the fingerprint is written leaves an index that is dropped at load.
+        _write_atomic(os.path.join(config.INDEX_DIR, INDEX_FILE), vectorstore.serialize_to_bytes())
+        _write_atomic(
+            os.path.join(config.INDEX_DIR, FINGERPRINT_FILE),
+            json.dumps(index_fingerprint(), sort_keys=True).encode(),
+        )
 
 
 def load_index() -> None:
@@ -674,19 +689,23 @@ def create_faiss_vectordb(file_path: str = "", chunk_size=CHUNK_SIZE, chunk_over
     )
 
     # Load the document from the /tmp path and create embedding
-    docs = load_file_document(file_path)
+    with service_metrics.stage("extract"):
+        docs = load_file_document(file_path)
     splits = text_splitter.split_documents(docs)
 
     if not splits:
         logger.error("No text data from the document.")
         return False
 
-    doc_embedding = FAISS.from_documents(documents=splits, embedding=embedding)
+    with service_metrics.stage("embed_index_build"):
+        doc_embedding = FAISS.from_documents(documents=splits, embedding=embedding)
     if vectorstore == None:
         vectorstore = doc_embedding
     else:
         vectorstore.merge_from(doc_embedding)
 
+    # The in-memory index has changed even if optional persistence now fails.
+    service_metrics.indexed(len(splits))
     save_index()
 
     return True

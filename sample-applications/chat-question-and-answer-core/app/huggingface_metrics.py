@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-generation token instrumentation for LangChain's Hugging Face stream."""
+"""Per-generation instrumentation for the OpenVINO Hugging Face pipeline."""
 
 import threading
 
 from langchain_huggingface import HuggingFacePipeline as BaseHuggingFacePipeline
 
-from . import metrics
+from . import metrics, service_metrics
 
 
 class _MeasuredPipeline:
@@ -37,7 +37,10 @@ class _MeasuredPipeline:
             if cancel.is_set():
                 return
             self.stats.start(engine=True)
-            self.pipeline(
+            pipeline = service_metrics.measure_hf_forward(
+                self.pipeline, self.stats.native, stream_stats=self.stats, cancel=cancel,
+            )
+            pipeline(
                 streamer=streamer,
                 stopping_criteria=StoppingCriteriaList([*stopping_criteria, Cancelled()]),
                 **kwargs,
@@ -49,7 +52,15 @@ class _MeasuredPipeline:
 
 
 class HuggingFacePipeline(BaseHuggingFacePipeline):
-    """Keep upstream text streaming, but measure actual IDs before detokenization."""
+    """Keep upstream response behavior, but measure actual IDs before detokenization."""
+
+    def _generate(self, prompts, stop=None, run_manager=None, **kwargs):
+        stats = metrics.generation_stats(run_manager)
+        if stats is None or stats.native is None:
+            return super()._generate(prompts, stop=stop, run_manager=run_manager, **kwargs)
+        pipeline = service_metrics.measure_hf_forward(self.pipeline, stats.native)
+        local = self.model_copy(update={"pipeline": pipeline})
+        return BaseHuggingFacePipeline._generate(local, prompts, stop=stop, run_manager=run_manager, **kwargs)
 
     def _stream(self, prompt, stop=None, run_manager=None, **kwargs):
         stats = metrics.generation_stats(run_manager)

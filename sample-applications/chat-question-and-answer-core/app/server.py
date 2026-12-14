@@ -25,7 +25,7 @@ from .chain import (
     check_prompt_fits,
 )
 from .document import validate_document, save_document
-from . import metrics
+from . import metrics, service_metrics
 from .openvino_xpu import PromptTooLongError
 
 app = FastAPI(title="Chat Question and Answer Core", root_path="/v1/chatqna")
@@ -108,7 +108,11 @@ def get_metrics():
 
     if not metrics.AVAILABLE:
         raise HTTPException(status_code=503, detail="Prometheus metrics are unavailable.")
-    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    try:
+        return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    except Exception:
+        logger.warning("Prometheus metrics could not be collected.")
+        raise HTTPException(status_code=503, detail="Prometheus metrics are unavailable.") from None
 
 
 @app.get(
@@ -292,6 +296,7 @@ async def query_chat(request: ChatRequest):
         HHTTPException: If the input question text is empty or not provided, a HTTPStatus.UNPROCESSABLE_ENTITY is returned.
     """
 
+    service_metrics.set_chat_mode(request.stream)
     if not request.input or request.input == "":
         raise HTTPException(
             status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail="Question is required."
@@ -301,6 +306,7 @@ async def query_chat(request: ChatRequest):
 
     # Streams start with HTTP 200, so a question that cannot fit must be rejected up front.
     await run_in_threadpool(check_prompt_fits, request.input)
+    service_metrics.accept_chat()
 
     if config.RETURN_SOURCES:
         if not request.stream:
@@ -332,8 +338,13 @@ async def query_chat(request: ChatRequest):
         )
 
 
-# Counts each /chat request once: outcome, duration to the last byte, in-flight gauge.
-metrics.instrument_route(app, "/chat")
+metrics.instrument_route(app, "/chat", operation="chat")
+for method, path, operation in (
+    ("GET", "/documents", "documents_list"),
+    ("POST", "/documents", "documents_ingest"),
+    ("DELETE", "/documents", "documents_delete"),
+):
+    metrics.instrument_route(app, path, method, operation=operation, legacy=False)
 
 
 if __name__ == "__main__":

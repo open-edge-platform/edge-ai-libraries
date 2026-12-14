@@ -38,7 +38,7 @@ Examples in this guide assume Docker Compose default networking and ports from t
 | **Document Ingestion API**     | `GET /documents`, `POST /documents`, `DELETE /documents` | Document upload/listing/deletion for vector store management. |
 | **Device API (OpenVINO only)** | `GET /devices`, `GET /devices/{device}`                  | OpenVINO device discovery and device properties.              |
 | **Chat API**                   | `POST /chat`                                             | Question answering with streamed or non-streamed response.    |
-| **Metrics API**                | `GET /metrics`                                           | Prometheus metrics of `/chat` requests and LLM generation.    |
+| **Metrics API**                | `GET /metrics`                                           | Prometheus metrics for service operations, pipeline stages, and LLM generation. |
 
 > **Runtime note:**
 >
@@ -349,9 +349,9 @@ Returns Prometheus text from the service itself. Scrape the backend directly
 on port `8888` within the deployment network or use the gateway's
 `/v1/chatqna/metrics` route. Metrics Manager and other collectors are
 optional; startup and chat inference do not depend on a collector or send it
-any requests. On an older image without `/metrics`, or if this endpoint
-returns `503` because metric storage was unavailable at startup, check
-health and inference separately.
+any requests. If `/metrics` is absent on an older image or returns `503`
+because metric storage or collection is unavailable, check health and
+inference separately.
 
 Examples (use the URL reachable from your client):
 
@@ -360,17 +360,25 @@ curl --noproxy '*' -fsS http://127.0.0.1:8102/v1/chatqna/metrics  # default gate
 curl --noproxy '*' -fsS http://127.0.0.1:8888/metrics             # if the backend is exposed on loopback
 ```
 
-Complete a streamed `/chat` request before checking for TTFT or decode-rate
-observations; not every runtime or request path reports every series.
+For example, after a streamed request with `RETURN_SOURCES` off:
 
-Every series has the labels `model` (`LLM_MODEL_ID`), `device` (`LLM_DEVICE`) and `precision`
+```bash
+curl --noproxy '*' -fsSN http://127.0.0.1:8102/v1/chatqna/chat \
+  -H 'Content-Type: application/json' -d '{"input":"What is RAG?","stream":true}'
+curl --noproxy '*' -fsS http://127.0.0.1:8102/v1/chatqna/metrics |
+  grep -E '^chatqna_(operation_seconds_count|first_stream_text_seconds_count|native_tokens_total)\{'
+```
+
+#### Existing `/chat` metrics
+
+These series retain the labels `model` (`LLM_MODEL_ID`), `device` (`LLM_DEVICE`) and `precision`
 (LLM weight format: `int8` on CPU/GPU, `int4` on NPU, `unknown` with Ollama). Durations are in
 seconds.
 
 | Series | Type | Description |
 |---|---|---|
 | `chatqna_ttft_seconds` | histogram | LLM call start to the first generated token. Excludes retrieval and the generation-lock wait. Streamed answers only. |
-| `chatqna_queue_wait_seconds` | histogram | Wait for the LLM, from before to after acquiring its lock: the generation lock with `RETURN_SOURCES`, and with the LLM on NPU also the NPU lock (on every streamed path). Not observed with the LLM on CPU/GPU without `RETURN_SOURCES` (no lock there), or when the client leaves while waiting. |
+| `chatqna_queue_wait_seconds` | histogram | Wait for the LLM, from before to after acquiring its lock: the generation lock with `RETURN_SOURCES`, and with the LLM on NPU also the NPU lock (on every streamed path). Streamed answers only: not observed for buffered answers (which also wait for the generation lock; see `chatqna_operation_seconds`), for streams with the LLM on CPU/GPU without `RETURN_SOURCES` (no lock there), or when the client leaves while waiting. |
 | `chatqna_decode_tokens_per_second` | histogram | `(output tokens - 1) / (last token time - first token time)`, for streamed answers of at least 2 tokens. Tokens are counted with the model tokenizer (OpenVINO runtime only). |
 | `chatqna_request_seconds` | histogram | Successful `/chat` request, from request received to the last byte sent, including retrieval and queue wait. |
 | `chatqna_requests_total` | counter | `/chat` requests by `outcome`: `ok`, `error` (5xx response, or a failure before or after the stream starts), `timeout` (always `0`; the service has no request timeout). |
@@ -384,9 +392,9 @@ Notes:
 
 - Each `/chat` request is counted once. Rejected requests (`422`, `413`) and requests whose
   client disconnects before the last byte are not counted as `ok` or `error`.
-- Non-streamed `/chat` requests record request duration and outcome, but not TTFT, decode
-  rate or token counts. A successful non-streamed probe alone will leave those generation
-  histograms empty. Internal model warm-up calls bypass `/chat` and are not counted.
+- Non-streamed `/chat` requests do not add TTFT, decode-rate or token samples to these
+  existing series. Use the separate native generation series below for buffered work.
+  Internal model warm-up calls bypass `/chat` and are not counted.
 - TTFT, decode rate and token counts are recorded only for answers that completed. With the
   LLM on NPU they come from the OpenVINO GenAI performance metrics; decode rate requires
   raw first/last-token timestamps and is omitted when they are unavailable.
@@ -397,6 +405,51 @@ Notes:
   as `error`, not `ok`. Generation metrics are best-effort; the background recorder drops
   work instead of blocking inference if its bounded queue is full.
 - Histograms and counters are cumulative since the service started.
+
+#### Operation and pipeline metrics
+
+The new operation and stage series use `runtime` (`openvino` or `ollama`), `operation`,
+`mode` (`stream` or `buffered` for `/chat`; `unknown` before its body validates),
+and `sources` (`on` or `off`, from `RETURN_SOURCES`). Non-chat operations use `mode="na"`
+and `sources="na"`. No path parameters, queries, prompts, or filenames are labels.
+
+| HTTP route | `operation` |
+|---|---|
+| `POST /chat` | `chat` |
+| `GET`, `POST`, `DELETE /documents` | `documents_list`, `documents_ingest`, `documents_delete` |
+
+Only the operations above are counted. Filter to `operation="chat"` for chat dashboards.
+
+| Series | Type | Population and boundaries |
+|---|---|---|
+| `chatqna_operation_seconds` | histogram (seconds) | One terminal observation per matched request, from route entry to the last response body sent, observed failure, or termination. Use `_count` for totals by outcome: `ok`, `rejected` (4xx), `error` (5xx or exception, even after 200), `disconnected`, `cancelled`, or `incomplete`. |
+| `chatqna_first_stream_text_seconds` | histogram (seconds) | After chat input and prompt-size checks pass, until the ASGI send of the first nonempty answer text returns. Includes retrieval and queueing; excludes sources events and empty deltas. This is server-side readiness, not client receipt or model TTFT. Omitted for buffered or textless responses. |
+| `chatqna_stage_seconds` | histogram (seconds) | One observation per actual stage call, from entry to return or failure. `retrieval`: query embedding and search; `rerank`: configured reranker when there are candidates; neither is observed if skipped. `extract`: file loader; `embed_index_build`: chunk embedding and FAISS build; `index_save`: configured persistence, including removal of an emptied index. Completed stages use `ok`; raised failures use `error` or `cancelled`. |
+| `chatqna_indexed_items_total` | counter | One `unit="document"` per successful addition to the live index and `unit="chunk"` for each added chunk, by `runtime`. Failed optional persistence is a separate failure and does not undo successful in-memory indexing. Restoring a saved index is not new ingestion. |
+
+#### Native generation by response mode
+
+These series use `runtime`, `mode`, `sources`, configured `model`, `device`
+(resolved for OpenVINO; `unknown` for Ollama), and
+`purpose="answer"` or `purpose="retrieval_rewrite"`. A configured OpenVINO retrieval
+rewrite is separate from the answer and does not contribute to legacy generation metrics.
+Backend measurements may be recorded before a later response failure; they measure work,
+not delivered answers.
+
+| Series | OpenVINO CPU/GPU | OpenVINO GenAI (NPU) | Ollama |
+|---|---|---|---|
+| `chatqna_generation_attempt_seconds` | Generation pipeline forward call, including failure or cancellation. | `LLMPipeline.generate` call, excluding waits on dispatch and NPU locks. | Adapter call from LLM start to terminal callback, including any client/server overhead. |
+| `chatqna_native_tokens_total` | Actual prompt and generated IDs from the streamer or buffered decoder-only output. | Native input and generated token counts. | Terminal `prompt_eval_count` and `eval_count`. |
+| `chatqna_native_ttft_seconds` | Stream only: pipeline call to first generated ID. Buffered: unsupported. | Native TTFT when reported (ms to seconds), in either mode. | Unsupported; the adapter exposes no equivalent token timestamps. |
+| `chatqna_native_decode_tokens_per_second` | Stream only: `(output tokens − 1) / (last ID time − first ID time)`. Buffered: unsupported. | Same rate from native timestamps and tokens, only with at least two tokens and a positive first-to-last interval. | Unsupported. |
+| `chatqna_ollama_evaluation_seconds`, `chatqna_ollama_evaluation_tokens_per_second` | Not applicable. | Not applicable. | Terminal native `eval_duration` in seconds and `eval_count / eval_duration` when both are positive. This aggregate evaluation rate is not first-to-last decode throughput. |
+
+Token counters add direction (`input` or `output`). Attempt histograms add
+outcome (`ok`, `error`, or `cancelled` when signaled by the backend path).
+The Ollama adapter can expose terminal metadata in both modes because its existing
+buffered call aggregates Ollama results internally. No request is switched to streaming
+for measurement. Unknown fields are omitted, not re-created by tokenizing answer text,
+measuring text chunks as tokens, or reporting zeros.
 
 ### `GET /ollama-models` (Ollama runtime)
 

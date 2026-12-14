@@ -284,7 +284,7 @@ class GenAILLM(LLM):
         parts: List[str] = []
 
         def streamer(text: str):
-            if stats is not None and text:
+            if stats is not None and stats.legacy and text:
                 stats.step(engine=True)
             parts.append(text)
             if on_text is not None:
@@ -297,17 +297,29 @@ class GenAILLM(LLM):
         with self._lock:
             if cancel is not None and cancel.is_set():
                 return ""
-            if stats is not None:
+            if stats is not None and stats.legacy:
                 stats.queue_acquired(queued)
                 stats.start(engine=True)
-            result = self.ov_pipe.generate(prompt, generation_config, streamer)
+            native = stats.native if stats is not None else None
+            if native is None:
+                result = self.ov_pipe.generate(prompt, generation_config, streamer)
+            else:
+                with native.attempt() as attempt:
+                    result = self.ov_pipe.generate(prompt, generation_config, streamer)
+                    if cancel is not None and cancel.is_set():
+                        attempt.outcome = "cancelled"
 
-            if stats is not None:
-                stats.from_perf_metrics(getattr(result, "perf_metrics", None))
+        record_native = native is not None and attempt.outcome == "ok"
+        if stats is not None and (stats.legacy or record_native):
+            try:
+                perf = getattr(result, "perf_metrics", None)
+            except Exception:
+                perf = None
+            stats.from_perf_metrics(perf, record_native=record_native)
         return "".join(parts)
 
-    def generate_text(self, prompt: str, max_new_tokens: Optional[int] = None) -> str:
-        return self.stream_text(prompt, max_new_tokens=max_new_tokens)
+    def generate_text(self, prompt: str, max_new_tokens: Optional[int] = None, *, stats=None) -> str:
+        return self.stream_text(prompt, max_new_tokens=max_new_tokens, stats=stats)
 
     def _call(
         self,
@@ -318,7 +330,10 @@ class GenAILLM(LLM):
     ) -> str:
         if stop:
             raise ValueError("GenAILLM does not support stop sequences.")
-        return self.stream_text(prompt, on_text=run_manager.on_llm_new_token if run_manager else None)
+        return self.stream_text(
+            prompt, on_text=run_manager.on_llm_new_token if run_manager else None,
+            stats=generation_stats(run_manager),
+        )
 
     def _stream(
         self,

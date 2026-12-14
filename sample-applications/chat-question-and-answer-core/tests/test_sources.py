@@ -48,7 +48,7 @@ class FakeAnswerChain:
         self.chunks = chunks
         self.inputs = []
 
-    def invoke(self, inputs):
+    def invoke(self, inputs, config=None):
         self.inputs.append(inputs)
         return "".join(self.chunks)
 

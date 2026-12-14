@@ -21,7 +21,7 @@ Below, you'll find links to detailed documentation to help you get started, conf
 
 - **API Reference**
   - [API Reference](./docs/user-guide/api-reference.md): Comprehensive reference for the available REST API endpoints.
-  - [Prometheus metrics](./docs/user-guide/api-reference.md#get-metrics): Optional scraping of request and LLM generation performance.
+  - [Prometheus metrics](./docs/user-guide/api-reference.md#get-metrics): Optional scraping of service operations, retrieval and indexing stages, and LLM generation.
 
 - **Release Notes**
   - [Release Notes](./docs/user-guide/release-notes.md): Information on the latest updates, improvements, and bug fixes.
