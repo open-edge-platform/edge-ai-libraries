@@ -180,18 +180,25 @@ network time.
 
 ### `GET /metrics`
 
-Prometheus series for `POST /v1/audio/transcriptions` (per-request inference
-time, decoded audio duration, lock wait, outcomes, in-flight). Unlike
-`/v1/performance`, valid observations from successful requests accumulate
-across calls. Send a successful transcription, then scrape the service at
-its deployed port; no collector is required:
+Scrape the service directly; no collector or metric storage is needed for
+transcription. The legacy upload metrics and `/v1/performance` are unchanged:
+do not mix legacy per-upload RTFx with the native per-call ratio.
 
 ```bash
 curl --noproxy '*' -fsS http://127.0.0.1:8010/metrics | grep '^audio_analyzer_'
 ```
 
-Series and counting rules are in `docs/user-guide/api-reference.md`; tests
-are in `tests/test_metrics.py`.
+Use `operations_total` for terminal outcomes, `operations_in_flight` for
+active work, `operation_seconds` for completion and `first_text_seconds`
+for the first nonempty SSE/NDJSON text sent. Uploads are grouped by mode,
+VSS by `file`/`minio`, and Realtime by operation and mode. `stage_seconds`
+times MinIO download/upload, preview join, diarization and sentiment calls.
+`native_decode_attempts_total` with the paired `native_audio_seconds` and
+`native_inference_seconds` histograms covers native recognition; unsupported
+measurements are absent, not zero. See
+`docs/user-guide/api-reference.md#get-metrics`. Tests: `tests/test_metrics.py`
+(upload/VSS paths, `/metrics` series) and `tests/test_streaming_endpoints.py`
+(Realtime).
 
 ---
 

@@ -1,11 +1,11 @@
 import os
 import logging
 import math
-from time import perf_counter
 from typing import Dict, Any, List
 
 from components.asr.base_asr import BaseASR
 from utils.config_loader import config
+from utils.service_metrics import NativeDecode
 
 logger = logging.getLogger(__name__)
 
@@ -170,9 +170,8 @@ class WhisperCpp(BaseASR):
             transcribe_kwargs["language"] = language
         detected_language = language
 
-        started = perf_counter()
-        segments_raw = self.model.transcribe(audio_path, **transcribe_kwargs)
-        inference_s = perf_counter() - started
+        with NativeDecode() as decode:
+            segments_raw = self.model.transcribe(audio_path, **transcribe_kwargs)
 
         segments: List[Dict[str, Any]] = []
         dropped = 0
@@ -220,7 +219,7 @@ class WhisperCpp(BaseASR):
             "text": final_text,
             "segments": segments,
             "language": detected_language,
-            "timings": {"inference_s": inference_s},
+            "timings": {"inference_s": decode.inference_s},
             "meta": {
                 "model": self.model_name,
                 "temperature": temperature,

@@ -33,10 +33,13 @@ curl --noproxy '*' -fsS http://127.0.0.1:8010/metrics
 ```
 
 Use the port mapped by your deployment if it differs from the default. Send
-one successful request before scraping for timing samples. Only
-`POST /v1/audio/transcriptions` is measured, with and without `stream=true`.
-VSS routes, `POST /v1/audio/transcriptions/stream`, `WS /v1/realtime` and the
-startup warm-up are not counted.
+a successful request before looking for timing samples. Scrapes do not count
+themselves, and an unavailable collector or scrape does not block requests.
+
+### Legacy upload KPIs
+
+These series still cover only `POST /v1/audio/transcriptions` (both buffered
+and SSE), not NDJSON, VSS, Realtime or startup warm-up.
 
 | Series                                  | Type      | Meaning                                                                             |
 | --------------------------------------- | --------- | ----------------------------------------------------------------------------------- |
@@ -74,6 +77,69 @@ example `CPU`, `GPU`, `NPU`), `precision` (configured `weight_format`, or
   not zero, for `whispercpp` and `funasr`.
 - Values are cumulative since the process started.
 - `GET /v1/performance` is unchanged and still reports only the last ASR call.
+
+### Operation and stage metrics
+
+All names in the following tables carry the `audio_analyzer_` prefix.
+
+| Series | Type and unit | Population and boundaries |
+|---|---|---|
+| `operations_total` | Counter, operations | One terminal outcome per HTTP request, accepted Realtime connection, preview or commit. Labels: `operation`, `mode`, `outcome`, `reason`. |
+| `operations_in_flight` | Gauge, operations | Active operations by `operation` and `mode`. |
+| `operation_seconds` | Histogram, seconds | HTTP route entry through the successful final ASGI body send, or request unwind on error/disconnect; includes validation, persistence and server-side delivery. Realtime connections: accept through close/disconnect and cleanup. Previews and commits: dispatch or trigger through successful nonempty preview/final transcript send only. |
+| `first_text_seconds` | Histogram, seconds | For SSE and NDJSON only: validation passed to the successful send of the first nonempty text delta/chunk. Empty streams or streams interrupted before that send do not have a sample. |
+| `stage_seconds` | Histogram, seconds | One observation per actual stage call: MinIO download/upload, Realtime in-flight preview join, diarization or sentiment. Labels: `operation`, `mode`, `stage`, `outcome`. No samples for unused stages. |
+
+| Operation | Mode | Routes or events |
+|---|---|---|
+| `upload` | `buffered`, `sse`, `ndjson` | `/v1/audio/transcriptions` (buffered includes JSON, text and subtitles); `/v1/audio/transcriptions/stream` (NDJSON). |
+| `vss_transcription` | `file`, `minio` | `/transcriptions` and `/api/v1/transcriptions` share the same operation. Local persistence and MinIO delivery are part of the operation; a failed write/upload does not remove previously observed decode work. |
+| `realtime_connection` | `websocket` | `/v1/realtime` connections. Session updates and buffer clears are not measured. |
+| `realtime_preview` | `trailing`, `full` | Preview requests classified by effective mode, not the unvalidated `full` flag. |
+| `realtime_commit` | `manual`, `vad`, `max_duration`, `session_close` | Explicit commits, server VAD, safety limit and close flush. The `_low_latency` suffix identifies the effective low-latency path. |
+
+HTTP uploads initially use `unresolved` when their mode cannot yet be
+determined (e.g. validation fails before form binding). HTTP errors include
+late stream errors after HTTP 200; incomplete streams are not successes.
+Successful Realtime reuse is `reused` (`cached_preview` or `joined_preview`);
+an empty result without reuse is `empty`, and `silence` identifies a
+hinted no-decode path. Skipped, superseded, cancelled and failed work has no
+Realtime text latency observation. Text and completion latency measure
+server-side sends, not client receipt or model time-to-first-token.
+
+### Native ASR compute metrics
+
+These series describe actual native calls on all transcription paths, even
+when the transcript is later discarded or not delivered. The labels are
+`operation`, `mode`, `pool` (`preview`/`final`), `provider`, `runtime`, `model`,
+`device` and `precision`. They use configured or resolved backend values,
+never client identifiers, file paths or text. Warm-up, cached results and
+other no-decode paths create no native samples.
+
+| Series | Type and unit | Population and boundaries |
+|---|---|---|
+| `native_decode_attempts_total` | Counter, calls | Native call returns or raises, with `outcome=ok` or `error`. Preparation failures before invocation are not attempts. A native error can coexist with a successful operation (for example a failed preview followed by a successful final decode). |
+| `native_inference_seconds` + `native_audio_seconds` | Paired histograms, seconds | One native timing and one input-audio timing for the same successful call. When actual audio length is unavailable, the pair is absent, not zero. |
+| `native_decode_queue_seconds` | Histogram, seconds | Measured backend lock acquisition time per attempt for OpenAI Whisper and both OpenVINO Whisper runtimes, including failed attempts. Not applicable to whisper.cpp or FunASR. Realtime preview joins are a separate operation stage, not backend lock wait. |
+
+OpenVINO GenAI Whisper times `generate()` with its decoded input samples;
+legacy OpenVINO times its encoder/decoder loop and reports input capped at
+the model window, excluding synthetic padding. File-based OpenAI Whisper,
+whisper.cpp and FunASR Paraformer use the prepared PCM WAV length. Their native
+time includes work done inside `transcribe()` or `generate()`, including
+internal audio loading and any built-in VAD or punctuation; backend-internal
+speech-frame counts are not exposed. The stage metrics are independent of ASR.
+
+Use the same label filters on both halves of compute RTFx, for example:
+
+```promql
+sum(rate(audio_analyzer_native_audio_seconds_sum{pool="preview"}[5m]))
+/
+sum(rate(audio_analyzer_native_inference_seconds_sum{pool="preview"}[5m]))
+```
+
+This is audio processed per inference second, including repeated preview
+audio. It is not unique user audio throughput or the legacy per-upload RTFx.
 
 ## `POST /v1/audio/transcriptions`
 

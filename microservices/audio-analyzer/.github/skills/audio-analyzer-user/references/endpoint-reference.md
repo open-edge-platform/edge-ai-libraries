@@ -44,9 +44,19 @@ Use the deployed port and make a successful transcription before checking for
 timing samples. If `/metrics` is absent on an older image, report the metrics
 as unavailable, not a transcription failure.
 
-Only `POST /v1/audio/transcriptions` is measured (with and without
-`stream=true`); VSS routes, `/v1/audio/transcriptions/stream`, `/v1/realtime`
-and the startup warm-up are not counted.
+Operation metrics distinguish buffered, SSE and NDJSON uploads, VSS file
+and MinIO delivery, and Realtime sessions, previews and commits.
+`audio_analyzer_operation_seconds` measures through server-side completion;
+`audio_analyzer_first_text_seconds` measures from accepted SSE/NDJSON upload
+to the first nonempty text frame sent. Neither measures client receipt.
+Realtime reuse, silence and dropped previews can finish without a decode.
+Use the paired `audio_analyzer_native_audio_seconds` and
+`audio_analyzer_native_inference_seconds` to measure compute, not unique
+user audio; repeated preview work counts. Scrapes and startup warm-up are not
+counted.
+
+The legacy series below still measure only `POST /v1/audio/transcriptions`
+(with and without `stream=true`):
 
 - `audio_analyzer_inference_seconds` (histogram): time in the native
   recognition calls, summed over chunks, for OpenVINO Whisper (both
@@ -56,8 +66,9 @@ and the startup warm-up are not counted.
 - `audio_analyzer_queue_wait_seconds` (histogram): wait for the backend lock
   (`openvino`, `openai` providers only; absent does not mean zero).
 - `audio_analyzer_requests_total{outcome}` (counter): `ok`, `error`, `timeout`
-  (always `0`, no timeout is enforced). 4xx rejections and client disconnects
-  are not counted; a stream that fails after HTTP 200 is `error`.
+  (always `0`, no timeout is enforced). 4xx rejections and streams the client
+  leaves before `[DONE]` are not counted; a stream that fails after HTTP 200
+  is `error`.
 - `audio_analyzer_requests_in_flight` (gauge).
 
 Labels: `model`, `device`, `precision` (`weight_format` or `default`),

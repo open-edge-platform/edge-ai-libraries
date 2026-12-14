@@ -52,7 +52,7 @@ mode for their use case.
 | Incremental, OpenAI SDK-compatible | `POST /v1/audio/transcriptions` with `stream=true` | SSE: `transcript.text.delta` → `transcript.text.done` → `[DONE]` |
 | Incremental, custom client | `POST /v1/audio/transcriptions/stream` | NDJSON: `transcription.chunk` → `transcription.completed` |
 | Live, open-ended audio feed | `WS /v1/realtime?intent=transcription` | Bidirectional PCM16 JSON events, server-side VAD |
-| Inspect transcription performance | `GET /metrics` | Prometheus metrics for `POST /v1/audio/transcriptions`; see [endpoint reference](./references/endpoint-reference.md#get-metrics) |
+| Inspect transcription performance | `GET /metrics` | Prometheus metrics for upload, VSS and Realtime; see [endpoint reference](./references/endpoint-reference.md#get-metrics) |
 
 Default base URL: `http://127.0.0.1:8010` (container/standalone default).
 

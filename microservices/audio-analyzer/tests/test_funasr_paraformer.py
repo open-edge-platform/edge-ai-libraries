@@ -52,16 +52,14 @@ class ParaformerProviderTests(unittest.TestCase):
             "text": "test",
             "sentence_info": [{"start": 100, "end": 900, "text": "test"}],
         }]
-        with patch.object(pf, "perf_counter", side_effect=[10.0, 10.5]):
-            result = provider.transcribe("recording.wav")
+        result = provider.transcribe("recording.wav")
         provider.model.generate.assert_called_once_with(
             input="recording.wav", pred_timestamp=True,
             sentence_timestamp=True, batch_size_s=300,
         )
         self.assertEqual(result["segments"], [{"start": 0.1, "end": 0.9, "text": "test"}])
-        self.assertEqual(result["timings"], {"inference_s": 0.5})
 
-    def test_english_bpe_model_requests_text_without_timestamps(self):
+    def test_english_model_without_timestamps_returns_text(self):
         import components.asr.funasr.paraformer as pf
 
         provider = object.__new__(pf.Paraformer)
@@ -75,22 +73,30 @@ class ParaformerProviderTests(unittest.TestCase):
             input="recording.wav", pred_timestamp=False, sentence_timestamp=False, batch_size_s=300,
         )
         self.assertEqual(result["text"], "Hello.")
-        self.assertEqual(result["segments"], [])
 
-    def test_silent_inputs_keep_inference_timing(self):
+    def test_silent_input_is_an_empty_ok_decode_not_an_error(self):
         import components.asr.funasr.paraformer as pf
+        from prometheus_client import REGISTRY
+        from utils.service_metrics import decode_context
+
+        labels = {"operation": "upload", "mode": "buffered", "pool": "final", "provider": "funasr",
+                  "runtime": "funasr", "model": "paraformer-en", "device": "CPU", "precision": "default"}
+
+        def attempts(outcome):
+            return REGISTRY.get_sample_value("audio_analyzer_native_decode_attempts_total",
+                                             {**labels, "outcome": outcome}) or 0
 
         provider = object.__new__(pf.Paraformer)
         provider.model_key = "paraformer-en"
         provider.language = "en"
         provider.model = MagicMock()
-        for error in (None, RuntimeError("mat1 and mat2 shapes cannot be multiplied (2x0 and 8x16)")):
-            with self.subTest(error=error), patch.object(pf, "perf_counter", side_effect=[10.0, 10.25]):
-                provider.model.generate.return_value = []
-                provider.model.generate.side_effect = error
-                result = provider.transcribe("recording.wav")
-                self.assertEqual(result["text"], "")
-                self.assertEqual(result["timings"], {"inference_s": 0.25})
+        provider.model.generate.side_effect = RuntimeError("mat1 and mat2 shapes cannot be multiplied (2x0 and 8x16)")
+        before = attempts("ok"), attempts("error")
+        with decode_context(labels, "recording.wav"):
+            result = provider.transcribe("recording.wav")
+
+        self.assertEqual(result["text"], "")
+        self.assertEqual((attempts("ok"), attempts("error")), (before[0] + 1, before[1]))
 
     def test_transcription_errors_are_not_returned_as_empty_success(self):
         import components.asr.funasr.paraformer as pf

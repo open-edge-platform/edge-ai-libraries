@@ -5,6 +5,7 @@ from components.base_component import PipelineComponent
 import os
 from utils.config_loader import config
 from utils.latency_store import asr_latency
+from utils.service_metrics import decode_context, measure_stage, native_labels
 from utils.storage_manager import StorageManager
 from utils.app_paths import get_session_dir
 import logging
@@ -194,13 +195,14 @@ class ASRComponent(PipelineComponent):
 
     def __init__(self, session_id, provider="openai", model_name="whisper-small", device="CPU", temperature=0.0,
                  speaker_scope_id=None, diarization: bool | None = None, pool: str = "final",
-                 request_stats=None):
+                 request_stats=None, metrics_operation=None, weight_format=None):
 
         self.session_id = session_id
         # Per-request timing accumulator (utils.metrics.RequestStats), passed
-        # explicitly by Pipeline for counted requests only. None for warm-up,
-        # VSS, realtime and the custom stream endpoint, which are not recorded.
+        # explicitly by Pipeline for legacy upload KPIs only.
         self.request_stats = request_stats
+        self.metrics_operation = metrics_operation
+        self.decode_labels = None
         # Which model-instance pool this component's calls use (see the
         # _models docstring above). Passed down explicitly from Pipeline;
         # never inferred from append_to_session.
@@ -240,6 +242,13 @@ class ASRComponent(PipelineComponent):
         self.repetition_penalty = float(getattr(_asr_cfg, "repetition_penalty", 1.0) or 1.0)
 
         backend_cls, model_config_key, resolved_device = self._resolve_backend(provider, model_name, device)
+        if metrics_operation is not None:
+            normalized_provider = model_config_key[0]
+            runtime = ("openvino_genai" if normalized_provider == "openvino" and model_config_key[-1] is True
+                       else normalized_provider)
+            self.decode_labels = native_labels(
+                metrics_operation, pool, normalized_provider, runtime, model_name, resolved_device, weight_format,
+            )
         cache_key = (self.pool_key, model_config_key)
 
         with ASRComponent._models_lock:
@@ -353,13 +362,14 @@ class ASRComponent(PipelineComponent):
 
             for chunk_data in input_generator:
                 chunk_path = chunk_data["chunk_path"]
-                _t0 = time.monotonic()
-                transcription = self.asr.transcribe(
-                    chunk_path,
-                    temperature=self.temperature,
-                    language=language,
-                )
-                _wall_s = time.monotonic() - _t0
+                with decode_context(self.decode_labels, chunk_path):
+                    _t0 = time.monotonic()
+                    transcription = self.asr.transcribe(
+                        chunk_path,
+                        temperature=self.temperature,
+                        language=language,
+                    )
+                    _wall_s = time.monotonic() - _t0
                 asr_latency.record(_wall_s * 1000)
                 # Backends may report their own timings (model, lock wait,
                 # decoded audio). Always remove them from the result; record
@@ -396,11 +406,12 @@ class ASRComponent(PipelineComponent):
                     source_segments: list[dict] = transcription["segments"]
 
                     if use_per_segment_enrollment:
-                        labelled_segments = self.pyannote_diarizer.split_and_label_segments(
-                            chunk_path,
-                            transcription["segments"],
-                            session_id=self.speaker_scope_id,
-                        )
+                        with measure_stage(self.metrics_operation, "diarization"):
+                            labelled_segments = self.pyannote_diarizer.split_and_label_segments(
+                                chunk_path,
+                                transcription["segments"],
+                                session_id=self.speaker_scope_id,
+                            )
                         # Sub-segments rebuilt from word timings bypassed the
                         # provider's repetition filter — re-apply it.
                         for seg in labelled_segments:
@@ -419,9 +430,10 @@ class ASRComponent(PipelineComponent):
                             ) or "none",
                         )
                     else:
-                        speaker_turns, label_embeddings = self.pyannote_diarizer.diarize(
-                            chunk_path, session_id=self.session_id
-                        )
+                        with measure_stage(self.metrics_operation, "diarization"):
+                            speaker_turns, label_embeddings = self.pyannote_diarizer.diarize(
+                                chunk_path, session_id=self.session_id
+                            )
                         logger.info(
                             "[DIARIZATION] session=%s chunk=%s | pyannote detected %d speaker turn(s): %s",
                             self.session_id,

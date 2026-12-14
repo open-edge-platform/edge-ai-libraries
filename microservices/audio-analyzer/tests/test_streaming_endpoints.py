@@ -14,10 +14,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 
 import main
 from api import realtime_endpoints
 from pipeline import Pipeline
+
+
+def _sample(series, **labels):
+    return REGISTRY.get_sample_value(f"audio_analyzer_{series}", labels) or 0
 
 
 def _pcm16_tone(duration_sec: float, sample_rate: int = 16000, amplitude: float = 0.4) -> bytes:
@@ -317,6 +322,9 @@ class RealtimePreviewTests(unittest.TestCase):
 
     def test_preview_emits_event_without_clearing_buffer(self):
         fake_result = {"text": "half a sent", "language": "en", "segments": []}
+        preview_ok = {"operation": "realtime_preview", "mode": "trailing", "outcome": "ok", "reason": "decode"}
+        commit_ok = {"operation": "realtime_commit", "mode": "manual", "outcome": "ok", "reason": "decode"}
+        before = _sample("operations_total", **preview_ok), _sample("operations_total", **commit_ok)
 
         with patch("main.ensure_model"), patch("main.preload_models"), \
              patch("api.realtime_endpoints._transcribe_pcm", return_value=fake_result) as transcribe:
@@ -341,6 +349,8 @@ class RealtimePreviewTests(unittest.TestCase):
             "conversation.item.input_audio_transcription.completed",
             [m["type"] for m in committed],
         )
+        after = _sample("operations_total", **preview_ok), _sample("operations_total", **commit_ok)
+        self.assertEqual((after[0] - before[0], after[1] - before[1]), (1, 1))
 
         preview_call, commit_call = transcribe.call_args_list[0], transcribe.call_args_list[-1]
         # positional: session_id, pcm, rate, language, label, scope, diarization,
@@ -446,7 +456,7 @@ class RealtimePreviewTests(unittest.TestCase):
         release_preview = threading.Event()
 
         def _fake(session_id, pcm, sample_rate, language, label, scope,
-                  diarization, append_to_session, pool):
+                  diarization, append_to_session, pool, persist=True, metrics_operation=None):
             if pool == Pipeline.POOL_PREVIEW:
                 preview_started.set()
                 # Block until the commit has been fully served.
@@ -665,6 +675,9 @@ class RealtimeLowLatencyTests(unittest.TestCase):
 
     def test_commit_reuses_the_full_preview_without_a_second_decode(self):
         audio = _pcm16_tone(1.0) + _pcm16_silence(0.5)
+        reused = {"operation": "realtime_commit", "mode": "manual_low_latency",
+                  "outcome": "reused", "reason": "cached_preview"}
+        before = _sample("operations_total", **reused)
         with patch("api.realtime_endpoints._transcribe_pcm", side_effect=self._fake_transcribe):
             with TestClient(main.app) as client:
                 with client.websocket_connect("/v1/realtime?intent=transcription&session_id=ll-reuse") as ws:
@@ -681,6 +694,7 @@ class RealtimeLowLatencyTests(unittest.TestCase):
         self.assertEqual(completed["transcript"], "decode 1")
         # No trailing_silence_ms hint: the whole buffer is decoded, once.
         self.assertEqual(self.decodes, [(Pipeline.POOL_PREVIEW, len(audio))])
+        self.assertEqual(_sample("operations_total", **reused) - before, 1)
         # Persisted as a normal commit would, with the full buffer's duration.
         state = self._state("ll-reuse")
         self.assertEqual(state["text"], "decode 1")

@@ -10,10 +10,10 @@ dependencies.
 """
 import logging
 import re
-from time import perf_counter
 
 from components.asr.base_asr import BaseASR
 from utils.config_loader import config
+from utils.service_metrics import NativeDecode
 from utils.local_models import (
     FUNASR_MODEL_MAP,
     FUNASR_MODEL_REVISIONS,
@@ -101,35 +101,32 @@ class Paraformer(BaseASR):
         # the Paraformer model itself is language-specific (chosen via model name).
         # FunASR's timestamp branch does not handle the English BPE tokenizer.
         timestamps = self.model_key != "paraformer-en"
-        started = perf_counter()
-        try:
-            res = self.model.generate(
-                input=audio_path, pred_timestamp=timestamps,
-                sentence_timestamp=timestamps, batch_size_s=300,
-            )
-            inference_s = perf_counter() - started
-
-            out = res[0] if res else {}
-            segments = []
-            for s in out.get("sentence_info", []):
-                segments.append({
-                    "start": s["start"] / 1000.0,  # ms -> seconds
-                    "end": s["end"] / 1000.0,
-                    "text": s["text"].strip(),
-                })
-
-            return {
-                "text": out.get("text", "").strip(),
-                "segments": segments,
-                "language": self.language,
-                "timings": {"inference_s": inference_s},
-            }
-
-        except Exception as exc:
-            if _is_empty_input_error(str(exc)):
-                inference_s = perf_counter() - started
+        with NativeDecode() as decode:
+            try:
+                res = self.model.generate(
+                    input=audio_path, pred_timestamp=timestamps,
+                    sentence_timestamp=timestamps, batch_size_s=300,
+                )
+            except Exception as exc:
+                if not _is_empty_input_error(str(exc)):
+                    logger.exception("[ASR] Paraformer transcription failed")
+                    raise
+                # Silent input is an empty result, not a failed decode.
                 logger.info("[ASR] empty/silent audio chunk skipped: %s", audio_path)
-            else:
-                logger.exception("[ASR] Paraformer transcription failed")
-                raise
-            return {"text": "", "segments": [], "language": self.language, "timings": {"inference_s": inference_s}}
+                res = []
+
+        out = res[0] if res else {}
+        segments = []
+        for s in out.get("sentence_info", []):
+            segments.append({
+                "start": s["start"] / 1000.0,  # ms -> seconds
+                "end": s["end"] / 1000.0,
+                "text": s["text"].strip(),
+            })
+
+        return {
+            "text": out.get("text", "").strip(),
+            "segments": segments,
+            "language": self.language,
+            "timings": {"inference_s": decode.inference_s},
+        }

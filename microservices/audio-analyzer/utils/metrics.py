@@ -19,9 +19,9 @@ the counter). Values come from configuration only, never from request data.
 
 Recording is explicit: the endpoint creates a :class:`TranscriptionMetrics`,
 passes its :class:`RequestStats` through ``Pipeline`` to ``ASRComponent``, and
-finishes it once with one outcome. Warm-up, VSS, realtime and the custom
-``/v1/audio/transcriptions/stream`` endpoint pass no stats object and are never
-recorded. Metric failures are logged and never break a transcription.
+finishes it once with one outcome. Warm-up, VSS, Realtime and NDJSON do not
+contribute to these legacy series. See ``utils.service_metrics`` for operation
+and native compute telemetry. Metric failures never break a transcription.
 """
 
 from __future__ import annotations
@@ -66,9 +66,12 @@ def _register(factory, name: str, *args, **kwargs):
         # Same name already registered (module imported twice, e.g. by tests
         # that reset sys.modules). Reuse it so the series stay continuous.
         existing = REGISTRY._names_to_collectors.get(name)  # pylint: disable=protected-access
-        if existing is None:
-            raise
-        return existing
+        if existing is not None:
+            return existing
+        logger.warning("Could not register metric %s", name)
+    except Exception:  # noqa: BLE001 - unavailable metrics must not prevent startup
+        logger.warning("Could not register metric %s", name)
+    return None
 
 
 def _updated_histogram(bounds, value, current):
@@ -83,8 +86,9 @@ def _updated_histogram(bounds, value, current):
 class _PairedDurations:
     """Publish inference and audio histograms from one snapshot of matching requests."""
 
-    def __init__(self, inference_name):
-        self._families = (
+    def __init__(self, inference_name, label_names=LABELS, families=None):
+        self._label_names = label_names
+        self._families = families or (
             (inference_name, "ASR model time for one transcription request, summed over its audio chunks.",
              INFERENCE_BUCKETS),
             ("audio_analyzer_audio_duration_seconds",
@@ -95,7 +99,7 @@ class _PairedDurations:
         REGISTRY.register(self)
 
     def observe(self, labels, inference, audio):
-        key = tuple(labels[name] for name in LABELS)
+        key = tuple(labels[name] for name in self._label_names)
         with self._lock:
             previous_inference, previous_audio = self._rows.get(key, (None, None))
             self._rows[key] = (
@@ -105,13 +109,13 @@ class _PairedDurations:
 
     def describe(self):
         for name, help_text, _ in self._families:
-            yield HistogramMetricFamily(name, help_text, labels=LABELS)
+            yield HistogramMetricFamily(name, help_text, labels=self._label_names)
 
     def collect(self):
         with self._lock:
             rows = tuple(self._rows.items())
         for index, (name, help_text, bounds) in enumerate(self._families):
-            family = HistogramMetricFamily(name, help_text, labels=LABELS)
+            family = HistogramMetricFamily(name, help_text, labels=self._label_names)
             bucket_labels = [floatToGoString(bound) for bound in (*bounds, math.inf)]
             for labels, pair in rows:
                 total, counts = pair[index]
@@ -233,8 +237,6 @@ class RequestStats:
         self.inference_s = 0.0
         self.audio_duration_s = 0.0
         self.queue_wait_s = 0.0
-        self.has_audio_duration = False
-        self.has_queue_wait = False
         self._complete = True
         self._queue_chunks = 0
 
@@ -267,10 +269,8 @@ class RequestStats:
                     self.inference_s += inference
                 if audio is not None:
                     self.audio_duration_s += audio
-                    self.has_audio_duration = True
                 if queue_wait is not None:
                     self.queue_wait_s += queue_wait
-                    self.has_queue_wait = True
                     self._queue_chunks += 1
         except Exception:  # noqa: BLE001 - metrics must never break transcription
             with self._lock:

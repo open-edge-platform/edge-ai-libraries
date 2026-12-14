@@ -8,6 +8,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, generate_latest
 from api.custom_endpoints import router as custom_router, vss_router
 from api.error_responses import build_openai_error, openai_error_response
 from api.openai_endpoints import router as openai_router
+from api.operation_metrics import OperationMetricsMiddleware
 from api.realtime_endpoints import router as realtime_router
 from utils.config_loader import config
 from utils.ensure_model import ensure_model
@@ -28,6 +29,7 @@ VSS_API_PREFIX = "/api/v1"
 
 app = FastAPI()
 
+app.add_middleware(OperationMetricsMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],   # For Testing ["*"]
@@ -92,8 +94,12 @@ async def startup_event():
 
 @app.get("/metrics", include_in_schema=False)
 def prometheus_metrics():
-    """Prometheus text exposition of the transcription metrics (utils/metrics.py)."""
-    return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
+    """Expose legacy and whole-service metrics without counting the scrape."""
+    try:
+        return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
+    except Exception:  # noqa: BLE001 - a broken collector must not affect service operations
+        logger.warning("Prometheus exposition unavailable")
+        return Response(status_code=503)
 
 
 app.include_router(openai_router)

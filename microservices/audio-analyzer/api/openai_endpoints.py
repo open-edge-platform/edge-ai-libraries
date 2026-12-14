@@ -9,6 +9,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from api.operation_metrics import accept_upload, mark_stream_frame, select_mode
 from dto.audiosource import AudioSource
 from dto.transcription_dto import validate_transcription_options
 from pipeline import Pipeline
@@ -104,6 +105,7 @@ def _sse_frames(pipeline: Pipeline, filepath: str, language: str | None):
         if event.get("event") == "transcription.chunk":
             delta = (event.get("text") or "").strip()
             if delta:
+                mark_stream_frame(text=True)
                 yield f"data: {json.dumps({'type': 'transcript.text.delta', 'delta': delta})}\n\n"
         elif event.get("event") == "transcription.completed":
             done: dict = {
@@ -116,6 +118,7 @@ def _sse_frames(pipeline: Pipeline, filepath: str, language: str | None):
                 done["duration"] = event["duration"]
             if "sentiment_summary" in event:
                 done["sentiment_summary"] = event["sentiment_summary"]
+            mark_stream_frame(completed=True)
             yield f"data: {json.dumps(done)}\n\n"
 
     yield _SSE_DONE
@@ -151,6 +154,7 @@ def transcribe_audio(
     diarization: bool | None = Form(None),
     device: str | None = Form(None),
 ):
+    select_mode("sse" if stream else "buffered")
     language, _ = validate_transcription_options(
         temperature=temperature,
         language=language,
@@ -181,6 +185,7 @@ def transcribe_audio(
     # Counted from here: the request passed validation. Caller rejections
     # (4xx) are not counted; any other failure is an error. The streamed
     # response records its own outcome inside the generator.
+    metrics_operation = accept_upload()
     request_metrics = TranscriptionMetrics.for_device(resolved_device)
     try:
         if not stream:
@@ -201,6 +206,7 @@ def transcribe_audio(
             device=resolved_device,
             pool=Pipeline.POOL_FINAL,
             request_stats=request_metrics.stats,
+            metrics_operation=metrics_operation,
         )
         if language and is_english_only_model(pipeline.asr_model_name):
             # English-only Whisper checkpoints (".en" suffix) carry no language
