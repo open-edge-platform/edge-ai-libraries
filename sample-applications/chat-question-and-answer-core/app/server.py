@@ -344,7 +344,7 @@ for method, path, operation in (
     ("POST", "/documents", "documents_ingest"),
     ("DELETE", "/documents", "documents_delete"),
 ):
-    metrics.instrument_route(app, path, method, operation=operation, legacy=False)
+    metrics.instrument_route(app, path, method, operation=operation, request_kpis=False)
 
 
 if __name__ == "__main__":

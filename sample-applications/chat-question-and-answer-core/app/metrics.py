@@ -4,10 +4,10 @@
 """
 Prometheus metrics of the chat service, served on `GET /metrics`.
 
-- The legacy `/chat` series are defined here, labelled only with bounded `model`, `device`,
+- The `/chat` request series are defined here, labelled only with bounded `model`, `device`,
   `precision` and `outcome`. Operation, stage and native series are in `service_metrics`.
 - Requests are counted by `ChatRequestMetrics`, a pure ASGI wrapper around `/chat` and
-  `/documents`. Legacy `/chat` series are counted once per request: `ok` on the last
+  `/documents`. `/chat` request series are counted once per request: `ok` on the last
   byte of a successful response, `error` for a 5xx response or a failure before or after
   HTTP 200. Caller rejections (4xx) and client disconnects are not counted. `timeout`
   stays 0 (the service has no request timeout).
@@ -178,9 +178,9 @@ class GenerationStats:
     record: once it reports, steps from LangChain callbacks are ignored.
     """
 
-    def __init__(self, native=None, *, legacy=True) -> None:
+    def __init__(self, native=None, *, request_kpis=True) -> None:
         self.native = native
-        self.legacy = legacy
+        self.request_kpis = request_kpis
         self.started: Optional[float] = None
         self.first: Optional[float] = None
         self.last: Optional[float] = None
@@ -196,7 +196,7 @@ class GenerationStats:
         """Observes the wait for the LLM, from `queue_started` (or `started`) to now."""
 
         start = self.queue_started if self.queue_started is not None else started
-        if self.legacy and start is not None:
+        if self.request_kpis and start is not None:
             observe_since(QUEUE_WAIT_SECONDS, start)
 
     def start(self, engine: bool = False) -> None:
@@ -325,19 +325,19 @@ class GenerationCallback(BaseCallbackHandler):
     run_inline = True
     raise_error = False
 
-    def __init__(self, tokenizer: Any = None, *, legacy=True) -> None:
-        self.generation_stats = GenerationStats(service_metrics.native_generation(), legacy=legacy)
+    def __init__(self, tokenizer: Any = None, *, request_kpis=True) -> None:
+        self.generation_stats = GenerationStats(service_metrics.native_generation(), request_kpis=request_kpis)
         self.tokenizer = tokenizer
         self.prompt: Optional[str] = None
         self.text: Optional[str] = None
 
     def on_llm_start(self, serialized, prompts, **kwargs) -> None:
         self.generation_stats.start()
-        if self.generation_stats.legacy:
+        if self.generation_stats.request_kpis:
             self.prompt = prompts[0] if prompts else None
 
     def on_llm_new_token(self, token, **kwargs) -> None:
-        if token and self.generation_stats.legacy:
+        if token and self.generation_stats.request_kpis:
             self.generation_stats.step()
 
     def on_llm_end(self, response, **kwargs) -> None:
@@ -348,7 +348,7 @@ class GenerationCallback(BaseCallbackHandler):
                 stats.native.ollama(response.generations[0][0].generation_info)
         except Exception:
             logger.debug("Ollama generation metadata unavailable.")
-        if not stats.legacy:
+        if not stats.request_kpis:
             return
         try:
             self.text = "".join(g.text for g in response.generations[0])
@@ -377,10 +377,10 @@ class ChatRequestMetrics:
     which the server always awaits to the end, so it cannot leak.
     """
 
-    def __init__(self, app, operation=None, *, legacy=True, methods=None) -> None:
+    def __init__(self, app, operation=None, *, request_kpis=True, methods=None) -> None:
         self.app = app
         self.operation = operation
-        self.legacy = legacy
+        self.request_kpis = request_kpis
         self.methods = methods
 
     async def __call__(self, scope, receive, send) -> None:
@@ -432,7 +432,7 @@ class ChatRequestMetrics:
                     state["finished"] = time.perf_counter()
 
         gauge = None
-        if self.legacy:
+        if self.request_kpis:
             try:
                 gauge = REQUESTS_IN_FLIGHT.labels(**LABEL_VALUES)
                 gauge.inc()
@@ -445,7 +445,7 @@ class ChatRequestMetrics:
             if state["disconnected"] or _is_disconnect(exc):
                 disconnected()
                 outcome = "disconnected"
-            elif self.legacy:
+            elif self.request_kpis:
                 _count("error")
             raise
         except asyncio.CancelledError:
@@ -460,11 +460,11 @@ class ChatRequestMetrics:
                 outcome = "incomplete"
                 return  # Client went away before the last byte.
             if status >= 500:
-                if self.legacy:
+                if self.request_kpis:
                     _count("error")
             elif status < 400:
                 outcome = "ok"
-                if self.legacy:
+                if self.request_kpis:
                     _count("ok")
                     observe(REQUEST_SECONDS, state["finished"] - started)
             else:
@@ -493,7 +493,7 @@ def _count(outcome: str) -> None:
     _safe(lambda: REQUESTS_TOTAL.labels(**LABEL_VALUES, outcome=outcome).inc())
 
 
-def instrument_route(app, path: str, method: str = "POST", *, operation=None, legacy=True) -> None:
+def instrument_route(app, path: str, method: str = "POST", *, operation=None, request_kpis=True) -> None:
     """Wraps the matched route handler without inspecting client-supplied paths."""
 
     if not AVAILABLE:
@@ -513,7 +513,7 @@ def instrument_route(app, path: str, method: str = "POST", *, operation=None, le
         route = find(app.router)
         if route is None:
             raise ValueError(f"No {method} {path} route to instrument.")
-        route.handle = ChatRequestMetrics(route.handle, operation, legacy=legacy, methods=route.methods)
+        route.handle = ChatRequestMetrics(route.handle, operation, request_kpis=request_kpis, methods=route.methods)
     except Exception:
         if operation is None:
             raise

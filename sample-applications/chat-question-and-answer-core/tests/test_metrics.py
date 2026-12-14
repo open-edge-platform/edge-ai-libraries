@@ -20,7 +20,7 @@ from tests.test_sources import (
     FakeAnswerChain, FakePipeline, FakePipelineLLM, FakeReranker, FakeStreamer, FakeVectorStore, CANDIDATES,
 )
 
-LEGACY = {
+REQUEST = {
     "ok": ("requests_total", {"outcome": "ok"}),
     "error": ("requests_total", {"outcome": "error"}),
     "request": ("request_seconds_count", {}),
@@ -36,7 +36,7 @@ def measure(name, **labels):
 
 
 class Snapshot:
-    """Deltas of the legacy /chat series."""
+    """Deltas of the /chat request series."""
 
     def __init__(self):
         self.before = self.read()
@@ -46,7 +46,7 @@ class Snapshot:
         from app.metrics import LABEL_VALUES, flush
 
         flush()  # Default-path recordings run on the metrics thread.
-        return {key: measure(name, **LABEL_VALUES, **extra) for key, (name, extra) in LEGACY.items()}
+        return {key: measure(name, **LABEL_VALUES, **extra) for key, (name, extra) in REQUEST.items()}
 
     def changed(self):
         after = self.read()
@@ -118,7 +118,7 @@ def chat(mocker, chain, config):
     return lambda llm: mocker.patch.object(chain, "llm", llm, create=True)
 
 
-def test_metrics_scrape_keeps_legacy_series_and_lists_new_families(client):
+def test_metrics_scrape_keeps_request_series_and_lists_new_families(client):
     from prometheus_client.parser import text_string_to_metric_families
     from app.metrics import LABEL_VALUES
 
@@ -126,14 +126,14 @@ def test_metrics_scrape_keeps_legacy_series_and_lists_new_families(client):
 
     assert response.status_code == 200
     families = list(text_string_to_metric_families(response.text))
-    legacy = {(sample.name, sample.labels.get("outcome")) for family in families for sample in family.samples
+    request = {(sample.name, sample.labels.get("outcome")) for family in families for sample in family.samples
               if all(sample.labels.get(key) == value for key, value in LABEL_VALUES.items())}
     # Series Handheld consumes; renaming or relabelling any of them breaks its dashboards.
     for sample in ("ttft_seconds_bucket", "decode_tokens_per_second_bucket", "input_tokens_total",
                    "output_tokens_total", "requests_in_flight", "queue_wait_seconds_bucket", "request_seconds_bucket"):
-        assert (f"chatqna_{sample}", None) in legacy
+        assert (f"chatqna_{sample}", None) in request
     for outcome in ("ok", "error", "timeout"):
-        assert ("chatqna_requests_total", outcome) in legacy
+        assert ("chatqna_requests_total", outcome) in request
     types = {family.name: family.type for family in families}
     for family, kind in (
         ("operation_seconds", "histogram"), ("first_stream_text_seconds", "histogram"), ("stage_seconds", "histogram"),
@@ -319,9 +319,9 @@ def test_genai_records_native_stats_and_splits_retrieval_rewrite(client, monkeyp
 
     assert {key: read() - before[key] for key, read in fields.items()} == pytest.approx(
         {"ttft": 0.0005, "decode": 10, "input": 7, "output": 5, "rewrite_output": 5, "rewrite_ttft": 1})
-    legacy = snap.changed()
-    # The legacy series only cover streamed answers.
-    assert {key: legacy.get(key, 0) for key in ("ttft", "decode", "output_tokens")} == (
+    request = snap.changed()
+    # The request series only cover streamed answers.
+    assert {key: request.get(key, 0) for key in ("ttft", "decode", "output_tokens")} == (
         {"ttft": 1, "decode": 1, "output_tokens": 5} if stream else {"ttft": 0, "decode": 0, "output_tokens": 0})
 
 

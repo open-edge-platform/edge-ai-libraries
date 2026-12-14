@@ -432,7 +432,7 @@ Only the operations above are counted. Filter to `operation="chat"` for chat das
 These series use `runtime`, `mode`, `sources`, configured `model`, `device`
 (resolved for OpenVINO; `unknown` for Ollama), and
 `purpose="answer"` or `purpose="retrieval_rewrite"`. A configured OpenVINO retrieval
-rewrite is separate from the answer and does not contribute to legacy generation metrics.
+rewrite is separate from the answer and does not contribute to the `/chat` request metrics.
 Backend measurements may be recorded before a later response failure; they measure work,
 not delivered answers.
 

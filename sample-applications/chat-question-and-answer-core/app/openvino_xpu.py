@@ -284,7 +284,7 @@ class GenAILLM(LLM):
         parts: List[str] = []
 
         def streamer(text: str):
-            if stats is not None and stats.legacy and text:
+            if stats is not None and stats.request_kpis and text:
                 stats.step(engine=True)
             parts.append(text)
             if on_text is not None:
@@ -297,7 +297,7 @@ class GenAILLM(LLM):
         with self._lock:
             if cancel is not None and cancel.is_set():
                 return ""
-            if stats is not None and stats.legacy:
+            if stats is not None and stats.request_kpis:
                 stats.queue_acquired(queued)
                 stats.start(engine=True)
             native = stats.native if stats is not None else None
@@ -310,7 +310,7 @@ class GenAILLM(LLM):
                         attempt.outcome = "cancelled"
 
         record_native = native is not None and attempt.outcome == "ok"
-        if stats is not None and (stats.legacy or record_native):
+        if stats is not None and (stats.request_kpis or record_native):
             try:
                 perf = getattr(result, "perf_metrics", None)
             except Exception:

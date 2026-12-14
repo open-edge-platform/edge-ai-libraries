@@ -145,7 +145,7 @@ def invoke_chain(chain, query: str) -> str:
 
 
 def _invoke_buffered(chain, inputs):
-    callback = metrics.GenerationCallback(legacy=False)
+    callback = metrics.GenerationCallback(request_kpis=False)
     if callback.generation_stats.native is None:
         return chain.invoke(inputs)
     return chain.invoke(inputs, config={"callbacks": [callback]})
@@ -407,7 +407,7 @@ def retrieval_query(query: str) -> str:
         try:
             native = service_metrics.native_generation("retrieval_rewrite")
             if _is_genai():
-                kwargs = {"stats": metrics.GenerationStats(native, legacy=False)} if native else {}
+                kwargs = {"stats": metrics.GenerationStats(native, request_kpis=False)} if native else {}
                 generated = llm.generate_text(template.replace("{question}", query), max_new_tokens=64, **kwargs)
             else:
                 pipeline = service_metrics.measure_hf_forward(llm.pipeline, native)
