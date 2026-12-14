@@ -9,9 +9,10 @@ description: >
   running root-level or tiered tests including Tier-3 Docker build validation,
   inspecting /v1/model-info or /v1/performance, or debugging startup, permission,
   GPU/NPU visibility, whisper-large NPU, stuck-model, or ASR latency issues.
-argument-hint: >
-  Describe what you want to deploy or debug (e.g. "deploy audio-analyzer with
-  GPU acceleration" or "enable speaker diarization with my HF token")
+metadata:
+  argument-hint: >
+    Describe what you want to deploy or debug (e.g. "deploy audio-analyzer with
+    GPU acceleration" or "enable speaker diarization with my HF token")
 ---
 
 # Audio Analyzer Developer Skill
@@ -65,10 +66,10 @@ Audio Analyzer microservice.
 
 | File | Covers |
 |------|--------|
-| [examples-prompts/docker-compose-deploy.md](./examples-prompts/docker-compose-deploy.md) | Standing up the service with Docker Compose and verifying health |
-| [examples-prompts/enable-gpu-npu-acceleration.md](./examples-prompts/enable-gpu-npu-acceleration.md) | Configuring OpenVINO GPU/NPU device passthrough end-to-end |
-| [examples-prompts/enable-diarization-and-sentiment.md](./examples-prompts/enable-diarization-and-sentiment.md) | Turning on speaker diarization and voice sentiment analysis |
-| [examples-prompts/run-tests-and-debug.md](./examples-prompts/run-tests-and-debug.md) | Running the correct test suite and diagnosing a failing deployment |
+| [example-prompts/docker-compose-deploy.md](./example-prompts/docker-compose-deploy.md) | Standing up the service with Docker Compose and verifying health |
+| [example-prompts/enable-gpu-npu-acceleration.md](./example-prompts/enable-gpu-npu-acceleration.md) | Configuring OpenVINO GPU/NPU device passthrough end-to-end |
+| [example-prompts/enable-diarization-and-sentiment.md](./example-prompts/enable-diarization-and-sentiment.md) | Turning on speaker diarization and voice sentiment analysis |
+| [example-prompts/run-tests-and-debug.md](./example-prompts/run-tests-and-debug.md) | Running the correct test suite and diagnosing a failing deployment |
 
 ---
 
