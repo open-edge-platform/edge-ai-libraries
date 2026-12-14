@@ -1,11 +1,9 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Prometheus metrics for the speech endpoints, exported on ``GET /metrics``.
+"""Best-effort Prometheus metrics, exported on ``GET /metrics``.
 
-Measurements are taken in the HTTP endpoints, not in ``Pipeline``, so the
-startup warm-up (which calls ``Pipeline.synthesize`` directly) is never
-counted. Every update is best-effort: a metrics failure is logged and never
-breaks synthesis.
+Native measurements are scoped to calls from speech endpoints, not startup
+warm-up. Keep the legacy HTTP measurements separate from the new timings.
 
 Labels are bounded: ``model`` and ``precision`` come from config, ``device``
 is the resolved inference device (``unknown`` if resolution never finished),
@@ -21,6 +19,9 @@ import math
 import os
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
 
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -33,14 +34,43 @@ from prometheus_client import (
     generate_latest,
 )
 
-from components.tts.kokoro.kokoro_tts import matches_model_name as is_kokoro_model
 from utils.config_loader import config
+from utils.ensure_model import openvino_precision
 
 
 logger = logging.getLogger(__name__)
 
-# No *_created series: they carry no measurement and double the payload.
-disable_created_metrics()
+_MULTIPROC_DIR = os.environ.get("PROMETHEUS_MULTIPROC_DIR", os.environ.get("prometheus_multiproc_dir"))
+_BAD_STORAGE = _MULTIPROC_DIR is not None and not (
+    os.path.isdir(_MULTIPROC_DIR) and os.access(_MULTIPROC_DIR, os.R_OK | os.W_OK | os.X_OK)
+)
+if _BAD_STORAGE:
+    logger.warning("Prometheus multiprocess storage is unusable; TTS metrics are disabled")
+
+try:
+    # No *_created series: they carry no measurement and double the payload.
+    disable_created_metrics()
+except Exception:
+    logger.warning("Failed to configure Prometheus exposition")
+
+
+class _DisabledMetric:
+    def labels(self, **labels):
+        return self
+
+    def update(self, *_):
+        pass
+
+    inc = dec = observe = update
+
+
+def _metric(factory, name, *args, **kwargs):
+    if not _BAD_STORAGE:
+        try:
+            return factory(name, *args, **kwargs)
+        except Exception:
+            logger.warning("Failed to register TTS metric %s", name)
+    return _DisabledMetric()
 
 UNKNOWN_DEVICE = "unknown"
 OUTCOMES = ("ok", "error", "timeout")
@@ -63,40 +93,68 @@ _QUEUE_WAIT_BUCKETS = (
     10.0, 20.0, 30.0, 60.0, 120.0, 300.0,
 )
 
-TIME_TO_FIRST_AUDIO = Histogram(
+TIME_TO_FIRST_AUDIO = _metric(
+    Histogram,
     "tts_time_to_first_audio_seconds",
     "Request start to the first playable audio encoded and ready to send.",
     _LABELS,
     buckets=_LATENCY_BUCKETS,
 )
-GENERATE = Histogram(
+GENERATE = _metric(
+    Histogram,
     "tts_generate_seconds",
     "Request start to the final encoded audio.",
     _LABELS,
     buckets=_LATENCY_BUCKETS,
 )
-RTF = Histogram(
+RTF = _metric(
+    Histogram,
     "tts_rtf",
     "Real-time factor: tts_generate_seconds divided by the synthesized audio duration.",
     _LABELS,
     buckets=_RTF_BUCKETS,
 )
-QUEUE_WAIT = Histogram(
+QUEUE_WAIT = _metric(
+    Histogram,
     "tts_queue_wait_seconds",
     "Time spent waiting for the backend inference lock (summed over phrases).",
     _LABELS,
     buckets=_QUEUE_WAIT_BUCKETS,
 )
-REQUESTS = Counter(
+REQUESTS = _metric(
+    Counter,
     "tts_requests",
     "Speech requests by outcome. Caller-input rejections and client disconnects are not counted.",
     _LABELS + ("outcome",),
 )
-IN_FLIGHT = Gauge(
+IN_FLIGHT = _metric(
+    Gauge,
     "tts_requests_in_flight",
     "Speech requests currently being synthesized.",
     _LABELS,
     multiprocess_mode="livesum",
+)
+
+SYNTHESIS_DURATION = _metric(
+    Histogram,
+    "tts_synthesis_request_duration_seconds", "Speech operation handler entry to termination.",
+    ("mode", "outcome"), buckets=_LATENCY_BUCKETS,
+)
+ENCODING = _metric(
+    Histogram,
+    "tts_synthesis_encoding_seconds", "Response audio encoding attempts, including response packaging.",
+    ("mode", "outcome"), buckets=_QUEUE_WAIT_BUCKETS,
+)
+_NATIVE_LABELS = ("mode", "model", "runtime", "device", "precision")
+NATIVE_SYNTHESIS = _metric(
+    Histogram,
+    "tts_native_synthesis_seconds", "Wall time inside the backend synthesis call.",
+    _NATIVE_LABELS + ("outcome",), buckets=_LATENCY_BUCKETS,
+)
+NATIVE_RTF = _metric(
+    Histogram,
+    "tts_native_synthesis_rtf", "Backend call seconds per second of audio from that call.",
+    _NATIVE_LABELS, buckets=_RTF_BUCKETS,
 )
 
 
@@ -106,7 +164,7 @@ def _labels(device: str | None) -> dict:
     return {
         "model": model,
         "device": str(device) if device else UNKNOWN_DEVICE,
-        "precision": "default" if is_kokoro_model(model) else str(getattr(tts_cfg, "dtype", "unknown")),
+        "precision": "default" if "kokoro" in model.strip().lower() else str(getattr(tts_cfg, "dtype", "unknown")),
     }
 
 
@@ -118,7 +176,7 @@ def _preinitialise() -> None:
             REQUESTS.labels(outcome=outcome, **labels)
         IN_FLIGHT.labels(**labels)
     except Exception:
-        logger.warning("Failed to pre-initialise TTS metrics", exc_info=True)
+        logger.warning("Failed to pre-initialise TTS metrics")
 
 
 _preinitialise()
@@ -129,7 +187,7 @@ def _warn_if_unaggregated() -> None:
         workers = int(os.environ.get("TEXT_TO_SPEECH_WORKERS", "1") or 1)
     except ValueError:
         return
-    if workers > 1 and not os.environ.get("PROMETHEUS_MULTIPROC_DIR"):
+    if workers > 1 and not os.environ.get("PROMETHEUS_MULTIPROC_DIR", os.environ.get("prometheus_multiproc_dir")):
         logger.warning(
             "TEXT_TO_SPEECH_WORKERS=%d but PROMETHEUS_MULTIPROC_DIR is unset: "
             "/metrics reports only the worker that answers the scrape",
@@ -156,13 +214,8 @@ def _mark_dead_workers(multiproc_dir: str) -> None:
     """Drop live-gauge files of exited workers so their in-flight is not kept."""
     from prometheus_client import multiprocess
 
-    try:
-        names = os.listdir(multiproc_dir)
-    except OSError:
-        logger.warning("Cannot list PROMETHEUS_MULTIPROC_DIR %s", multiproc_dir, exc_info=True)
-        return
     dead = set()
-    for name in names:
+    for name in os.listdir(multiproc_dir):
         match = _LIVE_GAUGE_FILE.match(name)
         if match and not _process_alive(int(match.group(1))):
             dead.add(int(match.group(1)))
@@ -175,13 +228,14 @@ def _mark_dead_workers(multiproc_dir: str) -> None:
 
 def render() -> tuple[bytes, str]:
     """Return the Prometheus exposition payload and its content type."""
-    multiproc_dir = os.environ.get("PROMETHEUS_MULTIPROC_DIR")
-    if multiproc_dir:
+    if _BAD_STORAGE:
+        raise RuntimeError("Prometheus multiprocess storage is unusable")
+    if _MULTIPROC_DIR:
         from prometheus_client import multiprocess
 
-        _mark_dead_workers(multiproc_dir)
+        _mark_dead_workers(_MULTIPROC_DIR)
         registry = CollectorRegistry()
-        multiprocess.MultiProcessCollector(registry)
+        multiprocess.MultiProcessCollector(registry, path=_MULTIPROC_DIR)
         return generate_latest(registry), CONTENT_TYPE_LATEST
     return generate_latest(REGISTRY), CONTENT_TYPE_LATEST
 
@@ -205,10 +259,12 @@ class SpeechRequestMetrics:
     ``close()`` must run in a ``finally`` and releases the in-flight gauge.
     """
 
-    def __init__(self, device: str | None = None):
+    def __init__(self, device: str | None = None, *, mode: str | None = None):
         self.start = time.perf_counter()
         self.device = device or UNKNOWN_DEVICE
-        self._in_flight_labels = None
+        self.mode = mode
+        self._active = False
+        self._gauge = None
         self._first_audio_seen = False
         self._last_audio_elapsed_s = None
         self._finished = False
@@ -219,14 +275,10 @@ class SpeechRequestMetrics:
 
     def begin(self) -> None:
         """Mark the request in flight (labelled with the current device)."""
-        if self._in_flight_labels is not None or self._finished:
+        if self._active or self._finished:
             return
-        try:
-            labels = _labels(self.device)
-            IN_FLIGHT.labels(**labels).inc()
-            self._in_flight_labels = labels
-        except Exception:
-            logger.warning("Failed to update TTS in-flight gauge", exc_info=True)
+        self._active = True
+        self._gauge = _update_legacy(IN_FLIGHT, "inc", self.device)
 
     def audio_ready(self) -> None:
         """Timestamp each encoded chunk, observing first-audio latency once."""
@@ -237,61 +289,167 @@ class SpeechRequestMetrics:
         if self._first_audio_seen:
             return
         self._first_audio_seen = True
-        try:
-            TIME_TO_FIRST_AUDIO.labels(**_labels(self.device)).observe(elapsed_s)
-        except Exception:
-            logger.warning("Failed to record TTS time to first audio", exc_info=True)
-
-    @staticmethod
-    def _observe(histogram, labels, value):
-        try:
-            histogram.labels(**labels).observe(value)
-        except Exception:
-            logger.warning("Failed to record TTS histogram", exc_info=True)
+        _update_legacy(TIME_TO_FIRST_AUDIO, "observe", self.device, elapsed_s)
 
     def ok(self, audio_duration_s: float, queue_wait_s: float | None = None) -> None:
         if self._finished:
             return
         self._finished = True
-        try:
-            generate_s = self._last_audio_elapsed_s
-            if generate_s is None:
-                generate_s = time.perf_counter() - self.start
-            labels = _labels(self.device)
-            if not self._first_audio_seen:
-                # Single-chunk response: the first audio is the final audio.
-                self._first_audio_seen = True
-                self._observe(TIME_TO_FIRST_AUDIO, labels, generate_s)
-            self._observe(GENERATE, labels, generate_s)
-            if math.isfinite(audio_duration_s) and audio_duration_s > 0:
-                self._observe(RTF, labels, generate_s / audio_duration_s)
-            if _valid_queue_wait(queue_wait_s):
-                self._observe(QUEUE_WAIT, labels, float(queue_wait_s))
-            REQUESTS.labels(outcome="ok", **labels).inc()
-        except Exception:
-            logger.warning("Failed to record TTS request metrics", exc_info=True)
+        generate_s = self._last_audio_elapsed_s
+        if generate_s is None:
+            generate_s = time.perf_counter() - self.start
+        self._record_outcome("ok")
+        if not self._first_audio_seen:
+            _update_legacy(TIME_TO_FIRST_AUDIO, "observe", self.device, generate_s)
+        _update_legacy(GENERATE, "observe", self.device, generate_s)
+        if math.isfinite(audio_duration_s) and audio_duration_s > 0:
+            _update_legacy(RTF, "observe", self.device, generate_s / audio_duration_s)
+        if _valid_queue_wait(queue_wait_s):
+            _update_legacy(QUEUE_WAIT, "observe", self.device, queue_wait_s)
+        _update_legacy(REQUESTS, "inc", self.device, outcome="ok")
 
     def error(self) -> None:
         if self._finished:
             return
         self._finished = True
-        try:
-            REQUESTS.labels(outcome="error", **_labels(self.device)).inc()
-        except Exception:
-            logger.warning("Failed to record TTS request error", exc_info=True)
+        self._record_outcome("error")
+        _update_legacy(REQUESTS, "inc", self.device, outcome="error")
 
     def reject(self) -> None:
         """Caller-input rejection (HTTP 400 or its in-stream equivalent): not counted."""
-        self._finished = True
+        if not self._finished:
+            self._finished = True
+            self._record_outcome("rejected")
+
+    def cancelled(self) -> None:
+        if not self._finished:
+            self._finished = True
+            self._record_outcome("cancelled")
 
     def close(self) -> None:
-        labels, self._in_flight_labels = self._in_flight_labels, None
-        if labels is None:
+        if not self._active:
+            return
+        self._active = False
+        if self.mode:
+            self.cancelled()
+        if self._gauge is not None:
+            _apply(self._gauge, "dec")
+
+    def _record_outcome(self, outcome):
+        if self.mode:
+            labels = {"mode": self.mode, "outcome": outcome}
+            _update(SYNTHESIS_DURATION, "observe", labels, time.perf_counter() - self.start)
+
+    @contextmanager
+    def encoding(self):
+        start = time.perf_counter()
+        outcome = "error"
+        try:
+            yield
+            outcome = "ok"
+        finally:
+            if self.mode:
+                _update(ENCODING, "observe", {"mode": self.mode, "outcome": outcome}, time.perf_counter() - start)
+
+    @contextmanager
+    def track_native(self):
+        token = _speech_mode.set(self.mode)
+        try:
+            yield
+        finally:
+            _speech_mode.reset(token)
+
+    def native_chunks(self, generate, **kwargs):
+        with self.track_native():
+            chunks = iter(generate(**kwargs))
+        while True:
+            # Starlette may pull each chunk on a different worker thread.
+            with self.track_native():
+                try:
+                    chunk = next(chunks)
+                except StopIteration:
+                    return
+            yield chunk
+
+
+@lru_cache(maxsize=8)
+def _warn_update_once(method):
+    logger.warning("Failed to %s a TTS metric; check Prometheus storage and registration", method)
+
+
+def _apply(metric, method, *args):
+    try:
+        getattr(metric, method)(*args)
+        return metric
+    except Exception:
+        _warn_update_once(method)
+        return None
+
+
+def _update(metric, method, labels, *args):
+    try:
+        return _apply(metric.labels(**labels), method, *args)
+    except Exception:
+        _warn_update_once(method)
+        return None
+
+
+def _update_legacy(metric, method, device, *args, **extra):
+    try:
+        return _update(metric, method, {**_labels(device), **extra}, *args)
+    except Exception:
+        _warn_update_once(method)
+        return None
+
+
+_speech_mode = ContextVar("tts_speech_mode", default=None)
+
+
+class NativeSynthesis:
+    """Capture one backend call; publish only after leaving the inference lock."""
+
+    def __init__(self, config, *, runtime=None, precision=None):
+        self.mode = _speech_mode.get()
+        self.config = config
+        self.runtime = runtime or config.runtime
+        self.precision = precision
+        self.elapsed = self.audio_s = None
+        self.outcome = "error"
+
+    def __enter__(self):
+        return self
+
+    def call(self, generate, *args, **kwargs):
+        if self.mode is None:
+            return generate(*args, **kwargs)
+        start = time.perf_counter()
+        try:
+            result = generate(*args, **kwargs)
+            self.outcome = "ok"
+            return result
+        finally:
+            self.elapsed = time.perf_counter() - start
+
+    def audio_ready(self, audio, sampling_rate):
+        if self.elapsed is not None:
+            self.audio_s = audio_duration_seconds(audio, sampling_rate)
+
+    def __exit__(self, *_):
+        if self.elapsed is None:
             return
         try:
-            IN_FLIGHT.labels(**labels).dec()
+            labels = {
+                "mode": self.mode,
+                "model": self.config.model_name,
+                "device": self.config.device,
+                "runtime": self.runtime,
+                "precision": self.precision or openvino_precision(self.config.dtype),
+            }
+            _update(NATIVE_SYNTHESIS, "observe", {**labels, "outcome": self.outcome}, self.elapsed)
+            if self.audio_s:
+                _update(NATIVE_RTF, "observe", labels, self.elapsed / self.audio_s)
         except Exception:
-            logger.warning("Failed to update TTS in-flight gauge", exc_info=True)
+            _warn_update_once("record native synthesis")
 
 
 def queue_wait_from(result) -> float | None:

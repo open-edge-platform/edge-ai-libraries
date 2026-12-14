@@ -2,7 +2,8 @@ import threading
 
 from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_matches, normalize_model_name
 from components.tts.openvino import normalize_device
-from utils.ensure_model import ensure_model, resolve_tts_model_source
+from utils.ensure_model import ensure_model, openvino_precision, resolve_tts_model_source
+from utils.metrics import NativeSynthesis
 
 
 IMPLEMENTATION_NAME = "qwen_tts"
@@ -63,33 +64,37 @@ class OpenVinoQwenTTSService(BaseTTSService):
         normalized_text = self._validate_text(text)
         chosen_language, chosen_speaker = self._resolve_voice_request(language, speaker)
 
-        with self._timed_inference_lock(self._inference_lock) as queue_wait_s:
-            if self.config.model_variant == "custom_voice":
-                self._validate_custom_voice_request(chosen_speaker)
-                wavs, sample_rate = self.model.generate_custom_voice(
-                    text=normalized_text,
-                    language=chosen_language,
-                    speaker=chosen_speaker,
-                    instruct=instructions or "",
-                )
-            elif self.config.model_variant == "voice_design":
-                if chosen_speaker and chosen_speaker.strip() and chosen_speaker != self.config.default_speaker:
-                    raise ValueError(
-                        "Qwen voice_design does not accept the voice field. Describe the desired voice in instructions instead."
+        with NativeSynthesis(self.config, precision=openvino_precision(self.config.dtype, quantization_only=True)) as native:
+            with self._timed_inference_lock(self._inference_lock) as queue_wait_s:
+                if self.config.model_variant == "custom_voice":
+                    self._validate_custom_voice_request(chosen_speaker)
+                    wavs, sample_rate = native.call(
+                        self.model.generate_custom_voice,
+                        text=normalized_text,
+                        language=chosen_language,
+                        speaker=chosen_speaker,
+                        instruct=instructions or "",
                     )
-                if not instructions:
-                    raise ValueError("Qwen voice_design requires instructions describing the desired voice.")
-                wavs, sample_rate = self.model.generate_voice_design(
-                    text=normalized_text,
-                    language=chosen_language,
-                    instruct=instructions or "",
-                )
-            else:
-                raise ValueError(
-                    f"Unsupported configured model_variant: {self.config.model_variant}. Use custom_voice or voice_design."
-                )
-
-        return self._build_result(wavs[0], sample_rate, chosen_speaker, chosen_language, instructions, queue_wait_s=queue_wait_s)
+                elif self.config.model_variant == "voice_design":
+                    if chosen_speaker and chosen_speaker.strip() and chosen_speaker != self.config.default_speaker:
+                        raise ValueError(
+                            "Qwen voice_design does not accept the voice field. Describe the desired voice in instructions instead."
+                        )
+                    if not instructions:
+                        raise ValueError("Qwen voice_design requires instructions describing the desired voice.")
+                    wavs, sample_rate = native.call(
+                        self.model.generate_voice_design,
+                        text=normalized_text,
+                        language=chosen_language,
+                        instruct=instructions or "",
+                    )
+                else:
+                    raise ValueError(
+                        f"Unsupported configured model_variant: {self.config.model_variant}. Use custom_voice or voice_design."
+                    )
+            audio = wavs[0]
+            native.audio_ready(audio, sample_rate)
+        return self._build_result(audio, sample_rate, chosen_speaker, chosen_language, instructions, queue_wait_s=queue_wait_s)
 
     def get_model_info(self) -> dict:
         return self._build_model_info(IMPLEMENTATION_NAME, self.model)

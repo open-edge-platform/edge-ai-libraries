@@ -24,6 +24,10 @@ def resolve_dtype(dtype_name: str, *, cpu_fallback: bool = False) -> torch.dtype
     return dtype
 
 
+def precision_label(dtype: torch.dtype) -> str:
+    return {torch.float32: "fp32", torch.float16: "fp16", torch.bfloat16: "bf16"}[dtype]
+
+
 from components.tts.kokoro import kokoro_tts  # noqa: E402
 from components.tts.pytorch import parler_tts, qwen_tts, speecht5  # noqa: E402
 

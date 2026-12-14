@@ -30,8 +30,9 @@ logger = logging.getLogger(__name__)
 
 
 class _ClosingStreamingResponse(StreamingResponse):
-    def __init__(self, content, **kwargs):
+    def __init__(self, content, *, on_close, **kwargs):
         self._events = content
+        self._on_close = on_close
         self._iteration_lock = threading.Lock()
         super().__init__(self._iterate(), **kwargs)
 
@@ -55,7 +56,10 @@ class _ClosingStreamingResponse(StreamingResponse):
             # Starlette's threadpool iterator does not close its sync source
             # on disconnect. Wait for synthesis to finish before closing it.
             with anyio.CancelScope(shield=True):
-                await run_in_threadpool(self._close_events)
+                try:
+                    await run_in_threadpool(self._close_events)
+                finally:
+                    self._on_close()
 
 
 def _wav_bytes(audio, sampling_rate: int) -> bytes:
@@ -66,7 +70,7 @@ def _wav_bytes(audio, sampling_rate: int) -> bytes:
 
 @router.post("/v1/audio/speech/stream")
 def stream_speech(request: SpeechRequest):
-    request_metrics = SpeechRequestMetrics()
+    request_metrics = SpeechRequestMetrics(mode="sse")
     try:
         request.validate_for_service()
         device = resolve_tts_device(
@@ -75,7 +79,7 @@ def stream_speech(request: SpeechRequest):
             request.device or config.models.tts.device,
         )
     except ValueError as exc:
-        # Caller-input rejection before streaming starts: not counted.
+        request_metrics.reject()
         return openai_error_response(400, str(exc), code="invalid_request")
     except Exception:
         # Escapes to the app's 500 handler, as before; counted as an error.
@@ -95,26 +99,29 @@ def stream_speech(request: SpeechRequest):
             pipeline = Pipeline(session_id=session_id, device=device)
             audio_duration_s = 0.0
             queue_wait_s = None
-            for chunk in pipeline.synthesize_stream(
+            for chunk in request_metrics.native_chunks(
+                pipeline.synthesize_stream,
                 text=request.input,
                 language=request.language,
                 speaker=request.voice,
                 instructions=request.instructions,
             ):
                 try:
-                    payload = {
-                        "index": chunk["index"],
-                        "session_id": session_id,
-                        "sampling_rate": chunk["sampling_rate"],
-                        "duration": chunk["duration"],
-                        "voice": chunk["speaker"],
-                        "language": chunk["language"],
-                        "audio_base64": base64.b64encode(_wav_bytes(chunk["audio"], chunk["sampling_rate"])).decode("ascii"),
-                    }
-                    event = f"data: {json.dumps(payload)}\n\n"
+                    with request_metrics.encoding():
+                        payload = {
+                            "index": chunk["index"],
+                            "session_id": session_id,
+                            "sampling_rate": chunk["sampling_rate"],
+                            "duration": chunk["duration"],
+                            "voice": chunk["speaker"],
+                            "language": chunk["language"],
+                            "audio_base64": base64.b64encode(_wav_bytes(chunk["audio"], chunk["sampling_rate"])).decode("ascii"),
+                        }
+                        event = f"data: {json.dumps(payload)}\n\n"
                 except ValueError as exc:
                     raise RuntimeError("Could not encode synthesized audio") from exc
-                audio_duration_s += audio_duration_seconds(chunk["audio"], chunk["sampling_rate"])
+                chunk_audio_s = audio_duration_seconds(chunk["audio"], chunk["sampling_rate"])
+                audio_duration_s += chunk_audio_s
                 chunk_wait = queue_wait_from(chunk)
                 if chunk_wait is not None:
                     queue_wait_s = (queue_wait_s or 0.0) + chunk_wait
@@ -146,6 +153,7 @@ def stream_speech(request: SpeechRequest):
 
     return _ClosingStreamingResponse(
         event_stream(),
+        on_close=request_metrics.cancelled,
         media_type="text/event-stream",
         headers={
             "X-Session-ID": session_id,

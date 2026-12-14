@@ -77,10 +77,20 @@ unavailable, not that synthesis is unhealthy. Series: `tts_time_to_first_audio_s
 `tts_requests_in_flight` (gauge). Labels: `model`, `device`, `precision`,
 `outcome`. Kokoro always runs on ONNX Runtime CPU, so its fixed weights are
 labelled `precision="default"` regardless of the configured `dtype`.
-Caller-input rejections (400/422), client disconnects and startup
-warm-up are not counted; 5xx and streams that fail after HTTP 200 count as
-`error`. With several uvicorn workers set `PROMETHEUS_MULTIPROC_DIR` to an
-empty writable directory. Full rules: `docs/user-guide/api-reference.md`.
+Those legacy counters exclude caller-input rejections (400/422), client
+disconnects and startup warm-up; 5xx and streams that fail after HTTP 200
+count as `error`. For new integrations use:
+
+| Need | Series |
+| --- | --- |
+| WAV, JSON, or SSE lifecycle | `tts_synthesis_request_duration_seconds` with `mode="wav\|json\|sse"` and `outcome`; use `_count` for request totals. Duration starts at handler entry; SSE success is after `[DONE]`. |
+| Encode cost | `tts_synthesis_encoding_seconds`: per response/audio event, including WAV and any base64/JSON packaging. |
+| Backend cost | `tts_native_synthesis_seconds` and `tts_native_synthesis_rtf` (native seconds per audio second). Per call: Kokoro SSE phrases or a single SpeechT5 chunk. Use resolved runtime, device and precision, not the client model name. |
+
+With several Uvicorn workers set `PROMETHEUS_MULTIPROC_DIR` to an empty
+writable directory. A failing scrape (503) does not imply synthesis failure.
+See the [API reference](../../../../docs/user-guide/api-reference.md#get-metrics)
+for exact timing, outcome, backend, and storage rules.
 
 ```bash
 curl --noproxy '*' -fsS http://127.0.0.1:8011/metrics

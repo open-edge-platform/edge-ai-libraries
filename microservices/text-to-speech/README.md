@@ -40,7 +40,7 @@ configure, and deploy the microservice.
   - [API Reference](./docs/user-guide/api-reference.md): Comprehensive reference for the
     available REST API endpoints.
   - [Prometheus metrics](./docs/user-guide/api-reference.md#get-metrics): Optional
-    direct scraping of synthesis performance and request outcomes.
+    direct scraping of synthesis by response mode and native timings.
 
 - Support
 

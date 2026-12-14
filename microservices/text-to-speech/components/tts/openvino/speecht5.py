@@ -8,6 +8,7 @@ from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_mat
 from components.tts.openvino import compile_properties, normalize_device
 from components.tts.text_normalizer import normalize_for_speech
 from utils.ensure_model import ensure_model, resolve_tts_model_source
+from utils.metrics import NativeSynthesis
 
 
 logger = logging.getLogger(__name__)
@@ -109,9 +110,11 @@ class OpenVinoSpeechT5Service(BaseTTSService):
         voice = speecht5_voices.resolve_voice(chosen_speaker)
         speaker_embedding = self._speaker_embedding_tensor(voice.name)
 
-        with self._timed_inference_lock(self._inference_lock) as queue_wait_s:
-            result = self.model.generate(spoken_text, speaker_embedding)
-        audio = _speech_tensor_to_numpy(result.speeches[0])
+        with NativeSynthesis(self.config) as native:
+            with self._timed_inference_lock(self._inference_lock) as queue_wait_s:
+                result = native.call(self.model.generate, spoken_text, speaker_embedding)
+            audio = _speech_tensor_to_numpy(result.speeches[0])
+            native.audio_ready(audio, self.sample_rate)
         return self._build_result(audio, self.sample_rate, voice.name, chosen_language, instructions, queue_wait_s=queue_wait_s)
 
     def get_model_info(self) -> dict:

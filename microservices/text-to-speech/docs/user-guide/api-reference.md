@@ -97,9 +97,8 @@ if [ "$status" = "200" ]; then echo "Success: saved audio to speech.wav"; else e
 ## `GET /metrics`
 
 Prometheus text exposition (`Content-Type: text/plain; version=...`) of
-per-request measurements for `POST /v1/audio/speech` and
-`POST /v1/audio/speech/stream`. Existing responses and `GET /v1/performance`
-are unchanged.
+synthesis and operational measurements. Existing speech responses and
+`GET /v1/performance` are unchanged.
 
 The service exposes these metrics directly. A Prometheus or Telegraf
 collector can scrape them, but startup and synthesis require no Metrics
@@ -113,6 +112,8 @@ curl --noproxy '*' -fsS http://127.0.0.1:8011/metrics
 
 Use the port mapped by your deployment if it differs from the default.
 Send a successful speech request before checking for timing samples.
+
+### Legacy synthesis KPIs
 
 | Series | Type | Meaning |
 | --- | --- | --- |
@@ -157,15 +158,51 @@ Counting rules:
 - Latency buckets reach 300 s (a cold iGPU can take 40-75 s per new input
   shape); RTF buckets cover 0.025-100.
 
+### Mode-specific synthesis KPIs
+
+| Series | Type | Measurement and population |
+| --- | --- | --- |
+| `tts_synthesis_request_duration_seconds` | histogram | Handler entry to terminal outcome (`ok`, `rejected`, `error`, or `cancelled`), in seconds; use `_count` for request totals. A buffered success ends at response construction, not network delivery. An SSE success ends after sending `[DONE]`; an error/rejection ends when detected. A disconnect ends after in-progress synthesis and generator cleanup. |
+| `tts_synthesis_encoding_seconds` | histogram | One attempt (`ok` or `error`) per buffered response or SSE audio event. Includes WAV creation and any base64/JSON or SSE framing, but not network sending or disk persistence. |
+| `tts_native_synthesis_seconds` | histogram | One attempt (`ok` or `error`) per actual synthesis call inside an adapter, timed from call to return or exception. Excludes lock wait, adapter work outside the call, persistence, and response encoding. |
+| `tts_native_synthesis_rtf` | histogram | Successful native call seconds divided by the duration of its nonempty audio, computed from raw samples. Less than 1 is faster than real time. Not a replacement for `tts_rtf`. |
+
+`mode` is `wav` or `json` on `/v1/audio/speech` and `sse` on
+`/v1/audio/speech/stream`. Schema rejections (HTTP 422) never reach the
+handler and are not observed. Timing excludes parsing and waiting to enter
+the handler. A failed or cancelled
+request does not erase native work that already ran. An error already
+detected by the service remains an error even if the client disconnects.
+
+The native series also carry `model`, `runtime`, `device` and `precision`.
+Kokoro reports `onnxruntime`, `CPU`, and `default` under all runtime selectors:
+one native call for a buffered response, or one per synthesized SSE phrase.
+SpeechT5 reports `openvino`, the resolved device, and configured export
+precision (for example `fp16`), with one call and one audio chunk on either
+path. Native time is adapter-call wall time, not accelerator kernel time.
+Qwen3-TTS and Parler-TTS adapter metrics are not validated on the stock image. It
+lacks `qwen-tts` (its Transformers pin conflicts with the service requirement)
+and `parler-tts`. On a PyTorch GPU, Parler's final device-to-host copy is
+outside the measured call. Startup warm-up
+does not contribute to any synthesis KPI.
+
+No metric uses client text, voice, session IDs, or URLs as labels.
+
+### Multiprocess scraping
+
 Multiple workers: with `TEXT_TO_SPEECH_WORKERS` greater than 1, set
 `PROMETHEUS_MULTIPROC_DIR` to an empty directory writable by the service user
 (for example a `tmpfs` mount) so `/metrics` aggregates all workers; the
-in-flight gauge is the sum over live workers (`livesum`; files of exited
-workers are dropped at scrape time). Set the variable before Python starts.
+in-flight gauges sum live workers (`livesum`; gauge files of exited workers
+are dropped at scrape time, but their counters and histograms remain).
+Set the variable before Python starts.
 Use a directory dedicated to this service instance, shared only by workers
 in the same PID namespace. Empty it on every service start (a fresh `tmpfs`
 does this). Without the variable, each worker reports only its own requests
-and a warning is logged at startup.
+and a warning is logged at startup. An unusable configured directory or a
+failed scrape returns HTTP 503 on `/metrics` without blocking the service.
+Restore or replace storage and restart the service to recover from an invalid
+startup configuration. Do not truncate files in a running worker's directory.
 
 ## Sessions
 

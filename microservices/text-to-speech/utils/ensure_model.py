@@ -32,7 +32,14 @@ def _requested_dtype() -> str:
 
 
 def _ov_dtype() -> str:
-    return _DTYPE_MAP.get(_requested_dtype(), "fp32")
+    return openvino_precision(_requested_dtype())
+
+
+def openvino_precision(dtype: str, *, quantization_only: bool = False) -> str:
+    dtype = dtype.strip().lower()
+    if quantization_only and dtype not in _QUANTIZED_DTYPES:
+        return "default"
+    return _DTYPE_MAP.get(dtype, "fp32")
 
 
 def _quantization_config() -> dict | None:

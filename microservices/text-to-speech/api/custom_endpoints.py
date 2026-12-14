@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, Response
 
@@ -7,6 +9,7 @@ from utils.latency_store import tts_latency
 
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.get("/health")
@@ -34,5 +37,9 @@ def list_supported_voices():
 @router.get("/metrics")
 def prometheus_metrics():
     """Prometheus text exposition of the speech request metrics."""
-    payload, content_type = metrics.render()
+    try:
+        payload, content_type = metrics.render()
+    except Exception:
+        logger.warning("TTS metrics scrape failed")
+        return Response(status_code=503)
     return Response(content=payload, headers={"Content-Type": content_type})

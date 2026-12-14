@@ -25,7 +25,7 @@ def generate_speech(request: SpeechRequest):
     # is always the one defined in config; it cannot be switched via the request.
     # Metrics cover the whole request, including WAV/base64 encoding; failures
     # that escape to the app's 500 handler are counted as errors.
-    request_metrics = SpeechRequestMetrics()
+    request_metrics = SpeechRequestMetrics(mode="json" if request.response_format == "json" else "wav")
     try:
         return _generate_speech(request, request_metrics)
     except Exception:
@@ -46,12 +46,13 @@ def _generate_speech(request: SpeechRequest, request_metrics: SpeechRequestMetri
         request_metrics.set_device(device)
         request_metrics.begin()
         pipeline = Pipeline(session_id=generate_session_id(), device=device)
-        result = pipeline.synthesize(
-            text=request.input,
-            language=request.language,
-            speaker=request.voice,
-            instructions=request.instructions,
-        )
+        with request_metrics.track_native():
+            result = pipeline.synthesize(
+                text=request.input,
+                language=request.language,
+                speaker=request.voice,
+                instructions=request.instructions,
+            )
     except ValueError as exc:
         # Previously silent: a 400 here dropped the reply's audio with no
         # trace of why. Logged as a warning (not .exception) since ValueErrors
@@ -80,12 +81,20 @@ def _generate_speech(request: SpeechRequest, request_metrics: SpeechRequestMetri
             code="internal_error",
         )
 
+    with request_metrics.encoding():
+        response = _encode_speech(request, result)
+
+    audio_s = audio_duration_seconds(result["audio"], result["sampling_rate"])
+    request_metrics.ok(audio_s, queue_wait_from(result))
+    return response
+
+
+def _encode_speech(request, result):
     audio_bytes = BytesIO()
     sf.write(audio_bytes, result["audio"], result["sampling_rate"], format="WAV")
     payload = audio_bytes.getvalue()
-
     if request.response_format == "json":
-        response = JSONResponse(
+        return JSONResponse(
             content={
                 "session_id": result["session_id"],
                 "model": result["model"],
@@ -98,18 +107,11 @@ def _generate_speech(request: SpeechRequest, request_metrics: SpeechRequestMetri
             },
             status_code=status.HTTP_200_OK,
         )
-    else:
-        response = Response(
-            content=payload,
-            media_type="audio/wav",
-            headers={
-                "X-Session-ID": result["session_id"],
-                "Content-Disposition": 'inline; filename="speech.wav"',
-            },
-        )
-
-    request_metrics.ok(
-        audio_duration_seconds(result["audio"], result["sampling_rate"]),
-        queue_wait_from(result),
+    return Response(
+        content=payload,
+        media_type="audio/wav",
+        headers={
+            "X-Session-ID": result["session_id"],
+            "Content-Disposition": 'inline; filename="speech.wav"',
+        },
     )
-    return response
