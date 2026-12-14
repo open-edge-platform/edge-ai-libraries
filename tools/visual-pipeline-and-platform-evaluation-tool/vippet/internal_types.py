@@ -695,7 +695,8 @@ class InternalExecutionConfig:
 
     Attributes:
         output_mode: Mode for pipeline output generation.
-        max_runtime: Maximum runtime in seconds (0 = run until EOS).
+        max_runtime: Seconds to measure for, after start-up and warm-up
+            (0 = run until EOS).
         metadata_mode: Mode for metadata publishing via gvametapublish elements.
         enable_latency_metrics: When True, the job reads the latency samples
             DLSPS 2.0 exports to metrics-manager, if the server runs the

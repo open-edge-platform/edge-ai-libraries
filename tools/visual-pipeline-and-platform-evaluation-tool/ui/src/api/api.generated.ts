@@ -1898,7 +1898,7 @@ export type MetadataMode = "disabled" | "file";
 export type ExecutionConfig = {
   /** Mode for pipeline output generation. */
   output_mode?: OutputMode;
-  /** Maximum runtime in seconds (0 = run until EOS, >0 = time limit with looping for live_stream/disabled). */
+  /** Seconds to measure for (0 = run until EOS, >0 = measurement window opened once every stream has started and warmed up, with looping for live_stream/disabled; start-up and warm-up come on top). */
   max_runtime?: number;
   /** Metadata publishing mode. 'disabled' (default): no metadata produced. 'file': gvametapublish elements write JSON-Lines metadata, available via SSE endpoints. */
   metadata_mode?: MetadataMode;
