@@ -48,8 +48,6 @@ services:
     volumes:
       - grafana-data:/var/lib/grafana
       - ./dashboards/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
-      - ./dashboards/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
-      - ./dashboards/metrics-manager-dashboard.json:/var/lib/grafana/dashboards/metrics-manager/metrics-manager-dashboard.json:ro
     networks:
       - monitoring
     cap_drop:
@@ -61,7 +59,6 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1s
-      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/metrics-manager/metrics-manager-dashboard.json
       HTTP_PROXY: ""
       HTTPS_PROXY: ""
       http_proxy: ""

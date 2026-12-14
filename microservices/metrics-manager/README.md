@@ -359,6 +359,12 @@ with httpx.stream("GET", "http://localhost:9090/metrics/stream",
 
 Or open `http://localhost:9090/metrics/stream` in a browser for a live HTML dashboard.
 
+### Grafana
+
+1. Add data source: Prometheus
+2. URL: `http://metrics-manager:9273`
+3. Query example: `cpu_usage_percent{host="myhost"}`
+
 ### OpenTelemetry Collector
 
 ```yaml
@@ -371,176 +377,54 @@ service:
       exporters: [otlphttp]
 ```
 
-## Grafana dashboard
+## Grafana Dashboards
 
-The [dashboard JSON](./dashboards/metrics-manager-dashboard.json) contains exactly
-11 Time series panels matching the titles, units, order and axis bounds in
-`charts` in [tui-charts.json](./native/packaging/etc/tui-charts.json). It does not
-include the additional TUI Details metrics. Devices appear as separate series,
-not repeated panels or summed values.
+Two importable Grafana dashboard JSON files are provided (matching
+[tui-charts.json](./native/packaging/etc/tui-charts.json)):
 
-These instructions assume Metrics Manager, Prometheus and Grafana are already
-configured and running, and Prometheus is collecting Metrics Manager telemetry.
-Importing the dashboard does not require redeploying any services or running the
-local deployment helpers below.
+- **Basic dashboard** ([metrics-manager-dashboard.json](./dashboards/metrics-manager-dashboard.json)):
+  11 Time series panels matching `charts` (CPU, memory, CPU temperature, GPU
+  utilization and temperature, NPU utilization, network RX/TX transfer, and
+  storage space/read/write).
+- **Extended Details dashboard (optional)** ([metrics-manager-details-dashboard.json](./dashboards/metrics-manager-details-dashboard.json)):
+  32 additional Time series panels covering the remaining entries in
+  `details.metrics`, grouped into six collapsed sections (CPU details, Memory &
+  RAPL, GPU details, NPU details, Network details, and Storage details).
 
-Grafana requires a Prometheus server between the dashboard and Metrics Manager.
-Telegraf's `:9273/metrics` endpoint exports samples; it is **not** a Prometheus
-query API and must not be used as Grafana's data source URL.
+Either file can be imported independently, or both can be imported together.
 
-```mermaid
-flowchart LR
-   MM["Metrics Manager / Telegraf :9273/metrics"] -->|scrape| Prometheus
-   Prometheus -->|query API| Grafana
-```
+### Enabling Optional Metric Collection
 
-### Import into an existing Grafana instance
+Some dashboard panels depend on optional Metrics Manager collectors that are
+disabled by default (for example, network and storage telemetry in both
+dashboards, and RAPL power in the extended Details dashboard). To collect all
+metrics displayed by these dashboards, enable the required collectors in Metrics
+Manager:
 
-1. In Grafana, select **Dashboards > New > Import > Upload JSON** and upload
-  [metrics-manager-dashboard.json](./dashboards/metrics-manager-dashboard.json).
-2. Choose a dashboard folder and select **Import**.
-3. At the top of the dashboard, select your existing Prometheus **Data source**
-  and the **Job** used to scrape Metrics Manager. The default job name is
-  `metrics-manager`; custom scrape job names are supported.
-4. Leave **Host** and **Instance** set to **All**, or select a specific machine
-  and instance. Optional device selectors also default to **All**.
-5. Select **Last 5 minutes** and refresh. Available metrics should appear;
-  unsupported or disabled collectors display **No data**, not zero utilization.
+- **Docker / Compose:** enable `ENABLE_NETWORK=true`, `ENABLE_STORAGE=true`, and
+  (for Details) `ENABLE_RAPL=true` as described in
+  [Additional Collectors in the Native-Enabled Docker Image](./docs/user-guide/get-started/native-docker-collectors.md#default-and-optional-inputs).
+- **Bare-metal Debian package:** enable the optional telemetry plugins as
+  described in
+  [Optional telemetry: enable individual plugins](./docs/user-guide/get-started/bare-metal-package.md#optional-telemetry-enable-individual-plugins).
 
-The dashboard uses a data source variable, not a hardcoded server address or
-data source UID. Reuse your existing Prometheus data source; do not create a
-duplicate just to import the JSON. Its configured scrape interval should match
-Prometheus (1s for the supplied examples). Reimporting uses the stable dashboard
-UID `metrics-manager-overview`; review any overwrite prompt for an existing copy.
+### Importing Dashboards
 
-Without `METRICS_MANAGER_HOSTNAME`, container telemetry uses a hostname that
-can change when the container is recreated. **Host = All** matches the new label
-without aggregating separate hosts. An explicitly selected host in a dashboard
-URL overrides this default: select **All** or remove `var-host` from the URL if
-the previous hostname no longer produces data.
+1. In Grafana, open **Dashboards > New > Import > Upload JSON** and select
+   [metrics-manager-dashboard.json](./dashboards/metrics-manager-dashboard.json)
+   (and optionally repeat for
+   [metrics-manager-details-dashboard.json](./dashboards/metrics-manager-details-dashboard.json)).
+2. Choose a destination folder and select **Import**.
+3. At the top of the dashboard, select your existing **Data source** and the
+   **Job** scraping Metrics Manager (default: `metrics-manager`). **Host**,
+   **Instance**, and device selectors default to **All** and can be narrowed as
+   needed.
+4. Select the desired time range (default: **Last 5 minutes**). In the extended
+   Details dashboard, expand any section to view its panels.
 
-### Metric semantics
-
-CPU utilization follows `mm-tui`: subtract idle time from 100, rather than
-adding user and system time.
-
-```promql
-clamp(100 - cpu_usage_idle{job="metrics-manager",host="myhost",cpu="cpu-total"}, 0, 100)
-```
-
-RAPL power, DRAM bandwidth and NPU readings are already gauges in watts or
-bytes per second where applicable; do not apply `rate()` to them. Network and
-disk I/O counters require `rate()` to obtain per-second activity.
-
-Both Telegraf configurations use `metric_version = 1`, `string_as_label = true`
-and `export_timestamp = true`. Cached metrics expire after 60 seconds by
-default, configurable through `TELEGRAF_EXPIRATION_INTERVAL`; a cached value
-does not imply a fresh measurement. The dashboard bounds gauge lookups to 10s
-and filters rates whose latest counter sample is at least 10s old. This assumes
-the default 1s collection and scrape cadence; slower deployments need a reviewed
-freshness window, not just a different UI refresh interval. Missing measurements
-are not replaced with zeros and lines are not connected across gaps.
-
-### File provisioning (optional)
-
-Instead of UI import, add the dashboard provider and JSON to your existing
-Grafana configuration. For a container deployment, the relevant mounts are:
-
-```yaml
-grafana:
-  volumes:
-    - ./dashboards/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
-    - ./dashboards/metrics-manager-dashboard.json:/var/lib/grafana/dashboards/metrics-manager/metrics-manager-dashboard.json:ro
-  environment:
-    GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1s
-```
-
-This is a configuration fragment, not a complete Compose service. Keep your
-existing Prometheus data source configuration; the supplied local data source
-example is not required. [The dashboard provider](./dashboards/provisioning/dashboards/metrics-manager.yaml)
-places the dashboard in **Dashboards > Metrics Manager**. Restart Grafana to
-load provisioning configuration. The provider reloads JSON changes every 30s;
-UI edits require saving a copy because `allowUiUpdates` is false.
-
-For Grafana installed from DEB/RPM, copy the same files to the paths shown above
-and ensure they are readable by Grafana. Optional home-page configuration is
-`GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/metrics-manager/metrics-manager-dashboard.json`.
-The dashboard defaults to a five-minute range and 5s refresh. Selecting 1s or 2s
-requires `GF_DASHBOARDS_MIN_REFRESH_INTERVAL=1s`; UI refresh does not change
-collection or scrape frequency. Select your existing data source and scrape job
-after opening the provisioned dashboard.
-
-### Optional collectors and troubleshooting
-
-Enable network and storage telemetry using `ENABLE_NETWORK` and `ENABLE_STORAGE`
-in the container's `.env`. The `host-nic-telemetry` profile sees host interfaces;
-the standard bridge deployment sees its own network namespace. Check storage
-mounts, filesystem filters and device filters for host telemetry. For the DEB
-package, use `metrics-options.conf` and `configure-metrics.sh` as described in
-[the package guide](./docs/user-guide/get-started/bare-metal-package.md).
-GPU requires qmassa and compatible hardware; NPU requires PMT and its driver.
-CPU temperature uses Telegraf's existing `temp` input and a package sensor.
-RAPL, powerstat and DRAM bandwidth collectors are not dashboard prerequisites.
-
-- **Target DOWN:** check the target address, loopback binding, firewall and
-  `/metrics` reachability from Prometheus's network namespace.
-- **Empty panels:** check collector availability, host/instance/device selectors,
-  the data source scrape interval and enough history for `rate()`.
-- **Missing devices:** check Telegraf filters, container network namespaces and
-  host mounts. Missing hardware should produce No data, not zero utilization.
-- **Wrong data source:** select the intended Prometheus server and check the
-  underlying series in Grafana Explore, not the Telegraf endpoint.
-- **Timestamp errors:** repeated scrapes of the same Telegraf timestamp do not
-  add new points. Distinguish identical repeats from conflicting values at the
-  same timestamp in Prometheus logs.
-
-`rate()` averages over `$__rate_interval` (at least four scrape intervals),
-handles counter resets and extrapolates to the window boundaries. TUI uses two
-successive measurements, so transient peaks and post-restart values may differ.
-CPU temperatures are shown per package without summation. Network panels show
-MiB/s only and do not use the TUI link-speed override.
-
-Ensure browser and server clocks agree. A browser clock behind the collector
-can make Last 5 minutes miss current samples; an absolute time range matching
-Prometheus's timestamps can confirm this before correcting clock synchronization.
-
-### Local deployment for manual testing only
-
-The [monitoring Compose file](./compose.dashboards.yaml),
-[deployment script](./deploy_with_dashboards.sh) and their supporting
-[Prometheus configuration](./dashboards/prometheus-compose-validation.yml) and
-[data source provisioning](./dashboards/provisioning/datasources/prometheus.yaml)
-are retained as local manual-testing helpers. They are not required to import
-the dashboard into an existing environment.
-
-To recreate a local Metrics Manager deployment followed by Prometheus and Grafana:
-
-```bash
-bash deploy_with_dashboards.sh
-```
-
-If `GF_SECURITY_ADMIN_PASSWORD` is unset or empty, the script prompts for a
-Grafana administrator password. Set it beforehand for non-interactive use.
-The script stops both existing Compose deployments, preserving named volumes,
-then starts Metrics Manager and monitoring with `up -d --wait`. It checks
-container health and fresh CPU telemetry, reports failures with a nonzero exit
-status and prints the monitoring addresses. There is no automatic rollback;
-run only when interruption of these local services is acceptable.
-
-Defaults enable hardware telemetry, temperature, network, storage, RAPL and
-interrupts, with a stable host label based on the machine hostname. Explicitly
-exported environment variables override those defaults. Optional GPU/NPU data
-still depends on the hardware; a successful CPU check does not validate every
-panel or collector.
-
-The monitoring Compose file uses Prometheus 2.53.5 and Grafana 11.6.0 and targets
-the bridge-mode Metrics Manager container, not the DEB or host-networking
-deployment. Default browser endpoints are `http://127.0.0.1:3000` (Grafana) and
-`http://127.0.0.1:9091` (Prometheus). Use `MONITORING_GRAFANA_PORT` and
-`MONITORING_PROMETHEUS_PORT` to choose other ports, and SSH port forwarding for
-remote access. Existing Grafana credentials remain unchanged when reusing its
-data volume. Do not commit passwords or print resolved configuration containing
-them. Stopping with `down` preserves data; `down -v` deletes it.
+When both dashboards are imported, the **Metrics Manager** dashboard menu
+switches between them while keeping the selected time range and filters.
+Unsupported or disabled collectors display **No data**.
 
 ## Project Structure
 
@@ -558,8 +442,7 @@ metrics-manager/
 │   ├── logging_config.py    # Structured logging setup
 │   └── responses.py         # API response models
 ├── tests/                   # Pytest test suite
-├── dashboards/              # Eleven-panel Grafana dashboard and scrape example
-│   └── provisioning/        # Example Grafana data source and dashboard provider
+├── dashboards/              # Basic and optional Details Grafana dashboard JSON files
 ├── native/                  # Go telemetry plugins
 │   ├── cmd/                 # Collector command-line entry points
 │   │   ├── mm-plugin-cpu/   # CPU frequency and per-core-class utilisation

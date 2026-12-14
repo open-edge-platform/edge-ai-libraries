@@ -10,6 +10,7 @@
   "time": {"from": "now-5m", "to": "now"},
   "refresh": "5s",
   "timepicker": {"refresh_intervals": ["1s", "2s", "5s", "10s", "30s", "1m"]},
+  "links": [{"type": "dashboards", "title": "Metrics Manager", "tags": ["metrics-manager"], "asDropdown": true, "keepTime": true, "includeVars": true}],
   "templating": {
     "list": [
       {"name": "datasource", "label": "Data source", "type": "datasource", "query": "prometheus", "current": {}, "refresh": 1},

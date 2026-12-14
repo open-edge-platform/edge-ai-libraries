@@ -262,8 +262,10 @@ configuration runs unchanged. Native images use the separate
 
 ## Querying the Metrics
 
-Metrics Manager exposes everything on `:9273` in Prometheus format; it does not ship
-dashboards. A scrape-job snippet is in `dashboards/prometheus-scrape-job.yml`. The Helm
+Metrics Manager exposes everything on `:9273` in Prometheus format. Importable
+Grafana dashboard JSON files are provided in `dashboards/metrics-manager-dashboard.json`
+(basic) and `dashboards/metrics-manager-details-dashboard.json` (optional extended
+Details view). A scrape-job snippet is in `dashboards/prometheus-scrape-job.yml`. The Helm
 chart can create a `ServiceMonitor` (see [Helm Deployment](./deploy-with-helm.md)).
 
 Prometheus appends the field name to the measurement name, so `rapl_power` with field
