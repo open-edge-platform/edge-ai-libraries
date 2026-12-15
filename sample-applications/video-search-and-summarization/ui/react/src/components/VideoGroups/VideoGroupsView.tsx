@@ -1,6 +1,6 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { FC, useMemo, useRef } from 'react';
+import { FC, useContext, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 import { InlineLoading } from '@carbon/react';
@@ -13,8 +13,15 @@ import { resolveSearchResultVideoUrl, resolveVideoUrl } from '../../redux/video/
 import { useSeekableVideo } from '../../redux/video/useSeekableVideo';
 import { ScoreDisplay } from '../Search/ScoreDisplay';
 import { ObservedTimeLabel } from '../Search/ObservedTimeLabel';
-import { normalizeTags, ResultTags } from '../Search/ResultTags';
+import { normalizeTags, ResultTags, TagPaletteContext } from '../Search/ResultTags';
+import { TAG_PALETTE, tagPaletteEntry, UNTAGGED_COLORS } from '../../utils/tagPalette';
 import { resultSource } from '../../redux/search/resultOrder';
+import { videoDisplayName } from '../Videos/videoLibrary';
+import { liveStreamDisplayName } from '../../redux/streams/streams';
+import { searchResultKey } from '../../redux/search/resultKey';
+import { NewResultBadge } from '../Search/SearchRefresh';
+import { DetectionOverlay } from '../Search/DetectionOverlay';
+import { resultDetection } from '../Search/detection';
 
 const VideoGroupsContainer = styled.div`
   padding: 1rem;
@@ -35,10 +42,13 @@ const GroupHeader = styled.h2`
 const TagGroup = styled.div<{ $backgroundColor: string }>`
   margin-bottom: 2rem;
   padding: 1.5rem;
-  border-radius: 8px;
-  background-color: ${({ $backgroundColor }) => $backgroundColor};
-  border: 2px solid ${({ $backgroundColor }) => $backgroundColor};
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  border-radius: var(--oep-radius);
+  background-color: ${({ $backgroundColor }) =>
+    `color-mix(in srgb, ${$backgroundColor} var(--oep-palette-strength), var(--oep-background))`};
+  border: 2px solid
+    ${({ $backgroundColor }) =>
+      `color-mix(in srgb, ${$backgroundColor} var(--oep-palette-strength), var(--oep-background))`};
+  box-shadow: var(--oep-shadow-sm);
 `;
 
 const TagHeader = styled.h3`
@@ -52,9 +62,9 @@ const TagHeader = styled.h3`
 `;
 
 const TagBadge = styled.span`
-  background-color: rgba(255, 255, 255, 0.8);
+  background-color: color-mix(in srgb, var(--oep-background) 80%, transparent);
   padding: 0.25rem 0.75rem;
-  border-radius: 12px;
+  border-radius: var(--oep-radius);
   font-size: 0.875rem;
   font-weight: 500;
 `;
@@ -70,16 +80,19 @@ const VideoGrid = styled.div`
 `;
 
 const VideoCard = styled.div`
-  background: rgba(255, 255, 255, 0.9);
-  border-radius: 8px;
+  position: relative;
+  background: color-mix(in srgb, var(--oep-background) 90%, transparent);
+  border-radius: var(--oep-radius);
   padding: 1rem;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  box-shadow: var(--oep-shadow-sm);
+  border: 1px solid color-mix(in srgb, var(--oep-background) 30%, transparent);
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 
   &:hover {
     transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    box-shadow: var(--oep-shadow-md);
   }
 `;
 
@@ -87,7 +100,7 @@ const VideoPlayer = styled.video`
   width: 100%;
   height: 200px;
   object-fit: cover;
-  border-radius: 4px;
+  border-radius: var(--oep-radius-sm);
   margin-bottom: 0.5rem;
   background-color: var(--color-gray-2);
 `;
@@ -96,7 +109,7 @@ const VideoPlaceholder = styled.div`
   width: 100%;
   height: 200px;
   background-color: var(--color-gray-2);
-  border-radius: 4px;
+  border-radius: var(--oep-radius-sm);
   margin-bottom: 0.5rem;
   display: flex;
   align-items: center;
@@ -107,9 +120,9 @@ const VideoPlaceholder = styled.div`
 
 const TimestampBadge = styled.span`
   background-color: var(--color-dark-7, #343a3f);
-  color: white;
+  color: var(--oep-inverse-foreground);
   padding: 0.125rem 0.5rem;
-  border-radius: 4px;
+  border-radius: var(--oep-radius-sm);
   font-size: 0.75rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -140,20 +153,6 @@ const EmptyState = styled.div`
   padding: 3rem;
   color: var(--color-gray-7);
 `;
-
-// Predefined color palette for tag groups
-const TAG_COLORS = [
-  '#E3F2FD', // Light Blue
-  '#F3E5F5', // Light Purple
-  '#E8F5E8', // Light Green
-  '#FFF3E0', // Light Orange
-  '#FCE4EC', // Light Pink
-  '#F1F8E9', // Light Lime
-  '#E0F2F1', // Light Teal
-  '#FFF8E1', // Light Yellow
-  '#EFEBE9', // Light Brown
-  '#F5F5F5', // Light Grey
-];
 
 /**
  * A single search hit (one clip of one video at one timestamp).
@@ -222,9 +221,12 @@ const ClipCard: FC<ClipCardProps> = ({ clip, resolvedUrl }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useSeekableVideo(videoRef, resolvedUrl, clip.timestamp);
+  const bestFrame = clip.result.metadata?.best_frame_info;
+  const detection = useMemo(() => resultDetection(bestFrame), [bestFrame]);
 
   return (
     <VideoCard>
+      <NewResultBadge resultKey={searchResultKey(clip.result, 0)} />
       <VideoCardWrapper>
         {resolvedUrl ? (
           <VideoPlayer ref={videoRef} controls preload='metadata'>
@@ -234,6 +236,7 @@ const ClipCard: FC<ClipCardProps> = ({ clip, resolvedUrl }) => {
         ) : (
           <VideoPlaceholder>Video not available</VideoPlaceholder>
         )}
+        {resolvedUrl && <DetectionOverlay videoRef={videoRef} detection={detection} />}
       </VideoCardWrapper>
 
       <BottomInfo>
@@ -256,6 +259,7 @@ export const VideoGroupsView: FC<VideoGroupsViewProps> = ({ groupBy = 'tag' }) =
   const { t } = useTranslation();
   const { getVideoUrl } = useAppSelector(videosSelector);
   const { selectedQuery, selectedResults, isSelectedInitialLoading } = useAppSelector(SearchSelector);
+  const tagPaletteIndex = useContext(TagPaletteContext);
   // Camera names are a nicety; the streams slice may not be loaded (or present).
   const streams = useAppSelector((state) => state.streams?.streams);
   const sortBy = selectedQuery?.sortBy ?? 'relevance';
@@ -285,13 +289,11 @@ export const VideoGroupsView: FC<VideoGroupsViewProps> = ({ groupBy = 'tag' }) =
         return {
           key: occurrence === 0 ? baseKey : `${baseKey}-${occurrence}`,
           videoId,
-          name: result.video?.name ?? meta.name ?? meta.title ?? videoId,
+          name: result.video ? videoDisplayName(result.video) : (meta.name ?? meta.title ?? videoId),
           // Fall back to the object store directly. The dataprep download URLs in
           // metadata are not browser-addressable and do not support ranges.
           url:
-            resolveVideoUrl(result.video, ASSETS_ENDPOINT) ||
-            resolveSearchResultVideoUrl(meta, ASSETS_ENDPOINT) ||
-            '',
+            resolveVideoUrl(result.video, ASSETS_ENDPOINT) || resolveSearchResultVideoUrl(meta, ASSETS_ENDPOINT) || '',
           tags: normalizeTags(meta.tags),
           timestamp,
           relevanceScore: typeof meta.relevance_score === 'number' ? meta.relevance_score : 0,
@@ -303,11 +305,6 @@ export const VideoGroupsView: FC<VideoGroupsViewProps> = ({ groupBy = 'tag' }) =
       })
       .filter((clip: SearchClip | null): clip is SearchClip => clip !== null);
   }, [selectedResults]);
-
-  const streamNames = useMemo(
-    () => new Map((streams ?? []).map((stream) => [stream.stream_id, stream.stream_name])),
-    [streams],
-  );
 
   // Groups appear in order of their first clip and clips keep the selected
   // sort, so a time sort puts the most recently active group first (like
@@ -323,7 +320,16 @@ export const VideoGroupsView: FC<VideoGroupsViewProps> = ({ groupBy = 'tag' }) =
     searchClips.forEach((clip) => {
       if (groupBy === 'camera') {
         const streamId = clip.result.streamId;
-        const title = clip.isLive ? (streamId && streamNames.get(streamId)) || streamId || clip.videoId : clip.name;
+        const title = clip.isLive
+          ? streamId
+            ? liveStreamDisplayName(
+                streamId,
+                streams,
+                (id) => t('unknownCamera', { id }),
+                clip.result.metadata?.best_frame_info?.stream_name,
+              )
+            : clip.videoId
+          : clip.name;
         addToGroup(clip.sourceKey, title, clip, clip.isLive);
       } else if (clip.tags.length === 0) {
         addToGroup('Untagged', 'Untagged', clip);
@@ -332,6 +338,14 @@ export const VideoGroupsView: FC<VideoGroupsViewProps> = ({ groupBy = 'tag' }) =
       }
     });
 
+    // Tag groups take the same palette slot as their tag chips; camera groups
+    // are numbered in display order.
+    const groupColor = (key: string, i: number): string => {
+      if (groupBy === 'camera') return TAG_PALETTE[i % TAG_PALETTE.length].light;
+      if (key === 'Untagged') return UNTAGGED_COLORS.light;
+      return tagPaletteEntry(key, tagPaletteIndex).light;
+    };
+
     return Array.from(groups.entries()).map(([key, group], i) => ({
       key,
       title: group.title,
@@ -339,15 +353,15 @@ export const VideoGroupsView: FC<VideoGroupsViewProps> = ({ groupBy = 'tag' }) =
       clips:
         sortBy === 'relevance' ? [...group.clips].sort((a, b) => b.relevanceScore - a.relevanceScore) : group.clips,
       videoCount: new Set(group.clips.map((clip) => clip.videoId)).size,
-      color: TAG_COLORS[i % TAG_COLORS.length],
+      color: groupColor(key, i),
     }));
-  }, [searchClips, groupBy, sortBy, streamNames]);
+  }, [searchClips, groupBy, sortBy, streams, t, tagPaletteIndex]);
 
   const heading =
     groupBy === 'camera' ? t('groupsByCamera', 'Results by Camera / Video') : t('VideoGroups', 'Video Groups by Tags');
 
   // First run of the query: show placeholders rather than a misleading "no results" state.
-  // A refresh keeps its existing groups mounted and relies on the QueryInfo chip instead.
+  // A refresh keeps its existing groups mounted and relies on the results header indicator instead.
   if (isSelectedInitialLoading) {
     return (
       <VideoGroupsContainer data-testid='video-groups-skeleton'>
@@ -393,11 +407,11 @@ export const VideoGroupsView: FC<VideoGroupsViewProps> = ({ groupBy = 'tag' }) =
           <TagHeader>
             {group.title}
             {group.isLive === undefined ? (
-              <TagBadge>{group.videoCount} videos</TagBadge>
+              <TagBadge>{t('groupVideoCount', { count: group.videoCount })}</TagBadge>
             ) : (
               <TagBadge>{group.isLive ? t('groupLive', 'Live') : t('groupUploaded', 'Video')}</TagBadge>
             )}
-            <TagBadge>{group.clips.length} results</TagBadge>
+            <TagBadge>{t('groupResultCount', { count: group.clips.length })}</TagBadge>
           </TagHeader>
 
           <VideoGrid>

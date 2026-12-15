@@ -36,9 +36,9 @@ const CardBody = styled.div<{ $active: boolean }>`
   width: 100%;
   border-radius: 0.375rem;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--oep-background);
   box-shadow: ${({ $active }) => ($active ? '0 4px 16px rgba(0, 0, 0, 0.35)' : '0 2px 8px rgba(0, 0, 0, 0.25)')};
-  border: 2px solid ${({ $active }) => ($active ? '#0f62fe' : 'rgba(0, 0, 0, 0.15)')};
+  border: 2px solid ${({ $active }) => ($active ? 'var(--oep-primary)' : 'var(--oep-border)')};
   padding: 0.375rem 0.5rem;
   display: flex;
   flex-direction: column;
@@ -55,14 +55,14 @@ const CardTail = styled.span<{ $horizontalOffset: number; $placement: 'above' | 
   border-right: 0.5rem solid transparent;
   ${({ $placement }) =>
     $placement === 'above'
-      ? 'top: 100%; border-top: 0.5rem solid #ffffff;'
-      : 'bottom: 100%; border-bottom: 0.5rem solid #ffffff;'}
+      ? 'top: 100%; border-top: 0.5rem solid var(--oep-background);'
+      : 'bottom: 100%; border-bottom: 0.5rem solid var(--oep-background);'}
 `;
 
 const IntersectionLabel = styled.span`
   font-size: 0.75rem;
   font-weight: 600;
-  color: #161616;
+  color: var(--oep-foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -72,8 +72,8 @@ const CountBadge = styled.span`
   align-self: flex-start;
   font-size: 0.6875rem;
   font-weight: 600;
-  color: #ffffff;
-  background: #0f62fe;
+  color: var(--oep-primary-foreground);
+  background: var(--oep-primary);
   padding: 0.0625rem 0.375rem;
   border-radius: 0.75rem;
 `;

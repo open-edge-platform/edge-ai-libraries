@@ -175,6 +175,8 @@ export interface UIStatusForState extends UIStateStatus {
 
 export interface UISummaryState {
   stateId: string;
+  /** ISO time the summary was started; older pipeline-manager builds omit it. */
+  createdAt?: string;
   userInputs: SummaryPipelineSampling;
   inferenceConfig?: InferenceConfig;
   videoId: string;
@@ -195,6 +197,7 @@ export interface UISummaryState {
 
 export interface UIState extends UIStateStatus {
   stateId: string;
+  createdAt?: string;
   chunks: UIChunk[];
   frames: UIFrame[];
   title: string;

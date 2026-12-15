@@ -1,7 +1,8 @@
 # Copyright (C) 2025 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-for i in $(env | grep APP_)
+# Read whole lines so values with spaces (e.g. APP_UI_SUBTITLE) stay intact.
+env | grep '^APP_' | while IFS= read -r i
 do
   key=$(echo $i | cut -d '=' -f 1)
   value=$(echo $i | cut -d '=' -f 2-)

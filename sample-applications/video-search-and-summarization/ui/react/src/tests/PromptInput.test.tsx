@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { PromptInput, PromptInputProps } from '../components/Prompts/PromptInput';
 import { UIActions, UISlice } from '../redux/ui/ui.slice';
-import { UISliceState } from '../redux/ui/ui.model';
+import { AppView, UISliceState, VideosTab } from '../redux/ui/ui.model';
 import i18n from '../utils/i18n';
 
 // Mock Carbon components
@@ -17,22 +17,21 @@ vi.mock('@carbon/react', () => ({
       {children}
     </button>
   ),
-  Toggletip: ({ children }: any) => <div data-testid="toggletip">{children}</div>,
+  Toggletip: ({ children }: any) => <div data-testid='toggletip'>{children}</div>,
   ToggletipButton: ({ onClick, children, label }: any) => (
     <button data-testid={`toggletip-button-${label}`} onClick={onClick}>
       {children}
     </button>
   ),
-  ToggletipContent: ({ children }: any) => <div data-testid="toggletip-content">{children}</div>,
+  ToggletipContent: ({ children }: any) => <div data-testid='toggletip-content'>{children}</div>,
 }));
 
 // Mock Carbon icons
 vi.mock('@carbon/icons-react', () => ({
-  Edit: () => <div data-testid="edit-icon">Edit</div>,
-  Information: () => <div data-testid="information-icon">Information</div>,
-  Reset: () => <div data-testid="reset-icon">Reset</div>,
+  Edit: () => <div data-testid='edit-icon'>Edit</div>,
+  Information: () => <div data-testid='information-icon'>Information</div>,
+  Reset: () => <div data-testid='reset-icon'>Reset</div>,
 }));
-
 
 // Mock react-i18next
 vi.mock('react-i18next', async (importOriginal) => {
@@ -60,6 +59,11 @@ const createMockStore = (initialState: Partial<UISliceState> = {}) => {
         selectedMux: 1,
         groupByTag: false,
         showVideoGroups: false,
+        view: AppView.MAIN,
+        videosTab: VideosTab.VIDEOS,
+        sidebarCollapsed: false,
+        railOpen: true,
+        showDetections: true,
         ...initialState,
       },
     },
@@ -81,10 +85,8 @@ const defaultProps: PromptInputProps = {
 const renderWithProviders = (component: React.ReactElement, store: any) => {
   return render(
     <Provider store={store}>
-      <I18nextProvider i18n={i18n}>
-        {component}
-      </I18nextProvider>
-    </Provider>
+      <I18nextProvider i18n={i18n}>{component}</I18nextProvider>
+    </Provider>,
   );
 };
 
@@ -109,7 +111,7 @@ describe('PromptInput Component', () => {
       renderWithProviders(<PromptInput {...defaultProps} />, store);
 
       const editButton = screen.getByTestId('icon-button-editPrompt');
-      expect(editButton).toHaveAttribute('data-size', 'sm');
+      expect(editButton).toHaveAttribute('data-size', 'md');
       expect(editButton).toHaveAttribute('data-kind', 'ghost');
       expect(screen.getByTestId('edit-icon')).toBeInTheDocument();
     });
@@ -171,7 +173,7 @@ describe('PromptInput Component', () => {
       renderWithProviders(<PromptInput {...props} />, store);
 
       const resetButton = screen.getByTestId('icon-button-ResetDefault');
-      expect(resetButton).toHaveAttribute('data-size', 'sm');
+      expect(resetButton).toHaveAttribute('data-size', 'md');
       expect(resetButton).toHaveAttribute('data-kind', 'ghost');
     });
   });
@@ -280,18 +282,17 @@ describe('PromptInput Component', () => {
       const onChangeMock = vi.fn();
       const store = createMockStore();
 
-      renderWithProviders(
-        <PromptInput {...defaultProps} onChange={onChangeMock} />,
-        store
-      );
+      renderWithProviders(<PromptInput {...defaultProps} onChange={onChangeMock} />, store);
 
       // First submission
       act(() => {
-        store.dispatch(UIActions.openPromptModal({
-          heading: 'Test Heading',
-          openToken: 'TEST_OPENER',
-          prompt: 'Test Prompt',
-        }));
+        store.dispatch(
+          UIActions.openPromptModal({
+            heading: 'Test Heading',
+            openToken: 'TEST_OPENER',
+            prompt: 'Test Prompt',
+          }),
+        );
         store.dispatch(UIActions.submitPromptModal('First Value'));
       });
 
@@ -302,11 +303,13 @@ describe('PromptInput Component', () => {
       // Second submission with different opener
       onChangeMock.mockClear();
       act(() => {
-        store.dispatch(UIActions.openPromptModal({
-          heading: 'Test Heading',
-          openToken: 'DIFFERENT_OPENER',
-          prompt: 'Test Prompt',
-        }));
+        store.dispatch(
+          UIActions.openPromptModal({
+            heading: 'Test Heading',
+            openToken: 'DIFFERENT_OPENER',
+            prompt: 'Test Prompt',
+          }),
+        );
         store.dispatch(UIActions.submitPromptModal('Second Value'));
       });
 
@@ -333,10 +336,10 @@ describe('PromptInput Component', () => {
 
     it('should render with different description and prompt in toggletip content', () => {
       const store = createMockStore();
-      const props = { 
-        ...defaultProps, 
+      const props = {
+        ...defaultProps,
         description: 'Custom Description',
-        prompt: 'Custom Prompt Content'
+        prompt: 'Custom Prompt Content',
       };
       renderWithProviders(<PromptInput {...props} />, store);
 
@@ -346,11 +349,11 @@ describe('PromptInput Component', () => {
 
     it('should handle empty string props gracefully', () => {
       const store = createMockStore();
-      const props = { 
-        ...defaultProps, 
+      const props = {
+        ...defaultProps,
         label: '',
         description: '',
-        prompt: ''
+        prompt: '',
       };
       renderWithProviders(<PromptInput {...props} />, store);
 
@@ -413,17 +416,17 @@ describe('PromptInput Component', () => {
       const store = createMockStore();
       const onChangeMock = vi.fn();
       const resetMock = vi.fn();
-      const props = { 
-        ...defaultProps, 
+      const props = {
+        ...defaultProps,
         prompt: 'Modified Prompt',
         onChange: onChangeMock,
-        reset: resetMock 
+        reset: resetMock,
       };
       renderWithProviders(<PromptInput {...props} />, store);
 
       // Click edit button
       fireEvent.click(screen.getByTestId('icon-button-editPrompt'));
-      
+
       // Click reset button
       fireEvent.click(screen.getByTestId('icon-button-ResetDefault'));
 

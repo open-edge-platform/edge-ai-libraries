@@ -1,0 +1,283 @@
+// SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+
+// Settings page and the shared form pieces it uses with the New summary
+// dialog. Only --oep-* tokens so both themes work.
+
+.vset-page .vlib-page__inner {
+  max-width: 72rem;
+  padding-bottom: 4.5rem;
+}
+
+.vset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+
+.vset-stack {
+  display: grid;
+  gap: 1rem;
+}
+
+.vset-card {
+  border: 1px solid var(--oep-border);
+  border-radius: var(--oep-radius-md);
+  background: var(--oep-card, var(--oep-background));
+  box-shadow: var(--oep-shadow-sm);
+}
+
+.vset-card--wide {
+  grid-column: 1 / -1;
+}
+
+.vset-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
+  padding: 0.875rem 1rem;
+  border-bottom: 1px solid var(--oep-border);
+
+  h3 {
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--oep-foreground);
+  }
+}
+
+.vset-card__body {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.vset-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+
+// Each field spans shared label / input / helper rows, so a label that wraps
+// in one column does not push its input below its neighbours'.
+.vset-fields > .cds--form-item,
+.vset-fields > .vset-readonly {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  align-items: start;
+}
+
+.vset-fields > .cds--form-item > .cds--number {
+  display: contents;
+}
+
+.vset-fields > .cds--form-item .cds--label,
+.vset-fields > .vset-readonly > .cds--label {
+  align-self: end;
+}
+
+.vset-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vset-reset-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.375rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--oep-primary-tint);
+  color: var(--oep-primary);
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: 1px;
+  }
+}
+
+.vset-readonly {
+  display: grid;
+  gap: 0.25rem;
+
+  b {
+    font-size: 0.875rem;
+    line-height: 2.5rem;
+  }
+}
+
+.vset-mono {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 0.8125rem;
+  word-break: break-all;
+}
+
+.vset-dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.5rem 1.25rem;
+  font-size: 0.875rem;
+
+  dt {
+    color: var(--oep-muted-foreground);
+  }
+
+  dd {
+    color: var(--oep-foreground);
+  }
+}
+
+.vset-links {
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    color: var(--oep-primary);
+  }
+}
+
+.vset-row-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.vset-preset-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.vset-footer {
+  position: sticky;
+  bottom: -2rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 1rem -0.5rem 0;
+  padding: 0.75rem 0.5rem;
+  border-top: 1px solid var(--oep-border);
+  background: var(--oep-page);
+  z-index: 2;
+}
+
+.vset-footer__actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+// Shared form pieces (also used in the New summary dialog).
+
+.vss-help {
+  color: var(--oep-muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.vss-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+
+  .cds--toggle {
+    flex: none;
+    margin-top: 0.125rem;
+  }
+
+  // With hideLabel, Carbon prints labelText beside the switch; the text column already shows it.
+  .cds--toggle__text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .vss-switch__text label {
+    display: block;
+    color: var(--oep-foreground);
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+}
+
+.vss-switch__text {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.vss-radio-cards {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.vss-radio-cards__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.5rem;
+}
+
+.vss-radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border: 1px solid var(--oep-border);
+  border-radius: var(--oep-radius-md);
+  background: var(--oep-background);
+  cursor: pointer;
+
+  input {
+    margin-top: 0.1875rem;
+    accent-color: var(--oep-primary);
+  }
+
+  span {
+    display: grid;
+    gap: 0.125rem;
+  }
+
+  b {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--oep-foreground);
+  }
+
+  small {
+    font-size: 0.75rem;
+    color: var(--oep-muted-foreground);
+  }
+
+  &.is-on {
+    border-color: var(--oep-primary);
+    background: var(--oep-primary-tint);
+  }
+
+  &:focus-within {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: 1px;
+  }
+}

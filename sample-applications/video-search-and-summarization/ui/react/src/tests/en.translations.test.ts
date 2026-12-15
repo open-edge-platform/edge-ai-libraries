@@ -169,19 +169,21 @@ describe('English translations test suite', () => {
     });
 
     it('should have timeoutError translation', () => {
-      expect(enTranslations.timeoutError).toBe(
-        'Request timed out while processing the video. Please try again.',
-      );
+      expect(enTranslations.timeoutError).toBe('Request timed out while processing the video. Please try again.');
     });
   });
 
   describe('File and media related translations', () => {
     it('should have OnlyStreamableMp4 translation', () => {
-      expect(enTranslations.OnlyStreamableMp4).toBe('Only mp4 videos are accepted');
+      expect(enTranslations.OnlyStreamableMp4).toBe(
+        'The video file is not streamable. Please upload a streamable MP4 video.',
+      );
     });
 
     it('should have StreamableHelpText translation', () => {
-      expect(enTranslations.StreamableHelpText).toBe('Mp4 videos need to be streamble to be processed. ffmpeg can be used to make mp4 streamable using following command');
+      expect(enTranslations.StreamableHelpText).toBe(
+        'You can use ffmpeg to convert your video to a streamable format with the following command:',
+      );
     });
 
     it('should have fileNotFound translation', () => {
@@ -218,7 +220,7 @@ describe('English translations test suite', () => {
     });
 
     it('should have all values as non-empty strings', () => {
-      Object.values(enTranslations).forEach(value => {
+      Object.values(enTranslations).forEach((value) => {
         expect(typeof value).toBe('string');
         expect(value.length).toBeGreaterThan(0);
       });
@@ -226,21 +228,21 @@ describe('English translations test suite', () => {
 
     it('should have unique translation values (excluding template strings)', () => {
       const values = Object.values(enTranslations);
-      const nonTemplateValues = values.filter(value => !value.includes('{{'));
+      const nonTemplateValues = values.filter((value) => !value.includes('{{'));
       const uniqueValues = [...new Set(nonTemplateValues)];
-      
+
       // Allow some duplication but ensure most values are unique
       const duplicateCount = nonTemplateValues.length - uniqueValues.length;
       expect(duplicateCount).toBeLessThan(10); // Allow some common words like 'error', 'success', etc.
     });
 
     it('should have consistent template variable syntax', () => {
-      const templateValues = Object.values(enTranslations).filter(value => value.includes('{{'));
-      
-      templateValues.forEach(value => {
+      const templateValues = Object.values(enTranslations).filter((value) => value.includes('{{'));
+
+      templateValues.forEach((value) => {
         const templateMatches = value.match(/\{\{[^}]+\}\}/g);
         if (templateMatches) {
-          templateMatches.forEach(match => {
+          templateMatches.forEach((match) => {
             // Should be valid template variable format
             expect(match).toMatch(/^\{\{[a-zA-Z][a-zA-Z0-9]*\}\}$/);
           });
@@ -259,10 +261,10 @@ describe('English translations test suite', () => {
       'success',
       'error',
       'warning',
-      'info'
+      'info',
     ];
 
-    requiredKeys.forEach(key => {
+    requiredKeys.forEach((key) => {
       it(`should have required key: ${key}`, () => {
         expect(enTranslations).toHaveProperty(key);
         expect(typeof enTranslations[key as keyof typeof enTranslations]).toBe('string');

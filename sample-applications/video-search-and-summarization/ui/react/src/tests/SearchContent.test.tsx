@@ -12,13 +12,13 @@ import i18n from '../utils/i18n';
 import { SearchReducers } from '../redux/search/searchSlice.ts';
 import { VideoReducers } from '../redux/video/videoSlice.ts';
 import { UISlice } from '../redux/ui/ui.slice.ts';
-import { MuxFeatures } from '../redux/ui/ui.model.ts';
+import { AppView, MuxFeatures, VideosTab } from '../redux/ui/ui.model.ts';
 import { StateActionStatus } from '../redux/summary/summary.ts';
 import { SearchQueryUI, SearchResult, SearchQueryStatus } from '../redux/search/search.ts';
 
 // Mock i18next
 vi.mock('react-i18next', async () => ({
-  ...await vi.importActual('react-i18next'),
+  ...(await vi.importActual('react-i18next')),
   useTranslation: () => ({
     t: (key: string) => key,
   }),
@@ -27,13 +27,11 @@ vi.mock('react-i18next', async () => ({
 // Mock VideoTile component
 vi.mock('../../redux/search/VideoTile.tsx', () => ({
   VideoTile: ({ relevance }: any) => (
-    <div 
-      className="video-tile"
-    >
+    <div className='video-tile'>
       <video controls>
-        <source src="" />
+        <source src='' />
       </video>
-      <div className="relevance">
+      <div className='relevance'>
         Relevance Score: {relevance !== null && relevance !== undefined ? relevance.toFixed(3) : 'N/A'}
       </div>
     </div>
@@ -41,7 +39,12 @@ vi.mock('../../redux/search/VideoTile.tsx', () => ({
 }));
 
 // Helper function to create mock SearchResult
-const createMockSearchResult = (id: string, videoId: string, relevanceScore: number, timestamp: number): SearchResult => ({
+const createMockSearchResult = (
+  id: string,
+  videoId: string,
+  relevanceScore: number,
+  timestamp: number,
+): SearchResult => ({
   id: id,
   metadata: {
     bucket_name: 'test-bucket',
@@ -79,16 +82,21 @@ const createMockSearchResult = (id: string, videoId: string, relevanceScore: num
     tags: ['test', 'video'],
     createdAt: '2024-01-01T10:00:00Z',
     updatedAt: '2024-01-01T10:00:00Z',
-    dataStore: { 
+    dataStore: {
       bucket: 'test-bucket',
       objectName: `${videoId}.mp4`,
-      fileName: `${videoId}.mp4`
-    }
-  }
+      fileName: `${videoId}.mp4`,
+    },
+  },
 });
 
 // Helper function to create mock SearchQueryUI
-const createMockQuery = (queryId: string, query: string, topK: number = 4, results: SearchResult[] = []): SearchQueryUI => ({
+const createMockQuery = (
+  queryId: string,
+  query: string,
+  topK: number = 4,
+  results: SearchResult[] = [],
+): SearchQueryUI => ({
   queryId,
   query,
   topK,
@@ -98,7 +106,7 @@ const createMockQuery = (queryId: string, query: string, topK: number = 4, resul
   queryStatus: SearchQueryStatus.IDLE,
   tags: [],
   createdAt: '2024-01-01T00:00:00Z',
-  updatedAt: '2024-01-01T00:00:00Z'
+  updatedAt: '2024-01-01T00:00:00Z',
 });
 
 const createMockStore = (initialState: any = {}) => {
@@ -115,6 +123,7 @@ const createMockStore = (initialState: any = {}) => {
         unreads: [],
         triggerLoad: false,
         topK: 4,
+        suggestedTags: [],
         ...initialState,
       },
       videos: {
@@ -126,6 +135,11 @@ const createMockStore = (initialState: any = {}) => {
         selectedMux: MuxFeatures.SEARCH,
         groupByTag: false,
         showVideoGroups: false,
+        view: AppView.MAIN,
+        videosTab: VideosTab.VIDEOS,
+        sidebarCollapsed: false,
+        railOpen: true,
+        showDetections: true,
       },
     },
   });
@@ -138,7 +152,7 @@ describe('SearchContent Component', () => {
 
   const renderSearchContent = (storeState: any = {}) => {
     const store = createMockStore(storeState);
-    return { 
+    return {
       store,
       ...render(
         <Provider store={store}>
@@ -146,16 +160,25 @@ describe('SearchContent Component', () => {
             <SearchContent />
           </I18nextProvider>
         </Provider>,
-      )
+      ),
     };
   };
 
   describe('Basic Rendering', () => {
     it('should render no query selected message when no query is selected', () => {
       renderSearchContent();
-      
-      // Since NoQuerySelected component renders empty content, check that no query header is rendered
+
       expect(screen.queryByText('topK')).not.toBeInTheDocument();
+    });
+
+    it('invites a first search when no query is selected', () => {
+      renderSearchContent({ selectedQuery: null, searchQueries: [] });
+
+      expect(screen.getByTestId('search-empty')).toHaveTextContent('searchEmptyTitle');
+      // Search starts right on the page; there is no dialog to open.
+      expect(screen.getByRole('search', { name: 'searchBarLabel' })).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'searchBarInputLabel' })).toHaveValue('');
+      expect(document.querySelector('.cds--modal')).toBeNull();
     });
 
     it('should render query header when query is selected', () => {
@@ -169,22 +192,22 @@ describe('SearchContent Component', () => {
         queryStatus: SearchQueryStatus.IDLE,
         tags: [],
         createdAt: '2024-01-01T00:00:00Z',
-        updatedAt: '2024-01-01T00:00:00Z'
+        updatedAt: '2024-01-01T00:00:00Z',
       };
 
       renderSearchContent({
         selectedQuery: 'query-1', // This should be the ID, not the object
         searchQueries: [mockQuery],
       });
-      
-      expect(screen.getAllByText('Test Query 1')[0]).toBeInTheDocument();
-      expect(screen.getByText('searchOutputCount')).toBeInTheDocument();
+
+      expect(screen.getByRole('textbox', { name: 'searchBarInputLabel' })).toHaveValue('Test Query 1');
+      expect(screen.getByRole('group', { name: 'searchFiltersCurrent' })).toBeInTheDocument();
     });
 
     it('should render videos container when query is selected', () => {
       const mockResults: SearchResult[] = [
         createMockSearchResult('result-1', 'video-1', 0.95, 120),
-        createMockSearchResult('result-2', 'video-2', 0.87, 180)
+        createMockSearchResult('result-2', 'video-2', 0.87, 180),
       ];
 
       const mockQuery = createMockQuery('query-1', 'Test Query 1', 4, mockResults);
@@ -193,8 +216,8 @@ describe('SearchContent Component', () => {
         selectedQuery: 'query-1', // Query ID
         searchQueries: [mockQuery],
       });
-      
-      expect(document.querySelectorAll("video")).toHaveLength(2);
+
+      expect(document.querySelectorAll('video')).toHaveLength(2);
     });
 
     it('should assign unique keys to results sharing the same video and timestamp', () => {
@@ -205,7 +228,7 @@ describe('SearchContent Component', () => {
       const mockResults: SearchResult[] = [
         createMockSearchResult('result-1', 'video-1', 0.95, 120),
         createMockSearchResult('result-2', 'video-1', 0.87, 120),
-        createMockSearchResult('result-3', 'video-1', 0.80, 120),
+        createMockSearchResult('result-3', 'video-1', 0.8, 120),
       ];
 
       const mockQuery = createMockQuery('query-1', 'Test Query 1', 4, mockResults);
@@ -225,69 +248,41 @@ describe('SearchContent Component', () => {
   });
 
   describe('Query Header', () => {
-    it('should display query title in tooltip', () => {
-      const mockQuery = createMockQuery(
-        'query-1',
-        'This is a very long query title that should be displayed in tooltip',
-        4
-      );
-
+    it('shows the full query text in the search bar', () => {
+      const text = 'This is a very long query title that should be displayed in the search bar';
       renderSearchContent({
         selectedQuery: 'query-1',
-        searchQueries: [mockQuery],
+        searchQueries: [createMockQuery('query-1', text, 4)],
       });
-      
-      expect(screen.getAllByText('This is a very long query title that should be displayed in tooltip')[0]).toBeInTheDocument();
+
+      expect(screen.getByRole('textbox', { name: 'searchBarInputLabel' })).toHaveValue(text);
     });
 
-    it('should render topK slider with correct value', () => {
-      const mockQuery = createMockQuery('query-1', 'Test Query 1', 8);
-
+    it('shows the result count on the Results filter', () => {
       renderSearchContent({
         selectedQuery: 'query-1',
-        searchQueries: [mockQuery],
+        searchQueries: [createMockQuery('query-1', 'Test Query 1', 8)],
       });
-      
-      expect(screen.getByText('searchOutputCount')).toBeInTheDocument();
-      const slider = screen.getByRole('slider', { name: 'searchOutputCountSliderLabel' });
-      expect(slider).toHaveAttribute('aria-valuenow', '8');
-      expect(screen.getByTestId('search-output-count-slider-bubble')).toHaveTextContent('8');
+
+      expect(screen.getByRole('button', { name: /^searchFilterResults/ })).toHaveTextContent('8');
     });
 
-    it('should update topK when slider value changes', () => {
-      const mockQuery = createMockQuery('query-1', 'Test Query 1', 5);
-
+    it('updates topK from the Results filter', () => {
       const { store } = renderSearchContent({
         selectedQuery: 'query-1',
-        searchQueries: [mockQuery],
+        searchQueries: [createMockQuery('query-1', 'Test Query 1', 5)],
       });
-      
-      const slider = screen.getByRole('slider', { name: 'searchOutputCountSliderLabel' });
-      fireEvent.keyDown(slider, { key: 'ArrowRight', which: 39 });
 
-      const state = store.getState();
-      expect(state.search.searchQueries[0].topK).toBe(6);
-    });
+      fireEvent.click(screen.getByRole('button', { name: /^searchFilterResults/ }));
+      const slider = screen.getByRole('slider', { name: 'searchFilterResultsTitle' });
+      expect(slider).toHaveAttribute('min', '1');
+      expect(slider).toHaveAttribute('max', '20');
+      fireEvent.change(slider, { target: { value: '6' } });
+      fireEvent.keyUp(slider, { key: 'ArrowRight' });
 
-    it('should render slider with correct min, max, and step values', () => {
-      const mockQuery = createMockQuery('query-1', 'Test Query 1', 4);
-
-      renderSearchContent({
-        selectedQuery: 'query-1',
-        searchQueries: [mockQuery],
-      });
-      
-      const slider = screen.getByRole('slider', { name: 'searchOutputCountSliderLabel' });
-      expect(slider).toHaveAttribute('aria-valuemin', '1');
-      expect(slider).toHaveAttribute('aria-valuemax', '20');
+      expect(store.getState().search.searchQueries[0].topK).toBe(6);
     });
   });
-
-
-
-
-
-
 
   describe('Edge Cases', () => {
     it('should handle undefined selected query', () => {
@@ -295,9 +290,15 @@ describe('SearchContent Component', () => {
         selectedQuery: null,
         searchQueries: [],
       });
-      
-      // Since NoQuerySelected component renders empty content, check that no query header is rendered
+
       expect(screen.queryByText('topK')).not.toBeInTheDocument();
+    });
+
+    it('shows the filters the next search will use when no query is selected', () => {
+      renderSearchContent({ selectedQuery: null, searchQueries: [] });
+
+      expect(screen.getByRole('group', { name: 'searchFiltersNext' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^searchFilterResults/ })).toHaveTextContent('10');
     });
 
     it('should render tags when selectedQuery has tags', () => {
@@ -320,10 +321,11 @@ describe('SearchContent Component', () => {
         searchQueries: [queryWithTags],
       });
 
-      // Should render all tags
-      expect(screen.getByText('tag1')).toBeInTheDocument();
-      expect(screen.getByText('tag2')).toBeInTheDocument();
-      expect(screen.getByText('tag3')).toBeInTheDocument();
+      // The Tags filter summarises them; its panel lists each one as checked.
+      const tagsChip = screen.getByRole('button', { name: /^libColTags/ });
+      expect(tagsChip).toHaveTextContent('searchFilterTagsCount');
+      fireEvent.click(tagsChip);
+      ['tag1', 'tag2', 'tag3'].forEach((tag) => expect(screen.getByRole('checkbox', { name: tag })).toBeChecked());
     });
 
     it('should not render tags when selectedQuery has no tags', () => {
@@ -339,11 +341,10 @@ describe('SearchContent Component', () => {
         errorMessage: undefined,
         createdAt: '2024-01-01',
         updatedAt: '2024-01-01',
-
       };
 
       renderSearchContent({
-        selectedQuery: "query-1",
+        selectedQuery: 'query-1',
         searchQueries: [queryWithoutTags],
       });
 
@@ -364,11 +365,10 @@ describe('SearchContent Component', () => {
         errorMessage: 'Search failed due to network error', // Query with error
         createdAt: '2024-01-01',
         updatedAt: '2024-01-01',
-
       };
 
       renderSearchContent({
-        selectedQuery: "query-1",
+        selectedQuery: 'query-1',
         searchQueries: [queryWithError],
       });
 
@@ -390,16 +390,60 @@ describe('SearchContent Component', () => {
         errorMessage: undefined, // No error message
         createdAt: '2024-01-01',
         updatedAt: '2024-01-01',
-
       };
 
       renderSearchContent({
-        selectedQuery: "query-1",
+        selectedQuery: 'query-1',
         searchQueries: [queryWithoutError],
       });
 
       // Should not render error message
       expect(screen.queryByText('⚠️')).not.toBeInTheDocument();
+    });
+
+    it('confirms a finished re-run and badges the clips it added', () => {
+      const query: SearchQueryUI = {
+        ...createMockQuery('query-1', 'test query', 4, [
+          createMockSearchResult('r1', 'v1', 0.9, 10),
+          createMockSearchResult('r2', 'v2', 0.8, 20),
+        ]),
+        refreshedAt: Date.now(),
+        refreshDelta: { added: 1, removed: 2 },
+        newResultKeys: ['v2-20'],
+      };
+
+      renderSearchContent({ selectedQuery: 'query-1', searchQueries: [query] });
+
+      expect(screen.getByTestId('search-refresh-done')).toHaveTextContent(
+        'searchRefreshDone · searchRefreshNew · searchRefreshRemoved',
+      );
+      expect(screen.getAllByTestId('search-result-new')).toHaveLength(1);
+    });
+
+    it('shows when the results were last updated once the confirmation has gone', () => {
+      const query: SearchQueryUI = {
+        ...createMockQuery('query-1', 'test query', 4, [createMockSearchResult('r1', 'v1', 0.9, 10)]),
+        refreshedAt: Date.now() - 10_000,
+      };
+
+      renderSearchContent({ selectedQuery: 'query-1', searchQueries: [query] });
+
+      expect(screen.queryByTestId('search-refresh-done')).not.toBeInTheDocument();
+      expect(screen.getByTestId('search-updated-at')).toHaveTextContent('searchUpdatedJustNow');
+    });
+
+    it('dims the old results and blocks another re-run while one is running', () => {
+      const query: SearchQueryUI = {
+        ...createMockQuery('query-1', 'test query', 4, [createMockSearchResult('r1', 'v1', 0.9, 10)]),
+        queryStatus: SearchQueryStatus.RUNNING,
+      };
+
+      const { container } = renderSearchContent({ selectedQuery: 'query-1', searchQueries: [query] });
+
+      expect(screen.getByTestId('search-refreshing-indicator')).toHaveTextContent('searchUpdating');
+      expect(container.querySelector('[aria-busy="true"].is-refreshing')).toBeInTheDocument();
+      const rerun = screen.getByTestId('search-rerun');
+      expect(rerun).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('should handle refetch query button click', () => {
@@ -415,26 +459,25 @@ describe('SearchContent Component', () => {
         errorMessage: 'Network error', // Add error message
         createdAt: '2024-01-01',
         updatedAt: '2024-01-01',
-
       };
 
       renderSearchContent({
-        selectedQuery: "query-1",
+        selectedQuery: 'query-1',
         searchQueries: [testQuery],
       });
 
       // Find the refetch button and verify it's clickable
-      const refetchButton = screen.getByText('Re-run Search');
+      const refetchButton = screen.getByRole('button', { name: 'SearchRerun' });
       expect(refetchButton).toBeInTheDocument();
-      
+
       // Click the button (this covers the code path)
       fireEvent.click(refetchButton);
-      
+
       // Verify button is still there after click
       expect(refetchButton).toBeInTheDocument();
     });
 
-    it('should show search in progress tag when query is in progress', () => {
+    it('should show placeholders while a first search is in progress', () => {
       const queryInProgress: SearchQueryUI = {
         dbId: 1,
         queryId: 'query-1',
@@ -447,19 +490,18 @@ describe('SearchContent Component', () => {
         errorMessage: undefined,
         createdAt: '2024-01-01',
         updatedAt: '2024-01-01',
-
       };
 
       renderSearchContent({
-        selectedQuery: "query-1",
+        selectedQuery: 'query-1',
         searchQueries: [queryInProgress],
       });
 
-      // Should show search in progress tag
-      expect(screen.getByText('searchInProgress')).toBeInTheDocument();
+      // A first run shows placeholders in place of results
+      expect(screen.getByTestId('search-results-skeleton')).toBeInTheDocument();
     });
 
-    it('should show search error tag when query has error status', () => {
+    it('should show the error when the query has error status', () => {
       const queryWithErrorStatus: SearchQueryUI = {
         dbId: 1,
         queryId: 'query-1',
@@ -472,16 +514,15 @@ describe('SearchContent Component', () => {
         errorMessage: 'Network error',
         createdAt: '2024-01-01',
         updatedAt: '2024-01-01',
-
       };
 
       renderSearchContent({
-        selectedQuery: "query-1",
+        selectedQuery: 'query-1',
         searchQueries: [queryWithErrorStatus],
       });
 
-      // Should show search error tag
-      expect(screen.getByText('searchError')).toBeInTheDocument();
+      expect(screen.getByText('searchErrorTitle')).toBeInTheDocument();
+      expect(screen.getByText('Network error')).toBeInTheDocument();
     });
   });
 

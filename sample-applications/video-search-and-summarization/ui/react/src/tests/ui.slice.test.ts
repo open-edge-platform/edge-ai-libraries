@@ -1,14 +1,21 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { describe, it, expect } from 'vitest';
-import { UIActions, initialState, uiSelector, UIReducer } from '../redux/ui/ui.slice';
-import { UISliceState, OpenPromptModal, PromptEditing } from '../redux/ui/ui.model';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  RAIL_OPEN_KEY,
+  SHOW_DETECTIONS_KEY,
+  UIActions,
+  initialState,
+  uiSelector,
+  UIReducer,
+} from '../redux/ui/ui.slice';
+import { AppView, MuxFeatures, UISliceState, OpenPromptModal, PromptEditing, VideosTab } from '../redux/ui/ui.model';
 
 describe('UISlice test suite', () => {
   describe('Initial State', () => {
     it('should return the correct initial state', () => {
       const state = UIReducer(undefined, { type: '@@INIT' });
-      
+
       expect(state).toEqual(initialState);
       expect(state.promptEditing).toBeNull();
     });
@@ -19,7 +26,67 @@ describe('UISlice test suite', () => {
         selectedMux: 1,
         groupByTag: false,
         showVideoGroups: false,
+        view: AppView.MAIN,
+        videosTab: VideosTab.VIDEOS,
+        sidebarCollapsed: false,
+        railOpen: false,
+        settingsTab: null,
+        showDetections: true,
       });
+    });
+
+    it('keeps detection highlights off on load once the user turned them off', async () => {
+      localStorage.setItem(SHOW_DETECTIONS_KEY, 'false');
+      vi.resetModules();
+      const reloaded = await import('../redux/ui/ui.slice');
+      expect(reloaded.initialState.showDetections).toBe(false);
+      localStorage.removeItem(SHOW_DETECTIONS_KEY);
+      expect(UIReducer(initialState, UIActions.toggleDetections()).showDetections).toBe(false);
+    });
+
+    it('opens the right side panel on load only when the user left it open', async () => {
+      localStorage.setItem(RAIL_OPEN_KEY, 'true');
+      vi.resetModules();
+      const reloaded = await import('../redux/ui/ui.slice');
+      expect(reloaded.initialState.railOpen).toBe(true);
+      localStorage.removeItem(RAIL_OPEN_KEY);
+    });
+  });
+
+  describe('Sidebar', () => {
+    it('toggles the collapsed sidebar', () => {
+      let state = UIReducer(initialState, UIActions.toggleSidebar());
+      expect(state.sidebarCollapsed).toBe(true);
+      state = UIReducer(state, UIActions.toggleSidebar());
+      expect(state.sidebarCollapsed).toBe(false);
+    });
+
+    it('toggles the right side panel', () => {
+      const state = UIReducer(initialState, UIActions.toggleRail());
+      expect(state.railOpen).toBe(true);
+    });
+  });
+
+  describe('Videos view', () => {
+    it('opens the Videos page on the requested tab and closes it again', () => {
+      let state = UIReducer(initialState, UIActions.openVideos(VideosTab.STREAMS));
+      expect(state.view).toBe(AppView.VIDEOS);
+      expect(state.videosTab).toBe(VideosTab.STREAMS);
+
+      state = UIReducer(state, UIActions.openVideos(undefined));
+      expect(state.videosTab).toBe(VideosTab.STREAMS);
+
+      state = UIReducer(state, UIActions.closeVideos());
+      expect(state.view).toBe(AppView.MAIN);
+    });
+
+    it('leaves the Videos page when a summary or search view is chosen', () => {
+      const state = UIReducer(
+        UIReducer(initialState, UIActions.openVideos(undefined)),
+        UIActions.setMux(MuxFeatures.SEARCH),
+      );
+      expect(state.view).toBe(AppView.MAIN);
+      expect(state.selectedMux).toBe(MuxFeatures.SEARCH);
     });
   });
 
@@ -121,6 +188,11 @@ describe('UISlice test suite', () => {
           selectedMux: 1,
           groupByTag: false,
           showVideoGroups: false,
+          view: AppView.MAIN,
+          videosTab: VideosTab.VIDEOS,
+          sidebarCollapsed: false,
+          railOpen: true,
+          showDetections: true,
         };
 
         const newPromptPayload: OpenPromptModal = {
@@ -152,6 +224,11 @@ describe('UISlice test suite', () => {
           selectedMux: 1,
           groupByTag: false,
           showVideoGroups: false,
+          view: AppView.MAIN,
+          videosTab: VideosTab.VIDEOS,
+          sidebarCollapsed: false,
+          railOpen: true,
+          showDetections: true,
         };
 
         const state = UIReducer(initialPromptState, UIActions.submitPromptModal('submitted value'));
@@ -182,6 +259,11 @@ describe('UISlice test suite', () => {
           selectedMux: 1,
           groupByTag: false,
           showVideoGroups: false,
+          view: AppView.MAIN,
+          videosTab: VideosTab.VIDEOS,
+          sidebarCollapsed: false,
+          railOpen: true,
+          showDetections: true,
         };
 
         const state = UIReducer(initialPromptState, UIActions.submitPromptModal('new value'));
@@ -203,6 +285,11 @@ describe('UISlice test suite', () => {
           selectedMux: 1,
           groupByTag: false,
           showVideoGroups: false,
+          view: AppView.MAIN,
+          videosTab: VideosTab.VIDEOS,
+          sidebarCollapsed: false,
+          railOpen: true,
+          showDetections: true,
         };
 
         const state = UIReducer(initialPromptState, UIActions.closePrompt());
@@ -224,7 +311,7 @@ describe('UISlice test suite', () => {
         const mockState = {
           ui: initialState,
         } as any;
-        
+
         const selectedData = uiSelector(mockState);
 
         expect(selectedData).toEqual({
@@ -236,6 +323,12 @@ describe('UISlice test suite', () => {
           selectedMux: 1,
           groupByTag: false,
           showVideoGroups: false,
+          view: AppView.MAIN,
+          videosTab: VideosTab.VIDEOS,
+          sidebarCollapsed: false,
+          railOpen: false,
+          settingsTab: null,
+          showDetections: true,
         });
       });
 
@@ -249,14 +342,19 @@ describe('UISlice test suite', () => {
         };
 
         const mockState = {
-          ui: { 
+          ui: {
             promptEditing: promptEditingState,
             selectedMux: 1,
             groupByTag: false,
             showVideoGroups: false,
+            view: AppView.MAIN,
+            videosTab: VideosTab.VIDEOS,
+            sidebarCollapsed: false,
+            railOpen: true,
+            showDetections: true,
           },
         } as any;
-        
+
         const selectedData = uiSelector(mockState);
 
         expect(selectedData).toEqual({
@@ -268,6 +366,11 @@ describe('UISlice test suite', () => {
           selectedMux: 1,
           groupByTag: false,
           showVideoGroups: false,
+          view: AppView.MAIN,
+          videosTab: VideosTab.VIDEOS,
+          sidebarCollapsed: false,
+          railOpen: true,
+          showDetections: true,
         });
       });
 
@@ -281,14 +384,19 @@ describe('UISlice test suite', () => {
         };
 
         const mockState = {
-          ui: { 
+          ui: {
             promptEditing: promptEditingState,
             selectedMux: 1,
             groupByTag: false,
             showVideoGroups: false,
+            view: AppView.MAIN,
+            videosTab: VideosTab.VIDEOS,
+            sidebarCollapsed: false,
+            railOpen: true,
+            showDetections: true,
           },
         } as any;
-        
+
         const selectedData = uiSelector(mockState);
 
         expect(selectedData).toEqual({
@@ -300,6 +408,11 @@ describe('UISlice test suite', () => {
           selectedMux: 1,
           groupByTag: false,
           showVideoGroups: false,
+          view: AppView.MAIN,
+          videosTab: VideosTab.VIDEOS,
+          sidebarCollapsed: false,
+          railOpen: true,
+          showDetections: true,
         });
       });
     });
@@ -332,20 +445,26 @@ describe('UISlice test suite', () => {
       let state: UISliceState = initialState;
 
       // First modal
-      state = UIReducer(state, UIActions.openPromptModal({
-        heading: 'First Modal',
-        prompt: 'First %var%',
-        openToken: 'first-token',
-      }));
-      
+      state = UIReducer(
+        state,
+        UIActions.openPromptModal({
+          heading: 'First Modal',
+          prompt: 'First %var%',
+          openToken: 'first-token',
+        }),
+      );
+
       expect(state.promptEditing?.open).toBe('first-token');
 
       // Second modal (should overwrite)
-      state = UIReducer(state, UIActions.openPromptModal({
-        heading: 'Second Modal',
-        prompt: 'Second %other%',
-        openToken: 'second-token',
-      }));
+      state = UIReducer(
+        state,
+        UIActions.openPromptModal({
+          heading: 'Second Modal',
+          prompt: 'Second %other%',
+          openToken: 'second-token',
+        }),
+      );
 
       expect(state.promptEditing?.open).toBe('second-token');
       expect(state.promptEditing?.vars).toEqual(['%other%']);
@@ -358,37 +477,41 @@ describe('UISlice test suite', () => {
 
   describe('Edge Cases', () => {
     it('should handle complex variable patterns', () => {
-      const state = UIReducer(initialState, UIActions.openPromptModal({
-        heading: 'Complex Variables',
-        prompt: 'Mix: %simple% %with_underscore% %withNumbers123% %MixedCase%',
-        openToken: 'complex-token',
-      }));
+      const state = UIReducer(
+        initialState,
+        UIActions.openPromptModal({
+          heading: 'Complex Variables',
+          prompt: 'Mix: %simple% %with_underscore% %withNumbers123% %MixedCase%',
+          openToken: 'complex-token',
+        }),
+      );
 
-      expect(state.promptEditing?.vars).toEqual([
-        '%simple%', 
-        '%with_underscore%', 
-        '%withNumbers123%', 
-        '%MixedCase%'
-      ]);
+      expect(state.promptEditing?.vars).toEqual(['%simple%', '%with_underscore%', '%withNumbers123%', '%MixedCase%']);
     });
 
     it('should handle malformed variable patterns', () => {
-      const state = UIReducer(initialState, UIActions.openPromptModal({
-        heading: 'Malformed Variables',
-        prompt: 'Invalid: %incomplete %no-dashes% %spaces in var% % %',
-        openToken: 'malformed-token',
-      }));
+      const state = UIReducer(
+        initialState,
+        UIActions.openPromptModal({
+          heading: 'Malformed Variables',
+          prompt: 'Invalid: %incomplete %no-dashes% %spaces in var% % %',
+          openToken: 'malformed-token',
+        }),
+      );
 
       // Should only match valid patterns (alphanumeric + underscore)
       expect(state.promptEditing?.vars.length).toBeGreaterThanOrEqual(0);
     });
 
     it('should handle prompt with null/undefined values', () => {
-      const state = UIReducer(initialState, UIActions.openPromptModal({
-        heading: 'Null Test',
-        prompt: null as any,
-        openToken: 'null-token',
-      }));
+      const state = UIReducer(
+        initialState,
+        UIActions.openPromptModal({
+          heading: 'Null Test',
+          prompt: null as any,
+          openToken: 'null-token',
+        }),
+      );
 
       expect(state.promptEditing?.prompt).toBeNull();
       expect(state.promptEditing?.vars).toEqual([]);

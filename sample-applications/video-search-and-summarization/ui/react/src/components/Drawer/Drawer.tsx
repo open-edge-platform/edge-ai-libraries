@@ -4,12 +4,7 @@ import type { FC, ReactNode } from 'react';
 import styled from 'styled-components';
 import { useTranslation } from 'react-i18next';
 import { Navigation } from '../Summaries/SummarySideBar';
-import {
-  IconButton,
-  Toggletip,
-  ToggletipButton,
-  ToggletipContent,
-} from '@carbon/react';
+import { IconButton, Toggletip, ToggletipButton, ToggletipContent } from '@carbon/react';
 import { Close, Information } from '@carbon/icons-react';
 
 interface DrawerProps {
@@ -25,11 +20,10 @@ const DrawerWrapper = styled.div<{ $isOpen: boolean }>`
   right: 0;
   height: 100%;
   width: 450px;
-  background-color: var(--color-white);
-  background-color: var(--color-white);
-  box-shadow: -2px 0 5px var(--color-data-source-bs);
-  transform: ${({ $isOpen }) =>
-    $isOpen ? 'translateX(0)' : 'translateX(100%)'};
+  background-color: var(--oep-background);
+  border-left: 1px solid var(--oep-border);
+  box-shadow: var(--oep-shadow-lg);
+  transform: ${({ $isOpen }) => ($isOpen ? 'translateX(0)' : 'translateX(100%)')};
   transition: transform 0.3s ease-in-out;
   z-index: 1000;
   display: flex;
@@ -42,7 +36,7 @@ const Overlay = styled.div<{ $isOpen: boolean }>`
   left: 0;
   width: 100%;
   height: 100%;
-  background: var(--color-data-source-bg);
+  background: var(--oep-overlay);
   opacity: ${({ $isOpen }) => ($isOpen ? '1' : '0')};
   visibility: ${({ $isOpen }) => ($isOpen ? 'visible' : 'hidden')};
   transition:
@@ -55,6 +49,20 @@ const DrawerNavigation = styled(Navigation)`
   display: flex;
   align-items: center;
   justify-content: space-between;
+  max-height: none;
+  padding: 1rem 1rem 1rem 1.5rem;
+  background-color: var(--oep-background);
+  border-bottom: 1px solid var(--oep-border);
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--oep-foreground);
+
+  h6 {
+    font-family: var(--oep-font-sans);
+    font-size: 1rem;
+    font-weight: 600;
+  }
 `;
 
 const CodePara = styled.p`
@@ -64,8 +72,7 @@ const CodePara = styled.p`
 const Drawer: FC<DrawerProps> = ({ title, isOpen, close, children }) => {
   const { t } = useTranslation();
 
-  const ffmpegStreamableCmd =
-    'ffmpeg -i <input mp4 video> -c copy -map 0 -movflags +faststart <output mp4 video>';
+  const ffmpegStreamableCmd = 'ffmpeg -i <input mp4 video> -c copy -map 0 -movflags +faststart <output mp4 video>';
 
   return (
     <>

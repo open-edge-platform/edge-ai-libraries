@@ -55,6 +55,13 @@ const CicleStatusIndicator = styled.div`
   margin-left: 0.5rem;
 `;
 
+// Status labels are short and fixed, so show them in full instead of Carbon's 13rem truncation.
+const FullTag = styled(Tag)`
+  && {
+    max-inline-size: none;
+  }
+`;
+
 const statusPriority: StateActionStatus[] = [
   StateActionStatus.IN_PROGRESS,
   StateActionStatus.COMPLETE,
@@ -141,9 +148,9 @@ export const StatusTag: FC<StatusTagProps> = ({ label, action, count, total }) =
   return (
     <>
       {action && (
-        <Tag size='md' title={label + ':' + t(statusClassLabel[action])} type={statusClassName[action] as any}>
+        <FullTag size='md' title={label + ':' + t(statusClassLabel[action])} type={statusClassName[action] as any}>
           {label}: {t(statusClassLabel[action])} {trailingCount(count, total)}
-        </Tag>
+        </FullTag>
       )}
     </>
   );

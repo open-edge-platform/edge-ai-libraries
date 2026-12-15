@@ -10,14 +10,17 @@ import { SearchSidebarItem, SearchSidebarItemProps } from '../components/Search/
 import store from '../redux/store';
 import i18n from '../utils/i18n';
 import { SearchQuery, SearchQueryStatus } from '../redux/search/search';
+import { notify } from '../components/Notification/notify';
 
+
+const mockDispatch = vi.hoisted(() => vi.fn());
 
 // Mock useAppDispatch
 vi.mock('../redux/store', async () => {
   const actual = await vi.importActual('../redux/store') as any;
   return {
     ...actual,
-    useAppDispatch: () => vi.fn(),
+    useAppDispatch: () => mockDispatch,
   };
 });
 
@@ -124,6 +127,15 @@ describe('SearchSidebarItem Component test suite', () => {
     expect(wrapper).toHaveClass('unread');
   });
 
+  it('marks unread queries with a dot instead of the selected look', () => {
+    renderComponent({ isUnread: true });
+
+    expect(screen.getByRole('img', { name: 'New results' })).toBeInTheDocument();
+    const wrapper = screen.getByText('test search query').closest('div');
+    expect(wrapper).not.toHaveClass('selected');
+    expect(screen.getByRole('button', { name: 'test search query' })).not.toHaveAttribute('aria-current');
+  });
+
   it('should apply both selected and unread classes when both props are true', () => {
     renderComponent({ selected: true, isUnread: true });
     
@@ -223,6 +235,19 @@ describe('SearchSidebarItem Component test suite', () => {
     
     // Just verify the modal interaction works
     expect(screen.queryByTestId('popup-modal')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['success', () => Promise.resolve({}), 'Query successfully deleted'],
+    ['error', () => Promise.reject(new Error('boom')), 'Could not delete the query'],
+  ])('reports the delete outcome (%s) only after the request settles', async (severity, unwrap, message) => {
+    mockDispatch.mockReturnValueOnce({ unwrap });
+    renderComponent();
+
+    fireEvent.click(screen.getByLabelText(/delete/i));
+    fireEvent.click(within(screen.getByTestId('popup-modal')).getByText('Delete'));
+
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(message, severity));
   });
 
   it('should close delete modal on cancel', async () => {

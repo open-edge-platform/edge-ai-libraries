@@ -92,6 +92,20 @@ export const VideoFrameSlice = createSlice({
 
 export const selectVideoFrame = (root: RootState) => root.videoFrames;
 
+/** Summaries with a chunk caption that is queued or running, across every summary. */
+export const selectCaptioningStateIds = createSelector(
+  [(root: RootState) => root.videoFrames.frameSummaries],
+  (frameSummaries): string[] => {
+    const ids = new Set<string>();
+    for (const frameSummary of Object.values(frameSummaries)) {
+      if (frameSummary.status === StateActionStatus.READY || frameSummary.status === StateActionStatus.IN_PROGRESS) {
+        ids.add(frameSummary.stateId);
+      }
+    }
+    return [...ids].sort();
+  },
+);
+
 export const VideoFramesAction = VideoFrameSlice.actions;
 export const VideoFrameReducer = VideoFrameSlice.reducer;
 export const VideoFrameSelector = createSelector([selectVideoFrame], (frameState: VideoFrameState) => ({

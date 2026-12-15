@@ -6,7 +6,7 @@ import NotificationList from './components/Notification/NotificationList.tsx';
 import MainPage from './components/MainPage/MainPage.tsx';
 import './utils/i18n';
 import { useAppDispatch, useAppSelector } from './redux/store.ts';
-import { SummaryActions, SummarySelector } from './redux/summary/summarySlice.ts';
+import { SummaryActions, SummarySelector, SummaryTitlesRefresh } from './redux/summary/summarySlice.ts';
 import { socket } from './socket.ts';
 import {
   InferenceConfig,
@@ -20,17 +20,18 @@ import { VideoFramesAction } from './redux/summary/videoFrameSlice.ts';
 import { VideoChunkActions } from './redux/summary/videoChunkSlice.ts';
 import { FEATURE_LIVE_STREAMS, FEATURE_MUX, FEATURE_SEARCH } from './config.ts';
 import { FEATURE_STATE, FeatureMux } from './utils/constant.ts';
-import { SearchActions } from './redux/search/searchSlice.ts';
-import { SearchQuery } from './redux/search/search.ts';
-import { LiveStream } from './redux/streams/streams.ts';
-import { StreamsActions } from './redux/streams/streamsSlice.ts';
+import { LoadTags, SearchActions } from './redux/search/searchSlice.ts';
+import { VideoActions, videosLoad } from './redux/video/videoSlice.ts';
+import { SearchQuery, SearchRefreshedPayload } from './redux/search/search.ts';
+import { LiveStream, rememberStreamNames } from './redux/streams/streams.ts';
+import { StreamsActions, streamsLoad } from './redux/streams/streamsSlice.ts';
 import { useDocumentTitle } from './hooks/useDocumentTitle.ts';
 import { FEATURE_MAP } from './mapConfig.ts';
 import { GEO_REFRESH_INTERVAL_MS, LoadIntersections } from './redux/geo/geoSlice.ts';
 
 const App: FC = () => {
   const { summaryIds } = useAppSelector(SummarySelector);
-  
+
   // Use the custom hook to manage document title
   useDocumentTitle();
 
@@ -144,21 +145,27 @@ const App: FC = () => {
         console.log('[socket] search:update received', data.queryId);
         dispatch(SearchActions.updateSearchQuery(data));
       });
+      // A watched query re-ran without changes; only its refresh time moved.
+      socket.on('search:refreshed', (data: SearchRefreshedPayload) => {
+        dispatch(SearchActions.searchRefreshed(data));
+      });
       searchListenerAttachedRef.current = true;
     }
   }, [dispatch, summaryIds]);
 
   useEffect(() => {
-    if (
-      FEATURE_SEARCH !== FEATURE_STATE.ON ||
-      FEATURE_LIVE_STREAMS !== FEATURE_STATE.ON
-    ) {
+    if (FEATURE_SEARCH !== FEATURE_STATE.ON || FEATURE_LIVE_STREAMS !== FEATURE_STATE.ON) {
       return;
     }
 
+    // Load once so search results can show camera names before the Live
+    // streams tab is visited.
+    void dispatch(streamsLoad());
+
     // The server only emits while the live-streams room has members, so this
-    // listener is idle unless the management modal is open.
+    // listener is idle unless the Live streams tab is open.
     const handler = (payload: LiveStream[]) => {
+      rememberStreamNames(payload ?? []);
       dispatch(StreamsActions.streamsSync(payload ?? []));
     };
 
@@ -166,6 +173,44 @@ const App: FC = () => {
 
     return () => {
       socket.off('streams:sync', handler);
+    };
+  }, [dispatch]);
+
+  useEffect(() => {
+    // The server emits this whenever the tag list gains or loses a tag (an
+    // upload, a tag edit, a live-stream tag), so tag pickers stay current.
+    const handler = () => {
+      dispatch(LoadTags());
+    };
+
+    socket.on('tags:sync', handler);
+
+    return () => {
+      socket.off('tags:sync', handler);
+    };
+  }, [dispatch]);
+
+  useEffect(() => {
+    // Keeps every open tab in step when another client edits or deletes a
+    // video. Deletes are applied locally; edits refetch so names, tags and
+    // timestamps all come from the server.
+    const handler = (payload?: { videoId?: string; action?: string }) => {
+      if (payload?.action === 'deleted' && payload.videoId) {
+        dispatch(VideoActions.removeVideo({ videoId: payload.videoId }));
+        dispatch(SummaryActions.removeSummariesForVideo(payload.videoId));
+        return;
+      }
+      dispatch(videosLoad());
+      // A rename also renames summaries that still carry the video's name.
+      if (payload?.action === 'updated') {
+        dispatch(SummaryTitlesRefresh());
+      }
+    };
+
+    socket.on('videos:sync', handler);
+
+    return () => {
+      socket.off('videos:sync', handler);
     };
   }, [dispatch]);
 

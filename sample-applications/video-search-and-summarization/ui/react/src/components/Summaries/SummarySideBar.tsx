@@ -4,56 +4,56 @@ import { FC, useEffect } from 'react';
 import { IconButton } from '@carbon/react';
 import styled from 'styled-components';
 import { useTranslation } from 'react-i18next';
+import { shallowEqual } from 'react-redux';
 import { useAppDispatch, useAppSelector } from '../../redux/store.ts';
-import { SummaryActions, SummaryLoad, SummarySelector } from '../../redux/summary/summarySlice.ts';
+import { selectCaptioningStateIds } from '../../redux/summary/videoFrameSlice.ts';
+import { isSummaryActive } from '../Videos/videoLibrary.ts';
+import { SummaryLoad, SummarySelector } from '../../redux/summary/summarySlice.ts';
+import { openSummary } from '../../redux/navigation.ts';
 import SummarySideBarItem from './SummarySideBarItem.tsx';
-import { VideoChunkActions } from '../../redux/summary/videoChunkSlice.ts';
-import { VideoFramesAction } from '../../redux/summary/videoFrameSlice.ts';
 
-const SidebarContainer = styled.aside<{ disabled: boolean }>`
+// Lives in the app sidebar's recents area; shrinks and scrolls when it shares it with searches.
+const SidebarContainer = styled.section`
   display: flex;
   flex-direction: column;
-  background-color: var(--color-sidebar);
-  overflow: hidden;
-  border-right: 1px solid var(--color-border);
-  pointer-events: ${({ disabled }) => (disabled ? 'none' : 'auto')};
-  opacity: ${({ disabled }) => (disabled ? 0.5 : 1)};
-  height: 100%;
+  flex: 0 1 auto;
+  min-height: 0;
 `;
 
 export const Navigation = styled.div`
-  padding: 1rem;
-  background-color: var(--color-sidebar);
-  position: sticky;
-  z-index: 1;
-  border-bottom: 1px solid var(--color-border);
-  max-height: 3rem;
+  padding: 0.75rem 0.75rem 0.375rem 1.125rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--oep-muted-foreground);
+  white-space: nowrap;
 `;
 
 const ScrollableContainer = styled.div`
-  flex-grow: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding: 5px;
-  height: 80vh;
   overflow-x: hidden;
+  padding: 0 0.5rem 0.25rem;
 `;
 
 export const StyledIconButton = styled(IconButton)`
   font-size: var(--icon-size);
 `;
 
-export const SummarySidebar: FC = () => {
+export interface SummarySidebarProps {
+  /** Highlights the selected summary only while the Summaries page is showing. */
+  active?: boolean;
+}
+
+export const SummarySidebar: FC<SummarySidebarProps> = ({ active = true }) => {
   const { sidebarSummaries } = useAppSelector(SummarySelector);
+  const captioningStateIds = useAppSelector(selectCaptioningStateIds, shallowEqual);
 
   const { t } = useTranslation();
 
   const dispatch = useAppDispatch();
-
-  const selectSummary = (stateId: string) => {
-    dispatch(SummaryActions.selectSummary(stateId));
-    dispatch(VideoChunkActions.setSelectedSummary(stateId));
-    dispatch(VideoFramesAction.selectSummary(stateId));
-  };
 
   useEffect(() => {
     dispatch(SummaryLoad());
@@ -61,18 +61,22 @@ export const SummarySidebar: FC = () => {
 
   const sidebarList = sidebarSummaries.map((curr) => (
     <SummarySideBarItem
-      item={curr}
+      item={{
+        ...curr,
+        selected: active && curr.selected,
+        running: isSummaryActive(curr) || captioningStateIds.includes(curr.stateId),
+      }}
       key={curr.stateId}
       onClick={() => {
-        selectSummary(curr.stateId);
+        dispatch(openSummary(curr.stateId));
       }}
     />
   ));
 
   return (
     <>
-      <SidebarContainer disabled={false} data-tour="previous-summaries">
-        <Navigation>{t('Summaries')}</Navigation>
+      <SidebarContainer data-tour='previous-summaries' aria-labelledby='recent-summaries-heading'>
+        <Navigation id='recent-summaries-heading'>{t('Summaries')}</Navigation>
         <ScrollableContainer>{sidebarList}</ScrollableContainer>
       </SidebarContainer>
     </>

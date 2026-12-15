@@ -132,4 +132,18 @@ describe('SearchSidebarItem layout', () => {
 
     expect(screen.queryByText('Not refreshed yet')).not.toBeInTheDocument();
   });
+
+  it('shows a thumbnail of the image for image searches only', () => {
+    renderSidebar({
+      searchQueries: [
+        makeQuery({ queryId: 'img', query: '', image: 'data:image/png;base64,AA' }),
+        makeQuery({ queryId: 'txt' }),
+      ],
+    });
+
+    const thumbs = screen.getAllByTestId('query-thumb');
+    expect(thumbs).toHaveLength(1);
+    expect(thumbs[0]).toHaveAttribute('src', 'data:image/png;base64,AA');
+    expect(screen.getByText('Uploaded image')).toBeInTheDocument();
+  });
 });

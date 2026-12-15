@@ -22,7 +22,8 @@ vi.mock('axios', () => {
   const axiosMock = {
     post,
     get,
-    isAxiosError: (error: unknown): error is { isAxiosError?: boolean } => Boolean(error && (error as { isAxiosError?: boolean }).isAxiosError),
+    isAxiosError: (error: unknown): error is { isAxiosError?: boolean } =>
+      Boolean(error && (error as { isAxiosError?: boolean }).isAxiosError),
   };
   return { default: axiosMock, __esModule: true };
 });
@@ -84,13 +85,17 @@ const summaryUiState = {
 
 vi.mock('styled-components', () => {
   const createStyled = (tag: React.ElementType) =>
-    React.forwardRef<any, any>(({ children, ...rest }, ref) =>
-      React.createElement(tag, { ref, ...rest }, children),
-    );
+    React.forwardRef<any, any>(({ children, ...rest }, ref) => {
+      // Like styled-components, keep transient ($-prefixed) props off the DOM.
+      const domProps = Object.fromEntries(Object.entries(rest).filter(([key]) => !key.startsWith('$')));
+      return React.createElement(tag, { ref, ...domProps }, children);
+    });
 
   const styledFactory: any = new Proxy(() => {}, {
-    apply: (_target, _thisArg, [tag]: [React.ElementType]) =>
-      (..._styles: TemplateStringsArray[]) => createStyled(tag),
+    apply:
+      (_target, _thisArg, [tag]: [React.ElementType]) =>
+      (..._styles: TemplateStringsArray[]) =>
+        createStyled(tag),
     get: (_target, prop: string | symbol) => {
       if (prop === 'default') {
         return styledFactory;
@@ -111,7 +116,11 @@ vi.mock('styled-components', () => {
 });
 
 vi.mock('@carbon/icons-react', () => ({
-  Information: () => <span data-testid="info-icon" />,
+  Information: () => <span data-testid='info-icon' />,
+  ArrowRight: () => <span />,
+  Checkmark: () => <span />,
+  MagicWand: () => <span />,
+  Time: () => <span />,
 }));
 
 vi.mock('@carbon/react', () => {
@@ -124,7 +133,7 @@ vi.mock('@carbon/react', () => {
   const ModalBody = createSimple('div');
   const ModalFooter = createSimple('div');
   const ProgressBar = ({ label, helperText }: { label?: string; helperText?: string }) => (
-    <div data-testid="progress">
+    <div data-testid='progress'>
       {label}
       {helperText}
     </div>
@@ -132,13 +141,7 @@ vi.mock('@carbon/react', () => {
   const TextInput = React.forwardRef<HTMLInputElement, any>(({ id, labelText, value = '', onChange, ...rest }, ref) => (
     <label htmlFor={id} style={{ display: 'block' }}>
       {typeof labelText === 'string' ? labelText : null}
-      <input
-        ref={ref}
-        id={id}
-        value={value}
-        onChange={(event) => onChange?.(event)}
-        {...rest}
-      />
+      <input ref={ref} id={id} value={value} onChange={(event) => onChange?.(event)} {...rest} />
     </label>
   ));
   const NumberInput = ({ id, value = 0, onChange, label, labelText }: any) => (
@@ -146,14 +149,14 @@ vi.mock('@carbon/react', () => {
       {labelText ?? label}
       <input
         id={id}
-        type="number"
+        type='number'
         value={value}
         onChange={(event) => onChange?.(event, { value: event.target.value })}
       />
     </label>
   );
   const MultiSelect = ({ items = [], id, label }: any) => (
-    <div id={id} aria-label={label} role="listbox">
+    <div id={id} aria-label={label} role='listbox'>
       {items.map((item: string) => (
         <div key={item}>{item}</div>
       ))}
@@ -165,7 +168,7 @@ vi.mock('@carbon/react', () => {
       <label htmlFor={id} style={{ display: 'block' }}>
         <input
           id={id}
-          type="checkbox"
+          type='checkbox'
           checked={checked}
           onChange={(event) => {
             setChecked(event.target.checked);
@@ -188,7 +191,7 @@ vi.mock('@carbon/react', () => {
   const Accordion = ({ children }: { children: React.ReactNode }) => <div>{children}</div>;
   const AccordionItem = ({ title, children, onHeadingClick }: any) => (
     <div>
-      <button type="button" onClick={() => onHeadingClick?.()}>
+      <button type='button' onClick={() => onHeadingClick?.()}>
         {title}
       </button>
       <div>{children}</div>
@@ -197,6 +200,16 @@ vi.mock('@carbon/react', () => {
   const Toggletip = ({ children }: { children: React.ReactNode }) => <span>{children}</span>;
   const ToggletipButton = ({ children, ...rest }: any) => <button {...rest}>{children}</button>;
   const ToggletipContent = ({ children }: { children: React.ReactNode }) => <span>{children}</span>;
+  const Toggle = ({ id, toggled, disabled, onToggle }: any) => (
+    <input
+      id={id}
+      type='checkbox'
+      role='switch'
+      checked={toggled}
+      disabled={disabled}
+      onChange={(event) => onToggle?.(event.target.checked)}
+    />
+  );
 
   return {
     Button,
@@ -214,6 +227,7 @@ vi.mock('@carbon/react', () => {
     Toggletip,
     ToggletipButton,
     ToggletipContent,
+    Toggle,
   };
 });
 
@@ -279,7 +293,12 @@ vi.mock('react-i18next', () => ({
       if (typeof defaultOrOptions === 'string') {
         return defaultOrOptions;
       }
-      if (defaultOrOptions && typeof defaultOrOptions === 'object' && 'frames' in defaultOrOptions && 'interval' in defaultOrOptions) {
+      if (
+        defaultOrOptions &&
+        typeof defaultOrOptions === 'object' &&
+        'frames' in defaultOrOptions &&
+        'interval' in defaultOrOptions
+      ) {
         const opts = defaultOrOptions as { frames: number; interval: number };
         return `${key}:${opts.frames}/${opts.interval}`;
       }
@@ -418,7 +437,9 @@ describe('VideoSummarizeFlow integration', () => {
     expect(axiosMockInstance.post.mock.calls[0][0]).toBe(`${MOCK_APP_URL}/videos`);
     expect(axiosMockInstance.post.mock.calls[1][0]).toBe(`${MOCK_APP_URL}/summary`);
 
-    await waitFor(() => expect(addSummaryActionMock).toHaveBeenCalledWith(expect.objectContaining({ stateId: 'state-123' })));
+    await waitFor(() =>
+      expect(addSummaryActionMock).toHaveBeenCalledWith(expect.objectContaining({ stateId: 'state-123' })),
+    );
     expect(selectSummaryActionMock).toHaveBeenCalledWith('state-123');
     expect(setSelectedSummaryMock).toHaveBeenCalledWith('state-123');
     expect(selectFrameSummaryMock).toHaveBeenCalledWith('state-123');
@@ -521,5 +542,125 @@ describe('VideoSummarizeFlow integration', () => {
     const reviewText = screen.getByText(/ProduceFinalSummary/i).closest('div');
     expect(reviewText).toBeTruthy();
     expect(reviewText!.textContent).toContain('yes');
+  });
+  describe('saved settings and presets', () => {
+    const savedValues = {
+      chunkDuration: 20,
+      samplingFrame: 4,
+      frameOverlap: 2,
+      evamPipeline: 'pipeline-a',
+      produceFinalSummary: true,
+      audioEnabled: false,
+      audioUseFullTranscriptSummary: false,
+    };
+    const fasterPreset = {
+      id: 'faster',
+      name: 'Faster',
+      builtIn: true,
+      chunkDuration: 30,
+      samplingFrame: 4,
+      frameOverlap: 0,
+      evamPipeline: 'pipeline-b',
+    };
+
+    beforeEach(() => {
+      axiosMockInstance.get.mockImplementation((url: string) => {
+        if (url === `${MOCK_APP_URL}/app/config`) return Promise.resolve({ data: mockSystemConfig });
+        if (url === `${MOCK_APP_URL}/app/settings`) {
+          return Promise.resolve({
+            data: {
+              values: savedValues,
+              limits: {
+                multiFrame: 16,
+                chunkDurationMin: 2,
+                chunkDurationMax: 600,
+                samplingFrameMin: 2,
+                searchMaxResultsMax: 20,
+                promptMaxLength: 20000,
+              },
+            },
+          });
+        }
+        if (url === `${MOCK_APP_URL}/app/settings/presets`) return Promise.resolve({ data: [fasterPreset] });
+        if (url.startsWith(`${MOCK_APP_URL}/states/`)) return Promise.resolve({ data: summaryUiState });
+        return Promise.resolve({ data: {} });
+      });
+    });
+
+    const openConfigure = async () => {
+      const VideoSummarizeFlow = await loadComponent();
+      render(<VideoSummarizeFlow onClose={vi.fn()} />);
+      await waitFor(() => expect(axiosMockInstance.get).toHaveBeenCalledWith(`${MOCK_APP_URL}/app/settings`));
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(fileInput, { target: { files: [new File(['x'], 'seeded.mp4', { type: 'video/mp4' })] } });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: /Next/i }));
+      await waitFor(() => expect(document.getElementById('chunkDuration')).toBeTruthy());
+      return user;
+    };
+
+    it('seeds the form from saved settings and applies a preset to the run', async () => {
+      axiosMockInstance.post
+        .mockImplementationOnce(() => Promise.resolve({ data: { videoId: 'video-123' } }))
+        .mockImplementationOnce(() => Promise.resolve({ data: { stateId: 'state-123' } }));
+      const user = await openConfigure();
+
+      expect((document.getElementById('chunkDuration') as HTMLInputElement).value).toBe('20');
+      expect((document.getElementById('overrideMultiFrame') as HTMLInputElement).value).toBe('2');
+      expect(screen.getByRole('button', { name: 'summaryPresetDefaults' })).toHaveAttribute('aria-pressed', 'true');
+
+      await user.click(screen.getByRole('button', { name: 'Faster' }));
+      expect((document.getElementById('chunkDuration') as HTMLInputElement).value).toBe('30');
+      expect(screen.getByRole('button', { name: 'Faster' })).toHaveAttribute('aria-pressed', 'true');
+
+      await user.click(screen.getByRole('button', { name: /Next/i }));
+      await user.click(screen.getByRole('button', { name: /CreateSummary/i }));
+
+      await waitFor(() => expect(axiosMockInstance.post).toHaveBeenCalledTimes(2));
+      const payload = axiosMockInstance.post.mock.calls[1][1];
+      expect(payload.sampling).toEqual({ chunkDuration: 30, samplingFrame: 4, frameOverlap: 0, multiFrame: 4 });
+      expect(payload.evam).toEqual({ evamPipeline: 'pipeline-b' });
+      // Saved settings turned audio off.
+      expect(payload.audio).toBeUndefined();
+    });
+
+    it('marks hand-edited values as Custom and blocks Next while they are invalid', async () => {
+      await openConfigure();
+
+      fireEvent.change(document.getElementById('sampleFrame') as HTMLInputElement, { target: { value: '15' } });
+      expect(screen.getByText('summaryPresetSaveAs')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'summaryPresetDefaults' })).toHaveAttribute('aria-pressed', 'false');
+      // 15 frames + 2 overlap exceeds the 16-frame limit.
+      expect(screen.getByRole('button', { name: /Next/i })).toBeDisabled();
+
+      fireEvent.change(document.getElementById('sampleFrame') as HTMLInputElement, { target: { value: '14' } });
+      expect(screen.getByRole('button', { name: /Next/i })).toBeEnabled();
+    });
+
+    it('selects the matching preset instead of a Defaults chip when saved defaults equal it', async () => {
+      const balancedPreset = { id: 'balanced', name: 'Balanced', builtIn: true, ...savedValues };
+      const getImpl = axiosMockInstance.get.getMockImplementation()!;
+      axiosMockInstance.get.mockImplementation((url: string) =>
+        url === `${MOCK_APP_URL}/app/settings/presets`
+          ? Promise.resolve({ data: [fasterPreset, balancedPreset] })
+          : getImpl(url),
+      );
+      await openConfigure();
+
+      expect(screen.queryByRole('button', { name: 'summaryPresetDefaults' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Balanced' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: 'Faster' })).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('re-reads presets each time the hidden dialog opens', async () => {
+      const VideoSummarizeFlow = await loadComponent();
+      const presetCalls = () =>
+        axiosMockInstance.get.mock.calls.filter(([url]) => url === `${MOCK_APP_URL}/app/settings/presets`).length;
+      const { rerender } = render(<VideoSummarizeFlow onClose={vi.fn()} open={false} />);
+      await waitFor(() => expect(presetCalls()).toBe(1));
+
+      rerender(<VideoSummarizeFlow onClose={vi.fn()} open={true} />);
+      await waitFor(() => expect(presetCalls()).toBe(2));
+    });
   });
 });

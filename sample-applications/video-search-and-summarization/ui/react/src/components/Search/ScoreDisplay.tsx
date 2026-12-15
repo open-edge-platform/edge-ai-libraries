@@ -58,10 +58,10 @@ const RangeMarker = styled.div<{ $position: number }>`
 `;
 
 const WeakMatchChip = styled.span`
-  padding: 0 0.375rem;
-  border-radius: 4px;
-  background-color: var(--color-warning, #b45309);
-  color: white;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  background-color: var(--oep-warning-tint);
+  color: var(--oep-warning-foreground);
   font-size: 0.6875rem;
   font-weight: 500;
 `;
@@ -97,7 +97,7 @@ const Popover = styled.div`
   border: 1px solid var(--color-gray-3, #e5e7eb);
   border-radius: 0.375rem;
   background-color: var(--color-background, #ffffff);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  box-shadow: var(--oep-shadow-md);
   color: var(--color-text-primary);
   font-size: 0.75rem;
   font-weight: 400;

@@ -6,6 +6,7 @@ import {
   SummaryActions, 
   SummaryReducers, 
   SummarySelector,
+  SummaryTitlesRefresh,
   SummaryRemove 
 } from '../redux/summary/summarySlice';
 import { 
@@ -348,21 +349,52 @@ describe('SummarySlice', () => {
     });
 
     describe('deleteSummary', () => {
-      it('should delete summary and update selected summary to first available', () => {
-        const summary1 = createMockUISummaryState({ stateId: 'state-1' });
-        const summary2 = createMockUISummaryState({ stateId: 'state-2' });
+      it('opens the next summary in list order after deleting the open one', () => {
         const store = createMockStore({
-          summaries: { 'state-1': summary1, 'state-2': summary2 },
-          selectedSummary: 'state-1',
+          summaries: {
+            old: createMockUISummaryState({ stateId: 'old', createdAt: '2026-01-01T00:00:00Z' }),
+            mid: createMockUISummaryState({ stateId: 'mid', createdAt: '2026-01-02T00:00:00Z' }),
+            new: createMockUISummaryState({ stateId: 'new', createdAt: '2026-01-03T00:00:00Z' }),
+          },
+          selectedSummary: 'mid',
         });
-        
-        store.dispatch(SummaryRemove.fulfilled({ status: 200, stateId: 'state-1' }, 'requestId', 'state-1'));
-        
+
+        store.dispatch(SummaryRemove.fulfilled({ status: 200, stateId: 'mid' }, 'requestId', 'mid'));
+        expect(store.getState().summaries.selectedSummary).toBe('old');
+
+        // The last item falls back to the one above it.
+        store.dispatch(SummaryRemove.fulfilled({ status: 200, stateId: 'old' }, 'requestId', 'old'));
+        expect(store.getState().summaries.selectedSummary).toBe('new');
+      });
+
+      it('lists summaries newest first, undated ones last', () => {
+        const store = createMockStore({
+          summaries: {
+            a: createMockUISummaryState({ stateId: 'a', createdAt: '2026-01-01T00:00:00Z' }),
+            legacy: createMockUISummaryState({ stateId: 'legacy', createdAt: undefined }),
+            b: createMockUISummaryState({ stateId: 'b', createdAt: '2026-01-05T00:00:00Z' }),
+          },
+          selectedSummary: null,
+        });
+
+        const ids = SummarySelector(store.getState() as never).sidebarSummaries.map((s) => s.stateId);
+        expect(ids).toEqual(['b', 'a', 'legacy']);
+      });
+
+      it('updates titles in place without resetting the list or selection', () => {
+        const store = createMockStore({
+          summaries: { s1: createMockUISummaryState({ stateId: 's1', title: 'clip' }) },
+          selectedSummary: 's1',
+        });
+
+        store.dispatch(
+          SummaryTitlesRefresh.fulfilled([{ stateId: 's1', title: 'lobby' }, { stateId: 'gone', title: 'x' }] as never, 'r'),
+        );
+
         const state = store.getState().summaries;
-        expect(state.summaries['state-1']).toBeUndefined();
-        expect(state.summaries['state-2']).toBeDefined();
-        // Note: Due to a bug in the slice logic, selectedSummary is always set to null when deleting
-        expect(state.selectedSummary).toBeNull();
+        expect(state.summaries.s1.title).toBe('lobby');
+        expect(state.summaries.gone).toBeUndefined();
+        expect(state.selectedSummary).toBe('s1');
       });
 
       it('should set selected summary to null when deleting last summary', () => {
@@ -391,8 +423,7 @@ describe('SummarySlice', () => {
         
         const state = store.getState().summaries;
         expect(state.summaries['state-1']).toBeUndefined();
-        // Note: Due to a bug in the slice logic, selectedSummary is always set to null when deleting
-        expect(state.selectedSummary).toBeNull();
+        expect(state.selectedSummary).toBe('state-2');
       });
 
       it('should handle deleting non-existent summary', () => {

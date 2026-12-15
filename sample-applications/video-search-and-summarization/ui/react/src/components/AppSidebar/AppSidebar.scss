@@ -1,0 +1,281 @@
+// SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+
+$brand-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='7' y='10' width='13' height='12' rx='2'/%3E%3Cpath d='m20 14 5-3v10l-5-3z'/%3E%3C/g%3E%3C/svg%3E");
+
+.vss-sb {
+  --vss-sb-width: 15.5rem;
+  --vss-sb-rail: 3.75rem;
+
+  position: relative;
+  // Above page-level layers (sticky headers z 20, search dock and popovers
+  // up to 30) so the edge handle straddling the border is never cut off.
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  width: var(--vss-sb-width);
+  min-height: 0;
+  height: 100%;
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--oep-border);
+  color: var(--oep-foreground);
+  transition:
+    width 0.15s ease,
+    margin 0.15s ease;
+
+  @media (min-width: 1700px) {
+    --vss-sb-width: 18rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+.vss-sb__top {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: 3.75rem;
+  padding: 0 0.75rem;
+  border-bottom: 1px solid var(--oep-border);
+}
+
+.vss-sb__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--oep-font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: 4px;
+    border-radius: var(--oep-radius-sm);
+  }
+}
+
+// A camera glyph cut out of a primary tile, so it follows the theme.
+.vss-sb__mark {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--oep-radius-md);
+  background: var(--oep-primary);
+  -webkit-mask:
+    $brand-glyph center / 100% 100% no-repeat,
+    linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    $brand-glyph center / 100% 100% no-repeat,
+    linear-gradient(black 0 0);
+  mask-composite: exclude;
+}
+
+.vss-sb__brand-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  small {
+    display: block;
+    margin-top: 0.125rem;
+    font-family: var(--oep-font-body);
+    font-size: 0.59375rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--oep-muted-foreground);
+  }
+}
+
+.vss-sb__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--oep-border);
+}
+
+.vss-sb__item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  height: 2.25rem;
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: var(--oep-radius-sm);
+  background: none;
+  color: var(--oep-foreground);
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  font-family: var(--oep-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 500;
+
+  svg {
+    flex: none;
+    fill: var(--oep-muted-foreground);
+  }
+
+  &:hover {
+    background: var(--oep-sidebar-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: -2px;
+  }
+
+  &[aria-current='page'] {
+    background: var(--oep-background);
+    box-shadow:
+      inset 3px 0 0 var(--oep-primary),
+      var(--oep-shadow-sm);
+    font-weight: 600;
+
+    svg {
+      fill: var(--oep-primary);
+    }
+
+    .vss-sb__count {
+      background: var(--oep-primary-tint);
+      color: var(--oep-primary);
+    }
+  }
+}
+
+.vss-sb__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vss-sb__count {
+  flex: none;
+  min-width: 1.5rem;
+  padding: 0.0625rem 0.4375rem;
+  border-radius: 999px;
+  background: var(--oep-accent);
+  color: var(--oep-muted-foreground);
+  font-family: var(--oep-font-body);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.vss-sb__recent {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0.5rem;
+
+  // Both lists share the column: each keeps a few rows visible and scrolls on its own.
+  &.is-split > section {
+    min-height: 7.5rem;
+  }
+}
+
+.vss-sb__system {
+  margin-top: auto;
+  border-top: 1px solid var(--oep-border);
+  border-bottom: 0;
+}
+
+.vss-sb__footer {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  flex: none;
+  // Stay at the bottom when the collapsed rail hides the recents above.
+  margin-top: auto;
+
+  .vss-sb__system + & {
+    margin-top: 0;
+  }
+  padding: 0.625rem 0.75rem;
+  border-top: 1px solid var(--oep-border);
+}
+
+.vss-sb__version {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--oep-font-body);
+  font-size: 0.6875rem;
+  color: var(--oep-muted-foreground);
+}
+
+.vss-sb.is-collapsed {
+  width: var(--vss-sb-rail);
+
+  .vss-sb__top {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .vss-sb__brand {
+    flex: none;
+  }
+
+  .vss-sb__brand-text,
+  .vss-sb__label,
+  .vss-sb__count,
+  .vss-sb__recent,
+  .vss-sb__version {
+    display: none;
+  }
+
+  .vss-sb__footer {
+    justify-content: center;
+    padding: 0.625rem 0;
+  }
+
+  .vss-sb__item {
+    justify-content: center;
+    padding: 0;
+  }
+}
+
+// Peek: the full panel floats over the page while keeping the rail's footprint,
+// so the content beside it does not shift.
+.vss-sb.is-peek {
+  // Above page content (sticky headers), below drawers, tooltips and dialogs.
+  z-index: 990;
+  margin-right: calc(var(--vss-sb-rail) - var(--vss-sb-width));
+  background: transparent;
+  box-shadow: var(--oep-shadow-lg);
+
+  // Frosted layer on a pseudo-element: a backdrop-filter on the panel itself would
+  // trap the fixed-position dialogs it renders (e.g. delete confirmation).
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--color-sidebar);
+    background: color-mix(in srgb, var(--color-sidebar) 90%, transparent);
+    backdrop-filter: blur(12px);
+  }
+}

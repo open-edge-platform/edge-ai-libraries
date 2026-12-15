@@ -96,3 +96,68 @@ export interface StreamsState {
   error: string | null;
   filters: LiveStreamFilters;
 }
+
+const STREAM_NAMES_KEY = 'vss-stream-names';
+const STREAM_NAMES_LIMIT = 200;
+let knownStreamNames: Record<string, string> | null = null;
+
+const loadKnownStreamNames = (): Record<string, string> => {
+  if (knownStreamNames) return knownStreamNames;
+  knownStreamNames = {};
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(STREAM_NAMES_KEY) ?? '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [id, name] of Object.entries(parsed)) {
+        if (typeof name === 'string' && name) knownStreamNames[id] = name;
+      }
+    }
+  } catch {
+    // Corrupt entry: start over.
+  }
+  return knownStreamNames;
+};
+
+/**
+ * Remember camera names by id so hits from a camera that was later removed
+ * (without purging its embeddings) keep a readable label.
+ */
+export const rememberStreamNames = (streams: Pick<LiveStream, 'stream_id' | 'stream_name'>[]): void => {
+  const names = loadKnownStreamNames();
+  let changed = false;
+  for (const { stream_id, stream_name } of streams) {
+    if (stream_id && stream_name && names[stream_id] !== stream_name) {
+      delete names[stream_id];
+      names[stream_id] = stream_name;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const ids = Object.keys(names);
+  for (const id of ids.slice(0, Math.max(0, ids.length - STREAM_NAMES_LIMIT))) delete names[id];
+  try {
+    localStorage.setItem(STREAM_NAMES_KEY, JSON.stringify(names));
+  } catch {
+    // Storage full or unavailable: the in-memory copy still serves this session.
+  }
+};
+
+/** Test hook: forget the in-memory copy so the next read reloads storage. */
+export const resetKnownStreamNames = (): void => {
+  knownStreamNames = null;
+};
+
+/**
+ * Display name for a live result's camera: the registry name, else the name
+ * recorded with the hit at ingest, else a name remembered from an earlier
+ * session, else a short id label.
+ */
+export const liveStreamDisplayName = (
+  streamId: string,
+  streams: LiveStream[] | undefined,
+  fallback: (shortId: string) => string,
+  recordedName?: string | null,
+): string =>
+  streams?.find((stream) => stream.stream_id === streamId)?.stream_name ||
+  recordedName ||
+  loadKnownStreamNames()[streamId] ||
+  fallback(streamId.slice(0, 8));

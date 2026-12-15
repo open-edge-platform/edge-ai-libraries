@@ -1,0 +1,389 @@
+// SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+//
+// Applies the OEP tokens (tokens.scss) to the existing UI without component
+// code changes:
+//   1.3  Carbon `--cds-*` theme tokens re-pointed to OEP tokens, so every Carbon
+//        button, field, tag, modal and notification follows light/dark.
+//   1.5  Montserrat headings + Open Sans body.
+//   1.7  Rounded surfaces and pill tags.
+//   1.9  Visible focus ring.
+
+:root {
+  // Surfaces
+  --cds-background: var(--oep-page);
+  --cds-background-hover: var(--oep-accent);
+  --cds-background-active: var(--oep-carbon-tint-1);
+  --cds-background-selected: var(--oep-accent);
+  --cds-background-selected-hover: var(--oep-accent);
+  --cds-background-brand: var(--oep-primary);
+  --cds-background-inverse: var(--oep-inverse);
+  --cds-background-inverse-hover: var(--oep-inverse);
+
+  --cds-layer: var(--oep-background);
+  --cds-layer-01: var(--oep-background);
+  --cds-layer-02: var(--oep-background);
+  --cds-layer-03: var(--oep-background);
+  --cds-layer-background: var(--oep-background);
+  --cds-layer-background-01: var(--oep-background);
+  --cds-layer-background-02: var(--oep-background);
+  --cds-layer-background-03: var(--oep-background);
+  --cds-layer-hover: var(--oep-muted);
+  --cds-layer-hover-01: var(--oep-muted);
+  --cds-layer-hover-02: var(--oep-muted);
+  --cds-layer-hover-03: var(--oep-muted);
+  --cds-layer-active: var(--oep-accent);
+  --cds-layer-active-01: var(--oep-accent);
+  --cds-layer-active-02: var(--oep-accent);
+  --cds-layer-active-03: var(--oep-accent);
+  --cds-layer-selected: var(--oep-accent);
+  --cds-layer-selected-01: var(--oep-accent);
+  --cds-layer-selected-02: var(--oep-accent);
+  --cds-layer-selected-03: var(--oep-accent);
+  --cds-layer-selected-hover: var(--oep-accent);
+  --cds-layer-selected-hover-01: var(--oep-accent);
+  --cds-layer-selected-hover-02: var(--oep-accent);
+  --cds-layer-selected-hover-03: var(--oep-accent);
+  --cds-layer-selected-inverse: var(--oep-inverse);
+  --cds-layer-accent: var(--oep-accent);
+  --cds-layer-accent-01: var(--oep-accent);
+  --cds-layer-accent-02: var(--oep-accent);
+  --cds-layer-accent-03: var(--oep-accent);
+  --cds-layer-accent-hover: var(--oep-carbon-tint-1);
+  --cds-layer-accent-hover-01: var(--oep-carbon-tint-1);
+  --cds-layer-accent-hover-02: var(--oep-carbon-tint-1);
+  --cds-layer-accent-hover-03: var(--oep-carbon-tint-1);
+
+  --cds-field: var(--oep-background);
+  --cds-field-01: var(--oep-background);
+  --cds-field-02: var(--oep-background);
+  --cds-field-03: var(--oep-background);
+  --cds-field-hover: var(--oep-muted);
+  --cds-field-hover-01: var(--oep-muted);
+  --cds-field-hover-02: var(--oep-muted);
+  --cds-field-hover-03: var(--oep-muted);
+
+  // Borders
+  --cds-border-subtle: var(--oep-border);
+  --cds-border-subtle-00: var(--oep-border);
+  --cds-border-subtle-01: var(--oep-border);
+  --cds-border-subtle-02: var(--oep-border);
+  --cds-border-subtle-03: var(--oep-border);
+  --cds-border-subtle-selected: var(--oep-input);
+  --cds-border-subtle-selected-01: var(--oep-input);
+  --cds-border-subtle-selected-02: var(--oep-input);
+  --cds-border-subtle-selected-03: var(--oep-input);
+  --cds-border-strong: var(--oep-input);
+  --cds-border-strong-01: var(--oep-input);
+  --cds-border-strong-02: var(--oep-input);
+  --cds-border-strong-03: var(--oep-input);
+  --cds-border-tile: var(--oep-border);
+  --cds-border-tile-01: var(--oep-border);
+  --cds-border-tile-02: var(--oep-border);
+  --cds-border-tile-03: var(--oep-border);
+  --cds-border-interactive: var(--oep-primary);
+  --cds-border-inverse: var(--oep-foreground);
+  --cds-border-disabled: var(--oep-border);
+
+  // Text, links, icons
+  --cds-text-primary: var(--oep-foreground);
+  --cds-text-secondary: var(--oep-muted-foreground);
+  --cds-text-placeholder: var(--oep-disabled-foreground);
+  --cds-text-helper: var(--oep-muted-foreground);
+  --cds-text-error: var(--oep-error);
+  --cds-text-inverse: var(--oep-inverse-foreground);
+  --cds-text-on-color: var(--oep-primary-foreground);
+  --cds-text-on-color-disabled: var(--oep-disabled-foreground);
+  --cds-text-disabled: var(--oep-disabled-foreground);
+  --cds-link-primary: var(--oep-primary);
+  --cds-link-primary-hover: var(--oep-primary-hover);
+  --cds-link-secondary: var(--oep-primary-hover);
+  --cds-link-visited: var(--oep-primary);
+  --cds-link-inverse: var(--oep-energy-blue);
+  --cds-icon-primary: var(--oep-foreground);
+  --cds-icon-secondary: var(--oep-muted-foreground);
+  --cds-icon-on-color: var(--oep-primary-foreground);
+  --cds-icon-on-color-disabled: var(--oep-disabled-foreground);
+  --cds-icon-inverse: var(--oep-inverse-foreground);
+  --cds-icon-disabled: var(--oep-disabled-foreground);
+  --cds-icon-interactive: var(--oep-primary);
+
+  // Interaction
+  --cds-interactive: var(--oep-primary);
+  --cds-focus: var(--oep-focus);
+  --cds-focus-inset: var(--oep-background);
+  --cds-focus-inverse: var(--oep-background);
+  --cds-highlight: var(--oep-primary-tint);
+  --cds-overlay: var(--oep-overlay);
+  --cds-toggle-off: var(--oep-carbon-tint-1);
+  --cds-skeleton-background: var(--oep-muted);
+  --cds-skeleton-element: var(--oep-accent);
+
+  // Buttons: one primary per view; secondary is a bordered neutral button
+  --cds-button-primary: var(--oep-primary);
+  --cds-button-primary-hover: var(--oep-primary-hover);
+  --cds-button-primary-active: var(--oep-primary-active);
+  --cds-button-secondary: var(--oep-background);
+  --cds-button-secondary-hover: var(--oep-accent);
+  --cds-button-secondary-active: var(--oep-carbon-tint-1);
+  --cds-button-tertiary: var(--oep-primary);
+  --cds-button-tertiary-hover: var(--oep-primary-hover);
+  --cds-button-tertiary-active: var(--oep-primary-active);
+  --cds-button-danger-primary: var(--oep-error);
+  --cds-button-danger-secondary: var(--oep-error);
+  --cds-button-danger-hover: color-mix(in srgb, var(--oep-error) 85%, var(--oep-black));
+  --cds-button-danger-active: color-mix(in srgb, var(--oep-error) 70%, var(--oep-black));
+  --cds-button-disabled: var(--oep-muted);
+  --cds-button-separator: var(--oep-border);
+
+  // Status
+  --cds-support-error: var(--oep-error);
+  --cds-support-success: var(--oep-success);
+  --cds-support-warning: var(--oep-warning);
+  --cds-support-info: var(--oep-info);
+  --cds-notification-background-error: var(--oep-error-tint);
+  --cds-notification-background-success: var(--oep-success-tint);
+  --cds-notification-background-warning: var(--oep-warning-tint);
+  --cds-notification-background-info: var(--oep-info-tint);
+  --cds-popover-background-color: var(--oep-background);
+  --cds-popover-text-color: var(--oep-foreground);
+
+  // Tags: pill tags with OEP semantic tints
+  --cds-tag-background-green: var(--oep-success-tint);
+  --cds-tag-color-green: var(--oep-success-foreground);
+  --cds-tag-hover-green: var(--oep-success-tint);
+  --cds-tag-border-green: var(--oep-success-tint);
+  --cds-tag-background-blue: var(--oep-info-tint);
+  --cds-tag-color-blue: var(--oep-info-foreground);
+  --cds-tag-hover-blue: var(--oep-info-tint);
+  --cds-tag-border-blue: var(--oep-info-tint);
+  --cds-tag-background-cyan: var(--oep-info-tint);
+  --cds-tag-color-cyan: var(--oep-info-foreground);
+  --cds-tag-hover-cyan: var(--oep-info-tint);
+  --cds-tag-border-cyan: var(--oep-info-tint);
+  --cds-tag-background-red: var(--oep-error-tint);
+  --cds-tag-color-red: var(--oep-error-foreground);
+  --cds-tag-hover-red: var(--oep-error-tint);
+  --cds-tag-border-red: var(--oep-error-tint);
+  --cds-tag-background-magenta: var(--oep-error-tint);
+  --cds-tag-color-magenta: var(--oep-error-foreground);
+  --cds-tag-hover-magenta: var(--oep-error-tint);
+  --cds-tag-border-magenta: var(--oep-error-tint);
+  --cds-tag-background-gray: var(--oep-muted);
+  --cds-tag-color-gray: var(--oep-muted-foreground);
+  --cds-tag-hover-gray: var(--oep-accent);
+  --cds-tag-border-gray: var(--oep-border);
+  --cds-tag-background-cool-gray: var(--oep-muted);
+  --cds-tag-color-cool-gray: var(--oep-muted-foreground);
+  --cds-tag-hover-cool-gray: var(--oep-accent);
+  --cds-tag-border-cool-gray: var(--oep-border);
+  --cds-tag-background-warm-gray: var(--oep-warning-tint);
+  --cds-tag-color-warm-gray: var(--oep-warning-foreground);
+  --cds-tag-hover-warm-gray: var(--oep-warning-tint);
+  --cds-tag-border-warm-gray: var(--oep-warning-tint);
+}
+
+// 1.5 Typography
+body {
+  font-family: var(--oep-font-body);
+  color: var(--oep-foreground);
+  background: var(--oep-page);
+}
+
+h1,
+h2,
+h3,
+h4,
+.cds--modal-header__heading,
+.cds--accordion__title {
+  font-family: var(--oep-font-sans);
+  letter-spacing: -0.01em;
+}
+
+// Carbon's reset ships light (300) headings; OEP headings are semibold.
+h1,
+h2,
+h3,
+h4 {
+  font-weight: 600;
+}
+
+.cds--content-switcher-btn,
+input[type='number'],
+.cds--snippet .cds--popover-container {
+  font-family: inherit;
+}
+
+// 1.7 Surfaces: rounded controls, fields with a full outline, pill tags
+.cds--btn {
+  border-radius: var(--oep-radius-sm);
+  font-weight: 500;
+}
+
+.cds--btn--secondary {
+  color: var(--oep-foreground);
+  border: 1px solid var(--oep-input);
+}
+
+// Carbon switches secondary text to white on focus/active, which vanishes on
+// the light secondary surface (e.g. the auto-focused Cancel in danger modals).
+.cds--btn--secondary:hover,
+.cds--btn--secondary:focus,
+.cds--btn--secondary:active {
+  color: var(--oep-foreground);
+}
+
+.cds--btn--icon-only {
+  border-radius: var(--oep-radius-sm);
+}
+
+.cds--text-input,
+.cds--text-area,
+.cds--select-input,
+.cds--number input[type='number'],
+.cds--search-input,
+.cds--date-picker__input,
+.cds--list-box,
+.cds--dropdown,
+.cds--combo-box .cds--text-input {
+  border: 1px solid var(--oep-input);
+  border-radius: var(--oep-radius-sm);
+  background-color: var(--oep-background);
+}
+
+// Pagination selects and page buttons fill the bar's full height by default,
+// so their borders and rounded corners run into the bar's edges; inset them
+// like the other fields and drop Carbon's full-height dividers.
+.cds--pagination .cds--pagination__right,
+.cds--pagination .cds--pagination__button {
+  border: 0;
+}
+
+.cds--pagination .cds--pagination__control-buttons {
+  align-items: center;
+  gap: 0.25rem;
+  padding-inline-end: 0.5rem;
+}
+
+.cds--pagination .cds--pagination__button {
+  min-block-size: 2rem;
+  block-size: 2rem;
+  inline-size: 2rem;
+  border-radius: var(--oep-radius-sm);
+}
+
+.cds--pagination .cds--select {
+  margin-inline: 0.5rem;
+}
+
+.cds--pagination .cds--select-input {
+  block-size: 2rem;
+  padding-block: 0;
+  line-height: 2rem;
+}
+
+// Carbon's inline select drops the bottom border (.cds--select--inline
+// .cds--select-input), which outranks the global field border above.
+.cds--pagination .cds--select--inline .cds--select-input {
+  border: 1px solid var(--oep-input);
+}
+
+.cds--pagination .cds--select-input__wrapper {
+  align-items: center;
+}
+
+// Number steppers sit inside the rounded field rather than painting their
+// square hover fill over its border.
+.cds--number .cds--number__controls {
+  inset-block: 0.25rem;
+  inset-inline-end: 0.25rem;
+  height: auto;
+  transform: none;
+}
+
+.cds--number .cds--number__control-btn {
+  width: 2rem;
+  height: 100%;
+  border-radius: calc(var(--oep-radius-sm) - 2px);
+  color: var(--oep-muted-foreground);
+
+  &::before,
+  &::after {
+    display: none;
+  }
+
+  &,
+  &:hover {
+    box-shadow: none;
+  }
+
+  &:hover {
+    background-color: var(--oep-muted);
+    color: var(--oep-foreground);
+  }
+
+  svg {
+    fill: currentColor;
+  }
+}
+
+.cds--number .cds--number__rule-divider {
+  display: none;
+}
+
+.cds--list-box__menu {
+  border-radius: var(--oep-radius-sm);
+  box-shadow: var(--oep-shadow-md);
+}
+
+.cds--tag {
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.cds--modal-container {
+  border-radius: var(--oep-radius);
+  box-shadow: var(--oep-shadow-lg);
+  overflow: hidden;
+}
+
+.cds--modal-footer .cds--btn {
+  border-radius: 0;
+}
+
+// Full-bleed footer buttons: no outline box, just a divider from the body.
+.cds--modal-footer .cds--btn--secondary {
+  border-width: 1px 0 0;
+  border-color: var(--oep-border);
+}
+
+.cds--accordion__item {
+  border-color: var(--oep-border);
+}
+
+.cds--inline-notification,
+.cds--toast-notification,
+.cds--actionable-notification {
+  border-radius: var(--oep-radius-sm);
+}
+
+.cds--tooltip-content,
+.cds--popover-content {
+  border-radius: var(--oep-radius-sm);
+}
+
+// 1.9 Visible focus ring for keyboard users
+:focus-visible {
+  outline: 2px solid var(--oep-focus);
+  outline-offset: 2px;
+}
+
+.cds--btn:focus {
+  box-shadow:
+    inset 0 0 0 1px var(--oep-focus),
+    inset 0 0 0 2px var(--oep-background);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--oep-primary) 25%, transparent);
+}
