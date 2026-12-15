@@ -59,11 +59,23 @@ class InfluxDB3Backend:
             raise InfluxDB3Error(f"InfluxDB 3 health check failed: HTTP {response.status_code}")
         return response
 
-    def write_line_protocol(self, line_protocol, database=None, precision="nanosecond"):
+    def write_line_protocol(
+        self,
+        line_protocol,
+        database=None,
+        precision="auto",
+        accept_partial=True,
+        no_sync=False,
+    ):
         response = self.request(
             "POST",
             "/api/v3/write_lp",
-            params={"db": database or self.database, "precision": precision},
+            params={
+                "db": database or self.database,
+                "precision": precision,
+                "accept_partial": str(accept_partial).lower(),
+                "no_sync": str(no_sync).lower(),
+            },
             data=line_protocol,
         )
         if response.status_code != 204:
@@ -98,7 +110,7 @@ class InfluxDB3Backend:
         base_name = plugin_name.removesuffix("_batch") if is_batch else plugin_name
         trigger_name = plugin_name
         alternate_name = base_name if is_batch else f"{base_name}_batch"
-        trigger_specification = "every:3m" if is_batch else os.getenv(
+        trigger_specification = "every:20m" if is_batch else os.getenv(
             "INFLUXDB3_TRIGGER_SPEC"
         ) or "table:point_data"
         sample_app = sample_app or os.getenv("SAMPLE_APP", plugin_name)

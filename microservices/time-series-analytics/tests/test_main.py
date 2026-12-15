@@ -3,7 +3,6 @@
 # Copyright (C) 2025 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 #
-import base64
 import gzip
 import io
 import sys
@@ -110,41 +109,67 @@ def test_receive_line_protocol_forwards_to_core(monkeypatch):
     backend = mock.Mock(token="test-token")
     monkeypatch.setattr(main, "get_influxdb3_backend", lambda: backend)
     line = "wind-turbine-data,source=test wind_speed=8.83 1718000000000000000"
-    authorization = "Basic " + base64.b64encode(b"token:test-token").decode("ascii")
 
     resp = client.post(
-        "/write?db=datain&precision=ns",
+        "/api/v3/write_lp?db=datain&precision=nanosecond&no_sync=true",
         content=line,
-        headers={"Authorization": authorization},
+        headers={"Authorization": "Bearer test-token"},
     )
 
     assert resp.status_code == 204
     backend.write_line_protocol.assert_called_once_with(
-        line, database="datain", precision="nanosecond"
+        line,
+        database="datain",
+        precision="nanosecond",
+        accept_partial=True,
+        no_sync=True,
     )
 
 def test_receive_gzip_line_protocol_forwards_to_core(monkeypatch):
     backend = mock.Mock(token="test-token")
     monkeypatch.setattr(main, "get_influxdb3_backend", lambda: backend)
     line = "wind-turbine-data,source=test wind_speed=8.83 1718000000000000000"
-    authorization = "Basic " + base64.b64encode(b"token:test-token").decode("ascii")
 
     resp = client.post(
-        "/write?db=datain&precision=ns",
+        "/api/v3/write_lp?db=datain",
         content=gzip.compress(line.encode("utf-8")),
-        headers={"Authorization": authorization, "Content-Encoding": "gzip"},
+        headers={"Authorization": "Bearer test-token", "Content-Encoding": "gzip"},
     )
 
     assert resp.status_code == 204
     backend.write_line_protocol.assert_called_once_with(
-        line, database="datain", precision="nanosecond"
+        line,
+        database="datain",
+        precision="auto",
+        accept_partial=True,
+        no_sync=False,
     )
 
 
 def test_receive_line_protocol_rejects_missing_auth():
-    response = client.post("/write?db=datain", content="temperature_input temperature=20.0")
+    response = client.post(
+        "/api/v3/write_lp?db=datain",
+        content="temperature_input temperature=20.0",
+    )
 
     assert response.status_code == 401
+
+
+def test_receive_line_protocol_rejects_v1_basic_auth(monkeypatch):
+    monkeypatch.setattr(main, "get_influxdb3_backend", lambda: mock.Mock(token="test-token"))
+    response = client.post(
+        "/api/v3/write_lp?db=datain",
+        content="temperature_input temperature=20.0",
+        headers={"Authorization": "Basic dG9rZW46dGVzdC10b2tlbg=="},
+    )
+
+    assert response.status_code == 401
+
+
+def test_legacy_write_endpoint_is_not_available():
+    response = client.post("/write?db=datain", content="temperature_input temperature=20.0")
+
+    assert response.status_code == 404
 
 def test_get_config(monkeypatch):
     resp = client.get("/config")

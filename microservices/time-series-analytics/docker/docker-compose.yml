@@ -58,7 +58,7 @@ services:
     networks:
     - timeseries_network
     ports:
-    - 5000:5000
+    - 127.0.0.1:5000:5000
     - "127.0.0.1:8181:8181"
     volumes:
     - "vol_temp_time_series_analytics_microservice:/tmp/"

@@ -4,7 +4,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-FROM influxdb:3.12.0-core
+FROM influxdb:3.12.3-core AS influxdb3
+
+FROM debian:trixie-slim
 
 USER root
 
@@ -15,12 +17,23 @@ RUN groupadd --gid "${TIMESERIES_UID}" "${TIMESERIES_USER_NAME}" && \
     useradd --no-log-init --system --uid "${TIMESERIES_UID}" \
         --gid "${TIMESERIES_UID}" --create-home "${TIMESERIES_USER_NAME}"
 
+COPY --from=influxdb3 /usr/bin/influxdb3 /usr/bin/influxdb3
+COPY --from=influxdb3 /usr/bin/entrypoint.sh /usr/bin/entrypoint.sh
+COPY --from=influxdb3 /usr/lib/influxdb3 /usr/lib/influxdb3
+
+ENV INFLUXDB_VERSION=3.12.3 \
+    INFLUXDB3_PLUGIN_DIR=/plugins \
+    INFLUXDB3_DATA_DIR=/home/influxdb3/.influxdb3 \
+    INFLUXDB3_SERVE_INVOCATION_METHOD=docker-hub \
+    INFLUXDB_IOX_DB_DIR=/var/lib/influxdb3 \
+    INFLUXDB3_LOG_FILTER=info
+
 WORKDIR /app
 
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
-    python3 python3-venv python3-pip wget curl intel-gpu-tools libgomp1 libnuma1 ocl-icd-libopencl1 && \
+    bash ca-certificates gettext-base hardlink python3 python3-venv python3-pip wget curl intel-gpu-tools libgomp1 libnuma1 ocl-icd-libopencl1 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /root/.cache/pip
 
@@ -35,7 +48,7 @@ RUN IGC_RELEASE_TAG="v2.38.2" && \
     curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/intel-opencl-icd_${COMPUTE_RUNTIME_RELEASE_TAG}-0_amd64.deb" && \
     curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/libigdgmm12_${LIBIGDGMM_DEB_VERSION}_amd64.deb" && \
     curl --fail -L -O "https://github.com/intel/compute-runtime/releases/download/${COMPUTE_RUNTIME_RELEASE_TAG}/libze-intel-gpu1_${COMPUTE_RUNTIME_RELEASE_TAG}-0_amd64.deb" && \
-    dpkg -i ./*.deb && \
+    apt-get install -y --no-install-recommends ./*.deb && \
     rm -rf /tmp/gpu_deps && \
     apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/*
 
@@ -43,7 +56,17 @@ COPY ./requirements.txt .
 
 RUN python3 -m venv /opt/tsam-venv && \
     /opt/tsam-venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/tsam-venv/bin/pip install --no-cache-dir -r requirements.txt
+    /opt/tsam-venv/bin/pip install --no-cache-dir -r requirements.txt && \
+    find /opt/tsam-venv/lib -maxdepth 1 \( \
+        -name 'libintelocl.so*' -o \
+        -name 'libomptarget.so*' -o -name 'libomptarget.sycl.wrap.so*' -o -name 'libpstloffload.so*' -o \
+        -name 'libsycl-jit.so*' -o -name 'libcommon_clang.so*' -o -name 'icx-lto.so*' -o \
+        -name 'clbltfn*.rtl' -o -name 'libocl_svml_*.so*' \
+    \) -delete && \
+    rm -rf /opt/tsam-venv/lib/clang /opt/tsam-venv/opt/compiler/lib/libomptarget-opencl*.bc && \
+    hardlink --ignore-time /opt/tsam-venv/lib && \
+    find /opt/tsam-venv/lib -maxdepth 1 -type f \( -name '*.dbg' -o -name '*.a' -o -name '*-gdb.py' \) -delete && \
+    rm -rf /opt/tsam-venv/lib/__pycache__
 ENV PATH="/opt/tsam-venv/bin:${PATH}"
 
 COPY ./src/opcua_alerts.py ./src/influxdb3_backend.py ./src/common_utils.py ./src/main.py /app/

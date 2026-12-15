@@ -10,8 +10,6 @@ Time Series Analytics Microservice's main module
 This module exposes FastAPI server providing capabilities for data ingestion,
 configuration management, and OPC UA alerts.
 """
-import base64
-import binascii
 import gzip
 import hmac
 import io
@@ -159,64 +157,6 @@ def restart_influxdb3():
     except InfluxDB3Error:
         logger.exception("Failed to configure InfluxDB 3 processing trigger")
         raise
-
-
-@app.post("/stop_pipeline", responses={
-    409: {"description": "No UDF task is configured or the expected task does not match"},
-    502: {"description": "Kapacitor daemon failed to stop"},
-    503: {"description": "Kapacitor is unavailable"},
-})
-def stop_pipeline(expected_task_id: Optional[str] = None):
-    """Stop the Kapacitor daemon while retaining the configured UDF assets."""
-    task_id = config.get("udfs", {}).get("name")
-    if not isinstance(task_id, str) or not task_id:
-        raise HTTPException(status_code=409, detail="No UDF task is configured")
-    if expected_task_id is not None and expected_task_id != task_id:
-        raise HTTPException(status_code=409, detail="Configured UDF task does not match the requested task")
-
-    try:
-        stop_kapacitor_service()
-        deadline = time.monotonic() + 10
-        while True:
-            health = health_check(Response())
-            if health["status"] == "Kapacitor daemon is not running":
-                break
-            if time.monotonic() >= deadline:
-                raise HTTPException(status_code=502, detail="Kapacitor daemon did not stop")
-            time.sleep(0.1)
-    except requests.exceptions.RequestException as error:
-        raise HTTPException(status_code=503, detail="Kapacitor is unavailable") from error
-
-    return {"status": "success", "task_id": task_id}
-
-
-@app.get("/pipeline_status", responses={
-    409: {"description": "No UDF task is configured or the expected task does not match"},
-    502: {"description": "Kapacitor failed to retrieve the task"},
-    503: {"description": "Kapacitor is unavailable"},
-})
-def pipeline_status(expected_task_id: Optional[str] = None):
-    """Return the status of the configured UDF task."""
-    task_id = config.get("udfs", {}).get("name")
-    if not isinstance(task_id, str) or not task_id:
-        raise HTTPException(status_code=409, detail="No UDF task is configured")
-    if expected_task_id is not None and expected_task_id != task_id:
-        raise HTTPException(status_code=409, detail="Configured UDF task does not match the requested task")
-
-    try:
-        response = requests.get(
-            f"{KAPACITOR_URL}/kapacitor/v1/tasks/{quote(task_id, safe='')}", timeout=30,
-        )
-        response.raise_for_status()
-    except requests.exceptions.HTTPError as error:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Kapacitor failed to retrieve the task: HTTP {error.response.status_code}",
-        ) from error
-    except requests.exceptions.RequestException as error:
-        raise HTTPException(status_code=503, detail="Kapacitor is unavailable") from error
-
-    return {"task_id": task_id, "status": response.json()["status"]}
 
 
 @app.get("/health")
@@ -407,31 +347,32 @@ async def receive_data(data_point: DataPoint):
         logger.error("Unexpected error in receive_data: %s", error)
         raise HTTPException(status_code=500, detail=str(error)) from error
 
-@app.post("/write")
-async def receive_line_protocol(request: Request, db: str = Query("datain"), precision: str = Query("auto")):
-    """Accept Telegraf's InfluxDB v1-compatible line protocol writes and forward them to Core."""
-    precision_map = {
-        "n": "nanosecond", "ns": "nanosecond", "u": "microsecond", "us": "microsecond",
-        "ms": "millisecond", "s": "second", "m": "auto", "h": "auto",
-    }
+@app.post("/api/v3/write_lp")
+async def receive_line_protocol(
+    request: Request,
+    db: str = Query(...),
+    precision: str = Query("auto"),
+    accept_partial: bool = Query(True),
+    no_sync: bool = Query(False),
+):
+    """Accept native InfluxDB 3 line protocol writes and forward them to Core."""
     try:
         authorization = request.headers.get("authorization", "")
         try:
-            scheme, encoded_credentials = authorization.split(" ", 1)
-            username, password = base64.b64decode(encoded_credentials, validate=True).decode("utf-8").split(":", 1)
-        except (ValueError, UnicodeDecodeError, binascii.Error):
+            scheme, token = authorization.split(" ", 1)
+        except ValueError:
             raise HTTPException(
                 status_code=401,
-                detail="Valid Basic authentication is required",
-                headers={"WWW-Authenticate": "Basic"},
+                detail="Bearer authentication is required",
+                headers={"WWW-Authenticate": "Bearer"},
             )
-        if scheme.lower() != "basic" or username != "token" or not hmac.compare_digest(
-            password, get_influxdb3_backend().token
+        if scheme.lower() != "bearer" or not hmac.compare_digest(
+            token, get_influxdb3_backend().token
         ):
             raise HTTPException(
                 status_code=401,
-                detail="Invalid InfluxDB 3 write credentials",
-                headers={"WWW-Authenticate": "Basic"},
+                detail="Invalid InfluxDB 3 bearer token",
+                headers={"WWW-Authenticate": "Bearer"},
             )
         body = await request.body()
         content_encoding = request.headers.get("content-encoding", "identity").lower()
@@ -451,7 +392,9 @@ async def receive_line_protocol(request: Request, db: str = Query("datain"), pre
         get_influxdb3_backend().write_line_protocol(
             line_protocol,
             database=db,
-            precision=precision_map.get(precision, precision),
+            precision=precision,
+            accept_partial=accept_partial,
+            no_sync=no_sync,
         )
         return Response(status_code=204)
     except HTTPException:

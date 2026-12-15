@@ -10,7 +10,7 @@ from influxdb3_backend import InfluxDB3Backend
 class InfluxDB3BackendTests(unittest.TestCase):
     def setUp(self):
         self.backend = InfluxDB3Backend(
-            base_url="http://core:8181",
+            base_url="http://localhost:8181",
             token="test-token",
             database="datain",
         )
@@ -21,8 +21,16 @@ class InfluxDB3BackendTests(unittest.TestCase):
 
         self.backend.write_line_protocol("wind-turbine-data wind_speed=8.83 123")
 
-        self.assertEqual(request.call_args.args, ("POST", "http://core:8181/api/v3/write_lp"))
-        self.assertEqual(request.call_args.kwargs["params"], {"db": "datain", "precision": "nanosecond"})
+        self.assertEqual(request.call_args.args, ("POST", "http://localhost:8181/api/v3/write_lp"))
+        self.assertEqual(
+            request.call_args.kwargs["params"],
+            {
+                "db": "datain",
+                "precision": "auto",
+                "accept_partial": "true",
+                "no_sync": "false",
+            },
+        )
         self.assertEqual(request.call_args.kwargs["headers"]["Authorization"], "Bearer test-token")
 
     @patch("influxdb3_backend.requests.request")
@@ -40,7 +48,7 @@ class InfluxDB3BackendTests(unittest.TestCase):
         self.assertIn(
             call(
                 "POST",
-                "http://core:8181/api/v3/configure/processing_engine_trigger/disable",
+                "http://localhost:8181/api/v3/configure/processing_engine_trigger/disable",
                 params={"db": "datain", "trigger_name": "windturbine_anomaly_detector_batch"},
                 json=None,
                 data=None,
@@ -51,7 +59,7 @@ class InfluxDB3BackendTests(unittest.TestCase):
         )
         create_call = next(
             item for item in calls
-            if item.args[0] == "POST" and item.args[1].endswith("processing_engine_trigger")
+            if item.args[0] == "POST" and item.args[1] == "http://localhost:8181/api/v3/configure/processing_engine_trigger"
         )
         self.assertEqual(create_call.kwargs["json"]["trigger_specification"], "table:point_data")
         self.assertEqual(
@@ -95,7 +103,7 @@ class InfluxDB3BackendTests(unittest.TestCase):
 
         create_call = next(
             item for item in request.call_args_list
-            if item.args[0] == "POST" and item.args[1].endswith("processing_engine_trigger")
+            if item.args[0] == "POST" and item.args[1] == "http://localhost:8181/api/v3/configure/processing_engine_trigger"
         )
         self.assertEqual(
             create_call.kwargs["json"]["trigger_arguments"]["benchmark_total_pts"],

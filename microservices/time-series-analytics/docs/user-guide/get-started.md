@@ -107,7 +107,7 @@ docker compose ps
 ```
 
 The API becomes available at `http://localhost:5000`. Core remains internal to
-the container; the host maps `127.0.0.1:8181` for local CLI access.
+the container; the host maps `127.0.0.1:5000` for local CLI access.
 
 ## Upload the Temperature Plugin
 
