@@ -973,8 +973,10 @@
             },
             "expected_status": 201,
             "save_as": {
+              "hit_video_id": "results.0.results.0.metadata.best_frame_info.video_id",
               "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
-              "frame_ts": "results.0.results.0.metadata.timestamp"
+              "frame_ts": "results.0.results.0.metadata.best_frame_info.timestamp",
+              "hit_bucket": "results.0.results.0.metadata.best_frame_info.bucket_name"
             },
             "poll_sec": 120
           },
@@ -984,10 +986,10 @@
             "path": "",
             "expected_status": 200,
             "query": {
-              "video_id": "{stream_id}",
+              "video_id": "{hit_video_id}",
               "timestamp": "{frame_ts}",
               "media_path": "{media_path}",
-              "bucket_name": "live-streams"
+              "bucket_name": "{hit_bucket}"
             }
           },
           {
@@ -1041,8 +1043,10 @@
             },
             "expected_status": 201,
             "save_as": {
+              "hit_video_id": "results.0.results.0.metadata.best_frame_info.video_id",
               "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
-              "frame_ts": "results.0.results.0.metadata.timestamp"
+              "frame_ts": "results.0.results.0.metadata.best_frame_info.timestamp",
+              "hit_bucket": "results.0.results.0.metadata.best_frame_info.bucket_name"
             },
             "poll_sec": 120
           },
@@ -1052,10 +1056,10 @@
             "path": "",
             "expected_status": 200,
             "query": {
-              "video_id": "{stream_id}",
+              "video_id": "{hit_video_id}",
               "timestamp": "{frame_ts}",
               "media_path": "{media_path}",
-              "bucket_name": "live-streams",
+              "bucket_name": "{hit_bucket}",
               "format": "json"
             },
             "expected_contains": "image_base64"
@@ -1111,8 +1115,10 @@
             },
             "expected_status": 201,
             "save_as": {
+              "hit_video_id": "results.0.results.0.metadata.best_frame_info.video_id",
               "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
-              "frame_ts": "results.0.results.0.metadata.timestamp"
+              "frame_ts": "results.0.results.0.metadata.best_frame_info.timestamp",
+              "hit_bucket": "results.0.results.0.metadata.best_frame_info.bucket_name"
             },
             "poll_sec": 120
           },
@@ -1122,13 +1128,14 @@
             "path": "",
             "expected_status": 200,
             "query": {
-              "video_id": "{stream_id}",
+              "video_id": "{hit_video_id}",
               "timestamp": "{frame_ts}",
               "media_path": "{media_path}",
-              "bucket_name": "live-streams",
+              "bucket_name": "{hit_bucket}",
               "variant": "crop",
               "crop_bbox": "120,80,360,420"
-            }
+            },
+            "poll_sec": 30
           },
           {
             "method": "DELETE",
@@ -1181,8 +1188,10 @@
             },
             "expected_status": 201,
             "save_as": {
+              "hit_video_id": "results.0.results.0.metadata.best_frame_info.video_id",
               "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
-              "frame_ts": "results.0.results.0.metadata.timestamp"
+              "frame_ts": "results.0.results.0.metadata.best_frame_info.timestamp",
+              "hit_bucket": "results.0.results.0.metadata.best_frame_info.bucket_name"
             },
             "poll_sec": 120
           },
@@ -1192,10 +1201,10 @@
             "path": "",
             "expected_status": 200,
             "query": {
-              "video_id": "{stream_id}",
+              "video_id": "{hit_video_id}",
               "timestamp": "{frame_ts}",
               "media_path": "{media_path}",
-              "bucket_name": "live-streams"
+              "bucket_name": "{hit_bucket}"
             }
           },
           {
@@ -1377,8 +1386,10 @@
             },
             "expected_status": 201,
             "save_as": {
+              "hit_video_id": "results.0.results.0.metadata.best_frame_info.video_id",
               "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
-              "frame_ts": "results.0.results.0.metadata.timestamp"
+              "frame_ts": "results.0.results.0.metadata.best_frame_info.timestamp",
+              "hit_bucket": "results.0.results.0.metadata.best_frame_info.bucket_name"
             },
             "poll_sec": 120
           },
@@ -1388,10 +1399,10 @@
             "path": "",
             "expected_status": 200,
             "query": {
-              "video_id": "{stream_id}",
+              "video_id": "{hit_video_id}",
               "timestamp": "{frame_ts}",
               "media_path": "{media_path}",
-              "bucket_name": "live-streams",
+              "bucket_name": "{hit_bucket}",
               "variant": "crop"
             }
           },
@@ -1447,8 +1458,10 @@
             },
             "expected_status": 201,
             "save_as": {
+              "hit_video_id": "results.0.results.0.metadata.best_frame_info.video_id",
               "media_path": "results.0.results.0.metadata.best_frame_info.media_path",
-              "frame_ts": "results.0.results.0.metadata.timestamp"
+              "frame_ts": "results.0.results.0.metadata.best_frame_info.timestamp",
+              "hit_bucket": "results.0.results.0.metadata.best_frame_info.bucket_name"
             },
             "poll_sec": 120
           },
@@ -1458,10 +1471,10 @@
             "path": "",
             "expected_status": 200,
             "query": {
-              "video_id": "{stream_id}",
+              "video_id": "{hit_video_id}",
               "timestamp": "{frame_ts}",
               "media_path": "{media_path}",
-              "bucket_name": "live-streams"
+              "bucket_name": "{hit_bucket}"
             }
           },
           {

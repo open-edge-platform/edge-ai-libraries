@@ -86,6 +86,39 @@ def pytest_runtest_makereport(item, call):
         item.session.vss_failed = True
         # Capture once per failing test so logs match the failure moment.
         save_container_logs(CONTAINER_LOG_DIR, item.name)
+        _write_failure_details(item, report, call)
+
+
+def _write_failure_details(item, report, call):
+    """Append description and failure details of a failed test to test-case_failure_details.txt."""
+    data = getattr(item, "callspec", None)
+    data = data.params.get("data", {}) if data else {}
+    test_data = data.get("TEST_DATA") or {}
+    steps = test_data.get("steps") if isinstance(test_data, dict) else None
+    lines = [
+        "=" * 80,
+        f"Test        : {item.nodeid}",
+        f"Phase       : {report.when}",
+        f"Description : {data.get('DESCRIPTION', 'N/A')}",
+        f"Scenario    : {data.get('SCENARIO', 'N/A')}",
+        f"Type/Method : {data.get('TEST_TYPE', 'N/A')} / {data.get('METHOD', 'N/A')}",
+        f"Expected    : {data.get('EXPECTED_RESULT', 'N/A')}",
+        f"Markers     : {', '.join(data.get('MARKERS', [])) or 'N/A'}",
+        f"Duration    : {report.duration:.2f}s",
+        f"Timestamp   : {time.strftime('%Y-%m-%d %H:%M:%S')}",
+    ]
+    if steps:
+        lines.append("Steps       :")
+        lines += [
+            f"  {i}. {s.get('method', '')} {s.get('resource', 'STREAMS')}{s.get('path', '')} "
+            f"(expected {s.get('expected_status', 'n/a')})"
+            for i, s in enumerate(steps, 1)
+        ]
+    error = call.excinfo.exconly() if call.excinfo else str(report.longrepr)
+    lines += ["Error       :", error, "Container logs: " + CONTAINER_LOG_DIR, ""]
+    os.makedirs(REPORTS_DIR, exist_ok=True)
+    with open(os.path.join(REPORTS_DIR, "test-case_failure_details.txt"), "a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
 
 
 def pytest_collection_modifyitems(items):
