@@ -30,15 +30,17 @@ This reference covers READMEs only. Architecture docs, user guides, and API refe
 ## Pick a README shape
 
 - **Small project or library:** use the quick-start structure below.
-- **Larger framework or installer with a docs folder:** make the README a landing page. For a worked example, see `frameworks/agent-harness-install/README.md`. Use this shape:
-  1. What it is, and which real products use it.
+- **Larger framework or installer with a docs folder:** make the README a landing page. Use this shape:
+  1. What it is, and which real products use it. Add a 3-5 line quick start after it if the component has a short install path. Link to the Get Started page for the rest.
   2. One short section per capability (for example install, routing, security, observability). Each has a 3-6 line summary and a link to the full doc.
   3. A supported-options table where it helps (for example agent, source, package).
   4. A "Documentation" list: one link per doc, each with a one-line description of who it is for.
   5. An annotated file layout, with a short comment on each file.
   6. "Design notes": why it is built this way, in 5-8 lines.
   7. "Extending": what to change to add something, and what is out of scope.
-  8. "Intended Use": a plain note on limits, such as demo-only or no built-in authentication.
+  8. "Intended Use": copy the standard note from the README of a sibling component in the same repo. Do not write your own. If no sibling has one, ask the user.
+- Keep the landing page to about 100 lines. If it is longer, cut in this order: file layout (top-level entries only), design notes, extending. Do not cut part 1, the Documentation list, or Intended Use.
+- Link to the docs pages that exist in the docs folder (user guide, known limitations, uninstall, security). Do not list a page that does not exist.
 - Do not paste detail from the linked docs into the README.
 
 ## Quick-start README structure

@@ -29,7 +29,7 @@ Out of scope: API references, release notes, and changelogs. Use the `generate-r
 
 ## Shared rules
 
-1. **Get the facts from the repo first.** Read the README, the docs pages, and the code. Use them for what the product is, what it does, and how to run it.
+1. **Get the facts from the repo first.** Read the README, the docs pages, and the code. Use them for what the product is, what it does, and how to run it. Also read any agent or AI skill file the component ships (for example `.github/skills/<component>/SKILL.md`). It often holds tested commands and known failures.
 2. **Ask the user for what the repo does not say.** This includes real users or products, design reasons, known limits, and published URLs. Do not invent them.
 3. **Verify before you write.** Every command, path, name, and link must exist in the project. If you cannot check one, say so in your reply. Do not write that a page is tested if you did not run it.
 4. **One topic for each page.** Put reference detail (all options, endpoints, variables) in a reference page and link to it. Do not copy it.
