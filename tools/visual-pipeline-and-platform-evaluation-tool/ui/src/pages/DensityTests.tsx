@@ -288,12 +288,15 @@ export const DensityTests = () => {
                     }}
                   />
                   <span className="text-sm font-medium">
-                    Set iteration duration
+                    Set measurement duration
                   </span>
                 </label>
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                <p>Run test iteration for a selected duration</p>
+                <p>
+                  Measure each iteration for the selected duration, after all
+                  streams have started and warmed up
+                </p>
               </TooltipContent>
             </Tooltip>
           </div>

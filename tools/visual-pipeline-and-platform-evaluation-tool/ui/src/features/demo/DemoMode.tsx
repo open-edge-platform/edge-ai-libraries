@@ -2376,9 +2376,9 @@ const DemoMode = () => {
                                             className={colors.checkbox}
                                           />
                                           <label className="text-xs font-medium text-demo-panel-title">
-                                            Set iteration duration
+                                            Set measurement duration
                                           </label>
-                                          <CheckboxInfoHint description="Run test iteration for a selected duration." />
+                                          <CheckboxInfoHint description="Measure each iteration for the selected duration, after all streams have started and warmed up." />
                                         </div>
 
                                         {densityIterationDurationEnabled && (
