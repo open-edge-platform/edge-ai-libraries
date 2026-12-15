@@ -40,7 +40,7 @@ default; the other safeguards below are provided by OpenClaw defaults.
 
 | Safeguard | AHI status | Security value |
 | --- | --- | --- |
-| [Gateway token authentication](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/network-exposure.md#gateway-websocket-auth) | For a fresh OpenShell configuration, AHI generates a token and binds the Gateway to sandbox loopback. Existing configuration is preserved; host-mode settings depend on the deployment. | Requires clients to authenticate and limits direct network exposure to the sandbox's loopback interface. |
+| [Gateway token authentication](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/network-exposure.md#gateway-websocket-auth) | For a fresh OpenShell configuration, AHI generates a token and binds the Gateway to sandbox localhost. Existing configuration is preserved; host-mode settings depend on the deployment. | Requires clients to authenticate before using protected Gateway functions such as chat. |
 | [Authentication rate limiting](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/rate-limiting.md#authentication-attempts-pre-auth) | OpenClaw defaults apply unless configured otherwise; ordinary loopback clients are exempt from lockout by default. | Throttles failed Gateway authentication attempts, reducing the rate of credential guessing. |
 | [Tool-loop detection](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/tools/loop-detection.md) | AHI enables rolling-history detection in host and OpenShell configurations when unset; explicit global settings and per-agent overrides are preserved. | Warns and can block repeated no-progress tool-call patterns, reducing runaway actions and resource use. |
 | [Workspace-only file tools](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/tool-permissions.md) | AHI enables `tools.fs.workspaceOnly` in host and OpenShell configurations when unset; explicit global settings and per-agent overrides are preserved. | Reduces unintended access to files outside the configured workspace through supported file tools. |
@@ -50,13 +50,30 @@ default; the other safeguards below are provided by OpenClaw defaults.
 | [Secret redaction](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/logging.md#redaction) | Enabled for OpenClaw's documented logs, transcript text, and tool-result paths. | Masks recognized secrets before they reach these paths. |
 | [`web_fetch` SSRF protection](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/tools/web-fetch.md#limits-and-safety) | Enabled by default when `web_fetch` is available and used; configuration overrides can change this. | Blocks private and other restricted destinations for `web_fetch`. |
 
-Treat the Gateway token as an operator credential. Loopback binding does not
-prevent access by local processes that obtain the token, and forwarding can
-provide access beyond the sandbox. Protect the token and forwarding paths.
-OpenClaw's default authentication limit is 10 failures in 60 seconds followed
-by a five-minute lockout. Ordinary loopback clients are exempt from lockout,
+When token authentication is configured, a user or process must authenticate
+to use protected Gateway functions, such as sending chat prompts. Keep the
+token private: anyone who obtains it may be able to use the Gateway. Browser
+clients may also need device approval.
+
+Where the Gateway listens determines which clients can reach it:
+
+- **Host runtime:** If the Gateway listens on localhost, it is reachable on
+  the host, but remote machines cannot connect directly. Host-mode settings
+  depend on the deployment.
+- **OpenShell runtime:** A fresh AHI configuration makes the Gateway listen on
+  the sandbox's localhost, not the host's. The host or remote machines need an
+  available access or forwarding path to reach it. Existing configuration is
+  preserved.
+
+A tunnel or proxy can make a localhost Gateway reachable from elsewhere, so
+protect forwarding paths as well as the token. Token authentication protects
+that Gateway; it does not prevent someone with sufficient system access from
+starting a separate OpenClaw instance.
+
+OpenClaw's default authentication limit is 10 failures in 60 seconds, followed
+by a five-minute lockout. Ordinary localhost clients are exempt from lockout,
 although failed attempts may be delayed. Browser-origin WebSocket connections
-are not exempt, even on loopback. The limiter does not prevent access with a
+are not exempt, even on localhost. This limit does not block someone with a
 valid token or replace network access controls.
 
 Tool-loop detection uses OpenClaw's default thresholds and may interrupt
