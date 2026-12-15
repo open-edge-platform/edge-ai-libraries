@@ -1,6 +1,6 @@
 ---
 name: docs-user-guide
-description: "Use when writing or rewriting documentation pages in any Open Edge Platform repo: a component README.md, a Get Started page, a How It Works page (architecture, parts, data flow, diagrams), or an llms.txt index for AI agents. Gives the shared writing style and one reference for each page type. Not for API references, release notes, or changelogs."
+description: "Use when writing or rewriting documentation pages in any Open Edge Platform repo: a component README.md, a Get Started page, a System Requirements page, a How It Works page (architecture, parts, data flow, diagrams), a Troubleshooting page, or an llms.txt index for AI agents. Gives the shared writing style and one reference for each page type. Follows the Open Edge Platform Editor's Guide. Not for API references, release notes, or changelogs."
 license: Apache-2.0
 ---
 
@@ -19,8 +19,11 @@ Write documentation that a new developer can follow. Pick the page type, read it
 |---|---|
 | A component `README.md` | `references/readme.md` |
 | A Get Started page (`get-started.md` or a page under `get-started/`) | `references/get-started.md` |
+| A System Requirements page | `references/system-requirements.md` |
 | A How It Works page (`how-it-works.md`): architecture, parts, data flow | `references/how-it-works.md` and `references/diagrams.md` |
+| A Troubleshooting page | `references/troubleshooting.md` |
 | An `llms.txt` file | `references/llms-txt.md` |
+| A screenshot on any page | `references/screenshots.md` |
 | Any page, any text | `references/writing-style.md` (always) |
 
 Read only the references for the page you write. If a request covers more than one page type, read each reference when you reach that page.
@@ -39,10 +42,11 @@ Out of scope: API references, release notes, and changelogs. Use the `generate-r
 
 ## Rules for pages in the docs folder
 
-These apply to Get Started and How It Works pages, and to any page that the docs site publishes. They do not apply to `README.md` or `llms.txt`.
+These apply to Get Started, System Requirements, How It Works, and Troubleshooting pages, and to any page that the docs site publishes. They do not apply to `README.md` or `llms.txt`.
 
 - **Links:** link only to pages inside the docs folder. Do not link to `README.md` or to source files. A link outside the docs folder breaks on the published site. Use a full URL if you must point to the repository.
-- **Navigation:** add each new page to the `toctree` of its parent page, or the site build warns and the page is missing from the navigation. If the output folder is not part of the site build (for example a review or test folder), skip the `toctree` and anchor checks. Still link only to pages inside that folder.
+- **Navigation:** add each new page to the `toctree` of its parent page, with the `:hidden:` option so the page does not show a list of child pages. Without the `toctree` entry, the site build warns and the page is missing from the navigation. If the output folder is not part of the site build (for example a review or test folder), skip the `toctree` and anchor checks. Still link only to pages inside that folder.
+- **Place:** the published pages of a component are in `docs/user-guide/`, and the parent page is `docs/user-guide/index.md`. Put images and other assets in an `_assets` folder next to `index.md`. The menu order is: Get Started (System Requirements as a child), How It Works, other guides, Troubleshooting, Release Notes.
 - **Header:** always keep the SPDX license comment, because the repository requires it on every file. Add the `meta` description and keywords block only if the neighbouring pages have one.
 - **Anchors:** when you rewrite an existing page, search the repository for links to its headings (`get-started.md#section`). Keep those headings, or list the links that now break in your reply.
 
@@ -52,6 +56,8 @@ These apply to Get Started and How It Works pages, and to any page that the docs
 - Do all commands, paths, and links resolve?
 - Did you invent a user, product, URL, number, or limit? Remove it or ask the user.
 - Do the docs-folder rules apply? If so, is the page in a `toctree` and are all links inside the docs folder?
+- Does the page have one H1, Title Case headings, and no skipped heading level?
+- Did you use draw.io for diagrams and not Mermaid?
 
 ## Final reply
 
@@ -61,5 +67,6 @@ End with a short reply that has these parts. Leave out a part that is empty.
 - **Sources:** what you used, and what you did not use if the user asked you to skip it.
 - **Not run:** the commands you did not run, so nothing is claimed as tested.
 - **Not verified:** numbers, versions, sizes, or times you could not check.
+- **To add:** diagrams to export in draw.io and screenshots to take, with the file name for each.
 - **Open questions:** what only a maintainer knows (real users, "Intended Use" text, published URLs).
 - **Suggested pages:** pages you suggest for content you left out, and headings that other pages link to.

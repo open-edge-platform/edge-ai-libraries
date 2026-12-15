@@ -20,8 +20,8 @@ Follow `writing-style.md` for the text and `diagrams.md` for every diagram.
 5. **Reference goes elsewhere.** Do not list every endpoint, option, or variable. Name the 3-5 that shape the design and link to the reference page.
 6. **State limits.** Say what the design does not do: ports, trust boundaries, authentication, and data that is not stored. Do not leave the reader to guess.
 7. **Stay true to the code.** Every box, arrow, and name must exist in the code or the configuration. If you cannot check a part, leave it out and say so in your reply.
-8. **Split a long page.** Keep the page to about 200 lines, with the diagram source included. If it grows past that, move each large flow to its own page, for example `how-it-works-ingestion-flow.md`, and link to it from `how-it-works.md`. Add each new page to the `toctree`.
-9. **Update, do not replace.** First look for an existing architecture diagram: the `_assets` folder next to the page, the docs folder, and the current page. Use it if it is still correct, and change only the parts that are wrong or missing. Do not replace a draw.io SVG with Mermaid. If you cannot tell whether it is correct, ask the user.
+8. **Split a long page.** Keep the page to about 200 lines. If it grows past that, move each large flow to its own page, for example `how-it-works-ingestion-flow.md`, and link to it from `how-it-works.md`. Add each new page to the `toctree`.
+9. **Update, do not replace.** First look for an existing architecture diagram: the `_assets` folder next to the page, the docs folder, and the current page. Use it if it is still correct, and change only the parts that are wrong or missing. Do not redraw a diagram that is still correct. If you cannot tell whether it is correct, ask the user.
 10. **Assets.** Put images in `_assets` next to the page. Use relative paths.
 11. **Variants.** If the product has more than one runtime or deployment mode (for example host and sandbox), draw the default one. Describe each variant in a short section under Components, and say which parts move and which stay.
 
@@ -38,12 +38,9 @@ Follow `writing-style.md` for the text and `diagrams.md` for every diagram.
 
 <One sentence that says what the diagram shows.>
 
-```mermaid
-flowchart TD
-    A["<Part>"] -- "<what moves>" --> B["<Part>"]
-```
+![<What the diagram shows>](./_assets/<name>.drawio.svg)
 
-<If the page has a draw.io diagram, use `![<What the diagram shows>](./_assets/<name>.drawio.svg)` here instead. Do not link to a file that does not exist.>
+<Link only to a `.drawio.svg` file that exists. If you could not export it, leave the image out, write the flow in the text, and follow `diagrams.md`.>
 
 <Legend: one sentence that says what each box color means. Add it if the diagram uses more than one kind of box.>
 
@@ -63,12 +60,7 @@ flowchart TD
 2. <The service does Y.>
 3. <The service returns Z.>
 
-```mermaid
-sequenceDiagram
-    participant A as <Part>
-    participant B as <Part>
-    A->>B: <what moves>
-```
+<Add a sequence diagram image here when the flow crosses 3 or more parts: `![<What the diagram shows>](./_assets/<name>-sequence.drawio.svg)`.>
 
 ## Design Notes
 
