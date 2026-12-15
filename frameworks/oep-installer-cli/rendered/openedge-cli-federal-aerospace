@@ -2358,8 +2358,9 @@ act_validate_modules ()
 configure_cdi () 
 { 
     workspace="$(ensure_project_path)/cdi";
-    repository="https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git";
-    version=6adeb8ad778d8700b2f9773cbd438e10a718bf79;
+    version=97f48be4d4e0be012534cbade5fc3063e86e839c;
+    repository="https://github.com/open-edge-platform/edge-ai-libraries.git";
+    asset_path="frameworks/oep-installer-cli/module/cdi/asset";
     cdi_path="/opt/edge/scripts/cdi";
     docker_config="/etc/docker/daemon.json"
 }
@@ -2407,15 +2408,15 @@ configure_edge_pack ()
     edge_pack_repo="apt.repos.intel.com";
     edge_pack_key_url="https://$edge_pack_repo/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB";
     edge_pack_key_file=/etc/apt/keyrings/intel-edge-pack.gpg;
-    edge_pack_source="deb [signed-by=$edge_pack_key_file] https://$edge_pack_repo/edgepack $VERSION_CODENAME stable";
-    edge_pack_list_file=/etc/apt/sources.list.d/intel-edge-pack.list;
+    edge_pack_source=("Types: deb" "URIs: https://$edge_pack_repo/edgepack" "Suites: $VERSION_CODENAME" "Components: stable" "Signed-By: $edge_pack_key_file" "Enabled: yes");
+    edge_pack_source_file=/etc/apt/sources.list.d/intel-edge-pack.sources;
     edge_pack_pref=("Package: *" "Pin: origin $edge_pack_repo" "Pin-Priority: 1001");
     edge_pack_pref_file=/etc/apt/preferences.d/intel-edge-pack.pref;
-    edge_pack_ppa_repo="keyserver.ubuntu.com";
-    edge_pack_ppa_key_url="https://$edge_pack_ppa_repo/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f";
+    edge_pack_ppa_repo="snapshot.ppa.launchpadcontent.net";
+    edge_pack_ppa_key_url="https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f";
     edge_pack_ppa_key_file=/etc/apt/keyrings/kobuk-ppa.gpg;
-    edge_pack_ppa_source="deb [signed-by=$edge_pack_ppa_key_file] https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/$ID/20260830T100000Z/ $VERSION_CODENAME main";
-    edge_pack_ppa_list_file=/etc/apt/sources.list.d/kobuk-ppa.list;
+    edge_pack_ppa_source=("Types: deb" "URIs: https://$edge_pack_ppa_repo/kobuk-team/intel-graphics/$ID/20260830T100000Z" "Suites: $VERSION_CODENAME" "Components: main" "Signed-By: $edge_pack_ppa_key_file" "Enabled: yes");
+    edge_pack_ppa_source_file=/etc/apt/sources.list.d/kobuk-ppa.sources;
     edge_pack_install_options=("--no-install-recommends" "--allow-downgrades" $(ensure_parse_reinstall "$@" && echo --reinstall || true))
 }
 configure_edge_pack_kernel_image () 
@@ -2504,8 +2505,9 @@ configure_intel_lpmd ()
 configure_k3s_io () 
 { 
     workspace="$(ensure_project_path)/k3s_io";
-    repository="https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git";
-    version=6adeb8ad778d8700b2f9773cbd438e10a718bf79;
+    version=97f48be4d4e0be012534cbade5fc3063e86e839c;
+    repository=https://github.com/open-edge-platform/edge-ai-libraries.git;
+    asset_path=frameworks/oep-installer-cli/module/k3s_io/asset;
     install_sh_sha256=d75e014f2d2ab5d30a318efa5c326f3b0b7596f194afcff90fa7a7a91166d5f7
 }
 configure_kernel_module_essential () 
@@ -2620,7 +2622,7 @@ configure_npu_accel_packages ()
 { 
     local suffix="${ID}${VERSION_ID//./}.tar.gz";
     ( set -o pipefail;
-    ensure_fetch "$repository/releases/tags/v$version" - | jq -r ".assets[] | select(.name|endswith(\"-$suffix\")) | .browser_download_url" || ensure_fetch "$releases/expanded_assets/v$version" - --html | grep -oP 'href="\K/([^"]+/releases/download/[^"]+'"$suffix"')' | sed 's|^|https://github.com|' )
+    ensure_fetch "$releases/expanded_assets/v$version" - --html | grep -oP 'href="\K/([^"]+/releases/download/[^"]+'"$suffix"')' | sed 's|^|https://github.com|' || ensure_fetch "$repository/releases/tags/v$version" - | jq -r ".assets[] | select(.name|endswith(\"-$suffix\")) | .browser_download_url" )
 }
 configure_pcm () 
 { 
@@ -2631,8 +2633,9 @@ configure_pcm ()
 configure_power_tuning () 
 { 
     workspace="$(ensure_project_path)/power_tuning";
-    repository="https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git";
-    version=6adeb8ad778d8700b2f9773cbd438e10a718bf79;
+    version=97f48be4d4e0be012534cbade5fc3063e86e839c;
+    repository=https://github.com/open-edge-platform/edge-ai-libraries.git;
+    asset_path=frameworks/oep-installer-cli/module/power_tuning/asset;
     power_tuning_path="/opt/edge/developer/tools/power-tuning"
 }
 configure_realsense () 
@@ -2687,8 +2690,9 @@ configure_reboot ()
 configure_system_info () 
 { 
     workspace="$(ensure_project_path)/system_info";
-    repository=https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git;
-    version=6adeb8ad778d8700b2f9773cbd438e10a718bf79;
+    version=97f48be4d4e0be012534cbade5fc3063e86e839c;
+    repository=https://github.com/open-edge-platform/edge-ai-libraries.git;
+    asset_path=frameworks/oep-installer-cli/module/system_info/asset;
     system_info_path=/opt/edge/developer/tools/system-info
 }
 configure_uncrewed_aerial_vehicle_ground_station () 
@@ -2885,8 +2889,8 @@ debian_25_install_edge_pack_kernel_image ()
                 return 3
             }
         };
-        ensure_grub_set_default_entry "$version";
-        ensure_grub_set_kernel_args GRUB_CMDLINE_LINUX "${cmdline[@]}";
+        ensure_grub_set_default_entry ep "$version";
+        ensure_grub_set_kernel_args ep GRUB_CMDLINE_LINUX "${cmdline[@]}";
         configure_reboot;
     fi
 }
@@ -3279,8 +3283,8 @@ debian_31_install_k3s_io ()
 { 
     configure_k3s_io "$@";
     echo "@@STEP Clone repository";
-    ensure_git_export "$workspace" "$version" "$repository" infrastructure/installation-scripts;
-    cd "$workspace"/infrastructure/installation-scripts || return 1;
+    ensure_git_export "$workspace" "$version" "$repository" "$asset_path";
+    cd "$workspace/$asset_path" || return 1;
     sed -i '/^DOCKER_STATIC_URL/,/^success "docker-compose saved"/{d}' download-resources.sh;
     echo "@@STEP Downloading k3s resources";
     local k3s_binary="$PWD/resources/k3s/k3s";
@@ -3298,8 +3302,7 @@ debian_31_install_k3s_io ()
     done;
     local proxy_args=("CONTAINERD_HTTP_PROXY=$HTTP_PROXY" "CONTAINERD_HTTPS_PROXY=$HTTPS_PROXY" "CONTAINERD_NO_PROXY=$NO_PROXY");
     local kubectl_wrapper_dir;
-    kubectl_wrapper_dir="$(mktemp -d "${TMPDIR:-/tmp}/oep-k3s-kubectl.XXXXXX")";
-    trap 'rm -rf -- "$kubectl_wrapper_dir"' EXIT;
+    kubectl_wrapper_dir="$(ensure_tmp_dir k3s-kubectl)" || return 3;
     printf '#!/bin/bash\nexec %q kubectl "$@"\n' "$k3s_binary" > "$kubectl_wrapper_dir/kubectl";
     chmod 755 "$kubectl_wrapper_dir/kubectl";
     ensure_sudo env PATH="$kubectl_wrapper_dir:$PATH" K3S_INSTALL_SH_SHA256="$install_sh_sha256" SKIP_CDI_BUILD=1 SKIP_INTEL_PLUGINS=0 ./download-resources.sh;
@@ -3353,8 +3356,7 @@ debian_31_remove_k3s_io ()
         echo "No module-owned K3s installation; leaving the cluster unchanged.";
     fi;
     remove_k3s_io_sriov;
-    ensure_rm "$workspace";
-    ensure_prop remove installed/k3s_io/owned
+    ensure_rm "$workspace"
 }
 debian_35_install_intel_lpmd () 
 { 
@@ -3417,10 +3419,10 @@ debian_39_install_edge_pack ()
     else
         ensure_prop set installed/edge_pack/owned true;
         ensure_apt_key "$edge_pack_key_file" "$edge_pack_key_url" --dearmor;
-        ensure_apt_source "$edge_pack_list_file" "$edge_pack_source";
+        ensure_apt_source "$edge_pack_source_file" "${edge_pack_source[@]}";
         ensure_apt_preference "$edge_pack_pref_file" "${edge_pack_pref[@]}";
         ensure_apt_key "$edge_pack_ppa_key_file" "$edge_pack_ppa_key_url" --dearmor;
-        ensure_apt_source "$edge_pack_ppa_list_file" "$edge_pack_ppa_source";
+        ensure_apt_source "$edge_pack_ppa_source_file" "${edge_pack_ppa_source[@]}";
         ensure_apt update -y;
     fi
 }
@@ -3433,7 +3435,7 @@ debian_39_remove_edge_pack ()
     dpkg -l | grep -q -F intel-edge- || { 
         configure_edge_pack "$@";
         [ "$(ensure_prop get installed/edge_pack/owned)" = "true" ] || return 0;
-        ensure_rm "$edge_pack_key_file" "$edge_pack_source_file" "$edge_pack_pref_file" "$edge_pack_ppa_key_file" "$edge_pack_ppa_list_file"
+        ensure_rm "$edge_pack_key_file" "$edge_pack_source_file" "$edge_pack_pref_file" "$edge_pack_ppa_key_file" "$edge_pack_ppa_source_file"
     }
 }
 debian_40_group_edge_pack_base_standard () 
@@ -3621,16 +3623,10 @@ debian_40_install_system_info ()
     if verify_system_info && ! ensure_parse_reinstall "$@"; then
         echo "System info script is installed." 1>&2;
     else
-        ensure_git_export "$workspace" "$version" "$repository" tools/system-info || return $?;
-        if [ ! -r "$workspace/tools/system-info/system-info.sh" ]; then
-            echo "System info script is missing from the exported blueprint." 1>&2;
-            return 1;
-        fi;
-        if [ ! -e "$system_info_path/system-info.sh" ] && [ ! -L "$system_info_path/system-info.sh" ]; then
-            ensure_prop set installed/system_info/owned true;
-        fi;
-        ensure_sudo install -D -m 755 "$workspace/tools/system-info/system-info.sh" "$system_info_path/system-info.sh" || return $?;
-        verify_system_info || return $?;
+        ensure_git_export "$workspace" "$version" "$repository" "$asset_path";
+        ensure_prop set installed/system_info/owned true;
+        ensure_sudo install -D -m 755 "$workspace/$asset_path/system-info.sh" "$system_info_path/system-info.sh";
+        verify_system_info;
     fi;
     echo "@@HIGHLIGHT system info: $system_info_path/system-info.sh"
 }
@@ -3746,9 +3742,8 @@ debian_40_remove_pcm ()
 debian_40_remove_system_info () 
 { 
     configure_system_info;
-    if [ "$(ensure_prop get installed/system_info/owned)" = true ]; then
-        ensure_rm "$system_info_path/system-info.sh" || return $?;
-    fi;
+    [ "$(ensure_prop get installed/system_info/owned)" = "true" ] || return 0;
+    ensure_rm "$system_info_path/system-info.sh" || true;
     ensure_rm "$workspace"
 }
 debian_40_sbom_apt_transport_https () 
@@ -3829,10 +3824,11 @@ debian_45_install_power_tuning ()
     else
         ensure_prop set installed/power_tuning/owned true;
         echo "@@STEP Cloning repository";
-        ensure_git_export "$workspace" "$version" "$repository" tools/power-tuning;
-        sed -i -e 's|^MODEL_PATH=.*|MODEL_PATH=/tmp/openvino-stress/models|' -e 's|^GNU_VENV_DIR=.*|GNU_VENV_DIR=/tmp/openvino-stress/venv|' "$workspace"/tools/power-tuning/openvino_stress.sh;
+        ensure_git_export "$workspace" "$version" "$repository" "$asset_path";
+        cd "$workspace/$asset_path";
+        sed -i -e 's|^MODEL_PATH=.*|MODEL_PATH=/tmp/openvino-stress/models|' -e 's|^GNU_VENV_DIR=.*|GNU_VENV_DIR=/tmp/openvino-stress/venv|' openvino_stress.sh;
         ensure_sudo mkdir -p "$power_tuning_path";
-        ensure_sudo cp -r "$workspace"/tools/power-tuning/. "$power_tuning_path";
+        ensure_sudo cp ./* "$power_tuning_path";
         verify_power_tuning;
     fi
 }
@@ -3848,17 +3844,17 @@ debian_45_remove_power_tuning ()
 }
 debian_55_install_cdi () 
 { 
-    configure_cdi;
+    configure_cdi "$@";
     if verify_cdi && ! ensure_parse_reinstall "$@"; then
         echo "CDI scripts are installed" 1>&2;
     else
         ensure_sudo mkdir -p "$cdi_path";
-        ensure_git_export "$workspace" "$version" "$repository" infrastructure/installation-scripts/cdi;
+        ensure_git_export "$workspace" "$version" "$repository" "$asset_path";
         echo "@@STEP Building cdi generators";
-        cd "$workspace"/infrastructure/installation-scripts;
-        ensure_sudo ./cdi/build-gpu-generator.sh;
-        ensure_sudo install -m 755 cdi/intel-cdi-specs-generator-gpu /opt/edge/scripts/cdi/intel-cdi-specs-generator-gpu;
-        ensure_sudo install -m 755 cdi/intel-cdi-npu-generator.sh /opt/edge/scripts/cdi/intel-cdi-npu-generator.sh;
+        cd "$workspace/$asset_path";
+        ensure_sudo ./build-gpu-generator.sh;
+        ensure_sudo install -m 755 ./intel-cdi-specs-generator-gpu /opt/edge/scripts/cdi/intel-cdi-specs-generator-gpu;
+        ensure_sudo install -m 755 ./intel-cdi-npu-generator.sh /opt/edge/scripts/cdi/intel-cdi-npu-generator.sh;
         if [ -f "$docker_config" ] && ! grep -q '"cdi"' "$docker_config" 2> /dev/null; then
             cp -f "$docker_config" "$workspace/${docker_config##*/}.bak";
             ensure_sudo python3 -c "
@@ -3878,7 +3874,7 @@ f.close()
             };
             ensure_sudo systemctl restart docker || true;
         fi;
-        ensure_sudo cdi/systemd/install-systemd.sh;
+        ensure_sudo ./systemd/install-systemd.sh;
     fi
 }
 debian_55_install_realsense () 
@@ -3937,14 +3933,14 @@ debian_55_profile_realsense ()
 }
 debian_55_remove_cdi () 
 { 
-    configure_cdi;
+    configure_cdi "$@";
     [ "$(ensure_prop get installed/cdi/owned)" = "true" ] || return 0;
     if [ -e "$workspace"/${docker_config##*/}.bak ]; then
         ensure_sudo cp -f "$workspace"/${docker_config##*/}.bak "$docker_config";
         ensure_sudo systemctl restart docker || true;
     fi;
-    cd "$workspace"/infrastructure/installation-scripts && { 
-        ensure_sudo cdi/systemd/install-sysetmd.sh --uninstall
+    cd "$workspace/$asset_path" && { 
+        ensure_sudo ./systemd/install-systemd.sh --uninstall
     } || true;
     ensure_rm "$workspace" "$cdi_path"
 }
@@ -5318,35 +5314,71 @@ ensure_group_add ()
         sleep 1;
     done
 }
+ensure_grub_restore () 
+{ 
+    local s="$1" update=0 c;
+    for c in "/etc/default/grub.d/99-oep-default-$s.cfg" "/etc/default/grub.d/99-oep-cmdline-$s.cfg";
+    do
+        [ -e "$c" ] || continue;
+        ensure_sudo rm -f "$c";
+        update=1;
+    done;
+    [ $update -eq 0 ] || ensure_sudo update-grub
+}
 ensure_grub_set_default_entry () 
 { 
-    local kver="$1";
-    ensure_sudo sed -i -e '/^GRUB_TOP_LEVEL=/d' -e 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=0/' /etc/default/grub;
-    echo "GRUB_TOP_LEVEL=/boot/vmlinuz-$kver" | ensure_sudo tee -a /etc/default/grub > /dev/null;
-    ensure_sudo update-grub;
-    ensure_sudo grep -m1 -E '^\s*linux\s' /boot/grub/grub.cfg | grep -q "vmlinuz-$KVER" || { 
-        ensure_sudo sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub;
-        ensure_sudo update-grub;
-        local SUBMENU="$(ensure_sudo grep -rn GRUB_DISABLE_SUBMENU=y /etc/default/grub /etc/default/grub.d/ 2> /dev/null)";
-        local SUB="$(ensure_sudo grep -om1 "gnulinux-advanced-[^']*" /boot/grub/grub.cfg)";
-        local ENTRY="$(ensure_sudo grep -om1 "gnulinux-$kver-advanced-[^']*" /boot/grub/grub.cfg)";
-        if [ -n "$SUBMENU" ]; then
-            ensure_sudo grub-set-default "$ENTRY";
-        else
-            ensure_sudo grub-set-default "$SUB>$ENTRY";
-        fi
-    }
+    local s="$1" kver="$2";
+    if [[ ! "$kver" =~ ^[[:alnum:]][[:alnum:].+_~-]*$ ]] || [ ! -e "/boot/vmlinuz-$kver" ]; then
+        echo "Kernel image not found or invalid: /boot/vmlinuz-$kver" 1>&2;
+        return 1;
+    fi;
+    local config="/etc/default/grub.d/99-oep-default-$s.cfg";
+    ensure_sudo mkdir -p /etc/default/grub.d || return 1;
+    { 
+        printf "GRUB_DEFAULT=0\nGRUB_TOP_LEVEL='/boot/vmlinuz-%s'\n" "$kver" | ensure_sudo tee "$config" > /dev/null && ensure_sudo update-grub
+    } || { 
+        ensure_sudo rm -f "$config";
+        ensure_sudo update-grub || true;
+        return 1
+    };
+    local first_linux="$(ensure_sudo grep -m1 -E '^[[:space:]]*linux[[:space:]]' /boot/grub/grub.cfg || true)";
+    if [[ " $first_linux " != *"/vmlinuz-$kver "* ]]; then
+        local entry="$(ensure_sudo grep -o "gnulinux-[^']*" /boot/grub/grub.cfg | grep -F -m1 "gnulinux-$kver-advanced-" || true)";
+        if [ -n "$entry" ]; then
+            local submenu="gnulinux-advanced-${entry#"gnulinux-$kver-advanced-"}";
+            if ensure_sudo grep -F 'submenu ' /boot/grub/grub.cfg | grep -Fq "'$submenu'"; then
+                entry="$submenu>$entry";
+            fi;
+        fi;
+        if [ -z "$entry" ] || ! { 
+            printf "GRUB_DEFAULT='%s'\nGRUB_TOP_LEVEL='/boot/vmlinuz-%s'\n" "$entry" "$kver" | ensure_sudo tee "$config" > /dev/null && ensure_sudo update-grub
+        }; then
+            [ -n "$entry" ] || echo "GRUB entry not found for kernel: $kver" 1>&2;
+            ensure_sudo rm -f "$config";
+            ensure_sudo update-grub || true;
+            return 1;
+        fi;
+    fi
 }
 ensure_grub_set_kernel_args () 
 { 
-    local k="$1";
-    shift;
-    local line="$(. /etc/default/grub; printf "%s" "${!k}")" o;
-    for o in "$@";
+    local s="${1:?}" k="${2:?}";
+    shift 2;
+    [[ "$k" =~ ^GRUB_CMDLINE_[A-Z0-9_]+$ ]] || { 
+        echo "Invalid GRUB kernel argument variable: $k" 1>&2;
+        return 1
+    };
+    local arg args=;
+    for arg in "$@";
     do
-        [[ " $line " == *" $o "* ]] || line="$line $o";
+        args="${args:+$args }$arg";
     done;
-    ensure_sudo sed -i "s|^$k=.*|$k=\"$line\"|" /etc/default/grub;
+    local config="/etc/default/grub.d/99-oep-cmdline-$s.cfg";
+    ensure_sudo mkdir -p /etc/default/grub.d || return 1;
+    { 
+        printf '%s="${%s:+$%s }"' "$k" "$k" "$k";
+        printf "'%s'\n" "${args//\'/\'\\\'\'}"
+    } | ensure_sudo tee "$config" > /dev/null || return 1;
     ensure_sudo update-grub
 }
 ensure_hf_token () 
@@ -6669,12 +6701,16 @@ ensure_sbom_format ()
     local key=$1;
     shift;
     case "$key" in 
-        pkg-list | apt-pref | yum-repo-conf | kernel-cmdline | module-list | install-cmdline)
+        pkg-list | apt-pref | yum-repo-conf | kernel-cmdline | module-list | install-cmdline | apt-source)
             local IFS='|';
             local pkg_str="$*";
-            echo "\"$key\": [\"${pkg_str//'|'/\",\"}\"]"
+            if [[ "$key" = "apt-source" && ${#@} -eq 1 ]]; then
+                echo "\"$key\": \"$*\"";
+            else
+                echo "\"$key\": [\"${pkg_str//'|'/\",\"}\"]";
+            fi
         ;;
-        component | repo-name | gpg-key | gpg-key-fingerprint | key-file | apt-source | apt-src-source | apt-list-file | apt-pref-file | apt-repository | yum-repo-file | schema-version | cli-version | cli-url | cli-sha256)
+        component | repo-name | gpg-key | gpg-key-fingerprint | key-file | apt-list-file | apt-source-file | apt-pref-file | apt-repository | yum-repo-file | schema-version | cli-version | cli-url | cli-sha256)
             echo "\"$key\": \"$*\""
         ;;
         *)
@@ -6905,7 +6941,6 @@ install_k3s_io_sriov ()
     fi;
     local script=/opt/edge/scripts/container_setup_sriov.sh;
     local unit=/etc/systemd/system/intel-sriov-vf.service;
-    local source="$workspace/infrastructure/installation-scripts";
     if [ "$(ensure_prop get installed/k3s_io/sriov_owned)" != true ]; then
         local load;
         if ! load="$(systemctl show -p LoadState --value intel-sriov-vf.service)"; then
@@ -6920,8 +6955,8 @@ install_k3s_io_sriov ()
     fi;
     echo "@@STEP Configuring Intel GPU SR-IOV";
     ensure_sudo install -d -m 755 -o root -g root /opt/edge/scripts;
-    ensure_sudo install -m 755 -o root -g root "$source/container_setup_sriov.sh" "$script";
-    sed 's|^ExecStart=/bin/bash |ExecStart=/bin/bash -e -o pipefail |' "$source/systemd/intel-sriov-vf.service" | ensure_sudo install -m 644 -o root -g root /dev/stdin "$unit";
+    ensure_sudo install -m 755 -o root -g root "$workspace/$asset_path/container_setup_sriov.sh" "$script";
+    sed 's|^ExecStart=/bin/bash |ExecStart=/bin/bash -e -o pipefail |' "$workspace/$asset_path/systemd/intel-sriov-vf.service" | ensure_sudo install -m 644 -o root -g root /dev/stdin "$unit";
     ensure_sudo systemctl daemon-reload;
     ensure_sudo systemctl enable intel-sriov-vf.service;
     ensure_sudo systemctl restart intel-sriov-vf.service;
@@ -6948,6 +6983,7 @@ install_reboot ()
     echo "@@ATTENTION @@BR";
     echo "@@ATTENTION SYSTEM REBOOT REQUIRED";
     echo "@@ATTENTION @@BR";
+    (( ${#@} == 0 )) || printf "@@ATTENTION %s\n" "$@";
     echo "@@ATTENTION RERUN '$installer_name resume' AFTER SYSTEM IS BACK.";
     echo "@@ATTENTION @@BR";
     echo "@@ATTENTION @@UNTIL +$(( delay * 60 )) Rebooting in %s (cancel: sudo shutdown -c)";
@@ -7119,14 +7155,14 @@ sbom_edge_pack_repo_entries ()
     ensure_sbom_format repo-name "$edge_pack_ppa_repo";
     ensure_sbom_format gpg-key "$edge_pack_ppa_key_url";
     ensure_sbom_format key-file "$edge_pack_ppa_key_file";
-    ensure_sbom_format apt-source "$edge_pack_ppa_source";
-    ensure_sbom_format apt-list-file "$edge_pack_ppa_list_file";
+    ensure_sbom_format apt-source "${edge_pack_ppa_source[@]}";
+    ensure_sbom_format apt-source-file "$edge_pack_ppa_source_file";
     echo "---";
     ensure_sbom_format repo-name "$edge_pack_repo";
     ensure_sbom_format gpg-key "$edge_pack_key_url";
     ensure_sbom_format key-file "$edge_pack_key_file";
-    ensure_sbom_format apt-source "$edge_pack_source";
-    ensure_sbom_format apt-list-file "$edge_pack_list_file";
+    ensure_sbom_format apt-source "${edge_pack_source[@]}";
+    ensure_sbom_format apt-source-file "$edge_pack_source_file";
     ensure_sbom_format apt-pref "${edge_pack_pref[@]}";
     ensure_sbom_format apt-pref-file "$edge_pack_pref_file"
 }
@@ -7804,10 +7840,7 @@ system_scan_check_pci_device ()
         local name="$(echo "$lspci_out" | grep -m1 DeviceName: | cut -f2- -d: | sed 's|^ ||g' || true)";
         local driver="$(echo "$lspci_out" | awk '/Kernel driver in use:/{print$NF}' || true)";
         local driver_str="";
-        if [ -n "$driver" ]; then
-            driver_str=$(modinfo $driver 2> /dev/null | awk '/vermagic:/{print$2}' || true);
-            [ -z "$driver_str" ] || driver_str=" · driver $driver $driver_str";
-        fi;
+        [ -z "$driver" ] || driver_str=" · driver $driver $(modinfo $driver 2> /dev/null | awk '/vermagic:/{print$2}' || true)";
         echo "${name:-$default_name}$driver_str";
     fi
 }

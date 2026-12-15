@@ -19,9 +19,11 @@
 /package/fedora/* text eol=lf
 
 # PowerShell scripts.
-common/windows/*.ps1 text eol=crlf
+/common/windows/*.ps1 text eol=crlf
 openedge-cli.ps1 text eol=crlf
 /rendered/openedge-cli*.ps1 text eol=crlf
 /module/*/windows text eol=crlf
 /package/windows/* text eol=crlf
 /profile/*/windows text eol=crlf
+/license/windows/* text eol=crlf
+
