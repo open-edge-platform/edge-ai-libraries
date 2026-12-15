@@ -1325,10 +1325,10 @@ async def test_summary_defaults_match_the_vss_ui(fake: FakeVss, deps: Deps) -> N
 
     posted = posted_body(fake, "/summary")
     assert posted["sampling"] == {
-        "chunkDuration": 8,
-        "samplingFrame": 8,
+        "chunkDuration": 18,
+        "samplingFrame": 6,
         "frameOverlap": 0,
-        "multiFrame": 8,
+        "multiFrame": 6,
     }
     assert posted["evam"] == {"evamPipeline": "video_ingestion"}
     assert posted["audio"] == {"audioModel": "tiny.en", "useFullTranscriptSummary": False}

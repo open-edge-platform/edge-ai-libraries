@@ -27,10 +27,10 @@ from ._deps import READ_ONLY, STARTS_WORK, Deps, require_video
 logger = logging.getLogger(__name__)
 
 #: Frames sampled per chunk when the deployment allows it; the UI default.
-PREFERRED_SAMPLING_FRAMES = 8
+PREFERRED_SAMPLING_FRAMES = 6
 
 #: Chunk length in seconds; the UI default.
-DEFAULT_CHUNK_DURATION = 8
+DEFAULT_CHUNK_DURATION = 18
 
 
 def _positive_int(name: str, value: Any, *, minimum: int) -> int:
