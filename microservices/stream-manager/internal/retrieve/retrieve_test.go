@@ -518,67 +518,64 @@ func TestLiveMatchesFinished(t *testing.T) {
 		{"bframes=2 before the B-frames", 2, func(t *testing.T) int { return beforeBFramesCut(t, 2) }},
 	}
 	for _, cut := range cuts {
-		{
-			bFrames := cut.bFrames
-			t.Run(cut.name, func(t *testing.T) {
-				finished := newEnv(t, bFrames)
-				finishedRec := finished.addRecording(t)
-				live := newEnvWithMedia(t, truncatedFixture(t, bFrames, cut.limit(t)))
-				liveRec := live.addRecording(t, func(r *model.Recording) { r.State, r.EndTS = "recording", nil })
-				tl, err := newTimeline(ctx, live.svc.ffprobe, live.media, fixtureStart)
-				if err != nil {
-					t.Fatal(err)
+		t.Run(cut.name, func(t *testing.T) {
+			finished := newEnv(t, cut.bFrames)
+			finishedRec := finished.addRecording(t)
+			live := newEnvWithMedia(t, truncatedFixture(t, cut.bFrames, cut.limit(t)))
+			liveRec := live.addRecording(t, func(r *model.Recording) { r.State, r.EndTS = "recording", nil })
+			tl, err := newTimeline(ctx, live.svc.ffprobe, live.media, fixtureStart)
+			if err != nil {
+				t.Fatal(err)
+			}
+			packets, err := tl.window(ctx, fixtureStart, fixtureEnd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			present := map[int]bool{}
+			lastIndex := 0
+			for _, p := range packets {
+				n := int((tl.wall(p.PTS).Sub(fixtureStart)*fixtureFPS + time.Second/2) / time.Second)
+				present[n] = true
+				lastIndex = max(lastIndex, n)
+			}
+			served, missing := 0, 0
+			for n := lastIndex - 10; n <= lastIndex+1; n++ {
+				if !present[n] {
+					missing++
 				}
-				packets, err := tl.window(ctx, fixtureStart, fixtureEnd)
-				if err != nil {
-					t.Fatal(err)
-				}
-				present := map[int]bool{}
-				lastIndex := 0
-				for _, p := range packets {
-					n := int((tl.wall(p.PTS).Sub(fixtureStart)*fixtureFPS + time.Second/2) / time.Second)
-					present[n] = true
-					lastIndex = max(lastIndex, n)
-				}
-				served, missing := 0, 0
-				for n := lastIndex - 10; n <= lastIndex+1; n++ {
-					if !present[n] {
-						missing++
-					}
-					edge := frameTS(n)
-					for _, offset := range []time.Duration{-10 * time.Millisecond, 0, 10 * time.Millisecond} {
-						ts := edge.Add(offset)
-						got, err := live.svc.Frame(ctx, liveRec.RecordingID, ts, "jpeg", "nearest")
-						if err != nil {
-							continue
-						}
-						served++
-						want, err := finished.svc.Frame(ctx, finishedRec.RecordingID, ts, "jpeg", "nearest")
-						if err != nil {
-							t.Fatal(err)
-						}
-						if !got.Result.StartTS.Equal(want.Result.StartTS) {
-							t.Errorf("frame at %s: live served %s, finished serves %s", ts.Format("05.000"),
-								got.Result.StartTS.Format("05.000"), want.Result.StartTS.Format("05.000"))
-						}
-					}
-					start := frameTS(0)
-					got, err := live.svc.Clip(ctx, liveRec.RecordingID, start, edge.Sub(start), "mp4")
+				edge := frameTS(n)
+				for _, offset := range []time.Duration{-10 * time.Millisecond, 0, 10 * time.Millisecond} {
+					ts := edge.Add(offset)
+					got, err := live.svc.Frame(ctx, liveRec.RecordingID, ts, "jpeg", "nearest")
 					if err != nil {
 						continue
 					}
 					served++
-					want, err := finished.svc.Clip(ctx, finishedRec.RecordingID, start, edge.Sub(start), "mp4")
+					want, err := finished.svc.Frame(ctx, finishedRec.RecordingID, ts, "jpeg", "nearest")
 					if err != nil {
 						t.Fatal(err)
 					}
-					if g, w := probeClip(t, got.Path).frames, probeClip(t, want.Path).frames; g != w {
-						t.Errorf("clip to %s: live has %d frames, finished has %d", edge.Format("05.000"), g, w)
+					if !got.Result.StartTS.Equal(want.Result.StartTS) {
+						t.Errorf("frame at %s: live served %s, finished serves %s", ts.Format("05.000"),
+							got.Result.StartTS.Format("05.000"), want.Result.StartTS.Format("05.000"))
 					}
 				}
-				t.Logf("served %d live requests; %d of the checked frame positions were not yet written", served, missing)
-			})
-		}
+				start := frameTS(0)
+				got, err := live.svc.Clip(ctx, liveRec.RecordingID, start, edge.Sub(start), "mp4")
+				if err != nil {
+					continue
+				}
+				served++
+				want, err := finished.svc.Clip(ctx, finishedRec.RecordingID, start, edge.Sub(start), "mp4")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if g, w := probeClip(t, got.Path).frames, probeClip(t, want.Path).frames; g != w {
+					t.Errorf("clip to %s: live has %d frames, finished has %d", edge.Format("05.000"), g, w)
+				}
+			}
+			t.Logf("served %d live requests; %d of the checked frame positions were not yet written", served, missing)
+		})
 	}
 }
 
