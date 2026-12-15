@@ -19,12 +19,12 @@ configure_edge_pack () {
   )
   edge_pack_pref_file=/etc/apt/preferences.d/intel-edge-pack.pref
 
-  edge_pack_ppa_repo="keyserver.ubuntu.com"
-  edge_pack_ppa_key_url="https://$edge_pack_ppa_repo/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f"
+  edge_pack_ppa_repo="snapshot.ppa.launchpadcontent.net"
+  edge_pack_ppa_key_url="https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f"
   edge_pack_ppa_key_file=/etc/apt/keyrings/kobuk-ppa.gpg
   edge_pack_ppa_source=(
     "Types: deb"
-    "URIs: https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/$ID/20260830T100000Z"
+    "URIs: https://$edge_pack_ppa_repo/kobuk-team/intel-graphics/$ID/20260830T100000Z"
     "Suites: $VERSION_CODENAME" 
     "Components: main" 
     "Signed-By: $edge_pack_ppa_key_file" 
