@@ -38,8 +38,8 @@ This directory contains shared helpers for OEP installer components. Refer to th
 
 | Helpers | Purpose |
 |:--------|:--------|
-| [`EnsureColumns`](windows/ensure_columns.ps1), [`EnsureSbomFormat`](windows/cli_utils.ps1) | Format output and SBOM data. |
-| [`EnsureDiskSpace`](windows/ensure_disk_space.ps1), [`EnsureRamSize`](windows/ensure_ram_size.ps1) | Check system resources. |
+| [`EnsureColumns`](windows/ensure_columns.ps1), [`EnsureSbomFormat`](windows/ensure_sbom.ps1) | Format output and SBOM data. |
+| [`EnsureDiskSize`](windows/ensure_disk_size.ps1), [`EnsureRamSize`](windows/ensure_ram_size.ps1) | Check system resources. |
 | [`EnsureGitClone`](windows/ensure_git.ps1), [`EnsureHfToken`](windows/ensure_hf_token.ps1) | Clone repositories and obtain a Hugging Face token. |
 | [`EnsureIp`](windows/ensure_ip.ps1), [`EnsureContainerNamespace`](windows/ensure_container.ps1) | Inspect network addresses and check ports for conflicts. |
 | [`EnsureParseModuleOptions`, `EnsureParseOption`, `EnsureParseValueOption`, `EnsureParseReinstall`, `EnsureParseDevice`](windows/ensure_parse.ps1) | Parse arguments and select devices. |

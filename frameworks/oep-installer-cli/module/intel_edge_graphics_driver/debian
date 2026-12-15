@@ -11,6 +11,7 @@ debian_40_install_intel_edge_graphics_driver () {
   if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
     echo "Intel edge graphics driver is installed" >&2
   else
+    ensure_prop set installed/intel_edge_graphics_driver/owned true
     configure_kernel_module_essential_debian "$@"
 
     echo "@@STEP Cloning repository"
@@ -78,6 +79,8 @@ debian_40_start_intel_edge_graphics_driver () {
 
 debian_40_remove_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
+  [ "$(ensure_prop get installed/intel_edge_graphics_driver/owned)" = "true" ] || return 0
+
   echo "@@FOCUS intel_edge_graphics_driver"
   set +e
 
@@ -91,6 +94,9 @@ debian_40_remove_intel_edge_graphics_driver () {
   ensure_grub_restore $driver_name
   ensure_rm "$workspace"
 
+  # must have to prevent from resume reentrance
+  ensure_prop remove installed/intel_edge_graphics_driver/owned 
+  
   configure_reboot "$@"
   install_reboot
 }
