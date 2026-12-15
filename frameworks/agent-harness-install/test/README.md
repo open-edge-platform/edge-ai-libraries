@@ -442,8 +442,12 @@ divergent history, or incomplete comparison results dispatch a fresh workflow
 run on latest `main`, which repeats discovery and live acceptance before
 publishing. Automatic stale-acceptance retries are limited to two; after that,
 the publisher fails closed. If a relevant change races with branch creation,
-cleanup deletes only the temporary branch if it still points at this run's own
-pin commit; it never deletes a branch that another actor has advanced.
+cleanup uses a Git SHA lease to delete only a branch still pointing at this
+run's own pin commit. Failed pin writes also clean up an unchanged branch.
+If PR creation fails, a later run can reuse an orphan branch only when its base
+and single pin-only commit match the newly validated candidate exactly; other
+orphan branches require manual review. An ambiguous PR creation response is
+reconciled against open PRs before reporting failure.
 Upgrade publication uses a dedicated fork and GitHub App installation tokens.
 Configure the repository variable `OPENSHELL_UPGRADE_FORK_OWNER`, and Actions
 secrets `OPENSHELL_UPGRADE_APP_ID` and `OPENSHELL_UPGRADE_APP_PRIVATE_KEY`.
