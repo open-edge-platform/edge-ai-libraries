@@ -24,10 +24,7 @@ Consult these based on the code you're working with. Skills reside under `.githu
 | Skill file | When to load |
 |---|---|
 | `.github/skills/security-review/SKILL.md` | Dockerfile, Compose, Helm, auth/authz, input parsing, file handling, secrets/logging, dependency upgrades, CI/CD workflow changes, privilege elevation |
-| `.github/skills/plain-docs/SKILL.md` | Writing or rewriting a component `README.md` |
-| `.github/skills/get-started-docs/SKILL.md` | Writing or rewriting a Get Started page (`get-started.md` or a page under `get-started/`) |
-| `.github/skills/how-it-works-docs/SKILL.md` | Writing or rewriting a How It Works page (`how-it-works.md`): architecture, components, data flow, diagrams |
-| `.github/skills/generate-llms-txt/SKILL.md` | Writing or updating a component `llms.txt` file (agent-readable docs index) |
+| `.github/skills/docs-user-guide/SKILL.md` | Writing or rewriting a docs page: component `README.md`, Get Started, How It Works (architecture, data flow, diagrams), or `llms.txt` |
 
 > **Instruction Placement Policy**: Keep this file focused on high-level routing and architecture context. Detailed procedural checklists belong in skill files under `.github/skills/`. Avoid duplicating checklist content between this file and skills.
 

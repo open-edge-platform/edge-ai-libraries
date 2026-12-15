@@ -1,0 +1,53 @@
+---
+name: docs-user-guide
+description: "Use when writing or rewriting documentation pages in any Open Edge Platform repo: a component README.md, a Get Started page, a How It Works page (architecture, parts, data flow, diagrams), or an llms.txt index for AI agents. Gives the shared writing style and one reference for each page type. Not for API references, release notes, or changelogs."
+license: Apache-2.0
+---
+
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Docs User Guide
+
+Write documentation that a new developer can follow. Pick the page type, read its reference, and follow the shared rules below.
+
+## Pick the page type
+
+| You are writing | Read |
+|---|---|
+| A component `README.md` | `references/readme.md` |
+| A Get Started page (`get-started.md` or a page under `get-started/`) | `references/get-started.md` |
+| A How It Works page (`how-it-works.md`): architecture, parts, data flow | `references/how-it-works.md` and `references/diagrams.md` |
+| An `llms.txt` file | `references/llms-txt.md` |
+| Any page, any text | `references/writing-style.md` (always) |
+
+Read only the references for the page you write. If a request covers more than one page type, read each reference when you reach that page.
+
+Out of scope: API references, release notes, and changelogs. Use the `generate-release-notes` and `generate-changelog` skills for the last two.
+
+## Shared rules
+
+1. **Get the facts from the repo first.** Read the README, the docs pages, and the code. Use them for what the product is, what it does, and how to run it.
+2. **Ask the user for what the repo does not say.** This includes real users or products, design reasons, known limits, and published URLs. Do not invent them.
+3. **Verify before you write.** Every command, path, name, and link must exist in the project. If you cannot check one, say so in your reply. Do not write that a page is tested if you did not run it.
+4. **One topic for each page.** Put reference detail (all options, endpoints, variables) in a reference page and link to it. Do not copy it.
+5. **Use the project's own terms.** Pick one name for each thing and use it in every page.
+6. **Follow `references/writing-style.md`.** It applies to every page type.
+
+## Rules for pages in the docs folder
+
+These apply to Get Started and How It Works pages, and to any page that the docs site publishes. They do not apply to `README.md` or `llms.txt`.
+
+- **Links:** link only to pages inside the docs folder. Do not link to `README.md` or to source files. A link outside the docs folder breaks on the published site. Use a full URL if you must point to the repository.
+- **Navigation:** add each new page to the `toctree` of its parent page, or the site build warns and the page is missing from the navigation.
+- **Header:** keep the header the neighbouring pages use (license comment, and the `meta` description and keywords block if they have one).
+- **Anchors:** when you rewrite an existing page, search the repository for links to its headings (`get-started.md#section`). Keep those headings, or list the links that now break in your reply.
+
+## Before finishing
+
+- Did you read the reference for this page type and follow its checklist?
+- Do all commands, paths, and links resolve?
+- Did you invent a user, product, URL, number, or limit? Remove it or ask the user.
+- Do the docs-folder rules apply? If so, is the page in a `toctree` and are all links inside the docs folder?

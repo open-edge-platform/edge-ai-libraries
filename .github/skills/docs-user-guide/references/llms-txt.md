@@ -1,21 +1,15 @@
----
-name: generate-llms-txt
-description: "Use when writing or updating an llms.txt file for a component, microservice, library, sample app, suite application, or single-project repository in any Open Edge Platform repo, so AI agents can find its docs. Builds a short, curated markdown index that follows the llmstxt.org format. Not for README.md, user guides, or API references."
-license: Apache-2.0
----
-
 <!--
 SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Generate llms.txt
+# llms.txt
 
 Write an `llms.txt` file that gives an AI agent a short summary of a project and links to the docs that hold the detail.
 
 The format follows [llmstxt.org](https://llmstxt.org/) (v2.1). The file is an index. It does not copy content from the docs.
 
-This skill works in any Open Edge Platform repository. A "project" below means whatever the repository documents as one unit: a component, a sample application, or the whole repository when it holds one project.
+A "project" below means whatever the repository documents as one unit: a component, a sample application, or the whole repository when it holds one project.
 
 ## Where the file goes
 
@@ -75,7 +69,7 @@ Important notes:
 7. **Keep it small.** Aim for 60 lines or fewer, and about 20 links or fewer. Link to an index page instead of listing every page of a large section.
 8. **Do not copy docs content.** Do not paste commands, config tables, or endpoint lists. Link to the page.
    If the repo has an agent-instruction file (for example `AGENTS.md`), link to it. Do not copy its commands or rules into `llms.txt`.
-9. **Use the writing style of `plain-docs`.** Sentences of 25 words or fewer, active voice, simple verbs, one word for one meaning.
+9. **Use the writing style in `writing-style.md`.** Sentences of 25 words or fewer, active voice, simple verbs, one word for one meaning.
 10. **Cover the licence outside the file.** An `llms.txt` file has no comment syntax. Use the licence mechanism the repository already uses for files without comments, such as a `.license` file or a `REUSE.toml` entry. Look at how it covers a similar file, for example `.gitignore`.
 
 ## Keep it current

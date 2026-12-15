@@ -1,19 +1,15 @@
----
-name: get-started-docs
-description: "Use when writing or rewriting a Get Started page (get-started.md or a task page under get-started/) for a component, microservice, sample app, or installer. Gives a numbered install-and-run procedure in Simplified Technical English. Not for README.md files, architecture docs, API references, or feature reference pages."
-license: Apache-2.0
----
-
 <!--
 SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Get Started Docs
+# Get Started Page
 
 Write a Get Started page that takes a new user from a clean machine to a working result. Every step must work when the user copies it.
 
-This skill covers Get Started pages only. For `README.md`, use the `plain-docs` skill. Feature reference (all options, telemetry, security) goes in separate pages.
+This reference covers Get Started pages only. For `README.md`, see `readme.md`. Feature reference (all options, telemetry, security) goes in separate pages.
+
+Follow `writing-style.md` for the text. The docs-folder rules in `SKILL.md` apply.
 
 ## Page rules
 
@@ -29,31 +25,9 @@ This skill covers Get Started pages only. For `README.md`, use the `plain-docs` 
 10. **One Verify section.** Finish the procedure with one section that has one command that proves it works, and the expected output. Then link to the next page.
 11. **Troubleshoot by symptom.** Link to a troubleshooting page. If you list a fix on the page, write the error text first, then the fix.
 
-## Docs site rules
+## Length
 
-- **Links:** link only to pages inside the docs folder. Do not link to `README.md` or to source files. A link outside the docs folder breaks on the published site. Use a full URL if you must point to the repository.
-- **Navigation:** add each new page to the `toctree` of its parent page, or the site build warns and the page is missing from the navigation.
-- **Header:** keep the header the neighbouring pages use (license comment, and the `meta` description and keywords block if they have one).
-- **Anchors:** when you rewrite an existing page, search the repository for links to its headings (`get-started.md#section`). Keep those headings, or list the links that now break in your reply.
-- **Length:** about 150 lines or fewer. If the page grows past that, move the other cases to their own pages.
-
-## Writing style
-
-Based on a subset of [ASD-STE100](https://www.asd-ste100.org/) (Simplified Technical English). This is not strict STE: its dictionary has no software terms, so use the terms the project already uses.
-
-- **Instruction steps:** 20 words or fewer. **Descriptive sentences:** 25 words or fewer. **Paragraphs:** 6 sentences or fewer, one topic each.
-- **Start each step with a verb in the command form:** "Run `./install.sh`." "Open the file."
-- **One action in each step.** Write "Open the file. Add the line." as two steps.
-- **Active voice.** Write "The installer starts the service", not "The service is started".
-- **Simple verbs.** Use "use", not "leverage"; "make", not "instantiate"; "start", not "orchestrate".
-- **One word for one meaning.** Use one name for each thing across all pages (for example "model server", not "model server" and "inference backend").
-- **Short noun groups.** Use 3 nouns or fewer in a row.
-- **Keep articles.** Write "Open the file", not "Open file".
-- **Simple verb forms.** Use the command form, simple present, simple past, and simple future. Avoid "has been run" and "is running". Use an "-ing" word only as a name, for example "the logging service".
-- **Common words.** Write "use", not "utilize"; "near", not "in close proximity"; "allow", not "enable" when you can. Do not use words such as "advertise", "reachable", "wired", or "rejects" when a simple word works ("show", "can connect", "set up", "refuses").
-- **Warnings:** start a warning with a command or a condition: "Do not remove the volume. The command deletes your data."
-- **No idioms and no jokes.** Write "Wait until the command ends", not "Give it a minute".
-- **Tell the user what will happen.** Write "The command takes about 5 minutes and downloads 2 GB", not "This may take some time". Only state numbers you measured. If you did not measure, write "The download is large."
+About 150 lines or fewer. If the page grows past that, move the other cases to their own pages.
 
 ## Page shape
 
@@ -99,8 +73,7 @@ Install <product> and run <result> on <platform>.
 
 - Run every command on a clean machine, or on the closest test setup. If you cannot run them, say so in your reply and list the commands you did not run. Do not write that the page is tested.
 - Does each step have one action and one visible result?
-- Is any step longer than 20 words, any description longer than 25 words, or any sentence in passive voice? Rewrite it.
-- Does the same thing have two names? Pick one.
+- Does the text pass the checks in `writing-style.md`?
 - Is reference detail (all options, all variables, long explanations) in the page? Move it to a reference page and link to it.
 - Do all links resolve, and do they all stay inside the docs folder?
 - Is the page in a `toctree`?

@@ -1,25 +1,19 @@
----
-name: plain-docs
-description: "Use when writing or rewriting a README.md for a component, library, or installer. Keeps it short, plain, and task-focused, with a quick start and links to deeper docs. Not for architecture docs, user guides, or API references."
-license: Apache-2.0
----
-
 <!--
 SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Plain Docs
+# README
 
 Write a README a new developer can follow without rereading.
 
-This skill covers READMEs only. Architecture docs, user guides, and API references need a different structure.
+This reference covers READMEs only. Architecture docs, user guides, and API references need a different structure.
 
 ## Rules
 
 1. **Lead with what and why.** Start with 2-3 lines: what this is, who uses it, what problem it solves. Name the real products or teams that use it. Find this in the repo docs and code first. If the repo does not name the users or products, ask the user. Do not invent them.
 2. **Quick start first.** Give copy-paste commands and the expected output before any explanation. For a larger project with a Get Started doc, link to it near the top instead of copying it.
-3. **Short sentences, plain words.** Follow the writing style below.
+3. **Short sentences, plain words.** Follow `writing-style.md`.
 4. **Define terms once.** Explain any acronym or project-specific term the first time it appears.
 5. **Example before explanation.** Show a working example, then say how it works.
 6. **One idea per section.** Use short headings that say what the reader will do ("Install", "Run a test").
@@ -27,22 +21,6 @@ This skill covers READMEs only. Architecture docs, user guides, and API referenc
 8. **Cover the common path only.** Show the 3-5 options most people change. Link to a separate doc for the rest.
 9. **No filler.** Skip marketing language, badges, long feature lists, and "comprehensive/robust/seamless" wording.
 10. **Be honest about limits.** State known gaps and prerequisites up front.
-
-## Writing style
-
-Based on a subset of [ASD-STE100](https://www.asd-ste100.org/) (Simplified Technical English). This is not strict STE: its dictionary has no software terms such as "container" or "endpoint", so use the terms the project already uses.
-
-- **Sentence length:** 25 words or fewer in descriptions. Instructions (steps): 20 words or fewer.
-- **Paragraph length:** 6 sentences or fewer, and one topic for each paragraph.
-- **One instruction per sentence.** Write steps as commands: "Run `make build`."
-- **Active voice.** Write "The service reads the file", not "The file is read by the service".
-- **Simple verbs.** Use "use", not "leverage"; "make", not "instantiate"; "start", not "orchestrate".
-- **One word for one meaning.** Pick one term for each concept and use it everywhere. Do not switch between "container" and "image" for the same thing.
-- **Short noun groups.** Use 3 nouns or fewer in a row. Write "settings for the model server", not "model server configuration settings file".
-- **No idioms or figures of speech.** Write "works with", not "plays nicely with".
-- **Keep articles.** Write "Open the file", not "Open file".
-- **Simple verb forms.** Use the command form, simple present, simple past, and simple future. Avoid "has been run" and "is running". Use an "-ing" word only as a name, for example "the logging service".
-- **Common words.** Write "use", not "utilize"; "start", not "initiate"; "near", not "in close proximity".
 
 ## Length
 
@@ -100,9 +78,7 @@ Expected output: <what the user should see>
 Check the draft:
 
 - Can a new developer run the quick start without reading anything else?
-- Is any description longer than 25 words, or any step longer than 20 words? Split it.
-- Is any step more than one instruction, or in passive voice? Rewrite it as one command.
-- Does the same concept have two names? Pick one.
+- Does the text pass the checks in `writing-style.md`?
 - Is any section there "for completeness" only? Remove it or link out.
 - Does every command have a note on what it does or what to expect?
 - Were any commands or paths invented? Verify them against the project.
