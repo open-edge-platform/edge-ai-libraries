@@ -110,26 +110,22 @@ These safeguards reduce risk, but they have limits:
 
 See the [OpenClaw prompt-injection guidance](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/prompt-injection.md).
 
-The installed OpenClaw version and configuration may differ on existing or
-customized deployments. Run `openclaw --version` and `openclaw security audit`
-in the agent's runtime to inspect the installed version and security posture.
-Run `openclaw secrets audit --check` in the same runtime to inspect supported
-credential locations for plaintext values, unresolved references, and other
-secret configuration issues. This audit is read-only and runs on demand; review
-its findings, including non-secret placeholders, before making changes.
+Run the OpenClaw security audit to check your deployment. Review its findings
+and address the warnings that apply to your setup.
 
-Neither audit verifies prompt-injection resistance. OpenShell sandbox
-deployments require running these commands inside the agent sandbox. For
-example, read `name` and `gateway` from the OpenClaw profile at
-`~/.agent-harness-install/openshell/openclaw/profile.json`, then substitute
-them in the following command:
+For a host deployment, run:
 
 ```bash
-openshell sandbox exec --name <sandbox-name> --no-tty --no-login-shell \
-  -g <gateway-name> -- openclaw security audit
+openclaw security audit
 ```
 
-Use the same command with `openclaw --version` to check the sandbox's version.
+For an OpenShell deployment, find the sandbox name and run the audit inside it:
+
+```bash
+openshell sandbox list
+openshell sandbox exec --name YOUR_SANDBOX_NAME --no-tty --no-login-shell \
+  -- /home/node/.local/bin/openclaw security audit
+```
 
 #### Built-in Hermes Safeguards
 
