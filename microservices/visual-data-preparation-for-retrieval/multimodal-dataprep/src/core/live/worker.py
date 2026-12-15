@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from src.common import logger, sanitize_for_log, settings
 from src.common.schema import LiveStreamStateEnum
@@ -65,6 +65,10 @@ class LiveStreamWorker:
         #: Passed into the pipeline/recorder; set to end the current session.
         self._session_shutdown = threading.Event()
         self._lock = threading.Lock()
+        #: True while an ingestion session may still be writing embeddings.
+        self._in_session = False
+        #: Callbacks to run once the current session has fully drained.
+        self._after_session: List[Callable[[], None]] = []
 
     # -- introspection -----------------------------------------------------
     @property
@@ -75,6 +79,38 @@ class LiveStreamWorker:
     def is_alive(self) -> bool:
         """True while the supervisor thread is running."""
         return self._thread is not None and self._thread.is_alive()
+
+    def run_after_session(self, callback: Callable[[], None]) -> bool:
+        """Queue ``callback`` until the running ingestion session has drained.
+
+        A session builds its embedding metadata once, at start, and keeps
+        writing until its pipeline has joined, even after a pause. Work that
+        must see every embedding the session wrote (such as rewriting the
+        stream's tags) therefore has to wait for it to end.
+
+        Returns ``False`` when no session is running; the caller should then
+        run ``callback`` itself.
+        """
+        with self._lock:
+            if not self._in_session:
+                return False
+            self._after_session.append(callback)
+            return True
+
+    def _end_session(self) -> None:
+        """Mark the session finished and run the callbacks queued behind it."""
+        with self._lock:
+            self._in_session = False
+            callbacks, self._after_session = self._after_session, []
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception as exc:  # noqa: BLE001 - never kill the supervisor
+                logger.error(
+                    "After-session callback failed for stream %s: %s",
+                    sanitize_for_log(self.stream_id, max_length=64),
+                    sanitize_for_log(str(exc), max_length=256),
+                )
 
     # -- lifecycle ---------------------------------------------------------
     def start(self, paused: bool = False) -> None:
@@ -258,7 +294,12 @@ class LiveStreamWorker:
             if attempts == 0:
                 self._set_state(LiveStreamStateEnum.starting)
 
-            error = self._run_session()
+            with self._lock:
+                self._in_session = True
+            try:
+                error = self._run_session()
+            finally:
+                self._end_session()
 
             if self._stop.is_set() or not self._resume.is_set():
                 # Stopped or paused deliberately; not a failure.

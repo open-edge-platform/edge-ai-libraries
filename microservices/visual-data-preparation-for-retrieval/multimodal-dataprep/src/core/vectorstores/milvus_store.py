@@ -38,6 +38,8 @@ from src.core.vectorstores.factory import register_backend
 from src.core.vectorstores.metadata import project_to_canonical
 
 _BATCH_SIZE = 200
+# Page size for pk scans and partial upserts during metadata updates.
+_UPDATE_BATCH_SIZE = 1000
 
 # Milvus boolean-expression filters are built as strings, so identifiers
 # interpolated into them (video_id, bucket_name) are restricted to a strict
@@ -291,6 +293,63 @@ class MilvusVectorStore(BaseVectorStore):
             deleted,
         )
         return -1 if deleted else 0
+
+    def update_embeddings_metadata(
+        self, bucket_name: str, video_id: str, metadata: dict
+    ) -> int:
+        """Overwrite metadata on a video's Milvus vectors via partial upsert.
+
+        Primary keys are paged with ``query_iterator`` and each page is sent to
+        ``upsert(..., partial_update=True)`` carrying only the pk and the new
+        fields, so vectors and all other (dynamic) fields are preserved.
+        Because the collection uses ``auto_id``, Milvus assigns new primary keys
+        to the upserted rows; nothing outside this service references them.
+        Identifiers are allowlist-validated before entering the filter ``expr``.
+        """
+        for name, value in (("bucket_name", bucket_name), ("video_id", video_id)):
+            if not value or not _SAFE_IDENTIFIER.match(value):
+                raise ValueError(f"Unsafe {name} for Milvus update: {value!r}")
+        fields = self.clean_metadata(metadata)
+        if not fields:
+            return 0
+
+        self.connect()
+        client = self.store.client
+        pk_field = self.store._primary_field
+        expr = f'video_id == "{video_id}" and bucket_name == "{bucket_name}"'
+
+        pks: List = []
+        iterator = client.query_iterator(
+            self.collection_name,
+            filter=expr,
+            output_fields=[pk_field],
+            batch_size=_UPDATE_BATCH_SIZE,
+        )
+        try:
+            while True:
+                page = iterator.next()
+                if not page:
+                    break
+                pks.extend(row[pk_field] for row in page)
+        finally:
+            iterator.close()
+
+        updated = 0
+        for start in range(0, len(pks), _UPDATE_BATCH_SIZE):
+            rows = [
+                {pk_field: pk, **fields}
+                for pk in pks[start : start + _UPDATE_BATCH_SIZE]
+            ]
+            result = client.upsert(self.collection_name, data=rows, partial_update=True)
+            updated += int(result.get("upsert_count", len(rows)))
+
+        logger.info(
+            "Updated metadata on %d Milvus vectors for %s/%s",
+            updated,
+            bucket_name,
+            video_id,
+        )
+        return updated
 
     def health(self) -> dict:
         status = {"backend": "milvus", "collection": self.collection_name}

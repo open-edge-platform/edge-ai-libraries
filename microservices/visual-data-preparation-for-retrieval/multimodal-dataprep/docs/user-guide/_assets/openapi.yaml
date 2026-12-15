@@ -1173,7 +1173,8 @@ paths:
         \ Identifier returned at registration.\n\n#### Request Body:\n- **stream_name / description (str,\
         \ optional) :** Descriptive fields.\n- **frame_interval / enable_object_detection (optional) :**\n\
         \  Processing parameters.\n- **tags (list(str), optional) :** Replaces the existing tag list.\n\
-        - **state (str, optional) :** `paused` or `running`.\n\n#### Raises:\n- **400 Bad Request :**\
+        \  Embeddings already indexed from this stream are retagged in the\n  background once any in-flight\
+        \ session has drained.\n- **state (str, optional) :** `paused` or `running`.\n\n#### Raises:\n- **400 Bad Request :**\
         \ An unsupported state transition was requested.\n- **404 Not Found :** No stream is registered\
         \ with this id.\n- **503 Service Unavailable :** Resuming would exceed the concurrency limit.\n\
         \nReturns:\n- **response (json) :** The updated stream."
@@ -1965,6 +1966,111 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DataPrepResponse'
+        '400':
+          description: Required parameters are missing, malformed, or fail validation (for example an
+            unsupported media type or an out-of-range value).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataPrepResponse'
+        '404':
+          description: The requested media, bucket, or job does not exist in the configured storage backend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataPrepResponse'
+        '502':
+          description: The configured storage backend or vector database could not be reached or returned
+            an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataPrepResponse'
+        '500':
+          description: An unexpected error occurred inside the DataPrep service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataPrepResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    patch:
+      tags:
+      - Media Management APIs
+      summary: Update the mutable metadata (tags) of an ingested media item in the vector DB.
+      description: '### Replace the tags stored on every embedding of an ingested media item.
+
+
+        Lets a caller edit a video''s tags after ingestion without re-running the
+
+        embedding pipeline. Vectors and all other metadata are left untouched, so
+
+        the media stays searchable while the update is applied, and subsequent
+
+        search results report the new tags.
+
+
+        #### Path Params:
+
+        - **bucket_name (str, required) :** The bucket the media item was ingested under
+
+        - **video_id (str, required) :** The video ID (directory) of the media item
+
+
+        #### Body Params:
+
+        - **tags (list(str), required) :** The replacement tag list; an empty list clears the tags
+
+
+        #### Raises:
+
+        - **400 Bad Request :** If parameters or the request body are missing or invalid.
+
+        - **404 Not Found :** If the vector DB holds no embeddings for the media item.
+
+        - **502 Bad Gateway :** When something unpleasant happens at the vector DB.
+
+        - **500 Internal Server Error :** When some internal error occurs at DataPrep API server.
+
+
+        Returns:
+
+        - **response (json) :** Status, message and the number of embeddings updated.'
+      operationId: updateMediaMetadata
+      parameters:
+      - name: bucket_name
+        in: path
+        required: true
+        schema:
+          type: string
+          description: The bucket the media item was ingested under.
+          title: Bucket Name
+        description: The bucket the media item was ingested under.
+      - name: video_id
+        in: path
+        required: true
+        schema:
+          type: string
+          description: The video ID (directory) of the media item to update.
+          title: Video Id
+        description: The video ID (directory) of the media item to update.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MediaMetadataUpdateRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaMetadataUpdateResponse'
         '400':
           description: Required parameters are missing, malformed, or fail validation (for example an
             unsupported media type or an out-of-range value).
@@ -2947,6 +3053,45 @@ components:
         to ``paused`` or ``running`` pauses or resumes ingestion without
 
         deregistering the stream.'
+    MediaMetadataUpdateRequest:
+      properties:
+        tags:
+          items:
+            type: string
+            maxLength: 256
+          type: array
+          maxItems: 100
+          title: Tags
+          description: Replacement list of tags for every embedding of the media item. An empty list clears
+            the tags.
+          example:
+          - entrance
+          - night-shift
+      additionalProperties: false
+      type: object
+      required:
+      - tags
+      title: MediaMetadataUpdateRequest
+      description: Request model for updating the mutable metadata of an ingested media item.
+    MediaMetadataUpdateResponse:
+      properties:
+        status:
+          $ref: '#/components/schemas/StatusEnum'
+          default: success
+        message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Message
+        updated_embeddings:
+          type: integer
+          title: Updated Embeddings
+          description: Number of embeddings whose metadata was updated.
+      type: object
+      required:
+      - updated_embeddings
+      title: MediaMetadataUpdateResponse
+      description: Response model for a media metadata update.
     StatusEnum:
       type: string
       enum:

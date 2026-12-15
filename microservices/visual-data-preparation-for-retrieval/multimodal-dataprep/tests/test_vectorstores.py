@@ -395,6 +395,121 @@ def test_milvus_delete_embeddings_rejects_unsafe_identifiers(monkeypatch, bucket
         store.delete_embeddings(bucket, vid)
 
 
+def test_vdms_update_metadata_batches_by_id_range(monkeypatch):
+    import src.core.vectorstores.vdms_store as vdms_module
+    from src.core.vectorstores.vdms_store import VDMSVectorStore
+
+    monkeypatch.setattr(vdms_module, "_UPDATE_BATCH_SIZE", 2)
+    store = VDMSVectorStore(host="h", port="1", collection_name="c")
+    queries = []
+
+    class FakeClient:
+        def query(self, q):
+            queries.append(q)
+            if len(queries) == 1:
+                ids = ["d", "a", "c", "b", "e"]
+                entities = [{"langchain_id": i} for i in ids] + [{}]
+                return [{"FindDescriptor": {"entities": entities, "status": 0}}], []
+            return [{"FindDescriptor": {"status": 0}}, {"UpdateEntity": {"count": 2}}], []
+
+    store.client = FakeClient()
+    monkeypatch.setattr(store, "connect", lambda: None)
+    index_updates = []
+    monkeypatch.setattr(store, "update_index", lambda: index_updates.append(True))
+
+    updated = store.update_embeddings_metadata("bucket-a", "video-1", {"tags": ["x", "y"]})
+
+    assert updated == 6
+    # Sorted ids updated in contiguous ranges: [a,b], [c,d], [e,e].
+    ranges = [q[0]["FindDescriptor"]["constraints"]["langchain_id"] for q in queries[1:]]
+    assert ranges == [[">=", "a", "<=", "b"], [">=", "c", "<=", "d"], [">=", "e", "<=", "e"]]
+    first = queries[1]
+    assert first[0]["FindDescriptor"]["constraints"]["video_id"] == ["==", "video-1"]
+    assert first[0]["FindDescriptor"]["constraints"]["bucket_name"] == ["==", "bucket-a"]
+    # Tags are flattened to the VDMS CSV representation used at ingest.
+    assert first[1] == {"UpdateEntity": {"_ref": 1, "properties": {"tags": "x,y"}}}
+    assert index_updates == [True]
+
+
+def test_vdms_update_metadata_raises_on_backend_failure(monkeypatch):
+    from src.core.vectorstores.vdms_store import VDMSVectorStore
+
+    store = VDMSVectorStore(host="h", port="1", collection_name="c")
+    calls = []
+
+    class FakeClient:
+        def query(self, q):
+            calls.append(q)
+            if len(calls) == 1:
+                return [{"FindDescriptor": {"entities": [{"langchain_id": "a"}]}}], []
+            return [{"FailedCommand": "Transaction", "info": "OutOfJournalSpace"}], []
+
+    store.client = FakeClient()
+    monkeypatch.setattr(store, "connect", lambda: None)
+    monkeypatch.setattr(store, "update_index", lambda: None)
+
+    with pytest.raises(RuntimeError, match="OutOfJournalSpace"):
+        store.update_embeddings_metadata("bucket-a", "video-1", {"tags": ["x"]})
+
+
+def test_milvus_update_metadata_partial_upserts_each_pk(monkeypatch):
+    import src.core.vectorstores.milvus_store as milvus_module
+    from src.core.vectorstores.milvus_store import MilvusVectorStore
+
+    monkeypatch.setattr(milvus_module, "_UPDATE_BATCH_SIZE", 2)
+    store = MilvusVectorStore(uri="http://localhost:19530", collection_name="c")
+    captured = {"upserts": []}
+
+    class FakeIterator:
+        def __init__(self):
+            self.pages = [[{"pk": 1}, {"pk": 2}], [{"pk": 3}], []]
+            self.closed = False
+
+        def next(self):
+            return self.pages.pop(0)
+
+        def close(self):
+            self.closed = True
+
+    class FakeClient:
+        def query_iterator(self, collection, filter=None, output_fields=None, batch_size=None):
+            captured["filter"] = filter
+            captured["iterator"] = FakeIterator()
+            return captured["iterator"]
+
+        def upsert(self, collection, data=None, partial_update=False):
+            captured["upserts"].append((data, partial_update))
+            return {"upsert_count": len(data)}
+
+    class FakeStore:
+        client = FakeClient()
+        _primary_field = "pk"
+
+    store.store = FakeStore()
+    monkeypatch.setattr(store, "connect", lambda: None)
+
+    updated = store.update_embeddings_metadata("bucket-a", "video-1", {"tags": ["x"]})
+
+    assert updated == 3
+    assert captured["filter"] == 'video_id == "video-1" and bucket_name == "bucket-a"'
+    assert captured["iterator"].closed
+    # Lists are kept as-is for Milvus; only pk + changed fields are sent.
+    assert captured["upserts"] == [
+        ([{"pk": 1, "tags": ["x"]}, {"pk": 2, "tags": ["x"]}], True),
+        ([{"pk": 3, "tags": ["x"]}], True),
+    ]
+
+
+def test_milvus_update_metadata_rejects_unsafe_identifiers(monkeypatch):
+    from src.core.vectorstores.milvus_store import MilvusVectorStore
+
+    store = MilvusVectorStore(uri="http://localhost:19530", collection_name="c")
+    monkeypatch.setattr(store, "connect", lambda: None)
+
+    with pytest.raises(ValueError):
+        store.update_embeddings_metadata("b", 'v" or "1"=="1', {"tags": ["x"]})
+
+
 # --------------------------- VDMS connection serialization -----------------
 def test_vdms_lock_is_reentrant():
     """Nested serialized calls on one thread must not self-deadlock.

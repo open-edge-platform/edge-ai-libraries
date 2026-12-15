@@ -222,6 +222,10 @@ by a separate `retriever-milvus` service.
    embeddings (vectors first) and then its object from storage;
    `DELETE /media/{bucket}` clears a whole bucket. Together these reach parity
    with the legacy `delete` / `delete_all` behavior.
+   `BaseVectorStore.update_embeddings_metadata(bucket_name, video_id, metadata)`
+   updates mutable metadata in place on both backends (VDMS `UpdateEntity` in
+   `langchain_id`-range batches, Milvus partial upsert) and backs
+   `PATCH /media/{bucket}/{video_id}` for editing a video's tags.
 
 4. **Image ingestion.** This dataprep now ingests **images** in addition to
    video and text/summary. Images can be supplied as a multipart binary

@@ -204,6 +204,86 @@ def test_update_unknown_stream_raises(manager):
         manager.update("nope", description="x")
 
 
+class TagRecordingStore:
+    """Vector store stand-in that records tag rewrites."""
+
+    def __init__(self) -> None:
+        self.updates: List[tuple] = []
+
+    def update_embeddings_metadata(self, bucket, video_id, metadata):
+        self.updates.append((bucket, video_id, metadata))
+        return 3
+
+
+@pytest.fixture
+def tag_store(monkeypatch):
+    store = TagRecordingStore()
+    monkeypatch.setattr("src.core.vectorstores.get_vector_store", lambda: store, raising=False)
+    return store
+
+
+@pytest.fixture
+def inline_manager():
+    FakeWorker.instances = []
+    yield LiveStreamManager(
+        InMemoryLiveStreamStore(), worker_factory=FakeWorker, background=lambda task: task()
+    )
+
+
+def test_tag_edit_rewrites_tags_on_already_indexed_embeddings(inline_manager, tag_store):
+    stream = inline_manager.create(stream_url=CREDENTIALED_URL, tags=["old"], start=False)
+
+    inline_manager.update(stream.stream_id, tags=["lobby", "entrance"])
+
+    assert tag_store.updates == [
+        (settings.LIVE_STREAM_BUCKET, stream.stream_id, {"tags": ["lobby", "entrance"]})
+    ]
+
+
+def test_tag_rewrite_waits_for_the_running_session_to_drain(inline_manager, tag_store):
+    stream = inline_manager.create(stream_url=CREDENTIALED_URL)
+    worker = FakeWorker.instances[0]
+    queued: List = []
+    # The session started before the edit keeps writing old tags until it ends.
+    worker.run_after_session = lambda callback: queued.append(callback) or True
+
+    inline_manager.update(stream.stream_id, tags=["lobby"])
+    assert tag_store.updates == []
+
+    queued[0]()
+    assert tag_store.updates == [
+        (settings.LIVE_STREAM_BUCKET, stream.stream_id, {"tags": ["lobby"]})
+    ]
+
+
+def test_tag_rewrite_applies_the_latest_tags_and_skips_unchanged_edits(inline_manager, tag_store):
+    stream = inline_manager.create(stream_url=CREDENTIALED_URL, tags=["a"], start=False)
+
+    inline_manager.update(stream.stream_id, tags=["a"])
+    assert tag_store.updates == []
+
+    inline_manager.update(stream.stream_id, tags=["b"])
+    inline_manager.get(stream.stream_id).tags = ["c"]  # A later edit landed first.
+    assert inline_manager.sync_indexed_tags(stream.stream_id) == 3
+    assert [u[2]["tags"] for u in tag_store.updates] == [["b"], ["c"]]
+
+
+def test_tag_rewrite_failure_does_not_fail_the_edit(inline_manager, monkeypatch):
+    class ExplodingStore:
+        def update_embeddings_metadata(self, *args):
+            raise RuntimeError("vdms down")
+
+    monkeypatch.setattr(
+        "src.core.vectorstores.get_vector_store", lambda: ExplodingStore(), raising=False
+    )
+    stream = inline_manager.create(stream_url=CREDENTIALED_URL, start=False)
+
+    updated = inline_manager.update(stream.stream_id, tags=["lobby"])
+
+    assert updated.tags == ["lobby"]
+    assert inline_manager.sync_indexed_tags(stream.stream_id) is None
+
+
 # --------------------------------------------------------------------------
 # Delete / purge
 # --------------------------------------------------------------------------
@@ -685,6 +765,38 @@ def test_worker_pause_is_not_reverted_to_running_while_the_session_drains(monkey
         while time.time() < deadline:
             assert worker.stream.state == LiveStreamStateEnum.paused
             time.sleep(0.02)
+    finally:
+        worker.stop(timeout=5)
+
+
+def test_worker_runs_after_session_callbacks_only_once_the_session_drained(monkeypatch):
+    monkeypatch.setattr(settings, "LIVE_RECONNECT_INTERVAL_SECONDS", 0.01)
+    running = threading.Event()
+    drained = threading.Event()
+
+    def pipeline(shutdown_event=None, **kwargs):
+        running.set()
+        shutdown_event.wait(timeout=5)
+        time.sleep(0.1)  # In-flight batches still being stored after the pause.
+        drained.set()
+        return {"stored_ids": [], "total_frames_processed": 1}
+
+    worker = _worker(pipeline)
+    monkeypatch.setattr(worker, "_record_telemetry", lambda *a, **k: None)
+    # No session yet: the caller must run the work itself.
+    assert worker.run_after_session(lambda: None) is False
+
+    ran_after_drain: List[bool] = []
+    worker.start()
+    try:
+        assert running.wait(timeout=5)
+        assert worker.run_after_session(lambda: ran_after_drain.append(drained.is_set()))
+
+        worker.pause()
+        deadline = time.time() + 5
+        while not ran_after_drain and time.time() < deadline:
+            time.sleep(0.02)
+        assert ran_after_drain == [True]
     finally:
         worker.stop(timeout=5)
 
