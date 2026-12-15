@@ -19,8 +19,18 @@ export enum SocketEvent {
 
   SEARCH_NOTIFICATION = 'socket.search.notification',
   SEARCH_UPDATE = 'socket.search.update',
+  SEARCH_REFRESHED = 'socket.search.refreshed',
 
   STREAMS_SYNC = 'socket.streams.sync',
+
+  VIDEOS_SYNC = 'socket.videos.sync',
+
+  TAGS_SYNC = 'socket.tags.sync',
+}
+
+export interface SocketVideosSyncPayload {
+  videoId: string;
+  action: 'updated' | 'deleted';
 }
 
 export interface SocketStateSyncPayload {

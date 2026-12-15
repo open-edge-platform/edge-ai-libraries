@@ -116,6 +116,9 @@
     "transformIgnorePatterns": [
       "node_modules/(?!srt-parser-2|typeorm|@nestjs/typeorm)"
     ],
+    "moduleNameMapper": {
+      "^uuid$": "<rootDir>/test/uuid-shim.js"
+    },
     "coverageDirectory": "./coverage",
     "testEnvironment": "node",
     "collectCoverageFrom": [

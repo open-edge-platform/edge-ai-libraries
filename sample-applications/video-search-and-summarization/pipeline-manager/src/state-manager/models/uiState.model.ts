@@ -46,6 +46,7 @@ export interface UIStateStatus {
 
 export interface UIState extends UIStateStatus {
   stateId: string;
+  createdAt?: string;
 
   chunks: UIChunk[];
   frames: UIFrame[];

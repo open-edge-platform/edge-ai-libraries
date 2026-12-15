@@ -195,6 +195,7 @@ export class UiService {
         chunks: [],
         frames: [],
         stateId: state.stateId,
+        createdAt: state.createdAt,
         title: state.title,
         userInputs: state.userInputs,
         frameSummaries: Object.values(state.frameSummaries).map((curr) => ({

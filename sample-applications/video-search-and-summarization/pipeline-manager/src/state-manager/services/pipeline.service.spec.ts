@@ -10,9 +10,12 @@ import { EvamService } from 'src/evam/services/evam.service';
 import { AudioService } from 'src/audio/services/audio.service';
 import { ChunkingService } from '../queues/chunking.service';
 import { AudioQueueService } from '../queues/audio-queue.service';
+import { VlmService } from 'src/language-model/services/vlm.service';
+import { LlmService } from 'src/language-model/services/llm.service';
 import { StateActionStatus } from '../models/state.model';
 import { PipelineEvents } from 'src/events/Pipeline.events';
 import { of } from 'rxjs';
+import { EVAMPipelines } from 'src/evam/models/evam.model';
 
 describe('PipelineService', () => {
   let service: PipelineService;
@@ -32,6 +35,7 @@ describe('PipelineService', () => {
     const mockStateService = {
       fetch: jest.fn(),
       updateChunkingStatus: jest.fn(),
+      updateVideoChunkingStatus: jest.fn(),
       updateDataStoreUploadStatus: jest.fn(),
       updateDatastoreVideoURI: jest.fn(),
       addEVAMInferenceConfig: jest.fn(),
@@ -85,6 +89,14 @@ describe('PipelineService', () => {
         { provide: AudioService, useValue: mockAudioService },
         { provide: ChunkingService, useValue: mockChunkingService },
         { provide: AudioQueueService, useValue: mockAudioQueueService },
+        {
+          provide: VlmService,
+          useValue: { serviceReady: false, getInferenceConfig: jest.fn() },
+        },
+        {
+          provide: LlmService,
+          useValue: { serviceReady: false, getInferenceConfig: jest.fn() },
+        },
       ],
     }).compile();
 
@@ -142,7 +154,12 @@ describe('PipelineService', () => {
 
       // Assert
       expect(evamService.isChunkingInProgress).toHaveBeenCalledTimes(2);
-      expect(audioQueueService.isAudioProcessing).toHaveBeenCalledTimes(1);
+      expect(audioQueueService.isAudioProcessing).toHaveBeenCalledTimes(2);
+      expect(stateService.updateVideoChunkingStatus).toHaveBeenCalledTimes(1);
+      expect(stateService.updateVideoChunkingStatus).toHaveBeenCalledWith(
+        'state-1',
+        StateActionStatus.COMPLETE,
+      );
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         PipelineEvents.CHUNKING_COMPLETE,
         ['state-1'],
@@ -199,7 +216,7 @@ describe('PipelineService', () => {
       },
       userInputs: { prompt: 'test prompt' },
       systemConfig: { 
-        evamPipeline: 'test-pipeline',
+        evamPipeline: EVAMPipelines.OBJECT_DETECTION,
         audioModel: 'test-audio-model'
       }
     };

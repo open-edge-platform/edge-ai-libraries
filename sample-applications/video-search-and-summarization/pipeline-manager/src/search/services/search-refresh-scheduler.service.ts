@@ -52,7 +52,7 @@ export class SearchRefreshSchedulerService
       return;
     }
 
-    if (!enabled) {
+    if (!enabled && !this.$config.canEnable()) {
       this.logger.log(
         'Watched-query auto refresh is disabled by configuration',
       );
@@ -82,6 +82,12 @@ export class SearchRefreshSchedulerService
    */
   async tick(): Promise<{ refreshed: number; changed: number } | null> {
     const config = this.$config.getConfig();
+
+    // Settings can switch refresh off at runtime; the timer keeps ticking so it
+    // can be switched back on without a restart.
+    if (!config.enabled) {
+      return null;
+    }
 
     if (this.cycleInFlight) {
       this.logger.debug('Skipping tick: a refresh cycle is still in flight');

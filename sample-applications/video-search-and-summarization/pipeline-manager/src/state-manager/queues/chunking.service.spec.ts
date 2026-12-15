@@ -89,6 +89,7 @@ describe('ChunkingService', () => {
 
     const featuresMock = {
       hasFeature: jest.fn().mockReturnValue(false),
+      embedsChunkCaptions: jest.fn().mockReturnValue(false),
     };
 
     const inferenceCountMock = {
@@ -572,7 +573,11 @@ describe('ChunkingService', () => {
       });
 
       expect(dataPrepShimService.createEmbeddingsFromSummary).toHaveBeenCalledWith(
-        expect.objectContaining({ video_id: 'video-1', video_start_time: 8 }),
+        expect.objectContaining({
+          video_id: 'video-1',
+          video_start_time: 0,
+          video_end_time: 8,
+        }),
       );
       expect(stateService.searchEmbeddingsCreated).toHaveBeenCalledWith(
         mockStateId,
@@ -581,6 +586,23 @@ describe('ChunkingService', () => {
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         VideoEvents.EMBEDDINGS_STATUS,
         { videoId: 'video-1', kind: 'textEmbeddings', created: true },
+      );
+    });
+
+    it('points later chunks at their own start time', () => {
+      stateService.fetch.mockReturnValue({
+        ...chunkState,
+        frames: { '2': { chunkId: '3' } },
+      } as any);
+
+      service.createChunkSearchEmbeddings({
+        stateId: mockStateId,
+        frameIds: mockFrameIds,
+        caption: 'A tram passes',
+      });
+
+      expect(dataPrepShimService.createEmbeddingsFromSummary).toHaveBeenCalledWith(
+        expect.objectContaining({ video_start_time: 16, video_end_time: 24 }),
       );
     });
 
@@ -601,5 +623,36 @@ describe('ChunkingService', () => {
         expect.anything(),
       );
     });
+  });
+
+  describe('caption completion', () => {
+    const complete = () =>
+      service['inferenceCompleteHandler']('A caption', mockStateId, [
+        { frameData: { frameId: '1' } as any, query: '', imageUrl: '' },
+      ]);
+
+    it.each([
+      [true, 'unified'],
+      [false, 'dual'],
+    ])(
+      'requests chunk-caption embeddings only when captions are indexed (%s, %s mode)',
+      (embeds) => {
+        featuresService.embedsChunkCaptions.mockReturnValue(embeds);
+
+        complete();
+
+        const requested = eventEmitter.emit.mock.calls.some(
+          ([event]) => event === PipelineEvents.CHUNK_SEARCH_EMBEDDINGS,
+        );
+        expect(requested).toBe(embeds);
+        expect(eventEmitter.emit).toHaveBeenCalledWith(
+          PipelineEvents.FRAME_CAPTION_COMPLETE,
+          expect.objectContaining({
+            stateId: mockStateId,
+            caption: 'A caption',
+          }),
+        );
+      },
+    );
   });
 });

@@ -17,6 +17,7 @@ describe('TagsController', () => {
       findOne: jest.fn(),
       update: jest.fn(),
       remove: jest.fn(),
+      notifyChanged: jest.fn(),
     };
 
     const tagsDbServiceMock = {
@@ -42,5 +43,22 @@ describe('TagsController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
+  });
+
+  describe('removeTag', () => {
+    it('tells clients to reload tags after a removal', async () => {
+      const removed = { dbId: 1, tag: 'old' } as never;
+      tagsDbService.remove.mockResolvedValue(removed);
+
+      await expect(controller.removeTag(1)).resolves.toBe(removed);
+      expect(tagsService.notifyChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not notify when the tag does not exist', async () => {
+      tagsDbService.remove.mockResolvedValue(null);
+
+      await expect(controller.removeTag(99)).resolves.toBeNull();
+      expect(tagsService.notifyChanged).not.toHaveBeenCalled();
+    });
   });
 });

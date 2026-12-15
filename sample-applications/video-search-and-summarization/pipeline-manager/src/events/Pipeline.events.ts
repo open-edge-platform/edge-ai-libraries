@@ -38,6 +38,8 @@ export enum SearchEvents {
 export enum StreamEvents {
   /** Payload: `string[]`, the union of tags on all registered live streams. */
   TAGS_SEEN = 'streams.tags.seen',
+  /** Payload: `string[]`, tags a stream lost (edited away or stream removed). */
+  TAGS_RELEASED = 'streams.tags.released',
 }
 
 export enum VideoEvents {
@@ -50,7 +52,7 @@ export enum VideoEvents {
  * - `searchEmbeddings`: frame/object embeddings from dataprep `/media/process`
  *   (`POST /videos/search-embeddings[-batch]`).
  * - `textEmbeddings`: chunk-caption embeddings from dataprep `/summary`,
- *   written by the summary pipeline when search is enabled.
+ *   written by the summary pipeline in unified mode only.
  */
 export type VideoEmbeddingKind = 'searchEmbeddings' | 'textEmbeddings';
 

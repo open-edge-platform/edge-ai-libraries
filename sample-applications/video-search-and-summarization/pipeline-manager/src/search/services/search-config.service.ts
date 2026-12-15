@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SettingsService } from 'src/settings/services/settings.service';
 
 export interface SearchConfig {
   /** Minimum peak score applied when a query does not set its own; 0 = off. */
@@ -23,17 +29,27 @@ export class SearchConfigService {
   private readonly logger = new Logger(SearchConfigService.name);
   private readonly minPeakScoreDefault: number;
 
-  constructor(private $config: ConfigService) {
+  constructor(
+    private $config: ConfigService,
+    @Optional() private $settings?: SettingsService,
+  ) {
     this.minPeakScoreDefault = this.readDefaultMinPeakScore();
     this.logger.log(`Default minimum peak score: ${this.minPeakScoreDefault}`);
+    this.$settings?.registerFactory(() => ({
+      searchMinPeakScore: this.minPeakScoreDefault,
+    }));
   }
 
   getConfig(): SearchConfig {
-    return { minPeakScoreDefault: this.minPeakScoreDefault };
+    return { minPeakScoreDefault: this.getDefaultMinPeakScore() };
   }
 
+  /** The environment default unless an operator saved a different one. */
   getDefaultMinPeakScore(): number {
-    return this.minPeakScoreDefault;
+    return (
+      this.$settings?.getOverride('searchMinPeakScore') ??
+      this.minPeakScoreDefault
+    );
   }
 
   static isValidMinPeakScore(value: unknown): value is number {
@@ -69,7 +85,7 @@ export class SearchConfigService {
         return candidate;
       }
     }
-    return this.minPeakScoreDefault;
+    return this.getDefaultMinPeakScore();
   }
 
   private readDefaultMinPeakScore(): number {

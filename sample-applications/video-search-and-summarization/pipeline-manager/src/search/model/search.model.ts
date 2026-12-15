@@ -101,6 +101,15 @@ export class RefetchBodyDTO {
     maximum: 1,
   })
   minPeakScore?: number;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Optional tag filter override. Replaces the tags saved on the query; ' +
+      'an empty array searches every video. Saved for later refetches.',
+    example: ['outdoor', 'daytime'],
+  })
+  tags?: string[];
 }
 
 export class WatchBodyDTO {
@@ -183,6 +192,8 @@ export interface BestFrameInfo {
    * 'segments/1790655530.mp4'. REQUIRED as `media_path` for live frames.
    */
   media_path?: string | null;
+  /** Camera name recorded when a live frame was indexed; null for uploads. */
+  stream_name?: string | null;
 }
 
 export interface SearchResult {
@@ -274,4 +285,10 @@ export interface SearchQuery {
   errorMessage?: string;
   lastRefreshedAt?: string | null;
   resultsFingerprint?: string | null;
+}
+
+/** Socket payload for a watched-query refresh that found no changes. */
+export interface SearchRefreshedPayload {
+  queryId: string;
+  lastRefreshedAt: string;
 }

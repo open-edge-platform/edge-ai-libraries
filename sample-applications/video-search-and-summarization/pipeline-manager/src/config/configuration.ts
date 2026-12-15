@@ -30,6 +30,9 @@ export default () => ({
     vsIndexName: process.env.VS_INDEX_NAME,
     // Default minimum peak (frame) similarity a search keeps; 0 disables it.
     minPeakScore: process.env.SEARCH_MIN_PEAK_SCORE,
+    // Informational only: shown on the Settings page's read-only Models tab.
+    embeddingModel: process.env.EMBEDDING_MODEL_NAME,
+    embeddingDevice: process.env.EMBEDDING_DEVICE,
     dataPrepTimeoutMs: process.env.SEARCH_DATAPREP_TIMEOUT_MS
       ? Number(process.env.SEARCH_DATAPREP_TIMEOUT_MS)
       : 30000,
@@ -87,7 +90,8 @@ export default () => ({
     refreshMs: Number(process.env.GEO_REFRESH_MS ?? 60000),
     timeoutMs: Number(process.env.GEO_TIMEOUT_MS ?? 3000),
   },
-  database: {    host: process.env.DB_HOST,
+  database: {
+    host: process.env.DB_HOST,
     port: process.env.DB_PORT,
     username: process.env.DB_USER,
     password: process.env.DB_PASSWORD,

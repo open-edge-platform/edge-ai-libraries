@@ -32,6 +32,10 @@ export class TagsController {
     if (!tagId) {
       throw new Error('Tag ID is required');
     }
-    return this.$tagsDB.remove(tagId);
+    const removed = await this.$tagsDB.remove(tagId);
+    if (removed) {
+      this.$tags.notifyChanged();
+    }
+    return removed;
   }
 }

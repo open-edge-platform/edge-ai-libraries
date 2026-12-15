@@ -16,7 +16,7 @@ import { from, Subscription } from 'rxjs';
 import { DatastoreService } from 'src/datastore/services/datastore.service';
 import { ConfigService } from '@nestjs/config';
 
-import { FeaturesEnum, FeaturesService } from 'src/features/features.service';
+import { FeaturesService } from 'src/features/features.service';
 import { InferenceCountService } from 'src/language-model/services/inference-count.service';
 import { State, StateActionStatus, StateChunkFrame } from '../models/state.model';
 import { TemplateService } from 'src/language-model/services/template.service';
@@ -325,7 +325,7 @@ export class ChunkingService {
       caption: res,
     };
 
-    if (this.$feature.hasFeature(FeaturesEnum.SEARCH)) {
+    if (this.$feature.embedsChunkCaptions()) {
       this.$emitter.emit(PipelineEvents.CHUNK_SEARCH_EMBEDDINGS, payload);
     }
     this.$emitter.emit(PipelineEvents.FRAME_CAPTION_COMPLETE, payload);
@@ -396,7 +396,8 @@ export class ChunkingService {
         return;
       }
 
-      const chunkStartTime = +midFrame.chunkId * chunkDuration;
+      // Chunk IDs are 1-based (see UiService.getUiChunk).
+      const chunkStartTime = Math.max(0, +midFrame.chunkId - 1) * chunkDuration;
       const chunkEndTime = chunkStartTime + chunkDuration;
 
       const embeddingDTO: DataPrepSummaryDTO = {

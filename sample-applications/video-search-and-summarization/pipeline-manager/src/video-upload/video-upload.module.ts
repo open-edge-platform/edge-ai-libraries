@@ -19,6 +19,8 @@ import { TagsController } from './controllers/tags.controller';
 import { TagsDbService } from './services/tags-db.service';
 import { TagEntity } from './models/tags.entity';
 import { DataPrepModule } from 'src/data-prep/data-prep.module';
+import { StreamsModule } from 'src/streams/streams.module';
+import { SettingsModule } from 'src/settings/settings.module';
 
 @Module({
   providers: [
@@ -38,6 +40,8 @@ import { DataPrepModule } from 'src/data-prep/data-prep.module';
     AudioModule,
     DatastoreModule,
     DataPrepModule,
+    StreamsModule,
+    SettingsModule,
     TypeOrmModule.forFeature([VideoEntity, TagEntity]),
     MulterModule.registerAsync({ useFactory: () => ({ dest: './data' }) }),
   ],

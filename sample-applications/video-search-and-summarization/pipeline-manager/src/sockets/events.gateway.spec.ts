@@ -3,6 +3,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { EventsGateway } from './events.gateway';
 import { UiService } from 'src/state-manager/services/ui.service';
+import { StreamPollerService } from 'src/streams/services/stream-poller.service';
 import { Server, Socket } from 'socket.io';
 import {
   SocketEvent,
@@ -112,6 +113,10 @@ describe('EventsGateway', () => {
         {
           provide: UiService,
           useValue: mockUiService,
+        },
+        {
+          provide: StreamPollerService,
+          useValue: { addSubscriber: jest.fn(), removeSubscriber: jest.fn() },
         },
       ],
     }).compile();

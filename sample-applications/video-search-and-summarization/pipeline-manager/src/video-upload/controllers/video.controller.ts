@@ -38,7 +38,9 @@ import {
 } from '@nestjs/swagger';
 import { VideoDTOSwagger } from '../models/video.swagger';
 import { FEATURE_STATE } from '../../features/features.model';
+import { mapDataPrepError } from '../../data-prep/data-prep-error';
 import { VideoValidatorService } from '../services/video-validator.service';
+import { VIDEO_NAME_MAX_LENGTH } from '../../video-management/models/video-management.model';
 
 @ApiTags('Video')
 @Controller('videos')
@@ -72,7 +74,14 @@ export class VideoController {
       );
     }
 
-    const parsedObject: VideoDTO = { name: file.filename, tagsArray: [] };
+    // Keep a human-readable name; fall back to the uploaded file's name rather than multer's random one.
+    const requestedName =
+      typeof reqBody.name === 'string' ? reqBody.name.trim() : '';
+    const name = (requestedName || file.originalname || file.filename).slice(
+      0,
+      VIDEO_NAME_MAX_LENGTH,
+    );
+    const parsedObject: VideoDTO = { name, tagsArray: [] };
 
     if (reqBody.tags) {
       parsedObject.tagsArray = reqBody.tags
@@ -293,7 +302,7 @@ export class VideoController {
     try {
       return await this.$video.createSearchEmbeddingsBatch(videoIds, tagsArray);
     } catch (error) {
-      throw this.mapDataPrepError(error, 'submit batch embeddings job');
+      throw mapDataPrepError(error, 'submit batch embeddings job');
     }
   }
 
@@ -313,34 +322,7 @@ export class VideoController {
     try {
       return await this.$video.getSearchEmbeddingsJobStatus(params.jobId);
     } catch (error) {
-      throw this.mapDataPrepError(error, 'poll batch embeddings job');
+      throw mapDataPrepError(error, 'poll batch embeddings job');
     }
-  }
-
-  // Translate a data-prep Axios failure into an appropriate HTTP error so the
-  // UI can distinguish a timeout from a backend failure.
-  private mapDataPrepError(error: unknown, action: string): Error {
-    if (error instanceof AxiosError) {
-      const isTimeout =
-        error.code === 'ECONNABORTED' || /timeout/i.test(error.message);
-      const upstreamMessage =
-        (error.response?.data as { message?: string; detail?: string } | undefined)
-          ?.message ||
-        (error.response?.data as { detail?: string } | undefined)?.detail ||
-        error.message;
-
-      if (error.response?.status === 404) {
-        return new NotFoundException(upstreamMessage);
-      }
-
-      Logger.error(`Data-prep request failed (${action}): ${upstreamMessage}`);
-
-      if (isTimeout) {
-        return new RequestTimeoutException(`Timed out while trying to ${action}`);
-      }
-
-      return new BadGatewayException(`Data-prep failed to ${action}: ${upstreamMessage}`);
-    }
-    return error instanceof Error ? error : new Error(String(error));
   }
 }

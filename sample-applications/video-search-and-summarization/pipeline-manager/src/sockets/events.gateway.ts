@@ -18,9 +18,13 @@ import {
   SocketEvent,
   SocketFrameSummarySyncDTO,
   SocketStateSyncPayload,
+  SocketVideosSyncPayload,
 } from 'src/events/socket.events';
 import { SearchEntity } from 'src/search/model/search.entity';
-import { SearchQuery } from 'src/search/model/search.model';
+import {
+  SearchQuery,
+  SearchRefreshedPayload,
+} from 'src/search/model/search.model';
 import { UiService } from 'src/state-manager/services/ui.service';
 import { LiveStreamInfo } from 'src/streams/models/stream.model';
 import { StreamPollerService } from 'src/streams/services/stream-poller.service';
@@ -63,6 +67,12 @@ export class EventsGateway implements OnGatewayDisconnect {
   searchUpdate(payload: SearchQuery) {
     this.logger.log(`Emitting search:update for queryId=${payload.queryId}`);
     this.server.emit('search:update', payload);
+  }
+
+  /** A watched query re-ran with unchanged results: only its timestamp moved. */
+  @OnEvent(SocketEvent.SEARCH_REFRESHED)
+  searchRefreshed(payload: SearchRefreshedPayload) {
+    this.server.emit('search:refreshed', payload);
   }
 
   @OnEvent(SocketEvent.STATE_SYNC)
@@ -140,13 +150,25 @@ export class EventsGateway implements OnGatewayDisconnect {
     await client.join(roomName);
   }
 
+  // Tells every client the video library changed so open lists refresh.
+  @OnEvent(SocketEvent.VIDEOS_SYNC)
+  videosSync(payload: SocketVideosSyncPayload) {
+    this.server.emit('videos:sync', payload);
+  }
+
+  // Tells every client the tag list changed so tag pickers reload it.
+  @OnEvent(SocketEvent.TAGS_SYNC)
+  tagsSync() {
+    this.server.emit('tags:sync');
+  }
+
   // -- Live streams --------------------------------------------------------
 
   /**
    * Broadcast live-stream state to viewers only.
    *
    * Scoped to the room rather than `server.emit` so deployments that never
-   * open the Live Streams modal - and Live Video Search, which shares this
+   * open the Live streams tab - and Live Video Search, which shares this
    * image - receive nothing.
    */
   @OnEvent(SocketEvent.STREAMS_SYNC)
