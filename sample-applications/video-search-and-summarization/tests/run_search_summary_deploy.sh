@@ -64,6 +64,30 @@ collect_failure_logs() {
   echo "Container failure logs saved to ${tar_file}" >&2
 }
 
+# Device/accelerator settings from .env must win over stale shell exports
+# (scripts/vss.sh otherwise keeps an already-exported value), so a leftover
+# GPU/NPU export cannot silently change a CPU-configured deployment.
+ENV_FILE_PATH="${ENV_FILE:-${APP_DIR}/.env}"
+DEVICE_VARS=(
+  VLM_TARGET_DEVICE LLM_TARGET_DEVICE EMBEDDING_DEVICE DATAPREP_EMBEDDING_DEVICE
+  DATAPREP_DETECTION_DEVICE MME_EMBEDDING_DEVICE EVAM_DEVICE ASR_DEVICE
+  ENABLE_EMBEDDING_GPU ENABLE_VLLM_GPU
+)
+
+apply_env_file_device_overrides() {
+  local var value
+  [ -f "${ENV_FILE_PATH}" ] || return 0
+  for var in "${DEVICE_VARS[@]}"; do
+    value="$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?${var}[[:space:]]*=[[:space:]]*//p" "${ENV_FILE_PATH}" \
+      | tail -n1 | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+    if [ -n "${value}" ]; then
+      export "${var}=${value}"
+    else
+      unset "${var}"
+    fi
+  done
+}
+
 for step in "${STEPS[@]}"; do
   echo "=============================================================="
   echo ">>> make ${step}"
@@ -71,6 +95,10 @@ for step in "${STEPS[@]}"; do
   if ! make "${step}"; then
     collect_failure_logs "${step}"
     exit 1
+  fi
+  # .env is created by init-env, so apply the overrides once right after it.
+  if [ "${step}" = "init-env" ]; then
+    apply_env_file_device_overrides
   fi
 done
 
