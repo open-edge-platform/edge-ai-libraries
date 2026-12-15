@@ -50,3 +50,11 @@ spec:
               value: "{{ .Values.feature.map }}"
             - name: APP_MAP_TILE_URL
               value: "{{ .Values.mapTileUrl }}"
+            - name: APP_METRICS_FEATURE
+              value: "{{ ternary "FEATURE_ON" "FEATURE_OFF" (default false (.Values.global.metricsManager).enabled) }}"
+            - name: APP_UI_SUBTITLE
+              value: {{ .Values.subtitle | quote }}
+            - name: APP_UI_VERSION
+              value: {{ .Values.appVersion | quote }}
+            - name: APP_DOCS_VERSION
+              value: {{ .Values.docsVersion | quote }}

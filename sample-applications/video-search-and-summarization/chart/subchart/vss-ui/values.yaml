@@ -31,3 +31,10 @@ feature:
 
 # Geo Spatial Map View tile server; locations come from pipeline-manager (pipelinemanager.geo).
 mapTileUrl: "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+
+# Branding and help links. Empty keeps the defaults: "Open Edge Platform", the
+# version the UI was built with, and the latest ("dev") documentation.
+subtitle: ""
+appVersion: ""
+# Documentation release for the help links, e.g. "2026.1".
+docsVersion: ""

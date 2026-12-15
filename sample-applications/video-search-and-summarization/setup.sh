@@ -584,6 +584,8 @@ export CONFIG_SOCKET_APPEND=${CONFIG_SOCKET_APPEND} # Set this to CONFIG_ON in y
 
 # Metrics Manager toggle for search (disabled by default)
 export ENABLE_METRICS_MANAGER=${ENABLE_METRICS_MANAGER:-false}
+# Set by mode below; tells the UI whether to probe Metrics Manager.
+export UI_METRICS_FEATURE=FEATURE_OFF
 
 # Object detection model (ultralytics hub id)   
 export OD_MODEL_NAME=${OD_MODEL_NAME}
@@ -1537,6 +1539,7 @@ if [ "$1" = "--summary" ] || [ "$1" = "--search" ] || [ "$1" = "--dual" ] || [ "
         case "$APP_COMPOSE_FILE" in
             *docker/compose.search.yaml*)
                 APP_COMPOSE_FILE="$APP_COMPOSE_FILE -f docker/compose.metrics-manager.yaml"
+                export UI_METRICS_FEATURE=FEATURE_ON
                 echo -e  "[metrics-manager] ${GREEN}Metrics Manager enabled ${NC}"
                 ;;
             *)
