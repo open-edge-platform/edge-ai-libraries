@@ -140,16 +140,12 @@ file-write limit in both host and OpenShell deployments.
 | Project context checks | Enabled by Hermes for supported project context files. | Blocks known suspicious patterns in files such as `AGENTS.md` before loading them. |
 | Web URL checks | Enabled by Hermes defaults for supported fetches. | Blocks private and other restricted destinations; local browsers and shell commands have different behavior. |
 | MCP environment filtering | Enabled by Hermes for MCP subprocesses. | Limits inherited environment variables; explicitly configured values can still be passed. |
-| File-write limit | In host mode, AHI sets `HERMES_WRITE_SAFE_ROOT` to the user's home directory when unset. For new OpenShell sandboxes, AHI sets it to `/sandbox`. Existing host settings are preserved. | Normally limits the `write_file` and `patch` tools to the configured directory. |
-
-On the host, the home-directory default allows file-tool writes within the
-user's home, including Hermes state, but blocks writes outside it. Projects
-outside the home directory need an appropriate write-root configuration.
+| File-write limit | By default, AHI uses the user's home directory (`$HOME`) on the host and `/sandbox` in a new OpenShell sandbox. | Normally limits the `write_file` and `patch` tools to files inside that directory. |
 
 These safeguards reduce risk but do not prevent every unsafe action or prompt
-injection. The file-write limit does not restrict reads, shell commands, or
-plugins. When OpenShell is selected, it adds a separate filesystem and network
-isolation layer around Hermes; filesystem enforcement depends on host support.
+injection. The file-write limit applies only to Hermes file tools; it does not
+restrict reads, shell commands, or plugins. OpenShell adds a separate filesystem
+and network isolation layer; filesystem enforcement depends on host support.
 See the [Hermes security guide](https://github.com/NousResearch/hermes-agent/blob/2bd378ed1b8d6bf2192cb26e0a55ff3091e6bd19/website/docs/user-guide/security.md).
 
 In testing with Hermes 0.23.0 and OpenShell 0.1.5, Hermes's fallback for
