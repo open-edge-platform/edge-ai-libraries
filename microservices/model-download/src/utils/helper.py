@@ -130,12 +130,30 @@ def parse_bool(value: Any, ignore_empty: bool = False) -> bool:
 NUMERIC_TOLERANCE = 1e-9
 
 
+def _validate_bound(name: str, bound: Any, minimum: float, maximum: Optional[float], integer: bool) -> Any:
+    """Return ``bound`` (whole-number floats become ints when ``integer``) or raise ValueError."""
+    if integer and isinstance(bound, float) and bound.is_integer():
+        bound = int(bound)
+    try:
+        valid = (not isinstance(bound, bool)
+                 and isinstance(bound, int if integer else (int, float))
+                 and math.isfinite(bound)
+                 and bound >= minimum
+                 and (maximum is None or bound <= maximum))
+    except OverflowError:  # ints too large to convert to float
+        valid = False
+    if not valid:
+        limit = f"between {minimum} and {maximum}" if maximum is not None else f"greater than or equal to {minimum}"
+        raise ValueError(f"{name} must be {'an integer' if integer else 'a number'} {limit}.")
+    return bound
+
+
 def parse_numeric_range(name: str, value: Any, minimum: float, maximum: Optional[float] = None,
                         integer: bool = False) -> Optional[Tuple[Optional[float], Optional[float]]]:
     """Parse a number or {"min", "max"} filter into inclusive (min, max) bounds.
 
     Every given bound must be finite and within ``minimum``..``maximum`` (no upper limit when
-    ``maximum`` is None); ``integer=True`` also rejects fractional values.
+    ``maximum`` is None); ``integer=True`` accepts whole numbers (including floats like 5.0) and rejects fractional values.
     """
     if value is None:
         return None
@@ -145,21 +163,11 @@ def parse_numeric_range(name: str, value: Any, minimum: float, maximum: Optional
         low, high = value.get("min"), value.get("max")
     else:
         low = high = value
-    given = [bound for bound in (low, high) if bound is not None]
-    if not given:
+    if low is None and high is None:
         raise ValueError(f"{name} range needs 'min' and/or 'max'.")
-    for bound in given:
-        if (
-            isinstance(bound, bool)
-            or not isinstance(bound, int if integer else (int, float))
-            or not math.isfinite(bound)
-            or bound < minimum
-            or (maximum is not None and bound > maximum)
-        ):
-            limit = (f"between {minimum} and {maximum}" if maximum is not None
-                     else f"greater than or equal to {minimum}")
-            raise ValueError(f"{name} must be a finite {'integer' if integer else 'number'} {limit}.")
-    if len(given) == 2 and low > high:
+    low, high = (None if bound is None else _validate_bound(name, bound, minimum, maximum, integer)
+                 for bound in (low, high))
+    if low is not None and high is not None and low > high:
         raise ValueError(f"{name} 'min' must not be greater than 'max'.")
     return low, high
 

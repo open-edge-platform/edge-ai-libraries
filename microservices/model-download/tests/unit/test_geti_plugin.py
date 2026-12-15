@@ -173,7 +173,8 @@ def filter_catalog(monkeypatch):
     models = [
         {"id": "cpu-model", "name": "Cpu Model",
          "training_info": {"status": "successful", "device": {"type": "cpu", "name": "CPU"}},
-         "variants": [variant("cpu-ov", "openvino", "fp16", 1000, 0.5, 0.6)]},
+         "variants": [variant("cpu-ov", "openvino", "fp16", 1000, 0.5, 0.6),
+                      variant("cpu-zero", "openvino", "int8", 0, None, None)]},
         {"id": "gpu-model", "name": "Gpu Model",
          "training_info": {"status": "successful", "device": {"type": "cuda", "name": "Tesla V100"}},
          "variants": [variant("gpu-pt", "pytorch", "fp32", 5000, None, 0.9),
@@ -220,12 +221,30 @@ async def test_list_models_filters_variants_by_weights_size_range(filter_catalog
 
 
 @pytest.mark.asyncio
-async def test_list_models_filters_exact_weights_size(filter_catalog):
+@pytest.mark.parametrize("size", [5000, 5000.0])
+async def test_list_models_filters_exact_weights_size(filter_catalog, size):
     plugin, session = filter_catalog
 
-    result = await plugin._list_models_async(session, {"weights_size": 5000})
+    result = await plugin._list_models_async(session, {"weights_size": size})
 
     assert listed_variants(result) == {"gpu-model": ["gpu-pt"]}
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [2000, 2000.0, 2e3])
+async def test_list_models_accepts_whole_number_float_weights_size(filter_catalog, size):
+    plugin, session = filter_catalog
+
+    result = await plugin._list_models_async(session, {"weights_size": size})
+
+    assert listed_variants(result) == {"gpu-model": ["gpu-ov"]}
+
+@pytest.mark.asyncio
+async def test_list_models_filters_zero_weights_size(filter_catalog):
+    plugin, session = filter_catalog
+
+    result = await plugin._list_models_async(session, {"weights_size": 0})
+
+    assert listed_variants(result) == {"cpu-model": ["cpu-zero"]}
 
 
 @pytest.mark.asyncio
@@ -264,19 +283,20 @@ async def test_list_models_combines_numeric_filters(filter_catalog):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("filter_name,value,message", [
-    ("training_device", "gpu", "training_device must be one of"),
+    ("training_device", "gpu", "Use 'xpu' for Intel GPUs or 'cuda' for NVIDIA GPUs"),
     ("training_device", ["cpu"], "training_device must be one of"),
-    ("weights_size", 0, "weights_size must be a finite integer greater than or equal to 1"),
-    ("weights_size", -5, "weights_size must be a finite integer greater than or equal to 1"),
-    ("weights_size", 1500.5, "weights_size must be a finite integer"),
-    ("weights_size", True, "weights_size must be a finite integer"),
-    ("weights_size", "10", "weights_size must be a finite integer"),
+    ("weights_size", -5, "weights_size must be an integer greater than or equal to 0"),
+    ("weights_size", 1500.5, "weights_size must be an integer greater than or equal to 0"),
+    ("weights_size", True, "weights_size must be an integer greater than or equal to 0"),
+    ("weights_size", float("inf"), "weights_size must be an integer greater than or equal to 0"),
+    ("weights_size", "10", "weights_size must be an integer greater than or equal to 0"),
     ("weights_size", {"min": 5, "max": 1}, "'min' must not be greater than 'max'"),
+    ("weights_size", 10**400, "weights_size must be an integer greater than or equal to 0"),
     ("weights_size", {}, "needs 'min' and/or 'max'"),
     ("optimal_confidence_threshold", 1.5, "between 0 and 1"),
     ("optimal_confidence_threshold", {"min": -0.1}, "between 0 and 1"),
     ("primary_metric", {"name": "mAP@0.5", "min": 0.7}, "accepts only 'min' and 'max'"),
-    ("primary_metric", float("nan"), "primary_metric must be a finite number"),
+    ("primary_metric", float("nan"), "primary_metric must be a number between 0 and 1"),
 ])
 async def test_list_models_rejects_invalid_new_filters(filter_catalog, filter_name, value, message):
     plugin, session = filter_catalog

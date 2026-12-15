@@ -604,8 +604,8 @@ paths:
         status case-insensitively (for example, `successful`, `failed`, or
         `in_progress`). Omit it or pass null to include all statuses.
         `training_device` takes `cpu`, `xpu` (Intel XPU, for example Intel GPUs),
-        or `cuda` (NVIDIA GPU), case-insensitive, and excludes models with no recorded device. `weights_size` (positive whole
-        number of bytes, minimum 1), `optimal_confidence_threshold` (0 to 1), and `primary_metric`
+        or `cuda` (NVIDIA GPU), case-insensitive, and excludes models with no recorded device. `weights_size` (whole
+        number of bytes, minimum 0; Geti reports 0 when the size is unknown), `optimal_confidence_threshold` (0 to 1), and `primary_metric`
         (0 to 1, the value of the variant's primary metric) each take a number or
         a range object such as `{"min": 0.7, "max": 0.9}`; `min` and `max` are
         inclusive and optional. These three filter variants: non-matching

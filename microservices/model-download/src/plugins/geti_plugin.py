@@ -315,7 +315,7 @@ class GetiPlugin(ModelDownloadPlugin):
                 )
             requested_training_device = requested_training_device.strip().lower()
         variant_ranges = [(bounds, getter) for bounds, getter in (
-            (parse_numeric_range("weights_size", filters.get("weights_size"), minimum=1, integer=True),
+            (parse_numeric_range("weights_size", filters.get("weights_size"), minimum=0, integer=True),
              lambda item: item["weights_size"]),
             (parse_numeric_range(
                 "optimal_confidence_threshold", filters.get("optimal_confidence_threshold"), minimum=0, maximum=1),
