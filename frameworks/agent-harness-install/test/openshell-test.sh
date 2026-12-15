@@ -472,6 +472,11 @@ JS
     ! grep -Fq 'FF_INMEM_CORE=' "$TEST_ROOT/sandbox-create-args"
     ! grep -Fq 'PYTHON_GRPC_BIND_HOST=' "$TEST_ROOT/sandbox-create-args"
   fi
+  if [[ "$HARNESS_AGENT" == hermes ]]; then
+    grep -Fxq 'HERMES_WRITE_SAFE_ROOT=/sandbox' "$TEST_ROOT/sandbox-create-args"
+  else
+    ! grep -Fq 'HERMES_WRITE_SAFE_ROOT=' "$TEST_ROOT/sandbox-create-args"
+  fi
 }
 profile_invalid() {
   write_profile "$1"
@@ -720,6 +725,7 @@ run_case 'saved workspace overrides caller defaults for OpenShell commands' prof
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
 run_case 'new ownership profiles persist the selected workspace' profile_creation_persists_workspace
 run_case 'Deep Agents Code sandbox uses Python in-memory runtime and native loopback' profile_creation_persists_workspace deepagents-code
+run_case 'Hermes sandbox limits file writes to its workspace' profile_creation_persists_workspace hermes
 # Each test gets a subshell, but fixtures on disk must also be reset between cases.
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
 run_case 'missing profile rejected' profile_missing

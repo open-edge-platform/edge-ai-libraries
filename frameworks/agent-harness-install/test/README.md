@@ -109,13 +109,14 @@ The pinned Buildx/build-push actions import/export a GHA layer cache scoped to
 the gate is not path-skipped or downgraded. This reduces repeated downloads but
 does not eliminate cold-build network or runner-disk requirements.
 
-The gate runs all twelve model-default cases with `HARNESS_TEST_REQUIRE_HERMES=1`.
+The gate runs all thirteen model-default cases with `HARNESS_TEST_REQUIRE_HERMES=1`.
 Missing Hermes fails instead of skipping. The shared TAP parser requires a
 complete, nonempty report with passing tests, zero failures and zero skips;
 empty/truncated reports and summary-only text cannot satisfy the gate.
-The two Hermes-specific cases exercise actual YAML serialization, provider
+The three Hermes-specific cases exercise actual YAML serialization, provider
 normalization into request overrides, preservation of user overrides, and
-configuration changes on reapplication/model switching.
+configuration changes on reapplication/model switching. They also check the
+pinned Hermes file, command, URL, and context guards.
 
 Tests run as the image's unprivileged user in a disposable container with no
 network, a writable temporary filesystem, no Linux capabilities, and only the
@@ -130,7 +131,7 @@ lifecycle acceptance. Its result is reported separately from the required static
 
 ### Installer runtime regression
 
-The offline job runs `bash test/installer-runtime-test.sh`. Its 57 cases
+The offline job runs `bash test/installer-runtime-test.sh`. Its 66 cases
 execute production functions with disposable HOME/TMPDIR directories, a local
 Git fixture and command doubles. It never invokes real Docker, sudo, OpenShell,
 downloads or agent installation.
@@ -144,6 +145,7 @@ downloads or agent installation.
 | Configuration publication | Real Node config generation plus injected generation and rename failures for add/remove; errors propagate, original config survives, temporary files are removed |
 | Optional npm query | Missing/failed version queries use the fallback; a valid version enables the required install flag; installation is a command double |
 | OpenClaw security defaults | Enable unset loop-detection and workspace-only settings, require a localhost Gateway binding, preserve explicit choices, handle concurrent changes, and stop onboarding on configuration failure |
+| Hermes host write root | Set and verify the default when unset, preserve existing values, and stop onboarding on invalid paths or configuration failures |
 | Hermes staging | Actual startup script stages config in the child, preserves the parent's environment, removes staged files, and preserves live config on injected staging failure |
 | Registry listing and installer retry | Registry listing verifies its JavaScript argument; a fixture installer exercises child Bash arguments, transient failure status and retry |
 

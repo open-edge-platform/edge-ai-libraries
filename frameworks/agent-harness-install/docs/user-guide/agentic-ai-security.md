@@ -25,7 +25,7 @@ selected agent. OpenShell can add a separate sandbox boundary around the agent.
 
 | Feature | Scope | Status |
 | --- | --- | --- |
-| [Built-in Harness Safeguards](#built-in-harness-safeguards) | Security safeguards provided by the selected agent | OpenClaw safeguards are documented below; Hermes and Deep Agents Code safeguards are not yet documented in this guide |
+| [Built-in Harness Safeguards](#built-in-harness-safeguards) | Security safeguards provided by the selected agent | OpenClaw and Hermes safeguards are documented below; Deep Agents Code safeguards are not yet documented in this guide |
 | [Agent Sandboxing](./agentic-ai-security/agent-sandboxing.md) | Run OpenClaw, Hermes, or Deep Agents Code in an OpenShell sandbox with restricted filesystem and network access | Available; OpenShell 0.1.5 on Linux with Docker |
 
 ### Built-in Harness Safeguards
@@ -129,7 +129,33 @@ openshell sandbox exec --name YOUR_SANDBOX_NAME --no-tty --no-login-shell \
 
 #### Built-in Hermes Safeguards
 
-Hermes safeguards and their enablement status in AHI are not yet documented in this guide.
+Hermes provides built-in safeguards in both host and OpenShell deployments.
+Their behavior depends on the Hermes version and configuration. AHI adds a
+file-write limit in both host and OpenShell deployments.
+
+| Safeguard | AHI status | Security value |
+| --- | --- | --- |
+| Dangerous-command checks | Enabled by Hermes defaults. Approval settings can change the behavior. | Flags recognized risky commands for approval or denial; some destructive patterns are blocked. |
+| Sensitive-file protection | Enabled by Hermes defaults for its file tools. | Blocks direct file-tool reads of recognized credential files and some writes to protected paths. |
+| Project context checks | Enabled by Hermes for supported project context files. | Blocks known suspicious patterns in files such as `AGENTS.md` before loading them. |
+| Web URL checks | Enabled by Hermes defaults for supported fetches. | Blocks private and other restricted destinations; local browsers and shell commands have different behavior. |
+| MCP environment filtering | Enabled by Hermes for MCP subprocesses. | Limits inherited environment variables; explicitly configured values can still be passed. |
+| File-write limit | In host mode, AHI sets `HERMES_WRITE_SAFE_ROOT` to the user's home directory when unset. For new OpenShell sandboxes, AHI sets it to `/sandbox`. Existing host settings are preserved. | Normally limits the `write_file` and `patch` tools to the configured directory. |
+
+On the host, the home-directory default allows file-tool writes within the
+user's home, including Hermes state, but blocks writes outside it. Projects
+outside the home directory need an appropriate write-root configuration.
+
+These safeguards reduce risk but do not prevent every unsafe action or prompt
+injection. The file-write limit does not restrict reads, shell commands, or
+plugins. When OpenShell is selected, it adds a separate filesystem and network
+isolation layer around Hermes; filesystem enforcement depends on host support.
+See the [Hermes security guide](https://github.com/NousResearch/hermes-agent/blob/2bd378ed1b8d6bf2192cb26e0a55ff3091e6bd19/website/docs/user-guide/security.md).
+
+In testing with Hermes 0.23.0 and OpenShell 0.1.5, Hermes's fallback for
+cleaning up child processes after an unexpected exit could not start because
+process-group checks were denied. If Hermes exits unexpectedly, check for
+remaining processes or stop the sandbox.
 
 #### Built-in Deep Agents Code Safeguards
 

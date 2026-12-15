@@ -663,6 +663,30 @@ so its requests will fail with 'Unknown model'. Fix it with:
   hermes config set model.default ${model}"
 }
 
+configure_hermes_host_write_root() {
+  local cli_bin="$1" current root
+  if current="$("$cli_bin" config get HERMES_WRITE_SAFE_ROOT --json 2>&1)"; then
+    return 0
+  fi
+  if [[ "$current" != *'Config key not set: HERMES_WRITE_SAFE_ROOT'* ]]; then
+    warn "Could not read the Hermes file-write setting. Check the Hermes configuration, then re-run ./install.sh onboard."
+    return 1
+  fi
+  if ! root="$(cd -- "$HOME" && pwd -P)" || [[ "$root" == / || "$root" == *:* || "$root" =~ [[:cntrl:]] ]]; then
+    warn "Could not choose a safe Hermes file-write root from the home directory."
+    return 1
+  fi
+  if ! "$cli_bin" config set HERMES_WRITE_SAFE_ROOT "$root" >/dev/null 2>&1; then
+    warn "Could not configure the Hermes file-write root. Check the Hermes configuration, then re-run ./install.sh onboard."
+    return 1
+  fi
+  if ! current="$("$cli_bin" config get HERMES_WRITE_SAFE_ROOT --json --raw 2>/dev/null)" ||
+     ! node -e 'try { if (JSON.parse(process.argv[1]) !== process.argv[2]) process.exit(1); } catch { process.exit(1); }' "$current" "$root"; then
+    warn "Could not verify the Hermes file-write root. Check the Hermes configuration, then re-run ./install.sh onboard."
+    return 1
+  fi
+}
+
 # run_agent_onboard — wires the installed agent to HARNESS_LLM_ENDPOINT and
 # verifies it runs.
 run_agent_onboard() {
@@ -750,7 +774,8 @@ manually instead: openclaw config set models.providers.ovms '{\"baseUrl\":\"${en
 Behind a proxy, also run it as: env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY dcode …"
       ;;
     hermes)
-      command_exists "$cli_bin" || warn "'${cli_bin}' was not found on PATH after install."
+      command_exists "$cli_bin" || error "'${cli_bin}' was not found on PATH after install."
+      configure_hermes_host_write_root "$cli_bin" || return 1
       info "Hermes is installed. Its own config lives at $(hermes_config_path).
 Point it at ${endpoint} with:
   hermes config set model.provider custom

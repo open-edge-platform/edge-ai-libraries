@@ -327,6 +327,58 @@ openclaw_workspace_onboard_failure() {
   [[ ! -e "$HOME/provider-configured" ]]
 }
 
+hermes_host_safe_root() {
+  local mode="$1"
+  fixture
+  unset HERMES_WRITE_SAFE_ROOT
+  [[ "$mode" != invalid_home ]] || HOME=/
+  hermes() {
+    case "$1 $2" in
+      'config get')
+        printf 'get\n' >>"$ACTIONS"
+        case "$mode" in
+          existing) printf '"existing"\n' ;;
+          empty) printf '""\n' ;;
+          unset|set_noop) if [[ -f "$HOME/set-done" ]]; then printf '"%s"\n' "$HOME"; else printf 'Config key not set: HERMES_WRITE_SAFE_ROOT\n' >&2; return 1; fi ;;
+          set_wrong) if [[ -f "$HOME/set-done" ]]; then printf '"/different-root"\n'; else printf 'Config key not set: HERMES_WRITE_SAFE_ROOT\n' >&2; return 1; fi ;;
+          invalid_home) printf 'Config key not set: HERMES_WRITE_SAFE_ROOT\n' >&2; return 1 ;;
+          set_failure) printf 'Config key not set: HERMES_WRITE_SAFE_ROOT\n' >&2; return 1 ;;
+          read_failure) printf 'Could not read configuration\n' >&2; return 1 ;;
+        esac ;;
+      'config set')
+        printf 'set %s\n' "$*" >>"$ACTIONS"
+        [[ "$mode" != set_noop ]] || return 0
+        [[ "$mode" == unset || "$mode" == set_wrong ]] || return 1
+        touch "$HOME/set-done" ;;
+      *) return 98 ;;
+    esac
+  }
+  case "$mode" in
+    read_failure|set_failure|set_noop|set_wrong|invalid_home) expect_failure 'Hermes.*write' configure_hermes_host_write_root hermes ;;
+    *) configure_hermes_host_write_root hermes ;;
+  esac
+  case "$mode" in
+    unset|set_failure|set_noop|set_wrong) grep -Fxq "set config set HERMES_WRITE_SAFE_ROOT $HOME" "$ACTIONS" ;;
+    *) refute grep -q '^set ' "$ACTIONS" ;;
+  esac
+}
+
+hermes_host_onboard_failure() {
+  fixture
+  HARNESS_AGENT=hermes
+  export HARNESS_LLM_ENDPOINT=http://127.0.0.1:8010/v1
+  export HARNESS_LLM_MODEL=fixture-model
+  command_exists() { return 0; }
+  resolve_onboarding_model_hint() { printf 'fixture-model'; }
+  configure_hermes_host_write_root() {
+    printf 'fixture Hermes write-root failure\n' >&2
+    return 1
+  }
+  warn_if_hermes_model_mismatch() { touch "$HOME/model-check-ran"; }
+  expect_failure 'fixture Hermes write-root failure' run_agent_onboard
+  [[ ! -e "$HOME/model-check-ran" ]]
+}
+
 hermes_stage() {
   local failure="$1"
   fixture
@@ -495,6 +547,10 @@ done
 run_case 'OpenClaw onboarding stops when Gateway is not bound to localhost' openclaw_gateway_onboard_failure
 run_case 'OpenClaw onboarding stops when loop detection cannot be configured' openclaw_loop_detection_onboard_failure
 run_case 'OpenClaw onboarding stops when workspace-only tools cannot be configured' openclaw_workspace_onboard_failure
+for mode in unset existing empty read_failure set_failure set_noop set_wrong invalid_home; do
+  run_case "Hermes host write-root setup handles $mode" hermes_host_safe_root "$mode"
+done
+run_case 'Hermes onboarding stops when the write root cannot be configured' hermes_host_onboard_failure
 run_case 'Hermes staging preserves parent environment and cleans staged files' hermes_stage no
 run_case 'Hermes staging failure preserves config and cleans staged files' hermes_stage yes
 run_case 'Hermes child Bash preserves installer arguments and retries a transient failure' hermes_child_retry
