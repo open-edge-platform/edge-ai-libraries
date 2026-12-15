@@ -39,7 +39,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { Square } from "lucide-react";
+import { Square, TriangleAlert } from "lucide-react";
 import {
   handleApiError,
   handleAsyncJobError,
@@ -47,6 +47,10 @@ import {
 } from "@/lib/apiUtils.ts";
 import { CONTENT_CONTAINER_CLASS, formatErrorMessage } from "@/lib/utils.ts";
 import { NavigationGuard } from "@/components/shared/NavigationGuard";
+
+// Below this the FPS window after the warm-up is too short for the slowest
+// stream, which decides each iteration, to be repeatable between runs.
+const MIN_RECOMMENDED_ITERATION_SECONDS = 20;
 
 export const DensityTests = () => {
   const DEFAULT_LOOPING_RUNTIME_SECONDS = 60;
@@ -117,6 +121,9 @@ export const DensityTests = () => {
       : false;
   });
   const iterationDurationEnabled = loopingEnabled && !hasCameraInput;
+  const isIterationTooShort =
+    iterationDurationEnabled &&
+    loopingRuntimeSeconds < MIN_RECOMMENDED_ITERATION_SECONDS;
 
   const canRunTest = isMixedMode
     ? isMixedSelectionValid(mixedSelections, mixedStreams)
@@ -365,6 +372,22 @@ export const DensityTests = () => {
             </div>
           )}
         </div>
+
+        {isIterationTooShort && (
+          <div
+            role="alert"
+            className="status-warning mb-4 flex items-start gap-2 border border-status-border bg-status-bg p-3 text-xs text-status-fg"
+          >
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Iterations shorter than {MIN_RECOMMENDED_ITERATION_SECONDS} s give
+              unstable results: FPS is measured over only a few seconds after
+              the warm-up, so the slowest stream, which decides whether an
+              iteration passes the FPS floor, can differ by tens of percent
+              between runs. Use {MIN_RECOMMENDED_ITERATION_SECONDS} s or more.
+            </span>
+          </div>
+        )}
 
         {isRunning ? (
           <Button

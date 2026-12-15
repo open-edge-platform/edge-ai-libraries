@@ -189,6 +189,16 @@
   );
   --status-fg: color-mix(in oklch, var(--status-color) 72%, var(--foreground));
 }
+@utility status-warning {
+  --status-color: var(--electric-rust);
+  --status-bg: color-mix(in oklch, var(--status-color) 12%, var(--background));
+  --status-border: color-mix(
+    in oklch,
+    var(--status-color) 32%,
+    var(--background)
+  );
+  --status-fg: color-mix(in oklch, var(--status-color) 72%, var(--foreground));
+}
 @utility status-accent {
   --status-color: var(--electric-geode);
   --status-bg: color-mix(in oklch, var(--status-color) 12%, var(--background));
