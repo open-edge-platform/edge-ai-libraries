@@ -85,7 +85,7 @@ The other Geti-specific filters:
 
 | Filter                         | Value                                           | Matches                                                                  |
 | ------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------ |
-| `training_device`              | `cpu`, `xpu`, or `cuda` (case-insensitive)      | Models trained on that device type; models with no recorded device never match |
+| `training_device`              | `cpu`, `xpu`, or `cuda` (case-insensitive)      | Models trained on that device type (`xpu` is Intel XPU, for example Intel GPUs such as Arc; `cuda` is NVIDIA GPU). `gpu` and `npu` are not Geti device types. Models with no recorded device never match |
 | `weights_size`                 | number or range, positive whole number of bytes (minimum 1) | Variants whose `weights_size` is in range                    |
 | `optimal_confidence_threshold` | number or range, 0 to 1                         | Variants whose threshold is in range; variants with a null threshold never match |
 | `primary_metric`               | number or range, 0 to 1                         | Variants whose primary metric value is in range (the metric is named in the response's `primary_metric.name`) |

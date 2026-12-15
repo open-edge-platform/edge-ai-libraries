@@ -225,7 +225,7 @@ An item in the listing response looks like this:
 }
 ```
 
-The example is abbreviated to two variants. Geti listings can also be narrowed by `training_device` (`cpu`, `xpu`, or `cuda`) and by `weights_size`, `optimal_confidence_threshold`, and `primary_metric`, each given as a number or a `{"min": ..., "max": ...}` range, for example `"filters": {"training_device": "cuda", "primary_metric": {"min": 0.8}}`.
+The example is abbreviated to two variants. Geti listings can also be narrowed by `training_device` (`cpu`, `xpu` for Intel XPU such as Intel GPUs, or `cuda` for NVIDIA GPUs) and by `weights_size`, `optimal_confidence_threshold`, and `primary_metric`, each given as a number or a `{"min": ..., "max": ...}` range, for example `"filters": {"training_device": "cuda", "primary_metric": {"min": 0.8}}`.
 
 Use the returned model `name` and `metadata` IDs/variants in the Geti download examples below.
 

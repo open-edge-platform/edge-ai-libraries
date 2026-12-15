@@ -309,7 +309,10 @@ class GetiPlugin(ModelDownloadPlugin):
         if requested_training_device is not None:
             if (not isinstance(requested_training_device, str)
                     or requested_training_device.strip().lower() not in GETI_TRAINING_DEVICE_TYPES):
-                raise ValueError(f"training_device must be one of: {', '.join(GETI_TRAINING_DEVICE_TYPES)}.")
+                raise ValueError(
+                    f"training_device must be one of: {', '.join(GETI_TRAINING_DEVICE_TYPES)}. "
+                    "Use 'xpu' for Intel GPUs or 'cuda' for NVIDIA GPUs (Geti has no 'gpu' or 'npu' device type)."
+                )
             requested_training_device = requested_training_device.strip().lower()
         variant_ranges = [(bounds, getter) for bounds, getter in (
             (parse_numeric_range("weights_size", filters.get("weights_size"), minimum=1, integer=True),
