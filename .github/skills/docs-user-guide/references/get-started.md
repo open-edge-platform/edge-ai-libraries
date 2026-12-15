@@ -27,7 +27,7 @@ Follow `writing-style.md` for the text. The docs-folder rules in `SKILL.md` appl
 
 ## Length
 
-About 150 lines or fewer. If the page grows past that, move the other cases to their own pages.
+About 150 lines or fewer, with code blocks and output samples included. If the page grows past that, move the other cases to their own pages.
 
 ## Page shape
 
@@ -44,6 +44,8 @@ Install <product> and run <result> on <platform>.
 - <requirement>, with a check command
 
 ## Install
+
+> **Warning:** <What the next steps delete, restart, or change with `sudo`.>
 
 1. <Action.>
 
@@ -62,6 +64,10 @@ Install <product> and run <result> on <platform>.
 ## Other Cases
 
 <Short headings for proxy, GPU, offline, other options. Link out for detail.>
+
+## Troubleshooting
+
+- `<Error text>`: <one fix.>
 
 ## Next Steps
 

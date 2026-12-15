@@ -32,12 +32,12 @@ This reference covers READMEs only. Architecture docs, user guides, and API refe
 - **Small project or library:** use the quick-start structure below.
 - **Larger framework or installer with a docs folder:** make the README a landing page. Use this shape:
   1. What it is, and which real products use it. Add a 3-5 line quick start after it if the component has a short install path. Link to the Get Started page for the rest.
-  2. One short section per capability (for example install, routing, security, observability). Each has a 3-6 line summary and a link to the full doc.
-  3. A supported-options table where it helps (for example agent, source, package).
+  2. One short section per capability (for example install, routing, security, observability). Each has a 3-6 line summary and a link to the full doc. If the doc for a capability does not exist, use a "Common tasks" table (task, command) instead of a section.
+  3. A supported-options table where it helps (for example agent, source, package). Add a settings table (setting, default, what it does) for the 3-5 options most people change.
   4. A "Documentation" list: one link per doc, each with a one-line description of who it is for.
   5. An annotated file layout, with a short comment on each file.
   6. "Design notes": why it is built this way, in 5-8 lines.
-  7. "Extending": what to change to add something, and what is out of scope.
+  7. "Extending": what to change to add something, and what is out of scope. Name the files and functions you checked in the code. Do not give general advice.
   8. "Intended Use": only if the repo has a standard note. Copy it from the README of a sibling component. Do not write your own. If you find none, ask the user, and leave the section out until they answer.
 - Keep the landing page to about 100 lines. If it is longer, cut in this order: file layout (top-level entries only), design notes, extending. Do not cut part 1 or the Documentation list.
 - Link to the docs pages that exist in the docs folder (user guide, known limitations, uninstall, security). Do not list a page that does not exist.

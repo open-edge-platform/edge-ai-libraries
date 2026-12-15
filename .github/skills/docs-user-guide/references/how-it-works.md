@@ -23,6 +23,7 @@ Follow `writing-style.md` for the text and `diagrams.md` for every diagram.
 8. **Split a long page.** Keep the page to about 200 lines, with the diagram source included. If it grows past that, move each large flow to its own page, for example `how-it-works-ingestion-flow.md`, and link to it from `how-it-works.md`. Add each new page to the `toctree`.
 9. **Update, do not replace.** First look for an existing architecture diagram: the `_assets` folder next to the page, the docs folder, and the current page. Use it if it is still correct, and change only the parts that are wrong or missing. Do not replace a draw.io SVG with Mermaid. If you cannot tell whether it is correct, ask the user.
 10. **Assets.** Put images in `_assets` next to the page. Use relative paths.
+11. **Variants.** If the product has more than one runtime or deployment mode (for example host and sandbox), draw the default one. Describe each variant in a short section under Components, and say which parts move and which stay.
 
 ## Page shape
 
@@ -43,6 +44,8 @@ flowchart TD
 ```
 
 <If the page has a draw.io diagram, use `![<What the diagram shows>](./_assets/<name>.drawio.svg)` here instead. Do not link to a file that does not exist.>
+
+<Legend: one sentence that says what each box color means. Add it if the diagram uses more than one kind of box.>
 
 ## Components
 
@@ -66,6 +69,10 @@ sequenceDiagram
     participant B as <Part>
     A->>B: <what moves>
 ```
+
+## Design Notes
+
+- <Why the design is this way, in one line.>
 
 ## Limits and Trust Boundaries
 
