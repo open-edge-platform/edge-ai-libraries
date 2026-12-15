@@ -33,12 +33,12 @@ Rules for a diagram on any docs page. Use a diagram when a picture is faster to 
 
 ## Visual style
 
-This is the Intel palette from the Docs Team diagram guidelines. It applies to draw.io diagrams.
+This is the Intel palette from the Docs Team diagram guidelines. It applies to draw.io diagrams. Mermaid diagrams use the same fill colors and the same box roles.
 
 - **Shapes:** start from the shapes in the OEP libraries. They already have light and dark mode colors. If you color a shape by hand, set a light color and a dark color. If you do not, the diagram is hard to read in dark mode.
 - **Colors, primary:** Digital Classic Blue `#0046C8`, Aqua `#00C7FD`, Carbon Tint 2 `#E9E9E9`, Carbon Shade 2 `#525252`, Cobalt Shade 3 `#040E35`.
 - **Colors, secondary:** Cobalt `#1E2EB8`, Energy Blue Tint 2 `#A0EBFF`, Electric Daisy `#FFE500`, Energy Blue Tint 1 `#6DDCFF`, Electric Rust `#FE8022`, Electric Moss `#9FD541`.
-- **Boxes:** use Digital Classic Blue for the main parts. Use Aqua and Carbon Tint 2 for secondary parts. Use another palette color, with a legend, for a third-party part. Add a legend if a diagram uses more than one kind of box.
+- **Boxes:** use Digital Classic Blue for the main parts, which are the parts of this product. Use Aqua for secondary parts of the product. Use Electric Moss for a third-party part. Use Carbon Tint 2 for a client or system outside the product. Add a legend if a diagram uses more than one kind of box. In Mermaid, write the legend as a sentence under the diagram, because a box in the diagram counts toward the box limit.
 - **Contrast:** use white text on a dark box (Digital Classic Blue, Cobalt, Cobalt Shade 3). Use dark text on a light box (Aqua, the tints, Carbon Tint 2, Electric Daisy).
 - **Box size:** the common heights are 120 px (1-3 lines of text), 95 px (1-2 lines), and 65 px (1 line). A box can have any width. Start with 300 px and change it.
 - **Group:** draw a group as a box with a light border and a bold title at the top. Put the parts of the group inside it.
@@ -49,7 +49,7 @@ This is the Intel palette from the Docs Team diagram guidelines. It applies to d
 
 - Use `flowchart` for architecture and flow. Use `sequenceDiagram` for calls between parts in time order.
 - Put a part name that has special characters in quotes. Use `<br/>` for line breaks.
-- Use the same colors for the same kind of part in every diagram on the page. Take the fill colors from the palette above, and use white or dark text for the contrast rule. You do not need the IntelOne fonts in Mermaid.
+- Use the same colors for the same kind of part in every diagram on the page. Take the fill colors and box roles from the palette above, and use white or dark text for the contrast rule. You do not need the IntelOne fonts in Mermaid. Mermaid has no light and dark pair for one color, so use mid-tone fills from the palette with a stroke, and check both themes when you can.
 - Set both `fill` and `color` (text) in each `classDef`. A default text color can be unreadable on a dark theme.
 - Check that the diagram renders before you finish. GitHub renders Mermaid. Check that the published docs site renders it also.
 
