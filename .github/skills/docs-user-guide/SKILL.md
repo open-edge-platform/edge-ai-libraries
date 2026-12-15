@@ -22,7 +22,7 @@ Write documentation that a new developer can follow. Pick the page type, read it
 | A System Requirements page | `references/system-requirements.md` |
 | A How It Works page (`how-it-works.md`): architecture, parts, data flow | `references/how-it-works.md` and `references/diagrams.md` |
 | A Troubleshooting page | `references/troubleshooting.md` |
-| An `llms.txt` file | `references/llms-txt.md` |
+| An `llms.txt` file (only for projects whose docs are published) | `references/llms-txt.md` |
 | A screenshot on any page | `references/screenshots.md` |
 | Any page, any text | `references/writing-style.md` (always) |
 

@@ -11,6 +11,15 @@ The format follows [llmstxt.org](https://llmstxt.org/) (v2.1). The file is an in
 
 A "project" below means whatever the repository documents as one unit: a component, a sample application, or the whole repository when it holds one project.
 
+## Check that the docs are published
+
+An `llms.txt` file helps an AI tool read the docs without crawling web pages. It is useful when the project docs are published. Check this before you write or suggest the file:
+
+1. Look in `.github/workflows/` for a workflow that builds or publishes docs. Find an entry whose path filter or `docs_directory` covers the docs folder of the project. In this repository, `documentation-check.yaml` lists the published projects, with one `<project>/docs/**` filter for each.
+2. If you find an entry, write the file.
+3. If you find none, do not write or suggest the file. Say in your reply that the project docs are not published and the file was skipped.
+4. If the user asks for the file for an unpublished project, write it with relative links and say in your reply that the docs are not published.
+
 ## Where the file goes
 
 - Put one file in each project, in the folder that holds the docs `index.md`. Examples: `<project>/docs/user-guide/llms.txt`, `<project>/docs/llms.txt`, or `docs/llms.txt` in a single-project repository.
