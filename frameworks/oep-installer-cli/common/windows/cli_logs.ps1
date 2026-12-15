@@ -1,11 +1,521 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 Set-StrictMode -Version 2.0
-$script:ActLoggerConsoleState = $null
-$script:ActLoggerInterrupted = $false
-$script:ActDashboardHeartbeatType = $null
+
+function InitializeActLoggerState {
+    if ($null -eq (Get-Variable -Name ActLoggerConsoleState -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:ActLoggerConsoleState = $null
+    }
+    if ($null -eq (Get-Variable -Name ActLoggerInterrupted -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:ActLoggerInterrupted = $false
+    }
+    if ($null -eq (Get-Variable -Name ActDashboardHeartbeatType -Scope Script -ErrorAction SilentlyContinue)) {
+        $script:ActDashboardHeartbeatType = $null
+    }
+}
+
+function NewActProgressSnapshot {
+    param(
+        [string[]]$Components = @(),
+        [hashtable]$Statuses = @{},
+        [string]$CurrentComponent = '',
+        [string]$Step = 'Preparing',
+        $Percent = $null,
+        [string[]]$Highlights = @(),
+        [string[]]$Attention = @(),
+        [long]$AttentionUntil = 0,
+        [int]$AttentionCountdown = -1,
+        [string]$AttentionFormat = '',
+        [datetime]$StartedAt = [datetime]::UtcNow,
+        [bool]$Completed = $false
+    )
+
+    $rows = @(
+        foreach ($component in $Components) {
+            $status = if ($Statuses.ContainsKey($component)) { [string]$Statuses[$component] } else { 'pending' }
+            [pscustomobject]@{ Name = $component; Status = $status }
+        }
+    )
+    $boundedPercent = if ($null -eq $Percent) { $null } else { [Math]::Max(0, [Math]::Min(100, [int]$Percent)) }
+    return [pscustomobject]@{
+        Components = $rows
+        CurrentComponent = $CurrentComponent
+        Step = $Step
+        Percent = $boundedPercent
+        Highlights = @($Highlights | Select-Object -Last 2)
+        Attention = @($Attention)
+        AttentionUntil = $AttentionUntil
+        AttentionCountdown = $AttentionCountdown
+        AttentionFormat = $AttentionFormat
+        StartedAt = $StartedAt
+        Completed = $Completed
+        UpdatedAt = [datetime]::UtcNow
+    }
+}
+
+function InitializeActProgressWindow {
+    if ($null -ne (Get-Variable -Name ActProgressWindowType -Scope Script -ErrorAction SilentlyContinue) -and $null -ne $script:ActProgressWindowType) { return }
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+    Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+    $source = @'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+public sealed class OepCliProgressWindow
+{
+    private sealed class ProgressForm : Form
+    {
+        protected override CreateParams CreateParams
+        {
+            get {
+                CreateParams parameters = base.CreateParams;
+                parameters.ClassStyle |= 0x0200;
+                return parameters;
+            }
+        }
+    }
+
+    public sealed class Frame
+    {
+        public string[] Names = new string[0];
+        public string[] Statuses = new string[0];
+        public string Step = "Preparing";
+        public string Component = "";
+        public int Percent = -1;
+        public string[] Highlights = new string[0];
+        public string[] Attention = new string[0];
+        public long AttentionUntil;
+        public int AttentionCountdown = -1;
+        public string AttentionFormat = "";
+        public DateTime StartedAt = DateTime.UtcNow;
+        public DateTime UpdatedAt = DateTime.UtcNow;
+        public bool Completed;
+    }
+
+    private readonly object gate = new object();
+    private readonly Queue<string> lines = new Queue<string>();
+    private readonly ManualResetEventSlim ready = new ManualResetEventSlim(false);
+    public readonly ManualResetEventSlim Rendered = new ManualResetEventSlim(false);
+    public readonly ManualResetEventSlim Exited = new ManualResetEventSlim(false);
+    private Frame latest = new Frame();
+    private Form form;
+    private bool finished;
+    private bool closed;
+    private bool restoreRequested;
+    private uint uiThreadId;
+    private IntPtr desktopSwitchHook;
+    private WinEventDelegate desktopSwitchCallback;
+    private string error = "";
+    public string Error { get { lock (gate) { return error; } } }
+    public bool Closed { get { lock (gate) { return closed; } } }
+    public bool Finished { get { lock (gate) { return finished; } } }
+
+    private delegate void WinEventDelegate(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint eventThread, uint eventTime);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventDelegate callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint thread);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder value, int length, out int needed);
+
+    private static string DesktopName(IntPtr desktop)
+    {
+        if (desktop == IntPtr.Zero) return "";
+        StringBuilder name = new StringBuilder(256);
+        int needed;
+        return GetUserObjectInformation(desktop, 2, name, name.Capacity * 2, out needed) ? name.ToString() : "";
+    }
+
+    private void OnDesktopSwitch(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint eventThread, uint eventTime)
+    {
+        IntPtr inputDesktop = OpenInputDesktop(0, false, 1);
+        if (inputDesktop == IntPtr.Zero) return;
+        try {
+            string inputName = DesktopName(inputDesktop);
+            if (inputName.Length == 0 || !String.Equals(inputName, DesktopName(GetThreadDesktop(uiThreadId)), StringComparison.Ordinal)) return;
+            lock (gate) { if (!closed && !finished) restoreRequested = true; }
+            Rendered.Reset();
+        }
+        finally { CloseDesktop(inputDesktop); }
+    }
+
+    public bool Start(string command, string logPath)
+    {
+        Thread thread = new Thread(delegate() {
+            try { Show(command, logPath); }
+            catch (Exception exception) { lock (gate) { error = exception.Message; } }
+            finally { lock (gate) { closed = true; } ready.Set(); Exited.Set(); }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return ready.Wait(5000) && Error.Length == 0 && !Closed;
+    }
+
+    public void Update(Frame frame)
+    {
+        lock (gate) { latest = frame; if (frame.Completed) finished = true; }
+        Rendered.Reset();
+    }
+
+    public void AppendLog(string line)
+    {
+        if (line == null) return;
+        lock (gate) {
+            while (lines.Count >= 1000) lines.Dequeue();
+            lines.Enqueue(line.Length > 4096 ? line.Substring(0, 4096) : line);
+        }
+    }
+
+    public void Finish()
+    {
+        lock (gate) {
+            finished = true;
+            if (!latest.Completed) {
+                for (int index = 0; index < latest.Statuses.Length; index++)
+                    if (latest.Statuses[index] == "running") latest.Statuses[index] = "failed";
+                latest.Step = "Interrupted";
+                latest.Percent = -1;
+                latest.Completed = true;
+                latest.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+    }
+
+    public void Close()
+    {
+        if (!Finished || form == null || form.IsDisposed) return;
+        try { form.BeginInvoke((MethodInvoker)delegate { form.Close(); }); }
+        catch (InvalidOperationException) { }
+    }
+
+    public void Capture(string path)
+    {
+        if (form == null || form.IsDisposed) throw new InvalidOperationException("Progress window is not open.");
+        form.Invoke((MethodInvoker)delegate {
+            using (Bitmap image = new Bitmap(form.Width, form.Height)) {
+                form.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size));
+                image.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        });
+    }
+
+    public void InvokeControl(string name)
+    {
+        if (name != "Theme" && name != "Details") throw new ArgumentException("Unsupported progress control.");
+        if (form == null || form.IsDisposed) throw new InvalidOperationException("Progress window is not open.");
+        form.Invoke((MethodInvoker)delegate {
+            Control[] controls = form.Controls.Find(name, true);
+            if (controls.Length != 1) throw new InvalidOperationException("Progress control was not found.");
+            ((Button)controls[0]).PerformClick();
+        });
+    }
+
+    private void Show(string command, string logPath)
+    {
+        uiThreadId = GetCurrentThreadId();
+        form = new ProgressForm();
+        form.Text = "Open Edge Platform Installer";
+        form.Name = "OepProgressWindow";
+        form.Icon = SystemIcons.Application;
+        form.StartPosition = FormStartPosition.CenterScreen;
+        form.AutoScaleMode = AutoScaleMode.Dpi;
+        form.ClientSize = new Size(640, 500);
+        form.MinimumSize = new Size(560, 450);
+        Font bodyFont = new Font("Segoe UI", 10);
+        Font headingFont = new Font("Segoe UI Semibold", 20);
+        Font monoFont = new Font("Consolas", 9);
+        Font iconFont = new Font("Segoe MDL2 Assets", 12);
+        form.Font = bodyFont;
+        TableLayoutPanel layout = new TableLayoutPanel();
+        layout.Dock = DockStyle.Fill;
+        layout.Padding = new Padding(30, 22, 30, 20);
+        layout.ColumnCount = 1;
+        layout.RowCount = 9;
+        float[] heights = { 48, 42, 38, 6, 34, 0, 44, 34, 0 };
+        for (int index = 0; index < heights.Length; index++)
+            layout.RowStyles.Add(new RowStyle(index == 5 ? SizeType.Percent : SizeType.Absolute, index == 5 ? 100 : heights[index]));
+        form.Controls.Add(layout);
+
+        Panel header = new Panel { Dock = DockStyle.Fill };
+        Label brand = new Label { Text = "Open Edge Platform", Font = headingFont, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+        Button theme = new Button { Name = "Theme", Text = ((char)0xE706).ToString(), Font = iconFont, Dock = DockStyle.Right, Width = 36, FlatStyle = FlatStyle.Flat, AccessibleName = "Switch theme" };
+        theme.FlatAppearance.BorderSize = 0;
+        header.Controls.Add(brand);
+        header.Controls.Add(theme);
+        layout.Controls.Add(header, 0, 0);
+        string[] commandParts = (command ?? "").Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        string operation = commandParts.Length == 0 ? "Working" : commandParts[0];
+        switch (operation) { case "install": operation = "Installing"; break; case "remove": operation = "Removing"; break; case "start": operation = "Starting"; break; case "stop": operation = "Stopping"; break; }
+        string activeStatus = operation == "Installing" || operation == "Removing" || operation == "Starting" || operation == "Stopping" ? operation : "Running";
+        List<string> targets = new List<string>();
+        for (int index = 1; index < commandParts.Length && !commandParts[index].StartsWith("-"); index++) targets.Add(commandParts[index]);
+        Label operationLabel = new Label { Text = operation + " " + String.Join(", ", targets.ToArray()), Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, AutoEllipsis = true };
+        layout.Controls.Add(operationLabel, 0, 1);
+        Panel stepPanel = new Panel { Dock = DockStyle.Fill };
+        Label step = new Label { Name = "CurrentStep", Text = "Preparing", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+        Label percent = new Label { Name = "CurrentPercent", Dock = DockStyle.Right, Width = 65, TextAlign = ContentAlignment.MiddleRight };
+        stepPanel.Controls.Add(step);
+        stepPanel.Controls.Add(percent);
+        layout.Controls.Add(stepPanel, 0, 2);
+        Panel track = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        Panel fill = new Panel { Height = 6, Width = 0 };
+        track.Controls.Add(fill);
+        layout.Controls.Add(track, 0, 3);
+        Panel summaryPanel = new Panel { Dock = DockStyle.Fill };
+        Label summary = new Label { Name = "Summary", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+        Label elapsed = new Label { Dock = DockStyle.Right, Width = 75, TextAlign = ContentAlignment.MiddleRight };
+        summaryPanel.Controls.Add(summary);
+        summaryPanel.Controls.Add(elapsed);
+        layout.Controls.Add(summaryPanel, 0, 4);
+        ListView components = new ListView { Name = "Components", Dock = DockStyle.Fill, View = View.Details, HeaderStyle = ColumnHeaderStyle.None, BorderStyle = BorderStyle.None, FullRowSelect = true, MultiSelect = false, HideSelection = true };
+        components.Margin = new Padding(3, 15, 3, 3);
+        components.Columns.Add("Component", 400);
+        components.Columns.Add("Status", 130, HorizontalAlignment.Right);
+        components.Resize += delegate { if (components.ClientSize.Width > 150) components.Columns[0].Width = components.ClientSize.Width - 145; };
+        layout.Controls.Add(components, 0, 5);
+        Label attention = new Label { Name = "Attention", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        layout.Controls.Add(attention, 0, 6);
+        Panel footer = new Panel { Dock = DockStyle.Fill };
+        Button details = new Button { Name = "Details", AccessibleName = "Details", Text = "Details", Dock = DockStyle.Left, Width = 95, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft, ImageAlign = ContentAlignment.MiddleLeft, TextImageRelation = TextImageRelation.ImageBeforeText };
+        details.FlatAppearance.BorderSize = 0;
+        Button openLog = new Button { Name = "OpenLog", Text = ((char)0xE8E5).ToString(), Font = iconFont, Dock = DockStyle.Right, Width = 36, FlatStyle = FlatStyle.Flat, AccessibleName = "Open full log" };
+        openLog.FlatAppearance.BorderSize = 0;
+        footer.Controls.Add(details);
+        footer.Controls.Add(openLog);
+        layout.Controls.Add(footer, 0, 7);
+        TextBox log = new TextBox { Name = "Logs", Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = false, ScrollBars = ScrollBars.Both, BorderStyle = BorderStyle.FixedSingle, Font = monoFont, Visible = false };
+        layout.Controls.Add(log, 0, 8);
+        ToolTip tips = new ToolTip();
+        tips.SetToolTip(theme, "Switch light/dark theme");
+        tips.SetToolTip(openLog, "Open full log");
+        bool expanded = false;
+        bool dark = false;
+        Color foreground = Color.Empty, muted = Color.Empty, accent = Color.Empty, success = Color.Empty, failure = Color.Empty;
+        Action updateDetailsIcon = delegate {
+            Bitmap image = new Bitmap(16, 16);
+            using (Graphics graphics = Graphics.FromImage(image)) {
+                System.Windows.Forms.VisualStyles.VisualStyleElement glyph = expanded
+                    ? System.Windows.Forms.VisualStyles.VisualStyleElement.TreeView.Glyph.Opened
+                    : System.Windows.Forms.VisualStyles.VisualStyleElement.TreeView.Glyph.Closed;
+                if (System.Windows.Forms.VisualStyles.VisualStyleRenderer.IsSupported && System.Windows.Forms.VisualStyles.VisualStyleRenderer.IsElementDefined(glyph)) {
+                    System.Windows.Forms.VisualStyles.VisualStyleRenderer renderer = new System.Windows.Forms.VisualStyles.VisualStyleRenderer(glyph);
+                    Size size = renderer.GetPartSize(graphics, System.Windows.Forms.VisualStyles.ThemeSizeType.True);
+                    renderer.DrawBackground(graphics, new Rectangle((16 - size.Width) / 2, (16 - size.Height) / 2, size.Width, size.Height));
+                }
+                else {
+                    using (Pen pen = new Pen(muted)) {
+                        graphics.DrawRectangle(pen, 3, 3, 9, 9);
+                        graphics.DrawLine(pen, 5, 7, 10, 7);
+                        if (!expanded) graphics.DrawLine(pen, 7, 5, 7, 10);
+                    }
+                }
+            }
+            Image previous = details.Image;
+            details.Image = image;
+            if (previous != null) previous.Dispose();
+        };
+        Action applyTheme = delegate {
+            Color background = ColorTranslator.FromHtml(dark ? "#242528" : "#FFFFFF");
+            foreground = ColorTranslator.FromHtml(dark ? "#FFFFFF" : "#242528");
+            muted = ColorTranslator.FromHtml(dark ? "#AEAEAE" : "#6A6D75");
+            accent = ColorTranslator.FromHtml(dark ? "#00C7FD" : "#0054AE");
+            success = ColorTranslator.FromHtml(dark ? "#9FD541" : "#008A00");
+            failure = ColorTranslator.FromHtml("#DA2E56");
+            form.BackColor = background;
+            form.ForeColor = foreground;
+            components.BackColor = background;
+            components.ForeColor = foreground;
+            log.BackColor = ColorTranslator.FromHtml(dark ? "#3C3E42" : "#F4F5F5");
+            log.ForeColor = foreground;
+            track.BackColor = ColorTranslator.FromHtml(dark ? "#3C3E42" : "#E9E9E9");
+            fill.BackColor = accent;
+            operationLabel.ForeColor = muted;
+            summary.ForeColor = muted;
+            elapsed.ForeColor = muted;
+            percent.ForeColor = muted;
+            foreach (Button button in new Button[] { theme, details, openLog }) { button.BackColor = background; button.ForeColor = muted; }
+            updateDetailsIcon();
+        };
+        Action<bool> expand = delegate(bool value) {
+            if (expanded == value) return;
+            expanded = value;
+            log.Visible = expanded;
+            layout.RowStyles[8].Height = expanded ? 150 : 0;
+            form.ClientSize = new Size(form.ClientSize.Width, form.ClientSize.Height + (expanded ? 150 : -150));
+            updateDetailsIcon();
+        };
+        theme.Click += delegate { Rendered.Reset(); dark = !dark; applyTheme(); };
+        details.Click += delegate { expand(!expanded); };
+        openLog.Click += delegate {
+            try {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe", "\"" + logPath + "\"") { UseShellExecute = false });
+            }
+            catch (Exception) { attention.Text = "The log could not be opened."; attention.ForeColor = failure; }
+        };
+        form.FormClosing += delegate(object sender, FormClosingEventArgs arguments) {
+            if (!Finished) { arguments.Cancel = true; attention.Text = "Operation still running."; attention.ForeColor = accent; }
+        };
+        int animation = 0;
+        bool showedFailure = false;
+        System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 150 };
+        timer.Tick += delegate {
+            Frame frame;
+            bool restore;
+            List<string> batch = new List<string>();
+            lock (gate) {
+                frame = latest;
+                restore = restoreRequested;
+                restoreRequested = false;
+                for (int count = 0; count < 150 && lines.Count > 0; count++) batch.Add(lines.Dequeue());
+            }
+            if (restore && !Finished) {
+                if (!form.Visible) form.Show();
+                if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
+                form.BringToFront();
+                form.Activate();
+                form.Invalidate(true);
+            }
+            foreach (string line in batch) log.AppendText(line + Environment.NewLine);
+            if (log.TextLength > 120000) log.Text = log.Text.Substring(log.TextLength - 80000);
+            if (batch.Count > 0) { log.SelectionStart = log.TextLength; log.ScrollToCaret(); }
+            int done = 0, failed = 0;
+            bool componentsChanged = components.Items.Count != frame.Names.Length;
+            for (int index = 0; index < frame.Names.Length; index++) {
+                string state = frame.Statuses[index];
+                if (state == "ok") done++;
+                if (state == "failed") failed++;
+                string status = state == "ok" ? "Complete" : state == "failed" ? "Failed" : state == "running" ? activeStatus : "Pending";
+                Color color = state == "failed" ? failure : state == "ok" ? success : state == "running" ? accent : muted;
+                if (index >= components.Items.Count || components.Items[index].Text != frame.Names[index] ||
+                    components.Items[index].SubItems[1].Text != status || components.Items[index].ForeColor != color) componentsChanged = true;
+            }
+            if (componentsChanged) {
+                components.BeginUpdate();
+                while (components.Items.Count > frame.Names.Length) components.Items.RemoveAt(components.Items.Count - 1);
+                for (int index = 0; index < frame.Names.Length; index++) {
+                    string state = frame.Statuses[index];
+                    string status = state == "ok" ? "Complete" : state == "failed" ? "Failed" : state == "running" ? activeStatus : "Pending";
+                    Color color = state == "failed" ? failure : state == "ok" ? success : state == "running" ? accent : muted;
+                    if (components.Items.Count <= index) components.Items.Add(new ListViewItem(new string[] { "", "" }));
+                    ListViewItem item = components.Items[index];
+                    if (item.Text != frame.Names[index]) item.Text = frame.Names[index];
+                    if (item.SubItems[1].Text != status) item.SubItems[1].Text = status;
+                    if (item.ForeColor != color) item.ForeColor = color;
+                }
+                components.EndUpdate();
+            }
+            step.Text = frame.Completed ? (failed > 0 ? "Completed with errors" : "Complete") : frame.Step;
+            step.ForeColor = failed > 0 ? failure : foreground;
+            percent.Text = frame.Percent < 0 ? "" : frame.Percent.ToString() + "%";
+            if (frame.Percent >= 0) { fill.Left = 0; fill.Width = track.ClientSize.Width * frame.Percent / 100; }
+            else if (!frame.Completed) { fill.Width = Math.Min(90, track.ClientSize.Width); animation = (animation + 12) % Math.Max(1, track.ClientSize.Width + fill.Width); fill.Left = animation - fill.Width; }
+            else { fill.Left = 0; fill.Width = failed == 0 ? track.ClientSize.Width : 0; }
+            summary.Text = done.ToString() + " of " + frame.Names.Length.ToString() + " components complete" + (failed > 0 ? "  |  " + failed.ToString() + " failed" : "");
+            TimeSpan duration = (frame.Completed ? frame.UpdatedAt : DateTime.UtcNow) - frame.StartedAt.ToUniversalTime();
+            elapsed.Text = duration.TotalHours >= 1 ? duration.ToString(@"hh\:mm\:ss") : duration.ToString(@"mm\:ss");
+            string message = String.Join("  ", frame.Highlights);
+            bool attentionActive = frame.Attention.Length > 0 && (frame.AttentionUntil == 0 || DateTimeOffset.UtcNow.ToUnixTimeSeconds() < frame.AttentionUntil);
+            if (attentionActive) {
+                string[] notices = (string[])frame.Attention.Clone();
+                if (frame.AttentionUntil > 0 && frame.AttentionCountdown >= 0 && frame.AttentionCountdown < notices.Length) {
+                    long seconds = Math.Max(0, frame.AttentionUntil - DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    notices[frame.AttentionCountdown] = frame.AttentionFormat.Replace("%s", TimeSpan.FromSeconds(seconds).ToString(@"mm\:ss"));
+                }
+                List<string> visibleNotices = new List<string>();
+                foreach (string notice in notices) if (!String.IsNullOrWhiteSpace(notice)) visibleNotices.Add(notice);
+                message = String.Join(Environment.NewLine, visibleNotices.ToArray());
+            }
+            int attentionHeight = 44;
+            if (attentionActive) {
+                Size measured = TextRenderer.MeasureText(message, attention.Font, new Size(Math.Max(100, attention.ClientSize.Width - 24), 0), TextFormatFlags.WordBreak);
+                attentionHeight = Math.Min(300, Math.Max(96, measured.Height + 24));
+            }
+            int heightChange = attentionHeight - (int)layout.RowStyles[6].Height;
+            if (heightChange != 0) {
+                layout.RowStyles[6].Height = attentionHeight;
+                form.ClientSize = new Size(form.ClientSize.Width, form.ClientSize.Height + heightChange);
+            }
+            attention.Padding = attentionActive ? new Padding(12) : Padding.Empty;
+            attention.BackColor = attentionActive ? ColorTranslator.FromHtml(dark ? "#3C3E42" : "#FFF8E6") : Color.Transparent;
+            attention.Text = message;
+            attention.ForeColor = failed > 0 ? failure : accent;
+            tips.SetToolTip(attention, message);
+            tips.SetToolTip(step, frame.Component.Length == 0 ? frame.Step : frame.Component + ": " + frame.Step);
+            openLog.Enabled = System.IO.File.Exists(logPath);
+            if (failed > 0 && !showedFailure) { showedFailure = true; expand(true); }
+            Rendered.Set();
+        };
+        applyTheme();
+        desktopSwitchCallback = OnDesktopSwitch;
+        desktopSwitchHook = SetWinEventHook(0x0020, 0x0020, IntPtr.Zero, desktopSwitchCallback, 0, 0, 0);
+        form.Shown += delegate { ready.Set(); if (Finished) form.Close(); else timer.Start(); };
+        form.FormClosed += delegate { timer.Stop(); timer.Dispose(); tips.Dispose(); };
+        try { Application.Run(form); }
+        finally {
+            if (desktopSwitchHook != IntPtr.Zero) { UnhookWinEvent(desktopSwitchHook); desktopSwitchHook = IntPtr.Zero; }
+            desktopSwitchCallback = null;
+            if (details.Image != null) details.Image.Dispose();
+            form.Dispose(); bodyFont.Dispose(); headingFont.Dispose(); monoFont.Dispose(); iconFont.Dispose();
+        }
+    }
+}
+'@
+    $hashProvider = [System.Security.Cryptography.SHA256]::Create()
+    try { $hash = ([BitConverter]::ToString($hashProvider.ComputeHash([Text.Encoding]::UTF8.GetBytes($source)))).Replace('-', '').Substring(0, 16) }
+    finally { $hashProvider.Dispose() }
+    $typeName = 'OepCliProgressWindow_' + $hash
+    $script:ActProgressWindowType = $typeName -as [type]
+    if ($null -eq $script:ActProgressWindowType) {
+        $script:ActProgressWindowType = Add-Type -TypeDefinition ($source.Replace('OepCliProgressWindow', $typeName)) -ReferencedAssemblies System.Windows.Forms, System.Drawing -PassThru -ErrorAction Stop | Where-Object { $_.Name -eq $typeName }
+    }
+}
+
+function StartActProgressWindow {
+    param([string]$CommandLine, [string]$LogFile)
+
+    if ($env:OPENEDGE_CLI_GUI -eq '0' -or -not [Environment]::UserInteractive) { return $null }
+    try {
+        InitializeActProgressWindow
+        $previous = Get-Variable -Name ActProgressWindow -Scope Script -ErrorAction SilentlyContinue
+        if ($null -ne $previous -and $null -ne $previous.Value) { $previous.Value.Close() }
+        $window = [Activator]::CreateInstance($script:ActProgressWindowType)
+        if (-not $window.Start($CommandLine, $LogFile)) { $window.Finish(); $window.Close(); throw 'The progress window could not be opened.' }
+        $script:ActProgressWindow = $window
+        return $window
+    }
+    catch { Write-Warning 'The progress window is unavailable; continuing with console output.'; return $null }
+}
+
+function UpdateActProgressWindow {
+    param($Window, $Snapshot)
+
+    if ($null -eq $Window -or $Window.Closed) { return }
+    $frame = [Activator]::CreateInstance($script:ActProgressWindowType.GetNestedType('Frame'))
+    $frame.Names = [string[]]@($Snapshot.Components | ForEach-Object { $_.Name })
+    $frame.Statuses = [string[]]@($Snapshot.Components | ForEach-Object { $_.Status })
+    $frame.Step = $Snapshot.Step
+    $frame.Component = $Snapshot.CurrentComponent
+    $frame.Percent = if ($null -eq $Snapshot.Percent) { -1 } else { $Snapshot.Percent }
+    $frame.Highlights = [string[]]$Snapshot.Highlights
+    $frame.Attention = [string[]]$Snapshot.Attention
+    $frame.AttentionUntil = $Snapshot.AttentionUntil
+    $frame.AttentionCountdown = $Snapshot.AttentionCountdown
+    $frame.AttentionFormat = $Snapshot.AttentionFormat
+    $frame.StartedAt = $Snapshot.StartedAt.ToUniversalTime()
+    $frame.UpdatedAt = $Snapshot.UpdatedAt
+    $frame.Completed = $Snapshot.Completed
+    $Window.Update($frame)
+}
 
 function InitializeDashboardHeartbeat {
+    InitializeActLoggerState
     if ($null -ne $script:ActDashboardHeartbeatType) { return }
 
     $source = @'
@@ -327,6 +837,10 @@ function ActLoggerRestoreEnvironment {
     )
 
     if ($null -eq $TerminalState) { return }
+    if ($TerminalState.PSObject.Properties['GuiWindow'] -and $null -ne $TerminalState.GuiWindow) {
+        $TerminalState.GuiWindow.Finish()
+        $TerminalState.GuiWindow.Close()
+    }
     [Environment]::SetEnvironmentVariable('OPENEDGE_CLI_DASHBOARD_ACTIVE', $TerminalState.PreviousDashboardActive, 'Process')
     [Environment]::SetEnvironmentVariable('OPENEDGE_CLI_LOG_FILE', $TerminalState.PreviousDashboardLogFile, 'Process')
 }
@@ -337,6 +851,7 @@ function ActLoggerShowInterrupted {
         [string]$ProjectPath
     )
 
+    InitializeActLoggerState
     $terminalState = $script:ActLoggerConsoleState
     if ($null -ne $script:ActDashboardHeartbeatType) {
         $script:ActDashboardHeartbeatType::Stop()
@@ -428,10 +943,12 @@ function ActSequentialLogs {
         [Parameter(ValueFromPipeline = $true)]
         [string]$InputObject,
         [string]$ProjectPath,
-        [string]$CommandLine
+        [string]$CommandLine,
+        [string[]]$Components = @()
     )
 
     begin {
+        InitializeActLoggerState
         if (-not (Test-Path -LiteralPath $ProjectPath)) {
             [void](New-Item -ItemType Directory -Path $ProjectPath -Force)
         }
@@ -478,11 +995,13 @@ function ActSequentialLogs {
             }
             throw
         }
+        $guiWindow = StartActProgressWindow -CommandLine $CommandLine -LogFile $currentLogFile
         $script:ActLoggerWriteLine = {
             param([string]$Line)
             $logStreamWriter.WriteLine($Line)
             $currentLogWriter.WriteLine($Line)
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.WriteLine($Line) }
+            if ($null -ne $guiWindow) { $guiWindow.AppendLog($Line) }
         }.GetNewClosure()
 
         $statusByComponent = @{}
@@ -491,6 +1010,12 @@ function ActSequentialLogs {
         $highlightsByComponent = @{}
         $lastDetailByComponent = @{}
         $componentOrder = New-Object System.Collections.ArrayList
+        foreach ($component in $Components) {
+            if (-not $componentOrder.Contains($component)) {
+                [void]$componentOrder.Add($component)
+                $statusByComponent[$component] = 'pending'
+            }
+        }
         $statusPath = Join-Path $ProjectPath 'status.json'
         $writeSummary = {
             $components = @(
@@ -532,6 +1057,7 @@ function ActSequentialLogs {
         $currentComponent = ''
         $currentStep = 'Preparing'
         $currentPercent = $null
+        $guiCompleted = $false
         $renderState = [pscustomobject]@{ Frame = 0; Height = 0; Width = 0; ResizeGeneration = 0; LastFrame = @() }
         $wallStart = Get-Date
         $isInteractive = $false
@@ -546,7 +1072,7 @@ function ActSequentialLogs {
         $previousDashboardLogFile = [Environment]::GetEnvironmentVariable('OPENEDGE_CLI_LOG_FILE', 'Process')
 
         try {
-            $isInteractive = -not ([Console]::IsOutputRedirected -or [Console]::IsErrorRedirected)
+            $isInteractive = ($null -eq $guiWindow) -and -not ([Console]::IsOutputRedirected -or [Console]::IsErrorRedirected)
             if ($isInteractive) {
                 $originalOutputEncoding = [Console]::OutputEncoding
                 $restoreOutputEncoding = $true
@@ -589,6 +1115,7 @@ function ActSequentialLogs {
             [Environment]::SetEnvironmentVariable('OPENEDGE_CLI_LOG_FILE', $logFile, 'Process')
         }
         $script:ActLoggerConsoleState = [pscustomobject]@{
+            GuiWindow = $guiWindow
             Interactive = $isInteractive
             CursorVisible = $cursorWasVisible
             OutputEncoding = $originalOutputEncoding
@@ -660,6 +1187,19 @@ function ActSequentialLogs {
         }
 
         function Render-Dashboard {
+            if ($null -ne $guiWindow) {
+                try {
+                    $currentHighlights = if ($highlightsByComponent.ContainsKey($currentComponent)) { @($highlightsByComponent[$currentComponent]) } else { @() }
+                    $snapshot = NewActProgressSnapshot -Components @($componentOrder) -Statuses $statusByComponent -CurrentComponent $currentComponent -Step $currentStep -Percent $currentPercent -Highlights $currentHighlights -Attention @($attentionLines) -AttentionUntil $attentionUntil -AttentionCountdown $attentionCountdown -AttentionFormat $attentionFormat -StartedAt $wallStart -Completed $guiCompleted
+                    UpdateActProgressWindow -Window $guiWindow -Snapshot $snapshot
+                }
+                catch {
+                    $guiWindow.Finish()
+                    $guiWindow.Close()
+                    $guiWindow = $null
+                    Write-Warning 'The progress window could not be updated; continuing with console output.'
+                }
+            }
             if (-not $isInteractive) { return }
             InitializeDashboardHeartbeat
             $script:ActDashboardHeartbeatType::EnterRender()
@@ -947,7 +1487,7 @@ function ActSequentialLogs {
                 [ConsoleColor]$Color = [ConsoleColor]::Gray
             )
 
-            if ($isInteractive) { return }
+            if ($isInteractive -or ($null -ne $guiWindow -and -not $guiWindow.Closed)) { return }
             Write-Output $Text
         }
     }
@@ -1030,7 +1570,13 @@ function ActSequentialLogs {
             $statusByComponent[$currentComponent] = 'running'
             $startedByComponent[$currentComponent] = Get-Date
             $highlightsByComponent[$currentComponent] = New-Object System.Collections.ArrayList
-            $currentStep = 'Starting'
+            $currentStep = switch -Regex ($CommandLine) {
+                '^install(?:\s|$)' { 'Installing'; break }
+                '^remove(?:\s|$)' { 'Removing'; break }
+                '^start(?:\s|$)' { 'Starting'; break }
+                '^stop(?:\s|$)' { 'Stopping'; break }
+                default { 'Working' }
+            }
             $currentPercent = $null
             Write-CompactEvent -Text ('[>>] {0} started' -f $currentComponent) -Color Yellow
             Render-Dashboard
@@ -1154,6 +1700,8 @@ function ActSequentialLogs {
             & $writeSummary
             $logStreamWriter.Flush()
             if ($null -ne $relayStreamWriter) { $relayStreamWriter.Flush() }
+            $guiCompleted = $true
+            Render-Dashboard
 
             if ($isInteractive) {
                 Render-Dashboard

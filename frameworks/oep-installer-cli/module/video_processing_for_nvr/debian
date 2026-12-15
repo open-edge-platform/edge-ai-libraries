@@ -35,12 +35,14 @@ debian_90_install_video_processing_for_nvr () {
 
     mkdir -p "$workspace"/videos
     cd "$workspace"/videos
+    echo "@@STEP Preparing sample video"
     ensure_fetch "https://github.com/open-edge-platform/edge-ai-resources/raw/main/videos/car_1080p30_10s_h265.mp4" car.mp4
     ffmpeg -i car.mp4 -c:v copy -bsf:v hevc_mp4toannexb -an -f hevc car_1080p.h265
     rm -f car.mp4
 
     mkdir -p "$workspace"/models
     cd "$workspace"/models
+  echo "@@STEP Downloading and converting model"
     python3 -m venv .venv
     . .venv/bin/activate
     pip3 install openvino ultralytics
@@ -64,6 +66,7 @@ ov.save_model(ppp.build(), "modified_yolov8n/yolov8n.xml")
 '
 
     cd "$workspace"/video-processing-for-nvr/docker
+  echo "@@STEP Building sample image"
     docker build --network=host --build-arg http_proxy --build-arg https_proxy -t vppsample -f Dockerfile.sample ..
     sed -i 's|^\( *\)\(volumes:\)|\1\2\n\1  - "${WORKSPACE}/videos:/opt/video:ro"|' docker-compose.yml
 
@@ -91,6 +94,7 @@ debian_90_start_video_processing_for_nvr () {
 
   cd "$workspace"/video-processing-for-nvr/docker
   local rc=0
+  echo "@@STEP Running video processing sample"
   if [ "$device" = "npu" ]; then
     timeout "$duration" docker run --rm --device /dev/accel \
       --name vpp_npu --group-add $(stat -c "%g" /dev/accel/accel* | sort -u | head -n 1) \

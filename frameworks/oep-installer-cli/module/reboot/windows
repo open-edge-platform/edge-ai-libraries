@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function ConfigureReboot {
+    param([string[]]$Arguments)
+
+    EnsureProp -Operation Set -Key 'reboot_requested' -Value 'true'
+}
+
+function Windows29InstallReboot {
+    param([string[]]$Arguments)
+
+    if ((EnsureProp -Operation Get -Key 'reboot_requested') -ne 'true') { return }
+    if (@(ActGetResumeCommand).Count -eq 0) { throw 'Nothing to resume. Reboot deferred.' }
+
+    foreach ($line in @(SubcommandSetup -Context $null -Arguments @())) {
+        if ($line -is [int]) {
+            if ($line -ne 0) { throw 'Installer setup failed. Reboot deferred.' }
+        }
+        else { Write-Output ([string]$line) }
+    }
+    $localAppData = $env:LOCALAPPDATA
+    if ([string]::IsNullOrWhiteSpace($localAppData)) { $localAppData = Join-Path $env:HOME '.local/share' }
+    $installerPath = Join-Path $localAppData 'Programs/openedge-cli/openedge-cli.ps1'
+    if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) { throw 'Installed CLI was not found. Reboot deferred.' }
+    $delaySeconds = 120
+
+    Write-Output '@@ATTENTION @@BR'
+    Write-Output '@@ATTENTION SYSTEM REBOOT REQUIRED'
+    Write-Output '@@ATTENTION Save your work. Windows will restart in two minutes.'
+    Write-Output ('@@ATTENTION Log back in after the reboot and run: {0} resume' -f $installerName)
+    Write-Output '@@ATTENTION Cancel the scheduled reboot from an administrator terminal: shutdown /a'
+    Write-Output ('@@HIGHLIGHT After reboot, log back in and run {0} resume' -f $installerName)
+
+    $shutdownPath = Join-Path $env:SystemRoot 'System32/shutdown.exe'
+    $result = EnsureSudo -FilePath $shutdownPath -ArgumentList @('/r', '/t', [string]$delaySeconds)
+    foreach ($line in $result.Output) { Write-Output ([string]$line) }
+    if ($result.ExitCode -ne 0) { throw ('Windows reboot scheduling failed with exit code {0}.' -f $result.ExitCode) }
+    EnsureProp -Operation Remove -Key 'reboot_requested'
+    Write-Output ('@@ATTENTION @@UNTIL +{0} Rebooting in %s' -f $delaySeconds)
+    $pending = New-Object System.Threading.ManualResetEventSlim($false)
+    try { while (-not $pending.Wait(1000)) { } }
+    finally { $pending.Dispose() }
+}

@@ -8,9 +8,11 @@ configure_npu_accel () {
 # resolve the release tarball URLs: GitHub API first, release page as fallback
 configure_npu_accel_packages () {
   local suffix="${ID}${VERSION_ID//./}.tar.gz"
-  (set -o pipefail
-   ensure_fetch "$repository/releases/tags/v$version" - | jq -r ".assets[] | select(.name|endswith(\"-$suffix\")) | .browser_download_url" ||
-   ensure_fetch "$releases/expanded_assets/v$version" - --html | grep -oP 'href="\K/([^"]+/releases/download/[^"]+'"$suffix"')' | sed 's|^|https://github.com|')
+  (
+    set -o pipefail
+    ensure_fetch "$releases/expanded_assets/v$version" - --html | grep -oP 'href="\K/([^"]+/releases/download/[^"]+'"$suffix"')' | sed 's|^|https://github.com|' ||
+    ensure_fetch "$repository/releases/tags/v$version" - | jq -r ".assets[] | select(.name|endswith(\"-$suffix\")) | .browser_download_url"
+  )
 }
 
 verify_npu_accel () {

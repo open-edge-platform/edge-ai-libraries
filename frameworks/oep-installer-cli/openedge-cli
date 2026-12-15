@@ -13,10 +13,9 @@ main () {(
   . /etc/os-release
   installer_family="$(x="${ID_LIKE:-$ID}";x="${x##* }";echo "${x//[^a-zA-Z0-9]/}")"
 
-  local _globals=() _cmds=() _args=() cur=-1 v _arg_index
-  local -a _invocation_args=("$@") _option_arg_owners=() _option_scope_args=()
-  for ((_arg_index=0; _arg_index<${#_invocation_args[@]}; _arg_index++)); do
-    v="${_invocation_args[$_arg_index]}"
+  local _globals=() _cmds=() _args=() cur=-1 v
+  local -a _option_scope_args=()
+  for v in "$@"; do
     case $v in
     --help)
       if [ $cur -ge 0 ]; then
@@ -45,7 +44,6 @@ main () {(
         exit 3
       elif [ $cur -ge 0 ]; then
         _args[$cur]="${_args[$cur]} $v"
-        _option_arg_owners[$_arg_index]=$cur
       fi
       ;;
     esac
@@ -73,9 +71,7 @@ main () {(
 
   local _i _rc=0
   for ((_i=0;_i<${#_cmds[*]};_i++)); do
-    if declare -F act_set_option_scope > /dev/null; then
-      act_set_option_scope "$_i"
-    fi
+    _option_scope_args=("${_globals[@]}" ${_args[$_i]})
     case "${_cmds[$_i]}" in
     setup|list|bootstrap|sbom|resume)
       subcommand_${_cmds[$_i]} ${_globals[*]} ${_args[$_i]}
@@ -94,7 +90,6 @@ main () {(
 	local _j _dep _g _gf _deps _resolved _rest_args=() _restart=0 _m _carry=""
         for ((_j=$_i;_j<${#_cmds[@]};_j++)); do
           _rest_args+=(${_cmds[$_j]} ${_args[$_j]})
-	  act_set_option_scope "$_j"
 	  # pass module names forward within this command line so groups are checked against actual use
           _m="$(act_extract_modules ${_cmds[$_j]} ${_args[$_j]})"
           [ -n "${_m// }" ] && _carry="$_m"
@@ -103,6 +98,7 @@ main () {(
           else
             _resolved=($(act_resolve_args ${_cmds[$_j]} ${_globals[*]} ${_args[$_j]}))
           fi
+	  _option_scope_args=("${_resolved[@]}")
 	  _deps=($(act_find_deps install ${_resolved[*]}))
           for _dep in ${_deps[*]}; do
             _gf=${_dep/_install_/_group_}
@@ -112,7 +108,7 @@ main () {(
             done
           done
         done
-        act_set_option_scope "$_i"
+        _option_scope_args=("${_globals[@]}" ${_args[$_i]})
 
         [ ${#_groups[*]} -eq 0 ] || ensure_group_add ${!_groups[*]} || {
           echo -e "${red}Failed to acquire required groups; aborting.${reset}" 1>&2
@@ -141,16 +137,17 @@ main () {(
             return 3
           }
 
-          local _sdir="" _sdir_secrets
-          ensure_tmpdir create _sdir secrets /dev/shm
-          local _sdir_secrets="$_sdir"/secrets
+          local _sdir_secrets _sdir_secrets_cleanup
+          _sdir_secrets="$(ensure_tmp_file secrets --parent=/dev/shm)" || return 1
+          printf -v _sdir_secrets_cleanup 'rm -f -- %q' "$_sdir_secrets"
+          ensure_trap "$_sdir_secrets_cleanup" SIGINT EXIT
           (
             umask 077;
             export OEP_GROUP_REEXEC=1
             for e in $(compgen -e | grep -Ev '^BASH_FUNC_|^(SHELLOPTS|BASHOPTS|BASH_ENV|ENV)$'); do
               printf "export %s=%q\n" "$e" "${!e}"
             done > "$_sdir_secrets"
-          ) || { echo "Failed to write secrets" >&2; return 3; }
+          ) || { rm -f -- "$_sdir_secrets"; echo "Failed to write secrets" >&2; return 3; }
           if [[ -n $_run_lock_fd ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
           ensure_sudo setpriv --reuid "$(id -u)" --regid "$(id -g)" --groups "$(id -G "$(id -un)" | tr ' ' ',')" \
             --inh-caps=-all bash -c '
@@ -159,7 +156,7 @@ secrets="$1"; installer_bin="$2"; shift 2
 exec "$installer_bin" "$@"
 ' bash "$_sdir_secrets" "$installer_bin" "${_rest_args[@]}" "${_globals[@]}"
           _rc=$?
-          ensure_tmpdir destroy "$_sdir"
+          rm -f -- "$_sdir_secrets"
           return $_rc
         fi
       fi
@@ -344,7 +341,12 @@ subcommand_bootstrap () {
 
   rendered="${rendered:-$mydir/rendered/$installer_name}"
   local tmp="$rendered.tmp.$$"
-  {
+  (
+    trap 'rm -f -- "$tmp"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    {
     # header from openedge-cli verbatim (keeps license headers and comments)
     sed '/^#### COLLECTION OF MODULES ####/q' "$0"
     echo
@@ -468,11 +470,12 @@ subcommand_bootstrap () {
     [ ${#install_modules[*]} -eq 0 ] || echo "[ \"\$0\" != bash ] || set -- install ${install_modules[*]} \"\$@\""
     echo "[ \"\$0\" != bash ] || set -- setup \"\$@\""
     echo 'main "$@"'
-  } > "$tmp" || { rm -f "$tmp"; exit 3; }
+    } > "$tmp" || { rm -f -- "$tmp"; exit 3; }
 
-  bash -n "$tmp" || { echo "Rendered installer has syntax errors: $tmp" 1>&2; exit 3; }
-  mv -f "$tmp" "$rendered"
-  chmod a+rx "$rendered"
+    bash -n "$tmp" || { echo "Rendered installer has syntax errors: $tmp" 1>&2; exit 3; }
+    mv -f "$tmp" "$rendered" || exit 3
+    chmod a+rx "$rendered" || exit 3
+  ) || exit 3
   echo "Rendered to $rendered"
 }
 

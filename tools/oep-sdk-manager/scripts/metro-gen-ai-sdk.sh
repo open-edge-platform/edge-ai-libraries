@@ -20,18 +20,18 @@
 
 # Array of repositories to clone: "url|branch|directory"
 repositories=(
-  "https://github.com/open-edge-platform/edge-ai-libraries|v2026.3.0-rc3|edge-ai-libraries"
-  "https://github.com/open-edge-platform/metro-ai-suite|v2026.3.0-rc3|metro-ai-suite"
+  "https://github.com/open-edge-platform/edge-ai-libraries|v2026.3.0|edge-ai-libraries"
+  "https://github.com/open-edge-platform/metro-ai-suite|v2026.3.0|metro-ai-suite"
 )
 
 images=(
-  "intel/audio-analyzer:2026.3.0-rc3"
+  "intel/audio-analyzer:2026.3.0"
   "intel/document-ingestion:2026.3.0-rc2"
-  "intel/multimodal-embedding-serving:2026.3.0-rc3"
-  "intel/multimodal-dataprep:2026.3.0-rc3"
-  "intel/model-download:2026.3.0-rc3"
-  "intel/chatqna:core_2026.3.0-rc3"
-  "intel/chatqna-ui:core_2026.3.0-rc3"
+  "intel/multimodal-embedding-serving:2026.3.0"
+  "intel/multimodal-dataprep:2026.3.0"
+  "intel/model-download:2026.3.0"
+  "intel/chatqna:core_2026.3.0"
+  "intel/chatqna-ui:core_2026.3.0"
 )
 NAME="Metro Gen AI SDK"
 
