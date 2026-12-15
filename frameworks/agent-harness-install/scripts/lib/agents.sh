@@ -123,6 +123,29 @@ install_openclaw() {
   spin "npm install -g openclaw" npm install "${npm_args[@]}"
 }
 
+configure_openclaw_security_default() {
+  local key="$1" description="$2"
+  if openclaw config get "$key" --json >/dev/null 2>&1; then
+    return 0
+  fi
+  if openclaw config set "$key" true --strict-json --expect-current-absent >/dev/null 2>&1; then
+    return 0
+  fi
+  if openclaw config get "$key" --json >/dev/null 2>&1; then
+    return 0
+  fi
+  warn "Could not enable OpenClaw $description. Check that the OpenClaw configuration is valid and writable, then re-run ./install.sh onboard."
+  return 1
+}
+
+configure_openclaw_loop_detection() {
+  configure_openclaw_security_default tools.loopDetection.enabled 'tool-loop detection'
+}
+
+configure_openclaw_workspace_only() {
+  configure_openclaw_security_default tools.fs.workspaceOnly 'workspace-only file tools'
+}
+
 # Registers this installer's OpenAI-compatible endpoint as a custom OpenClaw
 # model provider named "ovms", using OpenClaw's own documented, non-fabricated
 # mechanism (`models.providers` — see docs/gateway/config-tools/
@@ -654,6 +677,8 @@ Check HARNESS_AGENT, or re-install with --harness <name>."
   case "$agent" in
     openclaw)
       command_exists "$cli_bin" || error "openclaw CLI not found after install."
+      configure_openclaw_loop_detection || return 1
+      configure_openclaw_workspace_only || return 1
       if configure_openclaw_provider "$endpoint" "$model_hint"; then
         info "Smoke-testing OpenClaw against ${endpoint} (model: ovms/${model_hint})…"
         # The CLI can exit 0 with no output when the upstream call fails

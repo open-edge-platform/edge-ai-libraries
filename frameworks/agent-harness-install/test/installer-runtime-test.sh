@@ -197,6 +197,81 @@ npm_version_fallback() {
   fi
 }
 
+openclaw_security_default() {
+  local mode="$1" setting="$2" key description helper
+  case "$setting" in
+    loop) key=tools.loopDetection.enabled; description='tool-loop detection'; helper=configure_openclaw_loop_detection ;;
+    workspace) key=tools.fs.workspaceOnly; description='workspace-only file tools'; helper=configure_openclaw_workspace_only ;;
+  esac
+  fixture
+  openclaw() {
+    case "$1 $2" in
+      'config get')
+        printf 'get\n' >>"$ACTIONS"
+        case "$mode" in
+          enabled|disabled) return 0 ;;
+          unset) [[ -f "$HOME/set-done" ]] ;;
+          race) [[ -f "$HOME/raced" ]] ;;
+          failure) return 1 ;;
+        esac ;;
+      'config set')
+        printf 'set %s\n' "$*" >>"$ACTIONS"
+        case "$mode" in
+          unset) touch "$HOME/set-done" ;;
+          race) touch "$HOME/raced"; return 1 ;;
+          *) return 1 ;;
+        esac ;;
+      *) return 98 ;;
+    esac
+  }
+  if [[ "$mode" == failure ]]; then
+    expect_failure "Could not enable OpenClaw $description" "$helper"
+  else
+    "$helper"
+  fi
+  if [[ "$mode" == enabled || "$mode" == disabled ]]; then
+    refute grep -q '^set ' "$ACTIONS"
+  else
+    grep -Fxq "set config set $key true --strict-json --expect-current-absent" "$ACTIONS"
+  fi
+  if [[ "$mode" == race ]]; then
+    [[ "$(grep -c '^get$' "$ACTIONS")" == 2 ]]
+  fi
+}
+
+openclaw_loop_detection_onboard_failure() {
+  fixture
+  HARNESS_AGENT=openclaw
+  export HARNESS_LLM_ENDPOINT=http://127.0.0.1:8010/v1
+  export HARNESS_LLM_MODEL=fixture-model
+  command_exists() { return 0; }
+  resolve_onboarding_model_hint() { printf 'fixture-model'; }
+  configure_openclaw_loop_detection() {
+    printf 'fixture loop-detection failure\n' >&2
+    return 1
+  }
+  configure_openclaw_provider() { touch "$HOME/provider-configured"; }
+  expect_failure 'fixture loop-detection failure' run_agent_onboard
+  [[ ! -e "$HOME/provider-configured" ]]
+}
+
+openclaw_workspace_onboard_failure() {
+  fixture
+  HARNESS_AGENT=openclaw
+  export HARNESS_LLM_ENDPOINT=http://127.0.0.1:8010/v1
+  export HARNESS_LLM_MODEL=fixture-model
+  command_exists() { return 0; }
+  resolve_onboarding_model_hint() { printf 'fixture-model'; }
+  configure_openclaw_loop_detection() { return 0; }
+  configure_openclaw_workspace_only() {
+    printf 'fixture workspace-only failure\n' >&2
+    return 1
+  }
+  configure_openclaw_provider() { touch "$HOME/provider-configured"; }
+  expect_failure 'fixture workspace-only failure' run_agent_onboard
+  [[ ! -e "$HOME/provider-configured" ]]
+}
+
 hermes_stage() {
   local failure="$1"
   fixture
@@ -355,6 +430,12 @@ done
 for npm_mode in absent failed valid; do
   run_case "OpenClaw install handles $npm_mode npm version query" npm_version_fallback "$npm_mode"
 done
+for mode in unset enabled disabled race failure; do
+  run_case "OpenClaw loop-detection defaults handle $mode" openclaw_security_default "$mode" loop
+  run_case "OpenClaw workspace-only defaults handle $mode" openclaw_security_default "$mode" workspace
+done
+run_case 'OpenClaw onboarding stops when loop detection cannot be configured' openclaw_loop_detection_onboard_failure
+run_case 'OpenClaw onboarding stops when workspace-only tools cannot be configured' openclaw_workspace_onboard_failure
 run_case 'Hermes staging preserves parent environment and cleans staged files' hermes_stage no
 run_case 'Hermes staging failure preserves config and cleans staged files' hermes_stage yes
 run_case 'Hermes child Bash preserves installer arguments and retries a transient failure' hermes_child_retry

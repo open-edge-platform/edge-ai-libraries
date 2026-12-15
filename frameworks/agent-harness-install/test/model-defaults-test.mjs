@@ -61,6 +61,8 @@ test("Qwen OpenClaw defaults cover catalog, request parameters and lean prompt",
   assert.equal(config.agents.defaults.bootstrapTotalMaxChars, 12000);
   assert.equal(config.agents.defaults.thinkingDefault, "off");
   assert.equal(config.tools.profile, "coding");
+  assert.equal(config.tools.loopDetection.enabled, true);
+  assert.equal(config.tools.fs.workspaceOnly, true);
   assert.deepEqual(config.agents.defaults.models[`ovms/${model}`].params, {
     maxTokens: 4096, temperature: 0.2, chat_template_kwargs: {enable_thinking: false}
   });
@@ -105,6 +107,46 @@ test("user edits to generated defaults survive later restarts and model changes"
   assert.equal(switched.agents.defaults.models["ovms/other-model"].params.temperature, 0.8);
 });
 
+test("loop detection applies to every model and preserves explicit opt-outs", t => {
+  const f = fixture(t);
+  const generic = f.apply("other-model");
+  assert.equal(generic.tools.loopDetection.enabled, true);
+  generic.tools.loopDetection.enabled = false;
+  f.write(generic);
+  assert.equal(f.apply("other-model").tools.loopDetection.enabled, false);
+  assert.equal(f.apply(model).tools.loopDetection.enabled, false);
+});
+
+test("pre-existing disabled loop detection is not replaced", t => {
+  const f = fixture(t);
+  const config = f.read();
+  config.tools = {loopDetection: {enabled: false}};
+  f.write(config);
+  assert.equal(f.apply().tools.loopDetection.enabled, false);
+  assert.equal(f.apply("other-model").tools.loopDetection.enabled, false);
+});
+
+test("workspace-only file tools default on and preserve explicit overrides", t => {
+  const f = fixture(t);
+  const config = f.read();
+  config.agents.list = [{id: "other", tools: {fs: {workspaceOnly: false}}}];
+  f.write(config);
+  const generic = f.apply("other-model");
+  assert.equal(generic.tools.fs.workspaceOnly, true);
+  assert.equal(generic.agents.list[0].tools.fs.workspaceOnly, false);
+  generic.tools.fs.workspaceOnly = false;
+  f.write(generic);
+  assert.equal(f.apply("other-model").tools.fs.workspaceOnly, false);
+  assert.equal(f.apply(model).tools.fs.workspaceOnly, false);
+
+  const existing = fixture(t);
+  const before = existing.read();
+  before.tools = {fs: {workspaceOnly: false}};
+  existing.write(before);
+  assert.equal(existing.apply().tools.fs.workspaceOnly, false);
+  assert.equal(existing.apply("other-model").tools.fs.workspaceOnly, false);
+});
+
 test("switching away removes managed Qwen tuning and restores generic catalog defaults", t => {
   const f = fixture(t);
   f.apply();
@@ -114,7 +156,7 @@ test("switching away removes managed Qwen tuning and restores generic catalog de
   assert.equal(config.agents.defaults.thinkingDefault, undefined);
   assert.equal(config.agents.defaults.experimental, undefined);
   assert.equal(config.agents.defaults.models, undefined);
-  assert.equal(config.tools, undefined);
+  assert.deepEqual(config.tools, {loopDetection: {enabled: true}, fs: {workspaceOnly: true}});
   assert.equal(f.apply().models.providers.ovms.models[0].maxTokens, 4096);
 });
 
@@ -150,7 +192,7 @@ test("pre-existing empty configuration sections retain their identity and orderi
   assert.equal(JSON.stringify(f.apply()), first);
   const switched = f.apply("other-model");
   assert.deepEqual(switched.agents.defaults.experimental, {});
-  assert.deepEqual(switched.tools, {});
+  assert.deepEqual(switched.tools, {loopDetection: {enabled: true}, fs: {workspaceOnly: true}});
 });
 
 const hermesOptions = {skip: requireHermes ? false : "Requires the pinned Hermes image runtime"};

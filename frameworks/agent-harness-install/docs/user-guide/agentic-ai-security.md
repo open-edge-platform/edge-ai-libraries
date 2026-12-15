@@ -1,7 +1,7 @@
 <!--hide_directive
 ```{eval-rst}
 .. meta::
-   :description: Overview of the agentic AI security features available in Agent Harness Installer, starting with agent sandboxing in OpenShell.
+   :description: Overview of built-in agent security safeguards and OpenShell sandboxing in Agent Harness Installer.
    :keywords: agentic AI security, agent sandboxing, OpenShell, OpenClaw, Hermes, Deep Agents Code, Agent Harness Installer.
 ```
 hide_directive-->
@@ -18,14 +18,94 @@ write files, and interact with services. Securing an agent deployment therefore
 requires controls across inputs, tool execution, data handling, and network
 access, not just the inference endpoint.
 
-Agent Harness Installer starts with agent sandboxing. This documentation
-will grow as additional security capabilities are implemented.
+Agent Harness Installer (AHI) deployments inherit security safeguards from the
+selected agent. OpenShell can add a separate sandbox boundary around the agent.
 
 ## Available Security Features
 
 | Feature | Scope | Status |
 | --- | --- | --- |
+| Built-in OpenClaw safeguards | Protect supported external inputs, tool fetches, and output paths | Enabled by OpenClaw defaults in host and OpenShell runtimes, subject to the scope and configuration below |
 | [Agent Sandboxing](./agentic-ai-security/agent-sandboxing.md) | Run OpenClaw, Hermes, or Deep Agents Code in an OpenShell sandbox with restricted filesystem and network access | Available; OpenShell 0.1.5 on Linux with Docker |
+
+### Built-in OpenClaw Safeguards
+
+AHI installs OpenClaw 2026.9.5 with the following built-in safeguards. Their
+effective coverage depends on the runtime, active tool, input path, and
+configuration. AHI configures gateway authentication for a fresh OpenShell
+deployment and enables tool-loop detection and workspace-only file tools by
+default; the other safeguards below are provided by OpenClaw defaults.
+
+| Safeguard | AHI status | Security value |
+| --- | --- | --- |
+| [Gateway token authentication](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/network-exposure.md#gateway-websocket-auth) | For a fresh OpenShell configuration, AHI generates a token and binds the Gateway to sandbox loopback. Existing configuration is preserved; host-mode settings depend on the deployment. | Requires clients to authenticate and limits direct network exposure to the sandbox's loopback interface. |
+| [Authentication rate limiting](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/rate-limiting.md#authentication-attempts-pre-auth) | OpenClaw defaults apply unless configured otherwise; ordinary loopback clients are exempt from lockout by default. | Throttles failed Gateway authentication attempts, reducing the rate of credential guessing. |
+| [Tool-loop detection](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/tools/loop-detection.md) | AHI enables rolling-history detection in host and OpenShell configurations when unset; explicit global settings and per-agent overrides are preserved. | Warns and can block repeated no-progress tool-call patterns, reducing runaway actions and resource use. |
+| [Workspace-only file tools](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/tool-permissions.md) | AHI enables `tools.fs.workspaceOnly` in host and OpenShell configurations when unset; explicit global settings and per-agent overrides are preserved. | Reduces unintended access to files outside the configured workspace through supported file tools. |
+| Untrusted-content wrapping | Enabled for supported external-content paths unless an applicable unsafe override is set. | Marks supported web fetch results, hook payloads, and other covered content as untrusted model input. |
+| Special-token sanitization | Enabled for content passing through the external-content wrapping path. | Removes recognized chat-template control tokens that could otherwise forge model role boundaries. |
+| Output sanitization | Enabled on supported delivery paths. | Removes certain internal scaffolding from user-visible responses. |
+| [Secret redaction](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/logging.md#redaction) | Enabled for OpenClaw's documented logs, transcript text, and tool-result paths. | Masks recognized secrets before they reach these paths. |
+| [`web_fetch` SSRF protection](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/tools/web-fetch.md#limits-and-safety) | Enabled by default when `web_fetch` is available and used; configuration overrides can change this. | Blocks private and other restricted destinations for `web_fetch`. |
+
+Treat the Gateway token as an operator credential. Loopback binding does not
+prevent access by local processes that obtain the token, and forwarding can
+provide access beyond the sandbox. Protect the token and forwarding paths.
+OpenClaw's default authentication limit is 10 failures in 60 seconds followed
+by a five-minute lockout. Ordinary loopback clients are exempt from lockout,
+although failed attempts may be delayed. Browser-origin WebSocket connections
+are not exempt, even on loopback. The limiter does not prevent access with a
+valid token or replace network access controls.
+
+Tool-loop detection uses OpenClaw's default thresholds and may interrupt
+legitimate repetitive workflows. It is not a prompt-injection detector or an
+authorization boundary. Explicitly setting `tools.loopDetection.enabled` to
+`false` disables both rolling-history detection and OpenClaw's post-compaction
+guard; per-agent settings can override the global setting.
+
+Workspace-only file tools restrict supported file operations such as `read`,
+`write` and `edit` to the configured workspace, with OpenClaw's applicable
+read-root and session-policy exceptions. This does not confine shell commands,
+plugins, or every other access path, and it does not protect files inside the
+workspace. A fresh AHI OpenShell deployment uses `/sandbox` as both workspace
+and home, so its `.openclaw` state is inside that workspace. Choose a narrower
+workspace where appropriate and keep sensitive files out of it. Explicitly
+setting `tools.fs.workspaceOnly` to `false` opts out; per-agent settings can
+override the global setting.
+
+Existing OpenShell sandboxes whose images predate these defaults do not receive
+them automatically; see the [sandbox guide](./agentic-ai-security/agent-sandboxing.md) for image
+migration and data-preservation considerations.
+
+Wrapping does not cover every input or plugin path and is not a guarantee that
+a model will ignore malicious instructions. Secret redaction is not complete
+secret or PII protection. The `web_fetch` check does not govern shell commands
+or other tools; hostname exceptions can change its behavior. OpenShell adds a
+separate runtime boundary and its default network policy does not grant general
+web access. See the [OpenClaw prompt-injection guidance](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/prompt-injection.md).
+
+The installed OpenClaw version and configuration may differ on existing or
+customized deployments. Run `openclaw --version` and `openclaw security audit`
+in the agent's runtime to inspect the installed version and security posture.
+Run `openclaw secrets audit --check` in the same runtime to inspect supported
+credential locations for plaintext values, unresolved references, and other
+secret configuration issues. This audit is read-only and runs on demand; review
+its findings, including non-secret placeholders, before making changes.
+
+Neither audit verifies prompt-injection resistance. OpenShell sandbox
+deployments require running these commands inside the agent sandbox. For
+example, read `name` and `gateway` from the OpenClaw profile at
+`~/.agent-harness-install/openshell/openclaw/profile.json`, then substitute
+them in the following command:
+
+```bash
+openshell sandbox exec --name <sandbox-name> --no-tty --no-login-shell \
+  -g <gateway-name> -- openclaw security audit
+```
+
+Use the same command with `openclaw --version` to check the sandbox's version.
+
+### Agent Sandboxing
 
 Start with the [Agent Sandboxing getting started guide](./agentic-ai-security/agent-sandboxing.md#getting-started)
 to install an agent, connect it to inference and verify its sandbox.
@@ -35,9 +115,9 @@ configuration so users do not need to author a policy to get started.
 
 ## Future Areas
 
-Potential future areas include prompt protection and PII masking. They are not
-implemented security features of this integration today, and no delivery
-schedule is implied.
+Potential future areas include a dedicated prompt-protection integration and
+PII masking. These are not implemented by AHI today, and no delivery schedule
+is implied. They are distinct from the OpenClaw safeguards described above.
 
 Sandboxing, prompt protection, and PII masking address different security
 concerns and are intended to complement one another.
