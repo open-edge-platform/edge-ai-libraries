@@ -35,12 +35,11 @@ installed harness.
 - **Model Sources**: exports or downloads models from Hugging Face, Ollama,
   remote URLs, and the other Model Download hubs. `./install.sh models` lists
   and removes them.
-- **Agent Sandboxing**: deploys OpenClaw, Hermes, or Deep Agents Code in an
-  OpenShell sandbox with restricted filesystem and network access when you
-  select `--runtime openshell`. The installer supplies default sandbox
-  policies and agent/provider configuration as a functional starting point,
-  and defaults fresh managed deployments to `OpenVINO/Qwen3.5-9B-int8-ov`. Host
-  mode remains the default runtime.
+- **Agent Sandboxing**: OpenShell is the default runtime for fresh OpenClaw,
+  Hermes, and Deep Agents Code deployments. The installer supplies default
+  sandbox policies and agent/provider configuration, and defaults fresh managed
+  deployments to `OpenVINO/Qwen3.5-9B-int8-ov`. Use `--runtime host` only when
+  explicitly opting out of sandboxing.
 - **Observability**: `./install.sh observability enable|disable|show` manages
   telemetry for the Inference Router and the installed harness. The Router
   persists request counters and latencies, and Hermes and OpenClaw record

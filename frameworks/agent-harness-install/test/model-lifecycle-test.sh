@@ -11,6 +11,7 @@ trap 'rm -f -- "$TEST_LOG"; rm -rf -- "$TEST_ROOT"' EXIT
 fixture() {
   export HOME
   HOME="$(mktemp -d "$TEST_ROOT/home.XXXXXX")"
+  unset XDG_CONFIG_HOME XDG_STATE_HOME
   HARNESS_STATE_DIRNAME=.harness-test
   HARNESS_RUNTIME=openshell
   HARNESS_AGENT=openclaw
@@ -324,6 +325,7 @@ owned_runtime_fixture() {
   docker() { printf 'unrelated-inference\n'; }
   require_sudo_or_fail() { printf 'sudo-authorized\n' >>"$ACTIONS"; }
   systemctl() {
+    [[ "$*" == *"show openshell-gateway.service"* ]] && return 0
     printf 'service %s\n' "$*" >>"$ACTIONS"
     if [[ "$*" == *"enable --now openshell-gateway.service"* && "${RESTORE_FAIL:-0}" == 1 ]]; then
       return 1
@@ -418,12 +420,14 @@ runtime_purge_and_restore_failure() {
 }
 owned_service_retry() {
   owned_runtime_fixture
+  openshell_configure_managed_gateway_pid_limit() { :; }
   ensure_openshell_cli
   grep -Fq 'enable --now openshell-gateway.service' "$ACTIONS"
   [[ -f "$(harness_state_root)/openshell-owned" ]]
 }
 register_owned_gateway() {
   owned_runtime_fixture
+  openshell_configure_managed_gateway_pid_limit() { :; }
   openshell() {
     case "$1 ${2:-}" in
       '--version ') printf 'openshell %s\n' "$HARNESS_OPENSHELL_VERSION" ;;
@@ -496,6 +500,27 @@ status_and_connect_skip_deployment_lock() {
   (main connect --runtime openshell --harness hermes)
   (main --runtime openshell --harness deepagents-code connect)
   cmp "$ACTIONS" <(printf 'status\nstatus\nconnect hermes\nconnect deepagents-code\n')
+}
+mixed_runtime_cli_dispatch() {
+  fixture
+  HARNESS_RUNTIME=""
+  HARNESS_AGENT=""
+  mkdir -p "$(harness_state_root)/openshell/openclaw"
+  printf '{}\n' >"$(harness_state_root)/openshell/openclaw/profile.json"
+  printf 'hermes\n' >"$(harness_state_root)/installed-agent"
+  print_status() { printf 'host status %s\n' "$HARNESS_AGENT" >>"$ACTIONS"; }
+  status_openshell_agent() { printf 'sandbox status %s\n' "$HARNESS_AGENT" >>"$ACTIONS"; }
+  run_agent_onboard() { printf 'host onboard %s\n' "$HARNESS_AGENT" >>"$ACTIONS"; }
+  onboard_openshell_agent() { printf 'sandbox onboard %s\n' "$HARNESS_AGENT" >>"$ACTIONS"; }
+  ensure_node_on_path() { :; }
+  validate_hermes_pin() { :; }
+  with_deployment_lock() { "$@"; }
+  (main status --harness hermes)
+  (main status --harness openclaw)
+  (main status)
+  (main onboard --harness hermes)
+  (main onboard --harness openclaw)
+  cmp "$ACTIONS" <(printf 'host status hermes\nsandbox status openclaw\nhost status \nhost onboard hermes\nsandbox onboard openclaw\n')
 }
 missing_option_values_fail_promptly() {
   fixture
@@ -601,6 +626,7 @@ run_case 'all profile ownership is checked before deleting the first sandbox' re
 run_case 'host-only cleanup does not require Node to inspect absent sandbox profiles' no_profiles_without_node
 run_case 'deployment mutations serialize on a lock outside the removable state root' deployment_lock_serializes_mutations
 run_case 'status and interactive connect bypass deployment locks and setup' status_and_connect_skip_deployment_lock
+run_case 'mixed host and sandbox agents dispatch status and onboard by selected harness' mixed_runtime_cli_dispatch
 run_case 'missing installer option values fail promptly with their intended diagnostics' missing_option_values_fail_promptly
 run_case 'connections to different agents work while a deployment mutation holds the lock' connect_works_while_deployment_is_locked
 run_case 'Docker group reexecution precedes deployment locking and retains CLI arguments' group_refresh_precedes_deployment_lock

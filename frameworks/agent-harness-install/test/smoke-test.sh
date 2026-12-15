@@ -693,7 +693,7 @@ phase_05_install_primary() {
     env NON_INTERACTIVE=1 bash "$REPO_ROOT/install.sh" status
 
   check "full install: --harness ${SMOKE_PRIMARY_AGENT} --non-interactive --skip-gpu-check --model ${SMOKE_HF_MODEL}" \
-    env NON_INTERACTIVE=1 bash "$REPO_ROOT/install.sh" --harness "$SMOKE_PRIMARY_AGENT" --non-interactive --skip-gpu-check --model "$SMOKE_HF_MODEL"
+    env NON_INTERACTIVE=1 bash "$REPO_ROOT/install.sh" --runtime host --harness "$SMOKE_PRIMARY_AGENT" --non-interactive --skip-gpu-check --model "$SMOKE_HF_MODEL"
 
   # Mirrors the installer's own "open a new terminal" guidance so later
   # phases (separate processes) can resolve node/openclaw/dcode/hermes the
@@ -738,7 +738,7 @@ phase_07_optparsing() {
   check_fail_output_contains "install.sh rejects an unknown --model-hub" "Unknown model hub" \
     bash "$REPO_ROOT/install.sh" --model-hub bogus
   check_fail_output_contains "install.sh without --model fails fast when it cannot prompt (no default model)" "No model selected" \
-    env NON_INTERACTIVE=1 HARNESS_MODELS_DIR=/nonexistent-smoke-models-dir bash "$REPO_ROOT/install.sh"
+    env NON_INTERACTIVE=1 HARNESS_MODELS_DIR=/nonexistent-smoke-models-dir bash "$REPO_ROOT/install.sh" --runtime host
   check_fail_output_contains "install.sh rejects an invalid --model-precision" "Invalid model precision" \
     bash "$REPO_ROOT/install.sh" --model-precision int3
   check_fail_output_contains "install.sh rejects a malformed Hugging Face --model before installing anything" "Invalid --model" \
@@ -775,7 +775,7 @@ phase_09_other_agents() {
   if agent_in_list deepagents-code && [[ "$SMOKE_PRIMARY_AGENT" != "deepagents-code" ]]; then
     check "full install: --harness deepagents-code (dcode, pinned verified installer)" \
       env NON_INTERACTIVE=1 \
-      bash "$REPO_ROOT/install.sh" --harness deepagents-code --non-interactive --skip-gpu-check
+      bash "$REPO_ROOT/install.sh" --runtime host --harness deepagents-code --non-interactive --skip-gpu-check
     export PATH="$HOME/.local/bin:$PATH"
     check "dcode CLI resolves on PATH after install" bash -c 'command -v dcode'
     check_output_contains "installed-agent marker == deepagents-code" "deepagents-code" cat "$HOME/.agent-harness-install/installed-agent"
@@ -790,7 +790,7 @@ phase_09_other_agents() {
   if agent_in_list hermes && [[ "$SMOKE_PRIMARY_AGENT" != "hermes" ]]; then
     check "full install: --harness hermes (pinned verified installer)" \
       env NON_INTERACTIVE=1 \
-      bash "$REPO_ROOT/install.sh" --harness hermes --non-interactive --skip-gpu-check
+      bash "$REPO_ROOT/install.sh" --runtime host --harness hermes --non-interactive --skip-gpu-check
     export PATH="$HOME/.local/bin:$PATH"
     check "hermes CLI resolves on PATH after install" bash -c 'command -v hermes'
     check_output_contains "installed-agent marker == hermes" "hermes" cat "$HOME/.agent-harness-install/installed-agent"
@@ -860,7 +860,7 @@ phase_12_inference() {
 
   if [[ -n "$SMOKE_HF_MODEL" ]]; then
     check "install --model exports and registers a real model (slow)" \
-      env NON_INTERACTIVE=1 bash "$REPO_ROOT/install.sh" --harness "$SMOKE_PRIMARY_AGENT" --non-interactive --skip-gpu-check --model "$SMOKE_HF_MODEL"
+      env NON_INTERACTIVE=1 bash "$REPO_ROOT/install.sh" --runtime host --harness "$SMOKE_PRIMARY_AGENT" --non-interactive --skip-gpu-check --model "$SMOKE_HF_MODEL"
     local model_name="${SMOKE_HF_MODEL##*/}"
     check_output_contains "models list shows the exported model" "$model_name" bash "$REPO_ROOT/install.sh" models list
     # Published ports bind to the advertised host, so 127.0.0.1 is not always reachable; OVMS may still be loading after the restart.
@@ -878,7 +878,7 @@ phase_12_inference() {
     local hub_model="hf-internal-testing/tiny-random-gpt2" hub_model_name="tiny-random-gpt2"
     check "install --model-hub huggingface (raw download, no OVMS registration)" \
       env NON_INTERACTIVE=1 \
-      bash "$REPO_ROOT/install.sh" --harness "$SMOKE_PRIMARY_AGENT" --non-interactive --skip-gpu-check \
+      bash "$REPO_ROOT/install.sh" --runtime host --harness "$SMOKE_PRIMARY_AGENT" --non-interactive --skip-gpu-check \
         --model "$hub_model" --model-hub huggingface
     check_output_contains "models list shows the hub download, labeled not served by OVMS" \
       "not served by OVMS" bash "$REPO_ROOT/install.sh" models list
@@ -891,7 +891,7 @@ phase_12_inference() {
     # and the install still succeeds with the Router on what OVMS serves.
     check "install --model-hub ollama (downloaded and tracked, not served by OVMS)" \
       env NON_INTERACTIVE=1 \
-      bash "$REPO_ROOT/install.sh" --harness "$SMOKE_PRIMARY_AGENT" --non-interactive --skip-gpu-check \
+      bash "$REPO_ROOT/install.sh" --runtime host --harness "$SMOKE_PRIMARY_AGENT" --non-interactive --skip-gpu-check \
         --model-hub ollama --model smollm:135m
     check_output_contains "models list shows the Ollama download with its hub, labeled not served" \
       "hub: ollama" bash "$REPO_ROOT/install.sh" models list
@@ -902,7 +902,7 @@ phase_12_inference() {
   fi
 
   check "external endpoint: OVMS is skipped, the Router is started in front of it, status reports 'routed externally'" \
-    bash -c "cd '$REPO_ROOT' && HARNESS_LLM_ROUTER_ENDPOINT=http://127.0.0.1:1/fake NON_INTERACTIVE=1 bash install.sh --harness ${SMOKE_PRIMARY_AGENT} --non-interactive --skip-gpu-check --model fake-model >/tmp/smoke-router.log 2>&1 && HARNESS_LLM_ROUTER_ENDPOINT=http://127.0.0.1:1/fake bash install.sh status | grep -q 'routed externally'"
+    bash -c "cd '$REPO_ROOT' && HARNESS_LLM_ROUTER_ENDPOINT=http://127.0.0.1:1/fake NON_INTERACTIVE=1 bash install.sh --runtime host --harness ${SMOKE_PRIMARY_AGENT} --non-interactive --skip-gpu-check --model fake-model >/tmp/smoke-router.log 2>&1 && HARNESS_LLM_ROUTER_ENDPOINT=http://127.0.0.1:1/fake bash install.sh status | grep -q 'routed externally'"
   check_output_contains "external endpoint: the Router's provider points at it" 'name: "external"' \
     lib_eval 'cat "$(inference_router_workspace_dir)/config.yaml"'
   check_output_contains "ovms-managed marker flips to 0 when routed externally" "0" cat "$HOME/.agent-harness-install/ovms-managed"
