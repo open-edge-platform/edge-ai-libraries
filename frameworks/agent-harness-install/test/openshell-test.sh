@@ -73,6 +73,12 @@ startup_fresh() {
   bash "$SCRIPT_DIR/openshell/agent-start.sh"
   [[ -f "$HOME/.openclaw/openclaw.json" ]]
   [[ -f "$HOME/.openclaw/startup-test.sqlite" ]]
+  "$REAL_NODE" - "$HOME/.openclaw/openclaw.json" <<'JS'
+const assert = require("node:assert/strict"), fs = require("node:fs");
+const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+assert.equal(config.agents.defaults.workspace, "/sandbox/workspace");
+assert.equal(config.tools.fs.workspaceOnly, true);
+JS
 }
 startup_inherited_temp() {
   startup_fixture
@@ -90,6 +96,12 @@ startup_private_temp() {
 startup_restart() {
   startup_fixture
   bash "$SCRIPT_DIR/openshell/agent-start.sh"
+  "$REAL_NODE" - "$HOME/.openclaw/openclaw.json" <<'JS'
+const fs = require("node:fs"), file = process.argv[2];
+const config = JSON.parse(fs.readFileSync(file, "utf8"));
+config.agents.defaults.workspace = "/sandbox";
+fs.writeFileSync(file, JSON.stringify(config, null, 2));
+JS
   cp "$HOME/.openclaw/openclaw.json" "$HOME/config-before.json"
   printf 'preserved history\n' >"$HOME/.openclaw/history-marker"
   bash "$SCRIPT_DIR/openshell/agent-start.sh"

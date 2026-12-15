@@ -44,7 +44,7 @@ safeguards below are provided by OpenClaw defaults.
 | [Gateway token authentication](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/network-exposure.md#gateway-websocket-auth) | For a fresh OpenShell configuration, AHI generates a token and binds the Gateway to sandbox localhost. Host onboarding requires a localhost Gateway binding; host authentication depends on the existing configuration. | Requires clients to authenticate before using protected Gateway functions such as chat. |
 | [Authentication rate limiting](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/rate-limiting.md#authentication-attempts-pre-auth) | OpenClaw defaults apply unless configured otherwise; ordinary loopback clients are exempt from lockout by default. | Throttles failed Gateway authentication attempts, reducing the rate of credential guessing. |
 | [Tool-loop detection](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/tools/loop-detection.md) | AHI enables rolling-history detection in host and OpenShell configurations when unset; explicit global settings and per-agent overrides are preserved. | Warns and can block repeated no-progress tool-call patterns, reducing runaway actions and resource use. |
-| [Workspace-only file tools](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/tool-permissions.md) | AHI enables `tools.fs.workspaceOnly` when unset. Fresh OpenShell deployments use `/sandbox`; `/sandbox/workspace` requires explicit configuration. Host workspace and per-agent settings may differ. | Normally limits supported file tools to reading, creating, and editing files inside the configured workspace, subject to the exceptions below. |
+| [Workspace-only file tools](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/tool-permissions.md) | AHI enables `tools.fs.workspaceOnly` when unset. Fresh OpenClaw configurations in OpenShell use `/sandbox/workspace`; existing configurations are preserved. Host workspace and per-agent settings may differ. | Normally limits supported file tools to reading, creating, and editing files inside the configured workspace, subject to the exceptions below. |
 | Untrusted-content wrapping | Enabled by default by OpenClaw for supported external-content paths unless an applicable unsafe override is set. | Marks supported web fetch results, hook payloads, and other covered content as untrusted model input. |
 | Special-token sanitization | Enabled by default by OpenClaw for content passing through the external-content wrapping path. | Removes recognized chat-template control tokens that could otherwise forge model role boundaries. |
 | Output sanitization | Enabled by default by OpenClaw on supported delivery paths. | Removes certain internal scaffolding from user-visible responses. |
@@ -88,17 +88,17 @@ guard; per-agent settings can override the global setting.
 
 Workspace-only file tools restrict supported file operations such as `read`,
 `write` and `edit` to the configured workspace, with OpenClaw's applicable
-read-root and session-policy exceptions. Files inside the workspace remain
-accessible to these tools. A fresh AHI OpenShell deployment currently uses
-`/sandbox` as both workspace and home, so OpenClaw state in
-`/sandbox/.openclaw` is inside the workspace.
+read-root and session-policy exceptions. A fresh AHI OpenShell deployment
+uses `/sandbox/workspace` as the OpenClaw workspace and stores its state under
+`/sandbox/.openclaw`, outside that workspace. With `tools.fs.workspaceOnly`
+enabled, supported file tools can normally read, create, and edit files in
+`/sandbox/workspace` but cannot access that state.
 
-For better protection, use a narrower workspace such as `/sandbox/workspace`
-and keep OpenClaw state outside it. With `tools.fs.workspaceOnly` enabled,
-supported file tools are normally blocked from accessing that state. This is
-a recommendation, not the current AHI default. Before changing an existing
-workspace, back up needed files and test your workflow: the agent will use the
-new workspace instead of the old one.
+Existing configurations are preserved and may still use `/sandbox` as their
+workspace, placing `/sandbox/.openclaw` inside it. The new default does not
+automatically migrate existing workspaces. Before changing one, back up needed
+files and test your workflow: the agent will use the new workspace instead of
+the old one.
 
 This setting does not confine shell commands, plugins, or every other access
 path; those may still reach state outside the workspace. Explicitly setting
