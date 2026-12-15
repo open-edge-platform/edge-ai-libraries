@@ -47,6 +47,36 @@ export HOST_IP="${HOST_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
 export no_proxy="${no_proxy:+${no_proxy},}localhost,127.0.0.1,${HOST_IP}"
 export NO_PROXY="${NO_PROXY:+${NO_PROXY},}localhost,127.0.0.1,${HOST_IP}"
 
+# Persist downloaded/converted models across checkouts so setup.sh skips
+# re-downloading them. Override the location with MODEL_CACHE_DIR; RESTORE/SAVE
+# are no-ops for directories that do not exist. Set MODEL_CACHE=no to disable.
+MODEL_CACHE_DIR="${MODEL_CACHE_DIR:-$(dirname "${APP_DIR}")/.vss_model_cache}"
+MODEL_CACHE_SUBDIRS=(ov_models config/ovms_config)
+
+restore_model_cache() {
+  local sub
+  [ "${MODEL_CACHE:-yes}" = "yes" ] || return 0
+  for sub in "${MODEL_CACHE_SUBDIRS[@]}"; do
+    if [ -d "${MODEL_CACHE_DIR}/${sub}" ]; then
+      mkdir -p "${APP_DIR}/${sub}"
+      cp -a -n "${MODEL_CACHE_DIR}/${sub}/." "${APP_DIR}/${sub}/" || true
+    fi
+  done
+  echo "Model cache restored from ${MODEL_CACHE_DIR}"
+}
+
+save_model_cache() {
+  local sub
+  [ "${MODEL_CACHE:-yes}" = "yes" ] || return 0
+  for sub in "${MODEL_CACHE_SUBDIRS[@]}"; do
+    if [ -d "${APP_DIR}/${sub}" ]; then
+      mkdir -p "${MODEL_CACHE_DIR}/${sub}"
+      cp -a -u "${APP_DIR}/${sub}/." "${MODEL_CACHE_DIR}/${sub}/" || true
+    fi
+  done
+  echo "Model cache saved to ${MODEL_CACHE_DIR}"
+}
+
 # Order matters: clean first, create .env, build images, then deploy and verify.
 STEPS=(
   deploy-clean
@@ -96,7 +126,12 @@ for step in "${STEPS[@]}"; do
   echo "=============================================================="
   echo ">>> make ${step}"
   echo "=============================================================="
+  # Models must be in place before deploy-dual runs setup.sh.
+  if [ "${step}" = "deploy-dual" ]; then
+    restore_model_cache
+  fi
   if ! make "${step}"; then
+    save_model_cache
     collect_failure_logs "${step}"
     exit 1
   fi
@@ -107,6 +142,7 @@ for step in "${STEPS[@]}"; do
 done
 
 echo "Deployment steps completed successfully."
+save_model_cache
 TEST_RC=0
 
 # API functional tests (tests/test_*.py) against the
@@ -143,6 +179,20 @@ if [ "${RUN_UI_TESTS:-yes}" = "yes" ]; then
   echo ">>> UI tests against ${UI_HOST}"
   echo "=============================================================="
   cd "${UI_DIR}"
+  # Headphone (audio transcript) tests use this file; global-setup skips its
+  # download when it already exists, so pre-seed it with the Sheldon Cooper video.
+  HEADPHONE_VIDEO="${UI_DIR}/fixtures/files/war-trailer-audio.mp4"
+  HEADPHONE_VIDEO_URL="${HEADPHONE_VIDEO_URL:-https://storage.openvinotoolkit.org/repositories/openvino_notebooks/data/data/video/Sheldon%20Cooper%20Jim%20Parsons%20at%20Intels%20Lab.mp4}"
+  if [ ! -e "${HEADPHONE_VIDEO}.sheldon" ]; then
+    mkdir -p "$(dirname "${HEADPHONE_VIDEO}")"
+    if curl -fsSL --retry 3 -o "${HEADPHONE_VIDEO}.part" "${HEADPHONE_VIDEO_URL}"; then
+      mv -f "${HEADPHONE_VIDEO}.part" "${HEADPHONE_VIDEO}"
+      : > "${HEADPHONE_VIDEO}.sheldon"
+    else
+      rm -f "${HEADPHONE_VIDEO}.part"
+      echo "WARNING: could not download headphone test video; using default." >&2
+    fi
+  fi
   npm ci --no-audit --no-fund
   npx playwright install chromium
   # shellcheck disable=SC2086
