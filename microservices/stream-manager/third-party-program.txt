@@ -6,25 +6,18 @@ The third party programs and their corresponding required notices and/or license
 terms are listed below.
 
 Image: edge-ai-libraries/microservices/stream-manager/Dockerfile
-Base image (gcr.io/distroless/static-debian13:nonroot) is redistributed in the
-image. Its Debian packages are listed below.
+Base image: gcr.io/distroless/static-debian13:nonroot. The base image is
+redistributed in the image.
 
-NOTE: The Stream Manager executable (/stream-manager) is a statically linked Go
-program. It contains the Go modules listed below.
+The complete corresponding source code for the GPL, LGPL and MPL components
+(FFmpeg components and Debian packages) in this image is available in the
+container image intel/stream-manager-sources on Docker Hub. Use the tag that
+is the same as the intel/stream-manager image tag.
 
-NOTE: The image also contains static FFmpeg executables
-(/usr/local/bin/ffmpeg and /usr/local/bin/ffprobe) from the
-mwader/static-ffmpeg:9.0.2 image. Stream Manager runs FFmpeg as a
-separate process. FFmpeg is not linked into the Stream Manager executable.
-FFmpeg and the native libraries and Rust crates that are statically linked into
-it are listed below. Their license files are also in the image at
-/usr/share/licenses/ffmpeg.
-
-NOTE (source code): The complete corresponding source code for the GPL, LGPL
-and MPL components in this image is available in the container image
-intel/stream-manager-sources on Docker Hub. Use the tag that is the same as the
-intel/stream-manager image tag. The source code is also available from the
-upstream URL of each component.
+NOTE: The Stream Manager executable runs FFmpeg as a separate process and does
+not link to it. FFmpeg is statically linked with native libraries and Rust
+crates, for example x264, x265, libvpx and dav1d. Their license files are also
+in the image at /usr/share/licenses/ffmpeg.
 
 -------------------------------------------------------------
 1. Software released under the Apache License 2.0
