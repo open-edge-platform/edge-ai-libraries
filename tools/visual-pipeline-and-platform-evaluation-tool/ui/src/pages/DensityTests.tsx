@@ -381,7 +381,8 @@ export const DensityTests = () => {
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
               Iterations shorter than {MIN_RECOMMENDED_ITERATION_SECONDS} s give
-              unstable results. Use {MIN_RECOMMENDED_ITERATION_SECONDS} s or more.
+              unstable results. Use {MIN_RECOMMENDED_ITERATION_SECONDS} s or
+              more.
             </span>
           </div>
         )}
