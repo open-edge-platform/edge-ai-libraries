@@ -335,7 +335,9 @@ in its broker's loopback classification, causing `Permission denied` during
 server bind/connect and preventing agent startup before model inference.
 New dcode sandboxes set `FF_INMEM_CORE=false` to select LangGraph's Python
 in-memory compatibility runtime and `PYTHON_GRPC_BIND_HOST=::1` to keep any
-remaining Python checkpoint-service listener on native loopback. These are
+remaining Python checkpoint-service listener on native loopback. The dcode
+sandbox image constrains `langgraph-api` to the validated `0.19.0` version so
+fresh builds do not silently select a newer transitive release. These are
 sandbox-local runtime settings, not disabled security checks: filesystem and
 network policies, privilege dropping and the integrated OpenShell pin remain
 unchanged. Existing sandbox creation environments are immutable; back up their

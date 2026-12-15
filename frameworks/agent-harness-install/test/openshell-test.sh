@@ -755,6 +755,11 @@ run_case 'Docker build context includes model configuration helper' bash -c '
   grep -Fxq "COPY openshell/model-config.mjs /opt/harness/model-config.mjs" "$1/openshell/Dockerfile"
   grep -Fq "deepagents-code) install_dcode" "$1/openshell/Dockerfile"
 ' _ "$SCRIPT_DIR"
+run_case 'Deep Agents sandbox pins the validated LangGraph API dependency' bash -c '
+  grep -Fq "if [[ \"\$1\" == deepagents-code ]]; then" "$1/openshell/Dockerfile"
+  grep -Fq "langgraph-api==0.19.0" "$1/openshell/Dockerfile"
+  grep -Fq "export UV_CONSTRAINT=/tmp/harness-dcode-constraints.txt" "$1/openshell/Dockerfile"
+' _ "$SCRIPT_DIR"
 run_case 'Docker build context ships the sandbox telemetry helper and the OpenClaw exporter plugin' bash -c '
   grep -Fxq "!openshell/observability-config.mjs" "$1/.dockerignore"
   grep -Fxq "COPY openshell/observability-config.mjs /opt/harness/observability-config.mjs" "$1/openshell/Dockerfile"
