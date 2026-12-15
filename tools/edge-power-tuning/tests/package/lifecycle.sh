@@ -94,7 +94,7 @@ dpkg_verify_clean
 # ---- simulate an applied profile -------------------------------------------
 echo "=== Simulate an applied power profile"
 mkdir -p "$(dirname "$FAKE_LPMD")" "$RUN_DIR"
-printf '%s\n' '[Service]' 'Type=simple' 'ExecStart=' 'ExecStart=/bin/sleep infinity' > "$FAKE_LPMD"
+printf '%s\n' '[Unit]' 'ConditionVirtualization=' '[Service]' 'Type=simple' 'ExecStart=' 'ExecStart=/bin/sleep infinity' > "$FAKE_LPMD"
 echo '<Configuration/>' > "$RUN_DIR/intel_lpmd_config.xml"
 systemctl daemon-reload
 systemctl enable --runtime intel_lpmd.service
