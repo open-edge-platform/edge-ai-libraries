@@ -55,7 +55,7 @@ SCHEMA = {
           { "type": "string", "pattern": "^deb (\\[[^\\]]*\\] )?https?://\\S+ \\S+ \\S+$" },
           { "type": "array", "minItems": 1, "items": { "type": "string" } }
         ] },
-        "apt-source-file": { "type": "string", "pattern": "^/etc/apt/sources\\.list\\.d/[^/\\s]+.(list|sources)$" },
+        "apt-source-file": { "type": "string", "pattern": "^/etc/apt/sources\\.list\\.d/[^/\\s]+\\.(list|sources)$" },
         "apt-pref": { "type": "array", "minItems": 1, "items": { "type": "string" } },
         "apt-pref-file": { "type": "string", "pattern": "^/etc/apt/preferences\\.d/[^/\\s]+$" }
       },
