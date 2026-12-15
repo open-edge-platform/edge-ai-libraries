@@ -12,7 +12,7 @@ This reference covers READMEs only. Architecture docs, user guides, and API refe
 ## Rules
 
 1. **Lead with what and why.** Start with 2-3 lines: what this is, who uses it, what problem it solves. Name the real products or teams that use it. Find this in the repo docs and code first. If the repo does not name the users or products, ask the user. Do not invent them.
-2. **Quick start first.** Give copy-paste commands and the expected output before any explanation. For a larger project with a Get Started doc, link to it near the top instead of copying it.
+2. **Quick start first.** Give copy-paste commands and the expected output before any explanation. For a larger project with a Get Started doc, link to it near the top instead of copying it. If you also show a short quick start, use the same default path as the Get Started page (same commands, same options), so the two never conflict.
 3. **Short sentences, plain words.** Follow `writing-style.md`.
 4. **Define terms once.** Explain any acronym or project-specific term the first time it appears.
 5. **Example before explanation.** Show a working example, then say how it works.
@@ -38,8 +38,8 @@ This reference covers READMEs only. Architecture docs, user guides, and API refe
   5. An annotated file layout, with a short comment on each file.
   6. "Design notes": why it is built this way, in 5-8 lines.
   7. "Extending": what to change to add something, and what is out of scope.
-  8. "Intended Use": copy the standard note from the README of a sibling component in the same repo. Do not write your own. If no sibling has one, ask the user.
-- Keep the landing page to about 100 lines. If it is longer, cut in this order: file layout (top-level entries only), design notes, extending. Do not cut part 1, the Documentation list, or Intended Use.
+  8. "Intended Use": only if the repo has a standard note. Copy it from the README of a sibling component. Do not write your own. If you find none, ask the user, and leave the section out until they answer.
+- Keep the landing page to about 100 lines. If it is longer, cut in this order: file layout (top-level entries only), design notes, extending. Do not cut part 1 or the Documentation list.
 - Link to the docs pages that exist in the docs folder (user guide, known limitations, uninstall, security). Do not list a page that does not exist.
 - Do not paste detail from the linked docs into the README.
 

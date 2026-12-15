@@ -32,7 +32,7 @@ About 150 lines or fewer. If the page grows past that, move the other cases to t
 ## Page shape
 
 ````markdown
-<license comment and meta header, as in the neighbouring pages>
+<header as in the neighbouring pages. Omit it if they have none.>
 
 # Get Started
 

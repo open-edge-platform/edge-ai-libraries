@@ -42,7 +42,7 @@ These apply to Get Started and How It Works pages, and to any page that the docs
 
 - **Links:** link only to pages inside the docs folder. Do not link to `README.md` or to source files. A link outside the docs folder breaks on the published site. Use a full URL if you must point to the repository.
 - **Navigation:** add each new page to the `toctree` of its parent page, or the site build warns and the page is missing from the navigation.
-- **Header:** keep the header the neighbouring pages use (license comment, and the `meta` description and keywords block if they have one).
+- **Header:** copy the header the neighbouring pages use (license comment, and the `meta` description and keywords block if they have one). If they have no header, add none.
 - **Anchors:** when you rewrite an existing page, search the repository for links to its headings (`get-started.md#section`). Keep those headings, or list the links that now break in your reply.
 
 ## Before finishing
