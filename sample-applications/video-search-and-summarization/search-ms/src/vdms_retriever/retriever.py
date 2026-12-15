@@ -286,11 +286,19 @@ def calculate_segment_score(
 
     context_weight = 0.0
     global_peak_timestamp = None
+    same_timeline = True
     if isinstance(global_best_frame, dict):
         global_peak_timestamp = global_best_frame.get("timestamp")
+        # Timestamps only compare within one timeline (one uploaded video, or
+        # one recorded live segment); another video's peak must not boost this one.
+        peak_timeline = global_best_frame.get("timeline_id") or global_best_frame.get("video_id")
+        segment_timeline = segment.get("dedup_id") or segment.get("video_id")
+        if peak_timeline is not None and segment_timeline is not None:
+            same_timeline = peak_timeline == segment_timeline
 
     if (
-        segment_best_timestamp is not None
+        same_timeline
+        and segment_best_timestamp is not None
         and global_peak_timestamp is not None
         and sigma_seconds > 0
     ):
@@ -516,6 +524,7 @@ def aggregate_frame_results_to_videos(frame_results: List[Any], max_results: int
     global_scores: List[float] = []
     frame_info_for_debug = []
     global_best_frame_metadata: Optional[Dict[str, Any]] = None
+    global_best_frame: Any = None
     for frame in frame_results:
         frame_metadata = frame.metadata if hasattr(frame, 'metadata') else frame
         score = frame_metadata.get('relevance_score') if isinstance(frame_metadata, dict) else None
@@ -530,6 +539,7 @@ def aggregate_frame_results_to_videos(frame_results: List[Any], max_results: int
                 global_best_frame_metadata is None
                 or score > global_best_frame_metadata.get('relevance_score', float('-inf'))
             ):
+                global_best_frame = frame
                 global_best_frame_metadata = {
                     "video_id": frame_metadata.get('video_id'),
                     "timestamp": timestamp,
@@ -561,6 +571,13 @@ def aggregate_frame_results_to_videos(frame_results: List[Any], max_results: int
     segmentation_start = time.perf_counter()
     segments = create_temporal_segments(frame_results, segment_duration, config)
     segmentation_time_ms = (time.perf_counter() - segmentation_start) * 1000
+    if global_best_frame_metadata is not None:
+        peak_segment = next(
+            (seg for seg in segments if any(f is global_best_frame for f in seg["frames"])),
+            None,
+        )
+        if peak_segment is not None:
+            global_best_frame_metadata["timeline_id"] = peak_segment.get("dedup_id")
     logger.debug(f"Created {len(segments)} temporal segments")
     
     # Step 2: Score all segments with length normalization
@@ -773,6 +790,9 @@ def aggregate_frame_results_to_videos(frame_results: List[Any], max_results: int
                 # addresses it and is REQUIRED when is_live is true.
                 "is_live": bool(best_frame_meta.get("is_live", False)),
                 "media_path": _derive_media_path(video_url or video_rel_url, result["video_id"]),
+                # Camera name recorded at ingest, so hits from a deleted stream
+                # can still be labelled. None for uploaded videos.
+                "stream_name": best_frame_meta.get("live_stream_name") or None,
             },
             "video_metadata": {
                 "duration": result["video_duration"],
