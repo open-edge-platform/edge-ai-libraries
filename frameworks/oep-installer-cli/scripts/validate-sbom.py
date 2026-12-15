@@ -60,16 +60,23 @@ SCHEMA = {
         "apt-pref-file": { "type": "string", "pattern": "^/etc/apt/preferences\\.d/[^/\\s]+$" }
       },
       "dependentRequired": {
-        "repo-name": ["gpg-key", "key-file", "apt-source", "apt-list-file"],
-        "gpg-key": ["key-file", "apt-source", "apt-list-file"],
-        "key-file": ["gpg-key", "apt-source", "apt-list-file"],
-        "apt-source": ["gpg-key", "key-file", { "anyOf": [{"required": ["apt-source-file"]}, {"required": ["apt-list-file"]}]},
+        "repo-name": ["gpg-key", "key-file", "apt-source"],
+        "gpg-key": ["key-file", "apt-source"],
+        "key-file": ["gpg-key", "apt-source"],
+        "apt-source": ["gpg-key", "key-file"],
         "apt-list-file": ["apt-source"],
-        "apt-source-file": ["apt-source-lines"],
+        "apt-source-file": ["apt-source"],
         "apt-src-source": ["apt-list-file"],
-        "apt-source-lines": ["apt-source-file"],
         "apt-pref": ["apt-pref-file"],
         "apt-pref-file": ["apt-pref"]
+      },
+      "dependentSchemas": {
+        "apt-source": {
+          "anyOf": [
+            { "required": ["apt-source-file"] },
+            { "required": ["apt-list-file"] }
+          ]
+        }
       },
       "anyOf": [
         { "required": ["pkg-list"] },
