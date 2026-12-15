@@ -306,7 +306,7 @@ The Visual Data Prep. microservice ingests common video formats, converts them i
 1. **Input Sources**:
    - **Videos**: The Visual Data Prep. microservice ingests common video formats.
 
-   - **Live RTSP streams**: Registered RTSP cameras are decoded continuously and indexed alongside uploaded videos. A live stream is a long-lived resource with its own identity, so its embeddings are listed, filtered, and deleted like any other ingested video. Register and manage cameras from the **Live Streams** button in the UI toolbar, or through the Pipeline Manager `/streams` endpoints.
+   - **Live RTSP streams**: Registered RTSP cameras are decoded continuously and indexed alongside uploaded videos. A live stream is a long-lived resource with its own identity, so its embeddings are listed, filtered, and deleted like any other ingested video. Register and manage cameras from the **Live streams** tab on the UI's **Videos** page, or through the Pipeline Manager `/streams` endpoints.
 
 2. **Create Context**
 

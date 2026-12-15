@@ -51,6 +51,21 @@ The following are the components of the Video Search and Summarization pipeline.
 
 You can configure both the Video Search and Video Summarization pipelines, upload videos for processing, search semantically across videos, and view summaries through the Video Search and Summarization UI. The UI will then communicate with the pipeline manager.
 
+### Manage videos in the UI
+
+Select **Videos** in the UI's left sidebar to open the video library. The page lists every uploaded video with its tags and status, and you can filter by name, tag, or status and switch between a table and a grid view.
+
+- **Upload videos**: upload one or more MP4 files, apply tags to all of them, and optionally add them to search or summarize them with the default settings once the upload finishes.
+- **Edit name and tags**: rename a video or change its tags. Tag changes are copied to the video's search embeddings, and the tag lists in every open browser tab refresh without a page reload.
+- **Delete**: delete one video or a selection. Deleting removes the video files, its search index entries, and the summaries made from it. Videos that are still being summarized or indexed are skipped.
+- **Add to search** and **Summarize**: run either on one video or on a selection, without uploading the file again.
+- **Live streams** tab (`--search` and `--summary --search` modes): register, pause, resume, edit, and delete RTSP cameras.
+- **Camera folders** (when the NVR camera integration is enabled in a search mode): choose which NVR cameras send their recordings to search. These videos go straight to the search index and are not listed on the Videos tab.
+
+The same operations are available through the Pipeline Manager API (`PATCH /videos/{videoId}` and `DELETE /videos/{videoId}`); see the [API reference](../api-reference.md).
+
+Each UI page has its own address, for example `#/summaries/<id>`, `#/search/<id>`, `#/videos`, or `#/videos/streams`. You can bookmark or share a page, and the browser's Back and Forward buttons move between pages.
+
 The VLM, LLM, and Embedding microservices are provided as part of Intel's Edge AI inference microservices catalog, supporting open-source models that can be downloaded from model hubs, for example, [Hugging Face Hub models that integrate with OpenVINO™ toolkit](https://huggingface.co/OpenVINO).
 
 The video ingestion microservice ingests common video formats, chunks the videos, and feeds the extracted frames into configurable capabilities, such as object detection. It then provides the outputs to the VLM microservice for captioning and to the embedding microservice for search indexing.

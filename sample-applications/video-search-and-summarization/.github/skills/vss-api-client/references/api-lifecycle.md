@@ -390,6 +390,28 @@ The outcome is recorded on the video: `GET /manager/videos/$VIDEO_ID` returns `.
 
 ---
 
+## Edit or delete a video
+
+### `PATCH /videos/{videoId}`
+
+Renames a video and/or replaces its tags. The body takes only `name` and `tags`, and needs at least one of them. In search deployments, changed tags are written to the video's existing embeddings, new tags are added to `GET /tags`, and tags no video or live stream uses any more are removed from it. A tag change returns 409 while the video is being indexed or summarized.
+
+```bash
+curl -X PATCH http://localhost:12345/manager/videos/$VIDEO_ID \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Loading dock","tags":["outdoor","daytime"]}'
+```
+
+Response: `{ "video": { ... }, "updatedEmbeddings": 42 }`.
+
+### `DELETE /videos/{videoId}`
+
+Deletes the stored file, its embeddings, its summaries and its record; its tags leave `GET /tags` unless another video or a live stream uses them. Returns 409 while the video is being indexed or summarized; the body lists any running summaries in `activeSummaryIds`. Response: `{ "videoId": "...", "deletedSummaryIds": [ ... ] }`.
+
+Socket.IO: `videos:sync` (`{ videoId, action: "updated" | "deleted" }`) after an edit or delete; `tags:sync` (no payload) whenever the `GET /tags` list changes.
+
+---
+
 ## Live RTSP streams
 
 Available only when Pipeline Manager has a DataPrep endpoint configured

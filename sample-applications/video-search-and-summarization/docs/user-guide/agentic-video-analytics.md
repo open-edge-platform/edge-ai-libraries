@@ -136,7 +136,7 @@ is not indexed", for two reasons:
 ### Add live cameras (optional)
 
 Live RTSP cameras need the **Search** mode or the **Dual UI** mode. Add a
-camera on the **Live Streams** page of the VSS UI. Or, after you connect the
+camera on the **Live streams** tab of the VSS UI's **Videos** page. Or, after you connect the
 agent, ask it:
 
 > *"Add the camera `rtsp://<camera-host>:554/stream1` named Lobby, with object

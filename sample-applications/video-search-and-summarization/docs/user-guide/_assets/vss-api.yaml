@@ -291,6 +291,86 @@ paths:
       summary: Get a video by ID
       tags:
         - Video
+    patch:
+      operationId: VideoManagementController_updateVideo
+      description: >-
+        Renames a video and/or replaces its tags. Changed tags are also applied
+        to the video's search embeddings and added to the tag list returned by
+        GET /tags; tags no video or live stream uses any more leave that list.
+        Returns 409 while the video is being indexed or summarized.
+      parameters:
+        - name: videoId
+          required: true
+          in: path
+          description: ID of the video
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name:
+                  type: string
+                  maxLength: 255
+                  example: Loading dock - morning
+                tags:
+                  type: array
+                  maxItems: 100
+                  description: Replaces the video's tags. Send [] to clear them.
+                  items:
+                    type: string
+                    maxLength: 256
+                  example:
+                    - outdoor
+                    - daytime
+      responses:
+        '200':
+          description: >-
+            Video updated; returns the video and the number of search
+            embeddings whose tags changed
+        '400':
+          description: Invalid body
+        '404':
+          description: Video not found
+        '409':
+          description: The video is being indexed or summarized
+        '502':
+          description: DataPrep could not update the embeddings
+      summary: Rename a video or change its tags
+      tags:
+        - Video
+    delete:
+      operationId: VideoManagementController_deleteVideo
+      description: >-
+        Deletes the stored file, its search embeddings, its summaries and its
+        record. Its tags leave GET /tags unless another video or a live stream
+        uses them. Returns 409 while the video is being indexed or summarized.
+      parameters:
+        - name: videoId
+          required: true
+          in: path
+          description: ID of the video
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Video deleted; returns the videoId and the deleted summary IDs
+        '404':
+          description: Video not found
+        '409':
+          description: >-
+            The video is being indexed or summarized; the body lists
+            activeSummaryIds when summaries are running
+        '502':
+          description: The stored file or its embeddings could not be deleted
+      summary: Delete a video
+      tags:
+        - Video
   /videos/{videoId}/copy:
     post:
       operationId: VideoController_copyVideo
@@ -977,6 +1057,19 @@ components:
             Optional minimum peak score override (0-1, 0 = off). Saved with
             the query, so later refetches and watched-query refreshes use it.
           example: 0.2
+        tags:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 100
+          description: >-
+            Optional tag filter override. Replaces the tags saved on the
+            query; an empty array searches every video. Saved for later
+            refetches. Omit to keep the saved tags.
+          example:
+            - outdoor
+            - daytime
     WatchBodyDTO:
       type: object
       properties:
@@ -1183,7 +1276,7 @@ components:
         enable_object_detection:
           type: boolean
         tags:
-          description: Replaces the existing tag list.
+          description: Replaces the existing tag list. Footage the stream already indexed is retagged too.
           type: array
           items:
             type: string

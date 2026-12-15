@@ -161,7 +161,9 @@ Update or edit the values in YAML file as follows:
 > `/run`, uses host PID visibility, and runs the service privileged so it can
 > collect CPU, RAM, Intel GPU, and Intel NPU metrics. DataPrep publishes
 > embeddings/sec directly to `http://metrics-manager:9090`; nginx exposes only
-> `/metrics-manager/health` and `/metrics-manager/metrics/stream`. The bundled
+> `/metrics-manager/health`, `/metrics-manager/metrics/stream`, and a GET-only
+> `/metrics-manager/api/v1/capabilities` (always the `expanded` profile), which
+> the UI uses for device names. The bundled
 > DataPrep image must contain the direct publisher introduced with this
 > integration. Missing GPU/NPU devices simply result in absent device metrics.
 
@@ -616,6 +618,7 @@ nginx:
 curl http://localhost:8081/metrics-manager/health
 curl -N -H "Accept: text/event-stream" \
   http://localhost:8081/metrics-manager/metrics/stream
+curl http://localhost:8081/metrics-manager/api/v1/capabilities
 ```
 
 The stream supplies `cpu_usage_user`, `mem_used_percent`,
@@ -625,6 +628,12 @@ check that the pod is privileged, uses `hostPID: true`, and can read the host
 device and sysfs mounts. If only embeddings/sec is missing, verify the DataPrep
 image supports `MM_DATAPREP_METRICS_MANAGER_URL` and inspect both DataPrep and
 Metrics Manager logs.
+
+The UI's **Resource utilization** panel names each device from the
+capabilities response. GPUs keep the OpenVINO™ names (`GPU.0`, `GPU.1`, …) and
+are matched to installed GPUs by driver (`i915` or `xe`) and probe order. If
+the match is ambiguous, the row shows only `GPU.N`. An installed GPU that sends
+no utilization data is listed with `–` and "no live telemetry".
 
 ### OVMS Prometheus Metrics
 

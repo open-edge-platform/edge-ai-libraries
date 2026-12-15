@@ -203,14 +203,15 @@ Before running the application, you need to set several environment variables:
    Live camera ingestion is enabled by default in `--search` and
    `--summary --search` modes. Registered RTSP cameras are decoded
    continuously, embedded, and indexed for search. Manage them from the
-   **Live Streams** button in the UI toolbar.
+   **Live streams** tab on the **Videos** page (open it with **Videos** in
+   the UI's left sidebar).
 
    It is **not** available in `--summary` mode (there is no search index) or
    in `--summary-and-search` mode, where the index holds text embeddings of
    summaries rather than video frame embeddings.
 
       ```bash
-      # Set to FEATURE_OFF to hide the Live Streams button.
+      # Set to FEATURE_OFF to hide the Live streams tab on the Videos page.
       export UI_LIVE_STREAMS_FEATURE=FEATURE_ON
 
       # Hours of live footage and embeddings to retain. 0 keeps everything,
@@ -299,7 +300,9 @@ Before running the application, you need to set several environment variables:
 10. **(Optional) Metrics Manager (Search, Dual UI, and Unified UI modes)**:
 
    Metrics Manager collects CPU, RAM, Intel® GPU, and Intel® NPU metrics and
-   serves them to the UI over server-sent events. Multimodal DataPrep publishes
+   serves them to the UI over server-sent events. The UI shows them in the
+   **Resource utilization** panel on the right, named by device model (for
+   example `GPU.1 · Intel® Arc™ B580 Graphics (dGPU)`), with one row per GPU. Multimodal DataPrep publishes
    each completed embedding pipeline's embeddings-per-second value directly to
    Metrics Manager; Pipeline Manager is not part of this path.
 
@@ -949,6 +952,24 @@ Visiting the root URL `http://<host-ip>:12345/` redirects to the Video Summariza
 ### Customizing Application Port
 
 - The port where we access the application is customizable by setting the `APP_HOST_PORT` environment variable (default `12345`).
+
+### Customizing UI Branding and Help Links
+
+Set these optional variables before `source setup.sh <mode>`. Leave them unset to keep the defaults.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `UI_SUBTITLE` | `Open Edge Platform` | Subtitle shown under the application name in the sidebar. |
+| `UI_VERSION` | Version the UI was built with | Version shown at the bottom of the left sidebar. |
+| `UI_DOCS_VERSION` | `dev` | Documentation release (for example `2026.1`) opened by the **Learning and support** links. |
+
+```bash
+export UI_SUBTITLE="Acme Edge Lab"
+export UI_DOCS_VERSION=2026.1
+source setup.sh --summary
+```
+
+With Helm, set `subtitle`, `appVersion`, and `docsVersion` under `summaryui` and `searchui` (for example `--set summaryui.docsVersion=2026.1`).
 
 ## Monitoring OVMS Metrics
 

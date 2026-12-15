@@ -44,7 +44,7 @@ The Pipeline Manager is the primary API for interacting with the application. It
 | **Pipeline** | `GET /pipeline/frames`, `GET /pipeline/evam` | Frame and EVAM pipeline status |
 | **Audio** | `GET /audio/models` | Available audio transcription models |
 | **Tags** | `GET /tags`, `DELETE /tags/{tagId}` | Tag management |
-| **Video** | `POST /videos`, `GET /videos`, `GET /videos/{videoId}`, `POST /videos/search-embeddings/{videoId}` | Video upload, listing, and embedding creation |
+| **Video** | `POST /videos`, `GET /videos`, `GET /videos/{videoId}`, `PATCH /videos/{videoId}`, `DELETE /videos/{videoId}`, `POST /videos/{videoId}/copy`, `POST /videos/search-embeddings/{videoId}` | Video upload, listing, editing, deletion and embedding creation |
 | **Search** | `POST /search`, `GET /search`, `POST /search/query`, `GET /search/{queryId}`, `DELETE /search/{queryId}`, `POST /search/{queryId}/refetch`, `PATCH /search/{queryId}/watch`, `GET /search/watched`, `GET /search/refresh-config`, `GET /search/config`, `POST /search/images`, `DELETE /search/images/{imageId}` | Search query management and execution; query-image upload for search-by-image. `GET /search/refresh-config` returns the effective auto-refresh settings applied to watched queries; `GET /search/config` returns search defaults such as `minPeakScoreDefault`. |
 | **Frames** | `GET /frames` | One stored frame (whole, or cropped to a detected object) located by a search hit's `best_frame_info`; raw JPEG, or base64 JSON with `format=json` (search deployments only) |
 | **Live Streams** | `POST /streams`, `POST /streams/batch`, `GET /streams`, `GET /streams/{streamId}`, `PATCH /streams/{streamId}`, `DELETE /streams/{streamId}`, `DELETE /streams` | RTSP camera registration and lifecycle (search deployments only) |
@@ -106,6 +106,42 @@ upload dialog. Calling `POST /videos/search-embeddings/{videoId}` on a video
 that is already indexed adds a second set of embeddings under the same ID
 instead.
 
+## Editing and Deleting Videos
+
+`PATCH /videos/{videoId}` renames a video and/or replaces its tags:
+
+```json
+{ "name": "Loading dock - morning", "tags": ["outdoor", "daytime"] }
+```
+
+- Send at least one of `name` and `tags`. Other fields are rejected with `400`.
+- `tags` replaces the whole list; send `[]` to clear it. Tags are trimmed and
+  de-duplicated.
+- In search deployments, changed tags are also written to the video's search
+  embeddings (frame and summary text), so tag filters match the new tags
+  right away. The response reports how many embeddings changed in
+  `updatedEmbeddings`.
+- New tags are added to the list returned by `GET /tags`. A tag removed from
+  the video leaves that list once no other video and no live stream uses it.
+  If the live-stream list cannot be read at that moment, the tag is kept;
+  remove it later with `DELETE /tags/{tagId}`.
+- A tag change returns `409` while the video is being indexed or summarized.
+  A rename is always allowed.
+
+`DELETE /videos/{videoId}` removes the stored file, its search embeddings, its
+summaries and the video record. Its tags leave the `GET /tags` list unless
+another video or a live stream still uses them. It returns `409` while the
+video is being indexed or summarized; when summaries are running the response lists their
+IDs in `activeSummaryIds`. Delete or wait for those summaries, then retry.
+
+Both endpoints notify connected clients over Socket.IO, so open UIs update
+without a reload:
+
+| Event | Payload | Sent when |
+| ----- | ------- | --------- |
+| `videos:sync` | `{ "videoId": "...", "action": "updated" \| "deleted" }` | A video was edited or deleted |
+| `tags:sync` | none | Tags were added to or removed from the `GET /tags` list (uploads, copies, live-stream changes, video edits and deletes, `DELETE /tags/{tagId}`) |
+
 ## Filtering Search Results by Minimum Peak Score
 
 `POST /search`, `POST /search/query`, `POST /search/{queryId}/refetch` and
@@ -151,6 +187,23 @@ curl -s -X PATCH "$BASE/search/<queryId>/watch" -H 'Content-Type: application/js
 >   score is a text-to-text similarity over summaries and is distributed
 >   differently from frame similarity, so choose the threshold separately.
 > - Live-stream hits go through the same path and are filtered the same way.
+
+## Refetch Overrides
+
+`POST /search/{queryId}/refetch` re-runs a saved query. Every body field is
+optional; an omitted field keeps the value saved on the query, and a field you
+send replaces it, so later refetches and watched-query refreshes reuse it.
+
+| Field | Description |
+| ----- | ----------- |
+| `timeFilter` | Date filter; `null` searches every video regardless of upload time. |
+| `minPeakScore` | Minimum peak score (0 to 1, `0` turns the filter off). |
+| `tags` | Tag filter (up to 50 tags, each at most 100 characters). Only videos with at least one listed tag are searched; `[]` searches every video. |
+
+```bash
+curl -s -X POST "$BASE/search/<queryId>/refetch" -H 'Content-Type: application/json' \
+  -d '{"tags": ["parking"], "timeFilter": null}'
+```
 
 ## Search Result Timeline Fields
 
