@@ -239,6 +239,61 @@ openclaw_security_default() {
   fi
 }
 
+openclaw_gateway_binding() {
+  local mode="$1"
+  fixture
+  openclaw() {
+    case "$1 $2" in
+      'config get')
+        printf 'get\n' >>"$ACTIONS"
+        case "$mode" in
+          existing) printf '"loopback"\n' ;;
+          network) printf '"lan"\n' ;;
+          unset) [[ -f "$HOME/set-done" ]] && printf '"loopback"\n' ;;
+          race_safe) [[ -f "$HOME/raced" ]] && printf '"loopback"\n' ;;
+          race_network) [[ -f "$HOME/raced" ]] && printf '"lan"\n' ;;
+          failure) return 1 ;;
+        esac ;;
+      'config set')
+        printf 'set %s\n' "$*" >>"$ACTIONS"
+        case "$mode" in
+          unset) touch "$HOME/set-done" ;;
+          race_safe|race_network) touch "$HOME/raced"; return 1 ;;
+          *) return 1 ;;
+        esac ;;
+      *) return 98 ;;
+    esac
+  }
+  case "$mode" in
+    network|race_network|failure)
+      expect_failure 'OpenClaw Gateway' configure_openclaw_gateway_loopback ;;
+    *) configure_openclaw_gateway_loopback ;;
+  esac
+  if [[ "$mode" == existing || "$mode" == network ]]; then
+    refute grep -q '^set ' "$ACTIONS"
+  else
+    grep -Fxq 'set config set gateway.bind "loopback" --strict-json --expect-current-absent' "$ACTIONS"
+  fi
+}
+
+openclaw_gateway_onboard_failure() {
+  fixture
+  HARNESS_AGENT=openclaw
+  export HARNESS_LLM_ENDPOINT=http://127.0.0.1:8010/v1
+  export HARNESS_LLM_MODEL=fixture-model
+  command_exists() { return 0; }
+  resolve_onboarding_model_hint() { printf 'fixture-model'; }
+  configure_openclaw_loop_detection() { return 0; }
+  configure_openclaw_workspace_only() { return 0; }
+  configure_openclaw_gateway_loopback() {
+    printf 'fixture Gateway binding failure\n' >&2
+    return 1
+  }
+  configure_openclaw_provider() { touch "$HOME/provider-configured"; }
+  expect_failure 'fixture Gateway binding failure' run_agent_onboard
+  [[ ! -e "$HOME/provider-configured" ]]
+}
+
 openclaw_loop_detection_onboard_failure() {
   fixture
   HARNESS_AGENT=openclaw
@@ -434,6 +489,10 @@ for mode in unset enabled disabled race failure; do
   run_case "OpenClaw loop-detection defaults handle $mode" openclaw_security_default "$mode" loop
   run_case "OpenClaw workspace-only defaults handle $mode" openclaw_security_default "$mode" workspace
 done
+for mode in unset existing network race_safe race_network failure; do
+  run_case "OpenClaw Gateway binding handles $mode" openclaw_gateway_binding "$mode"
+done
+run_case 'OpenClaw onboarding stops when Gateway is not bound to localhost' openclaw_gateway_onboard_failure
 run_case 'OpenClaw onboarding stops when loop detection cannot be configured' openclaw_loop_detection_onboard_failure
 run_case 'OpenClaw onboarding stops when workspace-only tools cannot be configured' openclaw_workspace_onboard_failure
 run_case 'Hermes staging preserves parent environment and cleans staged files' hermes_stage no

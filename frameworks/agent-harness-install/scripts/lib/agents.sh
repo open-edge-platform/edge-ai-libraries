@@ -146,6 +146,21 @@ configure_openclaw_workspace_only() {
   configure_openclaw_security_default tools.fs.workspaceOnly 'workspace-only file tools'
 }
 
+configure_openclaw_gateway_loopback() {
+  local bind
+  if ! bind="$(openclaw config get gateway.bind --json 2>/dev/null)"; then
+    openclaw config set gateway.bind '"loopback"' --strict-json --expect-current-absent >/dev/null 2>&1 || true
+    if ! bind="$(openclaw config get gateway.bind --json 2>/dev/null)"; then
+      warn "Could not verify the OpenClaw Gateway bind setting. Check that the configuration is valid and writable, then re-run ./install.sh onboard."
+      return 1
+    fi
+  fi
+  if [[ "$bind" != '"loopback"' ]]; then
+    warn "OpenClaw Gateway must be bound to localhost for AHI host onboarding. Existing gateway.bind was not changed; review it and set it to loopback before re-running ./install.sh onboard."
+    return 1
+  fi
+}
+
 # Registers this installer's OpenAI-compatible endpoint as a custom OpenClaw
 # model provider named "ovms", using OpenClaw's own documented, non-fabricated
 # mechanism (`models.providers` — see docs/gateway/config-tools/
@@ -679,6 +694,7 @@ Check HARNESS_AGENT, or re-install with --harness <name>."
       command_exists "$cli_bin" || error "openclaw CLI not found after install."
       configure_openclaw_loop_detection || return 1
       configure_openclaw_workspace_only || return 1
+      configure_openclaw_gateway_loopback || return 1
       if configure_openclaw_provider "$endpoint" "$model_hint"; then
         info "Smoke-testing OpenClaw against ${endpoint} (model: ovms/${model_hint})…"
         # The CLI can exit 0 with no output when the upstream call fails

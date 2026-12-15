@@ -35,12 +35,13 @@ selected agent. OpenShell can add a separate sandbox boundary around the agent.
 AHI installs OpenClaw 2026.9.5 with the following built-in safeguards. Their
 effective coverage depends on the runtime, active tool, input path, and
 configuration. AHI configures gateway authentication for a fresh OpenShell
-deployment and enables tool-loop detection and workspace-only file tools by
-default; the other safeguards below are provided by OpenClaw defaults.
+deployment, requires a localhost Gateway binding during host onboarding, and
+enables tool-loop detection and workspace-only file tools by default; the other
+safeguards below are provided by OpenClaw defaults.
 
 | Safeguard | AHI status | Security value |
 | --- | --- | --- |
-| [Gateway token authentication](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/network-exposure.md#gateway-websocket-auth) | For a fresh OpenShell configuration, AHI generates a token and binds the Gateway to sandbox localhost. Existing configuration is preserved; host-mode settings depend on the deployment. | Requires clients to authenticate before using protected Gateway functions such as chat. |
+| [Gateway token authentication](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/network-exposure.md#gateway-websocket-auth) | For a fresh OpenShell configuration, AHI generates a token and binds the Gateway to sandbox localhost. Host onboarding requires a localhost Gateway binding; host authentication depends on the existing configuration. | Requires clients to authenticate before using protected Gateway functions such as chat. |
 | [Authentication rate limiting](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/rate-limiting.md#authentication-attempts-pre-auth) | OpenClaw defaults apply unless configured otherwise; ordinary loopback clients are exempt from lockout by default. | Throttles failed Gateway authentication attempts, reducing the rate of credential guessing. |
 | [Tool-loop detection](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/tools/loop-detection.md) | AHI enables rolling-history detection in host and OpenShell configurations when unset; explicit global settings and per-agent overrides are preserved. | Warns and can block repeated no-progress tool-call patterns, reducing runaway actions and resource use. |
 | [Workspace-only file tools](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/tool-permissions.md) | AHI enables `tools.fs.workspaceOnly` in host and OpenShell configurations when unset; explicit global settings and per-agent overrides are preserved. | Reduces unintended access to files outside the configured workspace through supported file tools. |
@@ -57,9 +58,12 @@ clients may also need device approval.
 
 Where the Gateway listens determines which clients can reach it:
 
-- **Host runtime:** If the Gateway listens on localhost, it is reachable on
-  the host, but remote machines cannot connect directly. Host-mode settings
-  depend on the deployment.
+- **Host runtime:** AHI onboarding sets `gateway.bind` to `loopback` when it
+  is unset. If it is already set differently, onboarding stops without changing
+  that setting. A localhost Gateway is reachable on the host, but remote
+  machines cannot connect directly. This checks saved configuration during
+  onboarding; a running Gateway may need a restart, and later changes or
+  command-line overrides can change its binding.
 - **OpenShell runtime:** A fresh AHI configuration makes the Gateway listen on
   the sandbox's localhost, not the host's. The host or remote machines need an
   available access or forwarding path to reach it. Existing configuration is
