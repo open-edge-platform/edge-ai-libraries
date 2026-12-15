@@ -529,8 +529,8 @@ paths:
           in: query
           description: >-
             The wanted time. Must be RFC 3339 UTC and end in Z. It must fall inside available
-            coverage: [start_ts, end_ts) for a closed record, and no later than the latest
-            available frame for an open record.
+            coverage: [start_ts, end_ts) for a ready record. For a record that is still
+            recording, a complete frame after the requested time must also be available.
           required: true
           schema:
             type: string
@@ -660,7 +660,7 @@ paths:
       tags: [Retrieval APIs]
       summary: Extracts a clip
       description: |-
-        Returns a JSON MediaResult by default. Accept video/mp4 selects MP4 bytes. Use media types without parameters; entries with parameters such as ;q=1 do not match. Errors use JSON. The whole requested span must be covered; a gap gives 404. An open record must also have a complete frame after the requested end. The clip starts at the keyframe at or before start_ts, so the returned start_ts can be earlier than requested. The exclusive end_ts is requested_start_ts plus duration; it is not the last frame timestamp.
+        Returns a JSON MediaResult by default. Accept video/mp4 selects MP4 bytes. Use media types without parameters; entries with parameters such as ;q=1 do not match. Errors use JSON. The whole requested span must be covered; a gap gives 404. A record that is still recording must also have a complete frame after the requested end. The clip starts at the keyframe at or before start_ts, so the returned start_ts can be earlier than requested. The exclusive end_ts is requested_start_ts plus duration; it is not the last frame timestamp.
       parameters:
         - $ref: '#/components/parameters/RecordingId'
         - name: start_ts

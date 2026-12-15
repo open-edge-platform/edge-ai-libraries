@@ -295,6 +295,27 @@ func TestFrameLiveRecording(t *testing.T) {
 	}
 }
 
+func TestFixedLengthLiveRecording(t *testing.T) {
+	env := newEnv(t, 0)
+	plannedEnd := fixtureEnd.Add(time.Minute)
+	rec := env.addRecording(t, func(r *model.Recording) { r.State, r.EndTS = "recording", &plannedEnd })
+	ctx := context.Background()
+
+	frame, err := env.svc.Frame(ctx, rec.RecordingID, frameTS(90), "png", "exact")
+	if err != nil {
+		t.Fatalf("frame: %v", err)
+	}
+	if pixels(t, frame.Path, "") != referenceFrame(t, env.media, 90) {
+		t.Fatal("frame pixels differ from frame 90")
+	}
+	if _, err := env.svc.Clip(ctx, rec.RecordingID, frameTS(50), 2*time.Second, "mp4"); err != nil {
+		t.Fatalf("clip: %v", err)
+	}
+	if _, err := env.svc.Frame(ctx, rec.RecordingID, fixtureEnd, "jpeg", "nearest"); !errors.Is(err, ErrNotCovered) {
+		t.Fatalf("frame past the written media: got %v, want ErrNotCovered", err)
+	}
+}
+
 func TestBusy(t *testing.T) {
 	env := newEnv(t, 0)
 	rec := env.addRecording(t)

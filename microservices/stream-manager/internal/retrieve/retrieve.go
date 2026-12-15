@@ -251,7 +251,7 @@ func (s *Service) retrievableRecording(ctx context.Context, id string) (model.Re
 		return model.Recording{}, err
 	}
 	ready := rec.State == "ready" && rec.EndTS != nil
-	live := rec.State == "recording" && rec.EndTS == nil
+	live := rec.State == "recording"
 	if !ready && !live {
 		return model.Recording{}, ErrNotReady
 	}

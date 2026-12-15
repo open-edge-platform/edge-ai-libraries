@@ -805,8 +805,9 @@ Content-Type: application/json
 
 ## Retrieval APIs
 
-Extracts media from a `ready` record or an open record that is still recording.
-For an open record, requests must fall within the media currently available.
+Extracts media from a `ready` record or from a record that is still recording.
+This applies to open and fixed-length records.
+For a record that is still recording, requests must fall within the media currently available.
 Use the `Accept` header to select the response.
 
 | `Accept` | Response |
@@ -829,7 +830,7 @@ The `/media` endpoint serves the file referenced by a JSON response.
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `recording-id` | path | string | yes | The recording, e.g. `rec-2`. |
-| `timestamp` | query | date-time | yes | Time wanted; must fall inside available coverage. For a closed record this is `[start_ts, end_ts)`; for an open record a complete frame after the requested time must also be available. |
+| `timestamp` | query | date-time | yes | Time wanted; must fall inside available coverage. For a `ready` record this is `[start_ts, end_ts)`; for a record that is still recording a complete frame after the requested time must also be available. |
 | `format` | query | string | no | Optional image format: `jpeg` or `png`. JSON links default to JPEG. For binary responses, `Accept` selects the format when this parameter is absent. A conflict with an explicit format returns `406`. |
 | `match` | query | string | no | `nearest` (default, ties go to the earlier frame) or `exact` (404 if the nearest frame differs from the requested time by more than 1 ms). |
 
@@ -893,7 +894,7 @@ X-Exact-Match: false
 `GET /retrieve/{recording-id}/clip`
 
 The recording must cover the whole requested interval. If it does not, the service returns `404`.
-For an open record, a complete frame after the requested end must also be available.
+For a record that is still recording, a complete frame after the requested end must also be available.
 The clip starts at the keyframe at or before `start_ts`. So the returned
 `start_ts` can be earlier than the requested time. `end_ts` is the exclusive
 end bound (the request's `start_ts` + `duration`), not the last frame timestamp.
