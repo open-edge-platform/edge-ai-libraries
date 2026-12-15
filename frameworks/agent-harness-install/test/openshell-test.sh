@@ -240,6 +240,15 @@ set -euo pipefail
 SH
   chmod 755 "$fixture/bin/sleep"
   export PATH="$fixture/bin:$PATH"
+  HOME="$fixture/fresh-home" bash "$SCRIPT_DIR/openshell/agent-start.sh"
+  python3 - "$fixture/fresh-home/.deepagents/config.toml" <<'PY'
+import sys, tomllib
+with open(sys.argv[1], "rb") as config_file:
+    config = tomllib.load(config_file)
+assert config["startup"]["read_project_dotenv"] is False
+assert config["startup"]["yolo_switcher"] is False
+assert config["models"]["default"] == "openai:test-model"
+PY
   bash "$SCRIPT_DIR/openshell/agent-start.sh"
   grep -Fq 'user_setting = "preserve me"' "$HOME/.deepagents/config.toml"
   grep -Fq 'default = "openai:test-model"' "$HOME/.deepagents/config.toml"

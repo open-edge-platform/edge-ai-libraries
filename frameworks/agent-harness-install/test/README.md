@@ -131,7 +131,7 @@ lifecycle acceptance. Its result is reported separately from the required static
 
 ### Installer runtime regression
 
-The offline job runs `bash test/installer-runtime-test.sh`. Its 66 cases
+The offline job runs `bash test/installer-runtime-test.sh`. Its 69 cases
 execute production functions with disposable HOME/TMPDIR directories, a local
 Git fixture and command doubles. It never invokes real Docker, sudo, OpenShell,
 downloads or agent installation.
@@ -146,6 +146,7 @@ downloads or agent installation.
 | Optional npm query | Missing/failed version queries use the fallback; a valid version enables the required install flag; installation is a command double |
 | OpenClaw security defaults | Enable unset loop-detection and workspace-only settings, require a localhost Gateway binding, preserve explicit choices, handle concurrent changes, and stop onboarding on configuration failure |
 | Hermes host write root | Set and verify the default when unset, preserve existing values, and stop onboarding on invalid paths or configuration failures |
+| Deep Agents Code defaults | Disable project dotenv loading and remove YOLO from the mode cycle for fresh profiles; preserve existing profiles and settings across reruns |
 | Hermes staging | Actual startup script stages config in the child, preserves the parent's environment, removes staged files, and preserves live config on injected staging failure |
 | Registry listing and installer retry | Registry listing verifies its JavaScript argument; a fixture installer exercises child Bash arguments, transient failure status and retry |
 

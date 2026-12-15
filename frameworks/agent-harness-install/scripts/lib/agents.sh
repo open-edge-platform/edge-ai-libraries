@@ -256,6 +256,8 @@ configure_dcode_provider() {
       /# END agent-harness-install managed provider/ { skip=0; next }
       !skip
     ' "$config_file" >"$tmp"
+  else
+    printf '[startup]\nread_project_dotenv = false\nyolo_switcher = false\n\n' >"$tmp"
   fi
   # A user-owned per-model table must not be duplicated by the Qwen defaults
   # writer. Reject before replacing the config so the valid file stays intact.

@@ -155,7 +155,42 @@ remaining processes or stop the sandbox.
 
 #### Built-in Deep Agents Code Safeguards
 
-Deep Agents Code safeguards and their enablement status in AHI are not yet documented in this guide.
+Deep Agents Code provides safeguards in both host and OpenShell deployments.
+For a new Deep Agents Code profile, AHI adds these defaults:
+
+- `startup.read_project_dotenv = false` prevents the project `.env` from
+  changing the agent's environment. The profile's `~/.deepagents/.env` still
+  loads. Projects that need their `.env` must opt in explicitly.
+- `startup.yolo_switcher = false` removes YOLO from the keyboard approval-mode
+  cycle. It does not prevent an explicit YOLO selection.
+
+AHI does not add these settings to an existing `config.toml` or overwrite
+existing choices. The operator can change them in the profile configuration;
+environment variables and administrator policy can take precedence. Check the
+effective settings with `dcode config get startup.read_project_dotenv` and
+`dcode config get startup.yolo_switcher`.
+
+Deep Agents Code also enables these protections by default:
+
+- Interactive Manual mode asks for approval for configured sensitive actions,
+  such as shell execution, file changes and URL fetching. Not every read needs
+  approval; Auto and YOLO have different approval behavior.
+- Non-interactive runs do not ask for human approval. Shell execution is
+  disabled without an allow-list, but file changes and permitted network calls
+  can run unattended. Permission hooks and configuration can change this behavior.
+- `fetch_url` blocks private and other restricted destinations and rechecks
+  redirects. It does not prevent disclosure to public sites or restrict shell
+  commands and MCP servers.
+- Project MCP servers and hooks require trust under their respective rules.
+  Review them before approving; trusted tools and hooks can execute code.
+
+These safeguards do not confine host file access to the project or reliably
+prevent prompt injection. On the host, the agent has the user's OS permissions;
+its local LangGraph server binds to loopback without authentication, so other
+local processes may reach it. Protect local session data and use a separate user
+or OpenShell for untrusted work. OpenShell adds a separate isolation layer;
+AHI's OpenShell connect and onboarding commands also disable the interpreter.
+See the [Deep Agents Code threat model](https://github.com/langchain-ai/deepagents/blob/577e3f1f2376f8522c47aedc9423de3805e9deb8/libs/code/THREAT_MODEL.md).
 
 ### Agent Sandboxing
 

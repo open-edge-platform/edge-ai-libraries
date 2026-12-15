@@ -24,6 +24,36 @@ fixture() {
   openshell() { printf 'unexpected openshell: %s\n' "$*" >&2; return 98; }
 }
 
+dcode_security_default() {
+  local mode="$1"
+  fixture
+  unset DEEPAGENTS_HOME
+  if [[ "$mode" == existing ]]; then
+    mkdir -p "$HOME/.deepagents"
+    printf '[startup]\nread_project_dotenv = true\nyolo_switcher = true\n' >"$HOME/.deepagents/config.toml"
+  fi
+  configure_dcode_provider http://127.0.0.1:8010/v1 test-model
+  configure_dcode_provider http://127.0.0.1:8010/v1 test-model
+  python3 - "$HOME/.deepagents/config.toml" "$mode" <<'PY'
+import sys, tomllib
+with open(sys.argv[1], "rb") as config_file:
+    config = tomllib.load(config_file)
+assert config["startup"]["read_project_dotenv"] is (sys.argv[2] == "existing")
+assert config["startup"]["yolo_switcher"] is (sys.argv[2] == "existing")
+assert config["models"]["default"] == "openai:test-model"
+PY
+}
+
+dcode_existing_without_startup() {
+  fixture
+  unset DEEPAGENTS_HOME
+  mkdir -p "$HOME/.deepagents"
+  printf 'user_setting = "preserve me"\n' >"$HOME/.deepagents/config.toml"
+  configure_dcode_provider http://127.0.0.1:8010/v1 test-model
+  grep -Fq 'user_setting = "preserve me"' "$HOME/.deepagents/config.toml"
+  ! grep -Fq read_project_dotenv "$HOME/.deepagents/config.toml"
+}
+
 profile_deferred_path() {
   fixture
   SHELL=/bin/bash
@@ -510,6 +540,9 @@ unregistered_model_listing() {
 }
 
 printf 'TAP version 13\n'
+run_case 'Deep Agents fresh host config disables project dotenv' dcode_security_default fresh
+run_case 'Deep Agents existing startup choices are preserved' dcode_security_default existing
+run_case 'Deep Agents existing profiles are not given new defaults' dcode_existing_without_startup
 run_case 'proxy env args do not abort under set -e when no_proxy is unset' proxy_env_args_without_no_proxy
 run_case 'OVMS model files are made readable by the container uid and a missing dir is tolerated' ovms_models_readable_by_other_uid
 run_case 'OVMS permission fix refuses a models dir that is the home directory' ovms_models_readable_skips_home
