@@ -5,7 +5,7 @@
 # Covers only what dlsps2/docker/Dockerfile adds on top of the intel/dlstreamer
 # base image (a handful of apt packages plus the Python dependency closure from
 # src/requirements.txt). The base image's own third-party sources are covered
-# separately by infrastructure/release/ubuntu-2026.3.0-sources.Dockerfile.
+# separately by https://github.com/open-edge-platform/dlstreamer/blob/main/docker/ubuntu/ubuntu-sources.Dockerfile.
 #
 # Build once for each runtime OS (dlsps2 supports 24.04 and 26.04 only), from
 # the dlsps2/ directory so src/requirements.txt is in the build context:
