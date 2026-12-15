@@ -87,30 +87,28 @@ authorization boundary. Explicitly setting `tools.loopDetection.enabled` to
 guard; per-agent settings can override the global setting.
 
 In a new AHI OpenShell deployment, OpenClaw uses `/sandbox/workspace` for its
-working files and `/sandbox/.openclaw` for its state. When
-`tools.fs.workspaceOnly` is enabled, supported file tools normally can only
-read, create, or edit files inside the workspace. OpenClaw's read-root and
-session-policy exceptions still apply.
+working files and `/sandbox/.openclaw` for its state. AHI enables
+`tools.fs.workspaceOnly` by default, so supported file tools normally read,
+create, and edit files only inside the workspace. OpenClaw may allow reads
+from some other locations, such as skill files or attachments. Changing a
+session's permissions can also change this restriction.
 
-Existing deployments keep their current workspace, which may be `/sandbox`
-and contain the OpenClaw state. AHI does not move existing workspace files.
-Back up needed files and test your workflow before changing the workspace.
+Shell commands, plugins, and other access paths are not confined by this
+setting and may still reach files outside the workspace.
 
-This setting does not confine shell commands, plugins, or every other access
-path; those may still reach state outside the workspace. Explicitly setting
-`tools.fs.workspaceOnly` to `false` opts out; per-agent settings can override
-the global setting.
+These safeguards reduce risk, but they have limits:
 
-Existing OpenShell sandboxes whose images predate these defaults do not receive
-them automatically; see the [sandbox guide](./agentic-ai-security/agent-sandboxing.md) for image
-migration and data-preservation considerations.
+- **Untrusted content:** OpenClaw marks some external content as untrusted,
+  but the agent may still follow malicious instructions. Not all content is covered.
+- **Secrets:** Redaction masks some secrets; it does not remove all secrets or
+  personal information.
+- **Web access:** `web_fetch` blocks private and other restricted addresses by
+  default. It does not restrict shell commands or other tools, and configured
+  hostname exceptions can change what it allows.
+- **OpenShell:** When used, it adds a separate isolation layer. Its default
+  network policy does not allow general web access.
 
-Wrapping does not cover every input or plugin path and is not a guarantee that
-a model will ignore malicious instructions. Secret redaction is not complete
-secret or PII protection. The `web_fetch` check does not govern shell commands
-or other tools; hostname exceptions can change its behavior. OpenShell adds a
-separate runtime boundary and its default network policy does not grant general
-web access. See the [OpenClaw prompt-injection guidance](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/prompt-injection.md).
+See the [OpenClaw prompt-injection guidance](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/prompt-injection.md).
 
 The installed OpenClaw version and configuration may differ on existing or
 customized deployments. Run `openclaw --version` and `openclaw security audit`
