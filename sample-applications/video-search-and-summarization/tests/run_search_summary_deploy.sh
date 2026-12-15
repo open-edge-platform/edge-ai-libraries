@@ -42,6 +42,10 @@ export CONFIRM="${CONFIRM:-yes}"
 export HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-300}"
 # Containers and the RTSP server need a routable host address, not localhost.
 export HOST_IP="${HOST_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
+# Set before deploy: compose.summary.yaml expands ${no_proxy} (no leading comma when unset).
+# Python requests ignores CIDR entries in no_proxy, so list the target host explicitly.
+export no_proxy="${no_proxy:+${no_proxy},}localhost,127.0.0.1,${HOST_IP}"
+export NO_PROXY="${NO_PROXY:+${NO_PROXY},}localhost,127.0.0.1,${HOST_IP}"
 
 # Order matters: clean first, create .env, build images, then deploy and verify.
 STEPS=(
@@ -113,8 +117,6 @@ if [ "${RUN_API_TESTS:-yes}" = "yes" ]; then
   VENV_DIR="${TESTS_DIR}/.venv"
   API_HOST="http://${HOST_IP:-localhost}:${APP_HOST_PORT:-12345}"
 
-  # Python requests ignores CIDR entries in no_proxy, so add the target host.
-  export no_proxy="${no_proxy:-},${HOST_IP:-localhost}" NO_PROXY="${NO_PROXY:-},${HOST_IP:-localhost}"
 
   echo "=============================================================="
   echo ">>> API tests against ${API_HOST}"
@@ -136,7 +138,6 @@ fi
 if [ "${RUN_UI_TESTS:-yes}" = "yes" ]; then
   UI_DIR="${APP_DIR}/tests/ui"
   UI_HOST="http://${HOST_IP:-localhost}:${APP_HOST_PORT:-12345}"
-  export no_proxy="${no_proxy:-},${HOST_IP:-localhost}" NO_PROXY="${NO_PROXY:-},${HOST_IP:-localhost}"
 
   echo "=============================================================="
   echo ">>> UI tests against ${UI_HOST}"
