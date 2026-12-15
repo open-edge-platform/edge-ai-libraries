@@ -448,14 +448,14 @@ If PR creation fails, a later run can reuse an orphan branch only when its base
 and single pin-only commit match the newly validated candidate exactly; other
 orphan branches require manual review. An ambiguous PR creation response is
 reconciled against open PRs before reporting failure.
-Upgrade publication uses a dedicated fork and GitHub App installation tokens.
-Configure the repository variable `OPENSHELL_UPGRADE_FORK_OWNER`, and Actions
-secrets `OPENSHELL_UPGRADE_APP_ID` and `OPENSHELL_UPGRADE_APP_PRIVATE_KEY`.
-Install the App on upstream with contents read, pull requests write and Actions
-write; install it on the bot-owned fork with contents write. The workflow token
-is read-only in the publisher job; short-lived App tokens perform fork writes,
-upstream PR creation and stale-validation dispatch. Fork writes are rejected
-unless GitHub reports the configured repository as a fork of this upstream.
+Upgrade publication uses a dedicated fork. Configure the repository variable
+`OPENSHELL_UPGRADE_FORK_OWNER` and the Actions secret
+`OPENSHELL_UPGRADE_FORK_TOKEN`, a token with contents write access to that fork.
+The publisher uses the job's `GITHUB_TOKEN` for upstream PR creation and
+stale-validation dispatch. Upstream repository settings must allow GitHub
+Actions to create pull requests; PR workflows created by `GITHUB_TOKEN` may
+require maintainer approval. Fork writes are rejected unless GitHub reports the
+configured repository as a fork of this upstream.
 
 The schedule then runs without manual intervention. GitHub scheduling can be
 delayed; public-repository schedules can also be disabled after prolonged

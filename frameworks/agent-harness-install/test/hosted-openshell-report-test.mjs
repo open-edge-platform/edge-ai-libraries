@@ -15,6 +15,18 @@ test("GitHub public-read headers omit Authorization without a token", () => {
   assert.equal(githubHeaders("test-token").Authorization, "Bearer test-token");
 });
 
+test("upgrade workflow separates upstream and fork credentials", () => {
+  const workflow = fs.readFileSync(new URL("../../../.github/workflows/agent-harness-openshell-upgrade.yml", import.meta.url), "utf8");
+  const match = /^  upgrade:\r?$/m.exec(workflow);
+  assert.ok(match);
+  const publisher = workflow.slice(match.index);
+  assert.match(publisher, /github\.event_name != 'pull_request'/);
+  assert.match(publisher, /permissions:\s*\n\s*contents: read\s*\n\s*pull-requests: write\s*\n\s*actions: write/);
+  assert.match(publisher, /UPSTREAM_GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(publisher, /FORK_GH_TOKEN: \$\{\{ secrets\.OPENSHELL_UPGRADE_FORK_TOKEN \}\}/);
+  assert.doesNotMatch(publisher, /create-github-app-token|OPENSHELL_UPGRADE_APP_/);
+});
+
 test("GitHub discovery supports tokenless reads and reports HTTP and write-token errors clearly", async () => {
   const previousFetch = globalThis.fetch;
   const previousToken = process.env.GH_TOKEN;
