@@ -25,10 +25,12 @@ selected agent. OpenShell can add a separate sandbox boundary around the agent.
 
 | Feature | Scope | Status |
 | --- | --- | --- |
-| Built-in OpenClaw safeguards | Protect supported external inputs, tool fetches, and output paths | Enabled by OpenClaw defaults in host and OpenShell runtimes, subject to the scope and configuration below |
+| [Built-in Harness Safeguards](#built-in-harness-safeguards) | Security safeguards provided by the selected agent | OpenClaw safeguards are documented below; Hermes and Deep Agents Code safeguards are not yet documented in this guide |
 | [Agent Sandboxing](./agentic-ai-security/agent-sandboxing.md) | Run OpenClaw, Hermes, or Deep Agents Code in an OpenShell sandbox with restricted filesystem and network access | Available; OpenShell 0.1.5 on Linux with Docker |
 
-### Built-in OpenClaw Safeguards
+### Built-in Harness Safeguards
+
+#### Built-in OpenClaw Safeguards
 
 AHI installs OpenClaw 2026.9.5 with the following built-in safeguards. Their
 effective coverage depends on the runtime, active tool, input path, and
@@ -104,6 +106,14 @@ openshell sandbox exec --name <sandbox-name> --no-tty --no-login-shell \
 ```
 
 Use the same command with `openclaw --version` to check the sandbox's version.
+
+#### Built-in Hermes Safeguards
+
+Hermes safeguards and their enablement status in AHI are not yet documented in this guide.
+
+#### Built-in Deep Agents Code Safeguards
+
+Deep Agents Code safeguards and their enablement status in AHI are not yet documented in this guide.
 
 ### Agent Sandboxing
 
