@@ -154,9 +154,9 @@ sudo <pt_scripts>/set_power_profile.sh --profile Custom --pkgWatt 30 --sysWatt 4
   skill) under your real workload to see PkgWatt/SysWatt and package temperature.
 - The **RAPL power cap** is runtime-only and resets to firmware defaults on
   reboot, so the wattage limit is safe to experiment with. The **`intel_lpmd`
-  config** the script writes persists on disk and is re-read by the daemon at the
-  next boot, so the daemon-side tuning is *not* undone by a reboot (see
-  Rollback). Re-run a lower profile to lower the cap immediately.
+  config** the script writes lives in `/run` and is also gone after a reboot,
+  so a reboot fully undoes the profile. Re-run a lower profile to lower the cap
+  immediately.
 - For fine-grained control of exact PkgWatt/SysWatt values (instead of named
   profiles), use the `Custom` profile with the explicit `pkg_watt`/`sys_watt`/
   `burst_ratio`/`pl1_tau` inputs described below.
@@ -190,11 +190,9 @@ and worse — when you pick one, so there are no surprises in production.
 - **SysWatt reads 0.00:** on some Core Ultra silicon the psys counter is frozen;
   the cap is still written but not observable via turbostat — use PkgWatt as the
   effective figure. This is a firmware limitation, not a failure.
-- **Partial revert on reboot:** the RAPL power cap resets to firmware defaults on
-  reboot (a built-in safety net if a profile turns out too aggressive), but the
-  `intel_lpmd` config written to disk persists and is re-read by the daemon at
-  the next boot. Restore the `.orig` config (see Rollback) to undo the
-  daemon-side tuning.
+- **Full revert on reboot:** the RAPL power cap resets to firmware defaults and
+  the `intel_lpmd` config in `/run` is cleared on reboot (a built-in safety net
+  if a profile turns out too aggressive).
 
 
 
@@ -247,7 +245,7 @@ Run silently without user prompts:
 - [ ] `msr-tools` and the `msr` module are available (needed to probe psys support, read cTDP levels, and program RAPL MSRs):
   - `command -v rdmsr && command -v wrmsr`
   - if missing, warn that psys support cannot be probed reliably and the script will fall back to Panther Lake defaults; the PkgWatt estimate path may be used.
-- [ ] **Sudo (non-interactive — never prompt for sudo approval).** This skill assumes passwordless sudo is already configured for the script (configure it once per host as described in [AGENTS.md](../../../AGENTS.md#sudo-handling-must-follow-for-all-skills-that-invoke-sudo)). Do NOT ask the user for sudo approval, a password, or `sudo -v` at any point in the skill execution. You MAY run a silent `sudo -n true` for the report only, but never pause, prompt, or block on its result. `dry_run=true` needs no sudo (read-only). Never collect a password via prompts, env vars, scripts, or logs. See [AGENTS.md](../../../AGENTS.md#sudo-handling-must-follow-for-all-skills-that-invoke-sudo).
+- [ ] **Sudo (non-interactive — never prompt for sudo approval).** This skill assumes passwordless sudo is already configured for the script (configure it once per host as described in [Troubleshooting Notes](#troubleshooting-notes)). Do NOT ask the user for sudo approval, a password, or `sudo -v` at any point in the skill execution. You MAY run a silent `sudo -n true` for the report only, but never pause, prompt, or block on its result. `dry_run=true` needs no sudo (read-only). Never collect a password via prompts, env vars, scripts, or logs. See [Troubleshooting Notes](#troubleshooting-notes).
 - [ ] Determine the cTDP Level 2 maximum (upper bound for a `Custom` `pkg_watt`/`sys_watt`):
   - The script reads the cTDP MSRs internally and prints the resolved values (`Config-TDP levels: Nominal=…W Level1=…W Level2=…W`) in its output. Use `CTDP_MAX=65` (Panther Lake fallback) as the reported ceiling for input validation before running; the script will clamp to the real value at runtime.
 
@@ -292,7 +290,7 @@ Input validation (fail closed before running the script):
    - If `dry_run=true`: stop here and record `CONFIRMATION=dry_run_only`. Do not apply.
    - Else if `auto_confirm=true`: log `AUTO_CONFIRM=true` and continue.
    - Else: present the tabulated Planned Changes and ask "Apply the <profile> profile (PkgWatt <N>W, burstRatio <R>) on this host? (yes/no)". On anything other than `yes`/`y` (case-insensitive), stop and record `CONFIRMATION=declined`.
-7. Apply (only after confirmation). `set_power_profile.sh` self-elevates with `sudo -E` internally when not root, so the agent calls it directly — no `sudo` prefix in the terminal command, which avoids the VS Code approval dialog. Build the argument list:
+7. Apply (only after confirmation). `set_power_profile.sh` self-elevates with `sudo` internally when not root, so the agent calls it directly — no `sudo` prefix in the terminal command, which avoids the VS Code approval dialog. Build the argument list:
    - Base: `<pt_scripts>/set_power_profile.sh --profile <profile>`
    - For `Custom`, also append `--pkgWatt <pkg_watt>` and, when supplied, `--pl1Tau <pl1_tau>` (default 28).
    - Append `--sysWatt <sys_watt>` only when the user supplied one.
@@ -312,18 +310,17 @@ Validation section is criteria-only. Do not render the pass/fail results table h
 - Note: on platforms where the psys counter is frozen/unavailable, the SysWatt cap is written to the register but turbostat still reads `SysWatt=0.00`; this is a firmware limitation, not a failure.
 
 ## Rollback
-- The RAPL power cap (PL1/PL2 wattage) is runtime-only and reverts to firmware defaults on reboot.
-- The `intel_lpmd` config the script writes persists on disk and is re-read by the daemon at the next boot, so it does NOT revert on its own.
+- Everything the script applies is runtime-only: the RAPL power cap reverts to firmware defaults and the `intel_lpmd` config (in `/run`) is cleared on reboot.
 - To revert immediately, re-run with a lower profile (e.g. `LowPower`) or a `Custom` envelope at the platform Nominal TDP (reported in the script output as `Config-TDP levels: Nominal=…`).
-- `set_power_profile.sh` keeps a one-time `.orig` backup of any model-specific intel_lpmd config it overrides; restore it and restart `intel_lpmd.service` to return the daemon config to stock.
+- `set_power_profile.sh` writes its config to `/run/intel-edge-power-tuning/intel_lpmd_config.xml` (loaded via `--config` from the packaged `intel_lpmd.service` drop-in) and never modifies `/etc/intel_lpmd`. Delete that file and restart `intel_lpmd.service` to return the daemon to its stock config.
 
 ## Safety Rules
-- Never collect a sudo password and never prompt for sudo approval during skill execution; passwordless sudo is expected to be pre-configured (see AGENTS.md Sudo Handling). Never collect a password via prompts, env vars, scripts, or logs.
+- Never collect a sudo password and never prompt for sudo approval during skill execution; passwordless sudo is expected to be pre-configured (see Troubleshooting Notes). Never collect a password via prompts, env vars, scripts, or logs.
 - **Never combine `cd` with output redirection** (`>`, `>>`, `2>`, `2>&1`, `| tee`) in the same compound terminal command — VS Code blocks such commands with an approval dialog. Always use absolute paths and split commands if redirection is needed.
 - **Never use `$(...)` command substitution in terminal commands** — VS Code blocks them with an approval dialog. Delegate all computation to the scripts themselves.
 - Warn before applying a high profile (`MaxPerformance`) or a high `burst_ratio` on thermally constrained (e.g. fanless) enclosures; report package temperature via `turbostat` when available.
 - The script restarts `intel_lpmd.service` to load the new profile; note the brief (~2 s) management gap to the user.
-- Do not modify anything outside `<pt_home>` and the intel_lpmd config directory the script manages.
+- Do not modify anything outside `<pt_home>` and `/run/intel-edge-power-tuning/`. Never edit the shipped `/etc/intel_lpmd` configs.
 
 ## Expected Result Summary
 Render the report as the following tables.
@@ -383,9 +380,10 @@ Render the report as the following tables.
   ```
   <user> ALL=(root) NOPASSWD: <pt_scripts>/set_power_profile.sh
   ```
+  Do not add `SETENV` to this entry; the script does not need it.
   Never use `NOPASSWD: ALL`. If a `sudo -v` timestamp exists but is not honored (tty_tickets), make timestamps global: `echo 'Defaults timestamp_type=global' | sudo tee /etc/sudoers.d/agent-timestamp && sudo chmod 0440 /etc/sudoers.d/agent-timestamp && sudo visudo -c`.
 - If `rdmsr`/`wrmsr` are missing: `sudo apt-get install -y msr-tools` and `sudo modprobe msr`. Without them psys support cannot be probed and the script uses Panther Lake defaults.
 - If psys is reported "not supported": only the PkgWatt cap is applied (this platform has no psys/SysWatt domain), which is the expected behaviour on such silicon.
 - If `SysWatt` still reads `0.00` in turbostat after applying: the platform (psys) RAPL counter is frozen/unpopulated on some Core Ultra platforms. This is a firmware limitation; use PkgWatt as the effective figure.
 - If the script reports "firmware clamped PL1 to <lower>W": set Config-TDP Level 2 in BIOS to raise the ceiling.
-- The RAPL power cap and the `intel_lpmd` daemon are active until reboot only: the package does not enable `intel_lpmd` at boot, and the script enables it with `systemctl enable --runtime`. After a reboot, re-run the script. The `intel_lpmd` config the script writes stays on disk and is used again on the next run.
+- The RAPL power cap and the `intel_lpmd` daemon are active until reboot only: the package does not enable `intel_lpmd` at boot, and the script enables it with `systemctl enable --runtime`. After a reboot, re-run the script; nothing from the previous run is kept.

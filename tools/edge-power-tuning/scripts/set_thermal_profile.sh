@@ -66,15 +66,12 @@ RAPL_CONSTRAINT_FILE="/sys/class/powercap/intel-rapl/intel-rapl:0/constraint_0_p
 # The command line thermald must run with for our config to be authoritative.
 # --adaptive is deliberately omitted: on DPTF/GDDV platforms it makes the
 # firmware adaptive tables override thermal-conf.xml.
-# NOTE: --disable-active-power only skips thermald's *secondary* RAPL MMIO
-# shadow device (rapl_controller_mmio); it does NOT stop thermald from
-# unconditionally creating its primary "rapl_controller" device on
-# /sys/.../intel-rapl:0/, which force-writes constraint_0_power_limit_uw to
-# the platform's PPCC/ACPI max power the moment thermald starts (thd_cdev_rapl.cpp
-# update()->read_ppcc_power_limits()), regardless of any CLI flag. The only way
-# to stop that write from clobbering a custom cap is to give thermald our own
-# limit via a <PPCC> block in thermal-conf.xml (see --rapl-cap), so it resets
-# to OUR value instead of the platform default.
+# NOTE: thermald always creates a "rapl_controller" device on
+# /sys/.../intel-rapl:0/ and force-writes the platform PPCC/ACPI max power to
+# it when it starts (thd_cdev_rapl.cpp update()), regardless of CLI flags.
+# The power cap from set_power_profile.sh is runtime-only, so it is NOT stored
+# in thermal-conf.xml; instead the live limits are saved before and restored
+# after the thermald restart below.
 EXEC_START="${THERMALD_BIN} --systemd --dbus-enable --ignore-default-control"
 
 # ---- output helpers -------------------------------------------------------
@@ -151,11 +148,11 @@ if (( SHOW )); then
         $2 == "type" && !cd   { tt = $3 }
         $2 == "type" && cd    { print $3, t, tt }
     ' "$CONF_FILE")
-    cap_mw="$(sed -n 's:.*<PowerLimitMaximum>\([0-9]*\)</PowerLimitMaximum>.*:\1:p' "$CONF_FILE" | head -n1)"
+    cap_uw="$(cat "$RAPL_CONSTRAINT_FILE" 2>/dev/null || true)"
 
     print_summary "=== Current thermal configuration ===" "${show_profile:-unknown}" \
         "$show_fan" "$show_proc" "$show_clamp" "$show_chrg" \
-        "$( [[ -n "$cap_mw" ]] && echo "$(( cap_mw / 1000 ))W (via PPCC)" || echo 'none' )"
+        "$( [[ "$cap_uw" =~ ^[0-9]+$ ]] && echo "$(( cap_uw / 1000000 ))W PL1 (runtime, not stored in thermald config)" || echo 'unknown' )"
     printf '    %-16s %s\n' "thermald:" "$(systemctl is-active thermald)" "Config:" "$CONF_FILE"
     echo -e "\nTo watch the actual power draw and temperature, run:"
     echo "  sudo $(dirname "$0")/pt_mon.sh"
@@ -253,20 +250,6 @@ fi
 (( USE_CLAMP )) || warn "No 'intel_powerclamp' device; STEP 3 (passive) will be omitted."
 (( USE_FAN + USE_PROC + USE_CLAMP )) || die "None of the expected cooling devices are present; refusing to write an empty zone."
 
-# ---- read the currently-applied RAPL cap (e.g. from set_power_profile.sh) --
-# Embedding it as thermald's own PPCC max means thermald's startup reset lands
-# on this value instead of the platform's ACPI/DPTF default.
-RAPL_CAP_UW=""
-if [[ -r "$RAPL_CONSTRAINT_FILE" ]]; then
-    RAPL_CAP_UW="$(cat "$RAPL_CONSTRAINT_FILE" 2>/dev/null || true)"
-    is_int "${RAPL_CAP_UW:-}" || RAPL_CAP_UW=""
-fi
-if [[ -n "$RAPL_CAP_UW" ]]; then
-    info "Current RAPL PL1 cap: $(( RAPL_CAP_UW / 1000000 ))W (from ${RAPL_CONSTRAINT_FILE}); embedding as PPCC max."
-else
-    warn "Could not read ${RAPL_CONSTRAINT_FILE}; no PPCC block will be embedded."
-fi
-
 # ---- generate the XML ------------------------------------------------------
 gen_xml() {
     printf '%s\n' '<?xml version="1.0"?>'
@@ -278,24 +261,6 @@ gen_xml() {
     printf '%s\n' '        <ProductName>*</ProductName>'
     printf '%s\n' '        <Preference>QUIET</Preference>'
     printf '%s\n' ''
-    if [[ -n "$RAPL_CAP_UW" ]]; then
-        local max_mw min_mw
-        max_mw=$(( RAPL_CAP_UW / 1000 ))
-        min_mw=$(awk -v v="$max_mw" 'BEGIN{ m=v*0.3; printf "%d", (m<2000)?2000:m }')
-        printf '%s\n' '        <!-- thermald always force-writes its RAPL cooling device to this PPCC'
-        printf '%s\n' '             limit at startup (see thd_cdev_rapl.cpp update()); giving it the cap'
-        printf '%s\n' '             already applied (e.g. by set_power_profile.sh) means that reset lands'
-        printf '%s\n' '             on our value, not the platform default. -->'
-        printf '%s\n' '        <PPCC>'
-        printf '%s\n' '            <PowerLimitIndex>0</PowerLimitIndex>'
-        printf '            <PowerLimitMaximum>%d</PowerLimitMaximum>\n' "$max_mw"
-        printf '            <PowerLimitMinimum>%d</PowerLimitMinimum>\n' "$min_mw"
-        printf '%s\n' '            <TimeWindowMinimum>20</TimeWindowMinimum>'
-        printf '%s\n' '            <TimeWindowMaximum>60</TimeWindowMaximum>'
-        printf '%s\n' '            <StepSize>1000</StepSize>'
-        printf '%s\n' '        </PPCC>'
-        printf '%s\n' ''
-    fi
     printf '%s\n' '        <ThermalSensors>'
     printf '%s\n' '            <ThermalSensor>'
     printf '                <Type>%s</Type>\n' "$PKG_SENSOR"
@@ -365,7 +330,7 @@ if (( DRY_RUN )); then
     printf '    %-16s %sC (passive)\n'      "Processor trip:"  "$PROC_C"
     printf '    %-16s %sC (passive)\n'      "powerclamp trip:" "$CLAMP_C"
     printf '    %-16s %s\n'                 "CHRG device:"     "$( ((USE_CHRG)) && echo 'yes' || echo 'no' )"
-    printf '    %-16s %s\n'                 "RAPL cap:"        "$( [[ -n "$RAPL_CAP_UW" ]] && echo "$(( RAPL_CAP_UW / 1000000 ))W (via PPCC, read from sysfs)" || echo 'none' )"
+    printf '    %-16s %s\n'                 "RAPL cap:"        "unchanged (live limits kept across the thermald restart)"
     printf '    %-16s %s\n'                 "Config target:"   "${OUTPUT_OVERRIDE:-$CONF_FILE}"
     printf '    %-16s %s\n'                 "Override:"        "$OVERRIDE_FILE"
     printf '    %-16s %s\n'                 "ExecStart:"       "$EXEC_START"
@@ -384,6 +349,30 @@ fi
 # ---- from here on we mutate the system: require root -----------------------
 [[ $EUID -eq 0 ]] || die "Applying to ${CONF_FILE} requires root. Re-run with sudo (or use --dry-run / -o)."
 [[ -x "$THERMALD_BIN" ]] || die "thermald not found at ${THERMALD_BIN}."
+
+# ---- save the live RAPL limits; thermald resets them when it starts --------
+RAPL_SAVED=()
+# raw MSRs (PL1, PL2, time window)
+if command -v rdmsr >/dev/null 2>&1 && command -v wrmsr >/dev/null 2>&1 && modprobe msr 2>/dev/null; then
+    for reg in 0x610 0x65C; do
+        v="$(rdmsr -0 "$reg" 2>/dev/null)" && RAPL_SAVED+=("msr:${reg}:${v}")
+    done
+fi
+# Fallback without msr-tools: PL1 only, via sysfs
+if (( ${#RAPL_SAVED[@]} == 0 )) && [[ -r "$RAPL_CONSTRAINT_FILE" ]]; then
+    v="$(cat "$RAPL_CONSTRAINT_FILE" 2>/dev/null || true)"
+    is_int "$v" && RAPL_SAVED+=("sysfs:${v}")
+fi
+restore_rapl() {
+    local e reg v
+    for e in "${RAPL_SAVED[@]}"; do
+        case "$e" in
+            msr:*)   IFS=: read -r _ reg v <<<"$e"
+                     wrmsr -a "$reg" "0x$v" 2>/dev/null || warn "Could not restore RAPL MSR ${reg}." ;;
+            sysfs:*) echo "${e#sysfs:}" > "$RAPL_CONSTRAINT_FILE" 2>/dev/null || warn "Could not restore ${RAPL_CONSTRAINT_FILE}." ;;
+        esac
+    done
+}
 
 # ---- validate the generated XML with thermald before installing -----------
 tmp_xml="$(mktemp /tmp/thermal-conf.XXXXXX.xml)"
@@ -404,7 +393,9 @@ fi
 restore_daemon() {
     if (( was_active )); then
         systemctl start thermald 2>/dev/null || true
+        sleep 2
     fi
+    restore_rapl
 }
 
 info "Validating generated config with thermald (test mode)..."
@@ -469,6 +460,7 @@ if (( need_reload )); then
 fi
 systemctl restart thermald
 sleep 2
+restore_rapl
 
 # ---- verify the running daemon --------------------------------------------
 if ! systemctl is-active --quiet thermald; then
@@ -497,4 +489,11 @@ else
 fi
 
 echo
-info "Done. Current package temp: $(( $(cat /sys/class/thermal/thermal_zone4/temp 2>/dev/null || echo 0) / 1000 ))C"
+pkg_temp="?"
+for z in /sys/class/thermal/thermal_zone*; do
+    if [[ "$(cat "$z/type" 2>/dev/null)" == "$PKG_SENSOR" ]]; then
+        pkg_temp="$(( $(cat "$z/temp" 2>/dev/null || echo 0) / 1000 ))"
+        break
+    fi
+done
+info "Done. Current package temp: ${pkg_temp}C"

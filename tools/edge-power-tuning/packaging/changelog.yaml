@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # chglog format (https://github.com/goreleaser/chglog)
-- semver: 0.1.0-dev
+# The first semver is the package version; dev builds append ~dev+<run>.g<sha>.
+- semver: 0.1.0
   date: 2026-12-09T00:00:00Z
   packager: Karol Puczynski <karol.puczynski@intel.com>
   deb:
