@@ -2535,15 +2535,15 @@ configure_edge_pack ()
     edge_pack_repo="apt.repos.intel.com";
     edge_pack_key_url="https://$edge_pack_repo/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB";
     edge_pack_key_file=/etc/apt/keyrings/intel-edge-pack.gpg;
-    edge_pack_source="deb [signed-by=$edge_pack_key_file] https://$edge_pack_repo/edgepack $VERSION_CODENAME stable";
-    edge_pack_list_file=/etc/apt/sources.list.d/intel-edge-pack.list;
+    edge_pack_source=("Types: deb" "URIs: https://$edge_pack_repo/edgepack" "Suites: $VERSION_CODENAME" "Components: stable" "Signed-By: $edge_pack_key_file" "Enabled: yes");
+    edge_pack_source_file=/etc/apt/sources.list.d/intel-edge-pack.sources;
     edge_pack_pref=("Package: *" "Pin: origin $edge_pack_repo" "Pin-Priority: 1001");
     edge_pack_pref_file=/etc/apt/preferences.d/intel-edge-pack.pref;
-    edge_pack_ppa_repo="keyserver.ubuntu.com";
-    edge_pack_ppa_key_url="https://$edge_pack_ppa_repo/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f";
+    edge_pack_ppa_repo="snapshot.ppa.launchpadcontent.net";
+    edge_pack_ppa_key_url="https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f";
     edge_pack_ppa_key_file=/etc/apt/keyrings/kobuk-ppa.gpg;
-    edge_pack_ppa_source="deb [signed-by=$edge_pack_ppa_key_file] https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/$ID/20260830T100000Z/ $VERSION_CODENAME main";
-    edge_pack_ppa_list_file=/etc/apt/sources.list.d/kobuk-ppa.list;
+    edge_pack_ppa_source=("Types: deb" "URIs: https://$edge_pack_ppa_repo/kobuk-team/intel-graphics/$ID/20260830T100000Z" "Suites: $VERSION_CODENAME" "Components: main" "Signed-By: $edge_pack_ppa_key_file" "Enabled: yes");
+    edge_pack_ppa_source_file=/etc/apt/sources.list.d/kobuk-ppa.sources;
     edge_pack_install_options=("--no-install-recommends" "--allow-downgrades" $(ensure_parse_reinstall "$@" && echo --reinstall || true))
 }
 configure_edge_pack_base_realtime () 
@@ -3280,7 +3280,7 @@ configure_npu_accel_packages ()
 { 
     local suffix="${ID}${VERSION_ID//./}.tar.gz";
     ( set -o pipefail;
-    ensure_fetch "$repository/releases/tags/v$version" - | jq -r ".assets[] | select(.name|endswith(\"-$suffix\")) | .browser_download_url" || ensure_fetch "$releases/expanded_assets/v$version" - --html | grep -oP 'href="\K/([^"]+/releases/download/[^"]+'"$suffix"')' | sed 's|^|https://github.com|' )
+    ensure_fetch "$releases/expanded_assets/v$version" - --html | grep -oP 'href="\K/([^"]+/releases/download/[^"]+'"$suffix"')' | sed 's|^|https://github.com|' || ensure_fetch "$repository/releases/tags/v$version" - | jq -r ".assets[] | select(.name|endswith(\"-$suffix\")) | .browser_download_url" )
 }
 configure_openvino () 
 { 
@@ -4749,10 +4749,10 @@ debian_39_install_edge_pack ()
     else
         ensure_prop set installed/edge_pack/owned true;
         ensure_apt_key "$edge_pack_key_file" "$edge_pack_key_url" --dearmor;
-        ensure_apt_source "$edge_pack_list_file" "$edge_pack_source";
+        ensure_apt_source "$edge_pack_source_file" "${edge_pack_source[@]}";
         ensure_apt_preference "$edge_pack_pref_file" "${edge_pack_pref[@]}";
         ensure_apt_key "$edge_pack_ppa_key_file" "$edge_pack_ppa_key_url" --dearmor;
-        ensure_apt_source "$edge_pack_ppa_list_file" "$edge_pack_ppa_source";
+        ensure_apt_source "$edge_pack_ppa_source_file" "${edge_pack_ppa_source[@]}";
         ensure_apt update -y;
     fi
 }
@@ -4765,7 +4765,7 @@ debian_39_remove_edge_pack ()
     dpkg -l | grep -q -F intel-edge- || { 
         configure_edge_pack "$@";
         [ "$(ensure_prop get installed/edge_pack/owned)" = "true" ] || return 0;
-        ensure_rm "$edge_pack_key_file" "$edge_pack_source_file" "$edge_pack_pref_file" "$edge_pack_ppa_key_file" "$edge_pack_ppa_list_file"
+        ensure_rm "$edge_pack_key_file" "$edge_pack_source_file" "$edge_pack_pref_file" "$edge_pack_ppa_key_file" "$edge_pack_ppa_source_file"
     }
 }
 debian_40_group_edge_pack_base_standard () 
@@ -5023,6 +5023,7 @@ debian_40_install_intel_edge_graphics_driver ()
     if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
         echo "Intel edge graphics driver is installed" 1>&2;
     else
+        ensure_prop set installed/intel_edge_graphics_driver/owned true;
         configure_kernel_module_essential_debian "$@";
         echo "@@STEP Cloning repository";
         ensure_git_export "$workspace" "$version" "$repository";
@@ -5349,6 +5350,7 @@ debian_40_remove_gpu_accel ()
 debian_40_remove_intel_edge_graphics_driver () 
 { 
     configure_intel_edge_graphics_driver "$@";
+    [ "$(ensure_prop get installed/intel_edge_graphics_driver/owned)" = "true" ] || return 0;
     echo "@@FOCUS intel_edge_graphics_driver";
     set +e;
     ensure_sudo systemctl stop ${driver_name:?}-port-scan.service;
@@ -5359,6 +5361,7 @@ debian_40_remove_intel_edge_graphics_driver ()
     ensure_sudo rm -rf /lib/firmware/$driver_name;
     ensure_grub_restore $driver_name;
     ensure_rm "$workspace";
+    ensure_prop remove installed/intel_edge_graphics_driver/owned;
     configure_reboot "$@";
     install_reboot
 }
@@ -11979,12 +11982,16 @@ ensure_sbom_format ()
     local key=$1;
     shift;
     case "$key" in 
-        pkg-list | apt-pref | yum-repo-conf | kernel-cmdline | module-list | install-cmdline)
+        pkg-list | apt-pref | yum-repo-conf | kernel-cmdline | module-list | install-cmdline | apt-source)
             local IFS='|';
             local pkg_str="$*";
-            echo "\"$key\": [\"${pkg_str//'|'/\",\"}\"]"
+            if [[ "$key" = "apt-source" && ${#@} -eq 1 ]]; then
+                echo "\"$key\": \"$*\"";
+            else
+                echo "\"$key\": [\"${pkg_str//'|'/\",\"}\"]";
+            fi
         ;;
-        component | repo-name | gpg-key | gpg-key-fingerprint | key-file | apt-source | apt-src-source | apt-list-file | apt-pref-file | apt-repository | yum-repo-file | schema-version | cli-version | cli-url | cli-sha256)
+        component | repo-name | gpg-key | gpg-key-fingerprint | key-file | apt-list-file | apt-source-file | apt-pref-file | apt-repository | yum-repo-file | schema-version | cli-version | cli-url | cli-sha256)
             echo "\"$key\": \"$*\""
         ;;
         *)
@@ -12536,14 +12543,14 @@ sbom_edge_pack_repo_entries ()
     ensure_sbom_format repo-name "$edge_pack_ppa_repo";
     ensure_sbom_format gpg-key "$edge_pack_ppa_key_url";
     ensure_sbom_format key-file "$edge_pack_ppa_key_file";
-    ensure_sbom_format apt-source "$edge_pack_ppa_source";
-    ensure_sbom_format apt-list-file "$edge_pack_ppa_list_file";
+    ensure_sbom_format apt-source "${edge_pack_ppa_source[@]}";
+    ensure_sbom_format apt-source-file "$edge_pack_ppa_source_file";
     echo "---";
     ensure_sbom_format repo-name "$edge_pack_repo";
     ensure_sbom_format gpg-key "$edge_pack_key_url";
     ensure_sbom_format key-file "$edge_pack_key_file";
-    ensure_sbom_format apt-source "$edge_pack_source";
-    ensure_sbom_format apt-list-file "$edge_pack_list_file";
+    ensure_sbom_format apt-source "${edge_pack_source[@]}";
+    ensure_sbom_format apt-source-file "$edge_pack_source_file";
     ensure_sbom_format apt-pref "${edge_pack_pref[@]}";
     ensure_sbom_format apt-pref-file "$edge_pack_pref_file"
 }
