@@ -81,7 +81,8 @@ from typing import Callable, Optional
 
 import httpx
 
-from pipeline_events import LAUNCH_ELEMENT, EventCapture
+from gst_properties import LAUNCH_ELEMENT, LAUNCH_TOKEN, QUOTED_VALUE
+from pipeline_events import EventCapture
 from pipeline_runner import LatencyTracerSample, PipelineEvent, PipelineResult
 
 logger = logging.getLogger("dlsps2_runner")
@@ -197,7 +198,6 @@ def dlsps2_latency_configured() -> bool:
     )
 
 
-_LAUNCH_ELEMENT = LAUNCH_ELEMENT
 _METRICS_ON = re.compile(r"(?:^|\s)metrics=(?:true|1|yes)(?:\s|$)", re.IGNORECASE)
 
 
@@ -221,7 +221,7 @@ def _wants_post_metrics(element: str) -> bool:
 def wants_genai_post_metrics(command: str) -> bool:
     """Whether ``command`` has a ``gvagenai`` with ``metrics=true`` and no ``post-metrics``."""
     return any(
-        _wants_post_metrics(m.group(0)) for m in _LAUNCH_ELEMENT.finditer(command)
+        _wants_post_metrics(m.group(0)) for m in LAUNCH_ELEMENT.finditer(command)
     )
 
 
@@ -243,11 +243,8 @@ def with_genai_post_metrics(command: str) -> str:
         stripped = element.rstrip()
         return f"{stripped} post-metrics=true{element[len(stripped) :]}"
 
-    return _LAUNCH_ELEMENT.sub(_add, command)
+    return LAUNCH_ELEMENT.sub(_add, command)
 
-
-# A launch string token: whitespace-separated, double-quoted parts kept whole.
-_LAUNCH_TOKEN = re.compile(r'(?:[^\s"]|"[^"]*")+')
 
 # Parentheses attached to the text before them, without spaces inside: caps
 # features (``video/x-raw(memory:VAMemory)``, also shell-escaped as
@@ -281,8 +278,8 @@ def with_fps_chain_last(command: str, stream_id: str) -> str:
     """
     chains: list[list[str]] = [[]]
     after_link = True
-    for token in _LAUNCH_TOKEN.findall(command):
-        unquoted = _ATTACHED_PARENS.sub("", re.sub(r'"[^"]*"', "", token))
+    for token in LAUNCH_TOKEN.findall(command):
+        unquoted = _ATTACHED_PARENS.sub("", QUOTED_VALUE.sub("", token))
         if token != "!" and ("!" in unquoted or "(" in unquoted or ")" in unquoted):
             # A link without spaces around it, or a bin: leave it as written.
             return command
@@ -344,25 +341,25 @@ def with_fps_element(command: str, stream_id: str) -> tuple[str, str | None]:
     """
     counters = [
         match
-        for match in _LAUNCH_ELEMENT.finditer(command)
-        if _LAUNCH_TOKEN.findall(match.group(0))[:1] == ["gvafpscounter"]
+        for match in LAUNCH_ELEMENT.finditer(command)
+        if LAUNCH_TOKEN.findall(match.group(0))[:1] == ["gvafpscounter"]
     ]
     if len(counters) == 1:
         element = counters[0].group(0)
-        tokens = _LAUNCH_TOKEN.findall(element)
+        tokens = LAUNCH_TOKEN.findall(element)
         end = 1
         while end < len(tokens) and "=" in tokens[end]:
             end += 1
         name = dict(token.split("=", 1) for token in tokens[1:end]).get("name")
         if name is not None:
             return command, name.strip('"')
-        if f"name={_FPS_COUNTER_NAME}" not in _LAUNCH_TOKEN.findall(command):
+        if f"name={_FPS_COUNTER_NAME}" not in LAUNCH_TOKEN.findall(command):
             start = counters[0].start() + element.index("gvafpscounter")
             start += len("gvafpscounter")
             named = f"{command[:start]} name={_FPS_COUNTER_NAME}{command[start:]}"
             return named, _FPS_COUNTER_NAME
     _, _, sink = stream_id.partition("__")
-    tokens = set(_LAUNCH_TOKEN.findall(command))
+    tokens = set(LAUNCH_TOKEN.findall(command))
     if sink and {f"name={sink}", f'name="{sink}"'} & tokens:
         return command, sink
     return command, None
@@ -404,7 +401,7 @@ def validation_launch_string(command: str) -> str:
 
     def _swap(match: re.Match) -> str:
         element = match.group(0)
-        tokens = _LAUNCH_TOKEN.findall(element)
+        tokens = LAUNCH_TOKEN.findall(element)
         if not tokens or tokens[0] not in _WRITING_SINKS | _WRITING_PASSTHROUGHS:
             return element
         end = 1
@@ -426,7 +423,7 @@ def validation_launch_string(command: str) -> str:
         trailing = element[len(element.rstrip()) :]
         return leading + " ".join(swapped + tokens[end:]) + trailing
 
-    return _LAUNCH_ELEMENT.sub(_swap, command)
+    return LAUNCH_ELEMENT.sub(_swap, command)
 
 
 # States in which a DLSPS 2.0 instance may still hold devices. A STOPPING
@@ -602,6 +599,7 @@ class Dlsps2PipelineRunner:
         allowed_stream_ids: "set[str] | None" = None,
         stream_commands: dict[str, str] | None = None,
         validation_stream_ids: "set[str] | None" = None,
+        stream_cpu_cores: dict[str, list[int]] | None = None,
     ) -> PipelineResult:
         """Run a pipeline against DLSPS 2.0 and return a `PipelineResult`.
 
@@ -622,6 +620,11 @@ class Dlsps2PipelineRunner:
                 string is validated before the run, one per pipeline
                 (``PipelineCommand.validation_stream_ids``); the other streams
                 of a pipeline repeat it. ``None`` validates every stream.
+            stream_cpu_cores: Normal mode only. Logical CPU ids per
+                ``stream_id`` (``PipelineCommand.stream_cpu_cores``), sent as
+                ``cpu_cores`` for that stream's instance instead of
+                ``pinned_cpu_cores``. Streams not listed use
+                ``pinned_cpu_cores``.
 
         Returns:
             PipelineResult with ``exit_code``/``stderr`` (validation mode) or
@@ -644,7 +647,7 @@ class Dlsps2PipelineRunner:
                 )
             stream_commands = {"stream": pipeline_command}
         return self._run_streams(
-            stream_commands, allowed_stream_ids, validation_stream_ids
+            stream_commands, allowed_stream_ids, validation_stream_ids, stream_cpu_cores
         )
 
     # ------------------------------------------------------------------
@@ -690,14 +693,16 @@ class Dlsps2PipelineRunner:
         client: httpx.Client,
         pipeline_command: str,
         validate_pipeline: bool = True,
+        cpu_cores: list[int] | None = None,
         fps_element: str | None = None,
     ) -> str:
         body: dict[str, object] = {
             "pipeline": pipeline_command,
             "validate_pipeline": validate_pipeline,
         }
-        if self.pinned_cpu_cores:
-            body["cpu_cores"] = self.pinned_cpu_cores
+        cores = self.pinned_cpu_cores if cpu_cores is None else cpu_cores
+        if cores:
+            body["cpu_cores"] = cores
         if fps_element:
             body["fps_element"] = fps_element
         response = client.post(f"{self.base_url}/pipelines", json=body)
@@ -1419,6 +1424,7 @@ class Dlsps2PipelineRunner:
         stream_commands: dict[str, str],
         allowed_stream_ids: "set[str] | None" = None,
         validation_stream_ids: "set[str] | None" = None,
+        stream_cpu_cores: dict[str, list[int]] | None = None,
     ) -> PipelineResult:
         """Run every stream as its own DLSPS 2.0 instance and measure each one.
 
@@ -1523,6 +1529,7 @@ class Dlsps2PipelineRunner:
                                 client,
                                 command,
                                 validate_pipeline=False,
+                                cpu_cores=(stream_cpu_cores or {}).get(stream_id),
                                 fps_element=fps_elements.get(stream_id),
                             )
                         except httpx.HTTPError as exc:

@@ -1,0 +1,27 @@
+
+# create a temporary directory within the installer temporary directory
+# [prefix for temporary directory] [--parent=<directory>]
+ensure_tmp_dir () {
+  local prefix="${1:-tmp}" tmp_root tmpdir
+  shift || true
+  tmp_root="$(ensure_parse_value_option parent "$@")"
+  tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}"
+  ( umask 077; mkdir -p -- "$tmp_root" ) || return 1
+  tmpdir="$(mktemp -d "${tmp_root%/}/${prefix}.XXXXXX")" || return 1
+  printf '%s\n' "$tmpdir"
+}
+
+# create a temporary file within the installer temporary directory
+# [prefix for temporary file] [--parent=<directory>] [--suffix=<suffix>]
+ensure_tmp_file () {
+  local prefix="${1:-tmp}" tmp_root suffix tmpfile
+  shift || true
+  tmp_root="$(ensure_parse_value_option parent "$@")"
+  tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}"
+  suffix="$(ensure_parse_value_option suffix "$@")"
+  suffix="${suffix:-tmp}"
+  ( umask 077; mkdir -p -- "$tmp_root" ) || return 1
+  tmpfile="$(mktemp --suffix="$suffix" "${tmp_root%/}/${prefix}.XXXXXX")" || return 1
+  chmod 600 -- "$tmpfile" || { rm -f -- "$tmpfile"; return 1; }
+  printf '%s\n' "$tmpfile"
+}

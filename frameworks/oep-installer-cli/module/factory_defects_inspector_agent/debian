@@ -1,0 +1,177 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+configure_factory_defects_inspector_agent () {
+  workspace="$(ensure_project_path)/factory-defects-inspector-agent"
+  version="$(ensure_parse_value_option version --version=ee54092232ee18e87f1f5f6b5174e4a2c15da27b "$@")"
+  repository="https://github.com/open-edge-platform/manufacturing-ai-suite.git"
+  factory_hermes_home="${HERMES_HOME:-$HOME/.hermes}"
+}
+
+verify_factory_defects_inspector_agent () {
+  [ -f "$workspace/factory-defects-inspector-agent/agents/hermes.sh" ] &&
+  [ -f "$workspace/factory-defects-inspector-agent/hermes-webui.sh" ] &&
+  [ -f "$workspace/factory-defects-inspector-agent/SOUL.md" ]
+}
+
+debian_95_profile_factory_defects_inspector_agent () {
+  echo "git curl python3_venv python3_yaml multimodal_weld_defect_detection"
+}
+
+factory_register_local_mcp () {
+  local agent_dir="$workspace/factory-defects-inspector-agent" cert="$workspace/mcp-cert.pem" output attempt
+  if [ "$(ensure_prop get installed/factory_defects_inspector_agent/mcp_owned)" != "true" ]; then
+    if output=$(hermes -p default config get mcp_servers.factory_local 2>&1); then
+      echo "Hermes MCP registration factory_local already exists; refusing to replace it." >&2
+      return 1
+    fi
+    [[ "$output" == *"Config key not set"* ]] || { echo "Cannot inspect the existing Hermes MCP configuration." >&2; return 1; }
+    if [ -f "$HOME/.hermes/.env" ] && grep -q '^FACTORY_LOCAL_MCP_BASIC=' "$HOME/.hermes/.env"; then
+      echo "Hermes credential FACTORY_LOCAL_MCP_BASIC already exists; refusing to replace it." >&2
+      return 1
+    fi
+    ensure_prop set installed/factory_defects_inspector_agent/mcp_owned true --create || return $?
+  fi
+  (
+    local temporary_dir temporary_cert status=1
+    umask 077
+    temporary_dir="$(ensure_tmp_dir factory-mcp)" || exit $?
+    temporary_cert="$temporary_dir/mcp-cert.pem"
+    for attempt in {1..60}; do
+      if docker exec nginx_proxy cat /opt/nginx/certs/cert.pem > "$temporary_cert" 2>/dev/null &&
+         openssl x509 -in "$temporary_cert" -noout >/dev/null 2>&1; then
+        mv -f "$temporary_cert" "$cert" && status=0 || status=$?
+        break
+      fi
+      sleep 5
+    done
+    [ "$status" -eq 0 ] || echo "The local MCP certificate was not available." >&2
+    rm -rf -- "$temporary_dir" || { [ "$status" -ne 0 ] || status=1; }
+    exit "$status"
+  ) || return $?
+  (
+    source "$agent_dir/agents/hermes.sh"
+    agent_env_set FACTORY_LOCAL_MCP_BASIC "$(printf '%s:%s' "$MCP_USERNAME" "$MCP_PASSWORD" | base64 -w0)" || exit $?
+    hermes -p default config set mcp_servers.factory_local.url "https://127.0.0.1:$GRAFANA_PORT/mcp" || exit $?
+    hermes -p default config set mcp_servers.factory_local.ssl_verify "$cert" || exit $?
+    hermes -p default config set mcp_servers.factory_local.headers.Authorization 'Basic ${FACTORY_LOCAL_MCP_BASIC}' || exit $?
+    hermes -p default config set mcp_servers.factory_local.tools.include '["describe","list_insights_data","explain","run_agent","get_run_results","start_pipeline","stop_pipeline"]' || exit $?
+    for attempt in {1..60}; do
+      if hermes -p default mcp test factory_local >/dev/null 2>&1; then exit 0; fi
+      sleep 5
+    done
+    echo "The local Hermes MCP connection did not become ready." >&2
+    exit 1
+  )
+}
+
+debian_95_install_factory_defects_inspector_agent () {
+  configure_factory_defects_inspector_agent "$@"
+  ensure_agent_configured hermes "$factory_hermes_home/config.yaml" || return $?
+  [ "$factory_hermes_home" = "$HOME/.hermes" ] || { echo "The Hermes adapter requires $HOME/.hermes." >&2; return 3; }
+  if [[ ! $version =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ || $version == *..* ]]; then
+    echo "Invalid source revision: $version" >&2
+    return 3
+  fi
+
+  if verify_factory_defects_inspector_agent; then
+    if ensure_parse_reinstall "$@"; then
+      echo "Remove the agent before reinstalling; its workspace contains configuration." >&2
+      return 1
+    fi
+    echo "Factory defects inspector agent source is already present." >&2
+  else
+    if [ -e "$workspace" ] || [ -L "$workspace" ]; then
+      echo "The agent workspace is incomplete; back it up and remove it before retrying: $workspace" >&2
+      return 1
+    fi
+    echo "@@STEP Cloning repository"
+    ensure_git_export "$workspace" "$version" "$repository" factory-defects-inspector-agent || return $?
+    verify_factory_defects_inspector_agent || return 1
+  fi
+  if [ ! -e "$factory_hermes_home/SOUL.md" ] && [ ! -L "$factory_hermes_home/SOUL.md" ]; then
+    echo "@@STEP Installing Hermes persona"
+    ( umask 077; set -o noclobber; cat "$workspace/factory-defects-inspector-agent/SOUL.md" > "$factory_hermes_home/SOUL.md" ) || return 1
+    ensure_prop set installed/factory_defects_inspector_agent/persona_hash "$(sha256sum "$factory_hermes_home/SOUL.md" | cut -d' ' -f1)" --create || return $?
+  else
+    echo "Keeping the existing Hermes persona at $factory_hermes_home/SOUL.md."
+  fi
+
+  echo "@@HIGHLIGHT $installer_name start factory_defects_inspector_agent"
+}
+
+debian_95_start_factory_defects_inspector_agent () {
+  configure_multimodal_weld_defect_detection || return $?
+  [ -f "$weld_env_file" ] || { echo "Missing weld environment: $weld_env_file" >&2; return 1; }
+  configure_factory_defects_inspector_agent "$@"
+  ensure_agent_configured hermes "$factory_hermes_home/config.yaml" || return $?
+  [ "$factory_hermes_home" = "$HOME/.hermes" ] || return 3
+  verify_factory_defects_inspector_agent || return 1
+  if [ "$(ensure_prop get started/factory_defects_inspector_agent/ready)" = "true" ]; then
+    echo "Factory defects inspector agent is already started."
+    return 0
+  fi
+  ensure_prop set started/factory_defects_inspector_agent/stops multimodal_weld_defect_detection --create || return $?
+  echo "@@STEP Registering local MCP server"
+  factory_register_local_mcp || return $?
+  local webui_dir="$(ensure_prop get installed/factory_defects_inspector_agent/webui_path)"
+  if [ -z "$webui_dir" ]; then
+    webui_dir="${HERMES_WEBUI_DIR:-$HOME/hermes-webui}"
+  fi
+  if [ ! -e "$webui_dir" ] && [ ! -L "$webui_dir" ]; then
+    ensure_prop set installed/factory_defects_inspector_agent/webui_path "$webui_dir" --create || return $?
+  fi
+  if [ -n "$(ensure_prop get installed/factory_defects_inspector_agent/webui_path)" ]; then
+    echo "@@STEP Starting Hermes WebUI"
+    (
+      local output status=0
+      umask 077
+      output="$(ensure_tmp_file factory-webui)" || exit $?
+      cd "$workspace/factory-defects-inspector-agent" || status=$?
+      if [ "$status" -eq 0 ]; then
+        (
+          ensure_service_close_fds
+          HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh start
+        ) < /dev/null > "$output" 2>&1 || status=$?
+      fi
+      cat "$output"
+      rm -f -- "$output" || { [ "$status" -ne 0 ] || status=1; }
+      exit "$status"
+    ) || return $?
+  else
+    echo "Existing Hermes WebUI left unchanged."
+  fi
+  ensure_prop set started/factory_defects_inspector_agent/ready true --create || return $?
+  echo "@@HIGHLIGHT workspace: $workspace/factory-defects-inspector-agent"
+  echo "@@HIGHLIGHT Hermes WebUI: https://127.0.0.1:${HERMES_WEBUI_PORT:-8787}"
+}
+
+debian_95_stop_factory_defects_inspector_agent () {
+  configure_factory_defects_inspector_agent "$@"
+  local webui_dir="$(ensure_prop get installed/factory_defects_inspector_agent/webui_path)"
+  if [ -n "$webui_dir" ] && [ -x "$webui_dir/ctl.sh" ] && [ -f "$workspace/factory-defects-inspector-agent/hermes-webui.sh" ]; then
+    ( cd "$workspace/factory-defects-inspector-agent" && HERMES_WEBUI_DIR="$webui_dir" bash ./hermes-webui.sh stop ) || return $?
+  fi
+}
+
+debian_95_remove_factory_defects_inspector_agent () {
+  configure_factory_defects_inspector_agent "$@"
+  debian_95_stop_factory_defects_inspector_agent "$@" || return $?
+  if [ "$(ensure_prop get installed/factory_defects_inspector_agent/mcp_owned)" = "true" ]; then
+    (
+      die () { echo "$*" >&2; exit 1; }
+      source "$workspace/factory-defects-inspector-agent/agents/hermes.sh"
+      agent_mcp_unregister factory_local || exit $?
+      agent_env_unset FACTORY_LOCAL_MCP_BASIC
+    ) || return $?
+    ensure_prop remove installed/factory_defects_inspector_agent/mcp_owned
+  fi
+  local persona_hash="$(ensure_prop get installed/factory_defects_inspector_agent/persona_hash)"
+  if [ -n "$persona_hash" ] && [ -f "$factory_hermes_home/SOUL.md" ] && [ ! -L "$factory_hermes_home/SOUL.md" ] &&
+     [ "$(sha256sum "$factory_hermes_home/SOUL.md" | cut -d' ' -f1)" = "$persona_hash" ]; then
+    rm -f -- "$factory_hermes_home/SOUL.md" || return $?
+  fi
+  local webui_dir="$(ensure_prop get installed/factory_defects_inspector_agent/webui_path)"
+  [ -z "$webui_dir" ] || ensure_rm "$webui_dir" || return $?
+  ensure_rm "$workspace"
+}

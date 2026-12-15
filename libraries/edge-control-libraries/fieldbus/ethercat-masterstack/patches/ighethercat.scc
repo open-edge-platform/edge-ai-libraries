@@ -37,3 +37,4 @@
 0005-update-igb-EtherCAT-driver-for-kernel-v6.17.patch
 0006-update-igc-EtherCAT-feature-for-kernel-v6.17.patch
 0007-Fix-unpaired-rtnl_lock-rtnl_unlock-calls-to-ensure-a.patch
+0001-devices-igc-Undefine-CONFIG_IGC_LEDS-for-the-EtherCA.patch

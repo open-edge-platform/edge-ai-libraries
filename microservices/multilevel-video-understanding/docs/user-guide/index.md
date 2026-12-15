@@ -24,8 +24,8 @@ The overall high-level design is shown as below:
 Figure 1: Multi-level Video Understanding High-level Design
 
 Among all the components, `Multi-level Video Understanding` refers to this microservice.
-`Video Chunking` is a library implemented in this Open Edge Platform (OEP) suite:
-[video-chunking-utils](https://github.com/open-edge-platform/edge-ai-libraries/tree/main/libraries/video-chunking-utils).
+`Video Chunking` is a library implemented in this Open Edge Platform (OEP) repository; see the
+documentation for [Video Chunking Utils](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/video-chunking-utils/index.html).
 `Vision-Language Model Serving` and `Large Language Model Serving` are dependent
 services required by this microservice, running on OpenAI-compatible APIs.
 
@@ -78,7 +78,7 @@ The following models are validated by the service:
 
 | Model ID             | Description                          | Parameters              | HF link   |
 | -------------------- | ------------------------------------ | ----------------------- | --------- |
-| Qwen/Qwen3.5-35B-A3B | Multimodal (serves VLM + LLM roles)  | ~35B total / ~3B active | [link](https://huggingface.co/Qwen/Qwen3.5-35B-A3B) |
+| Qwen/Qwen3.6-35B-A3B | Multimodal (serves VLM + LLM roles)  | ~35B total / ~3B active | [link](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) |
 
 The on-device deployment defaults to a single `Qwen/Qwen3.6-35B-A3B` endpoint for both the VLM and LLM roles. This default is separate from the validated-model record above. Any OpenAI-compatible serving is supported, so separate VLM and LLM models can still be configured via `VLM_BASE_URL` / `LLM_BASE_URL`.
 

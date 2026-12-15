@@ -16,8 +16,12 @@ services:
       - my_network
 
   ovms-service:
-    image: openvino/model_server:2026.3
+    image: openvino/model_server:2026.5.0-gpu
     container_name: ovms-service
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${GPU_GID:-0}"
     environment:
       - no_proxy=${no_proxy}
       - http_proxy=${http_proxy}

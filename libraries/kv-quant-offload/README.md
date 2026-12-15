@@ -16,8 +16,9 @@ memory pressure.
   Transform (RHT) preconditioning, tuned for edge accelerator deployments.
 - Configurable scaling methods (`per_tensor` / `per_channel` / `per_token`),
   optional asymmetric quantization, and optional RHT preconditioning.
-- CPU kernels (AVX2 or AVX-512, with optional OpenMP multithreading) plus an
-  optional standalone SYCL/DPC++ kernel for Intel XPUs.
+- Selectable quantization hardware: optimized SYCL/DPC++ kernels for Intel
+  XPUs, or CPU kernels (AVX2 or AVX-512, with optional OpenMP
+  multithreading).
 - Drop-in codec for LMCache's serde interface — stays
   transparent to vLLM's serving path.
 
@@ -83,17 +84,20 @@ See [docs/configuration.md](docs/configuration.md#build-environment-variables)
 for the environment variables recognized by `setup.py` (`KVWEAVE_ISA`,
 `KVWEAVE_COMPILER`, `KVWEAVE_MULTITHREAD`, `KVWEAVE_XPU`).
 
+
 ## Running Unit Tests
 
 See [docs/configuration.md](docs/configuration.md#running-unit-tests) for how
 to set up a venv, install `kvweave`, and run `pytest ./tests`.
 
+
 ## Quick Start
 
-`integration/lmcache/vllm/vllm-start.sh` launches a Docker container that
-clones LMCache v0.5.5, applies `integration/lmcache/patches/lmcache-mp-hybrid.patch`
-and `integration/lmcache/patches/lmcache-v0.5.5-mp-hybrid-to-kvweave.patch`
-(which together add MP-hybrid support and the `kvweave` codec), builds
+`integration/lmcache/vllm/vllm-start.sh` builds a Docker image (builder: `intel/omix` devel image with
+the oneAPI DPC++ compiler; runtime: `vllm/vllm-openai-xpu:v0.34.0`) and launches a container that
+clones LMCache v0.5.9, applies `integration/lmcache/patches/lmcache-v0.5.9-to-kvweave.patch`
+(the KVWeave change: the `kvweave` codec and its quantized engine-driven transfer path;
+v0.5.9 already supports hybrid KV groups itself), builds
 `kvweave_quant` inside the container, starts an LMCache MP server, and then
 starts vLLM's OpenAI-compatible API server wired to it via `LMCacheMPConnector`.
 

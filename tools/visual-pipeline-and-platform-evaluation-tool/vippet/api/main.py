@@ -13,7 +13,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 
 from audio_assets import AudioAssetsManager
-from api.dependencies.audio_jobs import shutdown_audio_pipeline_job_manager
+from audio_service_client import execute_synthesis, execute_transcription
+from api.dependencies.audio_jobs import (
+    configure_audio_pipeline_job_manager_factory,
+    shutdown_audio_pipeline_job_manager,
+)
 from api.middleware import InitializationMiddleware
 from api.routes import health
 from app_version import VIPPET_VERSION
@@ -24,7 +28,8 @@ from dlsps2_runner import stop_leftover_instances
 from images import ImagesManager
 from internal_types import InternalAppStatus
 from managers.app_state_manager import AppStateManager
-from managers.audio_pipeline_manager import get_audio_pipeline_manager
+from managers.audio_pipeline_job_manager import AudioPipelineJobManager
+from managers.audio_pipeline_manager import AudioPipelineManager
 from managers.model_manager import ModelManager
 from managers.pipeline_manager import PipelineManager
 from managers.pipeline_template_manager import PipelineTemplateManager
@@ -74,6 +79,17 @@ def _release_pipeline_execution() -> None:
     remove_event_folders()
 
 
+def _create_audio_pipeline_job_manager() -> AudioPipelineJobManager:
+    """Build the audio job manager with its catalog, assets, and speech clients.
+
+    Registered during Voice initialization as a factory so the dependency layer
+    creates the shared manager lazily, without router-import side effects.
+    """
+    manager = AudioPipelineJobManager()
+    manager.configure(execute_transcription, execute_synthesis)
+    return manager
+
+
 def _initialize_in_background(app: FastAPI) -> None:
     """
     Initialize application resources in background thread.
@@ -82,10 +98,11 @@ def _initialize_in_background(app: FastAPI) -> None:
     responding to health checks immediately while initialization proceeds.
     """
     app_state_manager = AppStateManager()
+    app.state.voice_available = False
 
     try:
         app_state_manager.set_status(
-            InternalAppStatus.INITIALIZING, "Downloading videos and loading metadata..."
+            InternalAppStatus.INITIALIZING, "Loading video metadata..."
         )
 
         # Read the CPU core types once so they are logged at startup and
@@ -95,15 +112,20 @@ def _initialize_in_background(app: FastAPI) -> None:
         # Before the TS conversion below starts pipelines on DLSPS 2.0.
         _release_pipeline_execution()
 
-        # Initialize VideosManager - downloads videos, scans files,
-        # extracts metadata, and converts to TS format
+        # Initialize VideosManager - scans local files, extracts metadata,
+        # and converts to TS format
         VideosManager()
 
-        # Install bundled recordings used by Audio pipeline presets.
-        AudioAssetsManager()
-
-        # Load and validate read-only Audio pipeline definitions.
-        get_audio_pipeline_manager()
+        try:
+            AudioAssetsManager()
+            AudioPipelineManager()
+            configure_audio_pipeline_job_manager_factory(
+                _create_audio_pipeline_job_manager
+            )
+        except Exception:
+            logger.exception("Voice initialization failed; Voice is disabled")
+        else:
+            app.state.voice_available = True
 
         # Initialize ImagesManager - ensures the uploaded image-set
         # root directory exists with the right permissions before any

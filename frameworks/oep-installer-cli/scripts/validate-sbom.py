@@ -49,21 +49,34 @@ SCHEMA = {
         "gpg-key": { "$ref": "#/$defs/url" },
         "gpg-key-fingerprint": { "type": "string", "pattern": "^[0-9A-F]{40}$" },
         "key-file": { "type": "string", "pattern": "^/[^\\s]+$" },
-        "apt-source": { "type": "string", "pattern": "^deb (\\[[^\\]]*\\] )?https?://\\S+ \\S+ \\S+$" },
         "apt-src-source": { "type": "string", "pattern": "^deb-src " },
         "apt-list-file": { "type": "string", "pattern": "^/etc/apt/sources\\.list\\.d/[^/\\s]+$" },
+        "apt-source": { "anyOf": [
+          { "type": "string", "pattern": "^deb (\\[[^\\]]*\\] )?https?://\\S+ \\S+ \\S+$" },
+          { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        ] },
+        "apt-source-file": { "type": "string", "pattern": "^/etc/apt/sources\\.list\\.d/[^/\\s]+\\.(list|sources)$" },
         "apt-pref": { "type": "array", "minItems": 1, "items": { "type": "string" } },
         "apt-pref-file": { "type": "string", "pattern": "^/etc/apt/preferences\\.d/[^/\\s]+$" }
       },
       "dependentRequired": {
-        "repo-name": ["gpg-key", "key-file", "apt-source", "apt-list-file"],
-        "gpg-key": ["key-file", "apt-source", "apt-list-file"],
-        "key-file": ["gpg-key", "apt-source", "apt-list-file"],
-        "apt-source": ["gpg-key", "key-file", "apt-list-file"],
-        "apt-list-file": ["gpg-key", "key-file", "apt-source"],
-        "apt-src-source": ["apt-source"],
+        "repo-name": ["gpg-key", "key-file", "apt-source"],
+        "gpg-key": ["key-file", "apt-source"],
+        "key-file": ["gpg-key", "apt-source"],
+        "apt-source": ["gpg-key", "key-file"],
+        "apt-list-file": ["apt-source"],
+        "apt-source-file": ["apt-source"],
+        "apt-src-source": ["apt-list-file"],
         "apt-pref": ["apt-pref-file"],
         "apt-pref-file": ["apt-pref"]
+      },
+      "dependentSchemas": {
+        "apt-source": {
+          "anyOf": [
+            { "required": ["apt-source-file"] },
+            { "required": ["apt-list-file"] }
+          ]
+        }
       },
       "anyOf": [
         { "required": ["pkg-list"] },

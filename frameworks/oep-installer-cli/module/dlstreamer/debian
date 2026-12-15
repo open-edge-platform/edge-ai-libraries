@@ -8,7 +8,7 @@ configure_dlstreamer () {
 
   repository=https://github.com/open-edge-platform/dlstreamer.git
   workspace="$(ensure_project_path)/dlstreamer"
-  version="$(ensure_parse_value_option version --version=2026.2.0 "$@")"
+  version="$(ensure_parse_value_option version --version=2026.3.0 "$@")"
   skills=(dlstreamer-coding-agent)
 
   od_model=yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8
@@ -71,7 +71,7 @@ debian_75_install_dlstreamer () {
 debian_75_remove_dlstreamer () {
   configure_dlstreamer "$@"
   [ "$(ensure_prop get installed/dlstreamer/owned)" = "true" ] || return 0
-  ensure_apt purge --auto-remove -y $(dpkg-query -l | awk '/^ii/&&/dlstreamer/{print$2}') || true
+  ensure_apt remove -y $(dpkg-query -l | awk '/^ii/&&/dlstreamer/{print$2}') || true
   ensure_rm "$workspace" || true
   ensure_skills remove "${skills[@]}"
 }

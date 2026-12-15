@@ -519,6 +519,16 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ["pipelines"],
       }),
+      exportVariantAsApp: build.mutation<
+        ExportVariantAsAppApiResponse,
+        ExportVariantAsAppApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/pipelines/${queryArg.pipelineId}/variants/${queryArg.variantId}/export-app`,
+          method: "POST",
+        }),
+        invalidatesTags: ["pipelines"],
+      }),
       runPerformanceTest: build.mutation<
         RunPerformanceTestApiResponse,
         RunPerformanceTestApiArg
@@ -559,6 +569,35 @@ const injectedRtkApi = api
       >({
         query: () => ({ url: `/timeseries/ingestion/stream` }),
         providesTags: ["timeseries"],
+      }),
+      getDefaultVideoRecordings: build.query<
+        GetDefaultVideoRecordingsApiResponse,
+        GetDefaultVideoRecordingsApiArg
+      >({
+        query: () => ({ url: `/videos/default-recordings` }),
+        providesTags: ["videos"],
+      }),
+      startDefaultVideoDownload: build.mutation<
+        StartDefaultVideoDownloadApiResponse,
+        StartDefaultVideoDownloadApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/videos/download-default`,
+          method: "POST",
+          body: queryArg.defaultVideoDownloadRequest,
+        }),
+        invalidatesTags: ["videos"],
+      }),
+      startDefaultVideoHevcConversion: build.mutation<
+        StartDefaultVideoHevcConversionApiResponse,
+        StartDefaultVideoHevcConversionApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/videos/convert-hevc`,
+          method: "POST",
+          body: queryArg.defaultVideoConversionRequest,
+        }),
+        invalidatesTags: ["videos"],
       }),
       getVideos: build.query<GetVideosApiResponse, GetVideosApiArg>({
         query: () => ({ url: `/videos` }),
@@ -660,6 +699,24 @@ const injectedRtkApi = api
         }),
         providesTags: ["voice"],
       }),
+      listSampleAudioRecordingsVoiceSampleRecordingsGet: build.query<
+        ListSampleAudioRecordingsVoiceSampleRecordingsGetApiResponse,
+        ListSampleAudioRecordingsVoiceSampleRecordingsGetApiArg
+      >({
+        query: () => ({ url: `/voice/sample-recordings` }),
+        providesTags: ["voice"],
+      }),
+      downloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPost:
+        build.mutation<
+          DownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostApiResponse,
+          DownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostApiArg
+        >({
+          query: (queryArg) => ({
+            url: `/voice/sample-recordings/${queryArg.filename}/download`,
+            method: "POST",
+          }),
+          invalidatesTags: ["voice"],
+        }),
       runAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPost:
         build.mutation<
           RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPostApiResponse,
@@ -878,17 +935,17 @@ export type ListHubModelsApiResponse =
 export type ListHubModelsApiArg = {
   modelHubListRequest: ModelHubListRequest;
 };
-export type UploadModelApiResponse =
-  /** status 200 Successful Response */
-  any | /** status 201 Model uploaded successfully */ ModelUploadResponse;
+export type UploadModelApiResponse = /** status 200 Successful Response */
+  | any
+  | /** status 201 Model uploaded successfully */ ModelUploadResponse;
 export type UploadModelApiArg = {
   bodyUploadModel: BodyUploadModel;
 };
 export type StartModelDownloadApiResponse =
   /** status 200 Successful Response */
-  | any
-  | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
-  | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
+    | any
+    | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
+    | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
 export type StartModelDownloadApiArg = {
   modelDownloadRequest: ModelDownloadRequest;
 };
@@ -974,6 +1031,12 @@ export type ConvertSimpleToAdvancedApiArg = {
   variantId: string;
   pipelineGraph: PipelineGraph;
 };
+export type ExportVariantAsAppApiResponse =
+  /** status 200 Zip archive of the app */ Blob;
+export type ExportVariantAsAppApiArg = {
+  pipelineId: string;
+  variantId: string;
+};
 export type RunPerformanceTestApiResponse =
   /** status 202 Performance test job created */ TestJobResponse;
 export type RunPerformanceTestApiArg = {
@@ -992,6 +1055,23 @@ export type GetTimeseriesDataTimeseriesDataGetApiArg = {
 export type StreamIngestionTimeseriesIngestionStreamGetApiResponse =
   /** status 200 Successful Response */ any;
 export type StreamIngestionTimeseriesIngestionStreamGetApiArg = void;
+export type GetDefaultVideoRecordingsApiResponse =
+  /** status 200 Successful Response */ DefaultVideoRecording[];
+export type GetDefaultVideoRecordingsApiArg = void;
+export type StartDefaultVideoDownloadApiResponse =
+  /** status 200 The video is already downloaded or a download is in progress. */
+    | DefaultVideoDownloadResponse
+    | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
+export type StartDefaultVideoDownloadApiArg = {
+  defaultVideoDownloadRequest: DefaultVideoDownloadRequest;
+};
+export type StartDefaultVideoHevcConversionApiResponse =
+  /** status 200 The video is already converted, a conversion is running, or no HEVC encoder is available. */
+    | DefaultVideoConversionResponse
+    | /** status 202 Successful Response */ DefaultVideoConversionResponse;
+export type StartDefaultVideoHevcConversionApiArg = {
+  defaultVideoConversionRequest: DefaultVideoConversionRequest;
+};
 export type GetVideosApiResponse =
   /** status 200 Successful Response */ Video[];
 export type GetVideosApiArg = void;
@@ -1047,10 +1127,19 @@ export type ListAudioRecordingsVoiceRecordingsGetApiResponse =
   /** status 200 Successful Response */ AudioRecordingResponse[];
 export type ListAudioRecordingsVoiceRecordingsGetApiArg = void;
 export type GetAudioRecordingVoiceRecordingsFilenameAudioGetApiResponse =
-  unknown;
+  /** status 200 Registered WAV recording */ Blob;
 export type GetAudioRecordingVoiceRecordingsFilenameAudioGetApiArg = {
   filename: string;
 };
+export type ListSampleAudioRecordingsVoiceSampleRecordingsGetApiResponse =
+  /** status 200 Successful Response */ SampleAudioRecordingResponse[];
+export type ListSampleAudioRecordingsVoiceSampleRecordingsGetApiArg = void;
+export type DownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostApiResponse =
+  /** status 200 Successful Response */ SampleAudioRecordingResponse;
+export type DownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostApiArg =
+  {
+    filename: string;
+  };
 export type RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPostApiResponse =
   /** status 202 Successful Response */ AudioPipelineJobStartResponse;
 export type RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPostApiArg =
@@ -1059,7 +1148,9 @@ export type RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRuns
     variantId: string;
     body:
       | {
+          /** Text to synthesize, from 1 to 200 characters. */
           input: string;
+          /** Supported voice selected for speech synthesis. */
           voice:
             | "Ryan"
             | "Miles"
@@ -1070,12 +1161,14 @@ export type RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRuns
             | "Angus";
         }
       | {
+          /** Registered recording filename. */
           recording: string;
+          /** Two-letter lowercase transcription language code. */
           language: string;
         };
   };
 export type GetAudioPipelineArtifactVoiceJobsJobIdArtifactGetApiResponse =
-  unknown;
+  /** status 200 Generated speech WAV */ Blob;
 export type GetAudioPipelineArtifactVoiceJobsJobIdArtifactGetApiArg = {
   jobId: string;
 };
@@ -1267,6 +1360,8 @@ export type Edge = {
   target: string;
 };
 export type PipelineGraph = {
+  /** Logical CPU ids every stream of this graph is pinned to. Empty uses test-level pinning. */
+  cpu_pinning?: number[];
   /** List of pipeline nodes. */
   nodes: Node[];
   /** List of directed edges between nodes. */
@@ -1304,40 +1399,65 @@ export type Device = {
   gpu_id: number | null;
   cpu_topology?: CpuTopology | null;
 };
-export type AudioJobState =
-  | "RUNNING"
-  | "COMPLETED"
-  | "FAILED";
+export type AudioJobState = "RUNNING" | "COMPLETED" | "FAILED";
 export type AudioJobSummary = {
+  /** Audio job identifier. */
   id: string;
+  /** Identifier of the executed audio pipeline. */
   pipeline_id: string;
+  /** Human-readable pipeline name. */
   pipeline_name: string;
+  /** Speech conversion operation. */
   operation: "speech_to_text" | "text_to_speech";
+  /** Identifier of the selected execution variant. */
   variant_id: string;
+  /** Human-readable execution variant name. */
   variant_name: string;
+  /** Inference device selected for the run. */
   device: "CPU" | "GPU" | "NPU";
+  /** Current audio job state. */
   state: AudioJobState;
+  /** Job creation timestamp in UTC. */
   created_at: string;
+  /** Last state transition timestamp in UTC. */
   modified_at: string;
+  /** Speech-service round-trip time in milliseconds, when available. */
   service_round_trip_ms?: number | null;
+  /** Whether an audio artifact is associated with the job. */
   artifact_available: boolean;
+  /** Sanitized execution failure message, if any. */
   error?: string | null;
 };
 export type AudioJobStatus = {
+  /** Audio job identifier. */
   id: string;
+  /** Identifier of the executed audio pipeline. */
   pipeline_id: string;
+  /** Human-readable pipeline name. */
   pipeline_name: string;
+  /** Speech conversion operation. */
   operation: "speech_to_text" | "text_to_speech";
+  /** Identifier of the selected execution variant. */
   variant_id: string;
+  /** Human-readable execution variant name. */
   variant_name: string;
+  /** Inference device selected for the run. */
   device: "CPU" | "GPU" | "NPU";
+  /** Current audio job state. */
   state: AudioJobState;
+  /** Job creation timestamp in UTC. */
   created_at: string;
+  /** Last state transition timestamp in UTC. */
   modified_at: string;
+  /** Speech-service round-trip time in milliseconds, when available. */
   service_round_trip_ms?: number | null;
+  /** Whether an audio artifact is associated with the job. */
   artifact_available: boolean;
+  /** Sanitized execution failure message, if any. */
   error?: string | null;
+  /** Recognized text for a successful speech-to-text run, otherwise null. */
   transcript?: string | null;
+  /** Public URL of generated speech audio, otherwise null. */
   artifact_url?: string | null;
 };
 export type TestJobState = "RUNNING" | "COMPLETED" | "FAILED";
@@ -1498,6 +1618,7 @@ export type ModelSource =
   | "ultralytics"
   | "pipeline-zoo-models"
   | "omz"
+  | "geti"
   | "custom";
 export type ModelDownloadJobState = "RUNNING" | "COMPLETED" | "FAILED";
 export type ModelDownloadJobStatus = {
@@ -1530,7 +1651,6 @@ export type ModelInstallStatus =
   | "not_installed"
   | "installing"
   | "failed";
-export type ModelGated = "false" | "auto" | "manual";
 export type ModelVariant = {
   /** Stable variant identifier. */
   name: string;
@@ -1541,6 +1661,7 @@ export type ModelVariant = {
   /** Whether the underlying artefacts for this exact variant are present on disk. */
   installed?: boolean;
 };
+export type ModelGated = "false" | "auto" | "manual";
 export type Model = {
   /** Internal model identifier. */
   name: string;
@@ -1628,7 +1749,7 @@ export type ModelDownloadRequest = {
   names: string[];
   /** Upstream hub used for names not found in the model catalog. */
   hub?: ModelSource | null;
-  /** Model category, required when `hub` is `huggingface` (ignored for other hubs). */
+  /** Model category, required when `hub` is `huggingface` or `geti` (ignored for other hubs). */
   category?: ModelCategory | null;
   /** Gating mode of the hub model, stored on the registered model (null when unknown). */
   gated?: ModelGated | null;
@@ -1662,6 +1783,8 @@ export type Variant = {
   pipeline_graph: PipelineGraph;
   /** Simplified graph view for this variant. */
   pipeline_graph_simple: PipelineGraph;
+  /** Whether the advanced graph only decodes media (decodebin3) without inference elements. Pinned media-only graphs decode on VDBox. Set by backend only. */
+  media_only?: boolean;
   /** Creation timestamp as UTC datetime. Set by backend only. */
   created_at: string;
   /** Last modification timestamp as UTC datetime. Set by backend only. */
@@ -1814,6 +1937,43 @@ export type DensityTestSpec = {
   pipeline_density_specs: PipelineDensitySpec[];
   /** Execution configuration for output and runtime. */
   execution_config?: ExecutionConfig;
+};
+export type DefaultVideoDownloadState =
+  | "available"
+  | "queued"
+  | "downloading"
+  | "downloaded"
+  | "failed"
+  | "conflict";
+export type DefaultVideoConversionState =
+  | "not_converted"
+  | "queued"
+  | "converting"
+  | "converted"
+  | "failed"
+  | "conflict"
+  | "unsupported";
+export type DefaultVideoRecording = {
+  filename: string;
+  source: string;
+  status: DefaultVideoDownloadState;
+  hevc_filename: string;
+  conversion_status: DefaultVideoConversionState;
+};
+export type DefaultVideoDownloadResponse = {
+  filename: string;
+  status: DefaultVideoDownloadState;
+};
+export type DefaultVideoDownloadRequest = {
+  filename: string;
+};
+export type DefaultVideoConversionResponse = {
+  filename: string;
+  hevc_filename: string;
+  status: DefaultVideoConversionState;
+};
+export type DefaultVideoConversionRequest = {
+  filename: string;
 };
 export type VideoSource = "auto" | "uploaded";
 export type Video = {
@@ -1970,36 +2130,72 @@ export type CameraProfilesRequest = {
   password: string;
 };
 export type AudioPipelineVariantResponse = {
+  /** Variant identifier used when starting a run. */
   id: string;
+  /** Human-readable variant name. */
   name: string;
+  /** Target inference device. */
   device: "CPU" | "GPU" | "NPU";
 };
 export type AudioPipelineDefaultsResponse = {
+  /** Default registered recording filename for transcription. */
   audio?: string | null;
+  /** Default two-letter transcription language code. */
   language?: string | null;
+  /** Default text for speech synthesis. */
   text?: string | null;
+  /** Default speech synthesis voice. */
   voice?: string | null;
 };
 export type AudioPipelineResponse = {
+  /** Pipeline identifier used when starting a run. */
   id: string;
+  /** Human-readable pipeline name. */
   name: string;
+  /** Description of the speech conversion operation. */
   description: string;
+  /** Pipeline category, always audio. */
   type: "audio";
+  /** Speech conversion operation. */
   operation: "speech_to_text" | "text_to_speech";
+  /** Tags used to categorize the pipeline. */
   tags: string[];
+  /** Optional Base64-encoded pipeline thumbnail. */
   thumbnail?: string | null;
+  /** Names of models required by the pipeline. */
   required_models: string[];
+  /** Available device-specific execution variants. */
   variants: AudioPipelineVariantResponse[];
+  /** Default inputs supplied by the pipeline. */
   defaults: AudioPipelineDefaultsResponse;
 };
 export type AudioRecordingResponse = {
+  /** Registered WAV recording filename. */
   filename: string;
+  /** Recording duration in seconds. */
   duration_seconds: number;
+  /** Public API URL for playing or downloading the recording. */
   audio_url: string;
 };
+export type SampleAudioRecordingResponse = {
+  /** Allowlisted sample WAV filename. */
+  filename: string;
+  /** Speaker gender reported by the sample catalog. */
+  gender: "F" | "M";
+  /** Audio encoding description. */
+  format: string;
+  /** Sample rate description. */
+  sample_rate: string;
+  /** Description of the recorded speech. */
+  description: string;
+  /** Whether the sample is available locally. */
+  downloaded: boolean;
+};
 export type AudioPipelineJobStartResponse = {
+  /** Job identifier used to poll status and retrieve results. */
   job_id: string;
-  status: "RUNNING" | "COMPLETED" | "FAILED";
+  /** Job state when the run was accepted. */
+  status: AudioJobState;
 };
 export const {
   useGetHealthQuery,
@@ -2098,12 +2294,17 @@ export const {
   useUpdateVariantMutation,
   useConvertAdvancedToSimpleMutation,
   useConvertSimpleToAdvancedMutation,
+  useExportVariantAsAppMutation,
   useRunPerformanceTestMutation,
   useRunDensityTestMutation,
   useGetTimeseriesDataTimeseriesDataGetQuery,
   useLazyGetTimeseriesDataTimeseriesDataGetQuery,
   useStreamIngestionTimeseriesIngestionStreamGetQuery,
   useLazyStreamIngestionTimeseriesIngestionStreamGetQuery,
+  useGetDefaultVideoRecordingsQuery,
+  useLazyGetDefaultVideoRecordingsQuery,
+  useStartDefaultVideoDownloadMutation,
+  useStartDefaultVideoHevcConversionMutation,
   useGetVideosQuery,
   useLazyGetVideosQuery,
   useCheckVideoInputExistsQuery,
@@ -2127,6 +2328,9 @@ export const {
   useLazyListAudioRecordingsVoiceRecordingsGetQuery,
   useGetAudioRecordingVoiceRecordingsFilenameAudioGetQuery,
   useLazyGetAudioRecordingVoiceRecordingsFilenameAudioGetQuery,
+  useListSampleAudioRecordingsVoiceSampleRecordingsGetQuery,
+  useLazyListSampleAudioRecordingsVoiceSampleRecordingsGetQuery,
+  useDownloadSampleAudioRecordingVoiceSampleRecordingsFilenameDownloadPostMutation,
   useRunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRunsPostMutation,
   useGetAudioPipelineArtifactVoiceJobsJobIdArtifactGetQuery,
   useLazyGetAudioPipelineArtifactVoiceJobsJobIdArtifactGetQuery,
