@@ -86,19 +86,15 @@ authorization boundary. Explicitly setting `tools.loopDetection.enabled` to
 `false` disables both rolling-history detection and OpenClaw's post-compaction
 guard; per-agent settings can override the global setting.
 
-Workspace-only file tools restrict supported file operations such as `read`,
-`write` and `edit` to the configured workspace, with OpenClaw's applicable
-read-root and session-policy exceptions. A fresh AHI OpenShell deployment
-uses `/sandbox/workspace` as the OpenClaw workspace and stores its state under
-`/sandbox/.openclaw`, outside that workspace. With `tools.fs.workspaceOnly`
-enabled, supported file tools can normally read, create, and edit files in
-`/sandbox/workspace` but cannot access that state.
+In a new AHI OpenShell deployment, OpenClaw uses `/sandbox/workspace` for its
+working files and `/sandbox/.openclaw` for its state. When
+`tools.fs.workspaceOnly` is enabled, supported file tools normally can only
+read, create, or edit files inside the workspace. OpenClaw's read-root and
+session-policy exceptions still apply.
 
-Existing configurations are preserved and may still use `/sandbox` as their
-workspace, placing `/sandbox/.openclaw` inside it. The new default does not
-automatically migrate existing workspaces. Before changing one, back up needed
-files and test your workflow: the agent will use the new workspace instead of
-the old one.
+Existing deployments keep their current workspace, which may be `/sandbox`
+and contain the OpenClaw state. AHI does not move existing workspace files.
+Back up needed files and test your workflow before changing the workspace.
 
 This setting does not confine shell commands, plugins, or every other access
 path; those may still reach state outside the workspace. Explicitly setting
