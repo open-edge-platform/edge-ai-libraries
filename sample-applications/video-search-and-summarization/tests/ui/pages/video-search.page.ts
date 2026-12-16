@@ -175,32 +175,17 @@ export class VideoSearchPage extends BasePage {
     );
   }
 
-  /** Container holding search result cards / items */
+  /** Rendered results container (excludes the loading skeleton, which has its own test id) */
   private get searchResultsContainer(): Locator {
-    return (
-      this.page.locator('[data-testid="search-results"]')
-        .or(this.page.locator('.search-results, .results-container, .result-list'))
-        .or(this.page.getByRole('list').filter({ has: this.page.getByRole('listitem') }))
-        .first()
-    );
+    return this.page
+      .locator('.videos-container:not([data-testid="search-results-skeleton"])')
+      .first();
   }
 
-  /** Individual result items inside the results container */
+  /** Rendered video tiles inside the results container (skeleton placeholders excluded) */
   private get searchResultItems(): Locator {
-    return (
-      this.page.locator('[data-testid="result-item"]')
-        .or(this.page.locator('.result-item, .result-card, .search-result'))
-        .or(this.searchResultsContainer.getByRole('listitem'))
-    );
-  }
-
-  /** Embedding / indexing progress indicator */
-  private get embeddingProgressIndicator(): Locator {
-    return (
-      this.page.getByRole('progressbar')
-        .or(this.page.getByText(/embedding|indexing|processing|uploading/i))
-        .or(this.page.locator('[data-testid="embedding-status"]'))
-        .first()
+    return this.page.locator(
+      '.videos-container:not([data-testid="search-results-skeleton"]) > .video-tile'
     );
   }
 
@@ -410,6 +395,12 @@ export class VideoSearchPage extends BasePage {
     // Some UIs require pressing Enter to confirm a tag chip
     await this.tagInput.press('Enter').catch(() => {});
     console.log(`[DEBUG] Tag "${tag}" entered`);
+  }
+
+  /** Whether the step-1 "Next" button is disabled. Throws if the button is not found. */
+  async isNextButtonDisabled(): Promise<boolean> {
+    await this.nextButton.waitFor({ state: 'visible', timeout: 10000 });
+    return this.nextButton.isDisabled();
   }
 
   /**
@@ -650,18 +641,11 @@ export class VideoSearchPage extends BasePage {
     console.log('[DEBUG] Embedding modal closed – creation acknowledged');
   }
 
-  /** Wait for the embedding indexing to complete (spinner/progress gone) */
+  /** Wait for the embedding modal to close; it closes only after the embedding request succeeds */
   async waitForEmbeddingComplete(timeout: number = 180000) {
-    try {
-      await this.embeddingProgressIndicator.waitFor({ timeout: 30000 });
-    } catch {
-      // Processing may have been fast
-    }
-    try {
-      await this.embeddingProgressIndicator.waitFor({ state: 'hidden', timeout });
-    } catch {
-      // Already gone; continue
-    }
+    await this.page
+      .locator('.cds--modal.is-visible')
+      .waitFor({ state: 'hidden', timeout });
   }
 
   /** Wait for search results to appear after query submission */
@@ -675,6 +659,7 @@ export class VideoSearchPage extends BasePage {
           const text = document.body.innerText.toLowerCase();
           return text.includes('result') || text.includes('match') || text.includes('found');
         },
+        undefined,
         { timeout }
       ),
     ]);

@@ -326,17 +326,12 @@ test.describe('Video Search Application – UI Smoke Tests', () => {
       const txtFilePath = path.join(__dirname, '../../fixtures/files/invalid-file.txt');
       await searchPage.setVideoFile(txtFilePath);
 
-      try {
-        await searchPage.submitEmbeddingForm();
-      } catch {
-        // Submit may be disabled for unsupported formats
+      // Step 1 is gated by "Next"; a lookup failure must fail the test.
+      const isDisabled = await searchPage.isNextButtonDisabled();
+      if (!isDisabled) {
+        await searchPage.clickNext();
       }
 
-      const submitBtn = page
-        .getByRole('button', { name: /submit|create|upload|start|index|embed/i })
-        .last();
-
-      const isDisabled  = await submitBtn.isDisabled().catch(() => true);
       const hasError    = await searchPage.hasError();
       const bodyText    = await page.innerText('body');
       const hasErrText  = /invalid|unsupported|not allowed|error/i.test(bodyText);

@@ -280,17 +280,13 @@ test.describe('Video Summary Application – UI Smoke Tests', () => {
       const txtFilePath = path.join(__dirname, '../../fixtures/files/invalid-file.txt');
       await vssPage.setVideoFile(txtFilePath);
 
-      // Try to submit
-      const submitBtn = page.getByRole('button', { name: /submit|start|analyze|summarize|process|upload/i }).last();
-
-      try {
-        await submitBtn.click();
-      } catch {
-        // Button may be disabled for invalid file type
+      // Step 1 is gated by "Next"; a lookup failure must fail the test.
+      const isDisabled = await vssPage.isNextButtonDisabled();
+      if (!isDisabled) {
+        await vssPage.clickNext();
       }
 
-      // Either submit is disabled OR an error is shown
-      const isDisabled  = await submitBtn.isDisabled().catch(() => true);
+      // Either Next is disabled OR an error is shown
       const hasError    = await vssPage.hasError();
       const pageText    = await page.innerText('body');
       const hasErrText  = /invalid|unsupported|not allowed|error/i.test(pageText);

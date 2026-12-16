@@ -601,19 +601,16 @@ export class VideoSummaryPage extends BasePage {
    * The tag input is a text field inside the configuration screen.
    */
   async addTag(tag: string) {
-    const modal = this.page.locator('.cds--modal.is-visible');
-    const tagInput = modal.getByLabel(/tag/i)
-      .or(modal.getByPlaceholder(/tag|label|category/i))
-      .or(modal.locator('input[type="text"]').first())
-      .first();
-    try {
-      await tagInput.waitFor({ state: 'visible', timeout: 5000 });
-      await tagInput.fill(tag);
-      await tagInput.press('Enter').catch(() => {});
-      console.log(`[DEBUG] Tag "${tag}" added`);
-    } catch (e) {
-      console.log(`[DEBUG] Tag input not found on step 2: ${e}`);
-    }
+    const tagInput = this.page.locator('.cds--modal.is-visible #videoTags');
+    await tagInput.waitFor({ state: 'visible', timeout: 5000 });
+    await tagInput.fill(tag);
+    console.log(`[DEBUG] Tag "${tag}" added`);
+  }
+
+  /** Whether the step-1 "Next" button is disabled. Throws if the button is not found. */
+  async isNextButtonDisabled(): Promise<boolean> {
+    await this.nextButton.waitFor({ state: 'visible', timeout: 10000 });
+    return this.nextButton.isDisabled();
   }
 
   /** Click the Next button inside the open Carbon modal */
@@ -712,6 +709,7 @@ export class VideoSummaryPage extends BasePage {
         const text = document.body.innerText.toLowerCase();
         return keywords.some((k) => text.includes(k));
       },
+      undefined,
       { timeout }
     );
   }
@@ -735,6 +733,7 @@ export class VideoSummaryPage extends BasePage {
         );
         return candidates.some((el) => (el as HTMLElement).innerText?.trim().length > 100);
       },
+      undefined,
       { timeout }
     ).catch(() => {
       // If none of the above match, fall through to isSummaryGenerated check
