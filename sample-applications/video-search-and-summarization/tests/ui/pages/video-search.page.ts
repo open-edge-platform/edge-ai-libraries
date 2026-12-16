@@ -648,21 +648,9 @@ export class VideoSearchPage extends BasePage {
       .waitFor({ state: 'hidden', timeout });
   }
 
-  /** Wait for search results to appear after query submission */
+  /** Wait for at least one rendered result tile; the loading skeleton and loose page text do not count */
   async waitForSearchResults(timeout: number = 30000) {
-    await Promise.race([
-      this.searchResultsContainer.waitFor({ timeout }),
-      this.searchResultItems.first().waitFor({ timeout }),
-      // Fallback: any result-like text on page
-      this.page.waitForFunction(
-        () => {
-          const text = document.body.innerText.toLowerCase();
-          return text.includes('result') || text.includes('match') || text.includes('found');
-        },
-        undefined,
-        { timeout }
-      ),
-    ]);
+    await this.searchResultItems.first().waitFor({ state: 'visible', timeout });
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -671,14 +659,7 @@ export class VideoSearchPage extends BasePage {
 
   /** Returns true if search results container is visible */
   async areSearchResultsVisible(): Promise<boolean> {
-    const containerVisible = await this.searchResultsContainer.isVisible({ timeout: 5000 }).catch(() => false);
-    const itemsCount       = await this.searchResultItems.count().catch(() => 0);
-
-    if (containerVisible || itemsCount > 0) return true;
-
-    // Fallback: look for result-related text in body
-    const text = await this.page.innerText('body').catch(() => '');
-    return /result|match|found/i.test(text);
+    return (await this.searchResultItems.count().catch(() => 0)) > 0;
   }
 
   /** Returns the number of search result items in the results list */

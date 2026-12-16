@@ -990,7 +990,8 @@
               "timestamp": "{frame_ts}",
               "media_path": "{media_path}",
               "bucket_name": "{hit_bucket}"
-            }
+            },
+            "poll_sec": 60
           },
           {
             "method": "DELETE",
@@ -1062,7 +1063,8 @@
               "bucket_name": "{hit_bucket}",
               "format": "json"
             },
-            "expected_contains": "image_base64"
+            "expected_contains": "image_base64",
+            "poll_sec": 60
           },
           {
             "method": "DELETE",
@@ -1205,7 +1207,8 @@
               "timestamp": "{frame_ts}",
               "media_path": "{media_path}",
               "bucket_name": "{hit_bucket}"
-            }
+            },
+            "poll_sec": 60
           },
           {
             "method": "DELETE",
@@ -1404,7 +1407,8 @@
               "media_path": "{media_path}",
               "bucket_name": "{hit_bucket}",
               "variant": "crop"
-            }
+            },
+            "poll_sec": 60
           },
           {
             "method": "DELETE",
@@ -1475,7 +1479,8 @@
               "timestamp": "{frame_ts}",
               "media_path": "{media_path}",
               "bucket_name": "{hit_bucket}"
-            }
+            },
+            "poll_sec": 60
           },
           {
             "method": "DELETE",
