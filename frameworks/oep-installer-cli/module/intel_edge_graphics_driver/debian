@@ -178,6 +178,9 @@ debian_90_start_intel_edge_graphics_driver () {
   echo "@@HIGHLIGHT $installer_name stop|remove"
 
   local options=()
+  if ensure_parse_option --flight-sim "$@"; then
+    options+=(--flight-sim)
+  fi
   if [ -r "$signing_conf" ]; then
     local line
     while IFS= read -r line; do
