@@ -1,3 +1,4 @@
+import asyncio
 import os
 import time
 import uvicorn
@@ -96,7 +97,7 @@ async def get_llm_model():
 
 
 @app.get("/metrics", tags=["Metrics API"], summary="Get Prometheus metrics")
-def get_metrics():
+async def get_metrics():
     """
     Returns the service metrics in the Prometheus text format: time to first token,
     queue wait, decode tokens per second, request duration, requests by outcome and
@@ -109,10 +110,13 @@ def get_metrics():
     if not metrics.AVAILABLE:
         raise HTTPException(status_code=503, detail="Prometheus metrics are unavailable.")
     try:
-        return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
-    except Exception:
-        logger.warning("Prometheus metrics could not be collected.")
+        # Not on Starlette's worker pool: buffered chat requests waiting for the
+        # generation lock can fill it, and scrapes must still be answered.
+        payload = await asyncio.to_thread(generate_latest)
+    except Exception as exc:
+        logger.warning("Prometheus metrics could not be collected: %s", exc)
         raise HTTPException(status_code=503, detail="Prometheus metrics are unavailable.") from None
+    return Response(content=payload, media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get(

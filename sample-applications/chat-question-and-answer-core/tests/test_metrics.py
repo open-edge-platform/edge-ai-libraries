@@ -28,6 +28,7 @@ REQUEST = {
     "decode": ("decode_tokens_per_second_count", {}),
     "output_tokens": ("output_tokens_total", {}),
     "in_flight": ("requests_in_flight", {}),
+    "queue": ("queue_wait_seconds_count", {}),
 }
 
 
@@ -144,6 +145,15 @@ def test_metrics_scrape_keeps_request_series_and_lists_new_families(client):
         assert types.get(f"chatqna_{family}") == kind
 
 
+def test_metrics_scrape_failure_returns_503_and_logs_cause(client, mocker, caplog):
+    mocker.patch("app.server.generate_latest", side_effect=RuntimeError("collector broken"))
+
+    response = client.get("/metrics")
+
+    assert response.status_code == 503
+    assert "collector broken" in caplog.text
+
+
 @pytest.mark.parametrize("sources", [False, True], ids=["sources-off", "sources-on"])
 @pytest.mark.parametrize("stream", [False, True], ids=["buffered", "stream"])
 def test_chat_records_each_request_once(client, mocker, chain, config, chat, stream, sources):
@@ -167,8 +177,9 @@ def test_chat_records_each_request_once(client, mocker, chain, config, chat, str
 
     assert response.status_code == 200
     changed = snap.changed()
-    assert {key: changed.get(key, 0) for key in ("ok", "error", "request", "ttft", "in_flight")} == {
-        "ok": 1, "error": 0, "request": 1, "ttft": int(stream), "in_flight": 0}
+    # Queue wait is streamed-only: here the generation lock of a RETURN_SOURCES stream.
+    assert {key: changed.get(key, 0) for key in ("ok", "error", "request", "ttft", "in_flight", "queue")} == {
+        "ok": 1, "error": 0, "request": 1, "ttft": int(stream), "in_flight": 0, "queue": int(stream and sources)}
     assert measure("operation_seconds_count", **labels, outcome="ok") == before["operation_seconds_count"] + 1
     assert measure("first_stream_text_seconds_count", **labels) == before["first_stream_text_seconds_count"] + stream
 

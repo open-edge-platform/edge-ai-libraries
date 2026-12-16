@@ -438,9 +438,8 @@ def answer_with_sources(query: str):
     """
 
     docs = fit_documents(retrieve_documents(retrieval_query(query)), query)
-    wait = time.perf_counter()
+    # Buffered answers do not observe chatqna_queue_wait_seconds (streamed only).
     with _generation_lock:
-        metrics.observe_since(metrics.QUEUE_WAIT_SECONDS, wait)
         answer = _invoke_buffered(
             build_answer_chain(), {"context": format_labelled_context(docs), "question": query}
         )
