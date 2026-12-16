@@ -160,8 +160,9 @@ debian_90_install_intel_edge_graphics_driver () {
 
   local workspace1="${workspace/"$HOME"/"~"}"
   echo "workspace: $workspace1"
-  echo "$installer_name remove to restore"
-  echo "@@HIGHLIGHT $installer_name start"
+  echo "@@HIGHLIGHT workspace: $workspace1"
+  echo "@@HIGHLIGHT $installer_name install [--sign-key= --sign-cert=]"
+  echo "@@HIGHLIGHT $installer_name start [--flight-sim]"
   echo "@@HIGHLIGHT $installer_name remove"
 }
 
@@ -174,7 +175,7 @@ debian_90_start_intel_edge_graphics_driver () {
   cd "$workspace"
  
   echo "@@STEP Starting HMI"
-  echo "@@HIGHLIGHT $installer_name start"
+  echo "@@HIGHLIGHT $installer_name start [--flight-sim]"
   echo "@@HIGHLIGHT $installer_name stop|remove"
 
   local options=()
