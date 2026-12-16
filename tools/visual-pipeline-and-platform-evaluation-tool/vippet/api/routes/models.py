@@ -206,7 +206,7 @@ async def upload_model(
     |------|-------------|
     | 201  | `ModelUploadResponse` with the newly registered model |
     | 400  | Invalid form fields or ZIP contents |
-    | 409  | A model with the same `model_name` already exists |
+    | 409  | `model_name` is already used as the name or display name of a model or model variant (case-insensitive) |
     | 413  | Uploaded file exceeds the configured size limit |
     | 502  | model-download microservice returned an error |
     | 500  | Unexpected error |

@@ -118,12 +118,18 @@ export const Models = () => {
       const archiveError = await validateModelArchive(file);
       if (archiveError !== null) return archiveError;
 
-      const modelName = fields.model_name?.trim();
+      const modelName = fields.model_name?.trim().toLowerCase();
       if (modelName) {
+        // Mirrors the backend: pipelines reference models by display name.
         const exists = models.some(
-          (m) => m.name === modelName && m.install_status === "installed",
+          (m) =>
+            m.name.toLowerCase() === modelName ||
+            m.display_name.toLowerCase() === modelName ||
+            (m.variants ?? []).some(
+              (v) => v.display_name.toLowerCase() === modelName,
+            ),
         );
-        if (exists) return PRE_UPLOAD_MESSAGES.FILE_EXISTS;
+        if (exists) return PRE_UPLOAD_MESSAGES.MODEL_NAME_EXISTS;
       }
 
       return null;

@@ -573,6 +573,59 @@ class TestStartDownload(_AsyncDBTestCase):
         )
 
 
+class TestUploadModelNameConflicts(_AsyncDBTestCase):
+    """``upload_model`` rejects names that clash with existing models or variants."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.mgr = ModelManager.__new__(ModelManager)
+        await self._add_model(
+            name="yolo11n",
+            display_name="YOLO 11n 640x640",
+            install_status="installed",
+            variants=[{"precision": "INT8", "model_path": "yolo11n/INT8/yolo11n.xml"}],
+        )
+
+    def _spec(self, model_name: str) -> InternalModelUploadSpec:
+        upload_path = os.path.join(self._tmpdir, "upload.zip")
+        with open(upload_path, "wb") as fh:
+            fh.write(b"zip")
+        return InternalModelUploadSpec(
+            model_name=model_name,
+            category=InternalModelCategory.OBJECT_DETECTION,
+            file_path=upload_path,
+            original_filename="upload.zip",
+        )
+
+    async def test_rejects_names_used_by_existing_models_or_variants(self) -> None:
+        for name in (
+            "yolo11n",
+            "YOLO 11n 640x640",
+            "yolo 11n 640x640 ",
+            "YOLO 11n 640x640 (INT8)",
+        ):
+            with (
+                self.subTest(name=name),
+                patch("managers.model_manager.httpx.Client") as client_cls,
+            ):
+                model, status, msg = await self.mgr.upload_model(self._spec(name))
+                self.assertIsNone(model)
+                self.assertEqual(status, 409)
+                self.assertIn("already exists", msg)
+                client_cls.assert_not_called()
+
+    async def test_unique_name_is_forwarded_to_model_download(self) -> None:
+        with patch(
+            "managers.model_manager.httpx.Client",
+            side_effect=RuntimeError("forwarded"),
+        ) as client_cls:
+            _model, status, _msg = await self.mgr.upload_model(
+                self._spec("my-detector")
+            )
+        client_cls.assert_called_once()
+        self.assertEqual(status, 500)
+
+
 class TestUltralyticsCategory(unittest.TestCase):
     def test_suffix_mapping(self) -> None:
         cases = {
