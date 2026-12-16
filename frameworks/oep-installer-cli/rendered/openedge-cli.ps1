@@ -2942,28 +2942,6 @@ function ConvertFrom-ActFunctionSuffix {
     return ([regex]::Replace($Name, '([a-z0-9])([A-Z])', '$1_$2')).ToLowerInvariant()
 }
 
-function EnsureSbomFormat {
-    param(
-        [string]$Key,
-        [string[]]$Values
-    )
-
-    $arrayKeys = @('pkg-list', 'apt-pref', 'yum-repo-conf', 'kernel-cmdline', 'module-list', 'install-cmdline')
-    $scalarKeys = @('component', 'repo-name', 'gpg-key', 'gpg-key-fingerprint', 'key-file', 'apt-source', 'apt-src-source', 'apt-list-file', 'apt-pref-file', 'apt-repository', 'yum-repo-file', 'schema-version', 'cli-version', 'cli-url', 'cli-sha256')
-    if ($arrayKeys -contains $Key) {
-        $formattedValue = ConvertTo-Json -InputObject @($Values) -Compress
-    }
-    elseif ($scalarKeys -contains $Key) {
-        $formattedValue = ConvertTo-Json -InputObject (($Values | ForEach-Object { [string]$_ }) -join ' ') -Compress
-    }
-    else {
-        [Console]::Error.WriteLine('Unsupported SBOM key: {0}' -f $Key)
-        return 3
-    }
-
-    Write-Output ('"{0}": {1}' -f $Key, $formattedValue)
-}
-
 function ActGet {
     param(
         [ValidateSet('init', 'prefix')]
@@ -2980,11 +2958,11 @@ function ActGet {
             $functions = @{}
 
             foreach ($command in Get-Command -CommandType Function -Name 'Windows[0-9][0-9]*' -ErrorAction SilentlyContinue | Sort-Object Name) {
-                if ($command.Name -match '^Windows(\d+)(Install|Remove|Start|Stop|Profile|Sbom)(.+)$') {
+                if ($command.Name -match '^Windows(\d+)(Install|Remove|Start|Stop|Profile|Sbom|License)(.+)$') {
                     $verb = $Matches[2].ToLowerInvariant()
                     $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[3]
-                    if ($verb -eq 'sbom') {
-                        $functions['sbom_' + $moduleName] = $command.Name
+                    if ($verb -in @('sbom', 'license')) {
+                        $functions[$verb + '_' + $moduleName] = $command.Name
                     }
                     elseif ($verb -eq 'profile') {
                         $functions['profile_' + $moduleName] = $command.Name
@@ -3440,6 +3418,8 @@ function ActHelper {
             if ($handlers.Count -gt 0) {
                 Write-Output '  --reinstall  force reinstallation of the component if present.'
                 Write-Output '  --validate   validate component features if present.'
+                Write-Output '  --accept-license[=ID,...]  accept all licenses or the specified license IDs.'
+                Write-Output '  --reset-license            request acceptance again.'
             }
         }
         Write-Output ''
@@ -3500,6 +3480,35 @@ function ActHelper {
     $continueOnError = $resolvedArguments -contains '--continue'
     $dryRun = $resolvedArguments -contains '--dry-run'
     $projectPath = EnsureProjectPath
+    if ($actName -eq 'install' -and -not $dryRun) {
+        $licenseRecords = New-Object System.Collections.ArrayList
+        try {
+            foreach ($moduleName in $resolvedModuleNames) {
+                $licenseKey = 'license_' + $moduleName
+                if (-not $Context.Functions.ContainsKey($licenseKey)) { continue }
+                $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($resolvedModuleNames) -Arguments $resolvedArguments
+                $invokeArgs = @($argumentSplit.GlobalArgs + @($resolvedModuleNames) + '--' + $argumentSplit.ModuleArgs)
+                $licenseHandler = [string]$Context.Functions[$licenseKey]
+                $record = @(& $licenseHandler -Arguments $invokeArgs) -join "`n"
+                if (-not [string]::IsNullOrWhiteSpace($record)) {
+                    $record = $record -replace '(?m)^(@@LICENSE-ID[^\r\n]*)', ('$1' + "`n@@LICENSE-COMPONENT " + $moduleName)
+                    [void]$licenseRecords.Add($record)
+                }
+            }
+            if ($licenseRecords.Count -gt 0) {
+                $licenseResult = EnsureLicenseGate -Bundle ($licenseRecords -join "`n") -Arguments $resolvedArguments -HistoryDirectory (Join-Path $projectPath 'licenses')
+                if ($licenseResult -ne 0) {
+                    if ($licenseResult -eq 1) { [Console]::Error.WriteLine('License declined') }
+                    else { [Console]::Error.WriteLine('License gate failed') }
+                    return 3
+                }
+            }
+        }
+        catch {
+            [Console]::Error.WriteLine('License gate failed: {0}', $_.Exception.Message)
+            return 3
+        }
+    }
     $commandLine = ($actName + ' ' + (($resolvedArguments | ForEach-Object { [string]$_ }) -join ' ')).Trim()
     $operationResult = [pscustomobject]@{ ExitCode = 0 }
 
@@ -3760,7 +3769,7 @@ function EnsureContainerNamespace {
 
 Set-StrictMode -Version 2.0
 
-function EnsureDiskSpace {
+function EnsureDiskSize {
     param(
         [string]$Drive = $env:SystemDrive,
         [double]$MinimumGigabytes = 1
@@ -4047,6 +4056,30 @@ function EnsureRamSize {
 
     return $totalGigabytes
 }
+
+
+function EnsureSbomFormat {
+    param(
+        [string]$Key,
+        [string[]]$Values
+    )
+
+    $arrayKeys = @('pkg-list', 'module-list', 'install-cmdline')
+    $scalarKeys = @('component', 'schema-version', 'cli-version', 'cli-url', 'cli-sha256')
+    if ($arrayKeys -contains $Key) {
+        $formattedValue = ConvertTo-Json -InputObject @($Values) -Compress
+    }
+    elseif ($scalarKeys -contains $Key) {
+        $formattedValue = ConvertTo-Json -InputObject (($Values | ForEach-Object { [string]$_ }) -join ' ') -Compress
+    }
+    else {
+        [Console]::Error.WriteLine('Unsupported SBOM key: {0}' -f $Key)
+        return 3
+    }
+
+    Write-Output ('"{0}": {1}' -f $Key, $formattedValue)
+}
+
 
 Set-StrictMode -Version 2.0
 
@@ -6245,7 +6278,7 @@ function Windows99ProfileEducationAiSuite {
 
 $script:__openEdgeCliCompletionOptions = @{'Windows05InstallGit'=@('--reinstall');'Windows05InstallNodejs'=@('--reinstall');'Windows05InstallPython3'=@('--reinstall');'Windows05RemoveGit'=@();'Windows05RemoveNodejs'=@();'Windows05RemovePython3'=@();'Windows29InstallReboot'=@();'Windows40InstallNpuAccel'=@('--reinstall','--version','@value:--version');'Windows40RemoveNpuAccel'=@('--version','@value:--version');'Windows70InstallFfmpeg'=@('--reinstall');'Windows70InstallOpenvino'=@('--reinstall','--version','@value:--version');'Windows70RemoveFfmpeg'=@();'Windows70RemoveOpenvino'=@('--version','@value:--version');'Windows75InstallDlstreamer'=@('--reinstall','--validate','--version','@value:--version');'Windows75RemoveDlstreamer'=@('--version','@value:--version');'Windows90InstallAiTeachingAssistant'=@('--reinstall');'Windows90InstallSmartClassroom'=@('--reinstall','--version','@value:--version');'Windows90RemoveAiTeachingAssistant'=@();'Windows90RemoveSmartClassroom'=@('--version','@value:--version');'Windows90StartAiTeachingAssistant'=@();'Windows90StartSmartClassroom'=@('--version','@value:--version');'Windows90StopAiTeachingAssistant'=@();'Windows90StopSmartClassroom'=@()}
 $script:__openEdgeCliWindowsSkillBase64 = 'LS0tCm5hbWU6IG9wZW5lZGdlLWNsaS13aW5kb3dzCmRlc2NyaXB0aW9uOiAiVXNlIG9ubHkgb24gbmF0aXZlIFdpbmRvd3MgdG8gbGlzdCwgaW5zdGFsbCwgc3RhcnQsIHN0b3AsIG9yIHJlbW92ZSBzdXBwb3J0ZWQgT3BlbiBFZGdlIFBsYXRmb3JtIGNvbXBvbmVudHMgd2l0aCB0aGUgV2luZG93cyBvcGVuZWRnZS1jbGkgaW5zdGFsbGVyLCBpbmNsdWRpbmcgT3BlblZJTk8gYW5kIERMIFN0cmVhbWVyLiBGb3IgTGludXggb3IgV1NMLCB1c2UgdGhlIExpbnV4IG9wZW5lZGdlLWNsaSBza2lsbCBpbnN0ZWFkLiIKbGljZW5zZTogQXBhY2hlLTIuMAotLS0KCjwhLS0KU1BEWC1GaWxlQ29weXJpZ2h0VGV4dDogKEMpIDIwMjYgSW50ZWwgQ29ycG9yYXRpb24KU1BEWC1MaWNlbnNlLUlkZW50aWZpZXI6IEFwYWNoZS0yLjAKLS0+CgojIE9wZW4gRWRnZSBQbGF0Zm9ybSBDTEkgSW5zdGFsbGVyIGZvciBXaW5kb3dzCgpVc2UgdGhpcyBza2lsbCBvbmx5IGluIG5hdGl2ZSBXaW5kb3dzIFBvd2VyU2hlbGwuIEZvciBMaW51eCBvciBXU0wsIHVzZSB0aGUKTGludXggYG9wZW5lZGdlLWNsaWAgc2tpbGwgYW5kIGl0cyBpbnN0YWxsZXIgaW5zdGVhZC4KCiMjIFdvcmtmbG93CgoxLiBMb2NhdGUgdGhlIGluc3RhbGxlZCBgb3BlbmVkZ2UtY2xpYCBjb21tYW5kIHdpdGggYEdldC1Db21tYW5kIG9wZW5lZGdlLWNsaWAuCiAgIElmIGl0IGlzIHVuYXZhaWxhYmxlLCBvYnRhaW4gYGZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvcmVuZGVyZWQvb3BlbmVkZ2UtY2xpLnBzMWAKICAgZnJvbSB0aGUgb2ZmaWNpYWwgYG9wZW4tZWRnZS1wbGF0Zm9ybS9lZGdlLWFpLWxpYnJhcmllc2AgcmVwb3NpdG9yeSBvdmVyIEhUVFBTLgogICBVc2UgYSBzcGVjaWZpZWQgcmVsZWFzZSBvciBjb21taXQgd2hlbiByZXF1aXJlZDsgZG8gbm90IGRlc2NyaWJlIHRoZSBkb3dubG9hZAogICBhcyBjcnlwdG9ncmFwaGljYWxseSB2ZXJpZmllZCB1bmxlc3MgYSB0cnVzdGVkIGNoZWNrc3VtIG9yIHNpZ25hdHVyZSB3YXMgY2hlY2tlZC4KICAgUnVuIHRoZSBkb3dubG9hZGVkIHNjcmlwdCB3aXRoIGBzZXR1cGAgdG8gaW5zdGFsbCB0aGUgY29tbWFuZDsgc2V0dXAgdXBkYXRlcwogICB0aGUgdXNlciBQQVRIIGFuZCBQb3dlclNoZWxsIGNvbXBsZXRpb24gcHJvZmlsZXMuIERvIG5vdCBieXBhc3MgZXhlY3V0aW9uCiAgIHBvbGljaWVzIG9yIG9yZ2FuaXphdGlvbmFsIGNvbnRyb2xzLgoyLiBSdW4gYG9wZW5lZGdlLWNsaSBsaXN0YCBhbmQgY2hvb3NlIGFuIGV4YWN0IHN1cHBvcnRlZCBjb21wb25lbnQgb3IgcHJvZmlsZS4KICAgRG8gbm90IGFzc3VtZSBMaW51eCBjb21wb25lbnRzIGFyZSBhdmFpbGFibGUgb24gV2luZG93cy4KMy4gU2hvdyB0aGUgZXhhY3QgY29tbWFuZCBhbmQgc2NvcGUgYmVmb3JlIGEgc3RhdGUtY2hhbmdpbmcgb3BlcmF0aW9uIGFuZCBvYnRhaW4KICAgYXBwcm92YWwgdW5sZXNzIHRoZSB1c2VyIGhhcyBhbHJlYWR5IGV4cGxpY2l0bHkgcmVxdWVzdGVkIHRoYXQgZXhhY3QgYWN0aW9uLgogICBBbHdheXMgZXhwbGFpbiB0aGUgc2NvcGUgYW5kIGdldCBleHBsaWNpdCBjb25maXJtYXRpb24gZm9yIGByZW1vdmUgLS1yZW1vdmUtYWxsYC4KICAgUnVuIGFzIHRoZSBjdXJyZW50IHVzZXI7IGlmIGVsZXZhdGlvbiBpcyByZXF1ZXN0ZWQsIGdldCBhcHByb3ZhbCBiZWZvcmUgcHJvY2VlZGluZy4KNC4gSW5zdGFsbCB3aXRoIGBvcGVuZWRnZS1jbGkgaW5zdGFsbCA8Y29tcG9uZW50PmAgYW5kIHBhc3MgY29tcG9uZW50LXNwZWNpZmljCiAgIG9wdGlvbnMgYWZ0ZXIgYC0tPGNvbXBvbmVudD5gLiBVc2UgYC0tZHJ5LXJ1bmAgdG8gaW5zcGVjdCB0aGUgcGxhbiBmaXJzdC4KNS4gQ2hlY2sgdGhlIGNvbW1hbmQgcmVzdWx0IGFuZCwgd2hlbiBhcHBsaWNhYmxlLCBydW4KICAgYG9wZW5lZGdlLWNsaSBsaXN0IC0tc2JvbSA8Y29tcG9uZW50PmAuIFJlcG9ydCB0aGUgcmVzdWx0IGFuZCByZWxldmFudCBwYXRocy4KCiMjIENvbW1hbmRzCgpgYGBwb3dlcnNoZWxsCm9wZW5lZGdlLWNsaSBsaXN0Cm9wZW5lZGdlLWNsaSBpbnN0YWxsIG9wZW52aW5vIC0tb3BlbnZpbm8gLS12ZXJzaW9uIDIwMjYuMy4wCm9wZW5lZGdlLWNsaSBpbnN0YWxsIGRsc3RyZWFtZXIgLS1kbHN0cmVhbWVyIC0tdmFsaWRhdGUKb3BlbmVkZ2UtY2xpIHN0YXJ0IHNtYXJ0X2NsYXNzcm9vbQpvcGVuZWRnZS1jbGkgc3RvcCBzbWFydF9jbGFzc3Jvb20Kb3BlbmVkZ2UtY2xpIHN0b3AgLS1zdG9wLWFsbApvcGVuZWRnZS1jbGkgcmVtb3ZlIG9wZW52aW5vCmBgYAoKVXNlIGBsaXN0YCBhbmQgdGhlIGNvbXBvbmVudCBkb2N1bWVudGF0aW9uIHRvIHZlcmlmeSBhdmFpbGFibGUgdmVyc2lvbnMgYW5kCm9wdGlvbnMuIFdpbmRvd3MgT3BlblZJTk8gZG9lcyBub3QgcHJvdmlkZSBgLS12YWxpZGF0ZWAgdGhyb3VnaCB0aGlzIGluc3RhbGxlci4KUmVtb3ZhbCBkb2VzIG5vdCBhdXRvbWF0aWNhbGx5IHJlbW92ZSBhIGNvbXBvbmVudCdzIGRlcGVuZGVuY2llcy4gV2luZG93cyBhbHNvCnJlZnVzZXMgdG8gcmVtb3ZlIGEgY29tcG9uZW50IHRoYXQgaXMgc3RpbGwgcmVxdWlyZWQgYnkgaW5zdGFsbGVkIGFwcHM7IGluY2x1ZGUKdGhvc2UgZGVwZW5kZW50IGFwcHMgaW4gdGhlIHNhbWUgYHJlbW92ZWAgY29tbWFuZCwgb3IgdXNlIGAtLXJlbW92ZS1hbGxgIG9ubHkKYWZ0ZXIgZXhwbGFpbmluZyBpdHMgc2NvcGUgYW5kIGdldHRpbmcgZXhwbGljaXQgY29uZmlybWF0aW9uLiBgc3RvcCAtLXN0b3AtYWxsYApzdG9wcyBhbGwgcHJldmlvdXNseSBzdGFydGVkIGNvbXBvbmVudHMuCgojIyBMb2NhdGlvbnMgYW5kIHRyb3VibGVzaG9vdGluZwoKLSBJbnN0YWxsZXIgc3RhdGUgYW5kIGxvZ3M6IGAkZW52OkxPQ0FMQVBQREFUQVxvcGVuLWVkZ2UtcGxhdGZvcm1cb3BlbmVkZ2UtY2xpYC4gICAKLSBDdXJyZW50IGludm9jYXRpb24gbG9nOiBgJGVudjpMT0NBTEFQUERBVEFcb3Blbi1lZGdlLXBsYXRmb3JtXG9wZW5lZGdlLWNsaVxjdXJyZW50LmxvZ3NgLiAgIAotIExhdGVzdCBvcGVyYXRpb24gcmVzdWx0czogYCRlbnY6TE9DQUxBUFBEQVRBXG9wZW4tZWRnZS1wbGF0Zm9ybVxvcGVuZWRnZS1jbGlcc3RhdHVzLmpzb25gLiAgIAotIENvbXBvbmVudCB3b3Jrc3BhY2VzOiBgJGVudjpMT0NBTEFQUERBVEFcb3Blbi1lZGdlLXBsYXRmb3JtXDxjb21wb25lbnQ+YC4gICAKLSBJbnN0YWxsZWQgQ0xJOiBgJGVudjpMT0NBTEFQUERBVEFcUHJvZ3JhbXNcb3BlbmVkZ2UtY2xpYC4gICAKICBEbyBub3QgcmV0cnkgd2l0aCBhZGRpdGlvbmFsIGZsYWdzIHdpdGhvdXQgYXBwcm92YWwuCi0gRG8gbm90IGJ5cGFzcyBQb3dlclNoZWxsIGV4ZWN1dGlvbiBwb2xpY2llcyBvciBvcmdhbml6YXRpb25hbCBjb250cm9scy4KClNlZSB0aGUgY29tcG9uZW50IFJFQURNRSBmb3IgY3VycmVudCByZXF1aXJlbWVudHMgYW5kIHN1cHBvcnRlZCBvcHRpb25zLiAgCg=='
-$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLevenshtein','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActReportUnknownModule','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActSuggestModules','ActValidateModules','ActWriteStateArray','ConfigureDlstreamer','ConfigureNpuAccel','ConfigureOpenVino','ConfigureReboot','ConfigureSmartClassroom','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureContainerNamespace','EnsureDiskSpace','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseModuleOptions','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTmpfile','EnsureTmpSetAccess','EnsureTrap','EnsureWinget','EnsureWingetGetInstalledScope','EnsureWingetRefreshPath','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','GetAiTeachingAssistantConfiguration','GetAiTeachingAssistantListenerProcesses','GetAiTeachingAssistantUninstallTargets','GetFfmpegDirectory','GetNodejsInstallation','GetPython3Executable','GetSmartClassroomProcess','InitializeActLoggerState','InitializeActProgressWindow','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','NewActProgressSnapshot','RemoveInstallerDirectory','Show-MainHelp','StartActProgressWindow','StopAiTeachingAssistantProcessTree','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestAiTeachingAssistantInstalled','TestAiTeachingAssistantServicesReady','TestDlstreamerPipeline','TestNodejsVersion','UpdateActProgressWindow','VerifyDlstreamer','VerifyNpuAccel','VerifyOpenVino','VerifySmartClassroom','Windows05InstallGit','Windows05InstallNodejs','Windows05InstallPython3','Windows05RemoveGit','Windows05RemoveNodejs','Windows05RemovePython3','Windows05SbomGit','Windows05SbomNodejs','Windows05SbomPython3','Windows29InstallReboot','Windows40InstallNpuAccel','Windows40RemoveNpuAccel','Windows40SbomNpuAccel','Windows70InstallFfmpeg','Windows70InstallOpenvino','Windows70RemoveFfmpeg','Windows70RemoveOpenvino','Windows70SbomFfmpeg','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows90InstallAiTeachingAssistant','Windows90InstallSmartClassroom','Windows90ProfileAiTeachingAssistant','Windows90ProfileSmartClassroom','Windows90RemoveAiTeachingAssistant','Windows90RemoveSmartClassroom','Windows90StartAiTeachingAssistant','Windows90StartSmartClassroom','Windows90StopAiTeachingAssistant','Windows90StopSmartClassroom','Windows99ProfileComputerVision','Windows99ProfileEdgeBase','Windows99ProfileEducationAiSuite')
+$script:__openEdgeCliSourceFunctionNames = @('ActClearResumeCommand','ActExpandModules','ActExtractArgs','ActExtractModules','ActFindDeps','ActGet','ActGetExplicitNames','ActGetInstalledParents','ActGetResumeCommand','ActGetSavedModules','ActGetStateNames','ActHelper','ActLevenshtein','ActLoggerRestoreEnvironment','ActLoggerShowInterrupted','ActReadStateArray','ActReportUnknownModule','ActResolveArgs','ActSaveResumeCommand','ActSequentialLogs','ActSuggestModules','ActValidateModules','ActWriteStateArray','ConfigureDlstreamer','ConfigureNpuAccel','ConfigureOpenVino','ConfigureReboot','ConfigureSmartClassroom','ConvertFrom-ActFunctionSuffix','ConvertToCompletionOptionsLiteral','EnsureColumns','EnsureContainerNamespace','EnsureDiskSize','EnsureGitClone','EnsureHfToken','EnsureIp','EnsureParseDevice','EnsureParseModuleOptions','EnsureParseOption','EnsureParseReinstall','EnsureParseValueOption','EnsureProjectPath','EnsureProp','EnsureRamSize','EnsureSbomFormat','EnsureSudo','EnsureSudoClearSessionInfo','EnsureSudoGetLaunchSpec','EnsureSudoGetRelayEncodedCommand','EnsureSudoGetSessionInfo','EnsureSudoInvokeLocked','EnsureSudoReceiveRelayLines','EnsureSudoResolveCommandPath','EnsureSudoSetSessionInfo','EnsureSudoStartSession','EnsureSudoStopSession','EnsureSudoTestPathWithinDirectory','EnsureSudoTestSessionAlive','EnsureSudoWaitResponse','EnsureTmpdir','EnsureTmpfile','EnsureTmpSetAccess','EnsureTrap','EnsureWinget','EnsureWingetGetInstalledScope','EnsureWingetRefreshPath','Get-AvailableSubcommands','Get-CurrentScriptPath','Get-EntryPointArguments','Get-FinalizedInstallerFunctionNames','Get-InstallerRoot','Get-InstallerSourceScriptBlock','Get-SubcommandSpecs','GetAiTeachingAssistantConfiguration','GetAiTeachingAssistantListenerProcesses','GetAiTeachingAssistantUninstallTargets','GetFfmpegDirectory','GetNodejsInstallation','GetPython3Executable','GetSmartClassroomProcess','InitializeActLoggerState','InitializeActProgressWindow','InitializeDashboardHeartbeat','InstallPowerShellCompletionProfile','Invoke-InstallerCommand','main','NewActProgressSnapshot','RemoveInstallerDirectory','Show-MainHelp','StartActProgressWindow','StopAiTeachingAssistantProcessTree','SubcommandInstall','SubcommandList','SubcommandRemove','SubcommandResume','SubcommandSetup','SubcommandStart','SubcommandStop','TestAiTeachingAssistantInstalled','TestAiTeachingAssistantServicesReady','TestDlstreamerPipeline','TestNodejsVersion','UpdateActProgressWindow','VerifyDlstreamer','VerifyNpuAccel','VerifyOpenVino','VerifySmartClassroom','Windows05InstallGit','Windows05InstallNodejs','Windows05InstallPython3','Windows05RemoveGit','Windows05RemoveNodejs','Windows05RemovePython3','Windows05SbomGit','Windows05SbomNodejs','Windows05SbomPython3','Windows29InstallReboot','Windows40InstallNpuAccel','Windows40RemoveNpuAccel','Windows40SbomNpuAccel','Windows70InstallFfmpeg','Windows70InstallOpenvino','Windows70RemoveFfmpeg','Windows70RemoveOpenvino','Windows70SbomFfmpeg','Windows70SbomOpenvino','Windows75InstallDlstreamer','Windows75RemoveDlstreamer','Windows75SbomDlstreamer','Windows90InstallAiTeachingAssistant','Windows90InstallSmartClassroom','Windows90ProfileAiTeachingAssistant','Windows90ProfileSmartClassroom','Windows90RemoveAiTeachingAssistant','Windows90RemoveSmartClassroom','Windows90StartAiTeachingAssistant','Windows90StartSmartClassroom','Windows90StopAiTeachingAssistant','Windows90StopSmartClassroom','Windows99ProfileComputerVision','Windows99ProfileEdgeBase','Windows99ProfileEducationAiSuite')
 $__openEdgeCliInvocationPath = $null
 if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path']) { $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path }
 $__openEdgeCliEnableImplicitDefaults = [string]::IsNullOrEmpty($__openEdgeCliInvocationPath)

@@ -20,12 +20,12 @@
 
 # Array of repositories to clone: "url|branch|directory"
 repositories=(
-  "https://github.com/open-edge-platform/metro-ai-suite|v2026.3.0-rc3|metro-ai-suite"
+  "https://github.com/open-edge-platform/metro-ai-suite|v2026.3.0|metro-ai-suite"
 )
 
 images=(
   eclipse-mosquitto:2.0.22
-  intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-rc3
+  intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24
   bluenviron/mediamtx:1.20.0
   coturn/coturn:4.17.0
   grafana/grafana:13.1.3

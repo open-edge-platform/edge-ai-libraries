@@ -25,7 +25,7 @@ This directory contains shared helpers for OEP installer components. Refer to th
 |:--------|:--------|
 | [`ensure_apt`, `ensure_apt_is_installed`, `ensure_apt_allow_downgrades`](debian/ensure_apt), [`ensure_apt_install_package`, `ensure_apt_remove_package`](debian/ensure_apt_package) | Manage packages. |
 | [`ensure_apt_key`](debian/ensure_apt_key), [`ensure_apt_preference`](debian/ensure_apt_preference), [`ensure_apt_source`, `ensure_apt_source_remove`](debian/ensure_apt_source) | Manage package sources and preferences. |
-| [`ensure_grub_set_default_entry`, `ensure_grub_set_kernel_args`](debian/ensure_grub) | Configure GRUB. |
+| [`ensure_grub_set_default_entry`, `ensure_grub_set_kernel_args`, `ensure_grub_restore`](debian/ensure_grub) | Configure and restore GRUB. |
 
 ### Fedora
 
@@ -38,8 +38,8 @@ This directory contains shared helpers for OEP installer components. Refer to th
 
 | Helpers | Purpose |
 |:--------|:--------|
-| [`EnsureColumns`](windows/ensure_columns.ps1), [`EnsureSbomFormat`](windows/cli_utils.ps1) | Format output and SBOM data. |
-| [`EnsureDiskSpace`](windows/ensure_disk_space.ps1), [`EnsureRamSize`](windows/ensure_ram_size.ps1) | Check system resources. |
+| [`EnsureColumns`](windows/ensure_columns.ps1), [`EnsureSbomFormat`](windows/ensure_sbom.ps1) | Format output and SBOM data. |
+| [`EnsureDiskSize`](windows/ensure_disk_size.ps1), [`EnsureRamSize`](windows/ensure_ram_size.ps1) | Check system resources. |
 | [`EnsureGitClone`](windows/ensure_git.ps1), [`EnsureHfToken`](windows/ensure_hf_token.ps1) | Clone repositories and obtain a Hugging Face token. |
 | [`EnsureIp`](windows/ensure_ip.ps1), [`EnsureContainerNamespace`](windows/ensure_container.ps1) | Inspect network addresses and check ports for conflicts. |
 | [`EnsureParseModuleOptions`, `EnsureParseOption`, `EnsureParseValueOption`, `EnsureParseReinstall`, `EnsureParseDevice`](windows/ensure_parse.ps1) | Parse arguments and select devices. |
