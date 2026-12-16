@@ -177,7 +177,7 @@ automatically and lets every container reach the others by service name (`decode
 `encoder`, `dlstreamer-pipeline-server`, ...) — there is **no manual `docker network create` step**.
 
 The project network is named `<project>_default`, where `<project>` defaults to the repository
-folder's name — `star_image_default` for a checkout at `star_image/`.
+folder's name.
 
 ### 3. Run the Container as a Decoder
 
