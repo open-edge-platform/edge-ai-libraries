@@ -8,12 +8,14 @@ import unittest
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier, Event
+from threading import Barrier
+from typing import BinaryIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from api.dependencies.audio_jobs import _reset_audio_pipeline_job_manager_for_tests
 from audio_errors import (
     AudioJobNotFoundError,
+    AudioJobCapacityError,
+    AudioJobsClosingError,
     AudioJobNotRunningError,
     AudioPipelineError,
     AudioPipelineNotFoundError,
@@ -25,6 +27,7 @@ from audio_errors import (
     SpeechServiceError,
 )
 from internal_types import (
+    InternalAudioJobErrorCode,
     InternalAudioJobState,
     InternalAudioPipeline,
     InternalAudioPipelineDefaults,
@@ -34,7 +37,8 @@ from internal_types import (
     InternalAudioPipelineVariant,
     InternalSpeechVoice,
 )
-from managers.audio_pipeline_job_manager import AudioPipelineJobManager
+from managers import audio_pipeline_job_manager
+from managers.audio_pipeline_job_manager import AudioPipelineJobManager, _StagedSTTInput
 
 
 def wav_bytes() -> bytes:
@@ -81,52 +85,7 @@ def pipeline(
 
 
 class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
-    async def test_rejects_reconfiguration_without_replacing_callbacks(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "already configured"):
-            self.manager.configure(AsyncMock(), AsyncMock())
-        self.assertIs(self.manager.transcribe, self.transcribe)
-        self.assertIs(self.manager.synthesize, self.synthesize)
-
-    async def test_identical_configuration_preserves_job_state(self) -> None:
-        jobs = self.manager._jobs
-        staging = self.manager._input_directory
-        manager = AudioPipelineJobManager()
-        manager.configure(self.transcribe, self.synthesize)
-
-        self.assertIs(manager, self.manager)
-        self.assertIs(manager._jobs, jobs)
-        self.assertEqual(manager._input_directory, staging)
-
-    async def test_rejects_different_retention_after_configuration(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "already configured"):
-            self.manager.configure(
-                self.transcribe, self.synthesize, max_terminal_jobs=1
-            )
-
-    async def test_retries_configuration_after_invalid_retention(self) -> None:
-        await self.manager.shutdown()
-        _reset_audio_pipeline_job_manager_for_tests()
-        manager = AudioPipelineJobManager()
-        self.addAsyncCleanup(manager.shutdown)
-
-        with self.assertRaisesRegex(ValueError, "must not be negative"):
-            manager.configure(self.transcribe, self.synthesize, max_terminal_jobs=-1)
-        manager.configure(self.transcribe, self.synthesize)
-        self.assertIs(manager.transcribe, self.transcribe)
-
-    async def test_unconfigured_manager_rejects_jobs(self) -> None:
-        await self.manager.shutdown()
-        _reset_audio_pipeline_job_manager_for_tests()
-        manager = AudioPipelineJobManager()
-        self.addAsyncCleanup(manager.shutdown)
-
-        with self.assertRaisesRegex(RuntimeError, "not configured"):
-            await manager.start_job("speech-to-text", "cpu", recording_input=RECORDING)
-        self.pipeline_manager.get_pipeline.assert_not_called()
-
     async def asyncSetUp(self) -> None:
-        _reset_audio_pipeline_job_manager_for_tests()
-        self.addCleanup(_reset_audio_pipeline_job_manager_for_tests)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         self.audio_file = Path(self.temp_dir.name) / "sample.wav"
@@ -139,50 +98,79 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
         self.transcribe = AsyncMock(return_value=("Managed transcript", 12.5))
         self.synthesize = AsyncMock(return_value=(wav_bytes(), 18.75))
 
-        self.catalog_type = self.enterContext(
-            patch(
-                "managers.audio_pipeline_job_manager.AudioPipelineManager",
+        self.enterContext(patch.object(AudioPipelineJobManager, "_instance", None))
+        self.enterContext(
+            patch.object(
+                audio_pipeline_job_manager,
+                "AudioPipelineManager",
                 return_value=self.pipeline_manager,
             )
         )
         self.enterContext(
-            patch(
-                "managers.audio_pipeline_job_manager.AudioAssetsManager",
+            patch.object(
+                audio_pipeline_job_manager,
+                "AudioAssetsManager",
                 return_value=self.assets,
             )
         )
+        self.enterContext(
+            patch.object(
+                audio_pipeline_job_manager,
+                "execute_transcription",
+                self.transcribe,
+            )
+        )
+        self.enterContext(
+            patch.object(
+                audio_pipeline_job_manager, "execute_synthesis", self.synthesize
+            )
+        )
+        self.enterContext(patch.dict("os.environ", {"AUDIO_MAX_CONCURRENT_JOBS": "2"}))
         self.manager = AudioPipelineJobManager()
-        self.manager.configure(self.transcribe, self.synthesize)
         self.addAsyncCleanup(self.manager.shutdown)
 
-    async def test_initializes_once_across_threads(self) -> None:
-        await self.manager.shutdown()
-        _reset_audio_pipeline_job_manager_for_tests()
-        start = Barrier(8)
+    async def test_constructor_preserves_admission_capacity(self) -> None:
+        async with self.manager.reserve_job():
+            async with self.manager.reserve_job():
+                shared = AudioPipelineJobManager()
+                self.assertIs(shared, self.manager)
+                with self.assertRaises(AudioJobCapacityError):
+                    async with shared.reserve_job():
+                        self.fail("Repeated construction must not reset capacity")
 
-        def load_catalog() -> MagicMock:
-            Event().wait(0.02)
-            return self.pipeline_manager
+    async def test_concurrent_construction_initializes_one_shared_admission_limit(
+        self,
+    ) -> None:
+        ready = Barrier(8)
 
-        def create() -> AudioPipelineJobManager:
-            start.wait(timeout=5)
-            manager = AudioPipelineJobManager()
-            manager.configure(self.transcribe, self.synthesize)
-            return manager
+        def create_manager(_index: int) -> AudioPipelineJobManager:
+            ready.wait(timeout=5)
+            return AudioPipelineJobManager()
 
-        self.catalog_type.reset_mock()
-        self.catalog_type.side_effect = load_catalog
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            managers = list(executor.map(lambda _: create(), range(8)))
-        self.addAsyncCleanup(managers[0].shutdown)
-
-        self.assertTrue(all(manager is managers[0] for manager in managers))
-        self.assertIs(AudioPipelineJobManager(), managers[0])
-        self.catalog_type.assert_called_once_with()
+        with (
+            patch.object(AudioPipelineJobManager, "_instance", None),
+            patch.object(
+                audio_pipeline_job_manager,
+                "configured_audio_job_limit",
+                wraps=audio_pipeline_job_manager.configured_audio_job_limit,
+            ) as configure,
+        ):
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                managers = list(pool.map(create_manager, range(8)))
+            self.addAsyncCleanup(managers[0].shutdown)
+            configure.assert_called_once_with()
+            self.assertTrue(all(manager is managers[0] for manager in managers))
+            async with managers[0].reserve_job():
+                async with managers[1].reserve_job():
+                    with self.assertRaises(AudioJobCapacityError):
+                        async with managers[2].reserve_job():
+                            self.fail(
+                                "Concurrent callers must share admission capacity"
+                            )
 
     async def test_retries_initialization_after_failure(self) -> None:
         await self.manager.shutdown()
-        _reset_audio_pipeline_job_manager_for_tests()
+        AudioPipelineJobManager._instance = None
         with patch(
             "managers.audio_pipeline_job_manager.tempfile.TemporaryDirectory",
             side_effect=OSError("staging unavailable"),
@@ -190,7 +178,6 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(OSError):
                 AudioPipelineJobManager()
         manager = AudioPipelineJobManager()
-        manager.configure(self.transcribe, self.synthesize)
         self.addAsyncCleanup(manager.shutdown)
         self.assertIs(AudioPipelineJobManager(), manager)
 
@@ -238,7 +225,11 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
         observed: dict[str, object] = {}
 
         async def transcribe(
-            audio_file, filename, content_type, language, device
+            audio_file: BinaryIO,
+            filename: str,
+            content_type: str,
+            language: str,
+            device: str,
         ) -> tuple[str, float]:
             observed["content"] = audio_file.read()
             observed["metadata"] = (filename, content_type, language, device)
@@ -281,7 +272,11 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
         observed: dict[str, object] = {}
 
         async def transcribe(
-            audio_file, filename, content_type, language, device
+            audio_file: BinaryIO,
+            filename: str,
+            content_type: str,
+            language: str,
+            device: str,
         ) -> tuple[str, float]:
             observed["content"] = audio_file.read()
             observed["metadata"] = (filename, content_type, language, device)
@@ -457,7 +452,7 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
             InternalAudioPipelineOperation.SPEECH_TO_TEXT
         )
 
-        async def fail(*_args, **_kwargs):
+        async def fail(*_args: object, **_kwargs: object) -> tuple[str, float]:
             raise RuntimeError("private upstream details")
 
         self.manager.transcribe = fail
@@ -471,16 +466,17 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
         assert failed is not None
         self.assertEqual(failed.status, InternalAudioJobState.FAILED)
         self.assertEqual(failed.error, "Audio pipeline execution failed.")
+        self.assertEqual(failed.error_code, InternalAudioJobErrorCode.INTERNAL_ERROR)
         assert failed.error is not None
         self.assertNotIn("private", failed.error)
         self.assertNotIn("private upstream details", "\n".join(logs.output))
 
-    async def test_service_error_is_logged_without_exposing_job_detail(self) -> None:
+    async def test_service_error_exposes_only_sanitized_detail(self) -> None:
         self.pipeline_manager.get_pipeline.return_value = pipeline(
             InternalAudioPipelineOperation.SPEECH_TO_TEXT
         )
         self.transcribe.side_effect = SpeechServiceError(
-            "The speech service is unavailable."
+            InternalAudioJobErrorCode.SERVICE_UNAVAILABLE, upstream_status=503
         )
 
         with self.assertLogs("audio_pipeline_jobs", level="ERROR") as logs:
@@ -492,8 +488,11 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
         failed = await self.manager.get_job(job.id)
         assert failed is not None
         self.assertEqual(failed.status, InternalAudioJobState.FAILED)
-        self.assertEqual(failed.error, "Audio pipeline execution failed.")
-        self.assertIn("The speech service is unavailable.", "\n".join(logs.output))
+        self.assertEqual(failed.error, "The speech service is unavailable.")
+        self.assertEqual(
+            failed.error_code, InternalAudioJobErrorCode.SERVICE_UNAVAILABLE
+        )
+        self.assertIn("upstream_status=503", "\n".join(logs.output))
 
     async def test_cleanup_task_is_retained_until_completion(self) -> None:
         async def complete() -> None:
@@ -584,7 +583,7 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
             InternalAudioPipelineOperation.SPEECH_TO_TEXT
         )
 
-        async def fail(*_args) -> tuple[str, float]:
+        async def fail(*_args: object) -> tuple[str, float]:
             raise RuntimeError("private upstream details")
 
         self.manager.transcribe = fail
@@ -608,7 +607,7 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_shutdown_cleans_active_uploaded_stt_input(self) -> None:
         started = asyncio.Event()
 
-        async def blocked_transcription(*_args) -> tuple[str, float]:
+        async def blocked_transcription(*_args: object) -> tuple[str, float]:
             started.set()
             await asyncio.Event().wait()
             return "unreachable", 0.0
@@ -633,14 +632,14 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
 
         cancelled = await self.manager.get_job(job.id)
         assert cancelled is not None
-        self.assertEqual(cancelled.status, InternalAudioJobState.COMPLETED)
+        self.assertEqual(cancelled.status, InternalAudioJobState.CANCELLED)
         self.assertFalse(self.manager._input_directory.exists())
 
     async def test_shutdown_cancels_active_jobs_and_cleans_tasks(self) -> None:
         started = asyncio.Event()
         release = asyncio.Event()
 
-        async def blocked_transcription(*_args):
+        async def blocked_transcription(*_args: object) -> tuple[str, float]:
             started.set()
             await release.wait()
             return "unreachable", 0.0
@@ -658,7 +657,7 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
 
         cancelled = await self.manager.get_job(job.id)
         assert cancelled is not None
-        self.assertEqual(cancelled.status, InternalAudioJobState.COMPLETED)
+        self.assertEqual(cancelled.status, InternalAudioJobState.CANCELLED)
         await self.manager.wait(job.id)
         self.assertEqual(self.manager._tasks, {})
 
@@ -666,7 +665,7 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
         interrupted = asyncio.Event()
 
-        async def blocked_transcription(*_args):
+        async def blocked_transcription(*_args: object) -> tuple[str, float]:
             started.set()
             try:
                 await asyncio.Event().wait()
@@ -686,18 +685,18 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
 
         cancelled = await self.manager.cancel_job(job.id)
 
-        self.assertEqual(cancelled.status, InternalAudioJobState.COMPLETED)
+        self.assertEqual(cancelled.status, InternalAudioJobState.CANCELLED)
         self.assertTrue(interrupted.is_set())
         stored = await self.manager.get_job(job.id)
         assert stored is not None
-        self.assertEqual(stored.status, InternalAudioJobState.COMPLETED)
+        self.assertEqual(stored.status, InternalAudioJobState.CANCELLED)
         self.assertIsNone(stored.transcript)
         self.assertEqual(self.manager._tasks, {})
 
-    async def test_cancel_marks_job_failed_when_cancellation_raises(self) -> None:
+    async def test_cancel_stays_cancelled_when_upstream_cleanup_raises(self) -> None:
         started = asyncio.Event()
 
-        async def failing_on_cancel(*_args):
+        async def failing_on_cancel(*_args: object) -> tuple[str, float]:
             started.set()
             try:
                 await asyncio.Event().wait()
@@ -716,13 +715,13 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
 
         result = await self.manager.cancel_job(job.id)
 
-        self.assertEqual(result.status, InternalAudioJobState.FAILED)
+        self.assertEqual(result.status, InternalAudioJobState.CANCELLED)
         self.assertIsNone(result.transcript)
 
     async def test_cancels_running_tts_job_without_artifact(self) -> None:
         started = asyncio.Event()
 
-        async def blocked_synthesis(*_args):
+        async def blocked_synthesis(*_args: object) -> tuple[bytes, float]:
             started.set()
             await asyncio.Event().wait()
             return wav_bytes(), 0.0
@@ -738,7 +737,7 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
 
         cancelled = await self.manager.cancel_job(job.id)
 
-        self.assertEqual(cancelled.status, InternalAudioJobState.COMPLETED)
+        self.assertEqual(cancelled.status, InternalAudioJobState.CANCELLED)
         self.assertIsNone(cancelled.artifact_path)
         self.assertFalse((Path(self.temp_dir.name) / f"{job.id}.wav").exists())
         self.assertEqual(list(Path(self.temp_dir.name).glob(".audio-job-*")), [])
@@ -747,7 +746,7 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelling_uploaded_stt_job_cleans_staged_input(self) -> None:
         started = asyncio.Event()
 
-        async def blocked_transcription(*_args):
+        async def blocked_transcription(*_args: object) -> tuple[str, float]:
             started.set()
             await asyncio.Event().wait()
             return "unreachable", 0.0
@@ -789,7 +788,7 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
 
         cancelled = await self.manager.cancel_job(job.id)
 
-        self.assertEqual(cancelled.status, InternalAudioJobState.COMPLETED)
+        self.assertEqual(cancelled.status, InternalAudioJobState.CANCELLED)
         self.transcribe.assert_not_called()
         self.assertEqual(list(self.manager._input_directory.iterdir()), [])
 
@@ -827,15 +826,7 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_prunes_oldest_terminal_job_and_its_artifact(self) -> None:
-        await self.manager.shutdown()
-        _reset_audio_pipeline_job_manager_for_tests()
-        self.manager = AudioPipelineJobManager()
-        self.manager.configure(
-            self.transcribe,
-            self.synthesize,
-            max_terminal_jobs=2,
-        )
-        self.addAsyncCleanup(self.manager.shutdown)
+        self.manager._max_terminal_jobs = 2
         self.pipeline_manager.get_pipeline.return_value = pipeline(
             InternalAudioPipelineOperation.TEXT_TO_SPEECH
         )
@@ -862,20 +853,13 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
         release = asyncio.Event()
 
-        async def blocked_transcription(*_args):
+        async def blocked_transcription(*_args: object) -> tuple[str, float]:
             started.set()
             await release.wait()
             return "Managed transcript", 12.5
 
-        await self.manager.shutdown()
-        _reset_audio_pipeline_job_manager_for_tests()
-        self.manager = AudioPipelineJobManager()
-        self.manager.configure(
-            blocked_transcription,
-            self.synthesize,
-            max_terminal_jobs=1,
-        )
-        self.addAsyncCleanup(self.manager.shutdown)
+        self.manager._max_terminal_jobs = 1
+        self.manager.transcribe = blocked_transcription
         self.pipeline_manager.get_pipeline.side_effect = lambda pipeline_id: pipeline(
             InternalAudioPipelineOperation.SPEECH_TO_TEXT
             if pipeline_id == "speech-to-text"
@@ -908,6 +892,157 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
             await self.manager._delete_artifacts([str(external_artifact)])
 
             self.assertTrue(external_artifact.exists())
+
+    async def test_shutdown_during_staging_rejects_job_and_cleans_input(self) -> None:
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        stage = self.manager._stage_stt_input_async
+
+        async def close_after_staging(
+            stt_input: InternalAudioPipelineSTTInput,
+        ) -> _StagedSTTInput:
+            staged = await stage(stt_input)
+            self.manager._closing = True
+            return staged
+
+        with patch.object(
+            self.manager, "_stage_stt_input_async", side_effect=close_after_staging
+        ):
+            with self.assertRaises(AudioJobsClosingError):
+                await self.manager.start_job(
+                    "speech-to-text",
+                    "cpu",
+                    stt_input=InternalAudioPipelineSTTInput(
+                        io.BytesIO(wav_bytes()), "sample.wav", "audio/wav", "en"
+                    ),
+                )
+        self.assertEqual(list(self.manager._input_directory.iterdir()), [])
+        self.assertEqual(self.manager._reservations, set())
+        self.assertEqual(await self.manager.list_jobs(), [])
+        self.transcribe.assert_not_awaited()
+
+    async def test_capacity_includes_reservations_before_staging(self) -> None:
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        async with self.manager.reserve_job():
+            async with self.manager.reserve_job():
+                with patch.object(self.manager, "_stage_stt_input_async") as stage:
+                    with self.assertRaises(AudioJobCapacityError):
+                        await self.manager.start_job(
+                            "speech-to-text",
+                            "cpu",
+                            stt_input=InternalAudioPipelineSTTInput(
+                                io.BytesIO(b"audio"), "sample.wav", "audio/wav", "en"
+                            ),
+                        )
+                    stage.assert_not_called()
+        job = await self.manager.start_job(
+            "speech-to-text", "cpu", recording_input=RECORDING
+        )
+        await self.manager.wait(job.id)
+        self.assertEqual(self.manager._reservations, set())
+
+    async def test_concurrent_stt_and_tts_share_capacity_and_release_after_cancel(
+        self,
+    ) -> None:
+        self.pipeline_manager.get_pipeline.side_effect = lambda name: pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+            if name == "speech-to-text"
+            else InternalAudioPipelineOperation.TEXT_TO_SPEECH
+        )
+        started = asyncio.Event()
+
+        async def transcribe(*_args: object) -> tuple[str, float]:
+            started.set()
+            await asyncio.Event().wait()
+            return "unreachable", 0.0
+
+        self.manager.transcribe = transcribe
+        first = await self.manager.start_job(
+            "speech-to-text", "cpu", recording_input=RECORDING
+        )
+        await started.wait()
+        async with self.manager.reserve_job():
+            with self.assertRaises(AudioJobCapacityError):
+                await self.manager.start_job(
+                    "text-to-speech", "cpu", input_text="Hello", voice="Ryan"
+                )
+            await self.manager.cancel_job(first.id)
+            second = await self.manager.start_job(
+                "text-to-speech", "cpu", input_text="Hello", voice="Ryan"
+            )
+            await self.manager.wait(second.id)
+        self.assertEqual(self.manager._reservations, set())
+
+    async def test_failed_validation_and_staging_release_capacity(self) -> None:
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        for _ in range(3):
+            with self.assertRaises(AudioPipelineError):
+                await self.manager.start_job("speech-to-text", "cpu")
+            with patch.object(
+                self.manager,
+                "_stage_stt_input_async",
+                side_effect=RuntimeError("copy failed"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "copy failed"):
+                    await self.manager.start_job(
+                        "speech-to-text",
+                        "cpu",
+                        stt_input=InternalAudioPipelineSTTInput(
+                            io.BytesIO(b"audio"), "sample.wav", "audio/wav", "en"
+                        ),
+                    )
+        self.assertEqual(self.manager._reservations, set())
+
+    async def test_capacity_is_held_until_staged_input_cleanup_finishes(self) -> None:
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        cleaning = asyncio.Event()
+        release = asyncio.Event()
+        original = self.manager._delete_staged_input
+
+        async def cleanup(staged: _StagedSTTInput | None) -> None:
+            cleaning.set()
+            await release.wait()
+            await original(staged)
+
+        with patch.object(self.manager, "_delete_staged_input", side_effect=cleanup):
+            job = await self.manager.start_job(
+                "speech-to-text", "cpu", recording_input=RECORDING
+            )
+            await cleaning.wait()
+            try:
+                async with self.manager.reserve_job():
+                    with self.assertRaises(AudioJobCapacityError):
+                        async with self.manager.reserve_job():
+                            self.fail("Capacity released before cleanup")
+            finally:
+                release.set()
+                await self.manager.wait(job.id)
+        self.assertEqual(self.manager._reservations, set())
+
+    async def test_fast_job_keeps_slot_until_request_cleanup_finishes(self) -> None:
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        async with self.manager.reserve_job() as reservation:
+            job = await self.manager.start_job(
+                "speech-to-text",
+                "cpu",
+                recording_input=RECORDING,
+                reservation=reservation,
+            )
+            await self.manager.wait(job.id)
+            async with self.manager.reserve_job():
+                with self.assertRaises(AudioJobCapacityError):
+                    async with self.manager.reserve_job():
+                        self.fail("Capacity released before request cleanup")
+        self.assertEqual(self.manager._reservations, set())
 
 
 if __name__ == "__main__":

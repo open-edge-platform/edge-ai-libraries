@@ -10,11 +10,11 @@ from fastapi.routing import APIRoute
 from unittest.mock import AsyncMock, patch, MagicMock
 
 import api.api_schemas as schemas
-from api.dependencies.audio_jobs import get_audio_pipeline_job_manager
 from audio_errors import AudioJobNotFoundError, AudioJobNotRunningError
 from api.routes import voice
 from graph import Graph
 from internal_types import (
+    InternalAudioJobErrorCode,
     InternalAudioJobState,
     InternalAudioPipelineJob,
     InternalAudioPipelineOperation,
@@ -48,8 +48,11 @@ class TestAudioJobsAPI(unittest.TestCase):
         self.manager.list_jobs = AsyncMock(return_value=[])
         self.manager.get_job = AsyncMock(return_value=None)
         self.manager.start_job = AsyncMock()
-        self.app.dependency_overrides[get_audio_pipeline_job_manager] = lambda: (
-            self.manager
+        self.enterContext(
+            patch("api.routes.jobs.AudioPipelineJobManager", return_value=self.manager)
+        )
+        self.enterContext(
+            patch.object(voice, "AudioPipelineJobManager", return_value=self.manager)
         )
         self.client = TestClient(self.app)
         self.addCleanup(self.client.close)
@@ -130,6 +133,29 @@ class TestAudioJobsAPI(unittest.TestCase):
         self.assertEqual(
             response.json()[0]["error"], "Audio pipeline execution failed."
         )
+
+    def test_audio_status_exposes_error_code_and_explicit_cancellation(self) -> None:
+        failed = self._make_audio_job(
+            status=InternalAudioJobState.FAILED,
+            transcript=None,
+            error="The speech service is busy. Try again later.",
+        )
+        failed.error_code = InternalAudioJobErrorCode.SERVICE_BUSY
+        cancelled = self._make_audio_job(
+            job_id="cancelled", status=InternalAudioJobState.CANCELLED, transcript=None
+        )
+        self.manager.list_jobs.return_value = [failed, cancelled]
+        self.manager.get_job.return_value = cancelled
+
+        listed = self.client.get("/jobs/audio/status").json()
+        detailed = self.client.get("/jobs/audio/cancelled/status").json()
+
+        self.assertEqual(listed[0]["error_code"], "SERVICE_BUSY")
+        self.assertEqual(listed[1]["state"], "CANCELLED")
+        self.assertEqual(detailed["state"], "CANCELLED")
+        self.assertIsNone(detailed["transcript"])
+        self.assertIsNone(detailed["artifact_url"])
+        self.assertIsNone(detailed["error_code"])
 
     def test_get_stt_audio_job_status_includes_transcript(self) -> None:
         self.manager.get_job.return_value = self._make_audio_job()

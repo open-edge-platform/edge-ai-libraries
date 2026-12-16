@@ -1399,7 +1399,13 @@ export type Device = {
   gpu_id: number | null;
   cpu_topology?: CpuTopology | null;
 };
-export type AudioJobState = "RUNNING" | "COMPLETED" | "FAILED";
+export type AudioJobState = "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
+export type AudioJobErrorCode =
+  | "SERVICE_BUSY"
+  | "TIMEOUT"
+  | "INPUT_REJECTED"
+  | "SERVICE_UNAVAILABLE"
+  | "INTERNAL_ERROR";
 export type AudioJobSummary = {
   /** Audio job identifier. */
   id: string;
@@ -1427,6 +1433,8 @@ export type AudioJobSummary = {
   artifact_available: boolean;
   /** Sanitized execution failure message, if any. */
   error?: string | null;
+  /** Stable failure category, if the job failed. */
+  error_code?: AudioJobErrorCode | null;
 };
 export type AudioJobStatus = {
   /** Audio job identifier. */
@@ -1455,6 +1463,8 @@ export type AudioJobStatus = {
   artifact_available: boolean;
   /** Sanitized execution failure message, if any. */
   error?: string | null;
+  /** Stable failure category, if the job failed. */
+  error_code?: AudioJobErrorCode | null;
   /** Recognized text for a successful speech-to-text run, otherwise null. */
   transcript?: string | null;
   /** Public URL of generated speech audio, otherwise null. */

@@ -182,6 +182,7 @@ Hardware profiles (`COMPOSE_PROFILES`): `cpu`, `gpu`, `npu` — set automaticall
 | ---------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------- |
 | `APP_LOG_LEVEL`                    | Python logging level for the application                     | `INFO`                                                     |
 | `WEB_SERVER_LOG_LEVEL`             | Logging level for uvicorn web server                         | `WARNING`                                                  |
+| `AUDIO_MAX_CONCURRENT_JOBS`        | Positive STT/TTS limit, including uploads and cleanup        | `2`                                                        |
 | `GST_DEBUG`                        | GStreamer native debug level (integer, 0-9)                  | `1`                                                        |
 | `MODELS_PATH`                      | Path to downloaded models                                    | `/models/output`                                           |
 | `AUTO_VIDEO_DIR`                   | Path to auto-downloaded videos                               | `/videos/input/auto`                                       |
