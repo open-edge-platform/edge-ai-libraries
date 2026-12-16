@@ -64,8 +64,10 @@ make pull-model
 This command downloads the model, converts it to OpenVINO™ format, and places it in the
 default directory.
 
-> **Note:** `make pull-model` creates a virtual environment in `.venv` and installs the requirements there.
-> Activate it afterwards with `source .venv/bin/activate` before running the application locally.
+> [!NOTE]
+> `make pull-model` creates a virtual environment in `.venv` and installs the requirements
+> there. Activate it afterwards with `source .venv/bin/activate` before running the
+> application locally.
 
 ### Make `avifenc` / `avifdec` Available (Required for AV1 Image File Format Codecs)
 
@@ -172,18 +174,14 @@ classification and builds the container.
 `make decoder` / `make encoder` run using Docker Compose
 ([`docker-compose.yml`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/docker-compose.yml)), which creates its own project network
 automatically and lets every container reach the others by service name (`decoder`,
-`encoder`, `dlstreamer-pipeline-server`, ...) — there is **no manual
-`docker network create` step**.
+`encoder`, `dlstreamer-pipeline-server`, ...) — there is **no manual `docker network create` step**.
 
 The project network is named `<project>_default`, where `<project>` defaults to the repository
-folder's name — `star_image_default` for a checkout at `star_image/`. A few sections further
-down pass CLI flags the fixed Makefile targets do not expose and fall back to raw
-`docker run`; join that same network (`--network star_image_default`) so they can still
-resolve `decoder` by hostname, e.g.:
+folder's name.
 
 ### 3. Run the Container as a Decoder
 
-Run it before starting the encoder.
+Run before starting the encoder:
 
 ```bash
 make decoder
@@ -214,7 +212,7 @@ By default, the container reads the configuration from `/app/configs/default.yam
 - output directory: `/app/output`
 
 If `model.detector_backend` is set to `dlstreamer` in
-[`configs/default.yaml`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/configs/default.yaml#L31), also start the Deep Learning
+[`configs/default.yaml`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/configs/default.yaml), also start the Deep Learning
 Streamer Pipeline Server (DL Streamer Pipeline Server), which performs inference.
 
 The variants below pass CLI flags that modify the behavior of the STAR image. Apply them to
@@ -246,13 +244,12 @@ If an NPU is present on the system, it is mounted to the containers. Depending o
 type, change the following configuration files:
 
 1. If the YOLO backend is used, as configured in
-   [`configs/default.yaml`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/configs/default.yaml#L32), change
-   [`configs/default.yaml`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/configs/default.yaml#L7) manually to `intel:npu` and
+   [`configs/default.yaml`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/configs/default.yaml) under `model.detector_backend`, change `app.device` manually to `intel:npu` and
    rebuild the image by running `make image`.
 2. If DL Streamer is used, Docker Compose automatically uses the
    [`DLStreamer config`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/configs/dlstreamer/config.json). Select the pipeline that
    DL Streamer uses by setting the `dlstreamer_pipeline_name` field in
-   [`configs/default.yaml`](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/configs/default.yaml#L34).
+   `configs/default.yaml`.
 
 **Annotations instead of live detection:**
 
@@ -276,7 +273,7 @@ For all available options, see the [configuration](./configuration.md) file.
 
 The image feeder is an agnostic tool that allows reading local files and sending them to the
 encoder via TCP or HTTP. By default, it runs as a separate thread in the
-[encoder](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/src/semantic_img_comp/main.py#L404), which can be configured via the
+[encoder](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/src/semantic_img_comp/main.py), which can be configured via the
 [configuration file](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/libraries/star/configs/default.yaml). To use it, create the `data` directories
 using the make target:
 

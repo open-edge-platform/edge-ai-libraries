@@ -46,4 +46,4 @@ is supported.
 ## Validation
 
 - Ensure the required software, workspace permissions and selected models are
-  ready before following [Get Started](get-start.md).
+  ready before following [Get Started](get-started.md).

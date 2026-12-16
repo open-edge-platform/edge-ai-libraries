@@ -100,7 +100,7 @@ The default precision is how the prepared model stores its weights. On a GPU, Op
 
 Run all commands below from the repository's `data-intelligence-engine/` directory, in the same terminal. The commands in section 4 use the two variables set here; set them again in a new terminal.
 
-1. **Build the engine image.** See [Step 1: Deploy in Get Started](../get-start.md#step-1-deploy). The image already contains `hf`, `optimum-cli`, PyTorch and OpenVINO, so preparing models needs only Docker, with no Python packages on the host. Every command below runs in a throwaway container and does not change the image. Commands that use the repository's conversion scripts mount the current directory read-only at `/engine` in the container.
+1. **Build the engine image.** See [Step 1: Deploy in Get Started](../get-started.md#step-1-deploy). The image already contains `hf`, `optimum-cli`, PyTorch and OpenVINO, so preparing models needs only Docker, with no Python packages on the host. Every command below runs in a throwaway container and does not change the image. Commands that use the repository's conversion scripts mount the current directory read-only at `/engine` in the container.
 
 2. **Set the two model directories.**
 
