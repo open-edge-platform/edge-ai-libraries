@@ -42,10 +42,10 @@ returned by the service; clients that open RTSP streams must keep them on their 
 
 ## Sensor identifiers
 
-| Type  | Identifier                                                 | Example                           |
-| ----- | ---------------------------------------------------------- | --------------------------------- |
-| USB   | `usb-camera-{slugified device name}-{video device number}` | `usb-camera-integrated-camera-0`  |
-| ONVIF | `network-camera-{host}-{port}`                             | `network-camera-192.168.1.100-80` |
+| Type  | Identifier                                                 | Example                                    |
+| ----- | ---------------------------------------------------------- | ------------------------------------------ |
+| USB   | `usb-camera-{slugified device name}-{video device number}` | `usb-camera-integrated-camera-0`           |
+| ONVIF | `network-camera-{host}-{port}`                             | `network-camera-192.168.1.100-80`          |
 | GigE  | `gige-camera-{slugified Aravis device id}`                 | `gige-camera-basler-aca1300-30gm-21234567` |
 
 The GigE identifier is built from the Aravis device id (vendor, model and serial number from the
