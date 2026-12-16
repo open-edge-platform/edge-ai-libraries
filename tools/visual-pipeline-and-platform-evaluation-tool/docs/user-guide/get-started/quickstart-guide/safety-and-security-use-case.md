@@ -94,6 +94,28 @@ In Pipeline Builder, verify the following defaults for the predefined pipeline:
 For benchmark parity, keep these defaults unchanged and only vary one factor at a time
 (for example stream count or output mode).
 
+### Deep SORT parameters
+
+When the **Tracking type** of the Tracker node is `deep-sort`, the node panel also shows
+**Deep SORT Parameters**. ViPPET joins the values into the `deepsort-trck-cfg` property of
+`gvatrack`, for example `deepsort-trck-cfg="max_age=60,max_cosine_distance=0.3,object_class=person,reid_max_age=30"`.
+An empty field is left out, so DL Streamer uses its default, shown as the field placeholder.
+
+| Field                   | Key                   | Predefined | DL Streamer default | Description                                        |
+| ----------------------- | --------------------- | ---------- | ------------------- | -------------------------------------------------- |
+| **Max IoU distance**    | `max_iou_distance`    | -          | `0.7`               | Max IoU distance for matching (lower = stricter).  |
+| **Max age**             | `max_age`             | `60`       | `30`                | Frames a track survives without a detection.       |
+| **N init**              | `n_init`              | -          | `3`                 | Detections needed to confirm a track.              |
+| **Max cosine distance** | `max_cosine_distance` | `0.3`      | `0.2`               | Max appearance distance (lower = stricter).        |
+| **NN budget**           | `nn_budget`           | -          | `100`               | Features stored per track (`0` = unlimited).       |
+| **Object class**        | `object_class`        | `person`   | -                   | Only objects of this class are tracked.            |
+| **Re-ID max age**       | `reid_max_age`        | `30`       | `0`                 | Frames a lost track is kept for re-ID (`0` = off). |
+
+Keys that the panel does not list are kept when you edit the other fields. The initial variants of
+predefined pipelines are read only, so save your changes as a new variant. See the
+[DL Streamer object tracking guide](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/dev_guide/object_tracking.html)
+for details on each parameter.
+
 ## Step 3. Run in ViPPET
 
 For benchmark runs, use **Performance Testing**:

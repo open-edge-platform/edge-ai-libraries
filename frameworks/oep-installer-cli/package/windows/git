@@ -18,20 +18,20 @@ function Windows05InstallGit {
     }
 
     Write-Output '@@HIGHLIGHT Installing Git for Windows'
-    $wingetArguments = @('install', '--id', 'Git.Git', '--exact', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+    $wingetArguments = @('install', '--id', 'Git.Git', '--exact', '--scope', 'user', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
     if ($reinstall) {
         $wingetArguments += '--force'
     }
-    $wingetResult = EnsureSudo -FilePath 'winget.exe' -ArgumentList $wingetArguments
+    if (-not $wasInstalled) {
+        EnsureProp -Operation Set -Key 'installed/git/owned' -Value 'Git.Git'
+    }
+    $wingetResult = EnsureWinget -ArgumentList $wingetArguments
     foreach ($line in $wingetResult.Output) { Write-Output ([string]$line) }
     if ($wingetResult.ExitCode -ne 0) {
         throw 'winget failed to install Git.'
     }
     if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
         throw 'Winget completed but Git was not detected.'
-    }
-    if (-not $wasInstalled) {
-        EnsureProp -Operation Set -Key 'installed/git/owned' -Value 'Git.Git'
     }
 }
 
@@ -49,7 +49,8 @@ function Windows05RemoveGit {
         throw 'winget is not available; cannot remove Git installed by the OEP installer.'
     }
 
-    $wingetResult = EnsureSudo -FilePath 'winget.exe' -ArgumentList @('uninstall', '--id', 'Git.Git', '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
+    $scope = EnsureWingetGetInstalledScope -Id 'Git.Git'
+    $wingetResult = EnsureWinget -Elevated:($scope -eq 'machine') -ArgumentList @('uninstall', '--id', 'Git.Git', '--exact', '--scope', $scope, '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
     foreach ($line in $wingetResult.Output) { Write-Output ([string]$line) }
     if ($wingetResult.ExitCode -ne 0) {
         throw 'winget failed to remove Git.'

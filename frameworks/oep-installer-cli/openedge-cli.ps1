@@ -246,6 +246,22 @@ function main {
             break
         }
     }
+    $ownsRunLock = $false
+    $existingLock = Get-Variable -Name 'OpenEdgeCliRunLock' -Scope Script -ErrorAction SilentlyContinue
+    if ((($null -eq $existingLock) -or ($null -eq $existingLock.Value)) -and
+        (Get-Command -Name 'EnsureProjectPath' -CommandType Function -ErrorAction SilentlyContinue)) {
+        $lockPath = Join-Path (EnsureProjectPath) '.run.lock'
+        try {
+            $script:OpenEdgeCliRunLock = New-Object System.IO.FileStream($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            $script:OpenEdgeCliCurrentLogInitialized = $false
+            $ownsRunLock = $true
+        }
+        catch [System.IO.IOException] {
+            [Console]::Error.WriteLine('Another openedge-cli operation is already running, or its lock cannot be acquired.')
+            return 1
+        }
+    }
+    try {
     if ($hasLifecycleInvocation -and (-not ($globalArgs -contains '--dry-run')) -and (Get-Command -Name 'ActSaveResumeCommand' -CommandType Function -ErrorAction SilentlyContinue)) {
         ActSaveResumeCommand -Arguments $effectiveArguments
     }
@@ -256,6 +272,8 @@ function main {
         $invocation = $invocations[$index]
         $commandName = [string]$invocation.Command
         $commandArgs = @($globalArgs + $invocation.Args)
+        $openEdgeOptionScope = @{ Arguments = @($commandArgs); Names = @() }
+        if ($null -ne $context) { $openEdgeOptionScope.Names = @($context.Names) }
 
         if ($subcommandSpecs.ContainsKey($commandName)) {
             $subcommandFunction = [string]$subcommandSpecs[$commandName]
@@ -302,6 +320,14 @@ function main {
     }
 
     return $result
+    }
+    finally {
+        if ($ownsRunLock) {
+            $script:OpenEdgeCliRunLock.Dispose()
+            $script:OpenEdgeCliRunLock = $null
+            $script:OpenEdgeCliCurrentLogInitialized = $false
+        }
+    }
 }
 
 #### COLLECTION OF MODULES ####
@@ -363,6 +389,12 @@ function Get-RenderedCommonPaths {
             [void]$resolvedPaths.Add($item.FullName)
         }
     }
+    $licenseRoot = Join-Path $root 'license/windows'
+    if (Test-Path $licenseRoot) {
+        foreach ($item in @(Get-ChildItem -Path $licenseRoot -Filter '*.ps1' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            [void]$resolvedPaths.Add($item.FullName)
+        }
+    }
 
     return @($resolvedPaths)
 }
@@ -383,6 +415,33 @@ function Get-BootstrapCommonPaths {
     return @(Get-RenderedCommonPaths -ScriptPath $ScriptPath)
 }
 
+function Get-WindowsSourceFiles {
+    param(
+        [string]$Root,
+        [ValidateSet('module', 'profile', 'package')]
+        [string]$Kind
+    )
+
+    if ($Kind -eq 'package') {
+        $directory = Join-Path $Root 'package/windows'
+        if (-not (Test-Path -LiteralPath $directory -PathType Container)) { return }
+        return @(Get-ChildItem -LiteralPath $directory -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notlike '.*' -and -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) } |
+            Sort-Object FullName)
+    }
+
+    $directory = Join-Path $Root $Kind
+    if (-not (Test-Path -LiteralPath $directory -PathType Container)) { return }
+    $files = foreach ($component in @(Get-ChildItem -LiteralPath $directory -Directory -Force -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+        if ($component.Name -like '.*' -or ($component.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { continue }
+        $source = Get-Item -LiteralPath (Join-Path $component.FullName 'windows') -Force -ErrorAction SilentlyContinue
+        if ($null -ne $source -and -not $source.PSIsContainer -and -not ($source.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            $source
+        }
+    }
+    return @($files)
+}
+
 function Get-SourceEntrypointPaths {
     param(
         [string]$ScriptPath
@@ -394,18 +453,8 @@ function Get-SourceEntrypointPaths {
     }
 
     $root = Get-InstallerRoot -ScriptPath $ScriptPath
-    foreach ($relativeRoot in @('module', 'profile')) {
-        $scanRoot = Join-Path $root $relativeRoot
-        if (Test-Path $scanRoot) {
-            foreach ($item in @(Get-ChildItem -Path $scanRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName | Group-Object DirectoryName | ForEach-Object { $_.Group | Select-Object -First 1 })) {
-                [void]$resolvedPaths.Add($item.FullName)
-            }
-        }
-    }
-
-    $packageRoot = Join-Path $root 'package/windows'
-    if (Test-Path $packageRoot) {
-        foreach ($item in @(Get-ChildItem -Path $packageRoot -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.*' } | Sort-Object FullName)) {
+    foreach ($kind in @('module', 'profile', 'package')) {
+        foreach ($item in @(Get-WindowsSourceFiles -Root $root -Kind $kind)) {
             [void]$resolvedPaths.Add($item.FullName)
         }
     }
@@ -413,12 +462,50 @@ function Get-SourceEntrypointPaths {
     return @($resolvedPaths)
 }
 
-function Import-InstallerSources {
+function Assert-FunctionOnlySourceFile {
     param(
-        [string]$ScriptPath
+        [string]$Path
     )
 
-    return @(Get-SourceEntrypointPaths -ScriptPath $ScriptPath)
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors.Count -gt 0) {
+        $parseError = $parseErrors[0]
+        throw ("Invalid bootstrap source '{0}' at line {1}: {2}" -f $Path, $parseError.Extent.StartLineNumber, $parseError.Message)
+    }
+    if ($null -ne $ast.ParamBlock) {
+        throw ("Invalid bootstrap source '{0}': script-level param blocks are not allowed." -f $Path)
+    }
+    if (@($ast.UsingStatements).Count -gt 0) {
+        throw ("Invalid bootstrap source '{0}': script-level using statements are not allowed." -f $Path)
+    }
+
+    foreach ($block in @($ast.DynamicParamBlock, $ast.BeginBlock, $ast.ProcessBlock, $ast.EndBlock)) {
+        if ($null -eq $block) { continue }
+        foreach ($statement in $block.Statements) {
+            if (($statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and
+                (-not $statement.IsFilter) -and (-not $statement.IsWorkflow)) {
+                continue
+            }
+            if ($statement -is [System.Management.Automation.Language.PipelineAst]) {
+                $pipelineElements = @($statement.PipelineElements)
+                if (($pipelineElements.Count -eq 1) -and
+                    ($pipelineElements[0] -is [System.Management.Automation.Language.CommandAst]) -and
+                    ($pipelineElements[0].GetCommandName() -eq 'Set-StrictMode')) {
+                    $commandElements = @($pipelineElements[0].CommandElements)
+                    if (($commandElements.Count -eq 3) -and
+                        ($commandElements[1] -is [System.Management.Automation.Language.CommandParameterAst]) -and
+                        ($commandElements[1].ParameterName -eq 'Version') -and
+                        ($commandElements[2] -is [System.Management.Automation.Language.ConstantExpressionAst]) -and
+                        ($commandElements[2].Value -eq 2.0)) {
+                        continue
+                    }
+                }
+            }
+            throw ("Invalid bootstrap source '{0}' at line {1}: top-level {2} statements are not allowed; source files may contain function definitions and Set-StrictMode -Version 2.0 only." -f $Path, $statement.Extent.StartLineNumber, $statement.GetType().Name)
+        }
+    }
 }
 
 function SubcommandBootstrap {
@@ -440,21 +527,9 @@ function SubcommandBootstrap {
         Write-Output '  --dry-run              show the bootstrap plan only.'
         Write-Output ''
 
-        $profiles = @()
-        $profileRoot = Join-Path $root 'profile'
-        if (Test-Path $profileRoot) {
-            $profiles = @(Get-ChildItem -Path $profileRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.Directory.Name } | Sort-Object -Unique)
-        }
-        $modules = @()
-        $moduleRoot = Join-Path $root 'module'
-        if (Test-Path $moduleRoot) {
-            $modules = @(Get-ChildItem -Path $moduleRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.Directory.Name } | Sort-Object -Unique)
-        }
-        $packages = @()
-        $packageRoot = Join-Path $root 'package/windows'
-        if (Test-Path $packageRoot) {
-            $packages = @(Get-ChildItem -Path $packageRoot -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.*' } | ForEach-Object { $_.BaseName } | Sort-Object -Unique)
-        }
+        $profiles = @(Get-WindowsSourceFiles -Root $root -Kind 'profile' | ForEach-Object { $_.Directory.Name } | Sort-Object -Unique)
+        $modules = @(Get-WindowsSourceFiles -Root $root -Kind 'module' | ForEach-Object { $_.Directory.Name } | Sort-Object -Unique)
+        $packages = @(Get-WindowsSourceFiles -Root $root -Kind 'package' | ForEach-Object { $_.Name } | Sort-Object -Unique)
 
         if ($profiles.Count -gt 0) {
             Write-Output '  list of bootstrap profiles:'
@@ -482,6 +557,22 @@ function SubcommandBootstrap {
 
         return 0
     }
+
+    $sourcePaths = @(Get-SourceEntrypointPaths -ScriptPath $resolvedScriptPath)
+    $guardPaths = @((@(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath) + $sourcePaths) | Sort-Object -Unique)
+    foreach ($sourcePath in $guardPaths) {
+        Assert-FunctionOnlySourceFile -Path $sourcePath
+    }
+
+    foreach ($sourcePath in $sourcePaths) {
+        if ([string]::IsNullOrEmpty([System.IO.Path]::GetExtension($sourcePath))) {
+            . (Get-InstallerSourceScriptBlock -SourcePath $sourcePath)
+        }
+        else {
+            . $sourcePath
+        }
+    }
+    $Context = ActGet -Operation 'init'
 
     $installModules = New-Object System.Collections.ArrayList
     $startModules = New-Object System.Collections.ArrayList
@@ -530,32 +621,24 @@ function SubcommandBootstrap {
             [Console]::Error.WriteLine('Unknown bootstrap option: {0}' -f $value)
             return 3
         }
-        [void]$selectedModules.Add($value)
+        $parts = [string]$value -split '[/\\]'
+        [void]$selectedModules.Add($parts[-1])
     }
 
     if ($selectedModules.Count -eq 0) {
         $profileNames = @{}
-        $profileRoot = Join-Path $root 'profile'
-        if (Test-Path $profileRoot) {
-            foreach ($item in Get-ChildItem -Path $profileRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName) {
-                $profileNames[$item.Directory.Name] = $true
+        foreach ($item in @(Get-WindowsSourceFiles -Root $root -Kind 'profile')) {
+            $profileNames[$item.Directory.Name] = $true
+            [void]$selectedModules.Add($item.Directory.Name)
+        }
+        foreach ($item in @(Get-WindowsSourceFiles -Root $root -Kind 'module')) {
+            if (-not $profileNames.ContainsKey($item.Directory.Name)) {
                 [void]$selectedModules.Add($item.Directory.Name)
             }
         }
-        $moduleRoot = Join-Path $root 'module'
-        if (Test-Path $moduleRoot) {
-            foreach ($item in Get-ChildItem -Path $moduleRoot -Filter 'windows' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName) {
-                if (-not $profileNames.ContainsKey($item.Directory.Name)) {
-                    [void]$selectedModules.Add($item.Directory.Name)
-                }
-            }
-        }
-        $packageRoot = Join-Path $root 'package/windows'
-        if (Test-Path $packageRoot) {
-            foreach ($item in Get-ChildItem -Path $packageRoot -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '.*' } | Sort-Object FullName) {
-                if (-not $profileNames.ContainsKey($item.BaseName)) {
-                    [void]$selectedModules.Add($item.BaseName)
-                }
+        foreach ($item in @(Get-WindowsSourceFiles -Root $root -Kind 'package')) {
+            if (-not $profileNames.ContainsKey($item.Name)) {
+                [void]$selectedModules.Add($item.Name)
             }
         }
     }
@@ -601,7 +684,7 @@ function SubcommandBootstrap {
             $selectedScripts[$packagePath] = $true
         }
         else {
-            [Console]::Error.WriteLine('Unknown component or profile: {0}' -f $name)
+            ActReportUnknownModule -Context $Context -Name $name
             $hasUnknownSelection = $true
         }
     }
@@ -732,9 +815,19 @@ function SubcommandBootstrap {
     }
 
     $orderedScripts = @($selectedScripts.Keys | Sort-Object)
+    $requiresLicenses = $false
     foreach ($scriptFile in $orderedScripts) {
         $relativePath = $scriptFile.Substring($root.Length).TrimStart([char[]]@(92, 47))
         Write-Output ('==== bootstrapping {0} ====' -f $relativePath)
+        $tokens = $null
+        $parseErrors = $null
+        $sourceAst = [System.Management.Automation.Language.Parser]::ParseFile($scriptFile, [ref]$tokens, [ref]$parseErrors)
+        foreach ($statement in $sourceAst.EndBlock.Statements) {
+            if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $statement.Name -match '^Windows\d+License(.+)$') {
+                $licenseModule = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
+                if ($seenNames.ContainsKey($licenseModule)) { $requiresLicenses = $true; break }
+            }
+        }
     }
 
     if ($dryRun) {
@@ -763,7 +856,12 @@ function SubcommandBootstrap {
     }
     [void]$builder.Add('')
 
-    foreach ($commonPath in @(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath)) {
+    $commonPaths = @(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath)
+    if (-not $requiresLicenses) {
+        $licenseDirectory = [System.IO.Path]::GetFullPath((Join-Path $root 'license/windows'))
+        $commonPaths = @($commonPaths | Where-Object { [System.IO.Path]::GetDirectoryName($_) -ne $licenseDirectory })
+    }
+    foreach ($commonPath in $commonPaths) {
         foreach ($line in @(Get-Content -LiteralPath $commonPath)) {
             [void]$builder.Add($line)
         }
@@ -778,7 +876,7 @@ function SubcommandBootstrap {
     }
 
     $completionFunctionAsts = @{}
-    foreach ($sourcePath in @(@(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath) + $orderedScripts)) {
+    foreach ($sourcePath in @($commonPaths + $orderedScripts)) {
         $sourceTokens = $null
         $sourceErrors = $null
         $sourceAst = [System.Management.Automation.Language.Parser]::ParseFile($sourcePath, [ref]$sourceTokens, [ref]$sourceErrors)
@@ -869,21 +967,6 @@ function SubcommandBootstrap {
     return 0
 }
 
-$__openEdgeCliImportPaths = @(Import-InstallerSources -ScriptPath $MyInvocation.MyCommand.Path)
-foreach ($__openEdgeCliImportPath in $__openEdgeCliImportPaths) {
-    $__openEdgeCliFunctionsBeforeImport = @(Get-Command -CommandType Function -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-    if ([string]::IsNullOrEmpty([System.IO.Path]::GetExtension($__openEdgeCliImportPath))) {
-        . (Get-InstallerSourceScriptBlock -SourcePath $__openEdgeCliImportPath)
-    }
-    else {
-        . $__openEdgeCliImportPath
-    }
-    foreach ($__openEdgeCliCommand in @(Get-Command -CommandType Function -ErrorAction SilentlyContinue)) {
-        if (($__openEdgeCliFunctionsBeforeImport -notcontains $__openEdgeCliCommand.Name) -and (-not $script:__openEdgeCliSourceFunctionNames.Contains($__openEdgeCliCommand.Name))) {
-            [void]$script:__openEdgeCliSourceFunctionNames.Add($__openEdgeCliCommand.Name)
-        }
-    }
-}
 $__openEdgeCliInvocationPath = $null
 if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.PSObject.Properties['Path']) {
     $__openEdgeCliInvocationPath = $MyInvocation.MyCommand.Path

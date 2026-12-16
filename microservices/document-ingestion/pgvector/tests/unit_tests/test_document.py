@@ -1,5 +1,6 @@
 from unittest.mock import patch, AsyncMock
 from http import HTTPStatus
+from fastapi import HTTPException
 from app.store import DataStore
 import pytest
 
@@ -233,6 +234,21 @@ async def test_download_documents(test_client):
         assert response.status_code == HTTPStatus.OK
         assert response.headers["Content-Length"] == "1024"
         assert response.headers["Content-Disposition"] == "attachment; filename=testfile.txt"
+
+@pytest.mark.parametrize(
+    "detail", ["No files present in the bucket!", "Bucket testbucket does not exist."]
+)
+def test_download_document_store_http_exception_is_preserved(test_client, detail):
+    """HTTPException raised by the store must not be masked as a 500."""
+    with patch(
+        "app.main.DataStore.get_document_size",
+        side_effect=HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=detail),
+    ):
+        response = test_client.get("/documents/testfile.txt?bucket_name=testbucket")
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response.json() == {"detail": detail}
+
 
 @pytest.mark.asyncio
 async def test_download_invalid_documents(test_client):

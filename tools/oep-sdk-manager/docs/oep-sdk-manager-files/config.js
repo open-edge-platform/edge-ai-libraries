@@ -45,7 +45,7 @@ const CONFIG = {
           // Limit which options in other categories are compatible with this SDK.
           // Buttons for values not listed here will be greyed out when this SDK is selected.
           supports: {
-            VERSION: ["latest", "2026.3.0-rc1", "2026.2"]
+            VERSION: ["latest", "2026.3.0", "2026.2"]
           }
         }
       ]
@@ -60,16 +60,12 @@ const CONFIG = {
           value: "latest"
         },
         {
-          label: "2026.3.0-rc1",
-          value: "2026.3.0-rc1"
+          label: "2026.3.0",
+          value: "2026.3.0"
         },
         {
           label: "2026.2",
           value: "2026.2"
-        },
-        {
-          label: "2026.1",
-          value: "2026.1"
         }
       ]
     }
@@ -80,6 +76,73 @@ const CONFIG = {
       label: "Installed Components",
       fallback: "Select options to see installed components…",
       rules: [
+        {
+          when: {
+            SDK: "OEP_VISION",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          components: [
+            "DL Streamer",
+            "DL Streamer Pipeline Server",
+            "OpenVINO",
+            "OpenVINO Model Server",
+            "Scenescape Manager",
+            "Scenescape Controller",
+            "Scenescape Autocalibration",
+            "Edge AI Libraries - Repo",
+            "Metro AI Suite - Repo",
+            "Scenescape - Repo"
+          ]
+        },
+        {
+          when: {
+            SDK: "OEP_GENAI",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          components: [
+            "Audio Analyzer Microservice",
+            "Document Ingestion (pgvector)",
+            "Multimodal Embedding Serving",
+            "Multimodal Data Preparation",
+            "Model Download",
+            "Chat Q&A Core",
+            "Edge AI Libraries - Repo",
+            "Metro AI Suite - Repo"
+          ]
+        },
+        {
+          when: {
+            SDK: "VISUAL_AI_DEMO",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          components: [
+            "DL Streamer Pipeline Server",
+            "Node Red",
+            "Grafana",
+            "MediaMTX",
+            "MQTT Broker",
+            "Metro AI Suite - Repo"
+          ]
+        },
+        {
+          when: {
+            SDK: "UAV_MISSION_COMPUTE",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          components: [
+            "OpenVINO",
+            "PX4",
+            "Gazebo",
+            "MediaMTX",
+            "MQTT Broker",
+            "Grafana",
+            "Federal and Aerospace AI Suite - Repo"
+          ]
+        },
         {
           when: {
             SDK: "OEP_VISION",
@@ -121,58 +184,6 @@ const CONFIG = {
             SDK: "VISUAL_AI_DEMO",
             OP_SYSTEM: "UBUNTU",
             VERSION: "2026.2"
-          },
-          components: [
-            "DL Streamer Pipeline Server",
-            "Node Red",
-            "Grafana",
-            "MediaMTX",
-            "MQTT Broker",
-            "Edge AI Suites - Repo"
-          ]
-        },
-        {
-          when: {
-            SDK: "OEP_VISION",
-            OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
-          },
-          components: [
-            "DL Streamer",
-            "DL Streamer Pipeline Server",
-            "OpenVINO",
-            "OpenVINO Model Server",
-            "Scenescape Manager",
-            "Scenescape Controller",
-            "Scenescape Autocalibration",
-            "Edge AI Libraries - Repo",
-            "Edge AI Suites - Repo",
-            "Scenescape - Repo"
-          ]
-        },
-        {
-          when: {
-            SDK: "OEP_GENAI",
-            OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
-          },
-          components: [
-            "Audio Analyzer Microservice",
-            "Document Ingestion (pgvector)",
-            "Multimodal Embedding Serving",
-            "Visual Data Preparation For Retrieval",
-            "VLM OpenVINO Serving",
-            "Chat Q&A",
-            "Chat Q&A Core",
-            "Edge AI Libraries - Repo",
-            "Edge AI Suites - Repo"
-          ]
-        },
-        {
-          when: {
-            SDK: "VISUAL_AI_DEMO",
-            OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
           },
           components: [
             "DL Streamer Pipeline Server",
@@ -278,11 +289,42 @@ const CONFIG = {
           when: {
             SDK: "OEP_VISION",
             OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/metro-vision-ai-sdk.sh | bash`
+        },
+        {
+          when: {
+            SDK: "OEP_GENAI",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/metro-gen-ai-sdk.sh | bash`
+        },
+        {
+          when: {
+            SDK: "VISUAL_AI_DEMO",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/metro-visual-ai-demo-kit.sh | bash`
+        },
+        {
+          when: {
+            SDK: "UAV_MISSION_COMPUTE",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/uav-mission-compute-sdk.sh | bash`
+        },
+        {
+          when: {
+            SDK: "OEP_VISION",
+            OP_SYSTEM: "UBUNTU",
             VERSION: "2026.2"
           },
           text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-suites/refs/heads/release-2026.2.0/metro-ai-suite/metro-sdk-manager/scripts/oep-vision-ai-sdk.sh | bash`
         },
-
         {
           when: {
             SDK: "OEP_GENAI",
@@ -291,7 +333,6 @@ const CONFIG = {
           },
           text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-suites/refs/heads/release-2026.2.0/metro-ai-suite/metro-sdk-manager/scripts/oep-gen-ai-sdk.sh | bash`
         },
-
         {
           when: {
             SDK: "VISUAL_AI_DEMO",
@@ -304,37 +345,10 @@ const CONFIG = {
           when: {
             SDK: "OEP_VISION",
             OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
-          },
-          text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-suites/refs/heads/release-2026.1.0/metro-ai-suite/metro-sdk-manager/scripts/oep-vision-ai-sdk.sh | bash`
-        },
-
-        {
-          when: {
-            SDK: "OEP_GENAI",
-            OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
-          },
-          text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-suites/refs/heads/release-2026.1.0/metro-ai-suite/metro-sdk-manager/scripts/oep-gen-ai-sdk.sh | bash`
-        },
-
-        {
-          when: {
-            SDK: "VISUAL_AI_DEMO",
-            OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
-          },
-          text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-suites/refs/heads/release-2026.1.0/metro-ai-suite/metro-sdk-manager/scripts/visual-ai-demo-kit.sh | bash`
-        },
-        {
-          when: {
-            SDK: "OEP_VISION",
-            OP_SYSTEM: "UBUNTU",
             VERSION: "latest"
           },
           text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/metro-vision-ai-sdk.sh | bash`
         },
-
         {
           when: {
             SDK: "OEP_GENAI",
@@ -343,7 +357,6 @@ const CONFIG = {
           },
           text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/metro-gen-ai-sdk.sh | bash`
         },
-
         {
           when: {
             SDK: "VISUAL_AI_DEMO",
@@ -368,7 +381,6 @@ const CONFIG = {
           },
           text: `curl -fsS https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/uav-mission-compute-sdk.sh | bash`
         }
-
       ]
     },
     {
@@ -380,34 +392,43 @@ const CONFIG = {
           when: {
             SDK: "OEP_VISION",
             OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.2"
+            VERSION: "2026.3.0"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-vision-ai-sdk/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.3/OEP-articles/oep-sdk-manager/metro-vision-ai-sdk/get-started.html`
         },
         {
           when: {
             SDK: "OEP_GENAI",
             OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.2"
+            VERSION: "2026.3.0"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-gen-ai-sdk/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.3/OEP-articles/oep-sdk-manager/metro-gen-ai-sdk/get-started.html`
         },
         {
           when: {
             SDK: "VISUAL_AI_DEMO",
             OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.2"
+            VERSION: "2026.3.0"
           },
           text: `Get Started`,
-          link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-visual-ai-demo-kit/get-started.html`
+          link: `https://docs.openedgeplatform.intel.com/2026.3/OEP-articles/oep-sdk-manager/metro-visual-ai-demo-kit/get-started.html`
+        },
+        {
+          when: {
+            SDK: "UAV_MISSION_COMPUTE",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          text: `Get Started`,
+          link: `https://docs.openedgeplatform.intel.com/2026.3/OEP-articles/oep-sdk-manager/uav-mission-compute-sdk/get-started.html`
         },
         {
           when: {
             SDK: "OEP_VISION",
             OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
+            VERSION: "2026.2"
           },
           text: `Get Started`,
           link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-vision-ai-sdk/get-started.html`
@@ -416,7 +437,7 @@ const CONFIG = {
           when: {
             SDK: "OEP_GENAI",
             OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
+            VERSION: "2026.2"
           },
           text: `Get Started`,
           link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-gen-ai-sdk/get-started.html`
@@ -425,7 +446,7 @@ const CONFIG = {
           when: {
             SDK: "VISUAL_AI_DEMO",
             OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
+            VERSION: "2026.2"
           },
           text: `Get Started`,
           link: `https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-sdk-manager/metro-visual-ai-demo-kit/get-started.html`
@@ -486,6 +507,63 @@ const CONFIG = {
           when: {
             SDK: "OEP_VISION",
             OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          links: [
+            { text: "DL Streamer", url: "http://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dl-streamer/index.html" },
+            { text: "DL Streamer Pipeline Server", url: "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer-pipeline-server/index.html" },
+            { text: "OpenVINO", url: "https://docs.openvino.ai/2026/get-started.html" },
+            { text: "OpenVINO Model Server", url: "https://docs.openvino.ai/2026/model-server/ovms_what_is_openvino_model_server.html" },
+            { text: "Scenescape", url: "https://github.com/open-edge-platform/scenescape" },
+            { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.3/ai-libraries.html"},
+            { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.3/ai-suite-metro.html"}
+          ]
+        },
+        {
+          when: {
+            SDK: "OEP_GENAI",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          links: [
+            { text: "Audio Analyzer", url: "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/audio-analyzer/index.html" },
+            { text: "Document Ingestion - pgvector", url: "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/pgvector/index.html" },
+            { text: "Multimodal Embedding Serving", url: "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/multimodal-embedding-serving/index.html" },
+            { text: "Multimodal Data Preparation", url: "https://github.com/open-edge-platform/edge-ai-libraries/blob/release-2026.3.0/microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/docs/user-guide/index.md" },
+            { text: "Chat Q&A Core", url: "http://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/chat-question-and-answer-core/index.html" },
+            { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.3/ai-libraries.html"},
+            { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.3/ai-suite-metro.html"}
+          ]
+        },
+        {
+          when: {
+            SDK: "VISUAL_AI_DEMO",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          links: [
+            { text: "DL Streamer", url: "http://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dl-streamer/index.html" },
+            { text: "DL Streamer Pipeline Server", url: "https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/dlstreamer-pipeline-server/index.html" },
+            { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.3/ai-libraries.html"},
+            { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.3/ai-suite-metro.html"}
+          ]
+        },
+        {
+          when: {
+            SDK: "UAV_MISSION_COMPUTE",
+            OP_SYSTEM: "UBUNTU",
+            VERSION: "2026.3.0"
+          },
+          links: [
+            { text: "OpenVINO", url: "https://docs.openvino.ai/2026/get-started.html" },
+            { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.3/ai-libraries.html"},
+            { text: "Federal and Aerospace AI Suite", url: "https://github.com/open-edge-platform/federal-and-aerospace-ai-suite"}
+          ]
+        },
+        {
+          when: {
+            SDK: "OEP_VISION",
+            OP_SYSTEM: "UBUNTU",
             VERSION: "2026.2"
           },
           links: [
@@ -525,53 +603,6 @@ const CONFIG = {
             { text: "DL Streamer Pipeline Server", url: "https://docs.openedgeplatform.intel.com/2026.2/edge-ai-libraries/dlstreamer-pipeline-server/index.html" },
             { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.2/ai-libraries.html"},
             { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.2/ai-suite-metro.html"}
-          ]
-        },
-        {
-          when: {
-            SDK: "OEP_VISION",
-            OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
-          },
-          links: [
-            { text: "DL Streamer", url: "http://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/dl-streamer/index.html" },
-            { text: "DL Streamer Pipeline Server", url: "https://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/dlstreamer-pipeline-server/index.html" },
-            { text: "OpenVINO", url: "https://docs.openvino.ai/2026/get-started.html" },
-            { text: "OpenVINO Model Server", url: "https://docs.openvino.ai/2026/model-server/ovms_what_is_openvino_model_server.html" },
-            { text: "Scenescape", url: "https://github.com/open-edge-platform/scenescape" },
-            { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.1/ai-libraries.html"},
-            { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.1/ai-suite-metro.html"}
-          ]
-        },
-        {
-          when: {
-            SDK: "OEP_GENAI",
-            OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
-          },
-          links: [
-            { text: "Audio Analyzer", url: "https://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/audio-analyzer/index.html" },
-            { text: "Document Ingestion - pgvector", url: "https://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/pgvector/index.html" },
-            { text: "Multimodal Embedding Serving", url: "https://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/multimodal-embedding-serving/index.html" },
-            { text: "Visual Data Preparation For Retrieval", url: "https://github.com/open-edge-platform/edge-ai-libraries/blob/release-2026.1.0/microservices/visual-data-preparation-for-retrieval/vdms/docs/user-guide/Overview.md" },
-            { text: "VLM OpenVINO Serving", url: "https://github.com/open-edge-platform/edge-ai-libraries/blob/release-2026.1.0/microservices/vlm-openvino-serving/docs/user-guide/Overview.md" },
-            { text: "Chat Q&A", url: "http://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/chat-question-and-answer/index.html" },
-            { text: "Chat Q&A Core", url: "http://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/chat-question-and-answer-core/index.html" },
-            { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.1/ai-libraries.html"},
-            { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.1/ai-suite-metro.html"}
-          ]
-        },
-        {
-          when: {
-            SDK: "VISUAL_AI_DEMO",
-            OP_SYSTEM: "UBUNTU",
-            VERSION: "2026.1"
-          },
-          links: [
-            { text: "DL Streamer", url: "http://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/dl-streamer/index.html" },
-            { text: "DL Streamer Pipeline Server", url: "https://docs.openedgeplatform.intel.com/2026.1/edge-ai-libraries/dlstreamer-pipeline-server/index.html" },
-            { text: "Edge AI Libraries", url: "https://docs.openedgeplatform.intel.com/2026.1/ai-libraries.html"},
-            { text: "Metro AI Suite", url: "https://docs.openedgeplatform.intel.com/2026.1/ai-suite-metro.html"}
           ]
         },
         {
@@ -647,16 +678,6 @@ const CONFIG = {
     }
   ]
 };
-
-// RC1 uses the current installer and documentation rules, with RC1-pinned images.
-const rc1Version = "2026.3.0-rc1";
-for (const output of CONFIG.outputs) {
-  const latestRules = output.rules.filter((rule) => rule.when.VERSION === "latest");
-  output.rules.push(...latestRules.map((rule) => ({
-    ...rule,
-    when: { ...rule.when, VERSION: rc1Version }
-  })));
-}
 
 // --- small helpers ---
 const $ = (sel, root = document) => root.querySelector(sel);

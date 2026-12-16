@@ -14,7 +14,7 @@ For detailed information, see the [Introduction](./docs/ecat_intro.md).
 License
 -------
 
-LGPL v2.1
+APACHE 2.0
 
 Dependencies
 ------------
