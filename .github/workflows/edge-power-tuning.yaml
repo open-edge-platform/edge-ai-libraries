@@ -68,17 +68,8 @@ jobs:
       - name: Check package
         run: make check-deb
 
-      - name: Install VM test dependencies
-        run: sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Package lifecycle test (VM)
-        run: make test-vm
+      - name: Package lifecycle test (container)
+        run: make test-container
 
       - name: Generate checksums
         id: checksums

@@ -34,7 +34,7 @@ NFPM_VERSION := 2.49.0
 NFPM_SHA256  := 2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7
 NFPM_BIN     := build/nfpm/nfpm
 
-.PHONY: help build-deps lint build-lpmd download-nfpm build-deb check-deb test-package test-vm clean
+.PHONY: help build-deps lint build-lpmd download-nfpm build-deb check-deb test-package test-container clean
 
 help:
 	@echo "Targets:"
@@ -46,7 +46,7 @@ help:
 	@echo "                 Release build: make build-deb PKG_VERSION=$(VERSION)"
 	@echo "  check-deb      lintian-check the .deb in dist/"
 	@echo "  test-package   Test of the .deb (run as root)"
-	@echo "  test-vm        Test of the .deb in a throwaway KVM VM"
+	@echo "  test-container Test of the .deb in a throwaway ubuntu24.04 container"
 	@echo "  clean          Remove build/, dist/ and $(LPMD_SRC)/"
 
 build-deps:
@@ -130,8 +130,8 @@ test-package:
 	fi
 	tests/package/lifecycle.sh dist/*.deb
 
-test-vm:
-	tests/vm/run.sh dist/*.deb
+test-container:
+	tests/container/run.sh dist/*.deb
 
 clean:
 	rm -rf build dist $(LPMD_SRC)
