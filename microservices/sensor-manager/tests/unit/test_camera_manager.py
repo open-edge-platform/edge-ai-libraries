@@ -6,7 +6,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.core.camera_manager import CameraManager, CameraNotFoundError
+from src.core.camera_manager import (
+    CameraManager,
+    CameraNotFoundError,
+    CredentialsNotAvailableError,
+    build_authenticated_rtsp_url,
+)
 from src.core.internal_types import (
     InternalCamera,
     InternalCameraProfileInfo,
@@ -39,12 +44,22 @@ def _usb(device_id="usb-camera-cam-0", path="/dev/video0"):
 
 
 def _net(device_id=NET_ID, profiles=None):
+    profiles = profiles or []
     return InternalCamera(
         device_id=device_id,
         device_name="ONVIF Camera 192.168.1.100",
         device_type=InternalCameraType.NETWORK,
-        details=InternalNetworkCameraDetails(ip="192.168.1.100", port=80, profiles=profiles or []),
+        details=InternalNetworkCameraDetails(
+            ip="192.168.1.100",
+            port=80,
+            profiles=profiles,
+            best_profile=profiles[0] if profiles else None,
+        ),
     )
+
+
+MAIN = InternalCameraProfileInfo(name="Main", rtsp_url="rtsp://192.168.1.100:554/main")
+SUB = InternalCameraProfileInfo(name="Sub", rtsp_url="rtsp://192.168.1.100:554/sub?x=1")
 
 
 @pytest.fixture
@@ -179,3 +194,79 @@ def test_load_camera_profiles_propagates_errors(manager, onvif_discovery):
 
     with pytest.raises(ConnectionError):
         manager.load_camera_profiles(NET_ID, "admin", "secret")
+
+
+def _authorize(manager, onvif_discovery):
+    onvif_discovery.discover_cameras.return_value = [_net()]
+    onvif_discovery.load_camera_profiles.return_value = _net(profiles=[MAIN, SUB])
+    manager.load_camera_profiles(NET_ID, "admin", "secret")
+
+
+def test_authenticated_rtsp_url_uses_stored_credentials(manager, onvif_discovery):
+    _authorize(manager, onvif_discovery)
+
+    assert manager.get_authenticated_rtsp_url(NET_ID) == (
+        "Main",
+        "rtsp://admin:secret@192.168.1.100:554/main",
+    )
+    assert manager.get_authenticated_rtsp_url(NET_ID, "Sub") == (
+        "Sub",
+        "rtsp://admin:secret@192.168.1.100:554/sub?x=1",
+    )
+
+
+def test_failed_profile_load_keeps_previous_credentials(manager, onvif_discovery):
+    _authorize(manager, onvif_discovery)
+    onvif_discovery.load_camera_profiles.side_effect = ConnectionError("down")
+
+    with pytest.raises(ConnectionError):
+        manager.load_camera_profiles(NET_ID, "admin", "wrong")
+
+    assert manager.get_authenticated_rtsp_url(NET_ID)[1].startswith("rtsp://admin:secret@")
+
+
+def test_authenticated_rtsp_url_requires_loaded_profiles(manager, onvif_discovery):
+    onvif_discovery.discover_cameras.return_value = [_net()]
+    onvif_discovery.load_camera_profiles.side_effect = ConnectionError("down")
+    with pytest.raises(ConnectionError):
+        manager.load_camera_profiles(NET_ID, "admin", "secret")
+
+    with pytest.raises(CredentialsNotAvailableError):
+        manager.get_authenticated_rtsp_url(NET_ID)
+
+
+def test_credentials_dropped_when_camera_disappears(manager, onvif_discovery):
+    _authorize(manager, onvif_discovery)
+    onvif_discovery.discover_cameras.return_value = []
+    manager.discover_network_cameras()
+    onvif_discovery.discover_cameras.return_value = [_net()]
+
+    with pytest.raises(CredentialsNotAvailableError):
+        manager.get_authenticated_rtsp_url(NET_ID)
+
+
+@pytest.mark.parametrize(
+    ("camera_id", "profile", "error"),
+    [
+        (GIGE_ID, None, ValueError),
+        ("network-camera-10.0.0.1-80", None, CameraNotFoundError),
+        (NET_ID, "Missing", CameraNotFoundError),
+    ],
+)
+def test_authenticated_rtsp_url_errors(manager, onvif_discovery, camera_id, profile, error):
+    _authorize(manager, onvif_discovery)
+
+    with pytest.raises(error):
+        manager.get_authenticated_rtsp_url(camera_id, profile)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("rtsp://10.0.0.1/s", "rtsp://us%40er:p%3A%2F%40%20w@10.0.0.1/s"),
+        ("rtsp://old:creds@10.0.0.1:554/s?a=b", "rtsp://us%40er:p%3A%2F%40%20w@10.0.0.1:554/s?a=b"),
+        ("rtsp://[fe80::1]:554/s", "rtsp://us%40er:p%3A%2F%40%20w@[fe80::1]:554/s"),
+    ],
+)
+def test_build_authenticated_rtsp_url(url, expected):
+    assert build_authenticated_rtsp_url(url, "us@er", "p:/@ w") == expected

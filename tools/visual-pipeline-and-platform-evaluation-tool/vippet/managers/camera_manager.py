@@ -4,17 +4,18 @@
 """
 CameraManager: client of the sensor-manager microservice.
 
-Camera discovery (USB, ONVIF and GigE Vision) and ONVIF profile loading are performed by
-sensor-manager. This manager caches the last known camera list for lookups
-done while building pipelines, and keeps ONVIF credentials supplied by the
-user in memory only, so they can be injected into ``rtspsrc`` elements.
+Camera discovery (USB, ONVIF and GigE Vision), ONVIF profile loading and
+storage of ONVIF credentials are performed by sensor-manager. This manager
+caches the last known camera list for lookups done while building pipelines
+and fetches the credentials from sensor-manager on demand, so they can be
+injected into ``rtspsrc`` elements. Credentials are never cached here.
 """
 
 import logging
 import os
 import threading
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
@@ -164,8 +165,6 @@ class CameraManager:
         self._initialized = True
 
         self._cameras: List[InternalCamera] = []
-        # camera_id -> (username, password); kept in memory only.
-        self._credentials: Dict[str, Tuple[str, str]] = {}
         self._cache_lock = threading.Lock()
         # Overridable in tests with httpx.MockTransport.
         self._transport: Optional[httpx.BaseTransport] = None
@@ -177,13 +176,6 @@ class CameraManager:
             transport=self._transport,
         ) as client:
             return client.request(method, path, **kwargs)
-
-    def _apply_credentials(self, camera: InternalCamera) -> InternalCamera:
-        if isinstance(camera.details, InternalNetworkCameraDetails):
-            credentials = self._credentials.get(camera.device_id)
-            if credentials is not None:
-                camera.details.username, camera.details.password = credentials
-        return camera
 
     def discover_all_cameras(self) -> List[InternalCamera]:
         """Fetch all cameras from sensor-manager and refresh the cache.
@@ -200,13 +192,7 @@ class CameraManager:
                 return list(self._cameras)
 
         with self._cache_lock:
-            present = {camera.device_id for camera in cameras}
-            self._credentials = {
-                camera_id: creds
-                for camera_id, creds in self._credentials.items()
-                if camera_id in present
-            }
-            self._cameras = [self._apply_credentials(camera) for camera in cameras]
+            self._cameras = cameras
             logger.debug(f"Discovered {len(self._cameras)} camera(s)")
             return list(self._cameras)
 
@@ -237,7 +223,7 @@ class CameraManager:
     def get_network_camera_details_by_rtsp_url(
         self, rtsp_url: str
     ) -> Optional[InternalNetworkCameraDetails]:
-        """Get cached network camera details (with credentials) owning a profile with this RTSP URL."""
+        """Get cached network camera details owning a profile with this RTSP URL."""
         if not rtsp_url:
             return None
         normalized = rtsp_url.strip()
@@ -285,7 +271,7 @@ class CameraManager:
     def load_camera_profiles(
         self, camera_id: str, username: str, password: str
     ) -> InternalCamera:
-        """Load ONVIF profiles through sensor-manager and remember the credentials.
+        """Load ONVIF profiles through sensor-manager, which also stores the credentials.
 
         Raises:
             CameraServiceError: sensor-manager rejected the request or is unreachable.
@@ -312,8 +298,6 @@ class CameraManager:
             ) from None
 
         with self._cache_lock:
-            self._credentials[camera_id] = (username, password)
-            self._apply_credentials(camera)
             for i, cached in enumerate(self._cameras):
                 if cached.device_id == camera_id:
                     self._cameras[i] = camera
@@ -323,3 +307,77 @@ class CameraManager:
 
         logger.debug(f"Loaded profiles for camera {camera_id}")
         return camera
+
+    def _find_profile(self, rtsp_url: str) -> Optional[Tuple[str, str]]:
+        """Return ``(camera_id, profile name)`` of the cached profile with this RTSP URL."""
+        with self._cache_lock:
+            return next(
+                (
+                    (camera.device_id, profile.name)
+                    for camera in self._cameras
+                    if isinstance(camera.details, InternalNetworkCameraDetails)
+                    for profile in camera.details.profiles
+                    if profile.rtsp_url == rtsp_url
+                ),
+                None,
+            )
+
+    def get_rtsp_credentials(self, rtsp_url: str) -> Optional[Tuple[str, str]]:
+        """Get ``(username, password)`` for an RTSP URL of a cached ONVIF camera profile.
+
+        The credentials are fetched from sensor-manager, which keeps them after
+        ``load_camera_profiles()`` for as long as the camera stays discovered.
+
+        The camera cache is refreshed once if the URL is not found in it.
+
+        Returns:
+            None if the URL does not belong to a discovered camera profile.
+
+        Raises:
+            CameraServiceError: sensor-manager has no credentials for the camera
+                (for example after it was restarted) or is unreachable.
+        """
+        if not rtsp_url:
+            return None
+        normalized = rtsp_url.strip()
+        match = self._find_profile(normalized)
+        if match is None:
+            # The cache is empty after a restart until cameras are listed again.
+            self.discover_all_cameras()
+            match = self._find_profile(normalized)
+        if match is None:
+            return None
+        camera_id, profile_name = match
+
+        try:
+            response = self._request(
+                "GET",
+                f"/sensors/{quote(camera_id, safe='')}/rtsp-url",
+                params={"profile": profile_name},
+            )
+        except httpx.HTTPError as e:
+            logger.error(f"Failed to contact sensor-manager: {e}")
+            raise CameraServiceError(500, "Camera service unavailable") from None
+
+        if response.status_code in (404, 409):
+            raise CameraServiceError(
+                response.status_code,
+                f"Camera '{camera_id}' is not authorized; "
+                "authorize it again on the Cameras page",
+            )
+        if response.status_code != 200:
+            raise CameraServiceError(response.status_code, _error_detail(response))
+
+        try:
+            authenticated_url = response.json()["rtsp_url"]
+            if not isinstance(authenticated_url, str):
+                raise TypeError("rtsp_url is not a string")
+            parts = urlsplit(authenticated_url)
+        except (KeyError, TypeError, ValueError):
+            logger.error("Invalid RTSP URL response from sensor-manager")
+            raise CameraServiceError(
+                500, "Invalid response from camera service"
+            ) from None
+        if parts.username is None:
+            return None
+        return unquote(parts.username), unquote(parts.password or "")

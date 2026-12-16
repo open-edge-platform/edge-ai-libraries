@@ -2,13 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
-from typing import Annotated, List
+from typing import Annotated, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 import src.api.schemas as schemas
-from src.core.camera_manager import CameraManager, CameraNotFoundError
+from src.core.camera_manager import (
+    CameraManager,
+    CameraNotFoundError,
+    CredentialsNotAvailableError,
+)
 from src.core.internal_types import (
     InternalCamera,
     InternalCameraProfileInfo,
@@ -111,8 +115,9 @@ def load_sensor_profiles(
 ):
     """
     Connect to an ONVIF network camera with the supplied credentials, read its media
-    profiles and select the best one. Credentials are used only for this request and
-    are never stored or returned by the service.
+    profiles and select the best one. On success the credentials are kept in memory for
+    as long as the camera stays discovered, so that `GET /sensors/{sensor_id}/rtsp-url`
+    can return authenticated RTSP URLs. They are never written to disk or logged.
     """
     try:
         camera = manager.load_camera_profiles(
@@ -135,6 +140,54 @@ def load_sensor_profiles(
         ) from None
 
     return schemas.CameraAuthResponse(camera=_internal_camera_to_api(camera))
+
+
+@router.get(
+    "/{sensor_id}/rtsp-url",
+    operation_id="get_sensor_rtsp_url",
+    response_model=schemas.AuthenticatedRtspUrlResponse,
+    summary="Get the authenticated RTSP URL of a network sensor profile",
+    responses={
+        400: {"model": schemas.MessageResponse, "description": "Not a network sensor."},
+        404: {"model": schemas.MessageResponse, "description": "Sensor or profile not found."},
+        409: {"model": schemas.MessageResponse, "description": "Profiles were not loaded."},
+        500: {"model": schemas.MessageResponse},
+    },
+)
+def get_sensor_rtsp_url(
+    sensor_id: SensorId,
+    manager: Manager,
+    response: Response,
+    profile: Annotated[
+        Optional[str],
+        Query(
+            max_length=schemas.PROFILE_NAME_MAX_LENGTH,
+            description="ONVIF profile name; the best profile is used when omitted.",
+        ),
+    ] = None,
+):
+    """
+    Return the RTSP URL of an ONVIF profile with the credentials stored by
+    `POST /sensors/{sensor_id}/profiles` embedded as percent-encoded `user:password@`.
+    The response contains a secret: it is never cached (`Cache-Control: no-store`) and the
+    service must not be exposed to untrusted networks.
+    """
+    try:
+        profile_name, rtsp_url = manager.get_authenticated_rtsp_url(sensor_id, profile)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    except CredentialsNotAvailableError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    except CameraNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except Exception:
+        logger.error(f"Failed to get RTSP URL for sensor {sensor_id}", exc_info=True)
+        raise HTTPException(
+            status_code=500, detail="Unexpected error when getting RTSP URL"
+        ) from None
+
+    response.headers["Cache-Control"] = "no-store"
+    return schemas.AuthenticatedRtspUrlResponse(profile=profile_name, rtsp_url=rtsp_url)
 
 
 def _internal_profile_to_api(profile: InternalCameraProfileInfo) -> schemas.CameraProfileInfo:

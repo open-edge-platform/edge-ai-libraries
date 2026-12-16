@@ -39,6 +39,13 @@ REST API.
    > Avoid putting real passwords in your shell history. For example, read them from a file or an
    > environment variable.
 
+   On success, the credentials are kept in memory and the RTSP URL of the best profile (or of the
+   profile given with `?profile=<name>`) can be read with the credentials embedded:
+
+   ```bash
+   curl http://localhost:8090/api/v1/sensors/network-camera-192.168.1.100-80/rtsp-url
+   ```
+
 5. Stop the service:
 
    ```bash
@@ -63,8 +70,8 @@ REST API.
 - ONVIF WS-Discovery sends a UDP multicast probe to `239.255.255.250:3702` and receives unicast
   replies, which do not pass Docker's bridge NAT. The container therefore uses
   `network_mode: host`, so the API is reachable on all host interfaces on `SENSOR_MANAGER_PORT`.
-  The API has no authentication: restrict access with a firewall, or set `SENSOR_MANAGER_HOST`
-  to a specific address.
+  The API has no authentication and `GET /sensors/{sensor_id}/rtsp-url` returns stored camera
+  credentials: restrict access with a firewall, or set `SENSOR_MANAGER_HOST` to a specific address.
 - GigE Vision discovery broadcasts a GVCP discovery command to UDP port `3956` on all host
   interfaces and also requires host networking.
 - Containers on a bridge network reach the service through the host gateway, for example with
