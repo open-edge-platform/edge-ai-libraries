@@ -45,14 +45,21 @@ wait_for_boot() {
 
 # ---- build and start container ---------------------------------------------
 echo "=== Building test image"
-docker build -q -t "$IMAGE" "$(dirname "$0")" >/dev/null
+docker build -t "$IMAGE" "$(dirname "$0")"
 
 echo "=== Starting container"
 # SYS_ADMIN + unconfined AppArmor only to remount the private cgroup tree rw
-docker run -d --name "$CONTAINER" --cgroupns=private \
-	--cap-add SYS_ADMIN --security-opt apparmor=unconfined \
-	--tmpfs /run:exec --tmpfs /run/lock --tmpfs /tmp:exec \
+docker run \
+	-d \
+	--name "$CONTAINER" \
+	--cgroupns=private \
+	--cap-add SYS_ADMIN \
+	--security-opt apparmor=unconfined \
+	--tmpfs /run:exec \
+	--tmpfs /run/lock \
+	--tmpfs /tmp:exec \
 	"$IMAGE" >/dev/null
+	
 wait_for_boot
 
 # ---- lifecycle test inside the container -----------------------------------
