@@ -47,7 +47,7 @@ retrieve: query -> document fusion or media search -> optional reranking -> chun
 ## Quick Start
 
 This is the minimal path to a running engine and a first retrieval; the
-[Get Started guide](docs/user-guide/get-start.md) walks through the same with a sample
+[Get Started guide](docs/user-guide/get-started.md) walks through the same with a sample
 file. To ingest more kinds of files, follow
 [How to ingest multimodal data](docs/user-guide/how-to-guides/how-to-ingest-mm-data.md).
 
@@ -135,7 +135,7 @@ Each content type needs its models prepared and a source configured for it; see
 
 ## Learn More
 
-- [Get Started guide](docs/user-guide/get-start.md) — deploy, ingest a sample file and
+- [Get Started guide](docs/user-guide/get-started.md) — deploy, ingest a sample file and
   retrieve it.
 - [How to ingest multimodal data](docs/user-guide/how-to-guides/how-to-ingest-mm-data.md) —
   PDFs, images, videos, audio, OKF, status checks and media reranking.

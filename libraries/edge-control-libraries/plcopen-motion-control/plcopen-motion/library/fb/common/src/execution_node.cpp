@@ -196,6 +196,7 @@ void ExecutionNode::reset()
   command_aborted_     = mcFALSE;
   error_               = mcFALSE;
   error_id_            = mcErrorCodeGood;
+  node_active_time_    = 0;
 
   start_pos_             = 0;
   end_pos_               = 0;
@@ -485,6 +486,16 @@ mcLREAL ExecutionNode::getVelocity()
 void ExecutionNode::getCommands(mcLREAL* pos_cmd, mcLREAL* vel_cmd,
                                 mcLREAL* acc_cmd)
 {
+  if (stopping_on_error_ == mcTRUE)
+  {
+    pos_cmd_ = pos_tmp_;
+    vel_cmd_ = vel_tmp_;
+    acc_cmd_ = acc_tmp_;
+    *pos_cmd = pos_cmd_;
+    *vel_cmd = vel_cmd_;
+    *acc_cmd = acc_cmd_;
+    return;
+  }
   switch (motion_mode_)
   {
     case mcMoveSupMode:
@@ -561,6 +572,21 @@ mcBOOL ExecutionNode::isError()
 mcBOOL ExecutionNode::isStoppingOnError() const
 {
   return stopping_on_error_;
+}
+
+MC_ERROR_CODE ExecutionNode::getFailedStopError() const
+{
+  return stopping_on_error_ == mcTRUE && active_ == mcFALSE ? error_id_ :
+                                                              mcErrorCodeGood;
+}
+
+void ExecutionNode::getLastCommandState(mcLREAL& position, mcLREAL& velocity,
+                                        mcLREAL& acceleration) const
+{
+  const bool first_sample = node_active_time_ == 0;
+  position                = first_sample ? start_pos_ : pos_cmd_;
+  velocity                = first_sample ? start_vel_ : vel_cmd_;
+  acceleration            = first_sample ? start_acc_ : acc_tmp_;
 }
 
 mcBOOL ExecutionNode::isGearSynchronized() const
@@ -744,7 +770,7 @@ void ExecutionNode::onExecution(mcLREAL master_ref_pos, mcLREAL master_ref_vel)
   {
     if (fb_->isError() != mcFALSE)
     {
-      startGearInPosErrorStop(fb_->getErrorID());
+      startErrorStop(fb_->getErrorID());
       return;
     }
     // Sample at slave execution time, not from the previous FB cycle.
@@ -753,6 +779,10 @@ void ExecutionNode::onExecution(mcLREAL master_ref_pos, mcLREAL master_ref_vel)
       last_master_ref_acc_ = master_ref_acc;
   }
   node_active_time_ += node_delta_time_;
+  const bool first_sample = node_active_time_ <= node_delta_time_;
+  const mcLREAL last_pos  = first_sample ? start_pos_ : pos_cmd_;
+  const mcLREAL last_vel  = first_sample ? start_vel_ : vel_cmd_;
+  const mcLREAL last_acc  = first_sample ? start_acc_ : acc_tmp_;
   // Replan trajectory
   if (need_plan_ == mcTRUE)
   {
@@ -774,10 +804,19 @@ void ExecutionNode::onExecution(mcLREAL master_ref_pos, mcLREAL master_ref_vel)
     {
       if (motion_mode_ == mcGearInPosMode)
       {
-        startGearInPosErrorStop(res);
+        startErrorStop(res);
+        return;
+      }
+      if (planner_.getType() == mcRuckig)
+      {
+        pos_cmd_ = last_pos;
+        vel_cmd_ = last_vel;
+        acc_cmd_ = last_acc;
+        startErrorStop(res);
         return;
       }
       onError(res);
+      return;
     }
   }
 
@@ -788,6 +827,15 @@ void ExecutionNode::onExecution(mcLREAL master_ref_pos, mcLREAL master_ref_vel)
   else
     error_id_ = planner_.onExecution(node_active_time_, &pos_tmp_, &vel_tmp_,
                                      &acc_tmp_);
+
+  if (planner_.getType() == mcRuckig && error_id_ != mcErrorCodeGood)
+  {
+    pos_cmd_ = last_pos;
+    vel_cmd_ = last_vel;
+    acc_cmd_ = last_acc;
+    startErrorStop(error_id_);
+    return;
+  }
 
   DEBUG_PRINT("ExecutionNode::onExecution: pos: %f, vel: %f, acc: %f\n",
               pos_tmp_, vel_tmp_, acc_tmp_);
@@ -837,7 +885,7 @@ void ExecutionNode::onExecution(mcLREAL master_ref_pos, mcLREAL master_ref_vel)
       error_id_ = mcErrorCodeSlaveExceedLimit;
     if (error_id_ != mcErrorCodeGood)
     {
-      startGearInPosErrorStop(error_id_);
+      startErrorStop(error_id_);
       return;
     }
     last_master_ref_acc_ = master_ref_acc;
@@ -861,7 +909,7 @@ void ExecutionNode::onExecution(mcLREAL master_ref_pos, mcLREAL master_ref_vel)
     fb_->syncStatus(done_, busy_, active_, command_aborted_, error_, error_id_);
 }
 
-void ExecutionNode::startGearInPosErrorStop(MC_ERROR_CODE error_code)
+void ExecutionNode::startErrorStop(MC_ERROR_CODE error_code)
 {
   stopping_on_error_ = mcTRUE;
   error_             = mcTRUE;
@@ -884,7 +932,7 @@ void ExecutionNode::runErrorStop()
       node_delta_time_, &pos_tmp_, &vel_tmp_, &acc_tmp_);
   if (result != mcErrorCodeGood)
   {
-    DEBUG_PRINT("GearInPos controlled stop failed: %d\n", result);
+    DEBUG_PRINT("Controlled error stop failed: %d\n", result);
     onError(result);
     return;
   }
@@ -955,6 +1003,8 @@ void ExecutionNode::onDone(MC_AXIS_STATES* current_state)
 
 void ExecutionNode::onCommandAborted()
 {
+  if (stopping_on_error_ == mcTRUE && error_ == mcTRUE)
+    return;
   // Done ends finite motions, but velocity-mode completion only ends the ramp.
   if (done_ == mcTRUE && motion_mode_ != mcMoveVelocityMode &&
       motion_mode_ != mcSyncOutMode &&

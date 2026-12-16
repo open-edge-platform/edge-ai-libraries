@@ -1,6 +1,6 @@
 Set-StrictMode -Version 2.0
 
-function EnsureDiskSpace {
+function EnsureDiskSize {
     param(
         [string]$Drive = $env:SystemDrive,
         [double]$MinimumGigabytes = 1
