@@ -50,9 +50,10 @@ def test_summary_contract(testdata, shared_summary, summary_payload):
 
 
 def test_search_contract(testdata, api, execution_setup, shared_search_ingest):
-    status = api.search_video_embedding(execution_setup, testdata["PAYLOAD"])
+    status, query_id = api.search_video_embedding(execution_setup, testdata["PAYLOAD"])
     assert status == testdata["EXPECTED_RESULT"], f"Search query returned HTTP {status}"
-    videos = api.wait_for_video_in_search_results(execution_setup, shared_search_ingest)
+    assert query_id, "Search response did not include a queryId"
+    videos = api.wait_for_video_in_search_results(execution_setup, query_id, shared_search_ingest)
     assert shared_search_ingest in videos
 
 

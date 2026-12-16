@@ -204,9 +204,9 @@ def shared_search_ingest(vss_ready, api, execution_setup, uploaded_video):
     status = api.embedding_video_file(execution_setup, uploaded_video)
     assert status in (200, 201, 202), f"Embedding creation for {uploaded_video} returned HTTP {status}"
     # GET /search lists results of earlier queries, so one query is needed to surface the video.
-    query_status = api.search_video_embedding(execution_setup, {"query": "car"})
-    assert query_status == 201, f"Initial search query returned HTTP {query_status}"
-    api.wait_for_video_in_search_results(execution_setup, uploaded_video, timeout=120)
+    query_status, query_id = api.search_video_embedding(execution_setup, {"query": "car"})
+    assert query_status == 201 and query_id, f"Initial search query returned HTTP {query_status}, queryId={query_id}"
+    api.wait_for_video_in_search_results(execution_setup, query_id, uploaded_video, timeout=120)
     return uploaded_video
 
 

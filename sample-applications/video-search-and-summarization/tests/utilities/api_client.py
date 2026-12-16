@@ -122,30 +122,38 @@ class APIClient:
         return response.status_code
 
     def search_video_embedding(self, execution_setup, payload):
+        """Submit a search query; return (status_code, queryId or None)."""
         response = self.post(url=self.endpoint(execution_setup, "SEARCH"), request_payload=payload)
-        return response.status_code
+        try:
+            query_id = response.json().get("queryId")
+        except (ValueError, AttributeError):
+            query_id = None
+        return response.status_code, query_id
 
-    def get_searched_video(self, execution_setup):
-        response = self.get(url=self.endpoint(execution_setup, "SEARCH"))
+    def get_search_query(self, execution_setup, query_id):
+        response = self.get(url=self.endpoint(execution_setup, "SEARCH") + f"/{query_id}")
         if response.status_code != 200:
-            raise APIError(f"Listing search results returned {response.status_code}: {response.text}")
-        videos = []
-        for json_response in response.json():
-            for result in json_response.get("results") or []:
-                videos.append(result.get("metadata", {}).get("video_id", ""))
-        return videos
+            raise APIError(f"Fetching search query {query_id} returned {response.status_code}: {response.text}")
+        return response.json()
 
-    def wait_for_video_in_search_results(self, execution_setup, video_id, timeout=None, poll_interval=5):
-        """Poll search results until ``video_id`` appears; fail with a clear error on timeout."""
+    def wait_for_video_in_search_results(self, execution_setup, query_id, video_id, timeout=None, poll_interval=5):
+        """Poll only ``/search/{query_id}`` until it is idle and its results contain ``video_id``."""
         timeout = timeout or SEARCH_WAIT_TIMEOUT_SEC
         must_end = time.time() + timeout
-        videos = []
+        videos, status = [], None
         while time.time() < must_end:
-            videos = self.get_searched_video(execution_setup)
-            if video_id in videos:
+            query = self.get_search_query(execution_setup, query_id)
+            status = query.get("queryStatus")
+            if status == "error":
+                raise APIError(f"Search query {query_id} failed: {query}")
+            videos = [(r.get("metadata") or {}).get("video_id", "") for r in query.get("results") or []]
+            if status == "idle" and video_id in videos:
                 return videos
             time.sleep(poll_interval)
-        raise APIError(f"Video {video_id} not found in search results after {timeout}s (saw: {sorted(set(videos))}).")
+        raise APIError(
+            f"Video {video_id} not found in results of search query {query_id} after {timeout}s "
+            f"(status={status}, saw: {sorted(set(videos))})."
+        )
 
     @staticmethod
     def _get_by_path(obj, path):
