@@ -94,6 +94,13 @@ class MetricsTests(unittest.TestCase):
     def setUp(self):
         FakePipeline.fail_after_first_text = False
 
+    def test_scrape_failure_returns_503_and_logs_cause(self):
+        with _service() as client, patch("main.generate_latest", side_effect=RuntimeError("collector broken")), \
+                self.assertLogs("main", "WARNING") as logs:
+            response = client.get("/metrics")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("collector broken", "\n".join(logs.output))
+
     def test_scrape_keeps_upload_series_and_labels_and_adds_new_families(self):
         with _service() as client:
             self.assertEqual(_post(client, "buffered").status_code, 200)

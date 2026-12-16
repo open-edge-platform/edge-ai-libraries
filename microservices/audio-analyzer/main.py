@@ -16,6 +16,7 @@ from utils.model_download_client import provision_at_startup
 from utils.openvino_runtime_validation import validate_runtime_configuration
 from utils.preload_models import preload_models
 import utils.metrics  # noqa: F401 - registers the transcription metrics
+import asyncio
 import logging
 import os
 import shutil
@@ -93,13 +94,16 @@ async def startup_event():
 
 
 @app.get("/metrics", include_in_schema=False)
-def prometheus_metrics():
+async def prometheus_metrics():
     """Expose upload and whole-service metrics without counting the scrape."""
     try:
-        return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
-    except Exception:  # noqa: BLE001 - a broken collector must not affect service operations
-        logger.warning("Prometheus exposition unavailable")
+        # Not on Starlette's worker pool: uploads waiting for the ASR lock can
+        # fill it, and scrapes must still be answered under load.
+        payload = await asyncio.to_thread(generate_latest, REGISTRY)
+    except Exception as exc:  # noqa: BLE001 - a broken collector must not affect service operations
+        logger.warning("Prometheus exposition unavailable: %s", exc)
         return Response(status_code=503)
+    return Response(content=payload, media_type=CONTENT_TYPE_LATEST)
 
 
 app.include_router(openai_router)
