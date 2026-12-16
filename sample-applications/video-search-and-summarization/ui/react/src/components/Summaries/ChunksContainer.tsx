@@ -1,7 +1,6 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 import { FC, useEffect, useState } from 'react';
-import { useHorizontalScroll } from '../../utils/horizontalScroller';
 
 import './ChunksContainer.scss';
 import { useTranslation } from 'react-i18next';
@@ -406,8 +405,6 @@ export const ChunkContainer: FC<ChunkContainer> = ({ chunkKey }) => {
 };
 
 export const ChunksContainer: FC = () => {
-  const scrollRef = useHorizontalScroll();
-
   const { t } = useTranslation();
 
   const { chunkKeys } = useAppSelector(VideoChunkSelector);
@@ -417,7 +414,7 @@ export const ChunksContainer: FC = () => {
       <section className='chunks-wrapper'>
         <h3>{t('Chunks')}</h3>
 
-        <div className='chunks-container' ref={scrollRef}>
+        <div className='chunks-container'>
           {chunkKeys.map((chunkKey) => (
             <ChunkContainer chunkKey={chunkKey} key={chunkKey} />
           ))}

@@ -20,11 +20,6 @@ vi.mock('react-markdown', () => ({
   default: ({ children }: { children: string }) => <div>{children}</div>,
 }));
 
-// Mock horizontal scroller
-vi.mock('../../utils/horizontalScroller.ts', () => ({
-  useHorizontalScroll: () => ({ current: null }),
-}));
-
 // Mock FramesContainer
 vi.mock('../components/Summaries/FramesContainer.tsx', () => ({
   default: ({ chunkId }: { chunkId: string }) => (
