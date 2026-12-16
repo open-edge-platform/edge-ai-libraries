@@ -44,6 +44,21 @@ describe('UISlice test suite', () => {
       expect(UIReducer(initialState, UIActions.toggleDetections()).showDetections).toBe(false);
     });
 
+    it.each([null, 'true'])('keeps detection highlights off in unified mode with saved value %s', async (saved) => {
+      vi.stubEnv('VITE_FEATURE_SEARCH', 'FEATURE_ON');
+      vi.stubEnv('VITE_FEATURE_MUX', 'SUMMARY_SEARCH');
+      if (saved !== null) localStorage.setItem(SHOW_DETECTIONS_KEY, saved);
+      vi.resetModules();
+      try {
+        const { initialState: unifiedState } = await import('../redux/ui/ui.slice');
+        expect(unifiedState.showDetections).toBe(false);
+      } finally {
+        localStorage.removeItem(SHOW_DETECTIONS_KEY);
+        vi.unstubAllEnvs();
+        vi.resetModules();
+      }
+    });
+
     it('opens the right side panel on load only when the user left it open', async () => {
       localStorage.setItem(RAIL_OPEN_KEY, 'true');
       vi.resetModules();

@@ -186,6 +186,7 @@ curl -s -X PATCH "$BASE/search/<queryId>/watch" -H 'Content-Type: application/js
 > - A high threshold can return no results. In unified mode (`--unified`), the
 >   score is a text-to-text similarity over summaries and is distributed
 >   differently from frame similarity, so choose the threshold separately.
+>   Unified search does not show detection highlights on video tiles.
 > - Live-stream hits go through the same path and are filtered the same way.
 
 ## Refetch Overrides

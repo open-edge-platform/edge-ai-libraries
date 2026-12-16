@@ -333,9 +333,11 @@ export const SearchResultsHeader: FC = () => {
   const { hasIntersections, mapDrawerOpen } = useAppSelector(geoSelector);
   const { showDetections } = useAppSelector(uiSelector);
   const [menu, setMenu] = useState<ViewMenu>(null);
-  // Older results (and other backends) carry no peak frame, so there is nothing to highlight.
+  // Caption matches can have a peak timestamp, but not a frame to highlight.
   const hasDetections = useMemo(
-    () => selectedResults.some((result) => resultDetection(result?.metadata?.best_frame_info) !== null),
+    () =>
+      searchIndexKind() !== 'captions' &&
+      selectedResults.some((result) => resultDetection(result?.metadata?.best_frame_info) !== null),
     [selectedResults],
   );
 

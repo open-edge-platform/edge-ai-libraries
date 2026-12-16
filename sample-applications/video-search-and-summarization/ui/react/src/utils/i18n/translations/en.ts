@@ -90,7 +90,7 @@ export const enTranslations = {
   no: 'No',
   searchNothingSelected: 'Create a search query',
   CreatingEmbeddings: 'Creating Embeddings',
-  EmbeddingsCreated: 'Embeddings Created',
+  EmbeddingsCreated: 'Embeddings created for this chunk summary',
   noSummariesAvailable: 'Please create a summary',
   tagsLabel: 'Filter Tags',
   tagsHelperText: 'Select tags to filter the results',

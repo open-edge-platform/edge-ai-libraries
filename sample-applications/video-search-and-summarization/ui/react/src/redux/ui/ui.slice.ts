@@ -6,6 +6,7 @@ import { RootState } from '../store';
 import { SearchAdd } from '../search/searchSlice';
 import { FEATURE_SEARCH, FEATURE_SUMMARY } from '../../config';
 import { FEATURE_STATE } from '../../utils/constant';
+import { searchIndexKind } from '../../utils/featureFlags';
 
 // Determine initial mux based on feature flags
 const getInitialMux = (): MuxFeatures => {
@@ -46,8 +47,8 @@ const readRailOpen = (): boolean => {
 
 export const SHOW_DETECTIONS_KEY = 'vss-show-detections';
 
-// On unless the user turned it off.
 const readShowDetections = (): boolean => {
+  if (searchIndexKind() === 'captions') return false;
   try {
     return localStorage.getItem(SHOW_DETECTIONS_KEY) !== 'false';
   } catch {

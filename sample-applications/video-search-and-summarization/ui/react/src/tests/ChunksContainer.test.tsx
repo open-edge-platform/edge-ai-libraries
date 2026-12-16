@@ -317,12 +317,16 @@ describe('ChunkContainer', () => {
     it('is shown in unified mode, where search queries the chunk summaries', () => {
       featureFlags.indexKind = 'captions';
       renderWithEmbeddings();
-      expect(screen.getByRole('button', { name: /Embeddings ?Created/i, hidden: true })).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Embeddings created for this chunk summary', hidden: true }),
+      ).toBeInTheDocument();
     });
 
     it('is hidden when search queries frame embeddings (dual mode)', () => {
       renderWithEmbeddings();
-      expect(screen.queryByRole('button', { name: /Embeddings ?Created/i, hidden: true })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Embeddings created for this chunk summary', hidden: true }),
+      ).not.toBeInTheDocument();
     });
   });
 

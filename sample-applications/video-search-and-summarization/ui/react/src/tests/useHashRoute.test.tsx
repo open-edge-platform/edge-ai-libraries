@@ -17,6 +17,7 @@ vi.mock('../config', () => ({
   APP_URL: 'http://localhost',
   FEATURE_SUMMARY: 'FEATURE_ON',
   FEATURE_SEARCH: 'FEATURE_ON',
+  FEATURE_MUX: 'SEARCH_SUMMARY',
   FEATURE_LIVE_STREAMS: 'FEATURE_ON',
 }));
 
