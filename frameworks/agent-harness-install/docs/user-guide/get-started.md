@@ -508,7 +508,7 @@ default exporter) are reported as ignored.
 `HETERO:GPU,CPU` or `HETERO:GPU,CPU,NPU`. The default is `GPU`; without an Intel
 GPU the installer falls back to CPU. A device you ask for that is missing on the
 host stops the install with the reason (driver, firmware or device node).
-`AUTO` is not supported: OVMS 2026.4.1 cannot load a text-generation model on it,
+`AUTO` is not supported: OVMS cannot load a text-generation model on it,
 so the installer rejects it up front.
 
 ```bash
@@ -539,7 +539,7 @@ collection.
   requests fail, and with the cap raised to 32768 a first prompt got no answer in
   15 minutes on a Core Ultra X7 358H. Use `GPU` or `CPU` with Hermes.
 - `HETERO` is an ordered list: OpenVINO tries the first device first. A list that
-  starts with `NPU` (for example `HETERO:NPU,GPU`) fails to load on OVMS 2026.4.1,
+  starts with `NPU` (for example `HETERO:NPU,GPU`) fails to load,
   because `HETERO` makes OVMS use continuous batching and the NPU compiler rejects
   its PagedAttention ops. The installer stops within seconds, prints the OVMS error
   and suggests `NPU` alone or a list with `NPU` last. With `NPU` later in the list

@@ -491,7 +491,7 @@ normalize_model_device() {
 model_device_error() {
   case "${1^^}" in
     AUTO | AUTO:*)
-      error "Model device '${1}' is not supported: OVMS 2026.4.1 cannot load a text-generation
+      error "Model device '${1}' is not supported: OVMS cannot load a text-generation
 model on AUTO (OpenVINO fails on the KV-cache element type). Use GPU, or
 HETERO:GPU,CPU to let the CPU run what the GPU cannot." ;;
   esac
@@ -1266,7 +1266,7 @@ ${errors}"
   devices="$(ovms_serving_devices "$model_name")"
   if [[ "${devices^^}" =~ HETERO:NPU ]]; then
     warn "A HETERO device that starts with NPU makes OVMS load the model with continuous batching,
-and the NPU compiler cannot build its PagedAttention ops (seen with OVMS 2026.4.1). Use
+and the NPU compiler cannot build its PagedAttention ops. Use
 --model-device NPU (stateful pipeline), or list NPU last, for example HETERO:GPU,CPU,NPU."
   elif model_device_has "$devices" NPU; then
     warn "NPU models must be channel-wise INT4 (for example OpenVINO/Qwen3-8B-int4-cw-ov) and the
