@@ -284,6 +284,16 @@ before registration. Once the serving image is available, this metadata-only
 container step needs no network/GPU access and does not reconvert weights.
 No external OVMS container or local model-directory import is used.
 
+`--model-device` (`CPU`, `GPU`, `NPU` or `HETERO:`) applies to the host-side OVMS
+container, not to the sandbox: agents reach the model only through the Inference
+Router, so the sandbox policy needs no change. The default is `GPU`, or CPU when no
+Intel GPU is found. The default Qwen3.5 model is not an NPU model; for `NPU` pass an
+NPU-ready model, for example
+`--model OpenVINO/Qwen3-8B-int4-cw-ov --model-device NPU`. Agent sessions send
+streaming requests, so prompts above the NPU prompt cap (default 8192 tokens,
+`HARNESS_NPU_MAX_PROMPT_LEN`) fail. See
+[Inference device](../get-started.md#inference-device) for the NPU and `HETERO` limits.
+
 With managed local inference, IR/OVMS are validated for the exact model,
 readiness, private network, and loopback publication. With an external backend,
 the local IR's loopback publication and advertised model are checked instead;

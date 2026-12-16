@@ -506,6 +506,12 @@ model_device_has() {
   [[ "$text" =~ (^|[^A-Z])${2}([^A-Z]|$) ]]
 }
 
+# model_device_is_explicit -- true when the device came from --model-device or
+# HARNESS_MODEL_DEVICE rather than the default.
+model_device_is_explicit() {
+  [[ -n "$HARNESS_MODEL_DEVICE_WAS_SET" || " $HARNESS_MODEL_OPTS_GIVEN " == *" device "* ]]
+}
+
 # resolve_model_device -- checks HARNESS_MODEL_DEVICE against the hardware and
 # sets HARNESS_MODEL_DEVICE_RESOLVED (done once; later calls reuse it).
 resolve_model_device() {
@@ -513,7 +519,7 @@ resolve_model_device() {
   local device explicit=0 problems=""
   device="$(normalize_model_device "$HARNESS_MODEL_DEVICE")" \
     || model_device_error "$HARNESS_MODEL_DEVICE"
-  if [[ -n "$HARNESS_MODEL_DEVICE_WAS_SET" || " $HARNESS_MODEL_OPTS_GIVEN " == *" device "* ]]; then
+  if model_device_is_explicit; then
     explicit=1
   fi
   if model_device_has "$device" GPU && [[ -z "$(intel_gpu_docker_device_args)" ]]; then
@@ -572,7 +578,7 @@ ovms_serving_devices() {
 # device it was exported for; say so when a different one was requested.
 warn_if_graph_device_differs() {
   local graph="$1" model_name="$2" current
-  [[ -n "$HARNESS_MODEL_DEVICE_WAS_SET" || " $HARNESS_MODEL_OPTS_GIVEN " == *" device "* ]] || return 0
+  model_device_is_explicit || return 0
   resolve_model_device
   current="$(grep -m1 -oE 'device: "[^"]+"' "$graph" 2>/dev/null | cut -d'"' -f2 || true)"
   [[ -z "$current" || "${current^^}" == "$HARNESS_MODEL_DEVICE_RESOLVED" ]] && return 0
@@ -1309,8 +1315,10 @@ wait_for_ovms_model_ready() {
   for _ in $(seq 1 "$tries"); do
     curl -sf "$endpoint" >/dev/null 2>&1 && return 0
     state="$(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$HARNESS_OVMS_CONTAINER" 2>/dev/null || true)"
+    # One or two restarts can recover on their own (the NPU compiler segfaulted
+    # twice on a reload, then loaded); three or more is a crash loop.
     case "$state" in
-      exited* | dead* | restarting* | *" "[1-9]*)
+      exited* | dead* | *" "[3-9] | *" "[1-9][0-9]*)
         diagnose_ovms_failure "$model_name"
         error "OpenVINO Model Server stopped while loading '${model_name}' (container state: ${state}).
 The container '${HARNESS_OVMS_CONTAINER}' was kept: see 'docker logs ${HARNESS_OVMS_CONTAINER}'." ;;

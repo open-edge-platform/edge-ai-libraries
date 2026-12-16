@@ -562,6 +562,12 @@ phase_03_libunit() {
     lib_eval 'docker() { :; }; ovms_serving_devices() { printf "HETERO:GPU,NPU"; }; [[ "$(diagnose_ovms_failure 2>&1)" != *PagedAttention* ]]'
   check_output_contains "diagnose_ovms_failure: NPU names the cw-INT4 and prompt-cap requirements" "HARNESS_NPU_MAX_PROMPT_LEN" \
     lib_eval 'docker() { :; }; ovms_serving_devices() { printf "GPU NPU"; }; diagnose_ovms_failure 2>&1'
+  check "wait_for_ovms_model_ready: a container that restarted once and then loads the model is not an error" \
+    lib_eval 'sleep() { :; }; d="$(mktemp -d)"; HARNESS_MODELS_DIR="$d"; n=0; docker() { printf "running 1"; }; curl() { n=$((n+1)); [[ $n -ge 3 ]]; }; wait_for_ovms_model_ready m; rc=$?; rm -rf "$d"; exit $rc'
+  check_fail_output_contains "wait_for_ovms_model_ready: a crash loop (3 restarts) stops the install" "stopped while loading" \
+    lib_eval 'sleep() { :; }; d="$(mktemp -d)"; HARNESS_MODELS_DIR="$d"; docker() { case "$1" in inspect) printf "running 3" ;; esac; }; curl() { return 1; }; wait_for_ovms_model_ready m'
+  check_fail_output_contains "wait_for_ovms_model_ready: an exited container stops the install" "stopped while loading" \
+    lib_eval 'sleep() { :; }; d="$(mktemp -d)"; HARNESS_MODELS_DIR="$d"; docker() { case "$1" in inspect) printf "exited 1" ;; esac; }; curl() { return 1; }; wait_for_ovms_model_ready m'
   check "ovms_model_load_failed: true when the last state change is LOADING_PRECONDITION_FAILED" \
     lib_eval 'docker() { case "$1" in inspect) printf "2026-01-01T00:00:00Z" ;; logs) printf "%s\n" "Mediapipe: m state changed to: LOADING_PRECONDITION_FAILED after handling: x" ;; esac; }; ovms_model_load_failed m'
   check_fail "ovms_model_load_failed: false once the model is AVAILABLE after an earlier failure" \
