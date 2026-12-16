@@ -41,7 +41,6 @@ verify_intel_edge_graphics_driver_build () {
 }
 
 verify_intel_edge_graphics_driver_secure_boot () {
-  return 0
   [ "$(cat /sys/module/module/parameters/sig_enforce || true)" = Y ] || 
   grep -qE '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown
 }
@@ -171,12 +170,13 @@ debian_90_start_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
   echo "@@FOCUS intel_edge_graphics_driver"
 
+  debian_90_stop_intel_edge_graphics_driver "$@" || true
   cd "$workspace"
-  debian_90_stop_intel_edge_graphics_driver "$@"
-  
+ 
   echo "@@STEP Starting HMI"
   echo "@@HIGHLIGHT $installer_name start"
   echo "@@HIGHLIGHT $installer_name stop|remove"
+
   local options=()
   if [ -r "$signing_conf" ]; then
     local line
@@ -187,11 +187,12 @@ debian_90_start_intel_edge_graphics_driver () {
       esac
     done < "$signing_conf"
   fi
+
   ensure_sudo ./install.sh --skip-build -y "${options[@]}" || {
     echo -e "${red}Failed to start HMI.${reset}" >&2
-    echo -e "${red}Did you connect the display before starting the HMI?${reset}" >&2
-    echo -e "${red}Connect the display and then use $installer_name start to${reset}" >&2
-    echo -e "${red}restart the HMI.${reset}" >&2
+    echo "Did you connect the display before starting the HMI?" >&2
+    echo "Connect the display and then use $installer_name start to" >&2
+    echo "restart the HMI." >&2
     return 3
   }
 }
