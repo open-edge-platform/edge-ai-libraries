@@ -42,7 +42,7 @@ retrieve: query -> document fusion or media search -> optional reranking -> chun
 
 ## Documentation
 
-- [Get Started](./get-start.md)
+- [Get Started](./get-started.md)
 - [System Requirements](./system-requirements.md)
 - [How to Ingest Multimodal Data](./how-to-guides/how-to-ingest-mm-data.md)
 - [How to Prepare Models](./how-to-guides/how-to-prepare-models.md)
@@ -55,7 +55,7 @@ retrieve: query -> document fusion or media search -> optional reranking -> chun
 :::{toctree}
 :hidden:
 
-./get-start.md
+./get-started.md
 ./system-requirements.md
 ./how-to-guides/how-to-ingest-mm-data.md
 ./how-to-guides/how-to-prepare-models.md
