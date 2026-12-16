@@ -533,7 +533,11 @@ collection.
   `[ERROR] Internal server error` reply, so long agent sessions can fail.
 - An exported model keeps its device. To switch an exported model to another
   device, run `./install.sh models remove <name>` and install again.
-- First load takes about 35 seconds; the installer waits up to 5 minutes.
+- First load takes about 35 seconds at the default cap; the installer waits up to
+  5 minutes. A much larger cap loads more slowly (32768 took longer than 5 minutes).
+- Hermes is not a good fit for the NPU. Its prompt is longer than the default cap, so
+  requests fail, and with the cap raised to 32768 a first prompt got no answer in
+  15 minutes on a Core Ultra X7 358H. Use `GPU` or `CPU` with Hermes.
 - `HETERO` is an ordered list: OpenVINO tries the first device first. A list that
   starts with `NPU` (for example `HETERO:NPU,GPU`) fails to load on OVMS 2026.4.1,
   because `HETERO` makes OVMS use continuous batching and the NPU compiler rejects
