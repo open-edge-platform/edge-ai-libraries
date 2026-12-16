@@ -139,7 +139,10 @@ Counting rules:
 
 - Each request is counted once. Caller-input rejections (HTTP 400 and 422,
   and the same rejections reported as an SSE error event before any audio,
-  including input with no pronounceable characters) are not counted.
+  including input with no pronounceable characters) are not counted. A
+  backend failure that the service also answers with HTTP 400 (for example
+  a model checkpoint that does not match the configured variant) counts as
+  `error`.
 - HTTP 5xx responses, audio encoding failures, and streams that fail after
   HTTP 200 (SSE error event) count as `error`. They add no generate, RTF or
   queue-wait samples; a stream that already sent audio keeps its time to
@@ -153,7 +156,8 @@ Counting rules:
   `error`; time to first audio is still recorded if the first chunk was encoded.
   In-flight cleanup is deterministic on disconnect, including when sending
   an SSE error event fails; an already-recorded service error remains an error.
-  Success is counted only after the final `[DONE]` event is sent.
+  Success is counted when the final `[DONE]` event has been sent, even if
+  the client disconnects right after it.
 - Startup warm-up is not counted.
 - Latency buckets reach 300 s (a cold iGPU can take 40-75 s per new input
   shape); RTF buckets cover 0.025-100.

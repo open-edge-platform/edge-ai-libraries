@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from fastapi import APIRouter
@@ -35,11 +36,13 @@ def list_supported_voices():
 
 
 @router.get("/metrics")
-def prometheus_metrics():
+async def prometheus_metrics():
     """Prometheus text exposition of the speech request metrics."""
     try:
-        payload, content_type = metrics.render()
-    except Exception:
-        logger.warning("TTS metrics scrape failed")
+        # Not on Starlette's worker pool: synthesis requests waiting for the
+        # inference lock can fill it, and scrapes must still be answered.
+        payload, content_type = await asyncio.to_thread(metrics.render)
+    except Exception as exc:
+        logger.warning("TTS metrics scrape failed: %s", exc)
         return Response(status_code=503)
     return Response(content=payload, headers={"Content-Type": content_type})

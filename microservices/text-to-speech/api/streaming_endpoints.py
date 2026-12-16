@@ -17,6 +17,7 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from api.error_responses import openai_error_response
+from components.tts.errors import SpeechInputError
 from dto.speech_dto import SpeechRequest
 from pipeline import Pipeline
 from utils.config_loader import config
@@ -29,10 +30,14 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+_SSE_DONE = "data: [DONE]\n\n"
+
+
 class _ClosingStreamingResponse(StreamingResponse):
-    def __init__(self, content, *, on_close, **kwargs):
+    def __init__(self, content, *, on_close, on_done=None, **kwargs):
         self._events = content
         self._on_close = on_close
+        self._on_done = on_done
         self._iteration_lock = threading.Lock()
         super().__init__(self._iterate(), **kwargs)
 
@@ -50,8 +55,18 @@ class _ClosingStreamingResponse(StreamingResponse):
             self._events.close()
 
     async def __call__(self, scope, receive, send):
+        done_body = _SSE_DONE.encode(self.charset)
+
+        async def send_and_confirm(message):
+            await send(message)
+            # Success is final once [DONE] has been written, not when the
+            # generator is next resumed: a disconnect in between closes it.
+            if self._on_done is not None and message.get("type") == "http.response.body" \
+                    and message.get("body") == done_body:
+                self._on_done()
+
         try:
-            await super().__call__(scope, receive, send)
+            await super().__call__(scope, receive, send_and_confirm)
         finally:
             # Starlette's threadpool iterator does not close its sync source
             # on disconnect. Wait for synthesis to finish before closing it.
@@ -89,10 +104,19 @@ def stream_speech(request: SpeechRequest):
 
     session_id = generate_session_id()
 
+    completed = {}
+
+    def confirm_done():
+        # Called by the response once [DONE] is sent; set only for a stream
+        # that delivered audio.
+        if "totals" in completed:
+            request_metrics.ok(*completed["totals"])
+
     def event_stream():
         # Metrics live inside the generator so a response that is never
-        # iterated cannot leak the in-flight gauge. Success is recorded only
-        # after [DONE] is sent; errors are recorded before their error event.
+        # iterated cannot leak the in-flight gauge. Success is recorded by
+        # confirm_done() after [DONE] is sent; errors are recorded before
+        # their error event.
         request_metrics.begin()
         emitted = 0
         try:
@@ -132,16 +156,17 @@ def stream_speech(request: SpeechRequest):
                 # Nothing to speak: a caller-input rejection, not counted.
                 request_metrics.reject()
                 yield f"data: {json.dumps({'error': 'Input text contains no pronounceable characters'})}\n\n"
-            yield "data: [DONE]\n\n"
             if emitted:
-                request_metrics.ok(audio_duration_s, queue_wait_s)
+                completed["totals"] = (audio_duration_s, queue_wait_s)
+            yield _SSE_DONE
         except ValueError as exc:
-            # Before any audio: the same input rejection /v1/audio/speech
-            # answers with HTTP 400, so it is not counted. After audio has
-            # been sent it is a failed stream.
-            if emitted == 0:
+            # An adapter input check before any audio is the same rejection
+            # /v1/audio/speech answers with HTTP 400, so it is not counted.
+            # Any other ValueError, or one after audio was sent, is a failure.
+            if emitted == 0 and isinstance(exc, SpeechInputError):
                 request_metrics.reject()
             else:
+                logger.exception("Streaming speech synthesis failed with a ValueError")
                 request_metrics.error()
             yield f"data: {json.dumps({'error': str(exc)})}\n\n"
         except Exception:
@@ -154,6 +179,7 @@ def stream_speech(request: SpeechRequest):
     return _ClosingStreamingResponse(
         event_stream(),
         on_close=request_metrics.cancelled,
+        on_done=confirm_done,
         media_type="text/event-stream",
         headers={
             "X-Session-ID": session_id,

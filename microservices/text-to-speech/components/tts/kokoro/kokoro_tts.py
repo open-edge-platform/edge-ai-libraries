@@ -12,6 +12,7 @@ import threading
 import numpy as np
 
 from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_matches
+from components.tts.errors import SpeechInputError
 from components.tts.text_normalizer import normalize_for_speech
 from utils.ensure_kokoro import ensure_kokoro, model_paths
 from utils.metrics import NativeSynthesis
@@ -104,13 +105,13 @@ class KokoroTTSService(BaseTTSService):
         normalized_text = self._validate_text(text)
         spoken_text = normalize_for_speech(normalized_text)
         if not spoken_text:
-            raise ValueError("Input text contains no pronounceable characters")
+            raise SpeechInputError("Input text contains no pronounceable characters")
         if spoken_text != normalized_text:
             logger.debug("[KOKORO] Normalised text for synthesis: %r -> %r", normalized_text, spoken_text)
 
         chosen_language, chosen_speaker = self._resolve_voice_request(language, speaker)
         if instructions:
-            raise ValueError("Kokoro does not support free-form voice instructions.")
+            raise SpeechInputError("Kokoro does not support free-form voice instructions.")
 
         voice = self._resolve_kokoro_voice(chosen_speaker)
         audio, sample_rate, queue_wait_s = self._synthesize_audio(spoken_text, voice)
@@ -125,10 +126,10 @@ class KokoroTTSService(BaseTTSService):
     ):
         normalized_text = self._validate_text(text)
         if not normalize_for_speech(normalized_text):
-            raise ValueError("Input text contains no pronounceable characters")
+            raise SpeechInputError("Input text contains no pronounceable characters")
         chosen_language, chosen_speaker = self._resolve_voice_request(language, speaker)
         if instructions:
-            raise ValueError("Kokoro does not support free-form voice instructions.")
+            raise SpeechInputError("Kokoro does not support free-form voice instructions.")
         voice = self._resolve_kokoro_voice(chosen_speaker)
 
         phrases = [p.strip() for p in _PHRASE_SPLIT.split(normalized_text) if p.strip()]

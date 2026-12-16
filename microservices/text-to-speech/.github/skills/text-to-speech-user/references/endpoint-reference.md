@@ -78,8 +78,8 @@ unavailable, not that synthesis is unhealthy. Series: `tts_time_to_first_audio_s
 `outcome`. Kokoro always runs on ONNX Runtime CPU, so its fixed weights are
 labelled `precision="default"` regardless of the configured `dtype`.
 Those request counters exclude caller-input rejections (400/422), client
-disconnects and startup warm-up; 5xx and streams that fail after HTTP 200
-count as `error`. For new integrations use:
+disconnects and startup warm-up; 5xx, backend failures answered with 400,
+and streams that fail after HTTP 200 count as `error`. For new integrations use:
 
 | Need | Series |
 | --- | --- |

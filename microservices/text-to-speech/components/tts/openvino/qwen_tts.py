@@ -1,6 +1,7 @@
 import threading
 
 from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_matches, normalize_model_name
+from components.tts.errors import SpeechInputError
 from components.tts.openvino import normalize_device
 from utils.ensure_model import ensure_model, openvino_precision, resolve_tts_model_source
 from utils.metrics import NativeSynthesis
@@ -42,7 +43,7 @@ class OpenVinoQwenTTSService(BaseTTSService):
 
     def _validate_custom_voice_request(self, speaker: str | None) -> None:
         if not speaker:
-            raise ValueError("Qwen custom_voice requires a speaker name.")
+            raise SpeechInputError("Qwen custom_voice requires a speaker name.")
 
         get_supported_speakers = getattr(self.model, "get_supported_speakers", None)
         if not callable(get_supported_speakers):
@@ -50,7 +51,7 @@ class OpenVinoQwenTTSService(BaseTTSService):
 
         supported_speakers = [candidate.strip() for candidate in get_supported_speakers() if candidate and candidate.strip()]
         if supported_speakers and speaker.strip().lower() not in {candidate.lower() for candidate in supported_speakers}:
-            raise ValueError(
+            raise SpeechInputError(
                 f"Unsupported voice '{speaker}'. Supported voices: {', '.join(supported_speakers)}."
             )
 
@@ -77,11 +78,11 @@ class OpenVinoQwenTTSService(BaseTTSService):
                     )
                 elif self.config.model_variant == "voice_design":
                     if chosen_speaker and chosen_speaker.strip() and chosen_speaker != self.config.default_speaker:
-                        raise ValueError(
+                        raise SpeechInputError(
                             "Qwen voice_design does not accept the voice field. Describe the desired voice in instructions instead."
                         )
                     if not instructions:
-                        raise ValueError("Qwen voice_design requires instructions describing the desired voice.")
+                        raise SpeechInputError("Qwen voice_design requires instructions describing the desired voice.")
                     wavs, sample_rate = native.call(
                         self.model.generate_voice_design,
                         text=normalized_text,

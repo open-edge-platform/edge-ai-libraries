@@ -8,6 +8,7 @@ import time
 import numpy as np
 
 from components.base_component import PipelineComponent
+from components.tts.errors import SpeechInputError
 from utils.ensure_model import get_tts_model_path, resolve_tts_model_source
 
 
@@ -106,7 +107,7 @@ class BaseTTSService(PipelineComponent, ABC):
     def _validate_text(self, text: str) -> str:
         text = text.strip() if text else ""
         if not text:
-            raise ValueError("Input text is required")
+            raise SpeechInputError("Input text is required")
         return text
 
     def _resolve_voice_request(
@@ -116,7 +117,7 @@ class BaseTTSService(PipelineComponent, ABC):
     ) -> tuple[str, str]:
         chosen_language = language or self.config.default_language
         if chosen_language.strip().lower() != self.config.default_language.strip().lower():
-            raise ValueError(
+            raise SpeechInputError(
                 f"Only {self.config.default_language} is currently supported for speech synthesis."
             )
         return self.config.default_language, speaker or self.config.default_speaker

@@ -5,6 +5,7 @@ import numpy as np
 
 from components.tts import speecht5_voices
 from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_matches, normalize_model_name
+from components.tts.errors import SpeechInputError
 from components.tts.openvino import compile_properties, normalize_device
 from components.tts.text_normalizer import normalize_for_speech
 from utils.ensure_model import ensure_model, resolve_tts_model_source
@@ -92,7 +93,7 @@ class OpenVinoSpeechT5Service(BaseTTSService):
         # words before synthesis.
         spoken_text = normalize_for_speech(normalized_text)
         if not spoken_text:
-            raise ValueError("Input text contains no pronounceable characters")
+            raise SpeechInputError("Input text contains no pronounceable characters")
         if spoken_text != normalized_text:
             logger.debug(
                 "[SPEECHT5] Normalised text for synthesis: %r -> %r",
@@ -101,11 +102,11 @@ class OpenVinoSpeechT5Service(BaseTTSService):
         chosen_language, chosen_speaker = self._resolve_voice_request(language, speaker)
 
         if chosen_language and chosen_language.lower() != self.config.default_language.lower():
-            raise ValueError(
+            raise SpeechInputError(
                 f"Only {self.config.default_language} is currently supported for speech synthesis."
             )
         if instructions:
-            raise ValueError("SpeechT5 does not support free-form voice instructions.")
+            raise SpeechInputError("SpeechT5 does not support free-form voice instructions.")
 
         voice = speecht5_voices.resolve_voice(chosen_speaker)
         speaker_embedding = self._speaker_embedding_tensor(voice.name)
