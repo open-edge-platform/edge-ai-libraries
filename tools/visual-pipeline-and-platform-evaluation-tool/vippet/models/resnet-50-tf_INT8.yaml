@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+name: resnet-50-tf_INT8
+display_name: ResNet-50 TF
+description: "ResNet-50 convolutional image classifier that assigns a whole image or a detected object region to one of the 1000 ImageNet categories, pre-quantized to INT8."
+source: pipeline-zoo-models
+hub: pipeline-zoo-models
+type: image_classification
+precisions:
+  - precision: INT8
+    model_path: pipeline-zoo-models/resnet-50-tf_INT8/resnet-50-tf_i8.xml
+    model_proc: pipeline-zoo-models/resnet-50-tf_INT8/resnet-50-tf_i8.json
+extra_model_procs:
+  - /home/dlstreamer/dlstreamer/samples/gstreamer/model_proc/public/classification-optimized.json
+unsupported_devices: ""
+download_request:
+  hub: pipeline-zoo-models
+  name: resnet-50-tf_INT8

@@ -1171,6 +1171,70 @@ class TestDefaultRecordings(unittest.TestCase):
             [{"url": "https://example.test/good.mp4", "filename": "good.mp4"}],
         )
 
+    def test_get_default_recordings_keeps_valid_hevc_options(self):
+        yaml_path = os.path.join(self.temp_dir, "rec.yaml")
+        with open(yaml_path, "w") as f:
+            f.write(
+                "- url: https://example.test/a.mp4\n"
+                "  filename: a.mp4\n"
+                "  hevc:\n"
+                "    width: 1920\n"
+                "    height: 1080\n"
+                "    framerate: 30\n"
+                "    bitrate: 2000\n"
+                "    b_frames: 0\n"
+                "    key_int_max: 60\n"
+            )
+
+        with self._patch_dirs():
+            with patch("videos.DEFAULT_RECORDINGS_FILE", yaml_path):
+                recordings = self._make_manager().get_default_recordings()
+
+        self.assertEqual(
+            recordings,
+            [
+                {
+                    "url": "https://example.test/a.mp4",
+                    "filename": "a.mp4",
+                    "hevc": {
+                        "width": 1920,
+                        "height": 1080,
+                        "framerate": 30,
+                        "bitrate": 2000,
+                        "b_frames": 0,
+                        "key_int_max": 60,
+                    },
+                }
+            ],
+        )
+
+    def test_get_default_recordings_rejects_invalid_hevc_options(self):
+        invalid_options = [
+            "hevc: fast",  # not a mapping
+            "hevc: {}",  # empty mapping
+            "hevc: {bitrate: 0}",  # below minimum
+            "hevc: {bitrate: 1.5}",  # not an integer
+            "hevc: {bitrate: true}",  # boolean is not an integer
+            "hevc: {profile: main}",  # unknown key
+            "hevc: {width: 1920}",  # width without height
+            "hevc: {b_frames: -1}",  # below minimum
+        ]
+        for options in invalid_options:
+            with self.subTest(options=options):
+                yaml_path = os.path.join(self.temp_dir, "rec.yaml")
+                with open(yaml_path, "w") as f:
+                    f.write(
+                        "- url: https://example.test/a.mp4\n"
+                        "  filename: a.mp4\n"
+                        f"  {options}\n"
+                    )
+                with self._patch_dirs():
+                    with patch("videos.DEFAULT_RECORDINGS_FILE", yaml_path):
+                        manager = self._make_manager()
+                        with self.assertLogs("videos", level="WARNING"):
+                            recordings = manager.get_default_recordings()
+                self.assertEqual(recordings, [])
+
     def test_download_default_video_skips_uploaded_filename_collision(self):
         yaml_path = os.path.join(self.temp_dir, "rec.yaml")
         with open(yaml_path, "w") as f:
@@ -1206,7 +1270,7 @@ class TestDefaultRecordings(unittest.TestCase):
                 output_path = os.path.join(self.auto_dir, output_filename)
 
                 def write_converted_file(
-                    _source: str, temp_path: str, _encoder: str
+                    _source: str, temp_path: str, _encoder: str, _options=None
                 ) -> bool:
                     with open(temp_path, "wb") as converted:
                         converted.write(b"hevc")
@@ -1848,6 +1912,72 @@ class TestConvertToHevc(unittest.TestCase):
             'filesink location="/videos/input/auto/sample_h265.mp4.partial"',
             command,
         )
+
+    def test_default_pipeline_has_no_rate_or_size_conversion(self):
+        with patch("videos.Dlsps2PipelineRunner") as mock_dlsps:
+            VideosManager._convert_to_hevc(
+                "/videos/in.mp4",
+                "/videos/out.mp4.partial",
+                "video/x-raw,format=NV12 ! vah265enc",
+            )
+        command = mock_dlsps.return_value.run.call_args.args[0]
+        self.assertIn("videoconvert ! video/x-raw,format=NV12 ! vah265enc", command)
+        for element in ("videorate", "vapostproc", "bitrate="):
+            self.assertNotIn(element, command)
+
+    def test_options_pipeline_matches_edge_benchmark_encoding(self):
+        options = {
+            "width": 1920,
+            "height": 1080,
+            "framerate": 30,
+            "bitrate": 2000,
+            "b_frames": 0,
+            "key_int_max": 60,
+        }
+        with patch("videos.Dlsps2PipelineRunner") as mock_dlsps:
+            ok = VideosManager._convert_to_hevc(
+                "/videos/in.mp4",
+                "/videos/out.mp4.partial",
+                "video/x-raw,format=NV12 ! vah265enc",
+                options,
+            )
+        self.assertTrue(ok)
+        command = mock_dlsps.return_value.run.call_args.args[0]
+        self.assertEqual(
+            command,
+            'filesrc location="/videos/in.mp4" ! decodebin3 caps=video/x-raw ! '
+            "videorate ! video/x-raw,framerate=30/1 ! vapostproc ! "
+            'capsfilter caps="video/x-raw(memory:VAMemory),pixel-aspect-ratio=1/1,'
+            'width=1920,height=1080,framerate=30/1" ! '
+            "vah265enc bitrate=2000 b-frames=0 key-int-max=60 ! h265parse ! "
+            'mp4mux ! filesink location="/videos/out.mp4.partial"',
+        )
+
+    def test_options_pipeline_sets_only_given_properties(self):
+        with patch("videos.Dlsps2PipelineRunner") as mock_dlsps:
+            VideosManager._convert_to_hevc(
+                "/videos/in.mp4",
+                "/videos/out.mp4.partial",
+                "video/x-raw,format=NV12 ! vah265enc",
+                {"bitrate": 4000},
+            )
+        command = mock_dlsps.return_value.run.call_args.args[0]
+        self.assertNotIn("videorate", command)
+        self.assertIn("vah265enc bitrate=4000 ! h265parse", command)
+        self.assertNotIn("b-frames", command)
+        self.assertNotIn("key-int-max", command)
+
+    def test_options_with_non_va_encoder_fails_without_running(self):
+        with patch("videos.Dlsps2PipelineRunner") as mock_dlsps:
+            with self.assertLogs("videos", level="ERROR"):
+                ok = VideosManager._convert_to_hevc(
+                    "/videos/in.mp4",
+                    "/videos/out.mp4.partial",
+                    "x265enc",
+                    {"bitrate": 2000},
+                )
+        self.assertFalse(ok)
+        mock_dlsps.return_value.run.assert_not_called()
 
     def test_runner_failure_removes_partial_output(self):
         with tempfile.TemporaryDirectory() as temp_dir:
