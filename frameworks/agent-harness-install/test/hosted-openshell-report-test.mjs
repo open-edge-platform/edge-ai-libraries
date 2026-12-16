@@ -99,6 +99,17 @@ function upgradeFixture() {
     version: "0.1.10", checksum: "c".repeat(64), runId: "123"};
 }
 
+test("upgrade publisher rejects upstream as an explicitly configured fork", async () => {
+  for (const forkRepository of ["example/repo", "EXAMPLE/REPO"]) {
+    const calls = [];
+    await assert.rejects(publishOpenShellUpgrade({...upgradeFixture(), forkRepository}, async (...args) => {
+      calls.push(args);
+      return [];
+    }), /must be a separate fork/);
+    assert.deepEqual(calls, []);
+  }
+});
+
 test("validated main advances across unrelated commits", async () => {
   const baseCommit = "a".repeat(40), currentCommit = "d".repeat(40);
   const calls = [];

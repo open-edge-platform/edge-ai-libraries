@@ -115,6 +115,8 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
       !/^[a-f0-9]{40}$/.test(releaseCommit) || !/^[0-9]+$/.test(runId) ||
       !Number.isInteger(retryCount) || retryCount < 0 || retryCount > MAX_STALE_ACCEPTANCE_RETRIES)
     throw Error("Invalid upgrade metadata");
+  if (input.forkRepository !== undefined && forkRepository.toLowerCase() === repository.toLowerCase())
+    throw Error("Configured upgrade repository must be a separate fork of upstream");
   const updated = candidatePins(source, version, checksum);
   const [forkOwner] = forkRepository.split("/");
   const repo = `/repos/${repository}`;
