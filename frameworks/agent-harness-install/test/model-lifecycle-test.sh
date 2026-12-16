@@ -136,6 +136,33 @@ source_roundtrip() {
   [[ "$HARNESS_HF_MODEL_REVISION" == pinned && "$HARNESS_MODEL_DOWNLOAD_REVISION" == download-pinned ]]
   [[ "$HARNESS_MODEL_CONFIG_JSON" == '{"task":"text-generation"}' ]]
 }
+source_roundtrip_keeps_device_choice() {
+  fixture
+  HARNESS_MODEL_DEVICE=NPU
+  HARNESS_MODEL_DEVICE_WAS_SET=1
+  HARNESS_NPU_MAX_PROMPT_LEN=4096
+  atomic_write_file "$(ensure_state_dir)/openshell-model-source.json" "$(openshell_model_source)"
+  HARNESS_HF_MODEL=""; HARNESS_LLM_MODEL=""
+  HARNESS_MODEL_DEVICE=GPU; HARNESS_MODEL_DEVICE_WAS_SET=""; HARNESS_NPU_MAX_PROMPT_LEN=8192
+  openshell_apply_model_defaults
+  [[ "$HARNESS_MODEL_DEVICE" == NPU && -n "$HARNESS_MODEL_DEVICE_WAS_SET" && "$HARNESS_NPU_MAX_PROMPT_LEN" == 4096 ]]
+  # An implicit default stays implicit, so the no-GPU fallback to CPU still applies.
+  fixture
+  HARNESS_MODEL_DEVICE=GPU
+  HARNESS_MODEL_DEVICE_WAS_SET=""
+  HARNESS_MODEL_OPTS_GIVEN=""
+  atomic_write_file "$(ensure_state_dir)/openshell-model-source.json" "$(openshell_model_source)"
+  HARNESS_HF_MODEL=""; HARNESS_LLM_MODEL=""; HARNESS_MODEL_DEVICE_WAS_SET=1
+  openshell_apply_model_defaults
+  [[ "$HARNESS_MODEL_DEVICE" == GPU && -z "$HARNESS_MODEL_DEVICE_WAS_SET" ]]
+  # A file saved before these fields existed still restores.
+  fixture
+  atomic_write_file "$(ensure_state_dir)/openshell-model-source.json" \
+    '{"source":"org/new-model","model":"new-model","hub":"openvino","exporter":"docker-pull","revision":"","precision":"int8","device":"CPU","config":"","type":"llm","downloadRevision":""}'
+  HARNESS_HF_MODEL=""; HARNESS_LLM_MODEL=""
+  openshell_apply_model_defaults
+  [[ "$HARNESS_MODEL_DEVICE" == CPU && "$HARNESS_LLM_MODEL" == new-model ]]
+}
 delayed_startup() {
   fixture
   profiles
@@ -566,6 +593,7 @@ SH
 printf 'TAP version 13\n'
 run_case 'model change updates all agents, restarts them and preserves token/history' switch_both
 run_case 'model source hub/exporter/revisions/config survive install reruns' source_roundtrip
+run_case 'model device choice and NPU prompt cap survive install reruns' source_roundtrip_keeps_device_choice
 run_case 'model readback waits for agent startup after sandbox phase becomes Ready' delayed_startup
 run_case 'OVMS serves only the new model while previous downloaded weights remain cached' select_served_model
 run_case 'bare Qwen3.5 model name resolves to the preconfigured OpenVINO source' qwen_alias

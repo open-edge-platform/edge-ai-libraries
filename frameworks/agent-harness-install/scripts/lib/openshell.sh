@@ -89,11 +89,15 @@ openshell_apply_model_defaults() {
 }
 
 openshell_model_source() {
+  local device_explicit=""
+  ! model_device_is_explicit || device_explicit=1
   node - "${HARNESS_HF_MODEL:-}" "${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}" \
     "$HARNESS_MODEL_HUB" "$HARNESS_OVMS_EXPORTER" "${HARNESS_HF_MODEL_REVISION:-}" \
     "$HARNESS_MODEL_PRECISION" "$HARNESS_MODEL_DEVICE" "${HARNESS_MODEL_CONFIG_JSON:-}" \
-    "${HARNESS_MODEL_TYPE:-}" "${HARNESS_MODEL_DOWNLOAD_REVISION:-}" <<'JS'
-const keys = ["source", "model", "hub", "exporter", "revision", "precision", "device", "config", "type", "downloadRevision"];
+    "${HARNESS_MODEL_TYPE:-}" "${HARNESS_MODEL_DOWNLOAD_REVISION:-}" \
+    "$device_explicit" "${HARNESS_NPU_MAX_PROMPT_LEN:-}" <<'JS'
+const keys = ["source", "model", "hub", "exporter", "revision", "precision", "device", "config", "type", "downloadRevision",
+  "deviceExplicit", "npuMaxPromptLen"];
 const s = Object.fromEntries(keys.map((k, i) => [k, process.argv[i + 2]]));
 if (s.config) s.config = JSON.stringify(JSON.parse(s.config));
 console.log(JSON.stringify(s));
@@ -108,9 +112,13 @@ openshell_restore_model_source() {
   fields="$(node - "$file" <<'JS'
 const s = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
 const keys = ["source", "model", "hub", "exporter", "revision", "precision", "device", "config", "type", "downloadRevision"];
-if (keys.some(k => typeof s[k] !== "string" || /[\x00-\x1f]/.test(s[k])) || !s.model)
+// Written by newer installers; absent from older saved files.
+const optional = ["deviceExplicit", "npuMaxPromptLen"];
+for (const k of optional) s[k] ??= "";
+if ([...keys, ...optional].some(k => typeof s[k] !== "string" || /[\x00-\x1f]/.test(s[k])) || !s.model ||
+    !/^(1)?$/.test(s.deviceExplicit) || !/^([1-9][0-9]{0,6})?$/.test(s.npuMaxPromptLen))
   throw Error("Invalid saved model source");
-console.log(keys.map(k => s[k]).join("\n") + "\nEND");
+console.log([...keys, ...optional].map(k => s[k]).join("\n") + "\nEND");
 JS
   )" || error "Could not restore saved model source: ${file}"
   local -a values
@@ -120,6 +128,8 @@ JS
   HARNESS_HF_MODEL_REVISION="${values[4]}"; HARNESS_MODEL_PRECISION="${values[5]}"
   HARNESS_MODEL_DEVICE="${values[6]}"; HARNESS_MODEL_CONFIG_JSON="${values[7]}"
   HARNESS_MODEL_TYPE="${values[8]}"; HARNESS_MODEL_DOWNLOAD_REVISION="${values[9]}"
+  HARNESS_MODEL_DEVICE_WAS_SET="${values[10]}"
+  [[ -z "${values[11]}" ]] || HARNESS_NPU_MAX_PROMPT_LEN="${values[11]}"
   export HARNESS_HF_MODEL HARNESS_LLM_MODEL HARNESS_MODEL_HUB HARNESS_OVMS_EXPORTER
   export HARNESS_HF_MODEL_REVISION HARNESS_MODEL_PRECISION HARNESS_MODEL_DEVICE
   export HARNESS_MODEL_CONFIG_JSON HARNESS_MODEL_TYPE HARNESS_MODEL_DOWNLOAD_REVISION

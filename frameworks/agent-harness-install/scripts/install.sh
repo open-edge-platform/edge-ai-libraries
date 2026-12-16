@@ -84,7 +84,8 @@ usage() {
     --model-revision <rev>             Branch, tag or commit (model-download and hf-snapshot exporters)
     --model-type <type>                Model type, e.g. llm (model-download exporter; hls needs 3d-pose|rppg|ai-ecg)
     --model-precision <int4|int8|fp16|fp32>  Weight precision (default: int8; model-download, docker-pull and export-model-py exporters)
-    --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: CPU)
+    --model-device <CPU|GPU|NPU|HETERO:…>    Target device (default: GPU, or CPU when no Intel GPU is found; HETERO takes two or three of CPU,GPU,NPU,
+                                       e.g. HETERO:GPU,CPU; docker-pull, hf-snapshot and model-download exporters)
     --help, -h                        Show this help message and exit
 
   Observability options (./install.sh observability ...):
@@ -141,6 +142,7 @@ usage() {
     HARNESS_MODEL_TYPE             Same as --model-type (default: llm for the openvino/huggingface hubs, unset otherwise)
     HARNESS_MODEL_DOWNLOAD_REVISION, HARNESS_MODEL_PRECISION, HARNESS_MODEL_DEVICE, HARNESS_MODEL_CONFIG_JSON  Same as the matching --model-* options
     HARNESS_MODEL_PLUGINS          Model Download plugins to enable (default: the hub, plus huggingface for openvino)
+    HARNESS_NPU_MAX_PROMPT_LEN     Prompt-token cap compiled into NPU models (default: 8192; fixed when the model is exported)
     GETI_HOST, GETI_TOKEN, GETI_WORKSPACE_ID  Required by --model-hub geti
     HF_TOKEN                       Hugging Face token for gated models (forwarded to the exporters)
     HARNESS_IR_SOURCE_REPO, HARNESS_IR_SOURCE_REF  Inference Router source repo/pinned commit SHA (only with HARNESS_IR_BUILD_FROM_SOURCE=1)
