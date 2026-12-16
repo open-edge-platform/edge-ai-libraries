@@ -208,7 +208,8 @@ For sandbox setup, architecture and lifecycle guidance, see
     Ollama, a URL in `--model-config` for `remote-url`, `GETI_*` for
     Geti™). `--model-type` (default `llm` for `openvino`/`huggingface`),
     `--model-revision`, `--model-precision` (default `int8`),
-    `--model-device` (default `CPU`), `--model-config`, and
+    `--model-device` (default `GPU`; CPU when no Intel GPU is found; also `NPU` and
+    `HETERO:` over CPU, GPU and NPU, see Inference device in get-started), `--model-config`, and
     `HARNESS_MODEL_PLUGINS` mirror `get_model.sh`'s own
     `--type`/`--revision`/`--precision`/`--device`/`--config-json`/`--plugins`
     flags (the matching `HARNESS_MODEL_*` environment variables work too) —

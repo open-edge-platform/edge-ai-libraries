@@ -216,7 +216,7 @@ ovms_pull_image_for() {
 # serving image -- see its comment above).
 export_model_via_docker_pull() {
   local hf_model_id="$1" model_name="${2:-${1##*/}}" out_dir pull_image target_device
-  local gpu_args group_add_args
+  local device_args
   out_dir="${HARNESS_MODELS_DIR}/${model_name}"
   # --model_name's documented effect on output placement (OVMS's own "Pull
   # mode with optimum cli" doc) has been observed not to hold on at least
@@ -232,6 +232,7 @@ export_model_via_docker_pull() {
   fi
   if [[ -n "$existing_base_path" ]]; then
     info "Model '${model_name}' is already exported."
+    warn_if_graph_device_differs "${HARNESS_MODELS_DIR}/${existing_base_path}/graph.pbtxt" "$model_name"
     ensure_chat_end_token_stops "${HARNESS_MODELS_DIR}/${existing_base_path}"
     # Re-registering unconditionally (not just when the directory first
     # appears) is cheap and idempotent (_add_model_config_entry_locked
@@ -259,17 +260,14 @@ OVMS config.json registration -- add a model_config_list entry for base_path
   # The "-py" variant bundles optimum-cli for on-the-fly conversion -- the
   # regular serving image (HARNESS_OVMS_IMAGE) doesn't carry it at runtime.
   pull_image="$(ovms_pull_image_for "$hf_model_id")"
-  target_device="CPU"
-  gpu_args="$(intel_gpu_docker_device_args)"
-  group_add_args=""
-  if [[ -n "$gpu_args" ]]; then
-    target_device="GPU"
-    # Needed alongside --device for the same reason as
-    # ensure_openvino_model_server's matching comment -- this container runs
-    # as the host user (-u "$(id -u):$(id -g)" below), but that user's own
-    # render-group membership doesn't carry over into the container unless
-    # explicitly added here too.
-    group_add_args="$(intel_gpu_docker_group_add_args)"
+  resolve_model_device
+  target_device="$HARNESS_MODEL_DEVICE_RESOLVED"
+  # --group-add rides along with --device: this container runs as the host
+  # user (-u below), whose own render-group membership doesn't carry over.
+  device_args="$(model_device_docker_args "$target_device")"
+  local -a npu_args=()
+  if [[ "$target_device" == NPU ]]; then
+    npu_args=(--max_prompt_len "$HARNESS_NPU_MAX_PROMPT_LEN")
   fi
   local -a proxy_args=()
   docker_proxy_env_args_into proxy_args
@@ -289,16 +287,20 @@ OVMS config.json registration -- add a model_config_list entry for base_path
         || warn "--model-precision is ignored for ${hf_model_id}: it is already quantized." ;;
     *) weight_args=(--weight-format "$HARNESS_MODEL_PRECISION") ;;
   esac
+  if [[ "$target_device" == NPU && ${#weight_args[@]} -gt 0 ]]; then
+    warn "NPU serving needs channel-wise INT4 weights; prefer a pre-converted OpenVINO/*-int4-cw-ov model over converting ${hf_model_id}."
+  fi
   # shellcheck disable=SC2086
   if ! spin "Pulling+converting ${hf_model_id} via ${pull_image} (--pull, target: ${target_device})" \
     docker run --rm -u "$(id -u):$(id -g)" \
       -v "${HARNESS_MODELS_DIR}:/models:rw" \
-      $gpu_args $group_add_args \
+      $device_args \
       "${proxy_args[@]}" \
       "$pull_image" --pull \
       --source_model "$hf_model_id" --model_name "$model_name" \
       --model_repository_path /models --task text_generation \
-      ${weight_args[@]+"${weight_args[@]}"} --target_device "$target_device"; then
+      ${weight_args[@]+"${weight_args[@]}"} ${npu_args[@]+"${npu_args[@]}"} \
+      --target_device "$target_device"; then
     rm -rf -- "$out_dir" "${HARNESS_MODELS_DIR:?}/${hf_model_id:?}"
     error "Pulling/converting ${hf_model_id} via ${pull_image} failed. Check network
 access to huggingface.co, and that '${pull_image}' is a published tag
@@ -451,13 +453,149 @@ HARNESS_MODEL_HUB="${HARNESS_MODEL_HUB:-openvino}"
 HARNESS_MODEL_TYPE="${HARNESS_MODEL_TYPE:-}"
 HARNESS_MODEL_DOWNLOAD_REVISION="${HARNESS_MODEL_DOWNLOAD_REVISION:-}"
 HARNESS_MODEL_PRECISION="${HARNESS_MODEL_PRECISION:-int8}"
-HARNESS_MODEL_DEVICE="${HARNESS_MODEL_DEVICE:-CPU}"
+# CPU, GPU, NPU or HETERO:<dev>,<dev>[,<dev>]. The default (GPU) falls back to
+# CPU on a host without an Intel GPU; an explicitly requested device must exist.
+HARNESS_MODEL_DEVICE_WAS_SET="${HARNESS_MODEL_DEVICE:+1}"
+HARNESS_MODEL_DEVICE="${HARNESS_MODEL_DEVICE:-GPU}"
+# The NPU plugin's own prompt limit is 1024 tokens, too small for agent prompts.
+HARNESS_NPU_MAX_PROMPT_LEN="${HARNESS_NPU_MAX_PROMPT_LEN:-8192}"
+HARNESS_MODEL_DEVICE_RESOLVED=""
 HARNESS_MODEL_CONFIG_JSON="${HARNESS_MODEL_CONFIG_JSON:-}"
 HARNESS_MODEL_PLUGINS="${HARNESS_MODEL_PLUGINS:-}"
 # Space-separated list of model options given on the command line
 # (type, device, revision, config, precision), so options an exporter ignores
 # can be reported instead of silently dropped.
 HARNESS_MODEL_OPTS_GIVEN="${HARNESS_MODEL_OPTS_GIVEN:-}"
+
+# normalize_model_device VALUE -- prints VALUE upper-cased when it is CPU, GPU,
+# NPU, or HETERO: followed by two or three distinct ones; returns 1 otherwise.
+normalize_model_device() {
+  local value="${1^^}" dev seen=","
+  local -a devices
+  case "$value" in
+    CPU | GPU | NPU) printf '%s' "$value"; return 0 ;;
+    HETERO:*) ;;
+    *) return 1 ;;
+  esac
+  IFS=',' read -r -a devices <<<"${value#HETERO:}"
+  [[ "${#devices[@]}" -ge 2 ]] || return 1
+  for dev in "${devices[@]}"; do
+    case "$dev" in CPU | GPU | NPU) ;; *) return 1 ;; esac
+    [[ "$seen" != *",${dev},"* ]] || return 1
+    seen+="${dev},"
+  done
+  printf '%s' "$value"
+}
+
+# model_device_error VALUE -- stops the install: VALUE is not a usable device.
+model_device_error() {
+  case "${1^^}" in
+    AUTO | AUTO:*)
+      error "Model device '${1}' is not supported: OVMS 2026.4.1 cannot load a text-generation
+model on AUTO (OpenVINO fails on the KV-cache element type). Use GPU, or
+HETERO:GPU,CPU to let the CPU run what the GPU cannot." ;;
+  esac
+  error "Invalid model device '${1}' (expected CPU, GPU, NPU, or
+HETERO:<device>,<device>[,<device>] built from CPU, GPU and NPU)."
+}
+
+# model_device_has TEXT DEVICE -- true when TEXT (a device string, or any text
+# listing devices) names DEVICE as a whole word.
+model_device_has() {
+  local text="${1^^}"
+  [[ "$text" =~ (^|[^A-Z])${2}([^A-Z]|$) ]]
+}
+
+# resolve_model_device -- checks HARNESS_MODEL_DEVICE against the hardware and
+# sets HARNESS_MODEL_DEVICE_RESOLVED (done once; later calls reuse it).
+resolve_model_device() {
+  [[ -z "$HARNESS_MODEL_DEVICE_RESOLVED" ]] || return 0
+  local device explicit=0 problems=""
+  device="$(normalize_model_device "$HARNESS_MODEL_DEVICE")" \
+    || model_device_error "$HARNESS_MODEL_DEVICE"
+  if [[ -n "$HARNESS_MODEL_DEVICE_WAS_SET" || " $HARNESS_MODEL_OPTS_GIVEN " == *" device "* ]]; then
+    explicit=1
+  fi
+  if model_device_has "$device" GPU && [[ -z "$(intel_gpu_docker_device_args)" ]]; then
+    problems+="
+  - GPU: no Intel render node under /dev/dri (check the i915/xe driver)."
+  fi
+  if model_device_has "$device" NPU && [[ -z "$(intel_npu_docker_device_args)" ]]; then
+    problems+="
+  - NPU: no Intel NPU node under /dev/accel (check the intel_vpu driver and NPU firmware)."
+  fi
+  if [[ -n "$problems" ]]; then
+    if [[ "$explicit" -eq 0 && "$device" == GPU ]]; then
+      info "No Intel GPU detected; using CPU. Pass --model-device to choose another device."
+      device=CPU
+    else
+      error "Model device '${device}' is not available on this host:${problems}"
+    fi
+  fi
+  HARNESS_MODEL_DEVICE_RESOLVED="$device"
+  if [[ "$device" == NPU ]]; then
+    warn "NPU: prompts above ${HARNESS_NPU_MAX_PROMPT_LEN} tokens are rejected (HTTP 400) and requests run one at a time,
+so long agent sessions or parallel tool calls can fail. Raise HARNESS_NPU_MAX_PROMPT_LEN before the export if needed.
+Check that the model suits the NPU: https://docs.openvino.ai/2025/openvino-workflow-generative/inference-with-genai/inference-with-genai-on-npu.html
+and https://huggingface.co/collections/OpenVINO/llms-optimized-for-npu"
+  fi
+}
+
+# model_device_docker_args TEXT -- the --device/--group-add args for every
+# accelerator TEXT names (GPU render nodes, NPU accel nodes), deduplicated.
+model_device_docker_args() {
+  local args="" arg seen=" " out=""
+  if model_device_has "$1" GPU; then
+    args+="$(intel_gpu_docker_device_args)$(intel_gpu_docker_group_add_args)"
+  fi
+  if model_device_has "$1" NPU; then
+    args+="$(intel_npu_docker_device_args)$(intel_npu_docker_group_add_args)"
+  fi
+  for arg in $args; do
+    case "$seen" in *" ${arg} "*) continue ;; esac
+    seen+="${arg} "
+    out+=" ${arg}"
+  done
+  printf '%s' "$out"
+}
+
+# ovms_serving_devices [MODEL_DIR_NAME] -- text naming every device the OVMS
+# container may need: GPU (always attached when present), the resolved device,
+# and each device baked into an exported graph.pbtxt (of one model if named).
+ovms_serving_devices() {
+  local graph_devices
+  graph_devices="$(grep -rhoE --include=graph.pbtxt 'device: "[^"]+"' "${HARNESS_MODELS_DIR}${1:+/$1}" 2>/dev/null || true)"
+  printf 'GPU %s %s' "$HARNESS_MODEL_DEVICE_RESOLVED" "$graph_devices"
+}
+
+# warn_if_graph_device_differs GRAPH MODEL_NAME -- an exported model keeps the
+# device it was exported for; say so when a different one was requested.
+warn_if_graph_device_differs() {
+  local graph="$1" model_name="$2" current
+  [[ -n "$HARNESS_MODEL_DEVICE_WAS_SET" || " $HARNESS_MODEL_OPTS_GIVEN " == *" device "* ]] || return 0
+  resolve_model_device
+  current="$(grep -m1 -oE 'device: "[^"]+"' "$graph" 2>/dev/null | cut -d'"' -f2 || true)"
+  [[ -z "$current" || "${current^^}" == "$HARNESS_MODEL_DEVICE_RESOLVED" ]] && return 0
+  warn "Model '${model_name}' was exported for ${current}, not ${HARNESS_MODEL_DEVICE_RESOLVED}; the existing export is kept.
+Run './install.sh models remove ${model_name}' first to re-export it for the new device."
+}
+
+# apply_npu_prompt_cap GRAPH -- sets MAX_PROMPT_LEN in an NPU graph that lacks it
+# (get_model.sh cannot pass it; the NPU plugin's own cap is 1024 tokens).
+apply_npu_prompt_cap() {
+  local graph="$1" cap="$HARNESS_NPU_MAX_PROMPT_LEN"
+  [[ "$HARNESS_MODEL_DEVICE_RESOLVED" == NPU ]] || return 0
+  ! grep -q MAX_PROMPT_LEN "$graph" || return 0
+  if grep -q "plugin_config: '{}'" "$graph"; then
+    sed -i "s/plugin_config: '{}'/plugin_config: '{\"MAX_PROMPT_LEN\":${cap}}'/" "$graph" || true
+  elif grep -q "plugin_config: '{" "$graph"; then
+    sed -i "s/plugin_config: '{/plugin_config: '{\"MAX_PROMPT_LEN\":${cap},/" "$graph" || true
+  else
+    sed -i "s/^\( *\)device: \"NPU\",/&\n\1plugin_config: '{\"MAX_PROMPT_LEN\":${cap}}',/" "$graph" || true
+  fi
+  grep -q MAX_PROMPT_LEN "$graph" \
+    || warn "Could not set the NPU prompt cap in ${graph}; the NPU default (1024 tokens) applies."
+}
 
 _MODEL_HUBS="openvino huggingface ollama remote-url ultralytics geti pipeline-zoo-models omz hls"
 
@@ -545,6 +683,10 @@ apply_model_source_defaults() {
     int4 | int8 | fp16 | fp32) ;;
     *) error "Invalid model precision '${HARNESS_MODEL_PRECISION}' (expected int4, int8, fp16 or fp32)." ;;
   esac
+  normalize_model_device "$HARNESS_MODEL_DEVICE" >/dev/null \
+    || model_device_error "$HARNESS_MODEL_DEVICE"
+  [[ "$HARNESS_NPU_MAX_PROMPT_LEN" =~ ^[1-9][0-9]{0,6}$ ]] \
+    || error "Invalid HARNESS_NPU_MAX_PROMPT_LEN '${HARNESS_NPU_MAX_PROMPT_LEN}' (expected a positive integer)."
 
   if [[ -n "$HARNESS_MODEL_HUB_WAS_SET" && "$hub" != "openvino" ]]; then
     if [[ -z "$HARNESS_OVMS_EXPORTER_WAS_SET" ]]; then
@@ -569,10 +711,12 @@ Unset HARNESS_OVMS_EXPORTER (or set it to model-download), or drop --model-hub."
   for opt in $HARNESS_MODEL_OPTS_GIVEN; do
     case "${opt}:${HARNESS_OVMS_EXPORTER}" in
       *:model-download | precision:docker-pull | precision:export-model-py | revision:hf-snapshot) continue ;;
+      device:docker-pull | device:hf-snapshot) continue ;;
     esac
     case "$opt" in
       precision) applies_to="model-download, docker-pull and export-model-py" ;;
       revision) applies_to="model-download and hf-snapshot" ;;
+      device) applies_to="model-download, docker-pull and hf-snapshot" ;;
       *) applies_to="model-download" ;;
     esac
     warn "--model-${opt} is ignored by the '${HARNESS_OVMS_EXPORTER}' exporter (it applies to: ${applies_to})."
@@ -744,7 +888,8 @@ known-good version for reproducible exports."
   # own runtimes consume directly (Ollama, vision pipelines, etc.), not
   # something OVMS can load.
   if [[ "$hub" == "openvino" ]]; then
-    model_args+=(--is-ovms --precision "$HARNESS_MODEL_PRECISION" --device "$HARNESS_MODEL_DEVICE")
+    resolve_model_device
+    model_args+=(--is-ovms --precision "$HARNESS_MODEL_PRECISION" --device "$HARNESS_MODEL_DEVICE_RESOLVED")
   fi
 
   out="$(mktemp)"
@@ -811,6 +956,7 @@ _finish_model_download() {
   fi
 
   if [[ -n "$graph_file" ]]; then
+    [[ "$hub" != openvino ]] || apply_npu_prompt_cap "$graph_file"
     relative_base_path="$(dirname "$graph_file")"
     relative_base_path="${relative_base_path#"${HARNESS_MODELS_DIR}"/}"
     if with_state_lock ovms-config _add_model_config_entry_locked \
@@ -983,14 +1129,18 @@ add a model_config_list entry for base_path '${model_name}' manually."
 }
 
 configure_ovms_text_generation_graph() {
-  local out_dir="$1" target_device=CPU
+  local out_dir="$1" target_device
   command_exists docker || error "Docker is required to configure the OVMS model graph."
-  [[ -z "$(intel_gpu_docker_device_args)" ]] || target_device=GPU
+  resolve_model_device
+  target_device="$HARNESS_MODEL_DEVICE_RESOLVED"
+  local -a npu_args=()
+  [[ "$target_device" != NPU ]] || npu_args=(--max_prompt_len "$HARNESS_NPU_MAX_PROMPT_LEN")
   # --configure writes metadata only: no model loading, GPU access or network is needed.
   spin "Configuring the downloaded OVMS text-generation graph (${target_device})" \
     docker run --rm --network none -u "$(id -u):$(id -g)" \
       -v "${out_dir}:/model:rw" "$HARNESS_OVMS_IMAGE" \
       --configure --model_path /model --task text_generation --target_device "$target_device" \
+      ${npu_args[@]+"${npu_args[@]}"} \
     || error "Could not configure the OVMS graph for ${out_dir}; downloaded weights were preserved."
   [[ -s "${out_dir}/graph.pbtxt" ]] \
     || error "OVMS graph configuration produced no graph.pbtxt in ${out_dir}."
@@ -1046,7 +1196,7 @@ ensure_backend_network() {
 }
 
 ensure_openvino_model_server() {
-  local gpu_args group_add_args bind_host
+  local device_args bind_host
   local -a proxy_args=()
   # Per-model graph options on the server command line make OVMS exit at
   # startup under --config_path, and --restart unless-stopped then loops it.
@@ -1069,13 +1219,12 @@ parser from the model's chat template by themselves." ;;
     # nothing extra over the restart this replaces.
     docker rm -f "$HARNESS_OVMS_CONTAINER" >/dev/null 2>&1 || true
   fi
-  gpu_args="$(intel_gpu_docker_device_args)"
-  # --device alone doesn't grant GPU access -- the server runs as the
+  # --device alone doesn't grant GPU/NPU access -- the server runs as the
   # image's own fixed non-root user (see the config.json permission fix
-  # above for the same root cause), which needs the render node's own
+  # above for the same root cause), which needs the device node's own
   # group added as a supplementary group too (OVMS's own docs require this
   # exact extra flag for GPU-targeted containers).
-  group_add_args="$(intel_gpu_docker_group_add_args)"
+  device_args="$(model_device_docker_args "$(ovms_serving_devices)")"
   docker_proxy_env_args_into proxy_args
   if ! bind_host="$(resolve_bind_host)" || [[ -z "$bind_host" ]]; then
     error "Could not resolve the address to publish OpenVINO Model Server on; refusing to publish on all interfaces."
@@ -1085,7 +1234,7 @@ parser from the model's chat template by themselves." ;;
   # shellcheck disable=SC2086
   if ! docker_run_output="$(docker run -d --name "$HARNESS_OVMS_CONTAINER" --restart unless-stopped \
     --network "$HARNESS_BACKEND_NETWORK" \
-    -p "${bind_host}:${HARNESS_OVMS_REST_PORT}:8000" $gpu_args $group_add_args \
+    -p "${bind_host}:${HARNESS_OVMS_REST_PORT}:8000" $device_args \
     "${proxy_args[@]}" \
     -v "${HARNESS_MODELS_DIR}:/models" \
     "$HARNESS_OVMS_IMAGE" \
@@ -1105,23 +1254,77 @@ and 'ss -tlnp | grep :${HARNESS_OVMS_REST_PORT}')." ;;
   ok "OpenVINO Model Server is running on port ${HARNESS_OVMS_REST_PORT}"
 }
 
+# diagnose_ovms_failure -- prints the OVMS container's last error lines plus a
+# hint for the devices its models target, so a load failure is explained
+# instead of left to `docker logs`.
+diagnose_ovms_failure() {
+  local model_name="${1:-}" errors devices
+  errors="$(docker logs --tail 300 "$HARNESS_OVMS_CONTAINER" 2>&1 \
+    | grep -iE '\[error\]|exception|failed|denied' | tail -n 6 | cut -c1-300 || true)"
+  [[ -z "$errors" ]] || warn "Last error lines from '${HARNESS_OVMS_CONTAINER}':
+${errors}"
+  devices="$(ovms_serving_devices "$model_name")"
+  if [[ "${devices^^}" =~ HETERO:NPU ]]; then
+    warn "A HETERO device that starts with NPU makes OVMS load the model with continuous batching,
+and the NPU compiler cannot build its PagedAttention ops (seen with OVMS 2026.4.1). Use
+--model-device NPU (stateful pipeline), or list NPU last, for example HETERO:GPU,CPU,NPU."
+  elif model_device_has "$devices" NPU; then
+    warn "NPU models must be channel-wise INT4 (for example OpenVINO/Qwen3-8B-int4-cw-ov) and the
+prompt cap (HARNESS_NPU_MAX_PROMPT_LEN, currently ${HARNESS_NPU_MAX_PROMPT_LEN}) is fixed when the model is exported."
+  fi
+  if [[ "$errors" == *[Dd]enied* ]]; then
+    warn "Permission denied on a device node: check that /dev/dri and /dev/accel are owned by a group
+the container was given (--group-add), and that the host drivers are loaded."
+  fi
+}
+
+# ovms_model_load_failed model_name -- true when, since the container last
+# started, OVMS's most recent state change for the model is a terminal load
+# failure (it will not become ready on its own). Lines from before the start
+# are ignored: a restart keeps the old logs.
+ovms_model_load_failed() {
+  local started last
+  started="$(docker inspect -f '{{.State.StartedAt}}' "$HARNESS_OVMS_CONTAINER" 2>/dev/null || true)"
+  [[ -n "$started" ]] || return 1
+  last="$(docker logs --since "$started" "$HARNESS_OVMS_CONTAINER" 2>&1 \
+    | grep -F " ${1} state changed to: " | tail -n 1 || true)"
+  [[ "$last" == *"state changed to: LOADING_PRECONDITION_FAILED"* ]]
+}
+
 # wait_for_ovms_model_ready model_name -- polls OVMS's KServe v2 readiness
 # endpoint for the given model. A restarted/started container is running as
 # soon as `docker restart`/`docker run` returns, but OVMS itself can take a
 # few seconds longer to actually load the model into memory -- without this,
 # an immediate request (e.g. the onboarding smoke test) can race a model
 # that's still loading and get a spurious "graph definition not found".
+# A container that stops while loading, or a model OVMS reports as failed to
+# load, is fatal and explained; a plain timeout (NPU models compile for longer,
+# so they get 300s) stays a warning.
 wait_for_ovms_model_ready() {
-  local model_name="$1" endpoint probe_host _
+  local model_name="$1" endpoint probe_host _ tries=30 state polls=0
   command_exists curl || return 0
   probe_host="$(resolve_probe_host)" || probe_host="127.0.0.1"
   endpoint="http://${probe_host}:${HARNESS_OVMS_REST_PORT}/v2/models/${model_name}/ready"
-  for _ in $(seq 1 30); do
+  model_device_has "$(ovms_serving_devices "$model_name")" NPU && tries=150
+  for _ in $(seq 1 "$tries"); do
     curl -sf "$endpoint" >/dev/null 2>&1 && return 0
+    state="$(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$HARNESS_OVMS_CONTAINER" 2>/dev/null || true)"
+    case "$state" in
+      exited* | dead* | restarting* | *" "[1-9]*)
+        diagnose_ovms_failure "$model_name"
+        error "OpenVINO Model Server stopped while loading '${model_name}' (container state: ${state}).
+The container '${HARNESS_OVMS_CONTAINER}' was kept: see 'docker logs ${HARNESS_OVMS_CONTAINER}'." ;;
+    esac
+    if (( ++polls % 3 == 0 )) && ovms_model_load_failed "$model_name"; then
+      diagnose_ovms_failure "$model_name"
+      error "OpenVINO Model Server could not load '${model_name}' (state LOADING_PRECONDITION_FAILED).
+The container '${HARNESS_OVMS_CONTAINER}' was kept: see 'docker logs ${HARNESS_OVMS_CONTAINER}'."
+    fi
     sleep 2
   done
-  warn "Model '${model_name}' did not report ready within 60s (checked
+  warn "Model '${model_name}' did not report ready within $((tries * 2))s (checked
 ${endpoint}); it may still be loading. Retry if the next step fails."
+  diagnose_ovms_failure "$model_name"
   return 1
 }
 
@@ -1152,6 +1355,7 @@ ensure_inference_backend() {
         [[ "$HARNESS_OVMS_EXPORTER" != "model-download" ]] || model_hub_for_validation="$HARNESS_MODEL_HUB"
         model_invalid_reason="$(validate_model_for_hub "$model_hub_for_validation" "$HARNESS_HF_MODEL")" \
           || error "Invalid --model '${HARNESS_HF_MODEL}' for hub '${model_hub_for_validation}': ${model_invalid_reason}."
+        [[ "$HARNESS_OVMS_EXPORTER" == export-model-py ]] || resolve_model_device
       fi
       record_ovms_managed 1
       ensure_openvino_model_server

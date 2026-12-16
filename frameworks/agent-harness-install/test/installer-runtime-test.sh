@@ -76,6 +76,8 @@ bind_guard() {
   ensure_ovms_config() { :; }
   intel_gpu_docker_device_args() { :; }
   intel_gpu_docker_group_add_args() { :; }
+  intel_npu_docker_device_args() { :; }
+  intel_npu_docker_group_add_args() { :; }
   docker_proxy_env_args_into() { :; }
   wait_for_inference_router_ready() { :; }
   HARNESS_LLM_ROUTER_ENDPOINT=""
