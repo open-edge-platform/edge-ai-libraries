@@ -41,7 +41,7 @@ Set `TMPDIR` in the cron environment if the agent's wrapper uses a custom one.
 
 ## Prerequisites
 
-1. A running engine; see [Get Started](../docs/user-guide/get-start.md). The agent's
+1. A running engine; see [Get Started](../docs/user-guide/get-started.md). The agent's
    host must reach its port (`16022` by default).
 2. An asset library with a pool and ingested assets. Any library works (see
    [Library selection](#library-selection)); for example, from [`scripts/`](../scripts/):

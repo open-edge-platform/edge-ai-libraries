@@ -72,7 +72,7 @@ and [Configuration](./get-started/configuration.md#configjson-fields) for the co
 
 See [API Reference](./api-reference.md) for all available endpoints.
 
-If you prefer to build from source, see [Build From Source](./get-started/build-from-source.md).
+If you prefer to compile the service yourself, see [Build From Source](./get-started/build-from-source.md).
 
 <!--hide_directive
 :::{toctree}
