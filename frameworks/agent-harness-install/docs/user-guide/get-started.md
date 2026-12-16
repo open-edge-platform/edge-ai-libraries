@@ -64,22 +64,16 @@ Notes on what it does with Docker:
    prompts for it on a terminal and fails otherwise, unless a model is already
    exported from an earlier run). Starts OpenVINO™ Model Server (Docker, GPU
    passthrough) and fetches that model from its hub
-   (see [Model sources](#model-sources)). By default a Hugging Face id such
-   as `org/name` is converted to OpenVINO™ IR via OVMS's own "-py" Docker image
-   in `--pull` mode — unlike plain `optimum-cli`, that also generates the
-   MediaPipe graph OVMS's `/v3/chat/completions` endpoint needs. Pre-converted
-   `OpenVINO/*` models are only downloaded, by the same OVMS image that serves
-   them. For gated
-   Hugging Face models, export `HF_TOKEN` first. Set
-   `HARNESS_OVMS_EXPORTER=export-model-py` or `=hf-snapshot` (a plain
-   download, no conversion, for Hugging Face repositories already published as ready-to-serve
-   OpenVINO™ IR) for alternate exporters (see
+   (see [Model sources](#model-sources)) through the Model Download
+   microservice. By default a Hugging Face id such as `org/name` is converted
+   to OpenVINO™ IR with the MediaPipe graph OVMS's `/v3/chat/completions`
+   endpoint needs. Pre-converted `OpenVINO/*` models are only downloaded, and
+   the OVMS image that serves them generates their graph. For gated
+   Hugging Face models, export `HF_TOKEN` first (see
    [Known limitations](known-limitations.md)). Always also starts the
    **Inference Router** (IR) — every inference request goes through it. The
    router is the published `intel/inference-router` image, pulled once
-   (set `HARNESS_IR_BUILD_FROM_SOURCE=1` to build it from a pinned commit of
-   `microservices/inference-router` in `open-edge-platform/edge-ai-libraries`
-   instead). By default IR's one configured provider is the local OVMS. Set
+   (`HARNESS_IR_IMAGE` selects a different image). By default IR's one configured provider is the local OVMS. Set
    `HARNESS_LLM_ROUTER_ENDPOINT` (and, if it needs one,
    `HARNESS_LLM_ROUTER_API_KEY`) to point IR at an existing external
    OpenAI-compatible endpoint instead; OVMS is then not started, and
@@ -103,8 +97,7 @@ Notes on what it does with Docker:
 
 Published ports (OVMS and the Router) bind to loopback
 (`127.0.0.1`) by default, so nothing is reachable from other machines unless
-you opt in with `HARNESS_ADVERTISED_HOST` (or the prompt that sets it) or
-`HARNESS_BIND_HOST`.
+you opt in with `--bind-host` (or `HARNESS_BIND_HOST`).
 
 ## Usage
 
@@ -174,14 +167,14 @@ harness, and shows their state:
 
 ```bash
 ./install.sh observability enable [--backend sqlite|jaeger] [--endpoint <url>] [--content off|preview|full]
-./install.sh observability disable [--clean | --keep-jaeger]
+./install.sh observability disable [--clean]
 ./install.sh observability show
 ```
 
 | Verb | Arguments | What it controls |
 | --- | --- | --- |
 | `enable` | `--backend`, `--endpoint`, `--content` | How telemetry is collected (`--content`), and where it is stored or visualized (`--backend`, `--endpoint`) |
-| `disable` | `--clean`, `--keep-jaeger` | Stops collection. `--clean` also deletes the collected data; `--keep-jaeger` leaves the managed Jaeger and its traces running |
+| `disable` | `--clean` | Stops collection and removes the managed Jaeger and its traces. `--clean` also deletes the collected data |
 | `show` | None | A CLI summary of what was collected, and the Jaeger UI address when Jaeger is the backend (Jaeger is the full trace view) |
 
 - The Inference Router telemetry backend switches to a JSONL file
@@ -284,7 +277,7 @@ installed). Each agent keeps its own exporter; the installer only configures it.
   files owned by another user are refused.
 - OpenClaw spans carry no session id, so `show` reports `sessions: 0` for them.
 
-### Cleaning collected data and keeping Jaeger
+### Cleaning collected data
 
 `disable` keeps what was collected unless you ask otherwise:
 
@@ -292,12 +285,7 @@ installed). Each agent keeps its own exporter; the installer only configures it.
 | --- | --- | --- | --- |
 | `observability disable` | Kept | Kept | Removed |
 | `observability disable --clean` | Emptied | Emptied | Removed |
-| `observability disable --keep-jaeger` | Kept | Kept | Kept running |
 
-- `--clean` and `--keep-jaeger` conflict, since cleaning removes Jaeger's traces.
-  `--keep-jaeger` applies to the harness. A later `observability disable`
-  (or uninstall) removes the kept container; a later
-  `observability enable` that does not use Jaeger leaves it running.
 - The harness store is emptied in place, not deleted, so a running Hermes
   gateway keeps working. A Hermes session that is still running keeps adding
   records until it is restarted. The Hermes plugin keeps at most 4000 rows per
@@ -464,10 +452,9 @@ value in `microservices/inference-router`.
 
 `--model` is the model's name as its hub names it, and `--model-hub` says
 which hub to fetch it from. Without `--model-hub` the hub is `openvino`: a
-Hugging Face id that is converted to OpenVINO™ IR. Any other hub selects the
-Model Download service's ephemeral container (`get_model.sh`, pinned and
-checksum-verified) on its own — there is no need to set
-`HARNESS_OVMS_EXPORTER`.
+Hugging Face id that is converted to OpenVINO™ IR. The Model Download
+service's ephemeral container (`get_model.sh`, pinned and
+checksum-verified) fetches every hub.
 
 | `--model-hub` | `--model` is | Extra input | Served to agents |
 | --- | --- | --- | --- |
@@ -497,9 +484,6 @@ on whatever OVMS already serves, so one model is served at a time.
 ./install.sh --harness openclaw --model-hub remote-url --model <name> \
   --model-config '{"url":"https://github.com/open-edge-platform/edge-ai-resources/raw/main/{name}.tar"}'
 ```
-
-Options that an exporter does not use (for example `--model-device` with the
-default exporter) are reported as ignored.
 
 Other commands:
 

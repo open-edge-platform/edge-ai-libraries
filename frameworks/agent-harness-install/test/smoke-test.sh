@@ -298,32 +298,20 @@ phase_02_selfcheck() {
     bash -c "grep -q -- '--harness requires a value' '$REPO_ROOT/scripts/install.sh'"
   check_fail "openvino.sh no longer pins the stale HARNESS_OVMS_IMAGE with no matching -py tag" \
     bash -c "grep -q '2026\\.4\\.0-gpu' '$REPO_ROOT/scripts/lib/openvino.sh'"
-  # Regression guard for the fix's own consistency invariant: openvino.sh's
-  # comments document that HARNESS_OVMS_EXPORT_MODEL_REF (the export-model-py
-  # fallback exporter's pin) must track HARNESS_OVMS_EXPORT_IMAGE's version --
-  # catches a future version bump to one without updating the other. (The
-  # serving image, HARNESS_OVMS_IMAGE, is pinned independently of both.)
-  check "HARNESS_OVMS_EXPORT_MODEL_REF stays in sync with HARNESS_OVMS_EXPORT_IMAGE's pinned version" \
-    lib_eval '
-      [[ "$HARNESS_OVMS_EXPORT_MODEL_REF" == "$_OVMS_EXPORT_MODEL_PINNED_REF" ]] || exit 1
-      image_version="${HARNESS_OVMS_EXPORT_IMAGE#*:}"; image_version="${image_version%-py}"
-      export_version="${HARNESS_OVMS_EXPORT_MODEL_REF#v}"
-      [[ "$image_version" == "$export_version" ]]'
-  # export_model_via_docker_pull (the default exporter) runs the same
-  # optimum-cli/httpx conversion stack its two sibling exporters already
-  # guard with assert_proxy_scheme_supported -- catches a regression where
-  # that check gets dropped again (it was missing until this fix).
-  check "export_model_via_docker_pull validates the proxy scheme before pulling/converting" \
-    bash -c "awk '/^export_model_via_docker_pull\\(\\)/,/^\\}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'assert_proxy_scheme_supported'"
-  # harness_llm_endpoint's resolve_advertised_host call must be a standalone
+  # export_model_via_model_download drives a Python (httpx) conversion stack
+  # that rejects a bare socks:// proxy -- catches a regression where the
+  # fail-fast check gets dropped.
+  check "export_model_via_model_download validates the proxy scheme before downloading" \
+    bash -c "awk '/^export_model_via_model_download\\(\\)/,/^\\}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'assert_proxy_scheme_supported'"
+  # harness_llm_endpoint's resolve_probe_host call must be a standalone
   # assignment (not embedded as a printf argument) so a failure inside it
-  # (e.g. an advertised-host state-file tamper check) aborts via set -e
+  # aborts via set -e
   # instead of silently producing a malformed empty-host endpoint that then
   # gets persisted into the agent's own config file. This logic now lives
   # in inference_router_endpoint (inference-router.sh), which
   # harness_llm_endpoint delegates to, not in harness_llm_endpoint itself.
-  check "inference_router_endpoint propagates resolve_advertised_host failures (not embedded in printf)" \
-    bash -c "awk '/^inference_router_endpoint\\(\\)/,/^\\}/' '$REPO_ROOT/scripts/lib/inference-router.sh' | grep -q 'host=\"\$(resolve_advertised_host)\" || return 1'"
+  check "inference_router_endpoint propagates resolve_probe_host failures (not embedded in printf)" \
+    bash -c "awk '/^inference_router_endpoint\\(\\)/,/^\\}/' '$REPO_ROOT/scripts/lib/inference-router.sh' | grep -q 'host=\"\$(resolve_probe_host)\" || return 1'"
   # wait_for_ovms_model_ready returns 1 on a plain readiness-poll timeout
   # (its own warn() is the complete, non-fatal signal) -- a bare call with
   # no `|| true` was silently killing the *entire* installer under set -e
@@ -340,28 +328,28 @@ phase_02_selfcheck() {
     bash -c "grep -q 'HARNESS_LLM_ENDPOINT=\"\${HARNESS_LLM_ENDPOINT:-\$(harness_llm_endpoint)}\"' '$REPO_ROOT/scripts/install.sh' && grep -q '^  export HARNESS_LLM_ENDPOINT\$' '$REPO_ROOT/scripts/install.sh'"
   # print_status's OVMS-running branch must check harness_llm_endpoint's
   # exit status (via `if endpoint=\$(...); then`) rather than embedding the
-  # call directly in ok's argument list, so a resolve_advertised_host
+  # call directly in ok's argument list, so a resolve_probe_host
   # failure degrades to a clear warning instead of a silent blank endpoint.
   check "print_status detects a harness_llm_endpoint failure instead of showing a blank endpoint" \
     bash -c "grep -q 'if endpoint=\"\$(harness_llm_endpoint)\"; then' '$REPO_ROOT/scripts/install.sh'"
-  # export_model_via_docker_pull's "already exported" fast path must
+  # export_model_via_model_download's "already downloaded" fast path must
   # re-register the model (idempotent), not just skip straight to return --
   # otherwise a model directory that exists on disk but lost its
-  # config.json entry (reset/edited config.json, a crash between pull and
-  # registration on an earlier run, etc.) stays permanently unregistered
+  # config.json entry (reset/edited config.json, a crash between download
+  # and registration on an earlier run, etc.) stays permanently unregistered
   # and OVMS 404s on it forever, with the installer reporting success.
-  check "export_model_via_docker_pull's already-exported fast path re-registers the model" \
-    bash -c "awk '/^export_model_via_docker_pull\\(\\)/,/^command_exists docker/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q '_add_model_config_entry_locked'"
+  check "export_model_via_model_download's already-downloaded fast path re-registers the model" \
+    bash -c "awk '/^export_model_via_model_download\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -A3 'already downloaded' | grep -q '_finish_model_download'"
   # mktemp creates its file mode 0600 by default -- the published OVMS
   # image's server runs as a fixed non-root uid (ovms, 5000), not the host
   # user, so a config.json replaced without an explicit chmod becomes
   # unreadable by the running container and OVMS crash-loops on every
   # restart after the first real model registration ("Configuration file
   # is invalid" -- confirmed against a real server log).
-  check "_add_model_config_entry_locked keeps config.json readable by OVMS's container uid" \
-    bash -c "awk '/^_add_model_config_entry_locked\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'chmod 644 \"\$tmp\"'"
-  check "_remove_model_from_ovms_config_locked keeps config.json readable by OVMS's container uid" \
-    bash -c "awk '/^_remove_model_from_ovms_config_locked\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'chmod 644 \"\$tmp\"'"
+  check "_rewrite_json_file keeps config.json readable by OVMS's container uid" \
+    bash -c "awk '/^_rewrite_json_file\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'chmod 644 \"\$tmp\"'"
+  check "_add_model_config_entry_locked and _remove_model_from_ovms_config_locked rewrite config.json through _rewrite_json_file" \
+    bash -c "awk '/^_add_model_config_entry_locked\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q '_rewrite_json_file' && awk '/^_remove_model_from_ovms_config_locked\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q '_rewrite_json_file'"
   # run_agent_onboard's model_hint fallback must not be the bare literal
   # "default" anymore -- that never matches a real registered model name
   # (exports register under the HF model's own basename), so a standalone
@@ -389,8 +377,8 @@ phase_02_selfcheck() {
     bash -c "grep -q 'intel_gpu_docker_group_add_args()' '$REPO_ROOT/scripts/lib/docker-setup.sh'"
   check "ensure_openvino_model_server passes --group-add alongside --device" \
     bash -c "awk '/^ensure_openvino_model_server\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'group_add_args=\"\$(intel_gpu_docker_group_add_args)\"'"
-  check "export_model_via_docker_pull passes --device/--group-add when targeting GPU (was missing --device entirely)" \
-    bash -c "awk '/^export_model_via_docker_pull\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'gpu_args=\"\$(intel_gpu_docker_device_args)\"'"
+  check "model_target_device picks GPU when the Intel render nodes are present" \
+    bash -c "awk '/^model_target_device\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'intel_gpu_docker_device_args'"
   check "startup.sh rejects a malformed proxy variable before installing anything" \
     bash -c "grep -q '^  assert_proxy_env_well_formed\$' '$REPO_ROOT/startup.sh'"
   check "install.sh announces the served model name after the endpoint is resolved" \
@@ -400,7 +388,7 @@ phase_02_selfcheck() {
   check "install.sh's models command loads nvm before reading config.json" \
     bash -c "awk '/^run_models_command\\(\\)/,/^}/' '$REPO_ROOT/scripts/install.sh' | grep -q 'ensure_node_on_path'"
   check "ensure_node_on_path selects nvm's Node" \
-    bash -c "awk '/^ensure_node_on_path\\(\\)/,/^}/' '$REPO_ROOT/scripts/install.sh' | grep -q 'nvm use'"
+    bash -c "awk '/^ensure_node_on_path\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/nodejs.sh' | grep -q 'nvm use'"
 }
 
 phase_03_libunit() {
@@ -497,23 +485,18 @@ phase_03_libunit() {
   check_output_contains "model_hub_unserved_reason: ollama explains why" "not loadable by OVMS" lib_eval 'model_hub_unserved_reason ollama || true'
   check_fail "model_hub_unserved_reason: ultralytics is not served" lib_eval 'model_hub_unserved_reason ultralytics'
 
-  # --model-hub alone selects the Model Download exporter.
-  check_output_contains "apply_model_source_defaults: default hub keeps the docker-pull exporter" "docker-pull" \
-    lib_eval 'apply_model_source_defaults; printf "%s" "$HARNESS_OVMS_EXPORTER"'
-  check_output_contains "apply_model_source_defaults: explicit openvino hub keeps docker-pull" "docker-pull" \
-    lib_eval 'HARNESS_MODEL_HUB=openvino HARNESS_MODEL_HUB_WAS_SET=1; apply_model_source_defaults; printf "%s" "$HARNESS_OVMS_EXPORTER"'
-  check_output_contains "apply_model_source_defaults: --model-hub ollama selects model-download" "model-download" \
-    lib_eval 'HARNESS_MODEL_HUB=ollama HARNESS_MODEL_HUB_WAS_SET=1; apply_model_source_defaults; printf "%s" "$HARNESS_OVMS_EXPORTER"'
-  check_fail "apply_model_source_defaults: a conflicting explicit exporter is rejected" \
-    lib_eval 'HARNESS_MODEL_HUB=ollama HARNESS_MODEL_HUB_WAS_SET=1 HARNESS_OVMS_EXPORTER=docker-pull HARNESS_OVMS_EXPORTER_WAS_SET=1; apply_model_source_defaults'
+  check_output_contains "model_target_device: an explicit device is used as given" "NPU" \
+    lib_eval 'HARNESS_MODEL_DEVICE=NPU; model_target_device'
+  check_output_contains "model_target_device: defaults to CPU without Intel render nodes" "CPU" \
+    lib_eval 'HARNESS_MODEL_DEVICE=""; intel_gpu_docker_device_args() { :; }; model_target_device'
+  check_output_contains "model_target_device: defaults to GPU when Intel render nodes exist" "GPU" \
+    lib_eval 'HARNESS_MODEL_DEVICE=""; intel_gpu_docker_device_args() { printf "%s" "--device /dev/dri"; }; model_target_device'
   check_fail "apply_model_source_defaults: an unknown hub is rejected" lib_eval 'HARNESS_MODEL_HUB=bogus; apply_model_source_defaults'
   check_fail "apply_model_source_defaults: an invalid precision is rejected" lib_eval 'HARNESS_MODEL_PRECISION=int3; apply_model_source_defaults'
   check_fail "apply_model_source_defaults: an invalid --model for the hub is rejected before any install work" \
     lib_eval 'HARNESS_HF_MODEL="org/"; apply_model_source_defaults'
   check "apply_model_source_defaults: --model is not validated when routing to an external endpoint" \
     lib_eval 'HARNESS_LLM_ROUTER_ENDPOINT=http://x/v1 HARNESS_HF_MODEL="any name"; apply_model_source_defaults'
-  check_output_contains "apply_model_source_defaults: warns about a model option the exporter ignores" "is ignored by" \
-    lib_eval 'HARNESS_HF_MODEL=org/m HARNESS_MODEL_OPTS_GIVEN=" device"; apply_model_source_defaults 2>&1'
 
   # Model Download's docker client config: proxy settings are injected into
   # a private DOCKER_CONFIG copy so get_model.sh's container can reach the
@@ -535,11 +518,7 @@ phase_03_libunit() {
     lib_eval 'HARNESS_MODELS_DIR=$(mktemp -d); printf "%s" "{\"model_config_list\":[{\"config\":{\"name\":\"a\",\"base_path\":\"a\"}}]}" > "$HARNESS_MODELS_DIR/config.json"; ovms_model_registered b'
   check_fail "ovms_model_registered: false when there is no config.json" lib_eval 'HARNESS_MODELS_DIR=$(mktemp -d); ovms_model_registered a'
 
-  # ensure_chat_end_token_stops runs python3 on the host (or in the -py image).
-  check_output_contains "ovms_pull_image_for: a pre-converted OpenVINO/* model is pulled with the serving image" "serve:1" \
-    lib_eval 'HARNESS_OVMS_IMAGE=serve:1 HARNESS_OVMS_EXPORT_IMAGE=export:1; ovms_pull_image_for OpenVINO/Qwen3.5-9B-int4-ov'
-  check_output_contains "ovms_pull_image_for: any other model is converted with the -py image" "export:1" \
-    lib_eval 'HARNESS_OVMS_IMAGE=serve:1 HARNESS_OVMS_EXPORT_IMAGE=export:1; ovms_pull_image_for Qwen/Qwen3-8B'
+  # ensure_chat_end_token_stops runs python3 on the host.
   local eos_cfg='d=$(mktemp -d); printf "%s" "{\"eos_token\":\"<|im_end|>\"}" > "$d/tokenizer_config.json"; printf "%s" "{\"added_tokens\":[{\"id\":7,\"content\":\"<|im_end|>\"}]}" > "$d/tokenizer.json"; '
   if command -v python3 >/dev/null 2>&1; then
     check_output_contains "ensure_chat_end_token_stops: adds the tokenizer eos_token id to a scalar eos_token_id" '[7,5]' \
@@ -626,14 +605,8 @@ phase_03_libunit() {
     lib_eval 'export HOME=$(mktemp -d); record_ovms_managed 1; ovms_is_managed && echo managed || echo not-managed'
   check_output_contains "ovms_is_managed: marker=0 -> not managed" "not-managed" \
     lib_eval 'export HOME=$(mktemp -d); record_ovms_managed 0; ovms_is_managed && echo managed || echo not-managed'
-  # No unset here: openvino.sh already defaults HARNESS_LLM_ROUTER_ENDPOINT to
-  # "" at source time, same as every real call site (uninstall.sh always
-  # sources openvino.sh first) -- unsetting it afterward would only be an
-  # artifact of this test, not a state ovms_is_managed is ever called in for real.
-  check_output_contains "ovms_is_managed: no marker, no router endpoint -> managed (legacy fallback)" "managed" \
+  check_output_contains "ovms_is_managed: no marker -> not managed" "not-managed" \
     lib_eval 'export HOME=$(mktemp -d); ovms_is_managed && echo managed || echo not-managed'
-  check_output_contains "ovms_is_managed: no marker, router endpoint set -> not managed (legacy fallback)" "not-managed" \
-    lib_eval 'export HOME=$(mktemp -d); export HARNESS_LLM_ROUTER_ENDPOINT=http://example:1/v1; ovms_is_managed && echo managed || echo not-managed'
   check_output_contains "ovms_is_managed: persisted marker overrides the CURRENT env var (regression: uninstall bug)" \
     "managed" lib_eval '
       export HOME=$(mktemp -d)
@@ -745,8 +718,6 @@ phase_07_optparsing() {
     bash "$REPO_ROOT/install.sh" --model "org/"
   check_fail_output_contains "install.sh rejects remote-url without --model-config" "--model-config" \
     bash "$REPO_ROOT/install.sh" --model-hub remote-url --model my-model
-  check_fail_output_contains "install.sh rejects a conflicting HARNESS_OVMS_EXPORTER for a non-default hub" "needs the model-download exporter" \
-    env HARNESS_OVMS_EXPORTER=docker-pull bash "$REPO_ROOT/install.sh" --model-hub ollama --model llama3.2
   check_fail_output_contains "install.sh rejects geti without GETI_* in the environment" "GETI_HOST" \
     env -u GETI_HOST -u GETI_TOKEN -u GETI_WORKSPACE_ID bash "$REPO_ROOT/install.sh" --model-hub geti --model "My Project"
   check_fail_output_contains "install.sh rejects a half Hermes pin override before installing anything" "together" \
@@ -843,37 +814,30 @@ phase_11_skills() {
 }
 
 phase_12_inference() {
-  phase_banner "12-inference: OVMS exporter image resolution + model export + external endpoint via the Router"
+  phase_banner "12-inference: OVMS image resolution + model download + external endpoint via the Router"
 
-  # Fast, always-on regression test for the stale "-py" tag bug: confirms
-  # the registry actually has the export image the default docker-pull
-  # exporter would use (HARNESS_OVMS_EXPORT_IMAGE) via the manifest API
-  # only (no image layers downloaded) -- catches an unpublished tag without
-  # waiting for a full slow model conversion.
-  local ovms_image pull_image
+  # Fast, always-on regression test for an unpublished serving-image tag:
+  # confirms the registry has the image via the manifest API only (no image
+  # layers downloaded).
+  local ovms_image
   ovms_image="$(lib_eval 'printf "%s" "$HARNESS_OVMS_IMAGE"')"
-  pull_image="$(lib_eval 'printf "%s" "$HARNESS_OVMS_EXPORT_IMAGE"')"
   check_with_retry "OVMS serving image tag resolves on the registry (${ovms_image})" 3 \
     docker buildx imagetools inspect "$ovms_image"
-  check_with_retry "OVMS docker-pull exporter's derived image tag resolves on the registry (${pull_image})" 3 \
-    docker buildx imagetools inspect "$pull_image"
 
   if [[ -n "$SMOKE_HF_MODEL" ]]; then
     check "install --model exports and registers a real model (slow)" \
       env NON_INTERACTIVE=1 bash "$REPO_ROOT/install.sh" --harness "$SMOKE_PRIMARY_AGENT" --non-interactive --skip-gpu-check --model "$SMOKE_HF_MODEL"
     local model_name="${SMOKE_HF_MODEL##*/}"
     check_output_contains "models list shows the exported model" "$model_name" bash "$REPO_ROOT/install.sh" models list
-    # Published ports bind to the advertised host, so 127.0.0.1 is not always reachable; OVMS may still be loading after the restart.
+    # Published ports bind to HARNESS_BIND_HOST, so 127.0.0.1 is not always reachable; OVMS may still be loading after the restart.
     local probe_host
     probe_host="$(lib_eval 'resolve_probe_host')"
     check_with_retry "OVMS readiness endpoint responds for the exported model" 10 \
       curl -sf "http://${probe_host}:8000/v2/models/${model_name}/ready"
     check "models remove cleans it up" bash "$REPO_ROOT/install.sh" models remove "$model_name"
 
-    # --model-hub alone selects the Model Download exporter (no
-    # HARNESS_OVMS_EXPORTER needed), and downloads OVMS can't serve (no
-    # graph.pbtxt) are tracked instead of registered -- see
-    # export_model_via_model_download/list_exported_models/
+    # Downloads OVMS can't serve (no graph.pbtxt) are tracked instead of
+    # registered -- see export_model_via_model_download/list_exported_models/
     # remove_exported_model in scripts/lib/openvino.sh.
     local hub_model="hf-internal-testing/tiny-random-gpt2" hub_model_name="tiny-random-gpt2"
     check "install --model-hub huggingface (raw download, no OVMS registration)" \

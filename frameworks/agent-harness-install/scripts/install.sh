@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-# Intel-platform installer payload — the actual install flow, invoked by the
-# thin bootstrap at the repo root (../install.sh). Automatically runs
-# ../startup.sh first to install/verify Docker/Node.js/Python, so there is
-# only one script for the user to run. Staged install flow: host prep (GPU),
-# inference routing, agent install, onboarding
-# (no CDI needed; Intel render nodes pass through to containers via --device).
+# Intel-platform installer payload -- the install flow, invoked by the thin
+# bootstrap at the repo root (../install.sh). Runs ../startup.sh first to
+# install/verify Docker/Node.js/Python. Stages: host prep (GPU), inference
+# routing, agent install, onboarding (no CDI needed; Intel render nodes pass
+# through to containers via --device).
 set -euo pipefail
 
 # Repo root is one level up from this payload script.
@@ -72,19 +71,23 @@ usage() {
     --skip-gpu-check                  Skip Intel GPU detection/driver checks
     --harness <openclaw|deepagents-code|hermes>  Agent harness to install (sets HARNESS_AGENT)
     --runtime <host|openshell>         Execution runtime (default: host; OpenShell supports OpenClaw/Deep Agents Code/Hermes)
+    --bind-host <address>              Address Docker publishes the Router and OVMS ports on: IPv4 or bracketed IPv6
+                                       (default: 127.0.0.1; 0.0.0.0 = all interfaces). Neither service authenticates
+                                       requests; OpenShell mode requires 127.0.0.1 (sets HARNESS_BIND_HOST)
     --model <model-name>              Model to serve (OpenShell default: OpenVINO/Qwen3.5-9B-int8-ov; host mode requires selection), named as its hub
-                                       names it (default hub: Hugging Face id such as org/name, exported to OpenVINO IR).
+                                       names it (default hub: Hugging Face id such as org/name; OpenVINO/* repos are used
+                                       as-is, anything else is converted to OpenVINO IR).
                                        Sets HARNESS_HF_MODEL.
-    --model-hub <hub>                  Source hub (default: openvino = Hugging Face + conversion). Any other hub selects the
-                                       Model Download exporter automatically. Hubs: openvino, huggingface, ollama, remote-url,
-                                       ultralytics, geti, pipeline-zoo-models, omz, hls. Only results with an OVMS graph.pbtxt
-                                       are served to agents; the rest are downloaded and tracked (sets HARNESS_MODEL_HUB)
+    --model-hub <hub>                  Source hub (default: openvino = Hugging Face + conversion). Hubs: openvino,
+                                       huggingface, ollama, remote-url, ultralytics, geti, pipeline-zoo-models, omz, hls.
+                                       Only results with an OVMS graph.pbtxt are served to agents; the rest are
+                                       downloaded and tracked (sets HARNESS_MODEL_HUB)
     --model-config <json>              Hub-specific settings as JSON, e.g. '{"url":"https://…/{name}.tar"}' for remote-url
                                        (sets HARNESS_MODEL_CONFIG_JSON)
-    --model-revision <rev>             Branch, tag or commit (model-download and hf-snapshot exporters)
-    --model-type <type>                Model type, e.g. llm (model-download exporter; hls needs 3d-pose|rppg|ai-ecg)
-    --model-precision <int4|int8|fp16|fp32>  Weight precision (default: int8; model-download, docker-pull and export-model-py exporters)
-    --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: CPU)
+    --model-revision <rev>             Branch, tag or commit
+    --model-type <type>                Model type, e.g. llm (hls needs 3d-pose|rppg|ai-ecg)
+    --model-precision <int4|int8|fp16|fp32>  Weight precision for conversion (default: int8; ignored for OpenVINO/* models)
+    --model-device <CPU|GPU|NPU|HETERO:…>    Target device of the generated OVMS graph (default: GPU if an Intel GPU is present, else CPU)
     --help, -h                        Show this help message and exit
 
   Observability options (./install.sh observability ...):
@@ -92,9 +95,8 @@ usage() {
                                        only (default); jaeger = managed loopback Jaeger container, or your own Jaeger at --endpoint
     --endpoint <url>                   enable only; OTLP/HTTP traces URL of an existing Jaeger, e.g. http://host:4318/v1/traces
     --content <off|preview|full>       enable only; how much prompt/response text is recorded (default: off; OpenClaw: preview needs sqlite)
-    --clean                            disable only; also delete the collected data (Router ir_metrics.jsonl, harness local store,
-                                       and the managed Jaeger with its traces)
-    --keep-jaeger                      disable only; keep the managed Jaeger container (and its traces) running
+    --clean                            disable only; also delete the collected data (Router ir_metrics.jsonl, harness local store).
+                                       disable always removes the managed Jaeger and its traces
     show prints a CLI summary (Router requests/tokens/latency per model; harness local-store span summary) and the Jaeger UI
     URL when Jaeger is the backend; Jaeger gives the full trace view.
     Router telemetry is persisted as a JSONL file and readable via /v1/metrics. Harness telemetry in an OpenShell sandbox
@@ -116,7 +118,6 @@ usage() {
     DEEPAGENTS_CODE_VERSION       Exact dcode version to install (default: the pinned version)
     DEEPAGENTS_HOME               Path to dcode's profile dir (default: ~/.deepagents)
     HARNESS_LLM_ENDPOINT         OpenAI-compatible endpoint (default: local OpenVINO Model Server)
-    HARNESS_LLM_PROVIDER         ovms (default) — the only backend this installer manages itself
     HARNESS_LLM_ROUTER_ENDPOINT  Point the Inference Router at an existing external OpenAI-compatible endpoint instead of OVMS
                                   (inference still goes through the Router; --model names the model that endpoint serves)
     HARNESS_LLM_ROUTER_API_KEY   Bearer token the Router sends to HARNESS_LLM_ROUTER_ENDPOINT (optional; passed to the container by name, never written to disk)
@@ -124,28 +125,19 @@ usage() {
                                     (default hub: a Hugging Face id such as org/name)
     HARNESS_OVMS_REST_PORT, HARNESS_MODELS_DIR
     HARNESS_OVMS_IMAGE            OVMS serving image (default: openvino/model_server:2026.4.1-gpu)
-    HARNESS_OVMS_EXPORT_IMAGE     OVMS "-py" image used by the docker-pull exporter to convert non-OpenVINO/* models (default: openvino/model_server:2026.1-py)
     HARNESS_BACKEND_NETWORK      Docker network joining OVMS + the Inference Router so they can reach each other by name (default: agent-harness-install-backend)
     MIN_NODE_VERSION
     HARNESS_OVMS_EXTRA_ARGS       Extra OVMS server flags (e.g. --log_level DEBUG); not for per-model options such as --tool_parser
-    HARNESS_OVMS_EXPORTER         docker-pull (default) | export-model-py | model-download | hf-snapshot (see Known limitations)
-    HARNESS_HF_MODEL_REVISION     Pin an exact HF revision (commit/tag/branch) for the hf-snapshot exporter
-    HARNESS_OVMS_EXPORT_MODEL_PY_SHA256, HARNESS_OVMS_EXPORT_MODEL_REQUIREMENTS_SHA256  Pin export_model.py/requirements.txt (export-model-py exporter only)
-    HARNESS_ALLOW_UNVERIFIED_OVMS_EXPORTER  Skip pinning for a custom HARNESS_OVMS_EXPORT_MODEL_REF (export-model-py exporter only, not recommended)
     HARNESS_MODEL_DOWNLOAD_SCRIPT_REF, HARNESS_MODEL_DOWNLOAD_SCRIPT_SHA256, HARNESS_MODEL_DOWNLOAD_IMAGE_TAG, HARNESS_MODEL_DOWNLOAD_OVMS_RELEASE_TAG
     HARNESS_ALLOW_UNVERIFIED_MODEL_DOWNLOAD_SCRIPT  Skip pinning get_model.sh's checksum (not recommended)
     HARNESS_MODEL_HUB             Same as --model-hub: openvino (default, HF+convert) | huggingface | ollama | remote-url |
-                                  ultralytics | geti | pipeline-zoo-models | omz | hls. A non-default hub selects the
-                                  model-download exporter unless HARNESS_OVMS_EXPORTER is set; only downloads that contain an
+                                  ultralytics | geti | pipeline-zoo-models | omz | hls. Only downloads that contain an
                                   OVMS graph.pbtxt are served, the rest are downloaded and tracked (see Known limitations)
     HARNESS_MODEL_TYPE             Same as --model-type (default: llm for the openvino/huggingface hubs, unset otherwise)
     HARNESS_MODEL_DOWNLOAD_REVISION, HARNESS_MODEL_PRECISION, HARNESS_MODEL_DEVICE, HARNESS_MODEL_CONFIG_JSON  Same as the matching --model-* options
     HARNESS_MODEL_PLUGINS          Model Download plugins to enable (default: the hub, plus huggingface for openvino)
     GETI_HOST, GETI_TOKEN, GETI_WORKSPACE_ID  Required by --model-hub geti
-    HF_TOKEN                       Hugging Face token for gated models (forwarded to the exporters)
-    HARNESS_IR_SOURCE_REPO, HARNESS_IR_SOURCE_REF  Inference Router source repo/pinned commit SHA (only with HARNESS_IR_BUILD_FROM_SOURCE=1)
-    HARNESS_IR_BUILD_FROM_SOURCE   1 = build the Inference Router from source instead of pulling the published image
-    HARNESS_ALLOW_UNVERIFIED_IR_SOURCE  Build the Inference Router from a branch/tag instead of a pinned commit SHA (not recommended)
+    HF_TOKEN                       Hugging Face token for gated models (forwarded to Model Download)
     HARNESS_IR_IMAGE               Inference Router image (default: intel/inference-router:2026.2.0)
     HARNESS_IR_CONTAINER, HARNESS_IR_PORT, HARNESS_IR_WORKSPACE_DIR
     HARNESS_IR_PROVIDER_TYPE       LiteLLM provider-type prefix for the Router's provider entry (default: hosted_vllm)
@@ -159,8 +151,7 @@ usage() {
     HARNESS_IR_TELEMETRY_FILE_MODE  664 (default; Router joins your primary group) | 666 (world-writable; for rootless Docker or a Router created without your group)
     HARNESS_JAEGER_IMAGE, HARNESS_JAEGER_CONTAINER, HARNESS_JAEGER_UI_PORT, HARNESS_JAEGER_OTLP_PORT  Managed Jaeger for 'observability enable --backend jaeger' (default: jaegertracing/all-in-one:1.76.0, 16686, 4318; loopback only)
     HARNESS_MCP_REGISTER_CMD       Script to register an MCP endpoint with a non-Hermes agent
-    HARNESS_ADVERTISED_HOST       Host/IP printed in endpoint URLs (default: 127.0.0.1)
-    HARNESS_BIND_HOST             Address Docker binds published ports to (default: same as HARNESS_ADVERTISED_HOST)
+    HARNESS_BIND_HOST             Same as --bind-host: address Docker publishes the Router and OVMS ports on (default: 127.0.0.1)
     HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY  (either case) Forwarded into
                                    OVMS/Inference Router containers, and into
                                    the Docker daemon's own config so it can
@@ -170,85 +161,50 @@ usage() {
 EOF
 }
 
-# maybe_prompt_advertised_host — offers to advertise endpoint URLs under a
-# non-loopback host/IP (e.g. this machine's LAN address) instead of the
-# 127.0.0.1 default, for setups accessed from another machine. Skipped
-# non-interactively or without a TTY; the chosen value is persisted so later
-# invocations (status) keep showing it.
-maybe_prompt_advertised_host() {
-  [[ "${HARNESS_RUNTIME:-host}" != openshell ]] || return 0
-  # An explicit env value is saved too, so later `status` runs (without the
-  # variable) print the address the ports were actually published on.
-  if [[ -n "$HARNESS_ADVERTISED_HOST_WAS_SET" && "$HARNESS_ADVERTISED_HOST" =~ ^[A-Za-z0-9.:-]+$ ]]; then
-    persist_advertised_host "$HARNESS_ADVERTISED_HOST"
-  fi
-  [[ "${NON_INTERACTIVE:-}" != "1" ]] || return 0
-  local reply=""
-  if [[ -t 0 ]]; then
-    printf "  Host/IP to advertise in printed endpoint URLs [%s]: " "$(resolve_advertised_host)"
-    IFS= read -r reply || reply=""
-  elif { exec 3</dev/tty; } 2>/dev/null; then
-    printf "  Host/IP to advertise in printed endpoint URLs [%s]: " "$(resolve_advertised_host)"
-    IFS= read -r reply <&3 || reply=""
-    exec 3<&-
-  else
-    return 0
-  fi
-  [[ -n "$reply" ]] || return 0
-  # This value now also doubles as the literal docker -p bind address (via
-  # resolve_bind_host) unless HARNESS_BIND_HOST overrides it separately, so
-  # reject anything that isn't a plausible IPv4/IPv6/hostname literal before
-  # persisting it -- a typo here would otherwise surface later as a much
-  # more confusing "docker run" failure instead of just wrong display text.
-  if [[ ! "$reply" =~ ^[A-Za-z0-9.:-]+$ ]]; then
-    warn "'${reply}' doesn't look like a valid host/IP; keeping the previous value."
-    return 0
-  fi
-  HARNESS_ADVERTISED_HOST="$reply"
-  HARNESS_ADVERTISED_HOST_WAS_SET=1
-  persist_advertised_host "$reply"
+# warn_removed_settings — removed variables would otherwise be ignored silently.
+warn_removed_settings() {
+  local var
+  for var in HARNESS_ADVERTISED_HOST HARNESS_LLM_PROVIDER DOCKER_INSTALL_SHA256 DOCKER_ALLOW_UNVERIFIED_INSTALL; do
+    [[ -z "${!var:-}" ]] || warn "${var} is no longer supported and is ignored."
+  done
+  [[ -z "${HARNESS_ADVERTISED_HOST:-}" ]] || warn "Use --bind-host to publish the Router and OVMS ports on another address."
+}
+
+# These values are written into generated YAML/TOML, where a newline would corrupt or inject keys.
+validate_no_control_chars() {
+  local var
+  for var in HARNESS_LLM_MODEL HARNESS_LLM_ROUTER_ENDPOINT; do
+    [[ ! "${!var:-}" =~ [[:cntrl:]] ]] || error "${var} must not contain control characters or newlines."
+  done
 }
 
 prepare_installer_prerequisites() {
-  # Docker/Node.js/Python prerequisites live in startup.sh (so the
-  # install/prereq logic stays separated in its own file), but invoked
-  # automatically here so the user only ever has to run ./install.sh --
-  # never a separate setup step first. Safe/fast to re-run: every check
-  # short-circuits immediately once a prerequisite is already satisfied.
-  # Run before any of the prompts below: if this needs to grant the
-  # current user docker-group access, it transparently restarts this
-  # whole script under the new group (see ensure_docker_group_active) --
-  # doing that *after* an interactive prompt had already run would ask it
-  # again on the restart.
+  # Docker/Node.js/Python prerequisites live in startup.sh but are invoked here
+  # so the user runs only ./install.sh. Fast to re-run: satisfied checks
+  # short-circuit. Runs before any prompt: if it must grant docker-group access
+  # it restarts this script under the new group (see
+  # ensure_docker_group_active), which would repeat an earlier prompt.
   local startup_script="${SCRIPT_DIR}/startup.sh" startup_rc=0
   [[ -f "$startup_script" ]] || error "Could not find startup.sh at ${startup_script}."
   bash "$startup_script" || startup_rc=$?
   if [[ "$startup_rc" -eq 2 ]]; then
-    # ensure_docker_group_active (docker-setup.sh) already tried to
-    # self-heal this via sg/sudo re-exec inside that subprocess and
-    # couldn't (neither available/working) -- its own warning explains
-    # this needs a new login shell. Stop here cleanly instead of
-    # continuing straight into docker commands that would fail with
-    # permission-denied against a group that isn't active in this shell.
+    # ensure_docker_group_active could not self-heal via sg/sudo; its warning
+    # explains a new login shell is needed. Stop instead of running docker
+    # commands that fail with permission-denied.
     exit 0
   elif [[ "$startup_rc" -ne 0 ]]; then
     error "Prerequisite setup failed (see output above).
 Re-run ./install.sh once resolved, or run ./startup.sh directly for finer-
 grained control (--skip-docker/--skip-nodejs/--skip-python)."
   fi
-  # startup.sh runs as a *subprocess* -- if it just granted this user
-  # docker-group access, it already restarted *itself* to pick that up,
-  # but that only refreshes that subprocess's own credentials, not this
-  # (install.sh's own) process's. Check/self-heal the same way here too,
-  # so this process's own later docker commands (ensure_backend_network,
-  # docker run for OVMS/IR, etc.) don't fail with permission-denied
-  # against a group that isn't active in this process yet.
+  # startup.sh ran as a subprocess, so any docker-group refresh it did does not
+  # reach this process. Self-heal here too so later docker commands don't fail
+  # with permission-denied.
   ensure_docker_group_active "$0" "${original_args[@]}"
 }
 
 prepare_installer_host() {
   prompt_for_model_if_missing
-  maybe_prompt_advertised_host
 
   info "Checking Intel GPU…"
   if [[ -n "$SKIP_GPU_CHECK" ]]; then
@@ -273,31 +229,11 @@ done."
     fi
   fi
 
-  # Node.js itself (not just npm -- that's only needed to install openclaw,
-  # checked separately before the agent-install step below) is a runtime
-  # dependency of this installer's own state/config JSON handling
-  # (atomic_write_file's fast path, OVMS's config.json management in
-  # openvino.sh) regardless of which agent
-  # is selected -- ensure_inference_backend (the very next step) already
-  # exercises some of these. startup.sh just ensured this above unless
-  # SKIP_NODEJS=1 was set, so this is a safety net for that case, not the
-  # common path -- checked here (not just at the agent-install step) so a
-  # missing Node fails fast with clear guidance instead of a confusing raw
-  # "node: command not found" partway through inference setup.
-  #
-  # startup.sh's Node.js install (via nvm) runs in a *subprocess* -- nvm's
-  # PATH change only takes effect there, not in this (install.sh's own)
-  # process, the same class of gap ensure_docker_group_active fixes for
-  # Docker's group. Unlike that one, this doesn't need a process re-exec:
-  # just load nvm and select the just-installed default version here too.
-  # nvm.sh and its functions aren't `set -u` safe.
-  set +u
-  ensure_nvm_loaded
-  if ! node_meets_requirements && command -v nvm >/dev/null 2>&1; then
-    nvm use "$HARNESS_NODE_VERSION" --silent 2>/dev/null \
-      || nvm use default --silent 2>/dev/null || true
-  fi
-  set -u
+  # startup.sh installs Node.js in a subprocess, so its PATH change is not
+  # inherited here (the same gap ensure_docker_group_active closes for Docker).
+  # Node is a hard dependency of the state/config JSON handling whatever the
+  # agent; this is also the safety net for SKIP_NODEJS=1.
+  ensure_node_on_path
   command_exists node \
     || error "Node.js is required (used internally for state/config JSON
 handling, independent of which agent is selected) but not found -- was it
@@ -333,24 +269,17 @@ print_status() {
   if ! command_exists docker; then
     info "Docker not installed"
   else
-    # OVMS and the Inference Router are reported separately: OVMS's own
-    # health uses its own URL (ovms_endpoint), while the endpoint agents are
-    # actually wired to is the Router's (harness_llm_endpoint) — printing
-    # only one of the two under a single "Running" line would otherwise
-    # conflate "OVMS is up" with "the agent's endpoint is reachable",
-    # which are only the same thing when the Router is also healthy.
-    # OVMS is skipped when routing externally (the Router is still checked).
+    # OVMS and the Router are reported separately: OVMS's health uses its own
+    # URL (ovms_endpoint), agents use the Router's (harness_llm_endpoint). One
+    # line would conflate "OVMS is up" with "the agent's endpoint is reachable".
+    # OVMS is skipped when routing externally.
     if [[ -n "${HARNESS_LLM_ROUTER_ENDPOINT:-}" ]]; then
       :
     elif docker inspect "$HARNESS_OVMS_CONTAINER" >/dev/null 2>&1; then
       if [[ "$(docker inspect -f '{{.State.Running}}' "$HARNESS_OVMS_CONTAINER" 2>/dev/null)" == "true" ]]; then
-        # Assigned via `if endpoint=$(...); then` (not inlined into ok's
-        # argument list) so a failure inside ovms_endpoint (e.g. its
-        # resolve_advertised_host's tamper checks on the advertised-host
-        # state file) is actually detected here -- status is read-only and
-        # must degrade gracefully (still show the rest of the sections
-        # below) rather than either aborting outright or silently printing
-        # "Running — " with a blank endpoint.
+        # Assigned via `if ...; then`, not inlined into ok's arguments, so a
+        # failure is detected: status is read-only and must degrade gracefully
+        # instead of aborting or printing a blank endpoint.
         local ovms_url
         if ovms_url="$(ovms_endpoint)"; then
           ok "OpenVINO Model Server running — ${ovms_url}"
@@ -366,13 +295,8 @@ print_status() {
 
     if docker inspect "$HARNESS_IR_CONTAINER" >/dev/null 2>&1; then
       if [[ "$(docker inspect -f '{{.State.Running}}' "$HARNESS_IR_CONTAINER" 2>/dev/null)" == "true" ]]; then
-        # Assigned via `if endpoint=$(harness_llm_endpoint)` (not inlined
-        # into ok's argument list) so a failure inside harness_llm_endpoint
-        # (e.g. its resolve_advertised_host's tamper checks on the
-        # advertised-host state file) is actually detected here -- status
-        # is read-only and must degrade gracefully rather than either
-        # aborting outright or silently printing "Running — " with a blank
-        # endpoint.
+        # Assigned via `if ...; then`, not inlined into ok's arguments, so a
+        # failure is detected: status is read-only and must degrade gracefully.
         local endpoint
         if endpoint="$(harness_llm_endpoint)"; then
           ok "Inference Router running — ${endpoint} (what the agent is wired to)"
@@ -390,36 +314,22 @@ print_status() {
   printf '\n%sAgent%s\n' "$C_BOLD" "$C_RESET"
   local display
   agent="$(resolve_installed_agent)"
-  # agent_cli_bin returns 1 on an unrecognized name -- status is read-only
-  # and must never hard-fail just because a stale/corrupted installed-agent
-  # marker holds something unknown, so degrade to "not installed" instead.
-  # The fallback must be outside the substitution (not `... || true` inside
-  # it) -- see agent_cli_bin's comment for why that distinction matters here.
+  # agent_cli_bin returns 1 on an unknown name. Status is read-only, so a stale
+  # installed-agent marker degrades to "not installed". The fallback must sit
+  # outside the substitution (see agent_cli_bin).
   cli_bin="$(agent_cli_bin "$agent")" || cli_bin=""
   display="$(agent_display_name "$agent")"
   if [[ -n "$cli_bin" ]] && command_exists "$cli_bin"; then
     ok "${display} installed ($(command -v "$cli_bin"))"
   elif [[ -n "$cli_bin" && -x "${HARNESS_SHIM_DIR}/${cli_bin}" ]]; then
-    # Shim exists but isn't resolvable via this shell's current PATH yet
-    # (e.g. .bashrc was updated after this terminal started) — command -v
-    # alone would wrongly report it as not installed.
+    # Shim exists but isn't on this shell's PATH yet (e.g. .bashrc updated
+    # after this terminal started); command -v alone would say not installed.
     warn "${display} installed (${HARNESS_SHIM_DIR}/${cli_bin}) but not on this
 shell's PATH yet — open a new terminal, or re-source your shell profile."
   else
     info "${display} not installed"
   fi
   printf "\n"
-}
-
-# nvm's node is not on PATH in a fresh shell; without it the node-based config.json lookups fail.
-ensure_node_on_path() {
-  set +u
-  ensure_nvm_loaded
-  if ! command_exists node && command_exists nvm; then
-    nvm use "$HARNESS_NODE_VERSION" --silent 2>/dev/null || nvm use default --silent 2>/dev/null || true
-  fi
-  set -u
-  return 0
 }
 
 run_models_command() {
@@ -435,9 +345,8 @@ run_models_command() {
   esac
 }
 
-# run_mcp_command — registers an arbitrary MCP endpoint URL with an agent.
-# Reuses harness_register_mcp_endpoint (Hermes built in;
-# HARNESS_MCP_REGISTER_CMD for anything else) — see harness-mcp.sh.
+# run_mcp_command -- registers an arbitrary MCP endpoint URL with an agent via
+# harness_register_mcp_endpoint (see harness-mcp.sh).
 run_mcp_command() {
   local verb="${1:-}" name="${2:-}" url="${3:-}" agent="${4:-${HARNESS_AGENT:-hermes}}"
   [[ -n "$verb" ]] || { usage; error "mcp requires a verb (register)."; }
@@ -450,8 +359,7 @@ run_mcp_command() {
   esac
 }
 
-# run_skill_command — Hermes-only (see agents.sh hermes_skill_install); the
-# other catalog agents own their own plugin/skill mechanisms.
+# run_skill_command -- Hermes-only (see hermes_skill_install in agents.sh).
 run_skill_command() {
   local verb="${1:-}" arg="${2:-}"
   [[ -n "$verb" ]] || { usage; error "skill requires a verb (install/list/remove)."; }
@@ -476,6 +384,9 @@ main() {
       --runtime)
         [[ -n "${2:-}" ]] || { usage; error "--runtime requires host or openshell."; }
         HARNESS_RUNTIME="$2"; shift ;;
+      --bind-host)
+        [[ -n "${2:-}" && "$2" != -* ]] || { usage; error "--bind-host requires an address (e.g. 127.0.0.1 or 0.0.0.0)."; }
+        HARNESS_BIND_HOST="$2"; shift ;;
       --model)
         [[ -n "${2:-}" ]] || { usage; error "--model requires a value (the model name as its hub names it, e.g. a Hugging Face id)."; }
         HARNESS_HF_MODEL="$2"
@@ -483,13 +394,13 @@ main() {
         shift ;;
       --model-hub)
         [[ -n "${2:-}" ]] || { usage; error "--model-hub requires a value (e.g. openvino, huggingface, ollama)."; }
-        HARNESS_MODEL_HUB="$2"; HARNESS_MODEL_HUB_WAS_SET=1; shift ;;
+        HARNESS_MODEL_HUB="$2"; shift ;;
       --model-config)
         [[ -n "${2:-}" ]] || { usage; error "--model-config requires a value (a JSON object)."; }
         HARNESS_MODEL_CONFIG_JSON="$2"; HARNESS_MODEL_OPTS_GIVEN+=" config"; shift ;;
       --model-revision)
         [[ -n "${2:-}" ]] || { usage; error "--model-revision requires a value (branch, tag or commit)."; }
-        HARNESS_MODEL_DOWNLOAD_REVISION="$2"; HARNESS_HF_MODEL_REVISION="$2"; HARNESS_MODEL_OPTS_GIVEN+=" revision"; shift ;;
+        HARNESS_MODEL_DOWNLOAD_REVISION="$2"; HARNESS_MODEL_OPTS_GIVEN+=" revision"; shift ;;
       --model-type)
         [[ -n "${2:-}" ]] || { usage; error "--model-type requires a value (e.g. llm)."; }
         HARNESS_MODEL_TYPE="$2"; HARNESS_MODEL_OPTS_GIVEN+=" type"; shift ;;
@@ -499,24 +410,40 @@ main() {
       --model-device)
         [[ -n "${2:-}" ]] || { usage; error "--model-device requires a value (CPU, GPU, NPU or HETERO:…)."; }
         HARNESS_MODEL_DEVICE="$2"; HARNESS_MODEL_OPTS_GIVEN+=" device"; shift ;;
-      --agent) usage; error "--agent was renamed to --harness." ;;
-      --hf-model) usage; error "--hf-model was renamed to --model." ;;
       --help | -h) usage; exit 0 ;;
       --) ;;
       *) positional+=("$1") ;;
     esac
     shift
   done
+  # An unrecognised flag must fail before the deployment lock or any side effect; these commands take no arguments.
+  case "${positional[0]:-}" in
+    -*) usage; error "Unknown option: ${positional[0]}" ;;
+    "" | inference | onboard | status | connect)
+      if ((${#positional[@]} > 1)); then
+        usage
+        [[ "${positional[1]}" != -* ]] || error "Unknown option: ${positional[1]}"
+        error "Unexpected argument: ${positional[1]}"
+      fi ;;
+  esac
+  # docker -p takes the literal address, so a typo would otherwise surface as an obscure "docker run" failure.
+  is_valid_bind_host "$(resolve_bind_host)" \
+    || error "Invalid bind host '$(resolve_bind_host)': use an IPv4 address (127.0.0.1, 0.0.0.0) or a bracketed IPv6 address ([::1])."
+  warn_removed_settings
+  validate_no_control_chars
   export NON_INTERACTIVE
   validate_runtime
-  export HARNESS_AGENT HARNESS_HF_MODEL HARNESS_MODEL_HUB HARNESS_MODEL_HUB_WAS_SET HARNESS_MODEL_CONFIG_JSON HARNESS_MODEL_TYPE
-  export HARNESS_MODEL_PRECISION HARNESS_MODEL_DEVICE HARNESS_MODEL_DOWNLOAD_REVISION HARNESS_HF_MODEL_REVISION
+  export HARNESS_AGENT HARNESS_HF_MODEL HARNESS_MODEL_HUB HARNESS_MODEL_CONFIG_JSON HARNESS_MODEL_TYPE
+  export HARNESS_MODEL_PRECISION HARNESS_MODEL_DEVICE HARNESS_MODEL_DOWNLOAD_REVISION
   apply_model_source_defaults
 
   # A half or malformed Hermes pin override must fail here, before prerequisite
   # setup or ensure_inference_backend can touch an existing deployment.
   case "${positional[0]:-}" in
     "" | inference | onboard) validate_hermes_pin ;;
+  esac
+  case "${positional[0]:-}" in
+    "" | inference) validate_inference_router_options ;;
   esac
 
   # Group refresh may exec this script again. Do it before opening the
@@ -591,8 +518,7 @@ run_installer_command() {
   fi
   require_model_selection
   if [[ "${HARNESS_RUNTIME:-host}" == openshell ]]; then
-    [[ "$(resolve_bind_host)" == 127.0.0.1 ]] \
-      || error "OpenShell mode requires HARNESS_BIND_HOST=127.0.0.1; inference must not be LAN-published."
+    openshell_assert_loopback_inference
   fi
 
   printf '\n%s%sagent-harness-install%s\n\n' "$C_GREEN" "$C_BOLD" "$C_RESET"
@@ -614,15 +540,9 @@ run_installer_command() {
 
   step 1 "$TOTAL_STEPS" "Inference routing"
   ensure_inference_backend
-  # Assigned as its own plain statement before exporting (not
-  # `export VAR="$(...)"` combined) -- `export` is a builtin command, so a
-  # failing command substitution embedded directly in its argument is NOT
-  # checked by set -e (same pitfall as embedding one in printf/ok's
-  # argument list): only a bare `VAR=$(cmd)` assignment's own failure is.
-  # Without this split, a failure inside harness_llm_endpoint (e.g. its
-  # resolve_advertised_host's tamper checks) would silently leave
-  # HARNESS_LLM_ENDPOINT empty instead of aborting, and the agent would
-  # then get installed/onboarded against a broken empty endpoint.
+  # A plain assignment, not `export VAR="$(...)"`: set -e does not see a failing
+  # substitution inside a builtin's arguments, so a failure here would leave
+  # HARNESS_LLM_ENDPOINT empty and the agent onboarded against it.
   HARNESS_LLM_ENDPOINT="${HARNESS_LLM_ENDPOINT:-$(harness_llm_endpoint)}"
   export HARNESS_LLM_ENDPOINT
   ok "LLM endpoint: ${HARNESS_LLM_ENDPOINT}"
@@ -633,13 +553,9 @@ run_installer_command() {
   fi
 
   step 2 "$TOTAL_STEPS" "Agent install"
-  # Node.js/npm is only actually needed to install openclaw (its CLI ships
-  # as an npm package — see install_openclaw in agents.sh); deepagents-code
-  # installs via uv and Hermes via its own shell installer, neither of which
-  # touches npm. prepare_installer_host already ran startup.sh above, which
-  # installs Node.js unconditionally (regardless of agent) unless
-  # SKIP_NODEJS=1 -- this is a stronger, openclaw-specific check (version +
-  # a writable npm global prefix, not just "node exists on PATH").
+  # Only openclaw needs npm (dcode installs via uv, Hermes via its own shell
+  # installer). startup.sh already installed Node.js unless SKIP_NODEJS=1; this
+  # is a stricter check (version + writable npm global prefix).
   if [[ "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" == "openclaw" ]] \
     && { ! node_meets_requirements || ! npm_global_prefix_writable; }; then
     error "Node.js >=${MIN_NODE_VERSION} (with a writable npm global prefix) is

@@ -7,12 +7,17 @@ HARNESS_OPENSHELL_VERSION="0.1.5"
 HARNESS_OPENSHELL_INSTALL_SHA256="7bf6706741b8b59c1b61e0c47030f0a34fefba6cee3c74cd52638cbf7cdc3655"
 
 load_openshell_node() {
-  if ! command_exists node; then
-    set +u
-    ensure_nvm_loaded
-    set -u
-  fi
+  ensure_node_on_path
   command_exists node || error "Node.js is required for OpenShell profile handling; run ./startup.sh."
+}
+
+# openshell_assert_loopback_inference -- OpenShell mode publishes the Router on
+# the host loopback only, on a valid port. One rule for install, onboarding and
+# Router telemetry.
+openshell_assert_loopback_inference() {
+  [[ "$(resolve_bind_host)" == 127.0.0.1 ]] \
+    || error "OpenShell mode requires HARNESS_BIND_HOST=127.0.0.1; inference must not be LAN-published."
+  valid_port "$HARNESS_IR_PORT" || error "HARNESS_IR_PORT must be between 1 and 65535."
 }
 
 validate_runtime() {
@@ -72,12 +77,6 @@ openshell_apply_model_defaults() {
       HARNESS_HF_MODEL="OpenVINO/Qwen3.5-9B-int8-ov"
     fi
   fi
-  # These weights are already OpenVINO IR; the snapshot exporter generates
-  # the OVMS graph. Explicit exporter/hub choices still win.
-  if [[ "${HARNESS_HF_MODEL:-}" == OpenVINO/Qwen3.5-9B-int8-ov &&
-        -z "${HARNESS_OVMS_EXPORTER_WAS_SET:-}" && "$HARNESS_MODEL_HUB" == openvino ]]; then
-    HARNESS_OVMS_EXPORTER=hf-snapshot
-  fi
   if [[ -n "${HARNESS_HF_MODEL:-}" && -z "${HARNESS_LLM_MODEL:-}" ]]; then
     if [[ -n "${HARNESS_LLM_ROUTER_ENDPOINT:-}" ]]; then
       HARNESS_LLM_MODEL="$HARNESS_HF_MODEL"
@@ -85,15 +84,15 @@ openshell_apply_model_defaults() {
       HARNESS_LLM_MODEL="$(model_dir_name "$HARNESS_HF_MODEL")"
     fi
   fi
-  export HARNESS_HF_MODEL HARNESS_LLM_MODEL HARNESS_OVMS_EXPORTER
+  export HARNESS_HF_MODEL HARNESS_LLM_MODEL
 }
 
 openshell_model_source() {
-  node - "${HARNESS_HF_MODEL:-}" "${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}" \
-    "$HARNESS_MODEL_HUB" "$HARNESS_OVMS_EXPORTER" "${HARNESS_HF_MODEL_REVISION:-}" \
+  node - "${HARNESS_HF_MODEL:-}" "$(served_model_name)" \
+    "$HARNESS_MODEL_HUB" \
     "$HARNESS_MODEL_PRECISION" "$HARNESS_MODEL_DEVICE" "${HARNESS_MODEL_CONFIG_JSON:-}" \
     "${HARNESS_MODEL_TYPE:-}" "${HARNESS_MODEL_DOWNLOAD_REVISION:-}" <<'JS'
-const keys = ["source", "model", "hub", "exporter", "revision", "precision", "device", "config", "type", "downloadRevision"];
+const keys = ["source", "model", "hub", "precision", "device", "config", "type", "downloadRevision"];
 const s = Object.fromEntries(keys.map((k, i) => [k, process.argv[i + 2]]));
 if (s.config) s.config = JSON.stringify(JSON.parse(s.config));
 console.log(JSON.stringify(s));
@@ -107,7 +106,7 @@ openshell_restore_model_source() {
   assert_owned_by_current_user "$file"
   fields="$(node - "$file" <<'JS'
 const s = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
-const keys = ["source", "model", "hub", "exporter", "revision", "precision", "device", "config", "type", "downloadRevision"];
+const keys = ["source", "model", "hub", "precision", "device", "config", "type", "downloadRevision"];
 if (keys.some(k => typeof s[k] !== "string" || /[\x00-\x1f]/.test(s[k])) || !s.model)
   throw Error("Invalid saved model source");
 console.log(keys.map(k => s[k]).join("\n") + "\nEND");
@@ -116,12 +115,11 @@ JS
   local -a values
   mapfile -t values <<<"$fields"
   HARNESS_HF_MODEL="${values[0]}"; HARNESS_LLM_MODEL="${values[1]}"
-  HARNESS_MODEL_HUB="${values[2]}"; HARNESS_OVMS_EXPORTER="${values[3]}"
-  HARNESS_HF_MODEL_REVISION="${values[4]}"; HARNESS_MODEL_PRECISION="${values[5]}"
-  HARNESS_MODEL_DEVICE="${values[6]}"; HARNESS_MODEL_CONFIG_JSON="${values[7]}"
-  HARNESS_MODEL_TYPE="${values[8]}"; HARNESS_MODEL_DOWNLOAD_REVISION="${values[9]}"
-  export HARNESS_HF_MODEL HARNESS_LLM_MODEL HARNESS_MODEL_HUB HARNESS_OVMS_EXPORTER
-  export HARNESS_HF_MODEL_REVISION HARNESS_MODEL_PRECISION HARNESS_MODEL_DEVICE
+  HARNESS_MODEL_HUB="${values[2]}"; HARNESS_MODEL_PRECISION="${values[3]}"
+  HARNESS_MODEL_DEVICE="${values[4]}"; HARNESS_MODEL_CONFIG_JSON="${values[5]}"
+  HARNESS_MODEL_TYPE="${values[6]}"; HARNESS_MODEL_DOWNLOAD_REVISION="${values[7]}"
+  export HARNESS_HF_MODEL HARNESS_LLM_MODEL HARNESS_MODEL_HUB
+  export HARNESS_MODEL_PRECISION HARNESS_MODEL_DEVICE
   export HARNESS_MODEL_CONFIG_JSON HARNESS_MODEL_TYPE HARNESS_MODEL_DOWNLOAD_REVISION
 }
 
@@ -130,11 +128,7 @@ openshell_ensure_shared_inference() {
 }
 
 _openshell_ensure_shared_inference() {
-  [[ "$(resolve_bind_host)" == 127.0.0.1 ]] \
-    || error "OpenShell mode requires HARNESS_BIND_HOST=127.0.0.1; inference must not be LAN-published."
-  if [[ ! "$HARNESS_IR_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( HARNESS_IR_PORT > 65535 )); then
-    error "HARNESS_IR_PORT must be between 1 and 65535."
-  fi
+  openshell_assert_loopback_inference
   openshell_validate_recorded_ir_port
   local containers pending source model
   pending="$(harness_state_root)/openshell-model-pending.json"
@@ -158,14 +152,14 @@ _openshell_ensure_shared_inference() {
   openshell_validate_shared_inference
   if [[ -z "${HARNESS_LLM_ROUTER_ENDPOINT:-}" ]]; then
     openshell_validate_managed_backend
-    model="${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}"
+    model="$(served_model_name)"
     [[ -n "$model" && ! "$model" =~ [[:cntrl:]] ]] || error "Invalid OpenShell model selection."
   fi
   openshell_sync_models
   source="$(openshell_model_source)"
   atomic_write_file "$(ensure_state_dir)/openshell-model-source.json" "$source"
   atomic_write_file "$(harness_state_root)/openshell-model" \
-    "${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}"
+    "$(served_model_name)"
   rm -f -- "$pending"
 }
 
@@ -206,8 +200,7 @@ openshell_preflight_model_update() {
     if openshell_resource_exists sandbox; then
       openshell_assert_owned
       local phase
-      phase="$(openshell sandbox get "$OPENSHELL_NAME" -g "$OPENSHELL_GATEWAY" -o json \
-        | node -e 'let d="";process.stdin.on("data",x=>d+=x).on("end",()=>console.log(JSON.parse(d).phase))')" \
+      phase="$(openshell_sandbox_phase)" \
         || error "Cannot inspect sandbox before model update."
       if [[ "$phase" == Stopped ]]; then
         openshell sandbox start "$OPENSHELL_NAME" -g "$OPENSHELL_GATEWAY" \
@@ -223,8 +216,7 @@ openshell_preflight_model_update() {
 openshell_wait_phase() {
   local expected="$1" phase attempt
   for attempt in {1..90}; do
-    phase="$(openshell sandbox get "$OPENSHELL_NAME" -g "$OPENSHELL_GATEWAY" -o json \
-      | node -e 'let d="";process.stdin.on("data",x=>d+=x).on("end",()=>console.log(JSON.parse(d).phase))')" \
+    phase="$(openshell_sandbox_phase)" \
       || error "Cannot read sandbox phase during model update."
     [[ "$phase" != "$expected" ]] || return 0
     sleep 2
@@ -234,7 +226,7 @@ openshell_wait_phase() {
 
 openshell_sync_models() {
   local agent model endpoint
-  model="${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}"
+  model="$(served_model_name)"
   endpoint="http://host.openshell.internal:${HARNESS_IR_PORT}/v1"
   for agent in openclaw deepagents-code hermes; do
     # CLI mutations hold the deployment lock before reaching this shared-
@@ -301,7 +293,7 @@ openshell_validate_managed_backend() {
   local records model
   records="$(docker inspect "$HARNESS_OVMS_CONTAINER" "$HARNESS_IR_CONTAINER")" \
     || error "Installer-managed OVMS/IR containers are unavailable."
-  model="${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}"
+  model="$(served_model_name)"
   node - "$HARNESS_OVMS_REST_PORT" "$HARNESS_BACKEND_NETWORK" "$model" "$records" <<'JS' \
     || error "Managed OVMS validation failed; repair shared inference explicitly."
 const [port, network, model, input] = process.argv.slice(2);
@@ -507,11 +499,7 @@ openshell_assert_owned() {
 
 openshell_validate_shared_inference() {
   local endpoint model
-  [[ "$(resolve_bind_host)" == "127.0.0.1" ]] \
-    || error "OpenShell mode requires HARNESS_BIND_HOST=127.0.0.1; inference must not be LAN-published."
-  if [[ ! "$HARNESS_IR_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( HARNESS_IR_PORT > 65535 )); then
-    error "HARNESS_IR_PORT must be between 1 and 65535."
-  fi
+  openshell_assert_loopback_inference
   # Validate the existing container's publication, not just the requested bind setting.
   local bindings
   bindings="$(docker inspect "$HARNESS_IR_CONTAINER" --format '{{json .HostConfig.PortBindings}}')" \
@@ -523,7 +511,7 @@ openshell_validate_shared_inference() {
       throw Error("IR must be published only on the expected host loopback port");
   ' "$bindings" "$HARNESS_IR_PORT" || error "Refusing non-loopback or mismatched IR publication."
   endpoint="http://127.0.0.1:${HARNESS_IR_PORT}/v1/models"
-  model="${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}"
+  model="$(served_model_name)"
   if ! node - "$endpoint" "$model" <<'JS'
 const [url, model] = process.argv.slice(2);
 fetch(url, {signal: AbortSignal.timeout(10000)})
@@ -558,7 +546,7 @@ _install_openshell_agent() {
   # Reuse the recorded identity after partial failure; never replace an existing owned sandbox.
   if [[ -f "$dir/profile.json" ]]; then
     openshell_load_profile
-    [[ "$OPENSHELL_MODEL" == "${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}" ]] \
+    [[ "$OPENSHELL_MODEL" == "$(served_model_name)" ]] \
       || error "This profile uses model '${OPENSHELL_MODEL}'; refusing to change it implicitly."
     if openshell_resource_exists sandbox; then
       openshell_assert_owned
@@ -576,7 +564,7 @@ _install_openshell_agent() {
     owner="$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
     # Keep the resource name within OpenShell's 19-character limit; retain the full owner in labels.
     name="ahi-${owner:0:12}"
-    model="${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}"
+    model="$(served_model_name)"
     profile="$(node -e 'console.log(JSON.stringify({owner:process.argv[1],name:process.argv[2],gateway:process.argv[3],agent:process.argv[4],model:process.argv[5],workspace:process.argv[6]}))' \
       "$owner" "$name" "$gateway" "$agent" "$model" "$workspace")"
     # Persist identity before remote resource creation so failures leave a recoverable record.
@@ -743,7 +731,7 @@ openshell_forget_harness_telemetry() {
 
 openshell_wait_agent_config() {
   local model attempt
-  model="${OPENSHELL_MODEL:-${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}}"
+  model="${OPENSHELL_MODEL:-$(served_model_name)}"
   for attempt in {1..90}; do
     if openshell_agent_exec /usr/local/bin/node -e "$(cat <<'JS'
       const fs = require("node:fs");
@@ -751,21 +739,13 @@ openshell_wait_agent_config() {
       const agent = process.env.HARNESS_AGENT;
       const home = process.env.HOME;
       const stateFile = `${home}/.harness-model.json`;
-      const endpoint = process.env.HARNESS_SANDBOX_ENDPOINT;
-      const hasState = fs.existsSync(stateFile);
-      if (hasState) {
-        const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-        if (state.model !== model || state.applied !== true) process.exit(1);
-      }
+      if (!fs.existsSync(stateFile)) process.exit(1);
+      const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+      if (state.model !== model || state.applied !== true) process.exit(1);
       if (agent === "openclaw") {
         const config = JSON.parse(fs.readFileSync(`${home}/.openclaw/openclaw.json`, "utf8"));
         if (config.agents?.defaults?.model?.primary !== `ovms/${model}` ||
             config.models?.providers?.ovms?.models?.[0]?.id !== model) process.exit(1);
-      } else if (!hasState) {
-        const configFile = agent === "hermes" ? `${home}/.hermes/config.yaml` : `${home}/.deepagents/config.toml`;
-        const config = fs.readFileSync(configFile, "utf8");
-        const legacyModel = agent === "hermes" ? model : `openai:${model}`;
-        if (!config.includes(legacyModel) || !config.includes(endpoint)) process.exit(1);
       }
 JS
     )" "$model" >/dev/null 2>&1; then

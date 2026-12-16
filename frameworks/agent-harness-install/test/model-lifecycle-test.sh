@@ -18,15 +18,11 @@ fixture() {
   HARNESS_LLM_MODEL=new-model
   HARNESS_LLM_ROUTER_ENDPOINT=""
   HARNESS_MODEL_HUB=openvino
-  HARNESS_MODEL_HUB_WAS_SET=""
   HARNESS_MODEL_CONFIG_JSON=""
   HARNESS_MODEL_TYPE=llm
   HARNESS_MODEL_PRECISION=int8
   HARNESS_MODEL_DEVICE=CPU
   HARNESS_MODEL_DOWNLOAD_REVISION=""
-  HARNESS_HF_MODEL_REVISION=""
-  HARNESS_OVMS_EXPORTER=docker-pull
-  HARNESS_OVMS_EXPORTER_WAS_SET=""
   HARNESS_MODELS_DIR="$HOME/models"
   HARNESS_BIND_HOST=127.0.0.1
   OPENSHELL_MODEL_REQUESTED=1
@@ -123,17 +119,14 @@ JS
 source_roundtrip() {
   fixture
   HARNESS_MODEL_HUB=huggingface
-  HARNESS_OVMS_EXPORTER=model-download
-  HARNESS_HF_MODEL_REVISION=pinned
   HARNESS_MODEL_DOWNLOAD_REVISION=download-pinned
   HARNESS_MODEL_CONFIG_JSON=$'{\n  "task": "text-generation"\n}'
   atomic_write_file "$(ensure_state_dir)/openshell-model-source.json" "$(openshell_model_source)"
   HARNESS_HF_MODEL=""; HARNESS_LLM_MODEL=""
-  HARNESS_MODEL_HUB=openvino; HARNESS_OVMS_EXPORTER=docker-pull
+  HARNESS_MODEL_HUB=openvino
   openshell_apply_model_defaults
   [[ "$HARNESS_HF_MODEL" == org/new-model && "$HARNESS_LLM_MODEL" == new-model ]]
-  [[ "$HARNESS_OVMS_EXPORTER" == model-download && "$HARNESS_MODEL_HUB" == huggingface ]]
-  [[ "$HARNESS_HF_MODEL_REVISION" == pinned && "$HARNESS_MODEL_DOWNLOAD_REVISION" == download-pinned ]]
+  [[ "$HARNESS_MODEL_HUB" == huggingface && "$HARNESS_MODEL_DOWNLOAD_REVISION" == download-pinned ]]
   [[ "$HARNESS_MODEL_CONFIG_JSON" == '{"task":"text-generation"}' ]]
 }
 delayed_startup() {
@@ -159,10 +152,17 @@ select_served_model() {
   expect_failure 'existing configuration was preserved' _select_ovms_model_locked absent
   cmp "$HOME/before" "$HARNESS_MODELS_DIR/config.json"
   : >"$HARNESS_MODELS_DIR/old-model/graph.pbtxt"
-  export_model_to_openvino org/old-model old-model
+  export_model_via_model_download org/old-model old-model
   with_state_lock ovms-config _select_ovms_model_locked old-model
   [[ "$(ovms_sole_registered_model_name)" == old-model ]]
   [[ -d "$HARNESS_MODELS_DIR/new-model" ]]
+}
+remove_model_rejects_empty_base_path() {
+  fixture
+  mkdir -p "$HARNESS_MODELS_DIR/keep"
+  printf '{"model_config_list":[{"config":{"name":"m","base_path":"."}}]}' >"$HARNESS_MODELS_DIR/config.json"
+  expect_failure 'Refusing an empty base_path' remove_exported_model m
+  [[ -d "$HARNESS_MODELS_DIR/keep" ]]
 }
 qwen_alias() {
   fixture
@@ -170,7 +170,7 @@ qwen_alias() {
   HARNESS_LLM_MODEL=""
   openshell_apply_model_defaults
   [[ "$HARNESS_HF_MODEL" == OpenVINO/Qwen3.5-9B-int8-ov ]]
-  [[ "$HARNESS_OVMS_EXPORTER" == hf-snapshot && "$HARNESS_LLM_MODEL" == Qwen3.5-9B-int8-ov ]]
+  [[ "$HARNESS_LLM_MODEL" == Qwen3.5-9B-int8-ov ]]
 }
 external_model_id_is_preserved() {
   fixture
@@ -251,6 +251,7 @@ uninstall_fixture() {
   mkdir -p "$HARNESS_MODELS_DIR"
   printf 'model data\n' >"$HARNESS_MODELS_DIR/weights"
   ensure_state_dir >/dev/null
+  record_ovms_managed 1
   atomic_write_file "$(harness_state_root)/openshell-model" old-model
   remove_all_openshell_agents() { printf 'sandboxes\n' >>"$ACTIONS"; }
   openshell_remove_owned_runtime() { printf 'runtime\n' >>"$ACTIONS"; }
@@ -506,6 +507,22 @@ missing_option_values_fail_promptly() {
       timeout 5 bash "$SCRIPT_DIR/install.sh" "$option"
   done
 }
+misplaced_flags_fail_before_lock() {
+  fixture
+  with_deployment_lock() { error "Unexpected deployment lock"; }
+  prepare_installer_prerequisites() { error "Unexpected prerequisite setup"; }
+  expect_failure 'Unknown option: --hf-model' main inference --hf-model org/model
+  expect_failure 'Unknown option: --agent' main onboard --agent hermes
+  expect_failure 'Unknown option: --agent' main --agent hermes
+  expect_failure 'Unexpected argument: stray' main status stray
+  expect_failure '--bind-host requires an address' main --bind-host
+  expect_failure '--bind-host requires an address' main --bind-host --non-interactive status
+  expect_failure "Invalid bind host 'a/b'" main --bind-host a/b status
+  expect_failure "Invalid bind host 'localhost'" main --bind-host localhost status
+  expect_failure "Invalid bind host '::1'" main --bind-host ::1 status
+  expect_failure "Invalid bind host '999.1.1.1'" main --bind-host 999.1.1.1 status
+  expect_failure "Invalid bind host '010.0.0.1'" main --bind-host 010.0.0.1 status
+}
 installer_cli_fixture() {
   export ACTIONS HARNESS_STATE_DIRNAME
   CLI_ROOT="$HOME/cli-fixture"
@@ -565,9 +582,10 @@ SH
 
 printf 'TAP version 13\n'
 run_case 'model change updates all agents, restarts them and preserves token/history' switch_both
-run_case 'model source hub/exporter/revisions/config survive install reruns' source_roundtrip
+run_case 'model source hub/revision/config survive install reruns' source_roundtrip
 run_case 'model readback waits for agent startup after sandbox phase becomes Ready' delayed_startup
 run_case 'OVMS serves only the new model while previous downloaded weights remain cached' select_served_model
+run_case 'model removal refuses a base_path that resolves to the whole models directory' remove_model_rejects_empty_base_path
 run_case 'bare Qwen3.5 model name resolves to the preconfigured OpenVINO source' qwen_alias
 run_case 'external model identifiers are preserved verbatim' external_model_id_is_preserved
 run_case 'IR port changes are rejected before changing shared inference' ir_port_change_is_rejected_before_backend_update
@@ -590,9 +608,8 @@ run_case 'provider without a sandbox in another workspace blocks global runtime 
 run_case 'paginated global provider list blocks runtime removal' runtime_global_resource_check provider '{"providers":[],"next_page_token":"more"}'
 run_case 'malformed global resource JSON blocks runtime removal' runtime_global_resource_check sandbox 'not-json'
 run_case 'invalid global resource list schema blocks runtime removal' runtime_global_resource_check provider '{"providers":{}}'
-run_case 'failed OpenShell package purge retains its installation receipt' runtime_purge_failure
+run_case 'failed OpenShell package purge restores the gateway and retains its installation receipt' runtime_purge_failure
 run_case 'sudo authorization fails before stopping the owned gateway' runtime_sudo_authorization_failure
-run_case 'gateway is restored when owned OpenShell package purge fails' runtime_purge_failure
 run_case 'manual gateway recovery is reported if restoration also fails' runtime_purge_and_restore_failure
 run_case 'owned OpenShell gateway startup is retried on installer reruns' owned_service_retry
 run_case 'fresh owned gateway registers local package TLS with the CLI' register_owned_gateway
@@ -601,6 +618,7 @@ run_case 'all profile ownership is checked before deleting the first sandbox' re
 run_case 'host-only cleanup does not require Node to inspect absent sandbox profiles' no_profiles_without_node
 run_case 'deployment mutations serialize on a lock outside the removable state root' deployment_lock_serializes_mutations
 run_case 'status and interactive connect bypass deployment locks and setup' status_and_connect_skip_deployment_lock
+run_case 'misplaced flags and stray arguments fail before the deployment lock' misplaced_flags_fail_before_lock
 run_case 'missing installer option values fail promptly with their intended diagnostics' missing_option_values_fail_promptly
 run_case 'connections to different agents work while a deployment mutation holds the lock' connect_works_while_deployment_is_locked
 run_case 'Docker group reexecution precedes deployment locking and retains CLI arguments' group_refresh_precedes_deployment_lock

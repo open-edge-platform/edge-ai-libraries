@@ -76,20 +76,18 @@ flowchart TD
     ONB --> FINISH
 ```
 
-Third-party downloads (the Hermes and dcode installers, Docker's convenience
-script) are fetched over HTTPS and verified against a SHA-256 before they run.
-The Hermes and dcode installers come from pinned upstream commits with their
-digests built in, so no flags are needed; the Docker convenience script still
-needs a digest or an explicit opt-out.
+Third-party downloads (the Hermes and dcode installers) are fetched over
+HTTPS and verified against a SHA-256 before they run. They come from pinned
+upstream commits with their digests built in, so no flags are needed.
 
 ## Runtime Architecture
 
 Once installed, the agent talks to a single OpenAI-compatible endpoint. The
 Inference Router (IR) sits in front of OpenVINO™ Model Server (OVMS), or of an external
 endpoint, and the local containers run on a dedicated Docker network. Published ports bind to
-127.0.0.1 by default; set `HARNESS_ADVERTISED_HOST` (a specific address) or
-`HARNESS_BIND_HOST=0.0.0.0` (all interfaces) to reach them from other machines.
-These LAN-publication overrides apply only to host mode; OpenShell mode
+127.0.0.1 by default; pass `--bind-host <address>` (or set `HARNESS_BIND_HOST`;
+`0.0.0.0` means all interfaces) to reach them from other machines.
+This LAN-publication override applies only to host mode; OpenShell mode
 reuses the existing loopback publication and private backend network, but
 requires inference ports to remain bound to `127.0.0.1` and validates the
 running deployment's bindings and, for managed OVMS, backend network.
@@ -126,7 +124,7 @@ flowchart TD
     OVMSC --- MODELS
     OVMSC -. "--device and --group-add" .-> GPUD
     IRC -. "or, when HARNESS_LLM_ROUTER_ENDPOINT is set" .-> EXTR
-    REMOTE -. "only when HARNESS_ADVERTISED_HOST or HARNESS_BIND_HOST is set" .-> IRC
+    REMOTE -. "only when --bind-host / HARNESS_BIND_HOST is set" .-> IRC
     class HOST host
 ```
 

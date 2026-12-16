@@ -1,18 +1,13 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
-# Real agent catalog — installs actual open-source agent projects, verified
-# against their public npm registry entries. HARNESS_AGENT selects one.
-#
-# Verified real, public, MIT-licensed packages:
+# Real agent catalog -- installs open-source agent projects from their public
+# sources. HARNESS_AGENT selects one.
 #   openclaw        -> npm package "openclaw" (github.com/openclaw/openclaw)
-#   deepagents-code -> LangChain's official "Deep Agents Code" CLI (dcode),
-#                      installed via its own official installer
-#                      (github.com/langchain-ai/deepagents) -- not a runner
-#                      this installer scaffolds itself.
-#   hermes          -> Nous Research's Hermes Agent, installed via its own
-#                      official shell installer (not npm) from
-#                      hermes-agent.nousresearch.com/install.sh.
+#   deepagents-code -> LangChain's "Deep Agents Code" CLI (dcode), installed via
+#                      its official installer (github.com/langchain-ai/deepagents)
+#   hermes          -> Nous Research's Hermes Agent, installed via its official
+#                      shell installer (hermes-agent.nousresearch.com/install.sh)
 
 canonical_agent_name() {
   local lowered
@@ -21,9 +16,8 @@ canonical_agent_name() {
     openclaw | open-claw) printf 'openclaw' ;;
     deepagents | deep-agents | deepagents-code | dcode | langgraph | langchain-deepagents) printf 'deepagents-code' ;;
     hermes) printf 'hermes' ;;
-    # Returns the lowercased (not raw) input so downstream case matches stay
-    # consistent with the patterns above, and so the caller's own "unknown
-    # agent" error echoes back the same string it just failed to match.
+    # Lowercased (not raw) so downstream matches stay consistent and the
+    # caller's "unknown agent" error echoes what failed to match.
     *) printf '%s' "$lowered" ;;
   esac
 }
@@ -42,13 +36,10 @@ agent_cli_bin() {
     openclaw) printf 'openclaw' ;;
     deepagents-code) printf 'dcode' ;;
     hermes) printf 'hermes' ;;
-    # Returns 1 (not error()'s exit) for an unrecognized name -- callers that
-    # assign this straight into a variable via `cli_bin="$(agent_cli_bin ..)"`
-    # run under `set -e` in a context where the substitution IS the entire
-    # command, so a bare `exit` here would abort the whole script before an
-    # outer `|| ...` fallback (e.g. print_status's graceful degrade) ever
-    # got a chance to run. Callers that want a hard failure instead do
-    # `cli_bin="$(agent_cli_bin "$agent")" || error "..."` themselves.
+    # Returns 1 rather than error(): callers assign this via `$(...)` under
+    # set -e, where an exit would abort before an outer `|| ...` fallback runs
+    # (e.g. print_status's graceful degrade). Callers wanting a hard failure add
+    # `|| error "..."` themselves.
     *) return 1 ;;
   esac
 }
@@ -61,11 +52,8 @@ agent_cli_is_trusted_path() {
   npm_bin="$(resolve_npm_bin 2>/dev/null || true)"
   [[ "$resolved" == "${HARNESS_SHIM_DIR}/"* ]] && return 0
   [[ -n "$npm_bin" && "$resolved" == "${npm_bin}/"* ]] && return 0
-  # dcode's own upstream installer (https://langch.in/dcode, a uv-based
-  # installer with no knowledge of this project's HARNESS_SHIM_DIR) always
-  # installs to this fixed location regardless -- trusted the same way
-  # npm's resolved global bin is, independent of this installer's own
-  # (user-configurable, e.g. test-isolated) shim dir.
+  # dcode's upstream installer (uv-based, unaware of HARNESS_SHIM_DIR) always
+  # installs here, so trust it independent of the configurable shim dir.
   [[ "$resolved" == "$HOME/.local/bin/"* ]] && return 0
   return 1
 }
@@ -99,17 +87,15 @@ installed_npm_global_version() {
 install_openclaw() {
   local version="${OPENCLAW_VERSION:-2026.9.5}" installed npm_ver
   local -a npm_args=(-g "openclaw@${version}")
-  # Not wrapping this in `|| true` would let a failure here (package not
-  # yet installed — the normal fresh-install case) silently kill the whole
-  # `set -e` script via the plain assignment's own exit status.
+  # Without `|| true`, a missing package (the normal fresh install) would kill
+  # the `set -e` script via the assignment's exit status.
   installed="$(installed_npm_global_version openclaw || true)"
   if [[ -n "$installed" ]] && version_gte "$installed" "$version"; then
     info "OpenClaw already installed (openclaw@${installed}) — not downgrading to ${version}."
     return 0
   fi
-  # npm 11.16+/12+ blocks a package's install-time lifecycle scripts unless
-  # explicitly allow-listed; OpenClaw's own install docs require this flag
-  # on those npm versions, and skipping it silently leaves the CLI broken.
+  # npm 11.16+ blocks install-time lifecycle scripts unless allow-listed;
+  # without this flag the OpenClaw CLI is silently left broken.
   npm_ver=""
   if command_exists npm; then
     if ! npm_ver="$(npm --version 2>/dev/null)"; then
@@ -124,23 +110,18 @@ install_openclaw() {
 }
 
 # Registers this installer's OpenAI-compatible endpoint as a custom OpenClaw
-# model provider named "ovms", using OpenClaw's own documented, non-fabricated
-# mechanism (`models.providers` — see docs/gateway/config-tools/
+# model provider "ovms" (`models.providers`, see docs/gateway/config-tools/
 # custom-providers.md in github.com/openclaw/openclaw) and selects it as the
-# default model. Mirrors configure_dcode_provider's role for dcode.
-# `openclaw config set` requires the local Gateway to be stopped (it refuses
-# to write otherwise, leaving any existing config untouched) -- callers
-# should treat a non-zero return as "configure it manually instead".
+# default model. Mirrors configure_dcode_provider. `openclaw config set` refuses
+# to write while the local Gateway runs, so treat non-zero as "configure it
+# manually".
 configure_openclaw_provider() {
   local endpoint="$1" model_name="$2" endpoint_esc model_name_esc provider_json
-  # Escape backslashes/quotes before interpolating into JSON string literals
-  # -- same reasoning as configure_dcode_provider's TOML escaping.
-  endpoint_esc="$(printf '%s' "$endpoint" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  model_name_esc="$(printf '%s' "$model_name" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  # contextWindow/maxTokens are required-ish catalog fields with no per-model
-  # value this installer can verify for an arbitrary --model; these are
-  # conservative generic defaults the operator can override afterward with
-  # another `openclaw config set models.providers.ovms.models ...`.
+  endpoint_esc="$(escape_dq_string "$endpoint")"
+  model_name_esc="$(escape_dq_string "$model_name")"
+  # contextWindow/maxTokens are needed catalog fields with no verifiable
+  # per-model value; these generic defaults can be overridden afterwards with
+  # `openclaw config set models.providers.ovms.models ...`.
   provider_json="{\"baseUrl\":\"${endpoint_esc}\",\"api\":\"openai-completions\",\"apiKey\":\"not-needed\",\"models\":[{\"id\":\"${model_name_esc}\",\"name\":\"${model_name_esc}\",\"reasoning\":false,\"input\":[\"text\"],\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0},\"contextWindow\":32768,\"maxTokens\":4096}]}"
   openclaw config set models.providers.ovms "$provider_json" --strict-json --merge \
     || { warn "'openclaw config set' failed -- if the OpenClaw Gateway daemon is running,
@@ -149,12 +130,9 @@ stop it first ('openclaw gateway stop'), then re-run: ./install.sh onboard."; re
     || { warn "Registered the 'ovms' provider but could not set it as the default model."; return 1; }
 }
 
-# dcode ("Deep Agents Code") is LangChain's own official terminal coding
-# agent CLI (github.com/langchain-ai/deepagents) -- installed via its
-# official installer rather than this installer scaffolding a runner around
-# the bare deepagents library itself. Supports pointing at an arbitrary
-# OpenAI-compatible endpoint out of the box (see configure_dcode_provider),
-# so no Intel-specific code is needed beyond that wiring.
+# dcode ("Deep Agents Code") is LangChain's official terminal coding agent CLI,
+# installed via its official installer. It accepts an arbitrary OpenAI-compatible
+# endpoint (see configure_dcode_provider), so no other wiring is needed.
 
 # Default dcode installer: libs/code/scripts/install.sh at the commit tagged
 # deepagents-code==0.1.86 (byte-identical to what https://langch.in/dcode
@@ -193,21 +171,16 @@ to accept the risk and proceed without pinning)."
 }
 
 # Writes dcode's [models.providers.openai] section (its "Compatible APIs"
-# mechanism) to point at this installer's OpenAI-compatible endpoint, inside
-# BEGIN/END markers so a re-run replaces only this block and leaves any
-# other provider config/preferences the operator has in config.toml alone.
-# api_key_env names a harness-owned var (not OPENAI_API_KEY) so this never
-# reads/collides with a real OpenAI key the operator may have set for
-# something else -- OVMS itself doesn't check it, it just needs *a* value.
+# mechanism) to point at this installer's endpoint, inside BEGIN/END markers so
+# a re-run replaces only this block and leaves other config.toml content alone.
+# api_key_env names a harness-owned var (not OPENAI_API_KEY) so it never
+# collides with a real OpenAI key; OVMS ignores the value but needs one.
 configure_dcode_provider() {
   local endpoint="$1" model_name="$2" config_dir config_file tmp
   local endpoint_esc model_name_esc
-  # Escape backslashes/quotes before interpolating into a TOML basic string
-  # ("...") -- an unescaped quote in $endpoint/$model_name (e.g. a stray
-  # character in a misconfigured HARNESS_LLM_ROUTER_ENDPOINT) would otherwise
-  # break out of the string literal and corrupt the rest of config.toml.
-  endpoint_esc="$(printf '%s' "$endpoint" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-  model_name_esc="$(printf '%s' "$model_name" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  # An unescaped quote would break out of the TOML string and corrupt config.toml.
+  endpoint_esc="$(escape_dq_string "$endpoint")"
+  model_name_esc="$(escape_dq_string "$model_name")"
   config_dir="${DEEPAGENTS_HOME:-$HOME/.deepagents}"
   config_file="${config_dir}/config.toml"
   mkdir -p "$config_dir"
@@ -265,12 +238,11 @@ EOF
 
 # Default Hermes installer: scripts/install.sh at the commit tagged v0.23.0,
 # with its SHA-256; --commit makes the installer check out that same commit.
-# The hermes-agent.nousresearch.com URL serves a moving target, so it is not
-# used by default. Bump both together (test/verify-pins.sh checks the digest).
-# A downstream that validated another release can override both from the
-# environment, keeping the same download + checksum + --commit mechanics;
-# which of the two was set is captured before defaulting so install_hermes
-# can reject a half override (the installer would just fail its digest check).
+# The hermes-agent.nousresearch.com URL is a moving target, so it is not used.
+# Bump both together (test/verify-pins.sh checks the digest). A downstream can
+# override both from the environment; which were set is captured before
+# defaulting so install_hermes can reject a half override (it would just fail
+# its digest check).
 HERMES_PIN_OVERRIDE="${HERMES_PINNED_COMMIT:+commit}${HERMES_PINNED_SHA256:+sha256}"
 HERMES_PINNED_COMMIT="${HERMES_PINNED_COMMIT:-2bd378ed1b8d6bf2192cb26e0a55ff3091e6bd19}"
 HERMES_PINNED_SHA256="${HERMES_PINNED_SHA256:-abf338605dae6dd28d101673ac6aed7995c955745db46d47676bc591a7957209}"
@@ -298,9 +270,8 @@ install_hermes() {
   installer_tmp="$(mktemp)"
   if [[ -n "${HERMES_INSTALL_URL:-}" ]]; then
     installer_url="$HERMES_INSTALL_URL"
-    # A mirror of the installer normally installs whatever the installer's
-    # own default channel resolves to; an explicit pin still selects the
-    # hermes-agent commit to check out.
+    # A mirror normally installs the installer's default channel; an explicit
+    # pin still selects the hermes-agent commit to check out.
     [[ -z "$HERMES_PIN_OVERRIDE" ]] || installer_args+=(--commit "$HERMES_PINNED_COMMIT")
   else
     installer_url="https://raw.githubusercontent.com/NousResearch/hermes-agent/${HERMES_PINNED_COMMIT}/scripts/install.sh"
@@ -318,28 +289,17 @@ to accept the risk and proceed without pinning)."
   fi
   fetch_and_verify "$installer_url" "$installer_tmp" "Hermes installer" "$installer_sha256"
   assert_shell_script "$installer_tmp" "Hermes installer"
-  # Hermes's own installer bootstraps a standalone Python build via plain
-  # urllib (unlike uv's own downloader moments earlier in the same install,
-  # which already trusts the system CA store fine) -- on a host with a
-  # corporate TLS-inspecting proxy, Python's ssl module needs an explicit
-  # nudge towards the system CA bundle rather than whatever it defaults to.
-  # Only set if the caller hasn't already pointed Python at a bundle
-  # themselves.
+  # Hermes's installer bootstraps Python via plain urllib, which behind a
+  # TLS-inspecting corporate proxy needs a nudge towards the system CA bundle.
+  # Skipped if the caller already set SSL_CERT_FILE.
   local system_ca_bundle="/etc/ssl/certs/ca-certificates.crt"
   if [[ -z "${SSL_CERT_FILE:-}" && -r "$system_ca_bundle" ]]; then
     export SSL_CERT_FILE="$system_ca_bundle"
   fi
-  # Observed in practice: Hermes's own downloads (ffmpeg/node/python/ripgrep/
-  # uv, fetched independently of each other) intermittently hit a transient
-  # TLS verification blip on a corporate-proxied network -- which *specific*
-  # download hits it varies run to run, consistent with an occasional
-  # network/proxy hiccup rather than a deterministic missing-CA problem.
-  # Hermes's own installer is incremental (already-downloaded components are
-  # skipped on a re-run), and its own error message suggests retrying -- so
-  # retry the whole install a few times -- but only when the failure output
-  # actually looks like a network/TLS problem; anything else (bad args,
-  # missing deps, a real installer bug) fails immediately instead of being
-  # masked behind retries.
+  # Hermes's downloads (ffmpeg/node/python/ripgrep/uv) intermittently hit a
+  # transient TLS blip on proxied networks, in a different place each run. Its
+  # installer is incremental, so retry the whole install -- but only when the
+  # output looks like a network/TLS problem; other failures fail immediately.
   local hermes_attempt hermes_installed="" hermes_log
   local transient_re='SSL|TLS|certificate|timed out|timeout|Connection (reset|refused|aborted)|Temporary failure|Could not resolve|Name or service not known|curl: \([0-9]+\)|URLError'
   hermes_log="$(mktemp)"
@@ -379,13 +339,10 @@ resolve_recorded_agent() {
   canonical_agent_name "${installed_agent:-openclaw}"
 }
 
-# resolve_installed_agent — the agent to operate on when the caller didn't
-# pin one explicitly via HARNESS_AGENT. Without this,
-# run_agent_onboard/print_status defaulted straight to "openclaw" whenever
-# HARNESS_AGENT wasn't re-exported in the current shell -- silently
-# onboarding/reporting the wrong agent after e.g. `--harness hermes` in an
-# earlier session. Shared with uninstall.sh so all four read paths
-# (install/onboard/status/uninstall) agree on the same installed agent.
+# resolve_installed_agent -- the agent to operate on when HARNESS_AGENT is not
+# set in this shell (otherwise onboard/status would assume openclaw after e.g.
+# `--harness hermes` in an earlier session). Shared with uninstall.sh so
+# install/onboard/status/uninstall agree.
 resolve_installed_agent() {
   if [[ -n "${HARNESS_AGENT:-}" ]]; then
     canonical_agent_name "$HARNESS_AGENT"
@@ -411,10 +368,9 @@ install_selected_agent() {
   ok "$(agent_display_name "$agent") installed"
 }
 
-# remove_agent_package agent — undoes install_selected_agent's actual package
-# install (not just the CLI shim, which uninstall.sh removes separately).
-# Used by the uninstaller; each branch is best-effort so a missing tool
-# (e.g. no npm) doesn't abort the rest of the uninstall.
+# remove_agent_package agent -- undoes install_selected_agent's package install
+# (uninstall.sh removes the CLI shim separately). Each branch is best-effort so
+# a missing tool (e.g. no npm) doesn't abort the rest of the uninstall.
 remove_agent_package() {
   local agent
   agent="$(canonical_agent_name "$1")"
@@ -448,6 +404,26 @@ safe_agent_data_dir() {
   return 0
 }
 
+# remove_agent_data_dir LABEL DIR -- deletes an agent's data directory unless
+# KEEP_AGENT_DATA is set, refusing any path safe_agent_data_dir rejects.
+remove_agent_data_dir() {
+  local label="$1" dir="$2"
+  if [[ -n "${KEEP_AGENT_DATA:-}" ]]; then
+    info "Keeping ${label} data directory (KEEP_AGENT_DATA=1)."
+    return 0
+  fi
+  if [[ -d "$dir" ]] && ! safe_agent_data_dir "$dir"; then
+    warn "Refusing to delete '${dir}' (not an absolute, non-symlink path distinct
+from \$HOME and its parents) -- remove it manually if intended."
+    return 0
+  fi
+  if [[ -d "$dir" && ! -L "$dir" ]]; then
+    info "Removing ${label} data directory (${dir})…"
+    rm -rf -- "$dir"
+    ok "Removed ${label} data directory (${dir})"
+  fi
+}
+
 remove_dcode_package() {
   if command_exists uv; then
     if uv tool uninstall deepagents-code >/dev/null 2>&1; then
@@ -458,56 +434,24 @@ remove_dcode_package() {
   else
     warn "uv not found on PATH; could not uninstall dcode automatically."
   fi
-  if [[ -n "${KEEP_AGENT_DATA:-}" ]]; then
-    info "Keeping dcode data directory (KEEP_AGENT_DATA=1)."
-    return 0
-  fi
-  local dcode_home="${DEEPAGENTS_HOME:-$HOME/.deepagents}"
-  if [[ -d "$dcode_home" ]] && ! safe_agent_data_dir "$dcode_home"; then
-    warn "Refusing to delete '${dcode_home}' (not an absolute, non-symlink path distinct
-from \$HOME and its parents) -- remove it manually if intended."
-    return 0
-  fi
-  if [[ -d "$dcode_home" && ! -L "$dcode_home" ]]; then
-    info "Removing dcode data directory (${dcode_home})…"
-    rm -rf -- "$dcode_home"
-    ok "Removed dcode data directory (${dcode_home})"
-  fi
+  remove_agent_data_dir dcode "${DEEPAGENTS_HOME:-$HOME/.deepagents}"
 }
 
 # Removes Hermes's own command links and, unless KEEP_AGENT_DATA=1, its
-# entire data directory (config, sessions, memories, skills) — matching the
-# default behavior of Hermes-based reference projects' own uninstallers,
-# which also wipe this dir unless told to keep it.
+# entire data directory (config, sessions, memories, skills).
 remove_hermes_package() {
-  local link_dir="${HARNESS_SHIM_DIR}" bin hermes_home
+  local link_dir="${HARNESS_SHIM_DIR}" bin
   for bin in hermes hermes-agent hermes-acp; do
     if [[ -f "${link_dir}/${bin}" && ! -L "${link_dir}/${bin}" ]]; then
       rm -f -- "${link_dir}/${bin}"
     fi
   done
-  if [[ -n "${KEEP_AGENT_DATA:-}" ]]; then
-    info "Keeping Hermes data directory (KEEP_AGENT_DATA=1)."
-    return 0
-  fi
-  hermes_home="${HERMES_HOME:-$HOME/.hermes}"
-  if [[ -d "$hermes_home" ]] && ! safe_agent_data_dir "$hermes_home"; then
-    warn "Refusing to delete '${hermes_home}' (not an absolute, non-symlink path distinct
-from \$HOME and its parents) -- remove it manually if intended."
-    return 0
-  fi
-  if [[ -d "$hermes_home" && ! -L "$hermes_home" ]]; then
-    info "Removing Hermes data directory (${hermes_home})…"
-    rm -rf -- "$hermes_home"
-    ok "Removed Hermes data directory (${hermes_home})"
-  fi
+  remove_agent_data_dir Hermes "${HERMES_HOME:-$HOME/.hermes}"
 }
 
-# Hermes runs directly on the host (not in a Docker sandbox), so "installing
-# a skill" is just placing a SKILL.md directory under its native skills root
-# — Hermes owns discovery/loading from there, same bring-your-own stance as
-# HARNESS_MCP_REGISTER_CMD. Not implemented for openclaw/deepagents-code:
-# their own plugin/skill mechanisms differ and aren't reproduced here.
+# Hermes runs directly on the host, so "installing a skill" just places a
+# SKILL.md directory under its native skills root; Hermes owns discovery. Not
+# implemented for openclaw/deepagents-code, whose skill mechanisms differ.
 hermes_skills_dir() {
   printf '%s/skills' "${HERMES_HOME:-$HOME/.hermes}"
 }
@@ -581,12 +525,18 @@ resolve_onboarding_model_hint() {
   printf '%s' "$hint"
 }
 
+# served_model_name -- the name the Router and every agent use: HARNESS_LLM_MODEL
+# when set, else resolve_onboarding_model_hint. The Router matches it literally.
+served_model_name() {
+  printf '%s' "${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}"
+}
+
 # announce_served_model_name -- the Router matches the requested model name
 # literally, and the served name drops the Hugging Face org prefix, so a client
 # configured with the --model value as typed gets "Unknown model".
 announce_served_model_name() {
   local served
-  served="${HARNESS_LLM_MODEL:-$(resolve_onboarding_model_hint)}"
+  served="$(served_model_name)"
   [[ -n "${HARNESS_HF_MODEL:-}" && "$served" != "$HARNESS_HF_MODEL" ]] || return 0
   info "Served model name is '${served}' (not '${HARNESS_HF_MODEL}'). Configure every client
 with exactly '${served}'; the Inference Router rejects any other name."
@@ -635,21 +585,11 @@ run_agent_onboard() {
     || error "Unknown agent: '${agent}' (expected openclaw, deepagents-code, or hermes).
 Check HARNESS_AGENT, or re-install with --harness <name>."
 
-  # Resolved once, shared by both the openclaw and dcode branches below.
-  # Precedence: an explicit --model/HARNESS_HF_MODEL always wins; then,
-  # if nothing was given (e.g. a standalone "./install.sh onboard" run after
-  # an earlier --model install), fall back to whatever single model is
-  # already registered with OVMS rather than the literal string "default"
-  # (which never matches a real registered model name and always 404s);
-  # HARNESS_LLM_MODEL overrides all of the above when set explicitly.
-  # HARNESS_HF_MODEL is only used as the model name when OVMS actually
-  # serves it (a download that wasn't registered -- see
-  # export_model_via_model_download in openvino.sh -- is not a real model
-  # name and must not be guessed as one), or when routing to an external
-  # endpoint, where the caller names the model. Must stay in sync with
+  # Precedence: an explicit --model/HARNESS_HF_MODEL, then the one model OVMS
+  # has registered (a standalone `onboard` run), then HARNESS_LLM_MODEL over
+  # both; see served_model_name. Must stay in sync with
   # ensure_inference_backend's ir_model_name.
-  model_hint="$(resolve_onboarding_model_hint)"
-  model_hint="${HARNESS_LLM_MODEL:-$model_hint}"
+  model_hint="$(served_model_name)"
 
   case "$agent" in
     openclaw)
@@ -680,21 +620,13 @@ manually instead: openclaw config set models.providers.ovms '{\"baseUrl\":\"${en
         return 0
       }
       info "Smoke-testing dcode against ${endpoint} (model: ${model_hint})…"
-      # dcode starts its own local LangGraph dev server as part of this
-      # invocation and health-checks it over plain HTTP before running the
-      # prompt. Behind a corporate proxy (HTTP_PROXY/HTTPS_PROXY set),
-      # that purely-local health check gets routed through the proxy
-      # instead of hitting the server directly; the proxy then rejects it
-      # (403), and dcode times out after 60s waiting for a health check
-      # that was never going to succeed. Neither that health check nor the
-      # actual OVMS call dcode makes afterward (http://127.0.0.1:...) ever
-      # needs external network access, so stripping the proxy vars just
-      # for this one invocation is safe and fixes the smoke test outright
-      # instead of always failing behind a proxy -- confirmed empirically
-      # (reproduced the 403/60s-timeout with proxy vars set, confirmed
-      # clean success within ~1-2s with them unset).
-      # dcode exits 0 even when its model call fails (it just prints "[ERROR]"
-      # and reports 0 requests), so the exit status alone can't be trusted.
+      # dcode starts a local LangGraph dev server and health-checks it over
+      # plain HTTP. Behind a proxy that local check is routed through it and
+      # rejected (403), so dcode times out after 60s. Neither that check nor the
+      # OVMS call needs external access, so strip the proxy vars for this one
+      # invocation.
+      # dcode exits 0 even when its model call fails (it prints "[ERROR]"), so
+      # the exit status alone can't be trusted.
       local dcode_log dcode_ok=1
       dcode_log="$(mktemp)"
       HARNESS_DCODE_API_KEY="${HARNESS_DCODE_API_KEY:-not-needed}" DEEPAGENTS_CODE_NO_UPDATE_CHECK=1 \

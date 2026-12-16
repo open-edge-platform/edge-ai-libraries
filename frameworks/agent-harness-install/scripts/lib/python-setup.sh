@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
 # Python prerequisites — python3 + a working venv module + PyYAML, needed by
-# the hf-snapshot/export-model-py OVMS exporters (scripts/lib/openvino.sh)
-# and by test/full-flow-test.sh's own config.yaml-parsing checks. Previously
+# Model Download's get_model.sh (python3) and by test/full-flow-test.sh's
+# own config.yaml-parsing checks. Previously
 # left entirely to the operator to install by hand (see
 # docs/user-guide/known-limitations.md); ./startup.sh now automates it.
 

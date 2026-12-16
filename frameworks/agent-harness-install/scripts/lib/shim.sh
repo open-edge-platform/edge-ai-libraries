@@ -10,9 +10,6 @@ detect_shell_profile() {
   local profile="$HOME/.bashrc"
   case "$(basename "${SHELL:-bash}")" in
     zsh) profile="$HOME/.zshrc" ;;
-    fish) profile="$HOME/.config/fish/config.fish" ;;
-    tcsh) profile="$HOME/.tcshrc" ;;
-    csh) profile="$HOME/.cshrc" ;;
     *) [[ ! -f "$HOME/.bashrc" && -f "$HOME/.profile" ]] && profile="$HOME/.profile" ;;
   esac
   printf '%s' "$profile"
@@ -20,21 +17,19 @@ detect_shell_profile() {
 
 # Idempotent — skips if the marker comment is already present.
 ensure_local_bin_in_profile() {
-  local profile shell_name path_line
+  local profile path_line
   profile="$(detect_shell_profile)"
   [[ -n "$profile" ]] || return 0
+  case "$(basename "${SHELL:-bash}")" in
+    bash | zsh | sh | dash) ;;
+    *) warn "Unsupported shell '${SHELL}': add ${HARNESS_SHIM_DIR} to its PATH yourself." ;;
+  esac
   # The older marker text is still recognised so profiles written before the
   # rename aren't given a second PATH block.
   if [[ -f "$profile" ]] && grep -qE '# (agent-harness-install|Agent Harness Install) PATH setup' "$profile" 2>/dev/null; then
     return 0
   fi
-  shell_name="$(basename "${SHELL:-bash}")"
-  local deferred_path="\$PATH"
-  case "$shell_name" in
-    fish) path_line="$(printf 'set -gx PATH "%s" %s' "$HARNESS_SHIM_DIR" "$deferred_path")" ;;
-    csh | tcsh) path_line="$(printf 'setenv PATH "%s:%s"' "$HARNESS_SHIM_DIR" "$deferred_path")" ;;
-    *) path_line="$(printf 'export PATH="%s:%s"' "$HARNESS_SHIM_DIR" "$deferred_path")" ;;
-  esac
+  path_line="export PATH=\"${HARNESS_SHIM_DIR}:\$PATH\""
   mkdir -p "$(dirname "$profile")"
   {
     printf '\n# agent-harness-install PATH setup\n'
@@ -76,7 +71,7 @@ ensure_cli_shim() {
     [[ ! -L "$shim_path" ]] || error "Refusing to replace symlinked shim: ${shim_path}"
     [[ -f "$shim_path" ]] || error "Refusing to replace non-regular-file shim: ${shim_path}"
     local owner
-    owner="$(stat -c '%u' "$shim_path" 2>/dev/null || stat -f '%u' "$shim_path" 2>/dev/null || true)"
+    owner="$(stat -c '%u' "$shim_path" 2>/dev/null || true)"
     [[ -n "$owner" && "$owner" == "$(id -u)" ]] \
       || error "Refusing to replace shim not owned by the current user: ${shim_path}"
   fi
@@ -108,7 +103,7 @@ remove_cli_shim() {
     return 1
   fi
   local owner
-  owner="$(stat -c '%u' "$shim_path" 2>/dev/null || stat -f '%u' "$shim_path" 2>/dev/null || true)"
+  owner="$(stat -c '%u' "$shim_path" 2>/dev/null || true)"
   if [[ -z "$owner" || "$owner" != "$(id -u)" ]]; then
     warn "Refusing to remove shim not owned by the current user: ${shim_path}"
     return 1

@@ -167,14 +167,15 @@ case_enable_all_then_disable() {
   check 'states cleared' state_is harness.enabled false
 }
 
-case_keep_jaeger_then_remove() {
+case_keep_jaeger_is_rejected() {
   cli observability enable --target harness --backend jaeger
   cli observability disable --target harness --keep-jaeger
-  check 'disable --keep-jaeger exits 0' rc_is 0
-  check 'jaeger kept' has_container agent-harness-install-jaeger
+  check 'disable --keep-jaeger fails' rc_fails
+  check 'explains the option is unknown' out_has 'Unknown option'
+  check 'jaeger untouched' has_container agent-harness-install-jaeger
   cli observability disable --target harness
-  check 'second disable exits 0' rc_is 0
-  check 'jaeger removed by the later disable' no_container agent-harness-install-jaeger
+  check 'plain disable exits 0' rc_is 0
+  check 'jaeger removed by disable' no_container agent-harness-install-jaeger
 }
 
 case_foreign_jaeger_is_refused() {
@@ -250,7 +251,7 @@ case_help_runs_nothing() {
 }
 
 run_case 'enable --target all then disable, end to end' case_enable_all_then_disable
-run_case '--keep-jaeger keeps the container until a later disable' case_keep_jaeger_then_remove
+run_case '--keep-jaeger is rejected; disable removes the container' case_keep_jaeger_is_rejected
 run_case 'a foreign Jaeger container is refused and left alone' case_foreign_jaeger_is_refused
 run_case '--target all fails up front without changing the Router' case_target_all_failure_rolls_router_back
 run_case 'an unreachable Docker daemon is an error' case_docker_down_is_an_error

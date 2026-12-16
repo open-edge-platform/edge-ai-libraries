@@ -67,6 +67,74 @@ bootstrap_cleanup() {
   [[ -z "$(find "$TMPDIR" -mindepth 1 -print -quit)" ]]
 }
 
+docker_apt_distro_detection() {
+  fixture
+  local file="$HOME/os-release"
+  export HARNESS_OS_RELEASE_FILE="$file"
+  printf 'ID=ubuntu\nVERSION_CODENAME=noble\n' >"$file"
+  [[ "$(docker_apt_distro)" == ubuntu ]]
+  printf 'ID=debian\n' >"$file"
+  [[ "$(docker_apt_distro)" == debian ]]
+  printf 'ID=linuxmint\nID_LIKE="ubuntu debian"\nUBUNTU_CODENAME=noble\n' >"$file"
+  [[ "$(docker_apt_distro)" == ubuntu ]]
+  printf 'ID=kali\nID_LIKE=debian\n' >"$file"
+  [[ -z "$(docker_apt_distro)" ]]
+  printf 'ID=fedora\nID_LIKE="rhel"\n' >"$file"
+  [[ -z "$(docker_apt_distro)" ]]
+  rm -f "$file"
+  [[ -z "$(docker_apt_distro)" ]]
+}
+
+removed_settings_warn() {
+  fixture
+  local out
+  out="$(HARNESS_ADVERTISED_HOST=10.0.0.1 HARNESS_LLM_PROVIDER=openvino warn_removed_settings 2>&1)"
+  grep -Fq 'HARNESS_ADVERTISED_HOST is no longer supported' <<<"$out"
+  grep -Fq 'HARNESS_LLM_PROVIDER is no longer supported' <<<"$out"
+  grep -Fq -- '--bind-host' <<<"$out"
+  unset HARNESS_ADVERTISED_HOST HARNESS_LLM_PROVIDER DOCKER_INSTALL_SHA256 DOCKER_ALLOW_UNVERIFIED_INSTALL
+  [[ -z "$(warn_removed_settings 2>&1)" ]]
+}
+
+control_chars_rejected() {
+  fixture
+  local nl=$'\n' out
+  out="$(HARNESS_LLM_MODEL="a${nl}b: c" validate_no_control_chars 2>&1)" && return 1
+  grep -Fq 'HARNESS_LLM_MODEL must not contain' <<<"$out"
+  out="$(HARNESS_LLM_ROUTER_ENDPOINT="http://x/v1${nl}" validate_no_control_chars 2>&1)" && return 1
+  grep -Fq 'HARNESS_LLM_ROUTER_ENDPOINT must not contain' <<<"$out"
+  HARNESS_LLM_MODEL='ok/model-1' HARNESS_LLM_ROUTER_ENDPOINT='http://x/v1' validate_no_control_chars
+}
+
+profile_unsupported_shell_warns() {
+  fixture
+  local out
+  out="$(SHELL=/usr/bin/fish ensure_local_bin_in_profile 2>&1)"
+  grep -Fq "$HARNESS_SHIM_DIR" <<<"$out"
+  grep -Fq fish <<<"$out"
+  [[ -z "$(SHELL=/bin/bash ensure_local_bin_in_profile 2>&1)" ]]
+}
+
+bootstrap_default_subdir() {
+  fixture
+  local repo="$HOME/mono" standalone="$HOME/standalone" payload="$HOME/mono/frameworks/agent-harness-install"
+  mkdir -p "$payload/scripts/lib" "$standalone"
+  printf '#!/bin/bash\nprintf ran >"$HOME/payload-ran"\n' >"$payload/scripts/install.sh"
+  git -C "$repo" init -q
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
+  cp "$SCRIPT_DIR/install.sh" "$standalone/install.sh"
+  HARNESS_INSTALL_REPO="$repo" HARNESS_INSTALL_REF=HEAD bash "$standalone/install.sh" >"$HOME/bootstrap.log" 2>&1
+  [[ -f "$HOME/payload-ran" ]]
+  rm -f "$HOME/payload-ran"
+  if HARNESS_INSTALL_REPO="$repo" HARNESS_INSTALL_REF=HEAD HARNESS_INSTALL_SUBDIR=../x \
+    bash "$standalone/install.sh" >"$HOME/bootstrap.log" 2>&1; then
+    return 1
+  fi
+  grep -Fq 'relative path inside the cloned repo' "$HOME/bootstrap.log"
+  [[ ! -f "$HOME/payload-ran" ]]
+}
+
 bind_guard() {
   local component="$1" resolution="$2"
   fixture
@@ -328,6 +396,11 @@ unregistered_model_listing() {
 }
 
 printf 'TAP version 13\n'
+run_case 'Docker apt repo is chosen for Ubuntu, Debian and Ubuntu derivatives only' docker_apt_distro_detection
+run_case 'removed settings produce a warning instead of being ignored silently' removed_settings_warn
+run_case 'control characters in the model or router endpoint are rejected' control_chars_rejected
+run_case 'an unsupported login shell is told to add the CLI directory to PATH' profile_unsupported_shell_warns
+run_case 'bootstrap finds the monorepo payload by default and rejects an escaping subdirectory' bootstrap_default_subdir
 run_case 'proxy env args do not abort under set -e when no_proxy is unset' proxy_env_args_without_no_proxy
 run_case 'OVMS model files are made readable by the container uid and a missing dir is tolerated' ovms_models_readable_by_other_uid
 run_case 'OVMS permission fix refuses a models dir that is the home directory' ovms_models_readable_skips_home

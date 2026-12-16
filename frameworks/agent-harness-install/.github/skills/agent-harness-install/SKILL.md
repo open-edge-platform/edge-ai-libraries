@@ -39,7 +39,7 @@ Ask for anything missing before running the installer:
 1. **Agent**: `openclaw` (default), `deepagents-code`, or `hermes`.
 2. **Model name** (required). There is no default, and the installer fails without one in a non-interactive run. A Hugging Face id such as `Qwen/Qwen2.5-0.5B-Instruct` works with the default hub. For an external endpoint, ask for the exact id that endpoint serves, including any `org/` prefix.
 3. **Backend**: the local OVMS (default) or an external endpoint via `HARNESS_LLM_ROUTER_ENDPOINT`.
-4. **Exposure**: ports bind to `127.0.0.1` unless the user sets `HARNESS_ADVERTISED_HOST` or `HARNESS_BIND_HOST`. Neither service authenticates requests, so warn before widening access.
+4. **Exposure**: ports bind to `127.0.0.1` unless the user passes `--bind-host` or sets `HARNESS_BIND_HOST`. Neither service authenticates requests, so warn before widening access.
 
 ### 2. Run the installer
 
@@ -122,12 +122,12 @@ Third-party installers are fetched over HTTPS and checked against a built-in SHA
 | Model downloaded but agents cannot use it | The hub does not produce a `graph.pbtxt`. Use the default `openvino` hub or a pre-converted OVMS repo. |
 | `Unknown model` from the Router, often with HTTP 200 on streamed requests | The served name drops the Hugging Face organisation, so `org/name` is served as `name`. Configure the client with the name `curl http://127.0.0.1:8010/v1/models` returns. |
 | No GPU detected | The installer continues CPU-only. It does not install drivers, so provision the Intel compute runtime separately (for example with Edge Pack). Use `--skip-gpu-check` to silence the check. |
-| Reachable from other machines unexpectedly | `HARNESS_ADVERTISED_HOST` or `HARNESS_BIND_HOST` is set. Docker-published ports bypass `ufw`, so restrict them through the `DOCKER-USER` iptables chain. |
+| Reachable from other machines unexpectedly | `--bind-host` or `HARNESS_BIND_HOST` is set. Docker-published ports bypass `ufw`, so restrict them through the `DOCKER-USER` iptables chain. |
 
 ## References
 
 - [Get Started](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/docs/user-guide/get-started.md): full option list, model hubs, command reference.
 - [Running Without a Checkout](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/docs/user-guide/get-started/run-without-a-checkout.md): the standalone bootstrap path.
-- [Known Limitations](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/docs/user-guide/known-limitations.md): exporters, pinned installers, proxy caveats.
+- [Known Limitations](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/docs/user-guide/known-limitations.md): model download, pinned installers, proxy caveats.
 - [Uninstall](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/docs/user-guide/get-started/uninstall.md): what is and is not removed.
 - Run `./install.sh --help` for every flag and `HARNESS_*` variable.

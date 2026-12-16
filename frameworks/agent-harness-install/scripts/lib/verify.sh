@@ -7,16 +7,11 @@
 # instead of downloading and executing bytes with no verification.
 
 # sha256_of file — prints the lowercase hex SHA-256 digest of file, using
-# whichever hashing tool is available (sha256sum on Linux, shasum on macOS).
+# sha256sum.
 sha256_of() {
   local file="$1"
-  if command_exists sha256sum; then
-    sha256sum "$file" | awk '{print $1}'
-  elif command_exists shasum; then
-    shasum -a 256 "$file" | awk '{print $1}'
-  else
-    error "No SHA-256 tool available (sha256sum/shasum) to verify '$file'."
-  fi
+  command_exists sha256sum || error "sha256sum is not available to verify '$file'."
+  sha256sum "$file" | awk '{print $1}'
 }
 
 # assert_shell_script file label — rejects a download that doesn't start
