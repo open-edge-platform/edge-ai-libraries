@@ -179,7 +179,7 @@ harness, and shows their state:
 ```
 
 | Verb | Arguments | What it controls |
-|---|---|---|
+| --- | --- | --- |
 | `enable` | `--backend`, `--endpoint`, `--content` | How telemetry is collected (`--content`), and where it is stored or visualized (`--backend`, `--endpoint`) |
 | `disable` | `--clean`, `--keep-jaeger` | Stops collection. `--clean` also deletes the collected data; `--keep-jaeger` leaves the managed Jaeger and its traces running |
 | `show` | None | A CLI summary of what was collected, and the Jaeger UI address when Jaeger is the backend (Jaeger is the full trace view) |
@@ -239,7 +239,7 @@ harness, and shows their state:
 installed). Each agent keeps its own exporter; the installer only configures it.
 
 | Agent | Exporter | What `enable` changes | Local store (`--backend sqlite`) |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Hermes | `hermes-otel` plugin | Installs and enables the plugin, writes `$HERMES_HOME/hermes_otel.yaml` | `$HERMES_HOME/hermes_otel_live.db`, written by the plugin |
 | OpenClaw | `@openclaw/diagnostics-otel` plugin | Installs (or re-enables) the plugin at the installed OpenClaw's version and merges `diagnostics` into the OpenClaw config | `$OPENCLAW_STATE_DIR/openclaw_otel_live.db` (default `~/.openclaw`), written by the OTLP receiver |
 
@@ -289,7 +289,7 @@ installed). Each agent keeps its own exporter; the installer only configures it.
 `disable` keeps what was collected unless you ask otherwise:
 
 | Command | Router `ir_metrics.jsonl` | Harness local store (for example `hermes_otel_live.db`) | Managed Jaeger and its traces |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `observability disable` | Kept | Kept | Removed |
 | `observability disable --clean` | Emptied | Emptied | Removed |
 | `observability disable --keep-jaeger` | Kept | Kept | Kept running |
@@ -391,7 +391,7 @@ always uses OTLP/HTTP; `jaeger` names where the traces go, and the installer
 can start and manage that Jaeger for you.
 
 | `--backend` | Where the data goes | `--endpoint` |
-|---|---|---|
+| --- | --- | --- |
 | `sqlite` (default) | The agent's local store (see [Harness agents](#harness-agents); for Hermes `$HERMES_HOME/hermes_otel_live.db`, default `~/.hermes`). Nothing leaves the machine. | Not allowed |
 | `jaeger` | Without `--endpoint`: a managed `jaegertracing/all-in-one` container (`agent-harness-install-jaeger`), published on `127.0.0.1` only (UI `16686`, OTLP `4318`). With `--endpoint`: your own Jaeger's OTLP/HTTP traces URL (for example `http://host:4318/v1/traces`), which the installer does not manage. | Optional |
 
@@ -418,7 +418,7 @@ The Inference Router supports exactly two telemetry backends, `memory` and
 the machine: the Router appends to a local file and does not export telemetry.
 
 | | `memory` (default) | `file` (after `observability enable`) |
-|---|---|---|
+| --- | --- | --- |
 | Storage | Router process memory | `ir_metrics.jsonl`, bind-mounted from the container's `/app/ir_metrics.jsonl` to `~/.agent-harness-install/inference-router/workspace/ir_metrics.jsonl` |
 | `GET /v1/metrics` | Reads the in-process counters | Re-reads and re-parses the whole file |
 | Router restart | Counters reset to zero | History is kept; a restart never truncates the file |

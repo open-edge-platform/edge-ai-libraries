@@ -1,5 +1,0 @@
-# install.sh and local run logs (see README.md — not versioned)
-logs/
-
-# Debian package build output
-build/

@@ -62,7 +62,7 @@ class Whisper(BaseASR):
         if not segments and text.strip():
             segments.append({"start": 0.0, "end": audio_duration_s or 0.0, "text": text})
 
-        return {
+        output = {
             "text": text,
             "segments": segments,
             # Per-call timings for the request metrics (utils/metrics.py).
@@ -73,6 +73,11 @@ class Whisper(BaseASR):
                 "audio_duration_s": audio_duration_s,
             },
         }
+        # The language Whisper detected when none was requested ("<|ms|>" -> "ms").
+        detected = getattr(result, "language", None)
+        if not language and isinstance(detected, str) and detected.strip("<|> "):
+            output["language"] = detected.strip("<|> ")
+        return output
    
    def _load_wav_mono_16k(self, path):
     # load with soundfile and resample to 16 kHz if necessary
