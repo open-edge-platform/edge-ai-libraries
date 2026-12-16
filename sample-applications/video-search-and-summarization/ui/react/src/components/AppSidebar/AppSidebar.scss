@@ -24,11 +24,18 @@ $brand-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' 
     width 0.15s ease,
     margin 0.15s ease;
 
-  @media (min-width: 1700px) {
+  // Breakpoints are in px because media queries ignore the root font size; this
+  // is 1700px scaled by the 80% root font size (index.scss).
+  @media (min-width: 1360px) {
     --vss-sb-width: 18rem;
   }
 
   @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+
+  // Follow the pointer while the border is dragged.
+  &.is-resizing {
     transition: none;
   }
 }

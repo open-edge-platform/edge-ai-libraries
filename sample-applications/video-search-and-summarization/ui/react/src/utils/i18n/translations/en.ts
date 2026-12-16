@@ -12,6 +12,8 @@ export const enTranslations = {
   navSummaries: 'Summaries',
   sidebarCollapse: 'Collapse sidebar',
   sidebarExpand: 'Expand sidebar',
+  sidebarResize: 'Resize sidebar',
+  sidebarResizeHint: 'Drag to resize, click to collapse',
   videoTags: 'Video tags (separated by commas)',
 
   SearchVideo: 'Search Videos',
@@ -159,8 +161,8 @@ export const enTranslations = {
   detectionFullscreen: 'Full screen with highlight',
   detectionExitFullscreen: 'Exit full screen',
   customVideoTags: 'Custom Tags',
-  videoTagsinfo:
-    'Custom tags help organize and search your videos. Add descriptive keywords separated by commas (e.g., "outdoor, interview, drone"). These tags will be used to improve search relevance and categorization.',
+  videoTagsinfo: 'Comma-separated. Use them to filter search results and the video library.',
+  summaryTagsinfo: 'Comma-separated. Saved on the video to filter the video library.',
   videoSummaryinfo:
     'Provide a clear and descriptive title for your video summary.By default, it matches the video label, but you can customize it for better clarity.',
   ChunkDurationInfo:
@@ -683,6 +685,8 @@ export const enTranslations = {
   railHistorySubtitle: 'Last {{minutes}} minutes, sampled every second by Metrics Manager.',
   railNoSamples: 'No samples yet. History appears once Metrics Manager sends data.',
   railChartLabel: '{{name}} utilization over time',
+  railChartNow: 'now',
+  railChartMinutesAgo: '-{{count}}m',
   railStatMin: 'Min',
   railStatAvg: 'Avg',
   railStatMax: 'Max',

@@ -30,7 +30,7 @@ const SecondaryRow = styled.div`
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.375rem;
+  gap: 0.25rem;
   color: var(--color-gray-7, #6b7280);
   font-size: 0.75rem;
   font-weight: 400;

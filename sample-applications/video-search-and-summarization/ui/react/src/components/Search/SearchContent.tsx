@@ -76,7 +76,9 @@ const QueryContentWrapper = styled.div`
        container grows to its natural height so tiles never shrink and lose their
        playback controls; scrolling is handled by the panel above. */
     width: 100%;
-    grid-template-columns: repeat(auto-fill, 20rem);
+    /* With the 80% root font size this gives four tiles at 1280px, five at
+       1536px and six at 1920px, while the score row still fits on one line. */
+    grid-template-columns: repeat(auto-fill, 18.5rem);
     justify-content: start;
     gap: 1rem;
     padding: 1rem;

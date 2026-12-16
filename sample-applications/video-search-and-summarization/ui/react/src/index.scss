@@ -86,6 +86,10 @@ $oep-sans: string.unquote("'Open Sans', 'Montserrat', ui-sans-serif, system-ui, 
 }
 
 html {
+  // Default density: the app is sized in rem, so 80% of the browser's font size
+  // renders it the way it looks at 80% browser zoom, while still following the
+  // user's own browser font-size setting.
+  font-size: 80%;
   margin: 0;
   padding: 0;
   box-sizing: border-box;

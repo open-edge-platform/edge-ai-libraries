@@ -21,7 +21,9 @@
     width 0.15s ease,
     margin 0.15s ease;
 
-  @media (min-width: 1920px) {
+  // Breakpoints are in px because media queries ignore the root font size; this
+  // is 1920px scaled by the 80% root font size (index.scss).
+  @media (min-width: 1536px) {
     --rrail-width: 20rem;
   }
 

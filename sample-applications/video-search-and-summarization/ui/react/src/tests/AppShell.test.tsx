@@ -14,7 +14,7 @@ import { SummaryReducers } from '../redux/summary/summarySlice';
 import { VideoChunkReducer } from '../redux/summary/videoChunkSlice';
 import { VideoFrameReducer } from '../redux/summary/videoFrameSlice';
 import { AppView, MuxFeatures } from '../redux/ui/ui.model';
-import { SIDEBAR_COLLAPSED_KEY, UIReducer } from '../redux/ui/ui.slice';
+import { SIDEBAR_COLLAPSED_KEY, SIDEBAR_WIDTH_KEY, UIReducer } from '../redux/ui/ui.slice';
 import { VideoReducers } from '../redux/video/videoSlice';
 
 vi.mock('react-i18next', () => ({
@@ -207,6 +207,60 @@ describe('App shell navigation', () => {
     expect(localStorage.getItem(SIDEBAR_COLLAPSED_KEY)).toBe('true');
     // Collapsing hides the recents but keeps them mounted so they keep loading.
     expect(screen.getByTestId('recent-summaries')).toBeTruthy();
+  });
+
+  describe('resizable width', () => {
+    const sidebarWidth = () => screen.getByTestId('app-sidebar').style.getPropertyValue('--vss-sb-width');
+    const drag = (edge: HTMLElement, fromX: number, toX: number) => {
+      fireEvent.pointerDown(edge, { button: 0, pointerId: 1, clientX: fromX });
+      fireEvent.pointerMove(edge, { pointerId: 1, clientX: toX });
+      fireEvent.pointerUp(edge, { pointerId: 1, clientX: toX });
+      fireEvent.click(edge);
+    };
+
+    beforeEach(() => {
+      setFlags('FEATURE_ON', 'FEATURE_ON');
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, '18');
+    });
+
+    it('follows a drag of its border, clamps it and remembers it without collapsing', () => {
+      renderShell();
+      const edge = screen.getByRole('separator', { name: 'sidebarResize' });
+
+      drag(edge, 100, 132);
+      expect(sidebarWidth()).toBe('20rem');
+      expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe('20');
+      expect(screen.getByTestId('app-sidebar').classList).not.toContain('is-collapsed');
+
+      drag(edge, 100, 1000);
+      expect(sidebarWidth()).toBe('28rem');
+    });
+
+    it('still collapses on a plain click, and when dragged well past the minimum', () => {
+      renderShell();
+      fireEvent.click(screen.getByTestId('sidebar-toggle-edge'));
+      expect(screen.getByTestId('app-sidebar').classList).toContain('is-collapsed');
+
+      fireEvent.click(screen.getByTestId('sidebar-toggle'));
+      drag(screen.getByTestId('sidebar-toggle-edge'), 300, 0);
+      expect(screen.getByTestId('app-sidebar').classList).toContain('is-collapsed');
+      // Reopening restores the width it had before the collapsing drag.
+      expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe('18');
+    });
+
+    it('resizes from the keyboard', () => {
+      renderShell();
+      const edge = screen.getByRole('separator', { name: 'sidebarResize' });
+
+      fireEvent.keyDown(edge, { key: 'ArrowRight' });
+      expect(edge.getAttribute('aria-valuenow')).toBe('19');
+      fireEvent.keyDown(edge, { key: 'Home' });
+      expect(sidebarWidth()).toBe('14rem');
+      fireEvent.keyDown(edge, { key: 'End' });
+      expect(sidebarWidth()).toBe('28rem');
+      fireEvent.keyDown(edge, { key: 'Enter' });
+      expect(screen.getByTestId('app-sidebar').classList).toContain('is-collapsed');
+    });
   });
 
   it('marks Search current only while no past search is open', () => {

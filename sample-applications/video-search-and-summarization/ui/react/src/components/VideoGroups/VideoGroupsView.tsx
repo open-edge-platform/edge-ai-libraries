@@ -74,7 +74,8 @@ const VideoGrid = styled.div`
   /* Fixed-width columns (not minmax(..., 1fr)): tiles must keep a stable size
      and left-align instead of stretching to fill the row when only a couple of
      results remain (e.g. after a date filter narrows the set). */
-  grid-template-columns: repeat(auto-fill, 300px);
+  /* Same tile width as the ungrouped results grid. */
+  grid-template-columns: repeat(auto-fill, 18.5rem);
   justify-content: start;
   gap: 1rem;
 `;
@@ -98,7 +99,7 @@ const VideoCard = styled.div`
 
 const VideoPlayer = styled.video`
   width: 100%;
-  height: 200px;
+  height: 12.5rem;
   object-fit: cover;
   border-radius: var(--oep-radius-sm);
   margin-bottom: 0.5rem;
@@ -107,7 +108,7 @@ const VideoPlayer = styled.video`
 
 const VideoPlaceholder = styled.div`
   width: 100%;
-  height: 200px;
+  height: 12.5rem;
   background-color: var(--color-gray-2);
   border-radius: var(--oep-radius-sm);
   margin-bottom: 0.5rem;

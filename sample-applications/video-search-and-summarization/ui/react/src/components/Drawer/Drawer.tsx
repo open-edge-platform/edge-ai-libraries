@@ -19,7 +19,7 @@ const DrawerWrapper = styled.div<{ $isOpen: boolean }>`
   top: 0;
   right: 0;
   height: 100%;
-  width: 450px;
+  width: 28.125rem;
   background-color: var(--oep-background);
   border-left: 1px solid var(--oep-border);
   box-shadow: var(--oep-shadow-lg);

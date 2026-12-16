@@ -22,6 +22,8 @@ const getInitialMux = (): MuxFeatures => {
 };
 
 export const SIDEBAR_COLLAPSED_KEY = 'vss-sidebar-collapsed';
+/** The user's sidebar width in rem (see usePanelResize). */
+export const SIDEBAR_WIDTH_KEY = 'vss-sidebar-width';
 
 const readSidebarCollapsed = (): boolean => {
   try {

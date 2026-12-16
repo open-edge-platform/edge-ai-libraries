@@ -23,6 +23,22 @@
   &:hover::after {
     background: var(--oep-primary);
   }
+
+  // Draggable border of an expanded, resizable panel.
+  &.is-resizable {
+    cursor: col-resize;
+    touch-action: none;
+
+    &:focus-visible {
+      outline: none;
+
+      &::after {
+        left: calc(50% - 2px);
+        width: 4px;
+        background: var(--oep-focus);
+      }
+    }
+  }
 }
 
 .vss-edge--start {

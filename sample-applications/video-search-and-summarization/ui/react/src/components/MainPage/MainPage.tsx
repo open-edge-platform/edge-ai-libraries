@@ -27,7 +27,7 @@ import { usePanelShortcuts } from '../../hooks/usePanelShortcuts.ts';
 const StyledMain = styled.main`
   height: 100vh;
   width: 100vw;
-  min-width: 960px;
+  min-width: 60rem;
   overflow: auto;
   display: flex;
   flex-flow: row nowrap;

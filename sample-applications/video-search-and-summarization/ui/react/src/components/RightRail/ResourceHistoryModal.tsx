@@ -37,16 +37,21 @@ const withAlpha = (hex: string, alpha: number): string => {
 const timeLabel = (t: number) =>
   new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
+/** The x axis is a fixed window in seconds before the newest sample, so ticks stay put as data scrolls. */
+const WINDOW_S = HISTORY_LIMIT;
+const TICK_STEP_S = 60;
+
 interface HistoryChartProps {
   metric: RailMetric;
-  labels: string[];
+  times: number[];
   values: (number | null)[];
 }
 
-const HistoryChart: FC<HistoryChartProps> = ({ metric, labels, values }) => {
+const HistoryChart: FC<HistoryChartProps> = ({ metric, times, values }) => {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
+  const latestRef = useRef(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -58,7 +63,6 @@ const HistoryChart: FC<HistoryChartProps> = ({ metric, labels, values }) => {
     chartRef.current = new Chart(ctx, {
       type: 'line',
       data: {
-        labels: [],
         datasets: [
           {
             label: metric.name,
@@ -81,8 +85,17 @@ const HistoryChart: FC<HistoryChartProps> = ({ metric, labels, values }) => {
         interaction: { mode: 'index', intersect: false },
         scales: {
           x: {
+            type: 'linear',
+            min: -WINDOW_S,
+            max: 0,
             grid: { display: false },
-            ticks: { color: ticks, maxTicksLimit: 5, maxRotation: 0, autoSkip: true },
+            ticks: {
+              color: ticks,
+              stepSize: TICK_STEP_S,
+              maxRotation: 0,
+              callback: (v) =>
+                Number(v) === 0 ? t('railChartNow') : t('railChartMinutesAgo', { count: -Number(v) / 60 }),
+            },
           },
           y: {
             min: 0,
@@ -99,7 +112,13 @@ const HistoryChart: FC<HistoryChartProps> = ({ metric, labels, values }) => {
         plugins: {
           legend: { display: false },
           tooltip: {
-            callbacks: { label: (item) => `${metric.name}: ${formatMetricValue(metric, item.parsed.y, t)}` },
+            callbacks: {
+              title: (items) => {
+                const x = items[0]?.parsed.x;
+                return typeof x === 'number' ? timeLabel(latestRef.current + x * 1000) : '';
+              },
+              label: (item) => `${metric.name}: ${formatMetricValue(metric, item.parsed.y, t)}`,
+            },
           },
         },
       },
@@ -115,10 +134,11 @@ const HistoryChart: FC<HistoryChartProps> = ({ metric, labels, values }) => {
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    chart.data.labels = labels;
-    chart.data.datasets[0].data = values;
+    const latest = times[times.length - 1] ?? 0;
+    latestRef.current = latest;
+    chart.data.datasets[0].data = values.map((y, i) => ({ x: (times[i] - latest) / 1000, y }));
     chart.update('none');
-  }, [labels, values]);
+  }, [times, values]);
 
   return <canvas ref={canvasRef} role='img' aria-label={t('railChartLabel', { name: metric.name })} />;
 };
@@ -134,7 +154,7 @@ const ResourceHistoryModal: FC<ResourceHistoryModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const cardRefs = useRef<Record<string, HTMLElement | null>>({});
-  const labels = useMemo(() => history.map((s) => timeLabel(s.t)), [history]);
+  const times = useMemo(() => history.map((s) => s.t), [history]);
   const series = useMemo(
     () =>
       Object.fromEntries(
@@ -205,7 +225,7 @@ const ResourceHistoryModal: FC<ResourceHistoryModalProps> = ({
                   <span className='rrail-history__now'>{formatMetricValue(metric, metric.value, t)}</span>
                 </header>
                 <div className='rrail-history__chart'>
-                  <HistoryChart metric={metric} labels={labels} values={values} />
+                  <HistoryChart metric={metric} times={times} values={values} />
                 </div>
                 <dl className='rrail-history__stats'>
                   <div>

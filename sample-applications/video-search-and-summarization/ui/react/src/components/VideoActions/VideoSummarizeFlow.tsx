@@ -49,6 +49,7 @@ import VideoThumb from '../Videos/VideoThumb';
 import { IntField, PipelineChoice, pipelineOptions, SwitchField } from '../Settings/SettingsControls';
 import { estimateChunks, validateSampling } from '../Settings/settingsForm';
 import { mergeTagInputs } from '../../utils/tags';
+import { searchIndexKind } from '../../utils/featureFlags';
 import '../Videos/Videos.scss';
 import '../Settings/Settings.scss';
 import './SummarizeFlow.scss';
@@ -1106,7 +1107,8 @@ export default function VideoSummarizeFlow({ onClose, initialVideo, open = true 
         />
         <TextInput
           labelText={t('customVideoTags')}
-          helperText={t('videoTagsinfo')}
+          // Summaries are searchable only in unified mode; elsewhere tags just label the video.
+          helperText={t(searchIndexKind() === 'captions' ? 'videoTagsinfo' : 'summaryTagsinfo')}
           onChange={(ev) => SetVideoTags(ev.currentTarget.value)}
           id='videoTags'
           placeholder={t('summaryTagsPlaceholder')}
