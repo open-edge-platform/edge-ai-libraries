@@ -488,7 +488,7 @@ export const Pipelines = () => {
       const graphData = buildGraphData(
         currentNodes,
         currentEdges,
-        isSimpleMode ? [] : pinnedCpuCores,
+        pinnedCpuCores,
       );
 
       let payloadGraphData = graphData;
@@ -793,7 +793,7 @@ export const Pipelines = () => {
                 >
                   <Pin
                     className={
-                      !isSimpleMode && pinnedCpuCores.length > 0
+                      pinnedCpuCores.length > 0
                         ? "h-5 w-5 text-brand-accent"
                         : "h-5 w-5"
                     }
@@ -803,7 +803,7 @@ export const Pipelines = () => {
               <TooltipContent side="bottom">
                 <p>
                   {isSimpleMode
-                    ? "CPU core pinning (available in advanced mode only)"
+                    ? "CPU core pinning (edit in advanced mode)"
                     : pinnedCpuCores.length > 0
                       ? `CPU core pinning (${pinnedCpuCores.length} selected)`
                       : "CPU core pinning (all cores)"}

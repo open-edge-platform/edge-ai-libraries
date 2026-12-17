@@ -351,11 +351,18 @@ class Graph:
         )
 
     def uses_vdbox_decode(self) -> bool:
-        """Pinned media-only graphs with compressed input keep decodebin3 and decode on VDBox."""
+        """Use VDBox for VA caps or legacy pinned media graphs without caps."""
         if (
-            not self.cpu_pinning
-            or not self.is_media_only()
+            not self.is_media_only()
             or self.has_image_set_source()
+            or not any(
+                node.type == "decodebin3"
+                and (
+                    "memory:VAMemory" in node.data.get("caps", "")
+                    or (not node.data.get("caps") and bool(self.cpu_pinning))
+                )
+                for node in self.nodes
+            )
         ):
             return False
         # Raw and Bayer inputs need the source adaptation done by apply_decodebin3_replacement.
@@ -2464,6 +2471,8 @@ class Graph:
 
             else:
                 db_node.type = "parsebin" if kind == "parsebin_decoder" else "bayer2rgb"
+                if kind == "parsebin_decoder":
+                    db_node.data.pop("caps", None)
 
                 # Insert new nodes right after the renamed decodebin3
                 for offset, new_node in enumerate(nodes_to_insert):
