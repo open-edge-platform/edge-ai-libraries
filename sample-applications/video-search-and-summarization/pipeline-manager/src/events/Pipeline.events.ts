@@ -4,6 +4,8 @@ export enum PipelineEvents {
   UPLOAD_TO_DATASTORE = 'pipeline.upload',
   UPLOAD_TO_DATASTORE_COMPLETE = 'pipeline.upload.complete',
   SUMMARY_PIPELINE_START = 'pipeline.summary.start',
+  /** The ingestion queue admitted a state; payload: stateId. */
+  INGESTION_START = 'pipeline.ingestion.start',
 
   CHECK_QUEUE_STATUS = 'pipeline.check.queue.status',
 
@@ -16,8 +18,12 @@ export enum PipelineEvents {
   CHUNKING_TRIGGERED = 'pipeline.chunking.triggered',
   CHUNKING_STATUS = 'pipeline.chunking.status',
   CHUNKING_COMPLETE = 'pipeline.chunking.complete',
+  /** Ingestion could not finish; payload: `ChunkingFailedEvent`. */
+  CHUNKING_FAILED = 'pipeline.chunking.failed',
 
   CHUNK_RECEIVED = 'pipeline.chunk.received',
+  /** Frames from a received chunk were stored on the state; payload: stateId. */
+  FRAMES_ADDED = 'pipeline.chunk.frames.added',
   CHUNK_CAPTION_COMPLETE = 'pipeline.chunk.caption',
   CHUNK_SEARCH_EMBEDDINGS = 'pipeline.chunk.search.embeddings',
 
@@ -66,6 +72,10 @@ export enum PipelineErrors {}
 
 export interface PipelineDTOBase {
   stateId: string;
+}
+
+export interface ChunkingFailedEvent extends PipelineDTOBase {
+  reason: string;
 }
 
 export interface PipelineUploadToDS extends PipelineDTOBase {

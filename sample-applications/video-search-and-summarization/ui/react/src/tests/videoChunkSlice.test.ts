@@ -176,6 +176,41 @@ describe('VideoChunkSlice', () => {
         expect(state.chunks['state-1#chunk-new'].duration.to).toBe(120);
       });
 
+      it('should not move a known end time or transcript backwards', () => {
+        const store = createMockStore({
+          chunks: {
+            'state-1#1': createMockUIChunkForState({
+              stateId: 'state-1',
+              chunkId: '1',
+              duration: { from: 0, to: 18 },
+              audioTranscripts: 'hello',
+            }),
+          },
+        });
+
+        // An older snapshot, taken while chunk 1 was still the last chunk.
+        store.dispatch(
+          VideoChunkActions.addChunks([
+            createMockUIChunkForState({ stateId: 'state-1', chunkId: '1', duration: { from: 0, to: -1 } }),
+          ]),
+        );
+
+        const chunk = store.getState().videoChunks.chunks['state-1#1'];
+        expect(chunk.duration.to).toBe(18);
+        expect(chunk.audioTranscripts).toBe('hello');
+      });
+
+      it('should keep the same chunk object when nothing changed', () => {
+        const store = createMockStore();
+        const chunk = createMockUIChunkForState({ stateId: 'state-1', chunkId: '1', duration: { from: 0, to: 18 } });
+        store.dispatch(VideoChunkActions.addChunks([chunk]));
+        const before = store.getState().videoChunks;
+
+        store.dispatch(VideoChunkActions.addChunks([{ ...chunk, duration: { ...chunk.duration } }]));
+
+        expect(store.getState().videoChunks).toBe(before);
+      });
+
       it('should overwrite existing chunks with same key', () => {
         const existingChunk = createMockUIChunkForState({
           stateId: 'state-1',

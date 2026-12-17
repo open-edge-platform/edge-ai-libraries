@@ -152,6 +152,20 @@ describe('App Component test suite', () => {
     expect(mockSocket.on).toHaveBeenCalled();
   });
 
+  it('rejoins every summary room after the socket reconnects', async () => {
+    renderWithStore(createTestStore(['test-summary-1', 'test-summary-2']));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const onConnect = mockSocket.on.mock.calls.find(([event]: [string]) => event === 'connect')?.[1];
+    expect(onConnect).toBeTypeOf('function');
+    mockSocket.emit.mockClear();
+
+    onConnect();
+
+    expect(mockSocket.emit).toHaveBeenCalledWith('join', 'test-summary-1');
+    expect(mockSocket.emit).toHaveBeenCalledWith('join', 'test-summary-2');
+  });
+
   it('should handle socket events and dispatch actions', async () => {
     const store = createTestStore(['test-summary']);
 

@@ -62,8 +62,11 @@ export class VideoManagementService implements OnModuleInit {
         frameSummary.status === running ||
         frameSummary.status === StateActionStatus.READY,
     );
+    // A request waiting for an ingestion slot is active too.
+    const queued = StateActionStatus.QUEUED;
     return (
       captioning ||
+      status.chunking === queued ||
       status.chunking === running ||
       status.videoChunking === running ||
       status.summarizing === running ||

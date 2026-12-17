@@ -65,10 +65,14 @@ export class StateEntity {
   @Column({ nullable: false })
   videoId: string;
 
+  @Column('text', { nullable: true })
+  lastError?: string | null;
+
   @Column('jsonb')
   status: {
     dataStoreUpload: StateActionStatus;
     summarizing: StateActionStatus;
     chunking: StateActionStatus;
+    videoChunking?: StateActionStatus;
   };
 }

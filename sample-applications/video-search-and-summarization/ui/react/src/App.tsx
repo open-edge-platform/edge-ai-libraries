@@ -130,6 +130,11 @@ const App: FC = () => {
     if (!connectionLoggedRef.current) {
       socket.on('connect', () => {
         console.log('[socket] connected', socket.id);
+        // A reconnect gets a new server-side socket that is in no rooms, so
+        // every summary room has to be joined again or its events are lost.
+        for (const summaryId of connectedSocketsRef.current) {
+          socket.emit('join', summaryId);
+        }
       });
       socket.on('connect_error', (err) => {
         console.error('[socket] connect_error', err.message || err);

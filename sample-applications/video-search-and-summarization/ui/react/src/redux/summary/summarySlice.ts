@@ -76,6 +76,8 @@ export const SummarySlice = createSlice({
         audioTranscriptSummary,
         audioStatus,
         audioTranscriptSummaryStatus,
+        queuePosition,
+        lastError,
       } = action.payload;
 
       const summaryState: UISummaryState = {
@@ -97,6 +99,8 @@ export const SummarySlice = createSlice({
         audioTranscriptSummary,
         audioStatus,
         audioTranscriptSummaryStatus,
+        queuePosition,
+        lastError,
       };
 
       state.summaries[stateId] = summaryState;
@@ -124,6 +128,8 @@ export const SummarySlice = createSlice({
         audioTranscriptSummary,
         audioStatus,
         audioTranscriptSummaryStatus,
+        queuePosition,
+        lastError,
       } = action.payload;
 
       const summaryState: UISummaryState = {
@@ -145,6 +151,8 @@ export const SummarySlice = createSlice({
         audioTranscriptSummary,
         audioStatus,
         audioTranscriptSummaryStatus,
+        queuePosition,
+        lastError,
       };
 
       state.summaries[stateId] = summaryState;

@@ -102,6 +102,18 @@ describe('LiveStreamsTab', () => {
     await waitFor(() => expect(mockList).toHaveBeenCalled());
   });
 
+  it('resubscribes after a reconnect, since the server forgets the room', () => {
+    const { unmount } = wrap(<LiveStreamsTab />);
+    const onConnect = socketMock.on.mock.calls.find(([event]) => event === 'connect')?.[1];
+    socketMock.emit.mockClear();
+
+    onConnect();
+    expect(socketMock.emit).toHaveBeenCalledWith('streams:subscribe');
+
+    unmount();
+    expect(socketMock.off).toHaveBeenCalledWith('connect', onConnect);
+  });
+
   it('unsubscribes on unmount so the server stops polling dataprep', () => {
     const { unmount } = wrap(<LiveStreamsTab />);
 

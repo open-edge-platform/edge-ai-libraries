@@ -4,6 +4,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildLibraryRows,
+  isSummaryActive,
   completedSummaries,
   DEFAULT_FILTERS,
   filterAndSortRows,
@@ -54,6 +55,27 @@ const summary = (stateId: string, videoId: string, status: StateActionStatus): U
     audioStatus: StateActionStatus.NA,
     audioTranscriptSummaryStatus: StateActionStatus.NA,
   }) as unknown as UISummaryState;
+
+describe('isSummaryActive', () => {
+  it('treats a summary waiting for an ingestion slot as active', () => {
+    expect(
+      isSummaryActive({
+        ...summary('s', 'v', StateActionStatus.NA),
+        chunkingStatus: StateActionStatus.QUEUED,
+      }),
+    ).toBe(true);
+  });
+
+  it('does not treat a failed summary as active', () => {
+    expect(
+      isSummaryActive({
+        ...summary('s', 'v', StateActionStatus.ERROR),
+        chunkingStatus: StateActionStatus.ERROR,
+        frameSummaryStatus: { na: 0, ready: 0, inProgress: 0, complete: 0, error: 1 },
+      }),
+    ).toBe(false);
+  });
+});
 
 describe('buildLibraryRows', () => {
   it('marks a video busy while one of its summaries is running', () => {

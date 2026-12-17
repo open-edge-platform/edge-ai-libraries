@@ -341,6 +341,10 @@ describe('StateService', () => {
       expect(state?.audio?.status).toBe(StateActionStatus.COMPLETE);
       expect(state?.audio?.transcriptPath).toBe(audioResult.transcriptPath);
       expect(state?.audio?.transcript).toEqual(audioResult.transcripts);
+      expect(eventEmitterMock.emit).toHaveBeenCalledWith(
+        SocketEvent.CHUNKING_DATA,
+        { stateId: mockStateId },
+      );
     });
 
     it('should mark audio unavailable when transcription fails', () => {
@@ -410,6 +414,10 @@ describe('StateService', () => {
       expect(eventEmitterMock.emit).toHaveBeenCalledWith(
         SocketEvent.STATE_SYNC,
         { stateId: mockStateId },
+      );
+      expect(eventEmitterMock.emit).toHaveBeenCalledWith(
+        SocketEvent.CHUNKING_DATA,
+        { stateId: mockStateId, chunkId: '1' },
       );
     });
   });

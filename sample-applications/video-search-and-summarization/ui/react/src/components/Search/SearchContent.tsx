@@ -121,6 +121,8 @@ export const statusClassName = {
   [StateActionStatus.READY]: 'purple',
   [StateActionStatus.IN_PROGRESS]: 'blue',
   [StateActionStatus.COMPLETE]: 'green',
+  [StateActionStatus.QUEUED]: 'cool-gray',
+  [StateActionStatus.ERROR]: 'red',
 };
 
 export const statusClassLabel = {
@@ -128,6 +130,8 @@ export const statusClassLabel = {
   [StateActionStatus.READY]: 'readyTag',
   [StateActionStatus.IN_PROGRESS]: 'progressTag',
   [StateActionStatus.COMPLETE]: 'completeTag',
+  [StateActionStatus.QUEUED]: 'queuedTag',
+  [StateActionStatus.ERROR]: 'errorWithUpperCase',
 };
 
 const ErrorMessageWrapper = styled.div`

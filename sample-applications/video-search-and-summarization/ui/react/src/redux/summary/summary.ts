@@ -5,6 +5,9 @@ export enum StateActionStatus {
   READY = 'ready',
   IN_PROGRESS = 'inProgress',
   COMPLETE = 'complete',
+  /** Waiting for an ingestion slot before frame extraction starts. */
+  QUEUED = 'queued',
+  ERROR = 'error',
 }
 
 export enum StateStatus {
@@ -45,7 +48,14 @@ export interface FrameMetadata {
   image_format: string;
 }
 
-export type CountStatus = Record<StateActionStatus, number>;
+type CoreCountStatus =
+  | StateActionStatus.NA
+  | StateActionStatus.READY
+  | StateActionStatus.IN_PROGRESS
+  | StateActionStatus.COMPLETE;
+/** Older pipeline-manager builds don't report the queued/error counts. */
+export type CountStatus = Record<CoreCountStatus, number> &
+  Partial<Record<StateActionStatus.QUEUED | StateActionStatus.ERROR, number>>;
 
 export interface UIChunk {
   chunkId: string;
@@ -167,6 +177,10 @@ export interface UIStateStatus {
   videoChunkingStatus: StateActionStatus;
   audioStatus?: StateActionStatus;
   audioTranscriptSummaryStatus?: StateActionStatus;
+  /** 1-based place in the ingestion queue while the request waits; else null. */
+  queuePosition?: number | null;
+  /** Why the pipeline stopped when a step failed; else null. */
+  lastError?: string | null;
 }
 
 export interface UIStatusForState extends UIStateStatus {
@@ -193,6 +207,8 @@ export interface UISummaryState {
   audioStatus?: StateActionStatus;
   audioTranscriptSummaryStatus?: StateActionStatus;
   audioTranscriptSummary?: string;
+  queuePosition?: number | null;
+  lastError?: string | null;
 }
 
 export interface UIState extends UIStateStatus {

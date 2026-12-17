@@ -56,6 +56,7 @@ export const isSummaryActive = (summary: UISummaryState): boolean => {
     summary.videoSummaryStatus === running ||
     summary.videoSummaryStatus === StateActionStatus.READY ||
     summary.chunkingStatus === running ||
+    summary.chunkingStatus === StateActionStatus.QUEUED ||
     summary.videoChunkingStatus === running ||
     summary.audioStatus === running ||
     summary.audioTranscriptSummaryStatus === running

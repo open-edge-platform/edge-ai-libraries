@@ -1,7 +1,7 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 import { HttpService } from '@nestjs/axios';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   ChunkingRequestDTO,
   EvamPipelineOption,
@@ -14,10 +14,16 @@ import { DateTime } from 'luxon';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { AppEvents } from 'src/events/app.events';
 import { lastValueFrom } from 'rxjs';
-import { AxiosResponse } from 'axios';
-import { PipelineEvents } from 'src/events/Pipeline.events';
+import { AxiosError } from 'axios';
+import {
+  ChunkingFailedEvent,
+  PipelineEvents,
+} from 'src/events/Pipeline.events';
 import { ModelInfo } from 'src/state-manager/models/state.model';
 import { SummaryPipelineSampling } from 'src/summary/models/summary-pipeline.model';
+
+// At the 5 s status tick this is about one minute of EVAM being unreachable.
+const MAX_STATUS_FAILURES = 12;
 
 export interface ChunkingProgress {
   stateId: string;
@@ -39,6 +45,12 @@ export class EvamService {
 
   private checkingStatus = false;
 
+  // Consecutive failed status reads per pipeline (network errors, 5xx).
+  private statusFailures = new Map<string, number>();
+
+  // States whose pipeline start request has not returned yet.
+  private starting = new Set<string>();
+
   constructor(
     private $http: HttpService,
     private $config: ConfigService,
@@ -57,59 +69,135 @@ export class EvamService {
 
   @OnEvent(AppEvents.TICK)
   async checkChunkingStatus() {
+    if (this.checkingStatus) {
+      return;
+    }
+    this.checkingStatus = true;
+
     try {
-      // console.log(this.chunkingStatus);
+      const tracked = [...this.inProgress.values()];
+      // One unreachable or failed pipeline must not hide the others' status.
+      const results = await Promise.allSettled(
+        tracked.map(({ pipelineId }) => this.getPipelineStatus(pipelineId)),
+      );
 
-      // console.log(this.inProgress);
+      const completeStates: string[] = [];
 
-      if (!this.checkingStatus) {
-        this.checkingStatus = true;
+      results.forEach((result, index) => {
+        const { pipelineId, stateId } = tracked[index];
+        if (!this.inProgress.has(pipelineId)) {
+          return;
+        }
 
-        const statusPromises: Promise<AxiosResponse<EVAMPipelineRO, any>>[] =
-          [];
-
-        this.inProgress.forEach((value, key) => {
-          statusPromises.push(this.getPipelineStatus(key));
-        });
-
-        const resolve = await Promise.all(statusPromises);
-
-        const completeStates: string[] = [];
-
-        for (const res of resolve) {
-          if (
-            res.data.state === 'COMPLETED' &&
-            this.inProgress.has(res.data.id)
-          ) {
-            const progressData = this.inProgress.get(res.data.id)!;
-            completeStates.push(progressData.stateId);
-            this.inProgress.delete(res.data.id);
+        if (result.status === 'fulfilled') {
+          const pipelineState = result.value.data?.state;
+          if (pipelineState === 'COMPLETED') {
+            this.untrack(pipelineId);
+            completeStates.push(stateId);
+          } else if (pipelineState === 'ERROR' || pipelineState === 'ABORTED') {
+            this.untrack(pipelineId);
+            this.fail(
+              stateId,
+              `Video ingestion pipeline ended in state ${pipelineState}`,
+            );
+          } else {
+            this.statusFailures.delete(pipelineId);
           }
+          return;
         }
 
-        // console.log(completeStates);
-
-        if (completeStates.length > 0) {
-          this.$emitter.emit(PipelineEvents.CHECK_QUEUE_STATUS, completeStates);
+        const httpStatus = (result.reason as AxiosError)?.response?.status;
+        if (httpStatus === 404) {
+          this.untrack(pipelineId);
+          this.fail(stateId, 'Video ingestion pipeline no longer exists');
+          return;
         }
-        this.checkingStatus = false;
+
+        const failures = (this.statusFailures.get(pipelineId) ?? 0) + 1;
+        if (failures >= MAX_STATUS_FAILURES) {
+          this.untrack(pipelineId);
+          this.fail(
+            stateId,
+            `Video ingestion status was unreachable ${failures} times in a row`,
+          );
+        } else {
+          this.statusFailures.set(pipelineId, failures);
+        }
+      });
+
+      if (completeStates.length > 0) {
+        this.$emitter.emit(PipelineEvents.CHECK_QUEUE_STATUS, completeStates);
       }
     } catch (error) {
-      console.log(error);
+      Logger.error('EVAM status check failed', error, EvamService.name);
+    } finally {
       this.checkingStatus = false;
+    }
+  }
+
+  private untrack(pipelineId: string) {
+    this.inProgress.delete(pipelineId);
+    this.statusFailures.delete(pipelineId);
+  }
+
+  private fail(stateId: string, reason: string) {
+    Logger.error(`${reason} (state ${stateId})`, undefined, EvamService.name);
+    this.$emitter.emit(PipelineEvents.CHUNKING_FAILED, {
+      stateId,
+      reason,
+    } satisfies ChunkingFailedEvent);
+  }
+
+  /** Best effort: asks EVAM to stop a pipeline nobody is waiting for anymore. */
+  async abortPipeline(pipelineId: string) {
+    const api = `http://${this.host}:${this.pipelinePort}/pipelines/${pipelineId}`;
+    try {
+      await lastValueFrom(this.$http.delete(api));
+    } catch (error) {
+      const status = (error as AxiosError)?.response?.status;
+      if (status !== 404) {
+        Logger.warn(
+          `Could not stop EVAM pipeline ${pipelineId}: ${(error as Error)?.message}`,
+          EvamService.name,
+        );
+      }
+    }
+  }
+
+  private stopStatePipelines(stateId: string) {
+    this.starting.delete(stateId);
+    for (const [pipelineId, progress] of this.inProgress.entries()) {
+      if (progress.stateId === stateId) {
+        this.untrack(pipelineId);
+        void this.abortPipeline(pipelineId);
+      }
     }
   }
 
   @OnEvent(AppEvents.SUMMARY_REMOVED)
   summaryRemoved(stateId: string) {
-    for (const [pipelineId, progress] of this.inProgress.entries()) {
-      if (progress.stateId === stateId) {
-        this.inProgress.delete(pipelineId);
-      }
-    }
+    this.stopStatePipelines(stateId);
+  }
+
+  @OnEvent(PipelineEvents.CHUNKING_FAILED)
+  chunkingFailed({ stateId }: ChunkingFailedEvent) {
+    this.stopStatePipelines(stateId);
+  }
+
+  /** The start request is in flight: count it as in progress until it settles. */
+  markStarting(stateId: string) {
+    this.starting.add(stateId);
+  }
+
+  clearStarting(stateId: string) {
+    this.starting.delete(stateId);
   }
 
   isChunkingInProgress(stateId: string): boolean {
+    if (this.starting.has(stateId)) {
+      return true;
+    }
+
     for (const progress of this.inProgress.values()) {
       if (progress.stateId === stateId) {
         return true;
@@ -120,6 +208,7 @@ export class EvamService {
   }
 
   addStateToProgress(stateId: string, pipelineId: string) {
+    this.starting.delete(stateId);
     this.inProgress.set(pipelineId, { stateId, pipelineId });
   }
 

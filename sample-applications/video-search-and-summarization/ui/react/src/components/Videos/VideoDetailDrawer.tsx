@@ -29,8 +29,12 @@ export interface VideoDetailDrawerProps {
   onAddToSearch: (row: LibraryRow) => void;
 }
 
-const summaryStatus = (summary: UISummaryState): 'complete' | 'running' | 'queued' => {
+const summaryStatus = (summary: UISummaryState): 'complete' | 'running' | 'queued' | 'failed' => {
   if (summary.videoSummaryStatus === StateActionStatus.COMPLETE) return 'complete';
+  if (summary.videoSummaryStatus === StateActionStatus.ERROR || summary.chunkingStatus === StateActionStatus.ERROR) {
+    return 'failed';
+  }
+  if (summary.chunkingStatus === StateActionStatus.QUEUED) return 'queued';
   if (isSummaryActive(summary) && summary.videoSummaryStatus !== StateActionStatus.READY) return 'running';
   return 'queued';
 };
@@ -195,12 +199,28 @@ const VideoDetailDrawer: FC<VideoDetailDrawerProps> = ({
                   return (
                     <li key={summary.stateId}>
                       <span title={summary.title}>{summary.title || summary.stateId}</span>
-                      <Tag type={status === 'complete' ? 'green' : status === 'running' ? 'blue' : 'gray'} size='sm'>
+                      <Tag
+                        type={
+                          status === 'complete'
+                            ? 'green'
+                            : status === 'running'
+                              ? 'blue'
+                              : status === 'failed'
+                                ? 'red'
+                                : 'gray'
+                        }
+                        size='sm'
+                        title={status === 'failed' ? (summary.lastError ?? undefined) : undefined}
+                      >
                         {status === 'complete'
                           ? t('completeTag')
                           : status === 'running'
                             ? t('libSummaryRunning')
-                            : t('libSummaryQueued')}
+                            : status === 'failed'
+                              ? t('errorWithUpperCase')
+                              : summary.queuePosition
+                                ? t('ingestQueuePosition', { position: summary.queuePosition })
+                                : t('libSummaryQueued')}
                       </Tag>
                       <Button kind='ghost' size='sm' onClick={() => openSummary(summary.stateId)}>
                         {t('libDetailOpen')}

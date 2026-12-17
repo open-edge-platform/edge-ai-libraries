@@ -15,6 +15,7 @@ import {
   SummaryStreamChunk,
 } from 'src/events/Pipeline.events';
 import {
+  SocketChunkingDataPayload,
   SocketEvent,
   SocketFrameSummarySyncDTO,
   SocketStateSyncPayload,
@@ -99,10 +100,20 @@ export class EventsGateway implements OnGatewayDisconnect {
     }
   }
 
+  /**
+   * Sent to every joined client, not just the one viewing the summary. Chunks
+   * are always sent whole because a chunk's end time depends on whether a later
+   * chunk exists; frames are sent only for the new chunk to keep it small.
+   */
   @OnEvent(SocketEvent.CHUNKING_DATA)
-  syncChunkingData(stateId: string) {
+  syncChunkingData({ stateId, chunkId }: SocketChunkingDataPayload) {
     const chunks = this.$ui.getUIChunks(stateId);
-    const frames = this.$ui.getUIFrames(stateId);
+    const frames =
+      chunkId === undefined
+        ? []
+        : this.$ui
+            .getUIFrames(stateId)
+            .filter((frame) => frame.chunkId === chunkId);
 
     this.server
       .to(stateId)

@@ -64,26 +64,11 @@ describe('EventsGateway', () => {
       complete: 1,
       inProgress: 0,
       na: 0,
+      queued: 0,
       ready: 0,
+      error: 0,
     },
     videoSummaryStatus: StateActionStatus.COMPLETE,
-  };
-
-  const mockChunksData = {
-    chunks: [
-      {
-        chunkId: '1',
-        duration: { from: 0, to: 30 },
-      },
-    ],
-    frames: [
-      {
-        chunkId: '1',
-        frameId: 'frame-1',
-        url: 'frame-1.jpg',
-        videoTimeStamp: 10,
-      },
-    ],
   };
 
   const mockFrameSummary: any = {
@@ -199,28 +184,38 @@ describe('EventsGateway', () => {
   });
 
   describe('syncChunkingData', () => {
-    it('should emit chunks and frames data', () => {
-      // Arrange
-      jest
-        .spyOn(uiService, 'getUIChunks')
-        .mockReturnValue(mockChunksData.chunks);
-      jest
-        .spyOn(uiService, 'getUIFrames')
-        .mockReturnValue(mockChunksData.frames);
+    const chunks = [
+      { chunkId: '1', duration: { from: 0, to: 30 } },
+      { chunkId: '2', duration: { from: 30, to: -1 } },
+    ];
+    const frames = [
+      { chunkId: '1', frameId: '1', url: 'f1.jpg', videoTimeStamp: 0 },
+      { chunkId: '2', frameId: '2', url: 'f2.jpg', videoTimeStamp: 30 },
+    ];
 
-      // Act
-      gateway.syncChunkingData(mockStateId);
+    beforeEach(() => {
+      jest.spyOn(uiService, 'getUIChunks').mockReturnValue(chunks);
+      jest.spyOn(uiService, 'getUIFrames').mockReturnValue(frames);
+    });
 
-      // Assert
+    it('should emit every chunk but only the frames of the new chunk', () => {
+      gateway.syncChunkingData({ stateId: mockStateId, chunkId: '2' });
+
       expect(uiService.getUIChunks).toHaveBeenCalledWith(mockStateId);
-      expect(uiService.getUIFrames).toHaveBeenCalledWith(mockStateId);
       expect(mockServer.to).toHaveBeenCalledWith(mockStateId);
       expect(mockServer.emit).toHaveBeenCalledWith(
         `summary:sync/${mockStateId}/chunks`,
-        {
-          chunks: mockChunksData.chunks,
-          frames: mockChunksData.frames,
-        },
+        { chunks, frames: [frames[1]] },
+      );
+    });
+
+    it('should emit chunks without frames when no chunk is given', () => {
+      gateway.syncChunkingData({ stateId: mockStateId });
+
+      expect(uiService.getUIFrames).not.toHaveBeenCalled();
+      expect(mockServer.emit).toHaveBeenCalledWith(
+        `summary:sync/${mockStateId}/chunks`,
+        { chunks, frames: [] },
       );
     });
   });

@@ -37,6 +37,11 @@ export interface SocketStateSyncPayload {
   stateId: string;
 }
 
+/** `chunkId` limits the frames sent to that chunk; omit it to resend chunk metadata only. */
+export interface SocketChunkingDataPayload extends SocketStateSyncPayload {
+  chunkId?: string;
+}
+
 export interface SocketFrameSummarySyncDTO extends SocketStateSyncPayload {
   frameKey: string;
 }

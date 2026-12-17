@@ -48,6 +48,12 @@ const CicleStatusIndicator = styled.div`
   &.green {
     background-color: var(--color-success);
   }
+  &.cool-gray {
+    background-color: var(--color-default);
+  }
+  &.red {
+    background-color: var(--color-error, var(--oep-error, #da1e28));
+  }
 
   width: 1rem;
   height: 1rem;
@@ -63,6 +69,8 @@ const FullTag = styled(Tag)`
 `;
 
 const statusPriority: StateActionStatus[] = [
+  StateActionStatus.ERROR,
+  StateActionStatus.QUEUED,
   StateActionStatus.IN_PROGRESS,
   StateActionStatus.COMPLETE,
   StateActionStatus.READY,
@@ -73,7 +81,7 @@ export const getStatusByPriority = (counts: CountStatus): StateActionStatus => {
   let currentStatus = StateActionStatus.NA;
 
   for (const status of statusPriority) {
-    if (counts[status] > 0) {
+    if ((counts[status] ?? 0) > 0) {
       currentStatus = status;
     }
   }
@@ -86,6 +94,8 @@ export const statusClassName = {
   [StateActionStatus.READY]: 'purple',
   [StateActionStatus.IN_PROGRESS]: 'blue',
   [StateActionStatus.COMPLETE]: 'green',
+  [StateActionStatus.QUEUED]: 'cool-gray',
+  [StateActionStatus.ERROR]: 'red',
 };
 
 export const statusClassLabel = {
@@ -93,6 +103,8 @@ export const statusClassLabel = {
   [StateActionStatus.READY]: 'readyTag',
   [StateActionStatus.IN_PROGRESS]: 'progressTag',
   [StateActionStatus.COMPLETE]: 'completeTag',
+  [StateActionStatus.QUEUED]: 'queuedTag',
+  [StateActionStatus.ERROR]: 'errorWithUpperCase',
 };
 
 export const CountStatusEmp: FC<CountStatusEmpProps> = ({ status }) => {
@@ -118,6 +130,11 @@ export const CountStatusEmp: FC<CountStatusEmpProps> = ({ status }) => {
       {status[StateActionStatus.COMPLETE] > 0 && (
         <Tag size='md' type={statusClassName[StateActionStatus.COMPLETE] as any}>
           {t(statusClassLabel[StateActionStatus.COMPLETE])}: {status[StateActionStatus.COMPLETE]}
+        </Tag>
+      )}
+      {(status[StateActionStatus.ERROR] ?? 0) > 0 && (
+        <Tag size='md' type='red'>
+          {t(statusClassLabel[StateActionStatus.ERROR])}: {status[StateActionStatus.ERROR]}
         </Tag>
       )}
     </>

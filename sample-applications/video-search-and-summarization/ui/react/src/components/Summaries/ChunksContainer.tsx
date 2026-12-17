@@ -241,6 +241,8 @@ export const ChunkContainer: FC<ChunkContainer> = ({ chunkKey }) => {
             inProgress: 0,
             na: 0,
             ready: 0,
+            queued: 0,
+            error: 0,
           };
 
           statusCount[summ.status] += 1;

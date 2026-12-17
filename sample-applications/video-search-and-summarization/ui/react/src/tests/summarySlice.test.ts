@@ -292,6 +292,36 @@ describe('SummarySlice', () => {
         expect(state.summaries['test-state-1'].frameSummaryStatus[StateActionStatus.READY]).toBe(2);
       });
 
+      it('should track the queue position and failure reason', () => {
+        const store = createMockStore({
+          summaries: { 'test-state-1': createMockUISummaryState() },
+        });
+        const base = {
+          stateId: 'test-state-1',
+          videoSummaryStatus: StateActionStatus.NA,
+          videoChunkingStatus: StateActionStatus.NA,
+          frameSummaryStatus: { na: 0, ready: 0, inProgress: 0, complete: 0 },
+        };
+
+        store.dispatch(
+          SummaryActions.updateSummaryStatus({ ...base, chunkingStatus: StateActionStatus.QUEUED, queuePosition: 2 }),
+        );
+        expect(store.getState().summaries.summaries['test-state-1'].queuePosition).toBe(2);
+
+        store.dispatch(
+          SummaryActions.updateSummaryStatus({
+            ...base,
+            chunkingStatus: StateActionStatus.ERROR,
+            queuePosition: null,
+            lastError: 'Video ingestion failed',
+          }),
+        );
+        const summary = store.getState().summaries.summaries['test-state-1'];
+        expect(summary.queuePosition).toBeNull();
+        expect(summary.chunkingStatus).toBe(StateActionStatus.ERROR);
+        expect(summary.lastError).toBe('Video ingestion failed');
+      });
+
       it('should not update status for non-existent summary', () => {
         const store = createMockStore();
         

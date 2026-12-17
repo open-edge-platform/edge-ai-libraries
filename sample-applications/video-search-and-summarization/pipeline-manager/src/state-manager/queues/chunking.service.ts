@@ -5,6 +5,7 @@ import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { FrameQueueItem } from 'src/evam/models/message-broker.model';
 import { AppEvents } from 'src/events/app.events';
 import {
+  ChunkingFailedEvent,
   FrameCaptionEventDTO,
   PipelineEvents,
   VideoEmbeddingsStatusEvent,
@@ -12,7 +13,6 @@ import {
 } from 'src/events/Pipeline.events';
 import { StateService } from 'src/state-manager/services/state.service';
 import { VlmService } from '../../language-model/services/vlm.service';
-import { from, Subscription } from 'rxjs';
 import { DatastoreService } from 'src/datastore/services/datastore.service';
 import { ConfigService } from '@nestjs/config';
 
@@ -22,20 +22,40 @@ import { State, StateActionStatus, StateChunkFrame } from '../models/state.model
 import { TemplateService } from 'src/language-model/services/template.service';
 import { DataPrepShimService } from 'src/data-prep/services/data-prep-shim.service';
 import { DataPrepSummaryDTO } from 'src/data-prep/models/data-prep.models';
+import { QueuePolicy } from 'src/config/configuration';
+import {
+  computeCaptionWindows,
+  isIngestionFailed,
+  requestOrder,
+  retryDelayMs,
+} from './queue-order';
+
+export interface CaptionJob extends FrameQueueItem {
+  order: number;
+  startFrame: number;
+  attempts: number;
+  notBefore: number;
+}
 
 @Injectable()
 export class ChunkingService {
-  waiting: FrameQueueItem[] = [];
+  waiting: CaptionJob[] = [];
 
-  processing: FrameQueueItem[] = [];
-
-  maxConcurrent: number = this.$config.get<number>(
-    'openai.vlmCaptioning.concurrent',
-  )!;
+  processing: CaptionJob[] = [];
 
   promptingFor = this.$config.get<string>('openai.usecase')! + 'Frames';
 
-  subs = new Subscription();
+  private readonly policy: QueuePolicy =
+    this.$config.get<QueuePolicy>('pipeline.queuePolicy') ?? 'fair';
+
+  private readonly maxRetries: number = Number(
+    this.$config.get<number>('pipeline.inferenceMaxRetries') ?? 3,
+  );
+
+  // Fair policy: the state that got the last slot, so the next goes elsewhere.
+  private lastServed: { order: number; stateId: string } | null = null;
+
+  private dispatchScheduled = false;
 
   constructor(
     private $config: ConfigService,
@@ -49,69 +69,91 @@ export class ChunkingService {
     private $template: TemplateService,
   ) {}
 
+  /** Ingestion finished: queue every remaining window, including the last partial one. */
   @OnEvent(PipelineEvents.CHUNKING_COMPLETE)
   prepareFrames(stateIds: string[]) {
-    console.log(stateIds);
-
     for (const stateId of stateIds) {
-      const state = this.$state.fetch(stateId);
+      this.queueWindows(stateId, true);
+      this.maybeTriggerSummary(stateId, true);
+    }
+    this.scheduleDispatch();
+  }
 
-      if (state) {
-        console.log(state);
+  /** New frames arrived while ingestion is still running: queue complete windows. */
+  @OnEvent(PipelineEvents.FRAMES_ADDED)
+  framesAdded(stateId: string) {
+    this.queueWindows(stateId, false);
+    this.scheduleDispatch();
+  }
 
-        const frames = (Object.values(state.frames) ?? []).sort(
-          (a, b) => +a.frameId - +b.frameId,
-        );
+  /** Audio finished, so windows held back for transcripts can start. */
+  @OnEvent(PipelineEvents.CHECK_QUEUE_STATUS)
+  queueStatusChanged(stateIds: string[]) {
+    for (const stateId of stateIds) {
+      this.queueWindows(stateId, false);
+    }
+    this.scheduleDispatch();
+  }
 
-        console.log(
-          'FRAMES',
-          frames.map((el) => el.frameId),
-        );
+  private queueWindows(stateId: string, final: boolean) {
+    const state = this.$state.fetch(stateId);
+    if (!state || isIngestionFailed(state)) {
+      return;
+    }
 
-        console.log('MULTI', state.systemConfig.multiFrame);
-        console.log('OVERLAP', state.systemConfig.frameOverlap);
-        console.log('samplingFrame', state.userInputs.samplingFrame);
+    // Captions include the transcript of their time span, so captioning
+    // before the transcript exists would silently drop the audio context.
+    if (!final && !this.isAudioSettled(state)) {
+      return;
+    }
 
-        const { multiFrame, frameOverlap } = state.systemConfig;
-        const samplingFrame = state.userInputs.samplingFrame;
+    const frames = Object.values(state.frames ?? {}).sort(
+      (a, b) => +a.frameId - +b.frameId,
+    );
 
-        let windowLeft = 0;
-        let actualLeft = 0;
-        const windowLength = multiFrame - frameOverlap;
-        let windowRight = windowLeft + Math.min(multiFrame, samplingFrame);
-
-        while (windowLeft < frames.length) {
-          const relevantFrames = frames.slice(actualLeft, windowRight);
-          console.log(
-            'REL',
-            actualLeft,
-            windowLeft,
-            windowRight,
-            relevantFrames.map((el) => el.frameId),
-          );
-          this.addChunk(
-            stateId,
-            relevantFrames.map((el) => el.frameId),
-          );
-
-          windowLeft += windowLength;
-          actualLeft = windowLeft - frameOverlap;
-
-          if (actualLeft < 0) {
-            actualLeft = 0;
-          }
-
-          windowRight += windowLength;
-
-          if (windowRight > frames.length) {
-            windowRight = frames.length;
-          }
-        }
+    // Mid-ingestion, use only the gap-free run of frames from id 1 so a
+    // window is never cut short by a frame that has not arrived yet.
+    let available = frames.length;
+    if (!final) {
+      available = 0;
+      while (
+        available < frames.length &&
+        +frames[available].frameId === available + 1
+      ) {
+        available++;
       }
+    }
+
+    const windows = computeCaptionWindows(
+      available,
+      Number(state.systemConfig.multiFrame),
+      Number(state.systemConfig.frameOverlap),
+      Number(state.userInputs.samplingFrame),
+      final,
+    );
+
+    for (const [start, end] of windows) {
+      this.addChunk(
+        stateId,
+        frames.slice(start, end).map((el) => el.frameId),
+      );
     }
   }
 
+  private isAudioSettled(state: State) {
+    if (!state.systemConfig.audioModel) {
+      return true;
+    }
+    return (
+      !!state.audio && state.audio.status !== StateActionStatus.IN_PROGRESS
+    );
+  }
+
   addChunk(stateId: string, frames: string[]) {
+    if (frames.length === 0) {
+      return;
+    }
+
     const queueKey: string = frames.join('#');
 
     const state = this.$state.fetch(stateId);
@@ -128,12 +170,21 @@ export class ChunkingService {
     if (
       alreadyQueued ||
       existingSummary?.status === StateActionStatus.COMPLETE ||
-      existingSummary?.status === StateActionStatus.IN_PROGRESS
+      existingSummary?.status === StateActionStatus.IN_PROGRESS ||
+      existingSummary?.status === StateActionStatus.ERROR
     ) {
       return;
     }
 
-    this.waiting.push({ stateId, frames, queueKey });
+    this.waiting.push({
+      stateId,
+      frames,
+      queueKey,
+      order: requestOrder(state),
+      startFrame: Math.min(...frames.map((frameId) => +frameId)),
+      attempts: 0,
+      notBefore: 0,
+    });
     this.$state.addFrameSummary(stateId, frames);
   }
 
@@ -143,105 +194,164 @@ export class ChunkingService {
     this.processing = this.processing.filter((el) => el.stateId !== stateId);
   }
 
+  @OnEvent(PipelineEvents.CHUNKING_FAILED)
+  ingestionFailed({ stateId }: ChunkingFailedEvent) {
+    this.removeChunking(stateId);
+  }
+
+  @OnEvent(AppEvents.INFERENCE_SLOT_RELEASED)
+  slotReleased() {
+    this.scheduleDispatch();
+  }
+
+  /** Coalesces bursts of triggers into one dispatch pass. */
+  scheduleDispatch() {
+    if (this.dispatchScheduled) {
+      return;
+    }
+    this.dispatchScheduled = true;
+    setImmediate(() => {
+      this.dispatchScheduled = false;
+      this.checkProcessing();
+    });
+  }
+
+  /** Starts captions until the VLM slots are full or nothing is eligible. */
   @OnEvent(AppEvents.FAST_TICK)
   checkProcessing() {
-    if (
-      this.waiting.length > 0 &&
-      this.$inferenceCount.hasVlmSlots() &&
-      this.$vlm.serviceReady
-    ) {
-      const nextFrame = this.waiting.shift();
-
-      if (nextFrame) {
-        // Move a frame group into the active set before dispatch so the state
-        // manager and summary trigger can treat it as in-flight work.
-        this.processing.push(nextFrame);
-
-        const { stateId, frames } = nextFrame;
-
-        const state = this.$state.fetch(stateId);
-
-        if (!state) {
-          this.removeProcessing(stateId, nextFrame.queueKey);
-          return;
-        }
-
-        this.$emitter.emit(PipelineEvents.FRAME_CAPTION_PROCESSING, {
-          stateId,
-          frameIds: frames,
-        });
-
-        const framesData = frames
-          .map((frameId: string) => this.$state.fetchFrame(stateId, frameId))
-          .filter((el) => el);
-
-        if (framesData.length === 0) {
-          this.requeueFrame(nextFrame, 'No frame data available for captioning');
-          return;
-        }
-
-        const queryData = framesData.map((frameData) => {
-          return {
-            frameData: frameData!,
-            query: '',
-            imageUrl: this.$dataStore.getWithURL(frameData!.frameUri),
-          };
-        });
-
-        let transcripts: string = '';
-
-        this.$emitter.emit(PipelineEvents.FRAME_CAPTION_PROCESSING, {
-          stateId,
-          frameIds: queryData.map((data) => data.frameData.frameId),
-          caption: '',
-        });
-
-        const vlmInference = this.$vlm.getInferenceConfig();
-        this.$state.addImageInferenceConfig(stateId, vlmInference);
-
-        let prompt = state.systemConfig.framePrompt;
-
-        // Process Detected Objects
-        const detectedObjects = this.extractDetectedObjects(nextFrame, stateId);
-
-        if (detectedObjects.size > 0) {
-          prompt = this.$template.addDetectedObjects(prompt, detectedObjects);
-        }
-
-        // Process Audio Transcripts
-        transcripts = this.getAudioTranscripts(state, nextFrame, transcripts);
-        if (transcripts) {
-          prompt = this.$template.addAudioTranscripts(prompt, transcripts);
-        }
-
-        console.log('Prompting for:', nextFrame.queueKey, prompt);
-
-        this.subs.add(
-          from(
-            this.$vlm.imageInference(
-              prompt,
-              queryData.map((el) => el.imageUrl),
-            ),
-          ).subscribe({
-            next: (res: string | null) => {
-              if (res) {
-                // Successful captioning continues through the normal completion
-                // event path, which removes the frame group from `processing`.
-                this.inferenceCompleteHandler(res, stateId, queryData);
-              }
-            },
-            error: (err) => {
-              Logger.error(
-                `Inference error for ${stateId}:${nextFrame.queueKey}`,
-                err instanceof Error ? err.stack : String(err),
-                ChunkingService.name,
-              );
-              this.requeueFrame(nextFrame, err);
-            },
-          }),
-        );
-      }
+    if (!this.$vlm.serviceReady) {
+      return;
     }
+
+    while (this.$inferenceCount.hasVlmSlots()) {
+      const job = this.pickNext(Date.now());
+      if (!job) {
+        return;
+      }
+      this.startCaption(job);
+    }
+  }
+
+  private pickNext(now: number): CaptionJob | null {
+    const eligible = this.waiting.filter(
+      (job) =>
+        job.notBefore <= now &&
+        !this.$inferenceCount.shouldVlmYieldToLlm(job.order),
+    );
+    if (eligible.length === 0) {
+      return null;
+    }
+
+    const byRequest = (a: CaptionJob, b: CaptionJob) =>
+      a.order - b.order ||
+      a.stateId.localeCompare(b.stateId) ||
+      a.startFrame - b.startFrame;
+
+    let candidates = eligible;
+    if (this.policy === 'fair') {
+      // Round-robin over requests in request order: take the first request
+      // after the one served last, wrapping around to the oldest.
+      const last = this.lastServed;
+      const after = last
+        ? eligible.filter(
+            (job) =>
+              job.order > last.order ||
+              (job.order === last.order && job.stateId > last.stateId),
+          )
+        : [];
+      const pool = after.length > 0 ? after : eligible;
+      const first = pool.reduce((a, b) => (byRequest(a, b) <= 0 ? a : b));
+      candidates = pool.filter((job) => job.stateId === first.stateId);
+    }
+
+    const job = candidates.reduce((a, b) => (byRequest(a, b) <= 0 ? a : b));
+    this.lastServed = { order: job.order, stateId: job.stateId };
+    this.waiting.splice(this.waiting.indexOf(job), 1);
+    return job;
+  }
+
+  private startCaption(job: CaptionJob) {
+    const { stateId, frames } = job;
+
+    const state = this.$state.fetch(stateId);
+    if (!state || isIngestionFailed(state)) {
+      return;
+    }
+
+    const framesData = frames
+      .map((frameId: string) => this.$state.fetchFrame(stateId, frameId))
+      .filter((el) => el);
+
+    if (framesData.length === 0) {
+      this.retryOrFail(job, 'No frame data available for captioning');
+      return;
+    }
+
+    this.processing.push(job);
+
+    const queryData = framesData.map((frameData) => {
+      return {
+        frameData: frameData!,
+        query: '',
+        imageUrl: this.$dataStore.getWithURL(frameData!.frameUri),
+      };
+    });
+
+    this.$emitter.emit(PipelineEvents.FRAME_CAPTION_PROCESSING, {
+      stateId,
+      frameIds: queryData.map((data) => data.frameData.frameId),
+      caption: '',
+    });
+
+    const vlmInference = this.$vlm.getInferenceConfig();
+    this.$state.addImageInferenceConfig(stateId, vlmInference);
+
+    let prompt = state.systemConfig.framePrompt;
+
+    // Process Detected Objects
+    const detectedObjects = this.extractDetectedObjects(job, stateId);
+
+    if (detectedObjects.size > 0) {
+      prompt = this.$template.addDetectedObjects(prompt, detectedObjects);
+    }
+
+    // Process Audio Transcripts
+    const transcripts = this.getAudioTranscripts(state, job, '');
+    if (transcripts) {
+      prompt = this.$template.addAudioTranscripts(prompt, transcripts);
+    }
+
+    console.log('Prompting for:', job.queueKey, prompt);
+
+    // imageInference takes its VLM slot synchronously, before its first
+    // await, so the dispatch loop sees the updated count.
+    this.$vlm
+      .imageInference(
+        prompt,
+        queryData.map((el) => el.imageUrl),
+      )
+      .then(
+        (res: string | null) => {
+          if (!this.processing.includes(job)) {
+            return;
+          }
+          if (!res || !res.trim()) {
+            this.retryOrFail(job, 'VLM returned an empty caption');
+            return;
+          }
+          // Completion goes through FRAME_CAPTION_COMPLETE, which removes the
+          // job from `processing` and may trigger the summary.
+          this.inferenceCompleteHandler(res, stateId, queryData);
+        },
+        (err: unknown) => {
+          Logger.error(
+            `Inference error for ${stateId}:${job.queueKey}`,
+            err instanceof Error ? err.stack : String(err),
+            ChunkingService.name,
+          );
+          this.retryOrFail(job, err);
+        },
+      );
   }
 
   private removeProcessing(stateId: string, queueKey: string) {
@@ -254,37 +364,64 @@ export class ChunkingService {
     }
   }
 
-  private requeueFrame(nextFrame: FrameQueueItem, reason: unknown) {
+  private retryOrFail(job: CaptionJob, reason: unknown) {
     const message = reason instanceof Error ? reason.message : String(reason);
+    const { stateId, queueKey } = job;
+
+    this.removeProcessing(stateId, queueKey);
+
+    const state = this.$state.fetch(stateId);
+    if (!state || isIngestionFailed(state) || this.waiting.includes(job)) {
+      return;
+    }
+
+    job.attempts++;
+
+    if (job.attempts > this.maxRetries) {
+      Logger.error(
+        `Frame caption ${stateId}:${queueKey} failed after ${job.attempts} attempts: ${message}`,
+        undefined,
+        ChunkingService.name,
+      );
+      this.$state.updateFrameSummary(stateId, queueKey, StateActionStatus.ERROR);
+      this.maybeTriggerSummary(stateId);
+      return;
+    }
+
+    const delay = retryDelayMs(job.attempts);
     Logger.warn(
-      `Re-queueing frame caption ${nextFrame.stateId}:${nextFrame.queueKey} after failure: ${message}`,
+      `Retrying frame caption ${stateId}:${queueKey} in ${delay} ms (attempt ${job.attempts}/${this.maxRetries}): ${message}`,
       ChunkingService.name,
     );
 
-    // Failures should not leave a frame group stuck in `processing`; reset the
-    // frame summary back to READY so the queue can retry after the backend recovers.
-    this.removeProcessing(nextFrame.stateId, nextFrame.queueKey);
-    this.$state.updateFrameSummary(
-      nextFrame.stateId,
-      nextFrame.queueKey,
-      StateActionStatus.READY,
-    );
+    // Back to READY and behind a delay, so a failing backend is not hammered
+    // and other requests keep their turn in the meantime.
+    this.$state.updateFrameSummary(stateId, queueKey, StateActionStatus.READY);
+    job.notBefore = Date.now() + delay;
+    this.waiting.push(job);
+    setTimeout(() => this.scheduleDispatch(), delay).unref?.();
+  }
 
-    const alreadyQueued =
-      this.waiting.some(
-        (el) =>
-          el.stateId === nextFrame.stateId &&
-          el.queueKey === nextFrame.queueKey,
-      ) ||
-      this.processing.some(
-        (el) =>
-          el.stateId === nextFrame.stateId &&
-          el.queueKey === nextFrame.queueKey,
-      );
-
-    if (!alreadyQueued) {
-      this.waiting.unshift(nextFrame);
+  /**
+   * Emits SUMMARY_TRIGGER once ingestion has finished and no caption for the
+   * state is waiting or running. `chunkingDone` covers the CHUNKING_COMPLETE
+   * handler, which can run before the status update for the same event.
+   */
+  private maybeTriggerSummary(stateId: string, chunkingDone = false) {
+    const state = this.$state.fetch(stateId);
+    if (!state || isIngestionFailed(state)) {
+      return;
     }
+    if (
+      !chunkingDone &&
+      state.status.chunking !== StateActionStatus.COMPLETE
+    ) {
+      return;
+    }
+    if (this.hasProcessing(stateId)) {
+      return;
+    }
+    this.$emitter.emit(PipelineEvents.SUMMARY_TRIGGER, { stateId });
   }
 
   private extractDetectedObjects(nextFrame: FrameQueueItem, stateId: string) {
@@ -444,12 +581,6 @@ export class ChunkingService {
     const queueKey = frameIds.join('#');
 
     this.removeProcessing(stateId, queueKey);
-    console.log('Processing Complete', stateId, queueKey, frameIds);
-    const anyIncomplete = this.hasProcessing(stateId);
-    console.log(`anyIncomplete:${anyIncomplete}`);
-
-    if (!anyIncomplete) {
-      this.$emitter.emit(PipelineEvents.SUMMARY_TRIGGER, { stateId });
-    }
+    this.maybeTriggerSummary(stateId);
   }
 }

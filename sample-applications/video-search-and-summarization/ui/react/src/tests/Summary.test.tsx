@@ -13,6 +13,8 @@ import { VideoFrameSlice } from '../redux/summary/videoFrameSlice';
 import { VideoSlice } from '../redux/video/videoSlice';
 import i18n from '../utils/i18n';
 import { StateActionStatus } from '../redux/summary/summary';
+import axios from 'axios';
+import { socket } from '../socket';
 
 // Mock socket
 vi.mock('../socket', () => ({
@@ -53,14 +55,14 @@ vi.mock('axios', () => ({
           multiFrame: 10,
           framePrompt: 'test',
           chunks: [
-            { id: 1, text: 'chunk 1', status: 'complete' },
-            { id: 2, text: 'chunk 2', status: 'complete' },
-            { id: 3, text: 'chunk 3', status: 'complete' },
+            { chunkId: '1', duration: { from: 0, to: 30 } },
+            { chunkId: '2', duration: { from: 30, to: 60 } },
+            { chunkId: '3', duration: { from: 60, to: -1 } },
           ],
           frames: [
-            { id: 1, frameNumber: 1, summary: 'frame 1 summary' },
-            { id: 2, frameNumber: 2, summary: 'frame 2 summary' },
-            { id: 3, frameNumber: 3, summary: 'frame 3 summary' },
+            { chunkId: '1', frameId: '1', url: 'f1.jpg', videoTimeStamp: 0 },
+            { chunkId: '2', frameId: '2', url: 'f2.jpg', videoTimeStamp: 30 },
+            { chunkId: '3', frameId: '3', url: 'f3.jpg', videoTimeStamp: 60 },
           ],
           frameSummaries: [
             { frameId: 1, summary: 'frame 1 summary', status: 'complete' },
@@ -201,7 +203,7 @@ const createMockStore = (initialState: any = {}) => {
         ...initialState.summaries,
       },
       videoChunks: {
-        chunks: [],
+        chunks: {},
         selectedSummary: null,
         ...initialState.videoChunks,
       },
@@ -377,6 +379,69 @@ describe('Summary Component', () => {
       expect(second).toHaveAttribute('src', 'http://localhost/v2.mp4');
       // A fresh element, so the browser discards the previous media.
       expect(second).not.toBe(first);
+    });
+  });
+
+  describe('Switching summaries', () => {
+    it('fetches chunks the newly selected summary missed and joins its room once', async () => {
+      const other = { ...mockSummary, stateId: 'test-summary-2', title: 'Other', videoId: 'test-video-2' };
+      const store = createMockStore({
+        summaries: {
+          selectedSummary: 'test-summary-1',
+          summaries: { 'test-summary-1': mockSummary, 'test-summary-2': other },
+        },
+      });
+      const get = vi.mocked(axios.get);
+      const original = get.getMockImplementation();
+      get.mockImplementation((url: string) =>
+        url.endsWith('/states/test-summary-2')
+          ? Promise.resolve({
+              data: {
+                stateId: 'test-summary-2',
+                title: 'Stale title',
+                chunks: [
+                  { chunkId: '1', duration: { from: 0, to: 18 } },
+                  { chunkId: '2', duration: { from: 18, to: -1 } },
+                ],
+                frames: [
+                  { chunkId: '1', frameId: '1', url: 'f1.jpg', videoTimeStamp: 0 },
+                  { chunkId: '2', frameId: '7', url: 'f7.jpg', videoTimeStamp: 18 },
+                ],
+                frameSummaries: [],
+              },
+            })
+          : original!(url),
+      );
+      const emit = vi.mocked(socket.emit);
+      emit.mockClear();
+
+      try {
+        act(() => {
+          render(renderTree(store));
+        });
+        await act(async () => {
+          store.dispatch(SummarySlice.actions.selectSummary('test-summary-2'));
+        });
+
+        const { videoChunks, videoFrames, summaries } = store.getState();
+        const chunkKeys = Object.keys(videoChunks.chunks).filter((key) => key.startsWith('test-summary-2#'));
+        expect(chunkKeys).toEqual(['test-summary-2#1', 'test-summary-2#2']);
+        expect(videoFrames.frames['test-summary-2#2#7']).toBeDefined();
+        // Live status and text stay with the socket events, not the snapshot.
+        expect(summaries.summaries['test-summary-2'].title).toBe('Other');
+
+        act(() => {
+          store.dispatch(
+            SummarySlice.actions.updateSummaryStatus({
+              stateId: 'test-summary-2',
+              chunkingStatus: StateActionStatus.COMPLETE,
+            } as never),
+          );
+        });
+        expect(emit.mock.calls.filter(([event, id]) => event === 'join' && id === 'test-summary-2')).toHaveLength(1);
+      } finally {
+        get.mockImplementation(original!);
+      }
     });
   });
 

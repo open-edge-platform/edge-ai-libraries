@@ -6,7 +6,17 @@ import { SummaryActions, SummarySelector } from '../../redux/summary/summarySlic
 import styled from 'styled-components';
 import { useTranslation } from 'react-i18next';
 import { EVAMPipelines, StateActionStatus, SystemConfigWithMeta, UIState } from '../../redux/summary/summary';
-import { Button, IconButton, Modal, ModalBody, Tag, Toggletip, ToggletipButton, ToggletipContent } from '@carbon/react';
+import {
+  Button,
+  IconButton,
+  InlineNotification,
+  Modal,
+  ModalBody,
+  Tag,
+  Toggletip,
+  ToggletipButton,
+  ToggletipContent,
+} from '@carbon/react';
 
 import { Add, Renew, Download, Headphones, Information, Report } from '@carbon/icons-react';
 import axios from 'axios';
@@ -293,26 +303,31 @@ export const Summary: FC = () => {
   const [showAudioSummaryModal, setShowAudioSummaryModal] = useState(false);
   const [showSummarizeModal, setShowSummarizeModal] = useState(false);
 
-  useEffect(() => {
-    console.log(selectedSummary);
-    if (selectedSummary) {
-      getConfig();
-      socket.emit('join', selectedSummary.stateId);
+  const selectedStateId = selectedSummary?.stateId;
 
-      const eventName = `summary:sync/${selectedSummary.stateId}`;
+  // Keyed on the id: the summary object changes on every status update, and
+  // re-running this would re-join the room and refetch config each time.
+  useEffect(() => {
+    if (selectedStateId) {
+      getConfig();
+      socket.emit('join', selectedStateId);
+
+      const eventName = `summary:sync/${selectedStateId}`;
 
       const onSummarySync = (data: UIState) => {
-        const uiState: UIState = data;
-        handleSummaryData(uiState);
+        applyStateSync(data);
       };
 
       socket.on(eventName, onSummarySync);
+
+      // Chunks that arrived while another summary was open are not in the store yet.
+      void loadChunksAndFrames(selectedStateId);
 
       return () => {
         socket.off(eventName, onSummarySync);
       };
     }
-  }, [selectedSummary]);
+  }, [selectedStateId]);
 
   const getConfig = async () => {
     const res = await axios.get<SystemConfigWithMeta>(`${APP_URL}/app/config`);
@@ -337,51 +352,68 @@ export const Summary: FC = () => {
     );
   };
 
-  const handleSummaryData = (data: UIState) => {
-    if (selectedSummary) {
-      if (data.chunks.length > 0) {
-        dispatch(
-          VideoChunkActions.addChunks(
-            data.chunks.map((curr) => ({
-              ...curr,
-              stateId: selectedSummary.stateId,
-            })),
-          ),
-        );
-      }
+  /** Merge-only, so a late snapshot cannot remove chunks or frames a socket event already added. */
+  const mergeChunksAndFrames = (data: UIState) => {
+    if (data.chunks.length > 0) {
+      dispatch(
+        VideoChunkActions.addChunks(
+          data.chunks.map((curr) => ({
+            ...curr,
+            stateId: data.stateId,
+          })),
+        ),
+      );
+    }
 
-      if (data.frameSummaries.length > 0) {
-        for (const frameSummary of data.frameSummaries) {
-          dispatch(VideoFramesAction.updateFrameSummary(frameSummary));
-        }
-      }
+    if (data.frames.length > 0) {
+      dispatch(
+        VideoFramesAction.addFrames(
+          data.frames.map((curr) => ({
+            ...curr,
+            stateId: data.stateId,
+          })),
+        ),
+      );
+    }
+  };
 
-      if (selectedSummary.chunksCount !== data.frames.length) {
-        dispatch(
-          VideoFramesAction.addFrames(
-            data.frames.map((curr) => ({
-              ...curr,
-              stateId: selectedSummary.stateId,
-            })),
-          ),
-        );
+  // Chunks and frames for every summary arrive on the per-chunk event in App.
+  const applyStateSync = (data: UIState) => {
+    if (data.frameSummaries.length > 0) {
+      for (const frameSummary of data.frameSummaries) {
+        dispatch(VideoFramesAction.updateFrameSummary(frameSummary));
       }
     }
 
     dispatch(SummaryActions.updateSummaryData(data));
   };
 
-  const refetchSummary = async (stateId: string) => {
+  const handleSummaryData = (data: UIState) => {
+    mergeChunksAndFrames(data);
+    applyStateSync(data);
+  };
+
+  const fetchState = async (stateId: string): Promise<UIState | null> => {
     try {
-      const api = `${APP_URL}/states/${stateId}`;
-
-      const response = await axios.get<UIState>(api);
-
-      if (response.data) {
-        handleSummaryData(response.data);
-      }
+      const response = await axios.get<UIState>(`${APP_URL}/states/${stateId}`);
+      return response.data ?? null;
     } catch (error) {
       console.log(error);
+      return null;
+    }
+  };
+
+  const loadChunksAndFrames = async (stateId: string) => {
+    const data = await fetchState(stateId);
+    if (data) {
+      mergeChunksAndFrames(data);
+    }
+  };
+
+  const refetchSummary = async (stateId: string) => {
+    const data = await fetchState(stateId);
+    if (data) {
+      handleSummaryData(data);
     }
   };
 
@@ -620,6 +652,11 @@ export const Summary: FC = () => {
               action={summaryData.videoChunkingStatus ?? summaryData.chunkingStatus}
               label={t('chunkingLabel')}
             />
+            {summaryData.queuePosition ? (
+              <Tag size='md' type='cool-gray'>
+                {t('ingestQueuePosition', { position: summaryData.queuePosition })}
+              </Tag>
+            ) : null}
             {summaryData.audioStatus && summaryData.audioStatus !== StateActionStatus.NA && (
               <StatusTag action={summaryData.audioStatus} label={t('audioTranscriptionLabel')} />
             )}
@@ -645,6 +682,13 @@ export const Summary: FC = () => {
               }
               return null;
             })()}
+            {(frameSummaryStatusCount.error ?? 0) > 0 && (
+              <StatusTag
+                action={StateActionStatus.ERROR}
+                label={t('chunkingSummaryLabel')}
+                count={frameSummaryStatusCount.error}
+              />
+            )}
 
             {summaryData.audioTranscriptSummaryStatus &&
               summaryData.audioTranscriptSummaryStatus !== StateActionStatus.NA && (
@@ -655,6 +699,15 @@ export const Summary: FC = () => {
               <StatusTag action={summaryData.videoSummaryStatus} label={t('summaryLabel')} />
             )}
           </div>
+          {summaryData.lastError && (
+            <InlineNotification
+              kind='error'
+              lowContrast
+              hideCloseButton
+              title={t('pipelineErrorTitle')}
+              subtitle={summaryData.lastError}
+            />
+          )}
         </div>
       </SummaryTitle>
     );

@@ -15,6 +15,8 @@ vi.mock('react-i18next', () => ({
         readyTag: 'Ready',
         progressTag: 'In Progress',
         completeTag: 'Complete',
+        queuedTag: 'Waiting to start',
+        errorWithUpperCase: 'Error',
       };
       return translations[key] || key;
     },
@@ -124,6 +126,34 @@ describe('StatusTag Component', () => {
       
       // Component should render nothing when all counts are 0
       expect(container.firstChild).toBeNull();
+    });
+  });
+
+  describe('queued and error statuses', () => {
+    it('labels the queued and failed states', () => {
+      render(
+        <>
+          <StatusTag label='Chunking' action={StateActionStatus.QUEUED} />
+          <StatusTag label='Summary' action={StateActionStatus.ERROR} />
+        </>,
+      );
+
+      expect(screen.getByText(/Chunking: Waiting to start/)).toBeInTheDocument();
+      expect(screen.getByText(/Summary: Error/)).toBeInTheDocument();
+    });
+
+    it('counts failed captions and tolerates counts from older backends', () => {
+      const { rerender } = render(
+        <CountStatusEmp
+          status={{ na: 0, ready: 0, inProgress: 0, complete: 0, error: 2 }}
+          label='Captions'
+        />,
+      );
+      expect(screen.getByText('Error: 2')).toBeInTheDocument();
+
+      rerender(<CountStatusEmp status={{ na: 0, ready: 0, inProgress: 0, complete: 1 }} label='Captions' />);
+      expect(screen.queryByText(/Error/)).not.toBeInTheDocument();
+      expect(getStatusByPriority({ na: 0, ready: 0, inProgress: 0, complete: 1 })).toBe(StateActionStatus.COMPLETE);
     });
   });
 

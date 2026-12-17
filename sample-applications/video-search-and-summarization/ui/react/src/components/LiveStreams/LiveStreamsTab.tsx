@@ -71,7 +71,10 @@ const LiveStreamsTab: FC = () => {
   }, [dispatch]);
 
   useEffect(() => {
-    socket.emit('streams:subscribe');
+    const subscribe = () => socket.emit('streams:subscribe');
+    subscribe();
+    // The server drops the subscription with the old socket on a reconnect.
+    socket.on('connect', subscribe);
     refresh();
 
     const timer = window.setInterval(() => {
@@ -80,6 +83,7 @@ const LiveStreamsTab: FC = () => {
 
     return () => {
       window.clearInterval(timer);
+      socket.off('connect', subscribe);
       socket.emit('streams:unsubscribe');
     };
   }, [refresh]);

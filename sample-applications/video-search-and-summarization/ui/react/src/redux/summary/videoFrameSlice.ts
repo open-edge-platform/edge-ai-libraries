@@ -23,15 +23,17 @@ export const VideoFrameSlice = createSlice({
   name: 'VideoFrames',
   initialState,
   reducers: {
+    /** Frames never change once extracted, so only unseen or altered ones are written. */
     addFrames: (state: VideoFrameState, action: PayloadAction<UIFrameForState[]>) => {
-      const frames = action.payload.reduce((acc: Record<string, UIFrameForState>, curr) => {
+      for (const curr of action.payload) {
         const { stateId, chunkId, frameId } = curr;
         const frameKey = [stateId, chunkId, frameId].join('#');
-        acc[frameKey] = curr;
-        return acc;
-      }, {});
+        const prev = state.frames[frameKey];
 
-      state.frames = { ...state.frames, ...frames };
+        if (!prev || prev.url !== curr.url || prev.videoTimeStamp !== curr.videoTimeStamp) {
+          state.frames[frameKey] = curr;
+        }
+      }
     },
     reset: (state: VideoFrameState) => {
       state.frames = {};
@@ -123,7 +125,7 @@ export const VideoFrameSelector = createSelector([selectVideoFrame], (frameState
     .filter((el) => el.stateId == frameState.selectedSummary)
     .reduce(
       (acc: CountStatus, curr: UIFrameSummary) => {
-        acc[curr.status] += 1;
+        acc[curr.status] = (acc[curr.status] ?? 0) + 1;
         return acc;
       },
       { ready: 0, inProgress: 0, complete: 0, na: 0 },

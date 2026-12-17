@@ -14,8 +14,10 @@ import { VlmService } from 'src/language-model/services/vlm.service';
 import { LlmService } from 'src/language-model/services/llm.service';
 import { StateActionStatus } from '../models/state.model';
 import { PipelineEvents } from 'src/events/Pipeline.events';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
+import { Logger } from '@nestjs/common';
 import { EVAMPipelines } from 'src/evam/models/evam.model';
+import { ConfigService } from '@nestjs/config';
 
 describe('PipelineService', () => {
   let service: PipelineService;
@@ -45,6 +47,9 @@ describe('PipelineService', () => {
       updateSummaryStatus: jest.fn(),
       addSummaryStream: jest.fn(),
       summaryComplete: jest.fn(),
+      exists: jest.fn().mockReturnValue(true),
+      saveToDB: jest.fn().mockResolvedValue(undefined),
+      markIngestionFailed: jest.fn(),
     };
 
     const mockDatastoreService = {
@@ -66,6 +71,9 @@ describe('PipelineService', () => {
       getInferenceConfig: jest.fn(),
       addStateToProgress: jest.fn(),
       isChunkingInProgress: jest.fn(),
+      markStarting: jest.fn(),
+      clearStarting: jest.fn(),
+      abortPipeline: jest.fn().mockResolvedValue(undefined),
     };
 
     const mockAudioService = {};
@@ -97,10 +105,19 @@ describe('PipelineService', () => {
           provide: LlmService,
           useValue: { serviceReady: false, getInferenceConfig: jest.fn() },
         },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string, fallback?: unknown) =>
+              key === 'pipeline.inferenceMaxRetries' ? 2 : fallback,
+            ),
+          },
+        },
       ],
     }).compile();
 
     service = module.get<PipelineService>(PipelineService);
+    jest.spyOn(service as any, 'delay').mockResolvedValue(undefined);
     stateService = module.get(StateService) as jest.Mocked<StateService>;
     datastoreService = module.get(
       DatastoreService,
@@ -142,6 +159,29 @@ describe('PipelineService', () => {
   });
 
   describe('checkQueueStatus', () => {
+    beforeEach(() => {
+      (stateService.fetch as jest.Mock).mockReturnValue({
+        status: { chunking: StateActionStatus.IN_PROGRESS },
+      });
+    });
+
+    it('should skip states whose ingestion failed or already completed', async () => {
+      (stateService.fetch as jest.Mock).mockImplementation((stateId) => ({
+        status: {
+          chunking:
+            stateId === 'state-1'
+              ? StateActionStatus.ERROR
+              : StateActionStatus.COMPLETE,
+        },
+      }));
+      evamService.isChunkingInProgress.mockReturnValue(false);
+      audioQueueService.isAudioProcessing.mockReturnValue(false);
+
+      await service.checkQueueStatus(mockStates);
+
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
     it('should emit CHUNKING_COMPLETE event when states are not in progress', async () => {
       // Arrange
       evamService.isChunkingInProgress!.mockImplementation(
@@ -320,7 +360,7 @@ describe('PipelineService', () => {
       expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
 
-    it('should not trigger chunking when dataStore is false', async () => {
+    it('should fail ingestion when the video is not in the datastore', async () => {
       // Arrange
       const mockStateNoDataStore = {
         ...mockState,
@@ -333,31 +373,80 @@ describe('PipelineService', () => {
 
       // Assert
       expect(datastoreService.getObjectURL).not.toHaveBeenCalled();
-      expect(eventEmitter.emit).not.toHaveBeenCalled();
+      expect(evamService.startChunkingStub).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        PipelineEvents.CHUNKING_FAILED,
+        expect.objectContaining({ stateId: mockStateId }),
+      );
     });
 
-    it('should handle errors during chunking trigger', async () => {
-      // Arrange
+    it('should retry a failed start and then fail ingestion', async () => {
       (stateService.fetch as jest.Mock).mockReturnValue(mockState);
       datastoreService.getObjectURL.mockReturnValue('https://test-url.com/video');
-      evamService.startChunkingStub.mockReturnValue({ 
-        subscribe: jest.fn(),
-        pipe: jest.fn().mockReturnThis()
-      } as any);
-      
-      const consoleSpy = jest.spyOn(console, 'log').mockImplementation();
-      const error = new Error('EVAM service error');
-      evamService.startChunkingStub.mockImplementation(() => {
-        throw error;
-      });
+      evamService.startChunkingStub.mockImplementation(() =>
+        throwError(() => new Error('EVAM service error')),
+      );
+      jest.spyOn(Logger, 'warn').mockImplementation();
 
-      // Act
       await service.triggerChunking(mockStateId);
 
-      // Assert
-      expect(consoleSpy).toHaveBeenCalledWith('ERROR MESSAGE', error.message);
-      
-      consoleSpy.mockRestore();
+      // inferenceMaxRetries=2 in this suite, so three attempts in total
+      expect(evamService.startChunkingStub).toHaveBeenCalledTimes(3);
+      expect(evamService.markStarting).toHaveBeenCalledWith(mockStateId);
+      expect(evamService.clearStarting).toHaveBeenCalledWith(mockStateId);
+      expect(evamService.addStateToProgress).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        PipelineEvents.CHUNKING_FAILED,
+        expect.objectContaining({
+          stateId: mockStateId,
+          reason: expect.stringContaining('EVAM service error'),
+        }),
+      );
+    });
+
+    it('should succeed when a retry starts the pipeline', async () => {
+      (stateService.fetch as jest.Mock).mockReturnValue(mockState);
+      datastoreService.getObjectURL.mockReturnValue('https://test-url.com/video');
+      evamService.startChunkingStub
+        .mockReturnValueOnce(throwError(() => new Error('busy')))
+        .mockReturnValueOnce(of({ data: 'pipeline-9' } as any));
+      jest.spyOn(Logger, 'warn').mockImplementation();
+
+      await service.triggerChunking(mockStateId);
+
+      expect(evamService.addStateToProgress).toHaveBeenCalledWith(
+        mockStateId,
+        'pipeline-9',
+      );
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        PipelineEvents.CHUNKING_FAILED,
+        expect.anything(),
+      );
+    });
+
+    it('should abort a pipeline that started after the summary was removed', async () => {
+      (stateService.fetch as jest.Mock).mockReturnValue(mockState);
+      (stateService.exists as jest.Mock).mockReturnValue(false);
+      datastoreService.getObjectURL.mockReturnValue('https://test-url.com/video');
+      evamService.startChunkingStub.mockReturnValue(
+        of({ data: 'pipeline-9' } as any),
+      );
+
+      await service.triggerChunking(mockStateId);
+
+      expect(evamService.abortPipeline).toHaveBeenCalledWith('pipeline-9');
+      expect(evamService.addStateToProgress).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('chunkingFailed', () => {
+    it('should mark the state as failed with the reason', () => {
+      service.chunkingFailed({ stateId: mockStateId, reason: 'boom' });
+
+      expect(stateService.markIngestionFailed).toHaveBeenCalledWith(
+        mockStateId,
+        'boom',
+      );
     });
   });
 
@@ -427,6 +516,16 @@ describe('PipelineService', () => {
   });
 
   describe('summaryTrigger', () => {
+    it('should not overwrite a failed summary', () => {
+      (stateService.fetch as jest.Mock).mockReturnValue({
+        status: { summarizing: StateActionStatus.ERROR },
+      });
+
+      service.summaryTrigger({ stateId: mockStateId });
+
+      expect(stateService.updateSummaryStatus).not.toHaveBeenCalled();
+    });
+
     it('should update summary status to READY', () => {
       // Act
       service.summaryTrigger({ stateId: mockStateId });
