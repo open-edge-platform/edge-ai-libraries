@@ -1,6 +1,6 @@
 # How to ingest multimodal data
 
-To ingest more kinds of files than the text file in [Get Started](../get-start.md)
+To ingest more kinds of files than the text file in [Get Started](../get-started.md)
 (PDFs, images, videos, audio or OKF knowledge bundles), follow this guide. It
 continues from that deployment: the engine runs on `http://localhost:16022` with
 Milvus registered as `local-milvus`. Every content type follows the same steps:
@@ -588,7 +588,7 @@ If you started NebulaGraph, `quickstart.sh --down` leaves it running; also run
 `docker compose -f deployment/docker/docker-compose-nebula.yml down` and add `workspace/nebula/*` to the `rm`.
 
 The shell is started by `sudo` so the globs expand as root: Milvus's `etcd` and `minio` folders are not readable by your user, while the engine container writes as your user (`USER_UID`).
-Only the contents are removed, so the folders stay, and you do not need to repeat the `mkdir` from [Start the services](../get-start.md#step-1-deploy).
+Only the contents are removed, so the folders stay, and you do not need to repeat the `mkdir` from [Start the services](../get-started.md#step-1-deploy).
 Start the services again with `scripts/quickstart.sh`, which also registers Milvus again.
 
 ## Appendix: the engine workspace (for dev)
