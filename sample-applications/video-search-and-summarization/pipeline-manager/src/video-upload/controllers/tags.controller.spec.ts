@@ -1,5 +1,6 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { TagsController } from './tags.controller';
 import { TagsService } from '../services/tags.service';
@@ -26,6 +27,7 @@ describe('TagsController', () => {
       readAll: jest.fn(),
       read: jest.fn(),
       remove: jest.fn(),
+      removeByNames: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -46,19 +48,36 @@ describe('TagsController', () => {
   });
 
   describe('removeTag', () => {
-    it('tells clients to reload tags after a removal', async () => {
-      const removed = { dbId: 1, tag: 'old' } as never;
-      tagsDbService.remove.mockResolvedValue(removed);
+    it('removes a tag by name and tells clients to reload tags', async () => {
+      tagsDbService.removeByNames.mockResolvedValue(1);
 
-      await expect(controller.removeTag(1)).resolves.toBe(removed);
+      await expect(controller.removeTag(' old ')).resolves.toEqual({ tag: 'old' });
+      expect(tagsDbService.removeByNames).toHaveBeenCalledWith(['old']);
+      expect(tagsDbService.remove).not.toHaveBeenCalled();
       expect(tagsService.notifyChanged).toHaveBeenCalledTimes(1);
     });
 
-    it('does not notify when the tag does not exist', async () => {
+    it('falls back to the numeric tag ID when no tag has that name', async () => {
+      tagsDbService.removeByNames.mockResolvedValue(0);
+      tagsDbService.remove.mockResolvedValue({ dbId: 7, tag: 'dock' } as never);
+
+      await expect(controller.removeTag('7')).resolves.toEqual({ tag: 'dock' });
+      expect(tagsDbService.remove).toHaveBeenCalledWith(7);
+      expect(tagsService.notifyChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns 404 and does not notify when the tag does not exist', async () => {
+      tagsDbService.removeByNames.mockResolvedValue(0);
       tagsDbService.remove.mockResolvedValue(null);
 
-      await expect(controller.removeTag(99)).resolves.toBeNull();
+      await expect(controller.removeTag('99')).rejects.toThrow(NotFoundException);
+      await expect(controller.removeTag('missing')).rejects.toThrow(NotFoundException);
+      expect(tagsDbService.remove).toHaveBeenCalledTimes(1);
       expect(tagsService.notifyChanged).not.toHaveBeenCalled();
+    });
+
+    it('rejects an empty tag', async () => {
+      await expect(controller.removeTag('  ')).rejects.toThrow(BadRequestException);
     });
   });
 });

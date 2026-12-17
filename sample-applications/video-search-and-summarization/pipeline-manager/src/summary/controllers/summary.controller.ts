@@ -31,6 +31,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { UiService } from 'src/state-manager/services/ui.service';
+import { EVAMPipelines } from 'src/evam/models/evam.model';
 import { SummaryService } from '../services/summary.service';
 
 @ApiTags('Summary')
@@ -143,11 +144,17 @@ export class SummaryController {
       systemConfig.multiFrame = actualMultiFrame;
     }
 
-    // Setup EVAM Checks
-    if (!reqBody.evam || !reqBody.evam.evamPipeline) {
+    // An omitted pipeline falls back to the saved setting, then the factory default.
+    const requestedPipeline = reqBody.evam?.evamPipeline;
+    if (requestedPipeline) {
+      if (!Object.values(EVAMPipelines).includes(requestedPipeline)) {
+        throw new BadRequestException(
+          `Unknown EVAM pipeline. Use one of: ${Object.values(EVAMPipelines).join(', ')}.`,
+        );
+      }
+      systemConfig.evamPipeline = requestedPipeline;
+    } else if (!systemConfig.evamPipeline) {
       throw new BadRequestException('Evam pipeline not found');
-    } else {
-      systemConfig.evamPipeline = reqBody.evam.evamPipeline;
     }
 
     // Setup Prompt checks
