@@ -27,19 +27,7 @@ This page lists each setting, its purpose, and its default value.
 | `StorageDir` | string | — | `~/.local/share/stream-manager` | Directory for the database and recordings. The service user must own the directory. Use mode `0700` to prevent group and other users from accessing it. |
 | `ConcurrentRecorders` | integer | count | `15` | Maximum number of recordings that can run at the same time. Must be between 1 and 1024. |
 | `RecordingStorageSize` | integer | GiB | `10` | Storage quota for recorded media and the frames and clips extracted from it. Must be between 5 and 102400 (5 GiB to 100 TiB). |
-| `FlushRecordedPackets` | boolean | — | `true` | Write each recorded packet to disk at once. Frames and clips of a running recording are then ready to retrieve sooner. Set to `false` to reduce the number of write calls on slow or network storage. |
-
-### Flush of recorded packets
-
-Stream Manager can retrieve frames and clips from a recording that is still running.
-It can only read media that is already on disk.
-
-When `FlushRecordedPackets` is `true`, the recorder writes each packet to disk at once.
-Media is ready to retrieve when the next keyframe of the source arrives.
-
-When it is `false`, the recorder also holds media in a 256 KiB buffer.
-At low bitrates, this adds up to a few seconds.
-A request for a time in this period returns `404`. Send the request again later.
+| `FlushRecordedPackets` | boolean | — | `true` | Keep `true` to retrieve frames and clips sooner during recording. Set to `false` to write less often on slow or network storage. |
 
 ## Example
 
