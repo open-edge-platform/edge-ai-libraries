@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Version 2026.3.0
 
-**Release Date:** December 7, 2026
+**Release Date:** December 10, 2026
 
 This release introduces **dynamic agent routing**, a **configuration-driven
 agent registry**, and **custom-agent output persistence**, along with deployment
