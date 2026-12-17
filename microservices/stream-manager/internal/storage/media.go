@@ -347,6 +347,9 @@ func (s *MediaStore) OpenMedia(ctx context.Context, uri string) (string, error) 
 	if !info.Mode().IsRegular() {
 		return "", errors.New("recording media is not a regular file")
 	}
+	if info.Size() == 0 {
+		return "", ErrEmptyMedia
+	}
 	return filepath.Join(s.root.Name(), relative), nil
 }
 

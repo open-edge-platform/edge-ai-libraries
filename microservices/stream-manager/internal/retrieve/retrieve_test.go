@@ -504,6 +504,42 @@ func TestLiveRecordingTruncatedTail(t *testing.T) {
 	}
 }
 
+func TestLiveRecordingStartup(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t, 0)
+	rec := env.addRecording(t, func(rec *model.Recording) { rec.State, rec.EndTS = "recording", nil })
+	path, err := env.mediaStore.OpenMedia(ctx, rec.RecordingPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want error
+	}{
+		{"missing", nil, ErrNotCovered},
+		{"empty", []byte{}, ErrNotCovered},
+		{"malformed", []byte("invalid media"), ErrExtraction},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.data != nil {
+				if err := os.WriteFile(path, tc.data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := env.svc.Frame(ctx, rec.RecordingID, fixtureStart, "jpeg", "nearest"); !errors.Is(err, tc.want) {
+				t.Errorf("frame: got %v, want %v", err, tc.want)
+			}
+			if _, err := env.svc.Clip(ctx, rec.RecordingID, fixtureStart, time.Second, "mp4"); !errors.Is(err, tc.want) {
+				t.Errorf("clip: got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 // TestLiveMatchesFinished checks that anything served from a growing file is
 // the same as what the finished file serves, with and without B-frames.
 func TestLiveMatchesFinished(t *testing.T) {
@@ -538,7 +574,7 @@ func TestLiveMatchesFinished(t *testing.T) {
 				present[n] = true
 				lastIndex = max(lastIndex, n)
 			}
-			served, missing := 0, 0
+			frames, clips, missing := 0, 0, 0
 			for n := lastIndex - 10; n <= lastIndex+1; n++ {
 				if !present[n] {
 					missing++
@@ -547,10 +583,13 @@ func TestLiveMatchesFinished(t *testing.T) {
 				for _, offset := range []time.Duration{-10 * time.Millisecond, 0, 10 * time.Millisecond} {
 					ts := edge.Add(offset)
 					got, err := live.svc.Frame(ctx, liveRec.RecordingID, ts, "jpeg", "nearest")
-					if err != nil {
+					if errors.Is(err, ErrNotCovered) {
 						continue
 					}
-					served++
+					if err != nil {
+						t.Fatalf("live frame at %v: %v", ts, err)
+					}
+					frames++
 					want, err := finished.svc.Frame(ctx, finishedRec.RecordingID, ts, "jpeg", "nearest")
 					if err != nil {
 						t.Fatal(err)
@@ -562,10 +601,13 @@ func TestLiveMatchesFinished(t *testing.T) {
 				}
 				start := frameTS(0)
 				got, err := live.svc.Clip(ctx, liveRec.RecordingID, start, edge.Sub(start), "mp4")
-				if err != nil {
+				if errors.Is(err, ErrNotCovered) {
 					continue
 				}
-				served++
+				if err != nil {
+					t.Fatalf("live clip to %v: %v", edge, err)
+				}
+				clips++
 				want, err := finished.svc.Clip(ctx, finishedRec.RecordingID, start, edge.Sub(start), "mp4")
 				if err != nil {
 					t.Fatal(err)
@@ -574,7 +616,10 @@ func TestLiveMatchesFinished(t *testing.T) {
 					t.Errorf("clip to %s: live has %d frames, finished has %d", edge.Format("05.000"), g, w)
 				}
 			}
-			t.Logf("served %d live requests; %d of the checked frame positions were not yet written", served, missing)
+			if frames == 0 || clips == 0 {
+				t.Fatalf("expected live comparisons for both media types, got %d frames and %d clips", frames, clips)
+			}
+			t.Logf("compared %d frames and %d clips; %d frame positions were not yet written", frames, clips, missing)
 		})
 	}
 }

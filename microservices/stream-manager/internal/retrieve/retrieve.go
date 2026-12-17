@@ -292,11 +292,16 @@ func (s *Service) openTimeline(ctx context.Context, rec model.Recording) (*timel
 		return nil, nil, err
 	}
 	path, err := s.media.OpenMedia(ctx, rec.RecordingPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		err = ErrNotFound
-	}
 	if err != nil {
 		release()
+		switch {
+		case rec.State == "recording" && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, storage.ErrEmptyMedia)):
+			return nil, nil, ErrNotCovered
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, nil, ErrNotFound
+		case errors.Is(err, storage.ErrEmptyMedia):
+			return nil, nil, fmt.Errorf("%w: %w", ErrExtraction, err)
+		}
 		return nil, nil, err
 	}
 	tl, err := newTimeline(ctx, s.ffprobe, path, rec.StartTS)
