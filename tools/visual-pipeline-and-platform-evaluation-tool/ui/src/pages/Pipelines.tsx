@@ -84,6 +84,7 @@ import { PipelineModelsRequiredDialog } from "@/features/models/PipelineModelsRe
 import { extractModelNamesFromNodes } from "@/features/models/modelNames.ts";
 import { useRequiredModelsStatus } from "@/features/models/useRequiredModelsStatus.ts";
 import { useRequiredVideosStatus } from "@/features/videos/useRequiredVideosStatus.ts";
+import { findInvalidNodeProperties } from "@/features/pipeline-editor/nodePropertyValidation.ts";
 type UrlParams = {
   id: string;
   variant: string;
@@ -255,6 +256,11 @@ export const Pipelines = () => {
         : [],
     [currentNodes, videos],
   );
+  const invalidNodeProperties = useMemo(
+    () => findInvalidNodeProperties(currentNodes),
+    [currentNodes],
+  );
+  const hasInvalidNodeProperties = invalidNodeProperties.length > 0;
 
   const [stopPerformanceTest, { isLoading: isStopping }] =
     useStopPerformanceTestJobMutation();
@@ -396,7 +402,7 @@ export const Pipelines = () => {
   }, [currentNodes, currentEdges]);
 
   const handleSave = async () => {
-    if (!id || !variant) return;
+    if (!id || !variant || hasInvalidNodeProperties) return;
 
     try {
       const graphData = buildGraphData(
@@ -454,7 +460,7 @@ export const Pipelines = () => {
   };
 
   const handleRunPipeline = async () => {
-    if (!id || !variant) return;
+    if (!id || !variant || hasInvalidNodeProperties) return;
 
     // Time Series pipelines don't use GStreamer — just show the output panel
     if (data?.tags?.includes("Time Series")) {
@@ -758,7 +764,11 @@ export const Pipelines = () => {
               <TooltipTrigger asChild>
                 <Button
                   onClick={handleSave}
-                  disabled={isReadOnly || (!canUndo && !pinningChanged)}
+                  disabled={
+                    isReadOnly ||
+                    hasInvalidNodeProperties ||
+                    (!canUndo && !pinningChanged)
+                  }
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Save"
@@ -770,9 +780,11 @@ export const Pipelines = () => {
                 <p>
                   {isReadOnly
                     ? "Read-only variant cannot be saved."
-                    : !canUndo
-                      ? "No changes to save"
-                      : "Save (Ctrl+S)"}
+                    : hasInvalidNodeProperties
+                      ? "Fix invalid node properties first."
+                      : !canUndo
+                        ? "No changes to save"
+                        : "Save (Ctrl+S)"}
                 </p>
               </TooltipContent>
             </Tooltip>
@@ -1086,7 +1098,9 @@ export const Pipelines = () => {
                 isStopping={isStopping}
                 onStop={handleStopPipeline}
               />
-            ) : hasMissingRequiredModels || hasMissingInputVideo ? (
+            ) : hasMissingRequiredModels ||
+              hasMissingInputVideo ||
+              hasInvalidNodeProperties ? (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="inline-flex">
@@ -1111,6 +1125,18 @@ export const Pipelines = () => {
                   {hasMissingInputVideo && (
                     <p className={hasMissingRequiredModels ? "mt-2" : ""}>
                       Select an available input video first.
+                    </p>
+                  )}
+                  {hasInvalidNodeProperties && (
+                    <p
+                      className={
+                        hasMissingRequiredModels || hasMissingInputVideo
+                          ? "mt-2"
+                          : ""
+                      }
+                    >
+                      Fix invalid node properties first:{" "}
+                      {[...new Set(invalidNodeProperties)].join(", ")}.
                     </p>
                   )}
                 </TooltipContent>
