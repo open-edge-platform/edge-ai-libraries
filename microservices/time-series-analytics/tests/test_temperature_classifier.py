@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from plugin import process_writes
+from common_utils import assert_condition
 
 
 class InfluxDB3Local:
@@ -31,11 +32,11 @@ def test_temperature_classifier_logs_only_out_of_range_values():
         }],
     )
 
-    assert local.info_messages == [
+    assert_condition(local.info_messages == [
         "Temperature 19 is outside the range 20-25.",
         "Temperature 26 is outside the range 20-25.",
-    ]
-    assert local.warning_messages == []
+    ])
+    assert_condition(local.warning_messages == [])
 
 
 def test_temperature_classifier_warns_on_invalid_data_and_ignores_other_tables():
@@ -48,5 +49,5 @@ def test_temperature_classifier_warns_on_invalid_data_and_ignores_other_tables()
         ],
     )
 
-    assert local.info_messages == []
-    assert local.warning_messages == [("Invalid temperature data received", "hot")]
+    assert_condition(local.info_messages == [])
+    assert_condition(local.warning_messages == [("Invalid temperature data received", "hot")])

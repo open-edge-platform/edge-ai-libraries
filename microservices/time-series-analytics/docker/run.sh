@@ -53,11 +53,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-/usr/bin/entrypoint.sh serve \
+"${taskset_cmds[@]}" /usr/bin/entrypoint.sh serve \
     --node-id=windturbine \
     --object-store=file \
     --data-dir=/var/lib/influxdb3/data \
-    --plugin-dir=/tmp \
+    --plugin-dir="${TMPDIR:-/tmp}" \
     --admin-token-file="${INFLUXDB3_ADMIN_TOKEN_FILE:-/run/secrets/admin-token}" &
 core_pid=$!
 

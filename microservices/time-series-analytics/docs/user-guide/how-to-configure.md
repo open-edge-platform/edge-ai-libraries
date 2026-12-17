@@ -29,6 +29,13 @@ This document describes the configuration options available in `config.json` for
 > [!NOTE]
 > The maximum allowed size for `config.json` is 5 KB.
 
+## Batch Processing Window
+
+Batch plugins (plugin names ending in `_batch`) run on a scheduled interval.
+Set the `BATCH_WINDOW` environment variable in `docker/.env` to a duration such
+as `20m` or `5m`; it defaults to `20m`. This setting does not affect streaming
+plugins.
+
 ## Configuration Details
 
 ### **UDFs Configuration**

@@ -15,11 +15,14 @@ services:
           influxdb3 create token --admin --offline --output-file /run/secrets/admin-token
         fi
         chown -R ${TIMESERIES_UID}:${TIMESERIES_UID} /var/lib/influxdb3/data
+        mkdir -p /var/lib/influxdb3/plugins
+        chown -R ${TIMESERIES_UID}:${TIMESERIES_UID} /var/lib/influxdb3/plugins
         chown 0:1500 /run/secrets/admin-token
         chmod 440 /run/secrets/admin-token
     restart: "no"
     volumes:
       - vol_influxdb3_data:/var/lib/influxdb3/data
+      - vol_influxdb3_plugins:/var/lib/influxdb3/plugins
       - vol_influxdb3_secrets:/run/secrets
 
   ia-time-series-analytics-microservice:
@@ -50,8 +53,10 @@ services:
       PROFILING_MODE: "false"
       INFLUXDB3_URL: http://localhost:8181
       INFLUXDB3_ADMIN_TOKEN_FILE: /run/secrets/admin-token
+      TMPDIR: /var/lib/influxdb3/plugins
       LOG_LEVEL: ${LOG_LEVEL}
       INFLUXDB_DBNAME: datain
+      BATCH_WINDOW: ${BATCH_WINDOW:-20m}
       PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: python
       PLUGIN_MAX_FILE_SIZE_MB: 100
       SSL_CERT_FILE: /run/secrets/ca_certificate.pem
@@ -59,10 +64,11 @@ services:
     - timeseries_network
     ports:
     - 127.0.0.1:5000:5000
-    - "127.0.0.1:8181:8181"
+    - 127.0.0.1:8181:8181
     volumes:
     - "vol_temp_time_series_analytics_microservice:/tmp/"
     - vol_influxdb3_data:/var/lib/influxdb3/data
+    - vol_influxdb3_plugins:/var/lib/influxdb3/plugins
     - vol_influxdb3_secrets:/run/secrets:ro
     - /dev/dri:/dev/dri:ro
     - "/run/udev:/run/udev:ro"
@@ -89,6 +95,9 @@ networks:
 volumes:
   vol_influxdb3_data:
     name: tsam_standalone_influxdb3_data
+    driver: local
+  vol_influxdb3_plugins:
+    name: tsam_standalone_influxdb3_plugins
     driver: local
   vol_influxdb3_secrets:
     name: tsam_standalone_influxdb3_secrets

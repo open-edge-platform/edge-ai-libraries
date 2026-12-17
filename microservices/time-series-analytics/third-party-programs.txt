@@ -17,10 +17,10 @@ terms are listed below.
 ia-time-series-analytics-microservice:
 ======================================
 
-1. Base docker image: python:3.14-slim
-License-Identifier: Python Software Foundation License (PSF License)
+1. Base docker image: debian:trixie-slim
+License notices are provided per package under /usr/share/doc/*/copyright.
 
-2. Kapacitor 1.8.7 (built from source)
+2. InfluxDB 3 Core 3.12.3 (from influxdb:3.12.3-core)
 License-Identifier: MIT License
 
 3. requirements.txt
@@ -76,7 +76,6 @@ anyio==4.16.0
 charset-normalizer==3.5.3
 fastapi==0.162.0
 h11==0.16.0
-influxdb==5.3.2
 narwhals==2.29.0
 pip==26.3
 pydantic==2.14.4

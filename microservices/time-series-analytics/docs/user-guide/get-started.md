@@ -91,7 +91,7 @@ To push images to a Docker registry:
 The Compose stack runs the FastAPI service and InfluxDB 3 Core together in one
 container. The API is available on port `5000`; Core is internal to the
 container on port `8181`. An initializer creates the Core admin token and
-prepares persistent data and secret volumes.
+prepares persistent data, secret, and plugin volumes.
 
 The shipped `config.json` selects the built-in plugin in `plugin/__init__.py`.
 It processes the `point_data` measurement and logs temperatures outside the
@@ -106,8 +106,9 @@ docker compose up -d
 docker compose ps
 ```
 
-The API becomes available at `http://localhost:5000`. Core remains internal to
-the container; the host maps `127.0.0.1:5000` for local CLI access.
+The API becomes available at `http://localhost:5000`. Core's `8181` port is
+bound to loopback for local functional tests and administration; do not expose
+it on a public interface.
 
 ## Upload the Temperature Plugin
 
@@ -169,8 +170,8 @@ From the `edge-ai-libraries/microservices/time-series-analytics/docker` director
 cd docker && docker compose down
 ```
 
-This preserves the persistent Core data and token volumes. Add `-v` only when
-you also intend to delete those volumes.
+This preserves the persistent Core data, token, and plugin volumes. Add `-v`
+only when you also intend to delete those volumes.
 
 ## Troubleshooting
 

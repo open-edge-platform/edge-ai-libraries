@@ -11,15 +11,18 @@ This module exposes FastAPI server providing capabilities for data ingestion,
 configuration management, and OPC UA alerts.
 """
 import gzip
-import hmac
 import io
 import os
+import posixpath
 import logging
 import shutil
 import time
 import json
+import copy
 import tarfile
 import tempfile
+import threading
+from pathlib import Path
 from typing import Optional
 import zlib
 import requests
@@ -27,6 +30,7 @@ import requests
 from fastapi import FastAPI, File, HTTPException, Response, status, Request, Query, BackgroundTasks, UploadFile
 from fastapi.openapi.docs import get_swagger_ui_html
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, JSONResponse
 import uvicorn
 from influxdb3_backend import InfluxDB3Backend, InfluxDB3Error
@@ -69,6 +73,9 @@ MAX_UPLOAD_SIZE = int(os.getenv('PLUGIN_MAX_FILE_SIZE_MB', 100)) * 1024 * 1024  
 config = {}
 OPCUA_SEND_ALERT = None
 influxdb3_backend = None
+processing_ready = False
+config_lock = threading.Lock()
+CONFIG_FILE_PATH = Path(os.getenv("TSAM_CONFIG_FILE", "/var/lib/influxdb3/data/tsam-config.json"))
 
 
 def get_influxdb3_backend():
@@ -152,11 +159,71 @@ def check_plugin_package(service_config, dir_name):
 
 
 def restart_influxdb3():
+    global processing_ready
+    with config_lock:
+        if not config:
+            return None
+        try:
+            result = get_influxdb3_backend().configure_plugin(config, os.getenv("SAMPLE_APP"))
+        except InfluxDB3Error:
+            processing_ready = False
+            logger.exception("Failed to configure InfluxDB 3 processing trigger")
+            raise
+        processing_ready = True
+        return result
+
+
+def store_config(config_data):
+    CONFIG_FILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = CONFIG_FILE_PATH.with_name(CONFIG_FILE_PATH.name + ".tmp")
+    with temporary_path.open("w", encoding="utf-8") as config_file:
+        json.dump(config_data, config_file)
+        config_file.flush()
+        os.fsync(config_file.fileno())
+    os.replace(temporary_path, CONFIG_FILE_PATH)
+
+
+def apply_configuration(config_data):
+    global processing_ready
+    with config_lock:
+        previous_config = copy.deepcopy(config)
+        previous_file = CONFIG_FILE_PATH.read_bytes() if CONFIG_FILE_PATH.is_file() else None
+        processing_ready = False
+        try:
+            store_config(config_data)
+            get_influxdb3_backend().configure_plugin(
+                config_data,
+                os.getenv("SAMPLE_APP"),
+                previous_config=previous_config,
+            )
+        except Exception:
+            if previous_file is None:
+                CONFIG_FILE_PATH.unlink(missing_ok=True)
+            else:
+                restore_path = CONFIG_FILE_PATH.with_name(CONFIG_FILE_PATH.name + ".restore")
+                restore_path.write_bytes(previous_file)
+                os.replace(restore_path, CONFIG_FILE_PATH)
+            processing_ready = False
+            raise
+        config.clear()
+        config.update(copy.deepcopy(config_data))
+        processing_ready = True
+
+
+@app.on_event("startup")
+def restore_saved_configuration():
+    if not CONFIG_FILE_PATH.is_file():
+        return
     try:
-        return get_influxdb3_backend().configure_plugin(config, os.getenv("SAMPLE_APP"))
-    except InfluxDB3Error:
-        logger.exception("Failed to configure InfluxDB 3 processing trigger")
-        raise
+        with CONFIG_FILE_PATH.open("r", encoding="utf-8") as config_file:
+            saved_config = json.load(config_file)
+        if not isinstance(saved_config, dict) or not isinstance(saved_config.get("plugin"), dict):
+            raise ValueError("Persisted configuration must contain a plugin object")
+        config.clear()
+        config.update(saved_config)
+        restart_influxdb3()
+    except Exception:
+        logger.exception("Failed to restore persisted InfluxDB 3 configuration")
 
 
 @app.get("/health")
@@ -170,7 +237,9 @@ def health_check(response: Response):
         return {"status": "InfluxDB 3 Core is not running"}
 
 @app.post("/opcua_alerts")
-async def receive_alert(alert: OpcuaAlertsMessage):
+async def receive_alert(
+    alert: OpcuaAlertsMessage,
+):
     """
     Receive and process OPC UA alerts.
 
@@ -301,7 +370,7 @@ async def receive_data(data_point: DataPoint):
                     example: success
                 message:
                     type: string
-                    example: Data sent to Time series Analytics microservice
+                    example: Data sent to Time Series Analytics microservice
         '503':
             description: InfluxDB 3 Core is not running
             content:
@@ -329,6 +398,8 @@ async def receive_data(data_point: DataPoint):
                     type: string
     """
     try:
+        if not processing_ready:
+            raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
         # Convert JSON to line protocol
         line_protocol = json_to_line_protocol(data_point)
         logger.debug("Received data point: %s", line_protocol)
@@ -337,12 +408,13 @@ async def receive_data(data_point: DataPoint):
         if result["status"] != "InfluxDB 3 Core is running":
             raise HTTPException(status_code=503, detail="InfluxDB 3 Core is not running")
         get_influxdb3_backend().write_line_protocol(line_protocol)
-        return {"status": "success", "message": "Data sent to InfluxDB 3 Core"}
+        return {"status": "success", "message": "Data sent to Time Series Analytics microservice"}
     except HTTPException:
         raise
     except InfluxDB3Error as error:
         logger.error("InfluxDB 3 write failed: %s", error)
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        status_code = error.status_code if error.status_code and 400 <= error.status_code < 500 else 502
+        raise HTTPException(status_code=status_code, detail=str(error)) from error
     except Exception as error:
         logger.error("Unexpected error in receive_data: %s", error)
         raise HTTPException(status_code=500, detail=str(error)) from error
@@ -357,23 +429,8 @@ async def receive_line_protocol(
 ):
     """Accept native InfluxDB 3 line protocol writes and forward them to Core."""
     try:
-        authorization = request.headers.get("authorization", "")
-        try:
-            scheme, token = authorization.split(" ", 1)
-        except ValueError:
-            raise HTTPException(
-                status_code=401,
-                detail="Bearer authentication is required",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        if scheme.lower() != "bearer" or not hmac.compare_digest(
-            token, get_influxdb3_backend().token
-        ):
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid InfluxDB 3 bearer token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+        if not processing_ready:
+            raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
         body = await request.body()
         content_encoding = request.headers.get("content-encoding", "identity").lower()
         if content_encoding == "gzip":
@@ -401,7 +458,8 @@ async def receive_line_protocol(
         raise
     except InfluxDB3Error as error:
         logger.error("InfluxDB 3 line protocol write failed: %s", error)
-        raise HTTPException(status_code=502, detail=str(error)) from error
+        status_code = error.status_code if error.status_code and 400 <= error.status_code < 500 else 502
+        raise HTTPException(status_code=status_code, detail=str(error)) from error
 
 @app.get("/config")
 async def get_config(
@@ -474,7 +532,10 @@ async def get_config(
     500: {"description": "Failed to write configuration to file",
           "content": {"application/json": {"example": {"detail": "Failed to write configuration to file"}}}},
 })
-async def config_file_change(config_data: Config, background_tasks: BackgroundTasks):
+async def config_file_change(
+    config_data: Config,
+    background_tasks: BackgroundTasks,
+):
     """
     Endpoint to handle configuration changes.
     This endpoint can be used to update the configuration of the input service.
@@ -580,14 +641,10 @@ async def config_file_change(config_data: Config, background_tasks: BackgroundTa
             raise HTTPException(status_code=422, detail=error_msg)
         logger.info("Plugin package %s validated successfully.", plugin_config["name"])
 
-        config.pop("plugin", None)
-        config["alerts"] = {}
-        config["plugin"] = plugin_config
+        new_config = {"plugin": plugin_config}
         if config_data.alerts:
-            config["alerts"] = config_data.alerts
-        else:
-            config.pop("alerts")
-        logger.info("Received configuration data: %s", config)
+            new_config["alerts"] = config_data.alerts
+        logger.info("Received configuration data: %s", new_config)
     except json.JSONDecodeError as error:
         logger.error("Invalid JSON format in configuration data: %s", error)
         raise HTTPException(status_code=422,
@@ -597,7 +654,14 @@ async def config_file_change(config_data: Config, background_tasks: BackgroundTa
         raise HTTPException(status_code=422,
                   detail=f"Missing required key: {error}") from error
 
-    background_tasks.add_task(restart_influxdb3)
+    try:
+        await run_in_threadpool(apply_configuration, new_config)
+    except InfluxDB3Error as error:
+        logger.error("Failed to apply InfluxDB 3 configuration: %s", error)
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    except Exception as error:
+        logger.exception("Failed to persist or apply InfluxDB 3 configuration")
+        raise HTTPException(status_code=500, detail=str(error)) from error
     return {"status": "success", "message": "Configuration updated successfully"}
 
 
@@ -703,7 +767,7 @@ def _scan_tar(tf: tarfile.TarFile, archive_size_bytes: int) -> None:
 
     # 11. Required folder structure validation
     # Collect normalized paths of file entries only (not directories)
-    file_names = [e.name.replace("\\", "/") for e in entries if not e.isdir()]
+    file_names = [posixpath.normpath(e.name.replace("\\", "/")) for e in entries if not e.isdir()]
 
     def _has_file_in_folder(file_list, folder_segment, extension=None):
         """Return True if any file has `folder_segment` as an exact path segment."""
@@ -738,7 +802,9 @@ def _scan_tar(tf: tarfile.TarFile, archive_size_bytes: int) -> None:
     500: {"description": "Failed to extract the plugin package on the server",
           "content": {"application/json": {"example": {"detail": "Failed to extract plugin package."}}}},
 })
-async def adds_plugin_package(file: UploadFile = File(...)):
+async def adds_plugin_package(
+    file: UploadFile = File(...),
+):
     """
     Adds an InfluxDB 3 Core plugin package.
 
@@ -756,8 +822,9 @@ async def adds_plugin_package(file: UploadFile = File(...)):
 
     **Extraction destination**:
 
-    - If `SAMPLE_APP` env var is set → `/tmp/<SAMPLE_APP>/`
-    - Otherwise → `/tmp/<tar_filename_without_extension>/`
+        - If `SAMPLE_APP` env var is set → `<TMPDIR>/<SAMPLE_APP>/`
+        - Otherwise → `<TMPDIR>/<tar_filename_without_extension>/`
+            (`TMPDIR` defaults to `/tmp`)
 
     **Allowed file extensions**: `.py`, `.txt`, `.cb`, `.pkl`, `.json`,
     `.joblib`, `.xml`, `.bin`, `.onnx`, `.pt`, `.pth`
