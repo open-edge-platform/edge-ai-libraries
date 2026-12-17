@@ -15,7 +15,7 @@ on:
       - 'microservices/time-series-analytics/docker/**'
       - 'microservices/time-series-analytics/src/**'
       - 'microservices/time-series-analytics/tests/**'
-      - 'microservices/time-series-analytics/plugin/**''
+      - 'microservices/time-series-analytics/plugin/**'
   pull_request:
     paths:
       - 'microservices/time-series-analytics/*'
