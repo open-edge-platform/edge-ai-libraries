@@ -20,6 +20,11 @@ services:
     # even an empty one, and ignores no_proxy. Unset, not emptied: docker-compose.yml
     # always defines them and the Docker client config can inject them.
     entrypoint: ["env", "-u", "http_proxy", "-u", "https_proxy", "-u", "HTTP_PROXY", "-u", "HTTPS_PROXY", "./run.sh"]
+    environment:
+      # Verbose logs, so a failure can be diagnosed from the logs CI uploads
+      - GST_DEBUG=3
+      - APP_LOG_LEVEL=DEBUG
+      - WEB_SERVER_LOG_LEVEL=DEBUG
     healthcheck:
       test: ["CMD", "curl", "-sf", "--noproxy", "*", "-o", "/dev/null", "http://localhost:8080/openapi.json"]
       interval: 5s
