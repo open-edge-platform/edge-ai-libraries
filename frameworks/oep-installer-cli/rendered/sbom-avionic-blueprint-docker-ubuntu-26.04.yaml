@@ -1,7 +1,7 @@
 "schema-version": "1"
-"cli-version": "d25c5239421b4a471980ffec9b97606eec3edec2"
-"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/d25c5239421b4a471980ffec9b97606eec3edec2/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
-"cli-sha256": "14e2ae45e54577be30981d0103f799b61bed0e8e58cbefd71ccd5c649658a8a6"
+"cli-version": "9481b8fe3c1268e30456350b1c288215b177cccf"
+"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/9481b8fe3c1268e30456350b1c288215b177cccf/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
+"cli-sha256": "ad35e1de49558e8014dc0416f4066201a1195d79fff57877f6aef06f1bdb8d98"
 "install-cmdline": ["openedge-cli","install","avionic_blueprint","--edgepack","--docker"]
 "module-list": ["avionic_blueprint"]
 ---
