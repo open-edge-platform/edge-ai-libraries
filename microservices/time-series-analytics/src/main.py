@@ -1008,4 +1008,4 @@ async def adds_plugin_package(
     return {"status": "success", "message": f"Plugin package '{file.filename}' uploaded successfully."}
 
 if __name__ == "__main__":  # pragma: no cover
-    uvicorn.run(app, host="0.0.0.0", port=5000)
+    uvicorn.run(app, host="0.0.0.0", port=5000) # nosec B104 # container API must listen on its network interface

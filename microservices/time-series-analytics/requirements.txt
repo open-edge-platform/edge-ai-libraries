@@ -4,8 +4,6 @@ scikit-learn==1.10.0
 asyncua==2.2.0
 fastapi==0.166.0
 uvicorn==0.56.0
-influxdb==5.3.2
-tomlkit==0.15.3
 protobuf==7.37.0
 requests==2.34.2
 dpctl==0.23.0
