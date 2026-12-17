@@ -21,7 +21,6 @@ import json
 import copy
 import tarfile
 import tempfile
-import threading
 from pathlib import Path
 from typing import Optional
 import zlib
@@ -30,7 +29,6 @@ import requests
 from fastapi import FastAPI, File, HTTPException, Response, status, Request, Query, BackgroundTasks, UploadFile
 from fastapi.openapi.docs import get_swagger_ui_html
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, JSONResponse
 import uvicorn
 from influxdb3_backend import InfluxDB3Backend, InfluxDB3Error
@@ -74,7 +72,6 @@ config = {}
 OPCUA_SEND_ALERT = None
 influxdb3_backend = None
 processing_ready = False
-config_lock = threading.Lock()
 CONFIG_FILE_PATH = Path(os.getenv("TSAM_CONFIG_FILE", "/var/lib/influxdb3/data/tsam-config.json"))
 
 
@@ -163,18 +160,17 @@ def check_plugin_package(service_config, dir_name):
 
 def restart_influxdb3():
     global processing_ready
-    with config_lock:
-        if not config:
-            return None
-        try:
-            processing_ready = False
-            result = get_influxdb3_backend().configure_plugin(config, os.getenv("SAMPLE_APP"))
-        except InfluxDB3Error:
-            processing_ready = False
-            logger.exception("Failed to configure InfluxDB 3 processing trigger")
-            raise
-        processing_ready = True
-        return result
+    if not config:
+        return None
+    try:
+        processing_ready = False
+        result = get_influxdb3_backend().configure_plugin(config, os.getenv("SAMPLE_APP"))
+    except InfluxDB3Error:
+        processing_ready = False
+        logger.exception("Failed to configure InfluxDB 3 processing trigger")
+        raise
+    processing_ready = True
+    return result
 
 
 def store_config(config_data):
@@ -189,43 +185,28 @@ def store_config(config_data):
 
 def apply_configuration(config_data):
     global processing_ready
-    with config_lock:
-        previous_config = copy.deepcopy(config)
-        previous_file = CONFIG_FILE_PATH.read_bytes() if CONFIG_FILE_PATH.is_file() else None
+    previous_config = copy.deepcopy(config)
+    previous_file = CONFIG_FILE_PATH.read_bytes() if CONFIG_FILE_PATH.is_file() else None
+    processing_ready = False
+    try:
+        store_config(config_data)
+        get_influxdb3_backend().configure_plugin(
+            config_data,
+            os.getenv("SAMPLE_APP"),
+            previous_config=previous_config,
+        )
+    except Exception:
+        if previous_file is None:
+            CONFIG_FILE_PATH.unlink(missing_ok=True)
+        else:
+            restore_path = CONFIG_FILE_PATH.with_name(CONFIG_FILE_PATH.name + ".restore")
+            restore_path.write_bytes(previous_file)
+            os.replace(restore_path, CONFIG_FILE_PATH)
         processing_ready = False
-        try:
-            store_config(config_data)
-            get_influxdb3_backend().configure_plugin(
-                config_data,
-                os.getenv("SAMPLE_APP"),
-                previous_config=previous_config,
-            )
-        except Exception:
-            if previous_file is None:
-                CONFIG_FILE_PATH.unlink(missing_ok=True)
-            else:
-                restore_path = CONFIG_FILE_PATH.with_name(CONFIG_FILE_PATH.name + ".restore")
-                restore_path.write_bytes(previous_file)
-                os.replace(restore_path, CONFIG_FILE_PATH)
-            processing_ready = False
-            raise
-        config.clear()
-        config.update(copy.deepcopy(config_data))
-        processing_ready = True
-
-
-def _write_line_protocol_when_ready(line_protocol, **write_options):
-    with config_lock:
-        if not processing_ready:
-            raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
-        backend = get_influxdb3_backend()
-        database = write_options.get("database")
-        if database is not None and database != backend.database:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Writes are only accepted for database '{backend.database}'",
-            )
-        return backend.write_line_protocol(line_protocol, **write_options)
+        raise
+    config.clear()
+    config.update(copy.deepcopy(config_data))
+    processing_ready = True
 
 
 @app.on_event("startup")
@@ -429,8 +410,7 @@ async def receive_data(data_point: DataPoint):
         result = health_check(response)
         if result["status"] != "InfluxDB 3 Core is running":
             raise HTTPException(status_code=503, detail="InfluxDB 3 Core is not running")
-        await run_in_threadpool(
-            _write_line_protocol_when_ready,
+        get_influxdb3_backend().write_line_protocol(
             line_protocol,
             precision="nanosecond",
         )
@@ -457,7 +437,8 @@ async def receive_line_protocol(
     try:
         if not processing_ready:
             raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
-        configured_database = get_influxdb3_backend().database
+        backend = get_influxdb3_backend()
+        configured_database = backend.database
         if db != configured_database:
             raise HTTPException(status_code=400, detail=f"Writes are only accepted for database '{configured_database}'")
         body = await request.body()
@@ -475,8 +456,9 @@ async def receive_line_protocol(
             raise HTTPException(status_code=400, detail="Line protocol body must be UTF-8") from error
         if not line_protocol:
             raise HTTPException(status_code=400, detail="Line protocol body is empty")
-        await run_in_threadpool(
-            _write_line_protocol_when_ready,
+        if not processing_ready:
+            raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
+        backend.write_line_protocol(
             line_protocol,
             database=db,
             precision=precision,
@@ -685,7 +667,7 @@ async def config_file_change(
                   detail=f"Missing required key: {error}") from error
 
     try:
-        await run_in_threadpool(apply_configuration, new_config)
+        apply_configuration(new_config)
     except InfluxDB3Error as error:
         logger.error("Failed to apply InfluxDB 3 configuration: %s", error)
         raise HTTPException(status_code=502, detail=str(error)) from error
