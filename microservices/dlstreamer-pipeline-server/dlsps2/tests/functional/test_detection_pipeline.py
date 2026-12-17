@@ -19,7 +19,7 @@ import uuid
 
 import pytest
 
-from .conftest import wait_for
+from .conftest import SHORT_PIPELINE, wait_for
 
 RESOURCES = "/home/pipeline-server/resources"
 VIDEO = f"{RESOURCES}/videos/warehouse.avi"
@@ -46,10 +46,10 @@ MQTT_PORT = int(os.environ.get("DLSPS_MQTT_PORT", "1883"))
 MQTT_ADDRESS = os.environ.get("DLSPS_MQTT_ADDRESS", "mqtt:1883")
 
 
-def detection_pipeline(publish):
+def detection_pipeline(publish, max_frames=MAX_FRAMES):
     # identity eos-after is not exact: frames already queued in the decoder are still pushed after EOS.
     return (
-        f"filesrc location={VIDEO} ! decodebin3 ! identity eos-after={MAX_FRAMES} ! videoconvert ! "
+        f"filesrc location={VIDEO} ! decodebin3 ! identity eos-after={max_frames} ! videoconvert ! "
         f"gvadetect model={MODEL} device=CPU ! gvametaconvert ! gvametapublish {publish} ! fakesink"
     )
 
@@ -155,6 +155,27 @@ def test_detection_metadata_published_to_mqtt(start_pipeline, pipeline_status, m
     status = run_to_completion(start_pipeline, pipeline_status, pipeline)
     wait_until_stable(lambda: len(received))
     check_metadata([json.loads(payload) for payload in received], status["frame_count"])
+
+
+def test_stopping_detection_pipeline_keeps_metadata_valid(client, start_pipeline, pipeline_status, server_file):
+    path, read = server_file
+    pipeline = detection_pipeline(f"method=file file-path={path} file-format=json-lines", max_frames=VIDEO_FRAMES)
+    instance_id = start_pipeline(pipeline)
+    running = wait_for(lambda: pipeline_status(instance_id),
+                       lambda s: s["frame_count"] >= 60 or s["state"] in ("COMPLETED", "ERROR", "ABORTED"),
+                       timeout=COMPLETION_TIMEOUT)
+    assert running["state"] == "RUNNING", running["message"]
+
+    assert client.delete(f"/pipelines/{instance_id}").status_code == 200
+    status = wait_for(lambda: pipeline_status(instance_id), lambda s: s["state"] == "ABORTED")
+    assert status["state"] == "ABORTED"
+    assert status["frame_count"] < VIDEO_FRAMES
+    # Every line must be complete JSON; frames in flight at the stop may be published but not counted.
+    check_metadata([json.loads(line) for line in read().splitlines() if line.strip()], VIDEO_FRAMES)
+
+    # The worker that ran the stopped pipeline still runs new ones.
+    next_id = start_pipeline(SHORT_PIPELINE)
+    assert wait_for(lambda: pipeline_status(next_id), lambda s: s["state"] in ("COMPLETED", "ERROR"))["state"] == "COMPLETED"
 
 
 @pytest.fixture

@@ -114,11 +114,12 @@ Manager these tests are skipped and the rest of the suite is unaffected.
 | `test_optimize.py` | `/optimize/preprocess`, a job's status and result shape, the status list, `409` while a job runs, cancel (running and finished), invalid requests, and unknown or malformed job IDs. |
 | `test_elements.py` | `/elements` lists core and DL Streamer elements, details for one element, and `404` for an unknown one. |
 | `test_devices.py` | `/devices` returns devices with properties, including the CPU. |
-| `test_detection_pipeline.py` | A decode, `gvadetect`, `gvametaconvert` and `gvametapublish` pipeline on the sample video reaches `COMPLETED` after about 300 frames, and the metadata published to a JSON Lines file and over MQTT has increasing timestamps, the video resolution, model labels, and valid confidences and bounding boxes. The file output also matches the groundtruth of the first 300 frames. |
+| `test_detection_pipeline.py` | A decode, `gvadetect`, `gvametaconvert` and `gvametapublish` pipeline on the sample video reaches `COMPLETED` after about 300 frames, and the metadata published to a JSON Lines file and over MQTT has increasing timestamps, the video resolution, model labels, and valid confidences and bounding boxes. The file output also matches the groundtruth of the first 300 frames. Stopping a running detection pipeline ends in `ABORTED` with complete JSON lines in the output file, and the worker runs the next pipeline. |
+| `test_pipeline_restart.py` | `restart_config` with an unreachable RTSP source (`rtsp://127.0.0.1:8554/missing`): the pipeline is restarted `max_attempts` times with the backoff (counted from its distinct start times) and ends in `ERROR`; a pipeline failing validation is not restarted; a stop during the backoff ends in `ABORTED` and the scheduled restart does not run. |
 | `test_metrics_export.py` | OpenTelemetry export to Metrics Manager: FPS and state metrics of a running pipeline, start and first-frame times equal to the REST status, final values exported at once when a pipeline stops, short-lived pipelines exported before the next interval, and a separate series per pipeline. |
 
 ## Not covered
 
 - The legacy named API (`POST /pipelines/{name}/{version}`), which needs a `config.json`.
 - Inference on GPU or NPU, and the publisher elements (`mqttsinkpy`, OPC-UA, InfluxDB, S3).
-- A completed optimizer run and the behaviour of automatic restarts.
+- A completed optimizer run, and a restart that succeeds after a source becomes reachable again.

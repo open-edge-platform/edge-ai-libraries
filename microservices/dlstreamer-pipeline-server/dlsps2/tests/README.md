@@ -35,7 +35,7 @@ Measured on 2026-12-17 with the `dlsps2.0` image.
 | Suite | Test files | Tests | Result |
 |-------|-----------:|------:|--------|
 | Unit | 23 | 469 | 469 passed |
-| Functional | 8 | 66 | 66 passed |
+| Functional | 9 | 70 | 70 passed |
 
 Coverage of `src/` by the unit tests (`make coverage`). The functional tests run against a server in a
 container, so their coverage is not measured.
