@@ -192,6 +192,21 @@ debian_90_start_intel_edge_graphics_driver () {
     done < "$signing_conf"
   fi
 
+  local delay=30
+  subcommand_setup > /dev/null
+  echo "@@ATTENTION @@BR"
+  echo "@@ATTENTION STARTING ${driver_name^^} DEMO"
+  echo "@@ATTENTION @@BR"
+  echo "@@ATTENTION Your console screen may be black or flick a few times."
+  echo "@@ATTENTION After demo, login back and continue with $installer_name:"
+  echo "@@ATTENTION ~     $installer_name start [--flight-sim]      ~"
+  echo "@@ATTENTION ~     $installer_name stop                      ~"
+  echo "@@ATTENTION ~     $installer_name remove                    ~"
+  echo "@@ATTENTION @@BR"
+  echo "@@ATTENTION @@UNTIL +$delay Demo starting in %s"
+  echo "@@ATTENTION @@BR"
+  sleep $delay
+
   ensure_sudo ./install.sh --skip-build -y "${options[@]}" || {
     echo -e "${red}Failed to start HMI.${reset}" >&2
     echo "Did you connect the display before starting the HMI?" >&2
@@ -203,7 +218,7 @@ debian_90_start_intel_edge_graphics_driver () {
 
 debian_90_stop_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
-  "$workspace"/install.sh --restore -y || true
+  ensure_sudo "$workspace"/install.sh --restore -y || true
 }
 
 debian_90_remove_intel_edge_graphics_driver () {
