@@ -74,7 +74,7 @@ The following are steps in the application flow:
 
 4. **Create a summary of all captions**:
 
-   - **LLM microservice**: The LLM microservice creates a summary of individual captions. The accuracy of the summary depends on the selected LLM model.
+   - **LLM microservice**: The LLM microservice creates a summary of individual captions. The accuracy of the summary depends on the selected LLM model. The summary streams into the UI as it is generated. When the captions do not fit in the LLM context, they are summarized in batches (map-reduce), and the batches use any idle LLM request slots.
 
 5. **Observability dashboard**:
 
@@ -84,6 +84,18 @@ The following figure shows the application flow, including the APIs and data sha
 ![Data flow diagram](../_assets/VideoSummary-request.jpg)
 
 *Figure 3: Data flow for Video Summarization mode
+
+### Running Several Summaries at Once
+
+The Pipeline Manager schedules every summary request through shared, in-memory queues, so several videos can be summarized at the same time:
+
+- **Ingestion**: Up to `PM_INGEST_CONCURRENT` (default `2`) requests extract frames and transcribe audio at once. Later requests wait in the **Waiting to start** state with their place in the queue (`queuePosition`).
+- **Captioning**: Captions start while frames are still being extracted. The total number of in-flight VLM requests is limited by `PM_VLM_CONCURRENT` across all videos. With `PM_QUEUE_POLICY=fair` (default), running summaries take VLM slots in turn, so a short video is not stuck behind a long one; `fifo` finishes the oldest request first.
+- **Final summary**: Final summaries start oldest request first and are limited by `PM_LLM_CONCURRENT`. When the VLM and LLM are the same model, a waiting final summary gets the next free slot ahead of newer captions.
+- **Retries and errors**: A failed caption, final summary, or ingestion start is retried with exponential backoff (2 s, 4 s, 8 s, up to 60 s). After `PM_INFERENCE_MAX_RETRIES` (default `3`) retries, the step is marked `error` with the reason in `lastError`, and the final summary uses the captions that succeeded.
+- **Restart recovery**: After a Pipeline Manager restart, unfinished requests are queued again in request order. Requests that had not finished ingesting start over; the others resume captioning and summarizing where they stopped.
+
+For the default values on each device, see [Tune Inference Concurrency](../get-started.md).
 
 ## Key Components and Their Roles
 <!--

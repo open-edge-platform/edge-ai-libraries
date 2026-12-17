@@ -82,9 +82,11 @@ dataprep backend). `setup.sh` sets both together so they cannot disagree.
 | Dual UI | `FEATURE_ON` | `true` | same as Search |
 | Unified UI | `FEATURE_OFF` | `false` | text-only embedding model - it indexes summary text and cannot embed live frames |
 
-Both are overridable: export `UI_LIVE_STREAMS_FEATURE=FEATURE_OFF` before
-sourcing `setup.sh` to hide the button in a search-bearing mode. The Unified
-values are **forced**, not defaulted, because live ingestion cannot work there.
+Both are set unconditionally per mode, so exporting `UI_LIVE_STREAMS_FEATURE`
+or `LIVE_STREAM_ENABLED` before sourcing `setup.sh` has no effect. `setup.sh`
+is sourced, and a `:-` default would let a flag left in the shell by an earlier
+`--summary`/`--unified` run silently disable live streams in a later
+`--search`/`--dual` run.
 
 `LIVE_RETENTION_HOURS` (default `24`) bounds how long live footage and its
 embeddings are kept. Set it to `0` to keep everything - a 24/7 camera then

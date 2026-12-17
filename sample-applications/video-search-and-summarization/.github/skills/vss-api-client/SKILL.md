@@ -46,10 +46,10 @@ When using nginx, REST paths are prefixed with `/manager` (for example `/manager
 ## Summary lifecycle: required order
 
 1. Check service health/features: `GET /manager/health`, optionally `GET /manager/app/features`.
-2. Upload the video: `POST /manager/videos` as `multipart/form-data` field `video`; optional `tags` is comma-separated. Response contains `videoId`.
-3. Start processing: `POST /manager/summary` with `videoId`, `title`, `sampling`, and `evam`. Response contains `summaryPipelineId` (the summary `stateId`).
+2. Upload the video: `POST /manager/videos` as `multipart/form-data` field `video`; optional `name` (trimmed, defaults to the original filename, max 255 chars) and comma-separated `tags`. Response contains `videoId`.
+3. Start processing: `POST /manager/summary` with `videoId`, `title`, `sampling`, and `evam`. `sampling.frameOverlap` and `sampling.multiFrame` are optional (overlap falls back to saved `/app/settings`, then env; `multiFrame` is derived as `frameOverlap + samplingFrame`). Response contains `summaryPipelineId` (the summary `stateId`).
 4. Subscribe to progress with Socket.IO: connect using `path: /ws/`, emit `join` with the `summaryPipelineId`, then listen for `summary:sync/{stateId}/status`, `/chunks`, `/frameSummary`, `/inferenceConfig`, `/summary`, and `/summaryStream`.
-5. Poll/fetch final summary: `GET /manager/summary/{stateId}` for UI-shaped data, or `GET /manager/summary/{stateId}/raw` for raw state. Completion usually means `videoSummaryStatus: "complete"` and/or non-empty `summary`.
+5. Poll/fetch final summary: `GET /manager/summary/{stateId}` for UI-shaped data, or `GET /manager/summary/{stateId}/raw` for raw state. Completion means `videoSummaryStatus: "complete"`; `summary` streams in while it is generated, so non-empty text alone may be partial. Statuses are `na`, `queued` (see `queuePosition`), `ready`, `inProgress`, `complete`, and `error`; `videoSummaryStatus` or `chunkingStatus` of `error` is terminal - report `lastError`.
 
 Ordering matters because `/videos` does not start summarization. The `summaryPipelineId` returned by `/summary` is also the Socket.IO room name and the ID used by summary retrieval endpoints.
 
@@ -62,6 +62,7 @@ curl -f "$BASE/health"
 
 VIDEO_ID=$(curl -sS -X POST "$BASE/videos" \
   -F "video=@./sample.mp4" \
+  -F "name=Sample clip" \
   -F "tags=demo,api" | python3 -c 'import json,sys; print(json.load(sys.stdin)["videoId"])')
 
 STATE_ID=$(curl -sS -X POST "$BASE/summary" \
@@ -88,6 +89,7 @@ for (const suffix of ["status", "chunks", "frameSummary", "inferenceConfig", "su
   });
 }
 socket.on("search:update", (query) => console.log("search update", query.queryId));
+socket.on("search:refreshed", ({ queryId, lastRefreshedAt }) => console.log("refreshed", queryId, lastRefreshedAt));
 ```
 
 ## Python REST snippet

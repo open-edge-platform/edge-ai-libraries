@@ -94,10 +94,11 @@ exact filename match exists and the user actually supplied a local file to
 ingest.
 
 The list response is an **object**
-`{ "videos": [...] }`, **not a bare array**; `name` is a generated hash, so use
-`url` / `dataStore.fileName` for the real filename:
+`{ "videos": [...] }`, **not a bare array**; `name` is the upload's `name`
+field or, when that was empty, the original filename (it may have been renamed
+since), so also check `dataStore.fileName`:
 ```bash
-curl -s "$HOST/manager/videos" | jq '.videos[] | {videoId, file: .dataStore.fileName}'
+curl -s "$HOST/manager/videos" | jq '.videos[] | {videoId, name, file: .dataStore.fileName}'
 curl -s "$HOST/manager/videos/<VIDEO_ID>" | jq '.video'   # single record is wrapped under .video
 ```
 
@@ -197,8 +198,9 @@ curl -s -X POST "$HOST/manager/search/query" \
   [`references/search-request.md`](./references/search-request.md).
 - `minPeakScore` (optional, 0..1): drop frames whose similarity is below it
   **at retrieval**, so every returned clip's best frame scores at least this.
-  `0` = off; omitted = the deployment default `SEARCH_MIN_PEAK_SCORE` (0).
-  `GET /manager/search/config` returns `minPeakScoreDefault`. A high value can
+  `0` = off; omitted = the saved `searchMinPeakScore` setting
+  (`/manager/app/settings`), falling back to `SEARCH_MIN_PEAK_SCORE` (0).
+  `GET /manager/search/config` returns the effective `minPeakScoreDefault`. A high value can
   return no results.
 
 Pipeline Manager adds `observedAt` (ISO-8601 UTC), `timeSource` and, for live

@@ -44,7 +44,7 @@ is the only tool that deletes anything, and is annotated destructive.
 | `vss_add_stream` | search | Add one or more RTSP cameras (batch with `streams`); ingestion starts in the background |
 | `vss_update_stream` | search | Pause/resume a camera or change its name, tags, frame interval or detection settings |
 | `vss_remove_stream` | search | Stop and deregister cameras; their recorded footage and embeddings are kept (never purged) |
-| `vss_summarize_video` | summary | Summarize a video and return only its final summary, in full (`final_summary=false` returns the timeline instead); sampling, Ingestion pipeline and audio are configurable, with the VSS UI defaults |
+| `vss_summarize_video` | summary | Summarize a video and return only its final summary, in full (`final_summary=false` returns the timeline instead); sampling, Ingestion pipeline and audio are configurable; defaults are 18 s chunks / 6 frames (the Balanced preset, fixed here rather than read from saved settings), with overlap and Ingestion pipeline from `/app/config` |
 | `vss_get_video_summary_timeline` | summary | Full timeline (and final summary, if produced) of an already-summarized video |
 
 **Uploading a video is not a tool.** Call `vss_get_deployment_info` for
@@ -52,6 +52,12 @@ is the only tool that deletes anything, and is annotated destructive.
 POSTed there — by the user or their own tooling, outside this server — as
 `multipart/form-data` with field `video`, then pass the returned `videoId` to
 `vss_index_video`.
+
+The summary tools wait until the run completes, fails, or the wait budget
+(`DEFAULT_WAIT_SECONDS` or `wait_seconds`) runs out. A run that Pipeline
+Manager marks `error` returns at once with `completed=false`, `failed=true`,
+and its `lastError` as `error`; a run still going when the budget ends
+returns `completed=false` without `failed`.
 
 ## Quick start
 

@@ -8,10 +8,10 @@
       "expected_output": "Explains the main latency knobs for faster processing, names the exact UI/API/env locations, and describes the quality trade-offs and backend invariant that constrain the settings.",
       "files": [],
       "expectations": [
-        "Recommends increasing sampling.chunkDuration above the UI default of 8 seconds to reduce the number of chunks, and identifies the UI field as NumberInput id=chunkDuration with a UI minimum of 2 seconds.",
-        "Recommends reducing sampling.samplingFrame from the default 8 (UI label Frame per chunk, NumberInput id=sampleFrame, UI minimum 2) because EVAM receives it as parameters.frame and more frames increase VLM work and payload size.",
-        "Recommends keeping sampling.frameOverlap at the default 0 unless boundary misses matter, and notes it is set in the UI advanced field NumberInput id=overrideMultiFrame and duplicates frames across adjacent captioning windows when increased.",
-        "Explains that sampling.multiFrame must equal sampling.samplingFrame + sampling.frameOverlap and must stay within the server maximum MULTI_FRAME_COUNT, which defaults to 12 in setup.sh/chart values (with some OVMS paths using 6).",
+        "Recommends increasing sampling.chunkDuration above the saved-settings default of 18 seconds (Balanced preset) to reduce the number of chunks, and identifies the New summary dialog field id=chunkDuration with a 2-600 second range.",
+        "Recommends reducing sampling.samplingFrame from the default 6 (UI label Frames per chunk, field id=sampleFrame, minimum 2) because EVAM receives it as parameters.frame and more frames increase VLM work and payload size.",
+        "Recommends keeping sampling.frameOverlap at the default 0 unless boundary misses matter, and notes it is set in the dialog's Frame overlap field id=overrideMultiFrame and duplicates frames across adjacent captioning windows when increased.",
+        "Explains that sampling.multiFrame, when sent, must equal sampling.samplingFrame + sampling.frameOverlap (it is derived when omitted) and the sum must stay within the server maximum MULTI_FRAME_COUNT, which defaults to 12 in setup.sh/chart values (with some OVMS paths using 6).",
         "Mentions optional audio cost controls: omit audio.audioModel to skip transcription when audio is irrelevant, and/or disable audio.useFullTranscriptSummary or PRODUCE_FINAL_SUMMARY because AUDIO_USE_FULL_TRANSCRIPT_SUMMARY and PRODUCE_FINAL_SUMMARY both default to true and add extra downstream work."
       ]
     },
@@ -22,10 +22,10 @@
       "expected_output": "Recommends quality-oriented tuning changes using the real VSS parameters, and ties each recommendation to concrete compute and latency costs plus the exact configuration location.",
       "files": [],
       "expectations": [
-        "Recommends decreasing sampling.chunkDuration below the default 8 seconds when short events are being missed, and explains that shorter chunks improve temporal precision but create more chunks and more downstream summary work.",
-        "Recommends increasing sampling.samplingFrame above the default 8 through the UI Frame per chunk field or the API field sampling.samplingFrame, and explains that higher frame counts increase ingestion output, image payload size, and VLM latency/cost.",
+        "Recommends decreasing sampling.chunkDuration below the default 18 seconds when short events are being missed, and explains that shorter chunks improve temporal precision but create more chunks and more downstream summary work.",
+        "Recommends increasing sampling.samplingFrame above the default 6 through the UI Frames per chunk field or the API field sampling.samplingFrame, and explains that higher frame counts increase ingestion output, image payload size, and VLM latency/cost.",
         "Recommends adding a small positive sampling.frameOverlap from the default 0 to reduce boundary misses, and explains that overlap repeats frames across adjacent VLM windows, increasing multimodal payload size and latency.",
-        "Explains the multi-frame constraint: sampling.multiFrame is the batch size shown as a read-only UI value computed from samplingFrame + frameOverlap, must equal that sum in POST /summary, and cannot exceed the configured MULTI_FRAME_COUNT maximum (default 12).",
+        "Explains the multi-frame constraint: sampling.multiFrame is the batch size shown as a read-only UI value computed from samplingFrame + frameOverlap, must equal that sum in POST /summary when sent (derived when omitted), and cannot exceed the configured MULTI_FRAME_COUNT maximum (default 12).",
         "Mentions audio-side quality knobs for speech-heavy videos: include audio.audioModel to enable transcript snippets, while noting the added Whisper/audio job latency."
       ]
     },
@@ -36,9 +36,9 @@
       "expected_output": "Shows exactly how to enable audio transcription and full transcript summarization in VSS, with the precise UI controls, API fields, env defaults, and the behavior each switch enables.",
       "files": [],
       "expectations": [
-        "Explains that chunk-level audio transcription is enabled by sending an audio.audioModel value in SummaryPipelineDTO, because transcription only starts when audioModel is present; in the UI this corresponds to the Use Audio Transcription checkbox (id=audiocheckBox) and Audio Models selector (id=audioModelsSelector).",
+        "Explains that chunk-level audio transcription is enabled by sending an audio.audioModel value in SummaryPipelineDTO, because transcription only starts when audioModel is present; in the UI this corresponds to the Transcribe audio switch (id=audiocheckBox) and Audio Models selector (id=audioModelsSelector).",
         "Explains that full transcript summarization for the final summary is controlled separately by audio.useFullTranscriptSummary in the API and the UI checkbox id=useAudioSummaryCheckbox labeled Summarize audio transcript for final summary.",
-        "States the real defaults: the UI audio toggle starts true when audio models are available, the selected audio model defaults to systemConfig.meta.defaultAudioModel, and AUDIO_USE_FULL_TRANSCRIPT_SUMMARY defaults to true when not overridden.",
+        "States the real defaults: the UI audio toggle starts from the saved audioEnabled setting (factory true) when audio models are available, the selected audio model defaults to systemConfig.meta.defaultAudioModel, and AUDIO_USE_FULL_TRANSCRIPT_SUMMARY defaults to true when not overridden.",
         "Names the exact deployment-level locations for the final-summary transcript toggle: env var AUDIO_USE_FULL_TRANSCRIPT_SUMMARY, compose/setup variable PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY, and Helm value pipelinemanager.env.AUDIO_USE_FULL_TRANSCRIPT_SUMMARY.",
         "Notes the dependency on the final summary switch: produceFinalSummary / PRODUCE_FINAL_SUMMARY must remain enabled for the full transcript summary to be used, because the UI forces audio.useFullTranscriptSummary to false when produceFinalSummary is false."
       ]
@@ -64,11 +64,11 @@
       "expected_output": "Explains how chunkDuration should vary by content type, where it is set, and how it affects temporal precision, transcript/window mapping, and latency.",
       "files": [],
       "expectations": [
-        "Identifies sampling.chunkDuration as the per-request API field and UI chunk Duration (secs) NumberInput id=chunkDuration, with UI default 8, UI minimum 2, and no explicit backend maximum.",
+        "Identifies sampling.chunkDuration as the per-request API field and UI Chunk duration (s) field id=chunkDuration, with a saved-settings default of 18 (Balanced), a 2-600 range enforced by saved settings and the dialog, and no range check in POST /summary.",
         "Explains that chunkDuration is sent to EVAM as parameters.chunk_duration and is used for transcript/search time-window mapping.",
         "Recommends longer chunks around 30-60 seconds for slower lecture or conference content to reduce orchestration overhead while accepting broader caption windows.",
         "Recommends shorter chunks around 5-15 seconds for short action-camera or warehouse events to improve temporal precision, while warning this creates more chunks and downstream work.",
-        "Clarifies that chunkDuration can be set per POST /summary request or UI upload rather than as a global env setting, and notes samplingFrame/frameOverlap/multiFrame may need coordinated tuning under the multiFrame invariant."
+        "Clarifies that chunkDuration can be set per POST /summary request or in the New summary dialog, with a deployment-wide default saved via the Settings page (/app/settings) rather than an env setting, and notes samplingFrame/frameOverlap/multiFrame may need coordinated tuning under the multiFrame invariant."
       ]
     },
     {

@@ -58,7 +58,7 @@ The Video Search mode consists of two main functionalities:
 
 To use the application:
 
-1. Upload the videos using the ingestion block or the ingestion APIs exposed by the application.
+1. Upload the videos with **Upload videos** on the **Videos** page of the UI, or with the ingestion APIs exposed by the application.
 
 1. Query the video for specific events using natural language. The application returns a set of videos that match the query.
 
@@ -73,6 +73,7 @@ The Video Summarization mode provides a rich response by using Intel's AI system
 You can develop, customize, and deploy Video Summarization solutions in diverse deployment scenarios with out-of-the-box support for on-premise and edge environments.
 
 The following is the Video Summarization mode UI:
+
 ![Video Summary web interface](./_assets/VideoSumm_Webpage.png)
 
 ### Purpose of Video Summarization
@@ -130,7 +131,7 @@ Choosing which features to use involves balancing accuracy and performance. You 
 3. What are the available compute resources for running the pipeline?
 4. What are the key performance metrics, for example, throughput and latency, that the pipeline needs to achieve?
 
-After configuring the pipeline, you can deploy the application, upload the video to be summarized, set parameters like chunk duration and frame count, and then submit the request. The application updates you on the progress and provides the final summary. The API specification outlines how to access the application’s features.
+After configuring the pipeline, you can deploy the application, upload the video to be summarized, open the **New summary** dialog, pick a preset or set parameters like chunk duration and frame count, and then submit the request. Saved defaults and presets are managed on the UI **Settings** page. The application updates you on the progress and provides the final summary. The API specification outlines how to access the application’s features.
 
 For more information, refer to [Video Summarization](./how-it-works/video-summarization.md).
 
@@ -142,7 +143,7 @@ You can develop, customize, and deploy Video Summarization solutions in diverse 
 
 The following is the Video Search and Summarization mode UI:
 
-![Video Summary web interface](./_assets/VideoSearch_Summary_Webpage.png)
+![Unified Video Search and Summarization web interface](./_assets/VideoSearch_Summary_Webpage.png)
 
 ### Purpose of Video Search and Summarization
 
@@ -207,7 +208,7 @@ Choosing which features to use involves balancing accuracy and performance. You 
 4. What are the key performance metrics, for example, throughput, latency, and search response that the pipeline needs to achieve?
 5. What is the expected volume of the video collection and search query?
 
-After configuring the pipeline, you can deploy the application, upload the video to be searched and summarized, set parameters like chunk duration and frame count, and then submit the request. The application updates you on the progress, provides the final summary, and adds the video to the searchable collection. The API specification outlines how to access the application’s features.
+After configuring the pipeline, you can deploy the application, upload the video to be searched and summarized, open the **New summary** dialog, pick a preset or set parameters like chunk duration and frame count, and then submit the request. Saved defaults and presets are managed on the UI **Settings** page. The application updates you on the progress, provides the final summary, and adds the video to the searchable collection. The API specification outlines how to access the application’s features.
 
 For more information, refer to [Video Search and Summarization](./how-it-works/video-summarization.md).
 

@@ -28,14 +28,22 @@ it hands to an agent is one it has reached itself.
   `vss_get_video_summary_timeline` always returns the timeline.
 - **Summaries use the VSS defaults.** `vss_summarize_video` sends
   `produceFinalSummary: true` and polls until `videoSummaryStatus` is
-  `"complete"`, like the UI. Sampling (8 s chunks, 8 frames, the deployment's
-  overlap), EVAM pipeline (the deployment's) and audio (on, with
-  `meta.defaultAudioModel` when there is one) also match the UI, and each can
-  be overridden; invalid values are rejected before `POST /summary`. With
+  `"complete"`, like the UI. Sampling defaults to 18 s chunks and 6 frames
+  (capped to the deployment's `multiFrame` minus overlap), i.e. the built-in
+  Balanced preset; these stay fixed in the MCP server, whereas the UI's New
+  summary dialog starts from the saved `/app/settings` defaults and presets.
+  Overlap and EVAM pipeline follow `GET /app/config` (which includes saved
+  settings overrides), and audio is on, with `meta.defaultAudioModel` when
+  there is one. Each can be overridden; invalid values are rejected before
+  `POST /summary`. With
   `final_summary=false`, `videoSummaryStatus` ends at `"na"`, so polling keys
   off chunking completion plus a drained `frameSummaryStatus`. Summary-based
   indexing (`vss_index_video`) stays chunk-only without audio. If the wait
   budget runs out, the tool returns a `state_id` for `vss_get_video_summary_timeline`.
+  `"error"` in `chunkingStatus`, `videoChunkingStatus`, or
+  `videoSummaryStatus` is terminal (`summary_error` in `src/projections.py`):
+  the wait stops at once and the result carries `completed=false`,
+  `failed=true`, and the run's redacted `lastError` as `error`.
 - **Searches are persisted.** `vss_search_video` creates a query with
   `POST /search`, as the UI does, then polls `GET /search/{queryId}` until
   `queryStatus` leaves `running` (default budget 60 s, or `wait_seconds`). It
@@ -86,7 +94,8 @@ it hands to an agent is one it has reached itself.
   `vss_get_search` is sent as `minPeakScore`; unlike
   `stream_ids` it filters at retrieval, so the ranked hits are the best ones
   above it. Omitted means the search's saved value, or for a new search the
-  deployment default (`SEARCH_MIN_PEAK_SCORE`, 0 = off). It is saved on
+  deployment default: the saved `searchMinPeakScore` setting
+  (`/app/settings`), falling back to `SEARCH_MIN_PEAK_SCORE` (0 = off). It is saved on
   the query, so every refresh of a watched search is gated by it; the watch
   result echoes it as `min_peak_score`.
 - **Hits locate their best frame.** A hit's `frame` is the search backend's

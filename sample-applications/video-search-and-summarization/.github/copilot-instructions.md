@@ -46,21 +46,30 @@ gateway. Core services (see `docker/compose.*.yaml`):
 
 - **nginx** — gateway/reverse proxy; the only port agents should target.
 - **pipeline-manager** — NestJS orchestrator; owns the `/manager` REST API.
-- **search-ms** — Python "video-search" microservice (embeddings + query).
-- **video-ingestion** — frame extraction / ingestion pipeline.
+- **vss-summary-ui** / **vss-search-ui** / **vss-singleton-ui** — React UI
+  (two containers in Dual UI mode, one otherwise).
+- **video-search** (`search-ms/`) — Python query orchestration and
+  frame-to-video aggregation (search path).
+- **multimodal-dataprep** — ingests uploaded videos and live RTSP cameras into
+  the vector index; **multimodal-embedding-serving** — embedding models;
+  **vector-retriever** — vector similarity search over **vdms-vector-db** or
+  Milvus (`VECTORDB_BACKEND`).
+- **video-ingestion** — frame extraction / ingestion pipeline (summary path).
 - **audio-analyzer** — audio transcription/analysis (summary path).
-- **vllm-cpu-service** / **ovms-service** — model serving (vLLM or OpenVINO
-  Model Server) for VLM/LLM inference.
+- **ovms-service** / **vllm-cpu-service** / **vllm-xpu-service** — model
+  serving (OpenVINO Model Server or vLLM) for VLM/LLM inference.
 - **postgres-service**, **minio-service**, **rabbitmq-service** — metadata DB,
   object storage, and the work queue.
+- **mcp-server** — MCP tool server; **metrics-manager** — optional live
+  CPU/GPU/NPU metrics (`ENABLE_METRICS_MANAGER=true`).
 
 ## Repository Map
 
 | Path | Contents |
 |---|---|
 | `setup.sh` | Deploy/stop/clean entrypoint; composes `docker/compose.*.yaml` by mode. |
-| `build.sh` | Build/push images from source (true source build; see `vss-build`). |
-| `docker/` | Per-concern Compose files (`compose.base`, `.summary`, `.search`, `.vllm`, `.ui`, `.telemetry`, `.gpu_ovms`, `.mcp`). |
+| `Makefile` | Build/push images from source (`make build`, `make build-deps`, `make push`; see `vss-build`). There is no app-root `build.sh`. |
+| `docker/` | Per-concern Compose files (`compose.base`, `.ui`, `.summary`, `.search`, `.search.vdms`, `.search.milvus`, `.ovms`, `.gpu_ovms`, `.npu_ovms`, `.vllm`, `.vllm.xpu`, `.metrics-manager`, `.mcp`). |
 | `config/` | Runtime config; `config/nginx/` holds gateway routing (`nginx.conf`, `dual_ui.conf`, `singleton_ui.conf`). |
 | `pipeline-manager/` | NestJS/TypeScript orchestrator + `/manager` API. |
 | `search-ms/` | Python (Poetry, `^3.11`) video-search microservice. |
@@ -102,12 +111,19 @@ relevant skill, then read that skill's `SKILL.md`.
 | Summarize videos through Pipeline Manager | `vss-summarize-video` |
 | Upload, index, or search videos (text or image) | `vss-search-index` |
 | Run, debug (MCP Inspector) or extend the MCP server | `vss-mcp-integration` |
+| Call the VSS API from code or tests | `vss-api-client` |
+| Verify a deployment end to end (smoke test) | `vss-e2e-smoke` |
+| Tune chunking, frames, audio, or concurrency | `vss-pipeline-config` |
+| Live metrics, traces, or pipeline bottlenecks | `vss-observability` |
+| Change DLStreamer/EVAM ingestion pipelines | `vss-dlstreamer-pipeline` |
+| Add a NestJS module to Pipeline Manager | `vss-add-nest-module` |
+| Pick a VLM for Intel Core Ultra / Arc | `vlm-model-selector` |
 
 ## Skill Loading Rules
 
 - Load only the skill needed for the current request.
 - Use a skill's `references/` files only when its `SKILL.md` points to them.
-- Prefer the repo's real interfaces: `setup.sh`, `build.sh`, Docker Compose,
+- Prefer the repo's real interfaces: `setup.sh`, the `Makefile`, Docker Compose,
   and the Pipeline Manager API at `/manager/...`.
 - Run commands yourself when the harness permits it and relay the result.
 - Probe `GET /manager/health` before API workflows. If the backend is not

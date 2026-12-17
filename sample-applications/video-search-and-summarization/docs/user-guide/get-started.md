@@ -58,7 +58,8 @@ sample-applications/video-search-and-summarization/
 │   ├── compose.vllm.xpu.yaml      # vLLM Intel Arc Pro B-series GPU/XPU backend (experimental)
 │   ├── compose.gpu_ovms.yaml
 │   ├── compose.npu_ovms.yaml
-│   └── compose.metrics-manager.yaml
+│   ├── compose.metrics-manager.yaml
+│   └── compose.mcp.yaml           # MCP tool server (started with every deployment)
 ├── docs/
 │   └── user-guide/                # User guides and tutorials
 ├── pipeline-manager/              # Orchestrates summarization and search pipelines
@@ -70,7 +71,8 @@ sample-applications/video-search-and-summarization/
 ├── scripts/                       # Utility and helper scripts
 ├── data/                          # Default watcher/input data directory
 ├── ov_models/                     # Local model cache/artifacts
-├── build.sh                       # Script for building application images
+├── mcp/                           # MCP tool server source
+├── Makefile                       # Build, push, and test targets for application images
 ├── setup.sh                       # Main setup and deployment script
 └── README.md
 ```
@@ -200,9 +202,11 @@ Before running the application, you need to set several environment variables:
 
 6. **Configure live RTSP stream ingestion (Search and Dual UI mode)**:
 
-   Live camera ingestion is enabled by default in `--search` and
-   `--summary --search` modes. Registered RTSP cameras are decoded
-   continuously, embedded, and indexed for search. Manage them from the
+   Live camera ingestion is always enabled in `--search` and
+   `--summary --search` modes: the setup script sets
+   `UI_LIVE_STREAMS_FEATURE=FEATURE_ON` for these modes, and `FEATURE_OFF` for
+   the others, overriding any value you export. Registered RTSP cameras are
+   decoded continuously, embedded, and indexed for search. Manage them from the
    **Live streams** tab on the **Videos** page (open it with **Videos** in
    the UI's left sidebar).
 
@@ -211,11 +215,8 @@ Before running the application, you need to set several environment variables:
    summaries rather than video frame embeddings.
 
       ```bash
-      # Set to FEATURE_OFF to hide the Live streams tab on the Videos page.
-      export UI_LIVE_STREAMS_FEATURE=FEATURE_ON
-
       # Hours of live footage and embeddings to retain. 0 keeps everything,
-      # which grows the index without bound.
+      # which grows the index without bound. Paused cameras are pruned too.
       export LIVE_RETENTION_HOURS=24
 
       # Minutes between retention sweeps when retention is enabled.

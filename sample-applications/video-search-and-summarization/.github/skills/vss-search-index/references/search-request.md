@@ -20,13 +20,16 @@ Source: `pipeline-manager/src/search/models/*` (`SearchQueryDTO`,
     "start": "2025-01-01T00:00:00Z",// absolute: ISO-8601 start
     "end":   "2025-12-31T23:59:59Z" // absolute: ISO-8601 end
   },
-  "minPeakScore": 0.2               // optional: 0..1, 0 = off; default SEARCH_MIN_PEAK_SCORE
+  "minPeakScore": 0.2               // optional: 0..1, 0 = off; default saved searchMinPeakScore, else SEARCH_MIN_PEAK_SCORE
 }
 ```
 
 `minPeakScore` drops frames scoring below it in the Vector Retriever, before
 aggregation, so every result's peak score is at least that value. Values
-outside `[0, 1]` return `400`. `POST /manager/search` saves it with the query;
+outside `[0, 1]` return `400`. When omitted, the saved `searchMinPeakScore`
+setting (`/manager/app/settings`) applies, falling back to
+`SEARCH_MIN_PEAK_SCORE`; `GET /manager/search/config` returns the effective
+`minPeakScoreDefault`. `POST /manager/search` saves it with the query;
 `POST /manager/search/{id}/refetch` accepts `{"minPeakScore": n}` to replace
 it.
 

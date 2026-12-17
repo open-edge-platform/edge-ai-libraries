@@ -40,11 +40,11 @@ The Pipeline Manager is the primary API for interacting with the application. It
 | Category | Endpoints | Description |
 | -------- | --------- | ----------- |
 | **Health** | `GET /health` | Service health status |
-| **App** | `GET /app/config`, `GET /app/features` | System configuration and feature flags |
+| **App** | `GET /app/config`, `GET /app/features`, `GET /app/models`, `GET /app/settings`, `PUT /app/settings`, `DELETE /app/settings`, `GET /app/settings/presets`, `POST /app/settings/presets`, `DELETE /app/settings/presets/{presetId}` | System configuration, feature flags, deployed models (read-only), saved defaults for new runs and summary presets. `GET /app/config` reflects the saved settings. |
 | **Pipeline** | `GET /pipeline/frames`, `GET /pipeline/evam` | Frame and EVAM pipeline status |
 | **Audio** | `GET /audio/models` | Available audio transcription models |
-| **Tags** | `GET /tags`, `DELETE /tags/{tagId}` | Tag management |
-| **Video** | `POST /videos`, `GET /videos`, `GET /videos/{videoId}`, `PATCH /videos/{videoId}`, `DELETE /videos/{videoId}`, `POST /videos/{videoId}/copy`, `POST /videos/search-embeddings/{videoId}` | Video upload, listing, editing, deletion and embedding creation |
+| **Tags** | `GET /tags`, `DELETE /tags/{tag}` | Tag list for upload and search filters; delete takes a tag name from `GET /tags` (URL-encoded) |
+| **Video** | `POST /videos`, `GET /videos`, `GET /videos/{videoId}`, `PATCH /videos/{videoId}`, `DELETE /videos/{videoId}`, `POST /videos/{videoId}/copy`, `POST /videos/search-embeddings/{videoId}`, `POST /videos/search-embeddings-batch`, `GET /videos/search-embeddings-jobs/{jobId}` | Video upload, listing, editing, deletion and embedding creation (single or batch) |
 | **Search** | `POST /search`, `GET /search`, `POST /search/query`, `GET /search/{queryId}`, `DELETE /search/{queryId}`, `POST /search/{queryId}/refetch`, `PATCH /search/{queryId}/watch`, `GET /search/watched`, `GET /search/refresh-config`, `GET /search/config`, `POST /search/images`, `DELETE /search/images/{imageId}` | Search query management and execution; query-image upload for search-by-image. `GET /search/refresh-config` returns the effective auto-refresh settings applied to watched queries; `GET /search/config` returns search defaults such as `minPeakScoreDefault`. |
 | **Frames** | `GET /frames` | One stored frame (whole, or cropped to a detected object) located by a search hit's `best_frame_info`; raw JPEG, or base64 JSON with `format=json` (search deployments only) |
 | **Live Streams** | `POST /streams`, `POST /streams/batch`, `GET /streams`, `GET /streams/{streamId}`, `PATCH /streams/{streamId}`, `DELETE /streams/{streamId}`, `DELETE /streams` | RTSP camera registration and lifecycle (search deployments only) |
@@ -62,6 +62,67 @@ The Pipeline Manager is the primary API for interacting with the application. It
 > When accessing the Pipeline Manager through nginx, all paths are prefixed with `/manager/` (for example, `GET /manager/health`).
 
 For full request/response schemas, refer to the interactive docs or the OpenAPI spec.
+
+## Settings and Presets
+
+`/app/settings` holds deployment-wide defaults for new summary and search
+runs. `GET /app/settings` returns `values` (the effective defaults),
+`factory` (from the environment and prompt templates), `overrides` (only the
+saved values that differ from `factory`), `updatedAt` and `limits`.
+
+| Key | Type and limits | Applied by |
+| --- | --------------- | ---------- |
+| `chunkDuration` | integer, 2 to 600 seconds | UI default for new summaries |
+| `samplingFrame` | integer, 2 to `limits.multiFrame` | UI default for new summaries |
+| `frameOverlap` | integer, 0 to `limits.multiFrame - 1` | `POST /summary` when `sampling.frameOverlap` is omitted |
+| `evamPipeline` | `object_detection` or `video_ingestion` | `POST /summary` when `evam.evamPipeline` is omitted; `GET /app/config` and the UI |
+| `produceFinalSummary`, `audioUseFullTranscriptSummary` | boolean | `POST /summary` when omitted |
+| `audioEnabled` | boolean | UI default for new summaries |
+| `framePrompt`, `summaryMapPrompt`, `summaryReducePrompt`, `summarySinglePrompt`, `audioSummaryMapPrompt`, `audioSummaryReducePrompt`, `audioSummarySinglePrompt` | non-empty text, at most 20000 characters | `POST /summary` when the prompt is omitted or empty |
+| `searchMaxResults` | integer, 1 to 20 | UI default |
+| `searchMinPeakScore` | number, 0 to 1 | Searches that set no `minPeakScore`; `GET /search/config` |
+| `searchAutoRefresh` | boolean | Watched-query auto refresh; `GET /search/refresh-config` |
+
+- `samplingFrame + frameOverlap` must not exceed `limits.multiFrame`
+  (`MULTI_FRAME_COUNT`, or 12 when that is not a positive integer).
+- `PUT /app/settings` replaces all overrides. Send every value to keep:
+  omitted keys revert to the factory default. Unknown keys, wrong types and
+  out-of-range values return `400`.
+- `DELETE /app/settings` clears all overrides.
+- `GET /app/config` returns the summary defaults with the saved settings
+  applied. In `POST /summary`, an omitted prompt, `sampling.frameOverlap`,
+  `evam.evamPipeline`, `produceFinalSummary` or
+  `audio.useFullTranscriptSummary` falls back to the saved setting, then to
+  the deployment default. `sampling.multiFrame` is
+  optional and defaults to `samplingFrame + frameOverlap`.
+
+```bash
+curl -s -X PUT "$BASE/app/settings" -H 'Content-Type: application/json' \
+  -d '{"frameOverlap": 2, "searchMinPeakScore": 0.2}'
+```
+
+`GET /app/settings/presets` lists the built-in presets, then saved custom
+presets. Each preset sets `chunkDuration`, `samplingFrame`, `frameOverlap`
+and `evamPipeline`:
+
+| ID | Name | `chunkDuration` | `samplingFrame` | `frameOverlap` | `evamPipeline` |
+| -- | ---- | --------------- | --------------- | -------------- | -------------- |
+| `builtin-faster` | Faster | 30 | 5 | 0 | `video_ingestion` |
+| `builtin-balanced` | Balanced | 18 | 6 | 0 | `object_detection` |
+| `builtin-detail` | Detailed | 6 | 6 | 0 | `object_detection` |
+
+Built-in `samplingFrame` is clamped so `samplingFrame + frameOverlap` fits the
+deployment's `multiFrame`. `POST /app/settings/presets` saves a custom preset
+(`201`); all five fields (`name` plus the four values) are required and
+validated with the settings limits. The name is trimmed, 1 to 60 characters,
+and must not match an existing preset name (case insensitive, built-ins
+included). At most 50 custom presets can be saved.
+`DELETE /app/settings/presets/{presetId}` returns `204`, `400` for a built-in
+preset and `404` for an unknown ID.
+
+`GET /app/models` lists the models the deployment runs, as
+`{ "role", "model", "device" }` entries: `captioning`, `summarization` and
+`detection` in summary deployments, `embedding` in search deployments.
 
 ## Video Embedding Status
 
@@ -125,9 +186,13 @@ instead.
 - New tags are added to the list returned by `GET /tags`. A tag removed from
   the video leaves that list once no other video and no live stream uses it.
   If the live-stream list cannot be read at that moment, the tag is kept;
-  remove it later with `DELETE /tags/{tagId}`.
-- A tag change returns `409` while the video is being indexed or summarized.
-  A rename is always allowed.
+  remove it later with `DELETE /tags/{tag}`, passing the URL-encoded name
+  from `GET /tags` (`404` if no such tag).
+- In search deployments, a tag change returns `409` while the video is being
+  indexed or summarized.
+- A rename is always allowed. Summaries whose title still matches the old
+  name (with or without its file extension) are retitled to the new name;
+  custom titles are kept.
 
 `DELETE /videos/{videoId}` removes the stored file, its search embeddings, its
 summaries and the video record. Its tags leave the `GET /tags` list unless
@@ -141,7 +206,7 @@ without a reload:
 | Event | Payload | Sent when |
 | ----- | ------- | --------- |
 | `videos:sync` | `{ "videoId": "...", "action": "updated" \| "deleted" }` | A video was edited or deleted |
-| `tags:sync` | none | Tags were added to or removed from the `GET /tags` list (uploads, copies, live-stream changes, video edits and deletes, `DELETE /tags/{tagId}`) |
+| `tags:sync` | none | Tags were added to or removed from the `GET /tags` list (uploads, copies, live-stream changes, video edits and deletes, `DELETE /tags/{tag}`) |
 
 ## Filtering Search Results by Minimum Peak Score
 
@@ -155,7 +220,7 @@ filter rather than what remains of an unfiltered top N.
 
 | Value | Behavior |
 | ----- | -------- |
-| omitted | The query's saved value (refetch and watch), otherwise the deployment default `SEARCH_MIN_PEAK_SCORE` |
+| omitted | The query's saved value (refetch and watch), otherwise the default: the saved `searchMinPeakScore` setting (`/app/settings`), falling back to `SEARCH_MIN_PEAK_SCORE` |
 | `0` | Filter off (the default) |
 | `0` < value ≤ `1` | Only frames scoring at least `value` are ranked; outside `[0, 1]` returns `400` |
 
@@ -167,7 +232,7 @@ watch while turning it on, send the threshold with the toggle:
 When the value differs from the saved one, it is saved and the query re-runs
 in the background, so its stored results match the new threshold straight
 away; omit `minPeakScore` to keep the saved value. `GET /search/config` returns `{ "minPeakScoreDefault": <number> }` so
-clients can show the deployment default.
+clients can show the current default.
 
 ```bash
 curl -s -X POST "$BASE/search" -H 'Content-Type: application/json' \

@@ -1076,8 +1076,11 @@ List registered streams with their state and ingestion counters.
 ### `GET /media/streams/{stream_id}`
 
 Return one stream, including `stats` (frames processed, embeddings created,
-segments stored, reconnect count, uptime, last frame time) and
-`last_error`.
+embeddings retained, segments stored, reconnect count, uptime, last frame time)
+and `last_error`. `embeddings_created` is a lifetime counter, while
+`embeddings_retained` is the number of the stream's vectors currently indexed
+after retention pruning (`null` until it has been reconciled with the vector
+store).
 
 - 200 OK / 404 Not Found.
 
