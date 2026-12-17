@@ -433,11 +433,13 @@ a version mismatch cannot pass. Preserve the workflow URL and uploaded
 upgrade PR. Passing acceptance is not a security review or a guarantee for
 other models, hardware or deployments.
 
-The separate upgrade workflow discovers only the latest stable release. PR
-validation runs that latest candidate without write permissions. A push to
-`main`, the weekly schedule, or manual dispatch runs the same acceptance; only
-a successful latest-candidate run on `main` can commit the version/checksum pin
-and create an upgrade PR. The workflow does not replay historical releases.
+The separate upgrade workflow targets the stable release `v0.1.12`, pinned in
+`hosted-openshell-report.mjs`. It does not discover later releases automatically;
+maintainers must update the target pin to test a newer release. PR validation
+runs the pinned candidate without write permissions. A push to `main`, the
+weekly schedule, or manual dispatch runs the same acceptance; only a successful
+candidate run on `main` can commit the version/checksum pin and create an
+upgrade PR.
 If `main` advances during validation, unrelated changes are tolerated and the
 upgrade branch uses the newer base. Changes to AHI or its OpenShell workflows,
 divergent history, or incomplete comparison results dispatch a fresh workflow
@@ -472,7 +474,7 @@ Retain evidence of repeated unattended passing runs, including a cold run (this
 workflow currently restores no caches), and confirm a deliberate acceptance
 failure prevents success. The separate candidate-version runs in #4219
 from the initial implementation remain historical evidence; the current
-workflow validates the latest stable release only.
+workflow validates only its pinned stable release.
 The reporter's offline tests exercise failure, missing/truncated TAP, skipped
 cases, missing receipts and failed executable launch. They do not replace a
 negative live run. Add merge requirements only after this qualification;

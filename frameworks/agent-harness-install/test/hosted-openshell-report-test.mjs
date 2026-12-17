@@ -60,37 +60,41 @@ test("GitHub discovery supports tokenless reads and reports HTTP and write-token
   }
 });
 
-test("release discovery selects a newer stable version and hashes its immutable installer", async () => {
+test("release discovery selects the pinned stable version and hashes its immutable installer", async () => {
   const source = 'HARNESS_OPENSHELL_VERSION="0.1.5"\nHARNESS_OPENSHELL_INSTALL_SHA256="old"\n';
   const calls = [];
   const result = await discoverOpenShellRelease(source, {
     getJson: async url => {
       calls.push(url);
-      return url.endsWith("/latest") ? {tag_name: "v0.1.10", draft: false, prerelease: false} : {sha: "a".repeat(40)};
+      return url.endsWith("/releases/tags/v0.1.12") ? {tag_name: "v0.1.12", draft: false, prerelease: false} : {sha: "a".repeat(40)};
     },
     getBytes: async url => { calls.push(url); return Buffer.from("installer"); }
   });
   assert.equal(result.available, true);
-  assert.equal(result.version, "0.1.10");
+  assert.equal(result.version, "0.1.12");
   assert.equal(result.releaseCommit, "a".repeat(40));
   assert.match(result.checksum, /^[a-f0-9]{64}$/);
+  assert.equal(calls[0], "/repos/ai-openshell/openshell/releases/tags/v0.1.12");
   assert.equal(calls[2], `https://raw.githubusercontent.com/ai-openshell/openshell/${"a".repeat(40)}/install.sh`);
   const installer = fs.readFileSync(new URL("../scripts/lib/openshell.sh", import.meta.url), "utf8");
   assert.match(installer, /https:\/\/raw\.githubusercontent\.com\/ai-openshell\/openshell\/v\$\{HARNESS_OPENSHELL_VERSION\}\/install\.sh/);
 });
 
-test("release discovery skips current and older versions and rejects unsafe releases", async () => {
-  const source = 'HARNESS_OPENSHELL_VERSION="0.1.5"\nHARNESS_OPENSHELL_INSTALL_SHA256="old"\n';
-  const run = release => discoverOpenShellRelease(source, {
+test("release discovery skips current and newer installed versions and rejects unsafe releases", async () => {
+  const source = version => `HARNESS_OPENSHELL_VERSION="${version}"\nHARNESS_OPENSHELL_INSTALL_SHA256="old"\n`;
+  const run = (version, release) => discoverOpenShellRelease(source(version), {
     getJson: async () => release,
     getBytes: async () => assert.fail("Installer must not be fetched")
   });
-  for (const tag_name of ["v0.1.5", "v0.1.4"]) assert.equal((await run({tag_name, draft: false, prerelease: false})).available, false);
+  for (const version of ["0.1.12", "0.1.13", "0.2.0"])
+    assert.equal((await run(version, {tag_name: "v0.1.12", draft: false, prerelease: false})).available, false);
   for (const release of [
-    {tag_name: "v0.2.0-rc.1", draft: false, prerelease: false},
-    {tag_name: "v0.2.0", draft: false, prerelease: true},
-    {tag_name: "v0.2.0\nINJECTED=1", draft: false, prerelease: false}
-  ]) await assert.rejects(run(release));
+    {tag_name: "v0.1.12-rc.1", draft: false, prerelease: false},
+    {tag_name: "v0.1.12", draft: false, prerelease: true},
+    {tag_name: "v0.1.12", draft: true, prerelease: false},
+    {tag_name: "v0.1.13", draft: false, prerelease: false},
+    {tag_name: "v0.1.12\nINJECTED=1", draft: false, prerelease: false}
+  ]) await assert.rejects(run("0.1.5", release));
 });
 
 function upgradeFixture() {

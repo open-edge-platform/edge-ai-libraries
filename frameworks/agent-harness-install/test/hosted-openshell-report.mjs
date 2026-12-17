@@ -10,6 +10,7 @@ import {validateRuntimeTap} from "./tap-summary.mjs";
 
 export const stages = ["preflight", "prepare", "integration", "uninstall"];
 const MAX_STALE_ACCEPTANCE_RETRIES = 2;
+const OPENSHELL_UPGRADE_RELEASE_TAG = "v0.1.12";
 
 function staleAcceptanceError(message) {
   const error = Error(message);
@@ -50,9 +51,9 @@ export async function discoverOpenShellRelease(source, {getJson, getBytes}) {
     return {numbers: match.slice(1, 4).map(BigInt), prerelease: match[4]};
   };
   const current = parseVersion(pins[0][1]);
-  const release = await getJson("/repos/ai-openshell/openshell/releases/latest");
-  if (release.draft !== false || release.prerelease !== false || typeof release.tag_name !== "string" || !release.tag_name.startsWith("v"))
-    throw Error("Expected a published stable OpenShell release tag");
+  const release = await getJson(`/repos/ai-openshell/openshell/releases/tags/${OPENSHELL_UPGRADE_RELEASE_TAG}`);
+  if (release.draft !== false || release.prerelease !== false || release.tag_name !== OPENSHELL_UPGRADE_RELEASE_TAG)
+    throw Error("Expected the pinned published stable OpenShell release tag");
   const version = release.tag_name.slice(1);
   const candidate = parseVersion(version);
   if (candidate.prerelease) throw Error("Expected a stable OpenShell release");

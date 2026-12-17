@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   discovery:
-    name: Discover OpenShell candidates
+    name: Discover pinned OpenShell candidate
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -49,7 +49,7 @@ jobs:
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: 24.21.0
-      - name: Discover and hash release installers
+      - name: Discover and hash pinned release installer
         id: releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,7 +59,7 @@ jobs:
             frameworks/agent-harness-install/scripts/lib/openshell.sh
 
   acceptance:
-    name: Latest OpenShell candidate ${{ needs.discovery.outputs.version }}
+    name: OpenShell candidate ${{ needs.discovery.outputs.version }}
     needs: discovery
     if: needs.discovery.outputs.available == 'true'
     permissions:
