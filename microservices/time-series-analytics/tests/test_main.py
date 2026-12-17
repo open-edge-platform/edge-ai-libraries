@@ -8,6 +8,7 @@ import io
 import json
 import sys
 import tarfile
+import threading
 import pytest
 from unittest import mock
 from fastapi.testclient import TestClient
@@ -138,7 +139,7 @@ def test_receive_data_preserves_core_client_error(monkeypatch):
 def test_receive_line_protocol_forwards_to_core(monkeypatch):
     backend = mock.Mock()
     backend.database = "datain"
-    backend.write_line_protocol.side_effect = lambda *args, **kwargs: assert_condition(main.config_lock.locked())
+    backend.write_line_protocol.side_effect = lambda *args, **kwargs: assert_condition(not main.config_lock.locked())
     monkeypatch.setattr(main, "get_influxdb3_backend", lambda: backend)
     line = "wind-turbine-data,source=test wind_speed=8.83 1718000000000000000"
 
@@ -155,6 +156,86 @@ def test_receive_line_protocol_forwards_to_core(monkeypatch):
         accept_partial=True,
         no_sync=True,
     )
+
+
+def test_concurrent_writes_drain_before_configuration(monkeypatch):
+    backend = mock.Mock()
+    backend.database = "datain"
+    monkeypatch.setattr(main, "get_influxdb3_backend", lambda: backend)
+    both_writes_started = threading.Event()
+    release_writes = threading.Event()
+    configure_started = threading.Event()
+    release_configuration = threading.Event()
+    write_count = 0
+    write_count_lock = threading.Lock()
+    thread_errors = []
+
+    def block_write(*args, **kwargs):
+        nonlocal write_count
+        with write_count_lock:
+            write_count += 1
+            if write_count == 2:
+                both_writes_started.set()
+        if not release_writes.wait(timeout=5):
+            raise AssertionError("Timed out waiting to release concurrent writes")
+
+    def block_configuration(*args, **kwargs):
+        configure_started.set()
+        if not release_configuration.wait(timeout=5):
+            raise AssertionError("Timed out waiting to release configuration")
+
+    backend.write_line_protocol.side_effect = block_write
+    backend.configure_plugin.side_effect = block_configuration
+
+    def write():
+        try:
+            main._write_line_protocol_when_ready("sensor temperature=20i", database="datain")
+        except Exception as error:
+            thread_errors.append(error)
+
+    def configure():
+        try:
+            main.apply_configuration({"plugin": {"name": "replacement"}})
+        except Exception as error:
+            thread_errors.append(error)
+
+    write_threads = [threading.Thread(target=write) for _ in range(2)]
+    configuration_thread = threading.Thread(target=configure)
+    try:
+        for thread in write_threads:
+            thread.start()
+        assert_condition(both_writes_started.wait(timeout=3), "Writes did not overlap")
+
+        configuration_thread.start()
+        with main.write_condition:
+            reconfiguration_started = main.write_condition.wait_for(
+                lambda: not main.processing_ready,
+                timeout=3,
+            )
+        assert_condition(reconfiguration_started, "Configuration did not stop write admission")
+        assert_condition(not configure_started.is_set(), "Configuration started before writes drained")
+        with pytest.raises(main.HTTPException) as error:
+            main._write_line_protocol_when_ready("sensor temperature=21i", database="datain")
+        assert_condition(error.value.status_code == 503)
+
+        release_writes.set()
+        assert_condition(configure_started.wait(timeout=3), "Configuration did not start after writes drained")
+        with pytest.raises(main.HTTPException) as error:
+            main._write_line_protocol_when_ready("sensor temperature=22i", database="datain")
+        assert_condition(error.value.status_code == 503)
+        release_configuration.set()
+    finally:
+        release_writes.set()
+        release_configuration.set()
+        for thread in write_threads:
+            thread.join(timeout=5)
+        if configuration_thread.ident is not None:
+            configuration_thread.join(timeout=5)
+
+    assert_condition(not any(thread.is_alive() for thread in write_threads), "Write threads did not finish")
+    assert_condition(not configuration_thread.is_alive(), "Configuration thread did not finish")
+    assert_condition(not thread_errors, str(thread_errors))
+    assert_condition(main.processing_ready is True)
 
 
 @pytest.mark.asyncio

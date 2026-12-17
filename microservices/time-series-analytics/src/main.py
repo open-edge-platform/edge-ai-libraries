@@ -75,6 +75,8 @@ OPCUA_SEND_ALERT = None
 influxdb3_backend = None
 processing_ready = False
 config_lock = threading.Lock()
+write_condition = threading.Condition()
+in_flight_writes = 0
 CONFIG_FILE_PATH = Path(os.getenv("TSAM_CONFIG_FILE", "/var/lib/influxdb3/data/tsam-config.json"))
 
 
@@ -161,20 +163,37 @@ def check_plugin_package(service_config, dir_name):
     return True
 
 
-def restart_influxdb3():
+def _pause_writes_and_wait():
     global processing_ready
+    with write_condition:
+        processing_ready = False
+        while in_flight_writes:
+            write_condition.wait()
+
+
+def _set_processing_ready(ready):
+    global processing_ready
+    with write_condition:
+        processing_ready = ready
+        write_condition.notify_all()
+
+
+def restart_influxdb3():
     with config_lock:
         if not config:
             return None
+        _pause_writes_and_wait()
+        ready = False
         try:
-            processing_ready = False
             result = get_influxdb3_backend().configure_plugin(config, os.getenv("SAMPLE_APP"))
         except InfluxDB3Error:
-            processing_ready = False
             logger.exception("Failed to configure InfluxDB 3 processing trigger")
             raise
-        processing_ready = True
-        return result
+        else:
+            ready = True
+            return result
+        finally:
+            _set_processing_ready(ready)
 
 
 def store_config(config_data):
@@ -188,34 +207,37 @@ def store_config(config_data):
 
 
 def apply_configuration(config_data):
-    global processing_ready
     with config_lock:
         previous_config = copy.deepcopy(config)
         previous_file = CONFIG_FILE_PATH.read_bytes() if CONFIG_FILE_PATH.is_file() else None
-        processing_ready = False
+        _pause_writes_and_wait()
+        ready = False
         try:
-            store_config(config_data)
-            get_influxdb3_backend().configure_plugin(
-                config_data,
-                os.getenv("SAMPLE_APP"),
-                previous_config=previous_config,
-            )
-        except Exception:
-            if previous_file is None:
-                CONFIG_FILE_PATH.unlink(missing_ok=True)
-            else:
-                restore_path = CONFIG_FILE_PATH.with_name(CONFIG_FILE_PATH.name + ".restore")
-                restore_path.write_bytes(previous_file)
-                os.replace(restore_path, CONFIG_FILE_PATH)
-            processing_ready = False
-            raise
-        config.clear()
-        config.update(copy.deepcopy(config_data))
-        processing_ready = True
+            try:
+                store_config(config_data)
+                get_influxdb3_backend().configure_plugin(
+                    config_data,
+                    os.getenv("SAMPLE_APP"),
+                    previous_config=previous_config,
+                )
+            except Exception:
+                if previous_file is None:
+                    CONFIG_FILE_PATH.unlink(missing_ok=True)
+                else:
+                    restore_path = CONFIG_FILE_PATH.with_name(CONFIG_FILE_PATH.name + ".restore")
+                    restore_path.write_bytes(previous_file)
+                    os.replace(restore_path, CONFIG_FILE_PATH)
+                raise
+            config.clear()
+            config.update(copy.deepcopy(config_data))
+            ready = True
+        finally:
+            _set_processing_ready(ready)
 
 
 def _write_line_protocol_when_ready(line_protocol, **write_options):
-    with config_lock:
+    global in_flight_writes
+    with write_condition:
         if not processing_ready:
             raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
         backend = get_influxdb3_backend()
@@ -225,7 +247,14 @@ def _write_line_protocol_when_ready(line_protocol, **write_options):
                 status_code=400,
                 detail=f"Writes are only accepted for database '{backend.database}'",
             )
+        in_flight_writes += 1
+    try:
         return backend.write_line_protocol(line_protocol, **write_options)
+    finally:
+        with write_condition:
+            in_flight_writes -= 1
+            if not in_flight_writes:
+                write_condition.notify_all()
 
 
 @app.on_event("startup")
