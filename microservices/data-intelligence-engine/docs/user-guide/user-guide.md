@@ -1,7 +1,7 @@
 # Data Intelligence Engine User Guide
 
 This guide explains the engine's data model, processing pipeline, runtime state,
-configuration, and console. [Get started](get-start.md) takes a clean machine
+configuration, and console. [Get started](get-started.md) takes a clean machine
 from building the image to a first retrieval. For routes and payload
 examples, see the [API reference](api.md).
 
