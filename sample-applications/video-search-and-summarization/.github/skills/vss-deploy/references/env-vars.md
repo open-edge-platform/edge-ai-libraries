@@ -69,7 +69,7 @@ model-download cannot fetch them.
 |---|---|---|
 | `MODEL_DOWNLOAD_IMAGE` | `intel/model-download:${MODEL_DOWNLOAD_TAG:-mcp-rc}` | Full image reference for the transient model-download service. |
 | `MODEL_DOWNLOAD_TAG` | `mcp-rc` | Fallback tag when `MODEL_DOWNLOAD_IMAGE` is unset. |
-| `MODEL_DOWNLOAD_OVMS_TAG` | `v2026.4.1` | OVMS release used by the OpenVINO export plugin. |
+| `MODEL_DOWNLOAD_OVMS_TAG` | `v2026.5.1` | OVMS release used by the OpenVINO export plugin. |
 | `MODEL_DOWNLOAD_HOST_PORT` | `8640` | Loopback-only REST port while setup downloads models. |
 | `MODEL_DOWNLOAD_JOB_TIMEOUT` | `5400` | Per-job timeout in seconds; `0` disables the wall-clock limit. |
 | `OVMS_MS_DOWNLOAD_PATH` | `ovms` | Subdirectory under `ov_models/` containing `config.json` and `openvino_models/`. |
@@ -102,12 +102,14 @@ written to `ov_models/model-download-*.log`.
 
 ## Summarization backend and model controls
 
+Derived settings: `setup.sh` works out these from other settings: `PM_VLM_CONCURRENT`, `PM_LLM_CONCURRENT`, `PM_MULTI_FRAME_COUNT`, the `PM_*_MAX_COMPLETION_TOKENS` limits, `PM_LLM_MAX_CONTEXT_LENGTH`, `LLM_TARGET_DEVICE`, the `*_COMPRESSION_WEIGHT_FORMAT` variables, `VSS_IP`, `PM_PUBLIC_BASE_URL`, `SDK_USE_OPENVINO`, `DATAPREP_EMBEDDING_DEVICE`, `EMBEDDING_USE_OV` and `VIDEO_FRAME_BATCH_SIZE`. A non-empty value in the environment is kept as an override; an empty or unset value is derived. The resolved values reach Compose through the generated `docker/.derived.env` (passed as `--env-file`) instead of the shell. When `setup.sh` finishes, each of these variables is restored to the user's own value or unset, so a later run in the same shell derives them again (for example after switching `VLM_TARGET_DEVICE` from `CPU` to `GPU`). To run a Compose command by hand with the same values, add the `--env-file` arguments shown in the `Running Docker command` line. A shell that ran an older `setup.sh` may still export the old derived values; `unset` them or open a new terminal.
+
 | Variable | Default | What it controls |
 |---|---|---|
-| `ENABLE_VLLM` | `false` | When `true`, `setup.sh` uses `compose.vllm.yaml`, profile `vllm`, sets `USE_VLLM=CONFIG_ON`, and ignores a separate OVMS LLM model. |
-| `USE_VLLM` | `CONFIG_OFF` unless vLLM enabled | Passed to `pipeline-manager`. |
+| `ENABLE_VLLM` | `false` | When `true`, `setup.sh` uses `compose.vllm.yaml` (which sets `USE_VLLM=CONFIG_ON`), profile `vllm`, and ignores a separate OVMS LLM model. |
+| `USE_VLLM` | `CONFIG_OFF` unless vLLM enabled | Set by the Compose files for `pipeline-manager`; not a user setting. |
 | `VLM_TARGET_DEVICE` | `CPU` | OVMS VLM target: CPU, GPU or HETERO forms. NPU is not supported for the VLM (one image per request). If contains `GPU`, setup adds `compose.gpu_ovms.yaml`. |
-| `LLM_TARGET_DEVICE` | `CPU` | OVMS final-summary LLM target; if contains `GPU`, setup adds `compose.gpu_ovms.yaml`. |
+| `LLM_TARGET_DEVICE` | `VLM_TARGET_DEVICE` when `OVMS_LLM_MODEL_NAME` is unset, else `CPU` | OVMS final-summary LLM target; if contains `GPU`, setup adds `compose.gpu_ovms.yaml`. |
 | `VLM_COMPRESSION_WEIGHT_FORMAT` | auto: `int8` for CPU, `int4` for GPU | OVMS export weight format for VLM unless overridden. Ignored for pre-converted `OpenVINO/*-<fmt>-ov` repos. |
 | `LLM_COMPRESSION_WEIGHT_FORMAT` | auto: `int8` for CPU, `int4` for GPU/NPU | OVMS export weight format for LLM unless overridden. |
 | `OVMS_CACHE_SIZE_GB` | dynamic | Overrides computed OVMS KV cache size; must be a positive integer. |
@@ -118,9 +120,12 @@ written to `ov_models/model-download-*.log`.
 | `PM_SUMMARIZATION_MAX_COMPLETION_TOKENS` | `4000`; `OVMS_NPU_MIN_RESPONSE_LEN` when unset and the OVMS LLM is on NPU | Pipeline manager final-summary max completion tokens. |
 | `PM_CAPTIONING_MAX_COMPLETION_TOKENS` | `1024`, changed to `256` in defaulted vLLM mode | Captioning token limit. |
 | `PM_LLM_MAX_CONTEXT_LENGTH` | `90000`; `(OVMS_NPU_MAX_PROMPT_LEN - 256) * 2` when unset and the OVMS LLM is on NPU | Pipeline manager LLM prompt budget in characters. |
-| `PM_LLM_CONCURRENT` | `2` (OVMS on any device); `1` for vLLM/vLLM-XPU | LLM request concurrency. |
-| `PM_VLM_CONCURRENT` | `4` (OVMS on any device); `1` for vLLM/vLLM-XPU | VLM request concurrency. |
-| `PM_MULTI_FRAME_COUNT` | `12`, may reduce to `6` for non-CPU OVMS VLM | Multi-frame captioning count. |
+| `PM_LLM_CONCURRENT` | OVMS: `1` when the LLM is on CPU or NPU, else `2`; `1` for vLLM/vLLM-XPU | LLM request concurrency. Shared VLM/LLM models use the VLM limit. |
+| `PM_VLM_CONCURRENT` | OVMS: `2` for a CPU VLM, `8` for GPU/HETERO GPU, else `4`; `1` for vLLM/vLLM-XPU | VLM request concurrency. |
+| `PM_INGEST_CONCURRENT` | `2` | Summaries ingesting at once; later requests wait in a queue with a position. |
+| `PM_QUEUE_POLICY` | `fair` | Caption scheduling across summaries: `fair` (round-robin) or `fifo` (oldest request first). |
+| `PM_INFERENCE_MAX_RETRIES` | `3` | Retries, with backoff, for a failed caption, summary, or ingestion start before it is marked failed. |
+| `PM_MULTI_FRAME_COUNT` | `12`; `6` when unset and the OVMS VLM is not on CPU | Multi-frame captioning count. |
 | `PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY` | `true` in compose | Enables full-transcript summary injection by default. |
 | `PM_PRODUCE_FINAL_SUMMARY` | `true` | Whether Pipeline Manager produces final summary. |
 | `PM_PUBLIC_BASE_URL` | `http://$HOST_IP:$APP_HOST_PORT` (set by `setup.sh`) | Externally reachable gateway URL used in links Pipeline Manager returns, such as `POST /search/images` `imageUrl`. If empty, it is derived from request `Host`/`X-Forwarded-*` headers. |

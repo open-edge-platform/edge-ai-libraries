@@ -264,8 +264,8 @@ For OVMS (no vLLM toggle), `setup.sh` adds `docker/compose.ovms.yaml`, which
 makes a healthy `ovms-service` a required dependency of `pipeline-manager`, so
 startup fails instead of continuing without a model server.
 For OVMS GPU, `setup.sh` also adds
-`docker/compose.gpu_ovms.yaml` and switches `ovms-service` to
-`openvino/model_server:2026.5.0-gpu`.
+`docker/compose.gpu_ovms.yaml`, which mounts the GPU and NPU devices into
+`ovms-service` (`openvino/model_server:2026.5.1`, one image for CPU, GPU and NPU).
 
 The skill's fresh `bash -c` deployment flow prevents derived OVMS storage names
 from leaking between runs. If switching from OVMS to vLLM manually in the same

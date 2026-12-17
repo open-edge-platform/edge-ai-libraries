@@ -471,6 +471,18 @@ Alternatively, increase `OVMS_CACHE_SIZE_GB` if the device has memory to spare.
 
 On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (default `16`) and `ovms.env.OVMS_CACHE_SIZE_GB` the same way. Restart the OVMS pod after changing them.
 
+## Summary Shows "Waiting to Start" or "Error"
+
+**Problem**: A new summary shows **Waiting to start (#N in queue)**, or a summary step shows **Error** with a **Summary failed** message.
+
+**Cause**: Pipeline Manager ingests at most `PM_INGEST_CONCURRENT` summaries at once (default `2`), and later requests wait in order of submission. A step shows **Error** when its request to the model server, or its ingestion start, still fails after `PM_INFERENCE_MAX_RETRIES` retries (default `3`). The message shows the last error. If some captions fail, the final summary still runs on the captions that succeeded.
+
+**Solution**:
+
+- Queued requests start on their own when a running summary finishes ingesting. To run more at once, raise `PM_INGEST_CONCURRENT`. Inference stays bounded by `PM_VLM_CONCURRENT` and `PM_LLM_CONCURRENT`.
+- For **Error**, check the `pipeline-manager` logs and the active model server (`ovms-service` or `vllm-cpu-service`). Common causes are a crashed model server or a prompt that exceeds the model's context window, as described in [Final Summary Stuck or OVMS Container Stopped](#final-summary-stuck-or-ovms-container-stopped).
+- If a long video holds the VLM while short ones wait, keep `PM_QUEUE_POLICY=fair` (the default), which shares VLM slots across summaries. Set it to `fifo` to finish the oldest request first.
+
 ## 4K/8K Video Ingestion Stalls with a Worker Timeout
 
 **Problem**: Ingesting a high-resolution (4K/8K) video in `--search`, `--dual`, or `--unified` mode never completes. Search never returns results for that video, and the `multimodal-dataprep` container reboots its worker mid-ingestion.

@@ -89,7 +89,7 @@ Key code paths:
 - **User-facing name:** `Batch size` / `Multi Frames`.
 - **API field:** `sampling.multiFrame`.
 - **Where to set:** Usually not typed directly; UI displays a read-only value computed as `sampleFrame + frameOverlap`. The maximum comes from pipeline-manager env `MULTI_FRAME_COUNT`, passed from compose variable `PM_MULTI_FRAME_COUNT` or Helm `pipelinemanager.env.MULTI_FRAME_COUNT`.
-- **Default:** server max is `MULTI_FRAME_COUNT ?? 12`; `setup.sh` defaults `PM_MULTI_FRAME_COUNT=12`. Helm values also default to `12`, with some OVMS accelerator paths overriding to `6`.
+- **Default:** server max is `MULTI_FRAME_COUNT ?? 12`; `setup.sh` defaults `PM_MULTI_FRAME_COUNT=12`, lowered to `6` when unset and the OVMS VLM is not on CPU (benchmarks on an Arc iGPU showed more frames per request only add latency there). Helm values also default to `12`, with some OVMS accelerator paths overriding to `6`.
 - **Range in code:** request value must be `<= systemConfig.multiFrame` and exactly equal to `frameOverlap + samplingFrame`; otherwise `POST /summary` returns `BadRequestException`.
 - **What it does:** Caps how many images are sent to one VLM captioning request. `ChunkingService` slices frames into groups up to this size.
 - **Trade-off:** Larger batches give the VLM broader temporal context per caption and can reduce the number of captioning calls when overlap is used. They also create heavier multimodal requests and may exceed model/backend limits; smaller batches are safer and lower per-call latency but provide less cross-frame context.

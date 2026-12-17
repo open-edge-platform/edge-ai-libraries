@@ -140,6 +140,8 @@ main() {
             unset -f export
             local name
             for name in "${!application_exports[@]}"; do
+                # Derived settings are unset again when setup.sh finishes.
+                [[ -v "$name" ]] || continue
                 printf 'export %s=%q\n' "$name" "${!name}"
             done
             ;;

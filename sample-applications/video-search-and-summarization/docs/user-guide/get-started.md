@@ -324,15 +324,31 @@ Before running the application, you need to set several environment variables:
     Control how many concurrent inference requests the pipeline manager sends to OVMS or vLLM. These values affect throughput and resource utilization:
 
     ```bash
-    # Maximum concurrent VLM requests for chunk captioning (default: 4; 1 for vLLM)
-    export PM_VLM_CONCURRENT=4
+    # Maximum concurrent VLM requests for chunk captioning
+    # (default with OVMS: 2 on CPU, 8 on GPU, 4 otherwise; 1 for vLLM)
+    export PM_VLM_CONCURRENT=8
 
-    # Maximum concurrent LLM requests for final summarization (default: 2; 1 for vLLM)
+    # Maximum concurrent LLM requests for final summarization
+    # (default with OVMS: 1 on CPU or NPU, 2 otherwise; 1 for vLLM)
     export PM_LLM_CONCURRENT=2
+
+    # Maximum frames in one caption request (default: 12; 6 when the OVMS VLM is not on CPU)
+    export PM_MULTI_FRAME_COUNT=6
+
+    # Summaries that ingest (frame extraction and audio transcription) at once (default: 2)
+    export PM_INGEST_CONCURRENT=2
+
+    # How captions from several summaries share the VLM: fair (round-robin) or fifo (default: fair)
+    export PM_QUEUE_POLICY=fair
+
+    # Retries for a failed caption, summary, or ingestion start before it is marked failed (default: 3)
+    export PM_INFERENCE_MAX_RETRIES=3
     ```
 
     > [!NOTE]
-    > For OVMS deployments, the defaults are the same on CPU, GPU, and NPU. The setup script sets OVMS `max_num_seqs` to at least `PM_VLM_CONCURRENT + PM_LLM_CONCURRENT` (minimum 16; override with `OVMS_MAX_NUM_SEQS`). vLLM deployments default both values to `1`. Limits are global across all videos, and when the VLM and LLM are the same model, LLM requests share the VLM limit. If a GPU runs out of memory, lower these values.
+    > For OVMS deployments, the setup script picks defaults from the target devices; non-empty values you export are kept. The script does not leave its derived values in your shell: it passes them to Docker Compose in the generated `docker/.derived.env`, so changing a target device and rerunning it in the same terminal picks new defaults. A CPU saturates at one or two caption requests, and more only adds latency. A GPU keeps gaining throughput up to about eight requests of six frames, and larger frame groups only add latency. CPU and NPU final summaries run one at a time because a second request gains nothing. On a Core Ultra 9 285H integrated GPU with `Qwen3.5-4B-int8`, these defaults caption about two frames per second, so a video sampled at one frame per second finishes in about 0.6x its length; a CPU cannot keep up with real time. For several summaries at once on a GPU, putting the LLM on the NPU (`LLM_TARGET_DEVICE=NPU`) keeps the GPU free for captions. The setup script sets OVMS `max_num_seqs` to at least `PM_VLM_CONCURRENT + PM_LLM_CONCURRENT` (minimum 16; override with `OVMS_MAX_NUM_SEQS`). vLLM deployments default both concurrency values to `1`. Limits are global across all videos, and when the VLM and LLM are the same model, LLM requests share the VLM limit. If a GPU runs out of memory, lower these values.
+    >
+    > Several summaries can run at once. Up to `PM_INGEST_CONCURRENT` ingest together; later requests show **Waiting to start** with their place in the queue. Captions start while frames are still being extracted. With `fair`, every running summary gets VLM slots in turn, so a short video is not stuck behind a long one; `fifo` finishes the oldest request first. Final summaries always run oldest first, and when the VLM and LLM share a model, a waiting final summary gets the next free slot ahead of newer captions. Failed requests are retried with backoff; after `PM_INFERENCE_MAX_RETRIES` the step shows **Error** with the reason, and the final summary uses the captions that succeeded. Unfinished summaries resume after a Pipeline Manager restart.
 
 12. **Override OVMS Model Weight Compression Format (Summary and Dual UI mode)**:
 
