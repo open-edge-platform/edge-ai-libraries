@@ -103,11 +103,25 @@ func (tl *timeline) window(ctx context.Context, from, to time.Time) ([]packet, e
 
 // nearestFrame finds the frame closest to ts, the earlier one on a tie, the
 // keyframe it decodes from, and the packets of the window it searched.
-func (tl *timeline) nearestFrame(ctx context.Context, ts time.Time) (packet, packet, []packet, error) {
+func (tl *timeline) nearestFrame(ctx context.Context, ts time.Time, live bool) (packet, packet, []packet, error) {
 	for i, half := range nearestWindows {
-		packets, err := tl.window(ctx, ts.Add(-half), ts.Add(half))
+		from, to := ts.Add(-half), ts.Add(half)
+		packets, err := tl.window(ctx, from, to)
 		if err != nil {
 			return packet{}, packet{}, nil, err
+		}
+		if live && i == 0 && !tl.decodedAfter(packets, ts) {
+			later, err := tl.window(ctx, ts, ts.Add(SearchLimit))
+			if err != nil {
+				return packet{}, packet{}, nil, err
+			}
+			if !tl.decodedAfter(later, ts) {
+				return packet{}, packet{}, nil, ErrNotCovered
+			}
+			packets, err = tl.window(ctx, from, to)
+			if err != nil {
+				return packet{}, packet{}, nil, err
+			}
 		}
 		best, found := packet{}, false
 		for _, p := range packets {

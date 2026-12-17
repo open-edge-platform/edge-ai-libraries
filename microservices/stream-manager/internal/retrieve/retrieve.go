@@ -117,16 +117,13 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 		return Media{}, err
 	}
 	defer releaseMedia()
-	if err := requireLaterFrame(ctx, tl, rec, ts); err != nil {
-		return Media{}, err
-	}
-	frame, keyframe, windowPackets, err := tl.nearestFrame(ctx, ts)
+	frame, keyframe, windowPackets, err := tl.nearestFrame(ctx, ts, rec.State == "recording")
 	if err != nil {
 		return Media{}, err
 	}
 	frameTS := tl.wall(frame.PTS)
 	farthestCandidate := ts.Add(absDuration(frameTS.Sub(ts)))
-	if !tl.decodedAfter(windowPackets, farthestCandidate) {
+	if !frameTS.Equal(ts) && !tl.decodedAfter(windowPackets, farthestCandidate) {
 		if err := requireLaterFrame(ctx, tl, rec, farthestCandidate); err != nil {
 			return Media{}, err
 		}

@@ -469,6 +469,18 @@ func beforeBFramesCut(t *testing.T, bFrames int) int {
 	return 0
 }
 
+func TestLiveFrameSparseCoverage(t *testing.T) {
+	env := newEnvWithMedia(t, sparseFixture(t))
+	rec := env.addRecording(t, func(rec *model.Recording) { rec.State, rec.EndTS = "recording", nil })
+	frame, err := env.svc.Frame(context.Background(), rec.RecordingID, fixtureStart, "jpeg", "exact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !frame.Result.StartTS.Equal(fixtureStart) {
+		t.Fatalf("got %v, want %v", frame.Result.StartTS, fixtureStart)
+	}
+}
+
 func TestLiveRecordingTruncatedTail(t *testing.T) {
 	env := newEnvWithMedia(t, truncatedFixture(t, 0, midPacketCut(t, 0, 60)))
 	rec := env.addRecording(t, func(r *model.Recording) { r.State, r.EndTS = "recording", nil })
