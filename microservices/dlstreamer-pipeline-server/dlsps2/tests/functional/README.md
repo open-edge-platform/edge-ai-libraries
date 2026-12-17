@@ -11,17 +11,22 @@ tests, what reaches Metrics Manager.
 
 ## Running
 
-Start the server with the test overlay, then run the tests from the host:
+Start the server and Metrics Manager with the test overlay, then run the tests from the host:
 
 ```bash
-cd docker && docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --wait && cd ..
+cd docker
+docker compose --env-file .env --env-file .env.metrics -f docker-compose.yml -f docker-compose.test.yml up -d --wait
+cd ..
 make test-functional PYTHON=/path/to/venv/bin/python
+# Show per-test progress.
+make test-functional PYTHON=/path/to/venv/bin/python FUNCTIONAL_ARGS="-v -ra --durations=10"
 ```
 
 The overlay, `docker/docker-compose.test.yml`, starts the server without proxy variables, which
-`gvametapublish method=mqtt` needs (see [Detection tests](#detection-tests)), and adds a healthcheck for
-`--wait`. CI starts the functional stack the same way. With the plain `docker-compose.yml` everything except the
-MQTT test works.
+`gvametapublish method=mqtt` needs (see [Detection tests](#detection-tests)), adds a healthcheck for `--wait`,
+and runs Metrics Manager without GPU telemetry, so it needs no GPU or privileges. CI starts the stack the same
+way and runs the whole suite in one step. Without `--env-file .env.metrics` the metrics tests are skipped; with
+the plain `docker-compose.yml` the MQTT test also fails.
 
 The interpreter needs `pytest` and `httpx`, plus `paho-mqtt` (2.x) for the MQTT test and the dependencies of the
 groundtruth comparator (versions as in CI).
@@ -35,6 +40,7 @@ python3 -m venv ~/.venvs/dlsps2-func && ~/.venvs/dlsps2-func/bin/pip install pyt
 |---------|---------|---------|
 | `DLSPS_BASE_URL` | `http://localhost:8080` | Server under test. The run aborts if it is not reachable. |
 | `FUNCTIONAL_TESTS` | `tests/functional` | Files or directories to run, for example `tests/functional/test_validate.py`. |
+| `FUNCTIONAL_ARGS` | `-q` | pytest output options. CI uses `-v -ra --durations=10 --color=yes`: a line per test with progress, a summary of failed, errored and skipped tests with the reason, and the 10 slowest tests. |
 | `DLSPS_METRICS_URL` | `http://localhost:9090` | Metrics Manager, used by `test_metrics_export.py` only. |
 | `DLSPS_METRICS_EXPORT_INTERVAL` | `10` | Export interval of the server in seconds. Must match `OTEL_EXPORT_INTERVAL_MILLIS`. |
 | `DLSPS_METRICS_REQUIRED` | unset | When set, an unreachable Metrics Manager fails the metrics tests instead of skipping them. CI sets it. |
@@ -83,15 +89,9 @@ DLSPS_UPDATE_GT=1 make test-functional PYTHON=/path/to/venv/bin/python \
 
 ### Metrics tests
 
-`test_metrics_export.py` needs the server to export to a Metrics Manager. Start the stack with the
-`metrics` profile; `.env.metrics` turns the export on:
-
-```bash
-cd docker
-docker compose --env-file .env --env-file .env.metrics up -d
-```
-
-Without Metrics Manager these tests are skipped and the rest of the suite is unaffected.
+`test_metrics_export.py` needs the server to export to a Metrics Manager. `.env.metrics` starts Metrics Manager
+(`metrics` profile) and turns the export on, as in the command under [Running](#running). Without Metrics
+Manager these tests are skipped and the rest of the suite is unaffected.
 
 ## Conventions
 

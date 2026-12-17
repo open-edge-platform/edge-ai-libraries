@@ -17,13 +17,16 @@ make test          # unit tests
 make coverage      # unit tests with a coverage report in /tmp/htmlcov-dlsps2
 make lint          # pylint (errors only) on src and tests
 
-cd docker && docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --wait && cd ..
+cd docker
+docker compose --env-file .env --env-file .env.metrics -f docker-compose.yml -f docker-compose.test.yml up -d --wait
+cd ..
 make test-functional PYTHON=/path/to/venv/bin/python
 ```
 
 CI runs both suites in
 [`dlsps2-build-scans-pr-workflow.yaml`](../../../../.github/workflows/dlsps2-build-scans-pr-workflow.yaml) on
-Ubuntu 24.04 and 26.04 runners. The metrics export tests run in a separate step with Metrics Manager.
+Ubuntu 24.04 and 26.04 runners. All functional tests, including the metrics export tests, run in one step
+against one stack with Metrics Manager.
 
 ## Statistics
 
