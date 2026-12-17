@@ -68,7 +68,7 @@ Without a checkout, `install.sh` needs `HARNESS_INSTALL_REPO` and a pinned `HARN
 
 ### 3. Choose the model source
 
-`--model-hub` selects where `--model` is fetched from. When the user names a hub and a model, give them that exact command first (for example `./install.sh --harness deepagents-code --model-hub ollama --model qwen2.5:7b`), then say whether the model will be served. The default `openvino` hub converts a Hugging Face id to OpenVINO IR and is the only common path that produces a model agents can use. Hubs other than `openvino` use the Model Download container automatically.
+`--model-hub` selects where `--model` is fetched from. When the user names a hub and a model, give them that exact command first (for example `./install.sh --harness deepagents-code --model-hub ollama --model qwen2.5:7b`), then say whether the model will be served. Every hub goes through the Model Download container; it is the installer's only model fetcher. The default `openvino` hub converts a Hugging Face id to OpenVINO IR, and a pre-converted `OpenVINO/*` id is downloaded as published and gets its OVMS graph from the serving image. Both are common paths that produce a model agents can use.
 
 A model is served to agents only when the download contains an OVMS `graph.pbtxt`. The `openvino` hub always does; a pre-converted `huggingface` repo or a `remote-url` tarball may. Ollama, Ultralytics, Geti, the zoos and HLS are downloaded and tracked but never served, so tell the user plainly when they pick one. Only one model is served at a time.
 

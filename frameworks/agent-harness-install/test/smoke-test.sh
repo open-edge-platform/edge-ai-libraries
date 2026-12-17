@@ -296,7 +296,7 @@ phase_02_selfcheck() {
     bash -c "grep -q 'ovms_is_managed()' '$REPO_ROOT/scripts/lib/openvino.sh'"
   check "install.sh validates --harness/--model have a value before use" \
     bash -c "grep -q -- '--harness requires a value' '$REPO_ROOT/scripts/install.sh'"
-  check_fail "openvino.sh no longer pins the stale HARNESS_OVMS_IMAGE with no matching -py tag" \
+  check_fail "openvino.sh no longer pins the stale 2026.4.0-gpu HARNESS_OVMS_IMAGE" \
     bash -c "grep -q '2026\\.4\\.0-gpu' '$REPO_ROOT/scripts/lib/openvino.sh'"
   # export_model_via_model_download drives a Python (httpx) conversion stack
   # that rejects a bare socks:// proxy -- catches a regression where the
