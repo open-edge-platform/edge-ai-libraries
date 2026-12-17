@@ -7,7 +7,7 @@ install_reboot () {
   [ "$(ensure_prop get reboot_requested)" = "true" ] || return 0
   ensure_prop remove reboot_requested
 
-  subcommand_setup
+  subcommand_setup > /dev/null
   [ -x "$installer_bin" ] || {
     echo "Failed to find $installer_cli" >&2
     return 3
