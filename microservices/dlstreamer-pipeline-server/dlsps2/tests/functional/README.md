@@ -116,10 +116,11 @@ Manager these tests are skipped and the rest of the suite is unaffected.
 | `test_devices.py` | `/devices` returns devices with properties, including the CPU. |
 | `test_detection_pipeline.py` | A decode, `gvadetect`, `gvametaconvert` and `gvametapublish` pipeline on the sample video reaches `COMPLETED` after about 300 frames, and the metadata published to a JSON Lines file and over MQTT has increasing timestamps, the video resolution, model labels, and valid confidences and bounding boxes. The file output also matches the groundtruth of the first 300 frames. Stopping a running detection pipeline ends in `ABORTED` with complete JSON lines in the output file, and the worker runs the next pipeline. |
 | `test_pipeline_restart.py` | `restart_config` with a source file that is missing at runtime (validation off): the pipeline is restarted `max_attempts` times with the backoff (counted from its distinct start times) and ends in `ERROR`; a pipeline failing validation is not restarted; a stop during the backoff ends in `ABORTED` and the scheduled restart does not run. |
+| `test_legacy_api.py` | The named-pipeline API with `config/config.json` (the `pallet_defect_detection` pipeline of `configs/default/config.json`, limited to about 300 frames and writing metadata to `/dev/null`): the catalog (`GET /pipelines`), `POST /pipelines/user_defined_pipelines/pallet_defect_detection` with a `source` URI and `detection-properties` reaching `COMPLETED`, and the built launch command. Errors: unknown pipeline (404), missing source (400), and a source or metadata file path outside the resources directory (400). Skipped when the server runs without that `config.json`. |
 | `test_metrics_export.py` | OpenTelemetry export to Metrics Manager: FPS and state metrics of a running pipeline, start and first-frame times equal to the REST status, final values exported at once when a pipeline stops, short-lived pipelines exported before the next interval, and a separate series per pipeline. |
 
 ## Not covered
 
-- The legacy named API (`POST /pipelines/{name}/{version}`), which needs a `config.json`.
+- Legacy API source and destination types other than a file URI (RTSP, MQTT, OPC-UA, ...), and `auto_start`.
 - Inference on GPU or NPU, and the publisher elements (`mqttsinkpy`, OPC-UA, InfluxDB, S3).
 - A completed optimizer run, and a restart that succeeds after a source becomes reachable again.

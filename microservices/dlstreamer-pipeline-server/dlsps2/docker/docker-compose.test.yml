@@ -26,6 +26,9 @@ services:
       timeout: 5s
       retries: 30
       start_period: 10s
+    volumes:
+      # Named pipelines for the legacy API tests (tests/functional/test_legacy_api.py)
+      - "../tests/functional/config/config.json:/home/pipeline-server/config.json:ro"
 
   metrics-manager:
     # The tests check pipeline metrics only: no GPU telemetry, /dev/dri or privileges.
