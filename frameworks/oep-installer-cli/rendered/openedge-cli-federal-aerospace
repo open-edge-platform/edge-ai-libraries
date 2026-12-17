@@ -2467,17 +2467,6 @@ configure_edge_pack_selection ()
     };
     echo "$ep_list"
 }
-configure_edge_workloads_and_benchmarks () 
-{ 
-    workspace="$(ensure_project_path)/edge-workloads-and-benchmarks";
-    version="$(ensure_parse_value_option version --version=9e0c35854b66746281e15671b12bc39f1842b189 "$@")";
-    repository=https://github.com/open-edge-platform/edge-workloads-and-benchmarks.git;
-    used_ports=(8080)
-}
-configure_ffmpeg () 
-{ 
-    packages=(ffmpeg "$(apt-cache search libx264-16* | head -n1 | cut -f1 -d' ')")
-}
 configure_gpu_accel () 
 { 
     repo_name="repositories.intel.com";
@@ -2488,6 +2477,14 @@ configure_gpu_accel ()
     pkg_list=(clinfo vainfo libze-intel-gpu1 intel-media-va-driver-non-free intel-opencl-icd);
     allow_downgrades=(libva-wayland2)
 }
+configure_handheld_documentation_assistant () 
+{ 
+    workspace="$(ensure_project_path)/handheld_documentation_assistant";
+    app_dir="$workspace/soldier/applications/documentation-assistant";
+    version="$(ensure_parse_value_option version --version=main "$@")";
+    repository=https://github.com/open-edge-platform/federal-and-aerospace-ai-suite.git;
+    used_ports=(8090)
+}
 configure_handheld_multi_modal () 
 { 
     workspace="$(ensure_project_path)/handheld-multi-modal";
@@ -2495,70 +2492,6 @@ configure_handheld_multi_modal ()
     repository=https://github.com/open-edge-platform/federal-and-aerospace-ai-suite.git;
     used_ports=(3478 8010 8011 8012 8080 8186 8189 8200 8443 8554 8888 9090 9273 9997);
     wait_timeout=120
-}
-configure_intel_edge_graphics_driver () 
-{ 
-    driver_name=iegd;
-    workspace="$(ensure_project_path)/intel-edge-graphics-driver";
-    version=demo/carousel-installer;
-    repository="https://github.com/astead/drivers.gpu.iegd.git";
-    signing_conf=.iegd_install/signing;
-    packages=(mokutil ninja-build glslang-dev glslang-tools libllvmspirvlib-18-dev llvm-18-dev clang libclang-18-dev libclang-cpp18-dev bison flex byacc libxcb-glx0-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-dri3-dev libxcb-present-dev libxshmfence-dev libglvnd-dev libclc-18-dev libdrm-dev libwayland-dev libwayland-bin wayland-protocols libwayland-egl-backend-dev libxext-dev libx11-xcb-dev libxxf86vm-dev libxrandr-dev);
-    packages_python3=(meson mako packaging pyyaml)
-}
-configure_intel_edge_graphics_driver_signing_conf () 
-{ 
-    local sign_key="$(ensure_parse_value_option sign-key "$@")";
-    local sign_cert="$(ensure_parse_value_option sign-cert "$@")";
-    cd "$workspace";
-    mkdir -p "${signing_conf%/*}";
-    if [ -f "$sign_key" ] && [ -f "$sign_cert" ]; then
-        :;
-    else
-        if [ -r "$signing_conf" ]; then
-            sign_key="";
-            sign_cert="";
-            local line;
-            while IFS= read -r line; do
-                case "$line" in 
-                    SIGN_KEY=*)
-                        sign_key="${line#SIGN_KEY=}"
-                    ;;
-                    SIGN_CERT=*)
-                        sign_cert="${line#SIGN_CERT=}"
-                    ;;
-                esac;
-            done < "$signing_conf";
-            ensure_rm "$signing_conf";
-        fi;
-    fi;
-    if [ ! -f "$sign_key" ] || [ ! -f "$sign_cert" ]; then
-        if [ ! -f MOK.priv ] || [ ! -f MOK.der ]; then
-            echo "Missing signing key or certificate, regenerating..." 1>&2;
-            openssl req -new -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=My Module Signing Key/" -addext "extendedKeyUsage=codeSigning" -keyout MOK.priv -outform DER -out MOK.der;
-        fi;
-        sign_key="MOK.priv";
-        sign_cert="MOK.der";
-    fi;
-    if ensure_sudo mokutil --test-key "$sign_cert" | grep -qF "already enrolled"; then
-        echo "Signing key already enrolled." 1>&2;
-        printf "SIGN_KEY=%s\nSIGN_CERT=%s\n" "$sign_key" "$sign_cert" > "$signing_conf";
-        return 0;
-    fi;
-    echo -e "${red}Signing key not yet enrolled. Enrolling to MOK...${reset}" 1>&2;
-    echo "CTRL-C to stop" 1>&2;
-    ensure_prop set installed/intel_edge_graphics_driver/one-time-password "" --prompt "MOK One-time Password:";
-    local mok_password="$(ensure_prop get installed/intel_edge_graphics_driver/one-time-password)";
-    ensure_prop remove installed/intel_edge_graphics_driver/one-time-password;
-    ensure_sudo mokutil --revoke-import;
-    printf '%s\n%s\n' "$mok_password" "$mok_password" | ensure_sudo mokutil --import "$sign_cert" || { 
-        echo "Failed to import signing key." 1>&2;
-        return 1
-    };
-    echo "Reboot the system to enter the MokManager..." 1>&2;
-    configure_reboot "$@";
-    local messages=("Signing key enrollment required at reboot. Reboot to" "\"MokManager\". Choose \"Enroll MOK\" to enroll the key.");
-    install_reboot "${messages[@]}"
 }
 configure_intel_lpmd () 
 { 
@@ -2781,13 +2714,6 @@ configure_v4l_utils ()
     v4l_pref_file=/etc/apt/preferences.d/oep-v4l-utils;
     v4l_pref=("Package: v4l-utils libv4l*" "Pin: release o=Ubuntu" "Pin-Priority: 1001")
 }
-configure_vippet () 
-{ 
-    workspace="$(ensure_project_path)/vippet";
-    version="$(ensure_parse_value_option version --version=release-2026.3.0 "$@")";
-    repository=https://github.com/open-edge-platform/edge-ai-libraries.git;
-    used_ports=(80 7860 8000 9090 8554 8889)
-}
 debian_05_install_curl () 
 { 
     ensure_apt_install_package curl ca-certificates
@@ -2840,17 +2766,9 @@ debian_10_install_gnupg ()
 { 
     ensure_apt_install_package gnupg
 }
-debian_10_install_wget () 
-{ 
-    ensure_apt_install_package wget ca-certificates
-}
 debian_10_sbom_gnupg () 
 { 
     ensure_sbom_format pkg-list gnupg
-}
-debian_10_sbom_wget () 
-{ 
-    ensure_sbom_format pkg-list wget ca-certificates
 }
 debian_15_install_cpuid () 
 { 
@@ -3030,10 +2948,6 @@ debian_30_install_automake ()
 { 
     ensure_apt_install_package automake
 }
-debian_30_install_build_essential () 
-{ 
-    ensure_apt_install_package build-essential
-}
 debian_30_install_chrony () 
 { 
     ensure_apt_install_package chrony
@@ -3151,14 +3065,6 @@ debian_30_install_pkg_config ()
 { 
     ensure_apt_install_package pkg-config
 }
-debian_30_install_python3_dev () 
-{ 
-    ensure_apt_install_package python3-dev
-}
-debian_30_install_python3_pip () 
-{ 
-    ensure_apt_install_package python3-pip
-}
 debian_30_install_python3_venv () 
 { 
     ensure_apt_install_package python3-venv
@@ -3191,10 +3097,6 @@ debian_30_remove_autoconf ()
 debian_30_remove_automake () 
 { 
     ensure_apt_remove_package automake
-}
-debian_30_remove_build_essential () 
-{ 
-    ensure_apt_remove_package build-essential
 }
 debian_30_remove_cmake () 
 { 
@@ -3276,10 +3178,6 @@ debian_30_sbom_automake ()
 { 
     ensure_sbom_format pkg-list automake
 }
-debian_30_sbom_build_essential () 
-{ 
-    ensure_sbom_format pkg-list build-essential
-}
 debian_30_sbom_chrony () 
 { 
     ensure_sbom_format pkg-list chrony
@@ -3325,14 +3223,6 @@ debian_30_sbom_msr_tools ()
 debian_30_sbom_pkg_config () 
 { 
     ensure_sbom_format pkg-list pkg-config
-}
-debian_30_sbom_python3_dev () 
-{ 
-    ensure_sbom_format pkg-list python3-dev
-}
-debian_30_sbom_python3_pip () 
-{ 
-    ensure_sbom_format pkg-list python3-pip
 }
 debian_30_sbom_python3_venv () 
 { 
@@ -3526,14 +3416,6 @@ debian_40_group_npu_accel ()
 { 
     echo "render:992"
 }
-debian_40_install_apt_transport_https () 
-{ 
-    ensure_apt_install_package apt-transport-https
-}
-debian_40_install_bc () 
-{ 
-    ensure_apt_install_package bc
-}
 debian_40_install_core_types () 
 { 
     if [ -e /etc/core-types ] && ! ensure_parse_reinstall "$@"; then
@@ -3626,10 +3508,6 @@ debian_40_install_gpu_accel ()
     fi;
     ensure_group_add $(debian_40_group_gpu_accel)
 }
-debian_40_install_lsb_release () 
-{ 
-    ensure_apt_install_package lsb-release
-}
 debian_40_install_npu_accel () 
 { 
     configure_npu_accel "$@";
@@ -3680,14 +3558,6 @@ debian_40_install_pcm ()
         ensure_sudo systemctl restart systemd-modules-load;
         verify_pcm;
     fi
-}
-debian_40_install_procps () 
-{ 
-    ensure_apt_install_package procps
-}
-debian_40_install_software_properties_common () 
-{ 
-    ensure_apt_install_package software-properties-common
 }
 debian_40_install_system_info () 
 { 
@@ -3745,14 +3615,6 @@ debian_40_profile_pcm ()
 debian_40_profile_system_info () 
 { 
     echo "git"
-}
-debian_40_remove_apt_transport_https () 
-{ 
-    ensure_apt_remove_package apt-transport-https
-}
-debian_40_remove_bc () 
-{ 
-    ensure_apt_remove_package bc
 }
 debian_40_remove_core_types () 
 { 
@@ -3818,14 +3680,6 @@ debian_40_remove_system_info ()
     ensure_rm "$system_info_path/system-info.sh" || true;
     ensure_rm "$workspace"
 }
-debian_40_sbom_apt_transport_https () 
-{ 
-    ensure_sbom_format pkg-list apt-transport-https
-}
-debian_40_sbom_bc () 
-{ 
-    ensure_sbom_format pkg-list bc
-}
 debian_40_sbom_edge_pack_base_standard () 
 { 
     configure_edge_pack "$@";
@@ -3866,10 +3720,6 @@ debian_40_sbom_gpu_accel ()
     ensure_sbom_format key-file "$key_file";
     ensure_sbom_format pkg-list "${pkg_list[@]}"
 }
-debian_40_sbom_lsb_release () 
-{ 
-    ensure_sbom_format pkg-list lsb-release
-}
 debian_40_sbom_npu_accel () 
 { 
     configure_npu_accel "$@";
@@ -3879,14 +3729,6 @@ debian_40_sbom_npu_accel ()
         return 3
     };
     ensure_sbom_format pkg-list "${packages[@]}"
-}
-debian_40_sbom_procps () 
-{ 
-    ensure_sbom_format pkg-list procps
-}
-debian_40_sbom_software_properties_common () 
-{ 
-    ensure_sbom_format pkg-list software-properties-common
 }
 debian_45_install_power_tuning () 
 { 
@@ -4070,11 +3912,6 @@ debian_70_install_edge_pack_media_gst ()
         install_edge_pack_meta "intel-edge-media-gst=$version*";
     fi
 }
-debian_70_install_ffmpeg () 
-{ 
-    configure_ffmpeg "$@";
-    ensure_apt_install_package "${packages[@]}"
-}
 debian_70_profile_edge_pack_media_ffmpeg () 
 { 
     echo "edge_pack"
@@ -4093,11 +3930,6 @@ debian_70_remove_edge_pack_media_gst ()
     [ "$(ensure_prop get installed/edge_pack_media_gst/owned)" = "true" ] || return 0;
     remove_edge_pack_meta intel-edge-media-gst
 }
-debian_70_remove_ffmpeg () 
-{ 
-    configure_ffmpeg "$@";
-    ensure_apt_remove_package "${packages[@]}"
-}
 debian_70_sbom_edge_pack_media_ffmpeg () 
 { 
     configure_edge_pack "$@";
@@ -4110,20 +3942,7 @@ debian_70_sbom_edge_pack_media_gst ()
     sbom_edge_pack_repo_entries "$@";
     ensure_sbom_format pkg-list "intel-edge-media-gst=$version*"
 }
-debian_70_sbom_ffmpeg () 
-{ 
-    configure_ffmpeg "$@";
-    ensure_sbom_format pkg-list "${packages[@]}"
-}
-debian_85_group_avionic_blueprint () 
-{ 
-    echo "audio:29 video:44 render:992"
-}
 debian_85_group_handheld_blueprint () 
-{ 
-    echo "audio:29 video:44 render:992"
-}
-debian_85_group_leo_satellite_blueprint () 
 { 
     echo "audio:29 video:44 render:992"
 }
@@ -4135,15 +3954,7 @@ debian_85_group_uncrewed_aerial_vehicle_blueprint ()
 { 
     echo "audio:29 video:44 render:992"
 }
-debian_85_install_avionic_blueprint () 
-{ 
-    :
-}
 debian_85_install_handheld_blueprint () 
-{ 
-    :
-}
-debian_85_install_leo_satellite_blueprint () 
 { 
     :
 }
@@ -4171,28 +3982,24 @@ debian_90_install_deterministic_threat_detection ()
     echo "@@HIGHLIGHT application: ${application/#"$HOME"/"~"}";
     echo "@@HIGHLIGHT guide: ${application/#"$HOME"/"~"}/docs/user-guide/deterministic-threat-detection/get-started.md"
 }
-debian_90_install_edge_workloads_and_benchmarks () 
+debian_90_install_handheld_documentation_assistant () 
 { 
-    configure_edge_workloads_and_benchmarks "$@";
-    if verify_edge_workloads_and_benchmarks && ! ensure_parse_reinstall "$@"; then
-        echo "Edge-workloads-and-benchmarks is installed." 1>&2;
+    configure_handheld_documentation_assistant "$@";
+    if verify_handheld_documentation_assistant && ! ensure_parse_reinstall "$@"; then
+        echo "handheld_documentation_assistant is installed." 1>&2;
     else
-        ensure_ram_size 14680064;
-        ensure_disk_size 16000;
-        ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
+        ensure_disk_size 35000;
+        ensure_container_namespace install handheld_documentation_assistant "${used_ports[@]/#/port:}";
         echo "@@STEP Cloning repository";
-        ensure_git_clone "$workspace" $version $repository;
-        cd "$workspace";
+        ensure_git_clone "$workspace" "$version" "$repository" soldier/applications/documentation-assistant;
+        echo "@@STEP Preparing application and models";
+        cd "$app_dir";
+        make prereq;
         make check;
-        echo "@@STEP Downloading collateral";
-        cd "$workspace/workloads/media-benchmarks";
-        make collateral;
+        verify_handheld_documentation_assistant;
     fi;
-    echo "@@HIGHLIGHT $installer_name start [--vision]";
-    echo "@@HIGHLIGHT $installer_name start [--media]";
-    echo "@@HIGHLIGHT $installer_name start [--ai]";
-    echo "@@HIGHLIGHT $installer_name start [--genai]";
-    echo "@@HIGHLIGHT $installer_name remove"
+    echo "@@HIGHLIGHT workspace: ${workspace/#"$HOME"/~}";
+    echo "@@HIGHLIGHT $installer_name start|remove"
 }
 debian_90_install_handheld_multi_modal () 
 { 
@@ -4229,47 +4036,6 @@ debian_90_install_handheld_multi_modal ()
     fi;
     echo "@@HIGHLIGHT workspace: ${workspace/#"$HOME"/"~"}";
     echo "@@HIGHLIGHT $installer_name start|remove"
-}
-debian_90_install_intel_edge_graphics_driver () 
-{ 
-    configure_intel_edge_graphics_driver "$@";
-    echo "@@FOCUS intel_edge_graphics_driver";
-    if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
-        echo "Intel edge graphics driver is installed" 1>&2;
-    else
-        ensure_prop set installed/intel_edge_graphics_driver/owned true;
-        debian_90_remove_intel_edge_graphics_driver "$@" 2> /dev/null || true;
-        echo "@@STEP Cloning repository";
-        ensure_git_export "$workspace" "$version" "$repository";
-        echo "@@STEP Building $driver_name";
-        cd "$workspace";
-        ( configure_kernel_module_essential_debian "$@";
-        make -j CC=$CC );
-        echo "@@STEP Rebuilding Mesa";
-        ensure_apt update;
-        apt-mark showmanual | sort > .package-before;
-        ensure_apt install --no-install-recommends --allow-downgrades -y "${packages[@]}" $(ensure_apt_policy_version libwayland-dev);
-        apt-mark showmanual | sort > .package-after;
-        python3 -m venv .venv;
-        ( . .venv/bin/activate;
-        pip install "${packages_python3[@]}";
-        make -C test/opengles/mesa -j$(nproc) );
-        echo "@@STEP Building tests";
-        make -C test -j$(nproc);
-        echo "@@STEP Building HMI";
-        make -C test/iegd_hmi MESA_INSTALL="$workspace/test/opengles/mesa/mesa-install" -j$(nproc);
-        verify_intel_edge_graphics_driver_build;
-    fi;
-    if verify_intel_edge_graphics_driver_secure_boot 2> /dev/null; then
-        echo "@@STEP Configuring Signing Keys";
-        configure_intel_edge_graphics_driver_signing_conf "$@";
-    fi;
-    local workspace1="${workspace/"$HOME"/"~"}";
-    echo "workspace: $workspace1";
-    echo "@@HIGHLIGHT workspace: $workspace1";
-    echo "@@HIGHLIGHT $installer_name install [--sign-key= --sign-cert=]";
-    echo "@@HIGHLIGHT $installer_name start [--flight-sim]";
-    echo "@@HIGHLIGHT $installer_name remove"
 }
 debian_90_install_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4352,20 +4118,6 @@ debian_90_install_uncrewed_aerial_vehicle_vision_analytics ()
     echo "@@HIGHLIGHT workspace: $app_dir";
     echo "@@HIGHLIGHT $installer_name start uncrewed_aerial_vehicle_vision_analytics"
 }
-debian_90_install_vippet () 
-{ 
-    configure_vippet "$@";
-    if verify_vippet && ! ensure_parse_reinstall "$@"; then
-        echo "Vipet is installed." 1>&2;
-    else
-        ensure_container_namespace install vippet "${used_ports[@]/#/port:}";
-        ensure_git_clone "$workspace" $version $repository tools/visual-pipeline-and-platform-evaluation-tool;
-        cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool";
-        make env-setup;
-    fi;
-    echo "@@HIGHLIGHT $installer_name start";
-    echo "@@HIGHLIGHT $installer_name remove"
-}
 debian_90_license_uncrewed_aerial_vehicle_vision_analytics () 
 { 
     ensure_license_use_model YOLO11S https://github.com/ultralytics/ultralytics/blob/main/LICENSE;
@@ -4375,18 +4127,13 @@ debian_90_profile_deterministic_threat_detection ()
 { 
     echo "docker_io git"
 }
-debian_90_profile_edge_workloads_and_benchmarks () 
+debian_90_profile_handheld_documentation_assistant () 
 { 
-    echo "docker_io make curl git edge_base jq lsb_release build_essential cmake wget python3_dev python3_venv ffmpeg cpuid bc gnupg apt_transport_https software_properties_common procps"
+    echo "curl git make docker_io edge_base"
 }
 debian_90_profile_handheld_multi_modal () 
 { 
     echo "yq make curl git docker_io edge_base"
-}
-debian_90_profile_intel_edge_graphics_driver () 
-{ 
-    [ "$1" != "bootstrap" ] || echo "reboot";
-    echo "git make kmod kernel_module_essential build_essential pciutils cmake python3_pip python3_venv pkg_config"
 }
 debian_90_profile_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4396,22 +4143,18 @@ debian_90_profile_uncrewed_aerial_vehicle_vision_analytics ()
 { 
     echo "docker_io git curl make v4l_utils edge_base python3_venv gawk"
 }
-debian_90_profile_vippet () 
-{ 
-    echo "docker_io make curl git edge_base"
-}
 debian_90_remove_deterministic_threat_detection () 
 { 
     configure_deterministic_threat_detection "$@";
     ensure_rm "$workspace"
 }
-debian_90_remove_edge_workloads_and_benchmarks () 
+debian_90_remove_handheld_documentation_assistant () 
 { 
-    debian_90_stop_edge_workloads_and_benchmarks "$@";
-    cd "$workspace" && { 
-        ensure_sudo make clean-results || true;
-        ensure_sudo make clean-all
-    } || true;
+    configure_handheld_documentation_assistant "$@";
+    cd "$app_dir" && { 
+        make stop || true;
+        make clean || true
+    };
     ensure_rm "$workspace"
 }
 debian_90_remove_handheld_multi_modal () 
@@ -4423,18 +4166,6 @@ debian_90_remove_handheld_multi_modal ()
         ensure_container_cleanup $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true
     } || true;
     ensure_rm "$workspace"
-}
-debian_90_remove_intel_edge_graphics_driver () 
-{ 
-    [ "$(ensure_prop get installed/intel_edge_graphics_driver/owned)" = "true" ] || return 0;
-    debian_90_stop_intel_edge_graphics_driver "$@";
-    cd "$workspace" && { 
-        if [ -e .package-before ] && [ -e .package-after ]; then
-            local deltas=($(comm -13 .package-before .package-after | grep -v mokutil));
-            [ "${#deltas[@]}" -eq 0 ] || ensure_apt remove -y "${deltas[@]}";
-        fi
-    } || true;
-    ensure_rm "$workspace" /lib/firmware/$driver_name
 }
 debian_90_remove_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4465,60 +4196,13 @@ debian_90_remove_uncrewed_aerial_vehicle_vision_analytics ()
     ensure_rm "$workspace" || return $?;
     ensure_prop remove installed/uncrewed_aerial_vehicle_vision_analytics/
 }
-debian_90_remove_vippet () 
+debian_90_start_handheld_documentation_assistant () 
 { 
-    debian_90_stop_vippet "$@";
-    ensure_rm "$workspace"
-}
-debian_90_sbom_intel_edge_graphics_driver () 
-{ 
-    configure_intel_edge_graphics_driver "$@";
-    ensure_sbom_format pkg-list "${packages[@]}"
-}
-debian_90_start_edge_workloads_and_benchmarks () 
-{ 
-    configure_edge_workloads_and_benchmarks "$@";
-    cd "$workspace";
-    echo "@@STEP Downloading collateral";
-    local mode=media-benchmarks;
-    if ensure_parse_option --vision "$@"; then
-        mode="vision-benchmarks";
-    else
-        if ensure_parse_option --media "$@"; then
-            mode="media-benchmarks";
-        else
-            if ensure_parse_option --ai "$@"; then
-                mode="edge-ai-pipelines";
-            else
-                if ensure_parse_option --genai "$@"; then
-                    mode="genai-benchmarks";
-                    ensure_disk_size 128000 || { 
-                        ensure_rm "$workspace/collateral/models/genai" || return $?;
-                        ensure_disk_size 128000 || return $?
-                    };
-                fi;
-            fi;
-        fi;
-    fi;
-    ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
-    echo "@@STEP Downloading for $mode";
-    cd "$workspace/workloads/$mode";
-    make collateral;
-    echo "@@STEP Starting $mode";
-    ensure_sudo make benchmarks;
-    echo "@@STEP Creating report";
-    cd "$workspace";
-    ensure_sudo make report;
-    echo "@@STEP Serving report";
-    local host_ip="$(ensure_ip)";
-    ( ensure_service_close_fds;
-    cd tools/html;
-    python3 -u -m http.server ${used_ports[0]} --bind $host_ip > serve.log 2>&1 ) < /dev/null > /dev/null 2>&1 & disown;
-    echo "@@HIGHLIGHT URL: http://$host_ip:${used_ports[0]}";
-    echo "@@HIGHLIGHT $installer_name start [--vision]";
-    echo "@@HIGHLIGHT $installer_name start [--media]";
-    echo "@@HIGHLIGHT $installer_name start [--ai]";
-    echo "@@HIGHLIGHT $installer_name start [--genai]";
+    configure_handheld_documentation_assistant "$@";
+    ensure_container_namespace start handheld_documentation_assistant "${used_ports[@]/#/port:}";
+    cd "$app_dir";
+    make run;
+    echo "@@HIGHLIGHT URL: http://127.0.0.1:8090/";
     echo "@@HIGHLIGHT $installer_name stop|remove"
 }
 debian_90_start_handheld_multi_modal () 
@@ -4544,40 +4228,6 @@ debian_90_start_handheld_multi_modal ()
     docker compose -f compose/handheld-multi-modal.yaml -f compose/cameras.yaml -f config/devices.yaml ps || return $?;
     echo "@@HIGHLIGHT URL: https://127.0.0.1:8443/ (trust config/tls/server.crt)";
     echo "@@HIGHLIGHT $installer_name stop|remove"
-}
-debian_90_start_intel_edge_graphics_driver () 
-{ 
-    configure_intel_edge_graphics_driver "$@";
-    echo "@@FOCUS intel_edge_graphics_driver";
-    debian_90_stop_intel_edge_graphics_driver "$@" || true;
-    cd "$workspace";
-    echo "@@STEP Starting HMI";
-    echo "@@HIGHLIGHT $installer_name start [--flight-sim]";
-    echo "@@HIGHLIGHT $installer_name stop|remove";
-    local options=();
-    if ensure_parse_option --flight-sim "$@"; then
-        options+=(--flight-sim);
-    fi;
-    if [ -r "$signing_conf" ]; then
-        local line;
-        while IFS= read -r line; do
-            case "$line" in 
-                SIGN_KEY=*)
-                    options+=(--sign-key "${line#SIGN_KEY=}")
-                ;;
-                SIGN_CERT=*)
-                    options+=(--sign-cert "${line#SIGN_CERT=}")
-                ;;
-            esac;
-        done < "$signing_conf";
-    fi;
-    ensure_sudo ./install.sh --skip-build -y "${options[@]}" || { 
-        echo -e "${red}Failed to start HMI.${reset}" 1>&2;
-        echo "Did you connect the display before starting the HMI?" 1>&2;
-        echo "Connect the display and then use $installer_name start to" 1>&2;
-        echo "restart the HMI." 1>&2;
-        return 3
-    }
 }
 debian_90_start_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4685,22 +4335,10 @@ debian_90_start_uncrewed_aerial_vehicle_vision_analytics ()
     echo "@@HIGHLIGHT Status: cd $app_dir && make cameras-status";
     echo "@@HIGHLIGHT $installer_name stop uncrewed_aerial_vehicle_vision_analytics"
 }
-debian_90_start_vippet () 
+debian_90_stop_handheld_documentation_assistant () 
 { 
-    configure_vippet "$@";
-    ensure_container_namespace start vippet "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml);
-    cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool";
-    echo "@@STEP Starting Vippet";
-    make run-prebuilt;
-    echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}";
-    echo "@@HIGHLIGHT $installer_name stop|remove"
-}
-debian_90_stop_edge_workloads_and_benchmarks () 
-{ 
-    configure_edge_workloads_and_benchmarks "$@";
-    cd "$workspace" && { 
-        ensure_sudo pkill -f "http.server ${used_ports[0]}" || true
-    } || true
+    configure_handheld_documentation_assistant "$@";
+    cd "$app_dir" && make stop
 }
 debian_90_stop_handheld_multi_modal () 
 { 
@@ -4708,11 +4346,6 @@ debian_90_stop_handheld_multi_modal ()
     cd "$workspace"/handheld-multi-modal && { 
         make demo-stop || true
     } || true
-}
-debian_90_stop_intel_edge_graphics_driver () 
-{ 
-    configure_intel_edge_graphics_driver "$@";
-    "$workspace"/install.sh --restore -y || true
 }
 debian_90_stop_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4739,35 +4372,10 @@ debian_90_stop_uncrewed_aerial_vehicle_vision_analytics ()
     } || true;
     ensure_prop remove started/uncrewed_aerial_vehicle_vision_analytics/
 }
-debian_90_stop_vippet () 
-{ 
-    configure_vippet "$@";
-    cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool" && { 
-        make stop || true;
-        ensure_container_cleanup $(ensure_container_parse_yaml compose*.yml)
-    } || true
-}
 debian_99_install_system_summary () 
 { 
     echo "@@REPORT SYSTEM SUMMARY";
     install_system_inspection "$@" || true
-}
-debian_99_profile_avionic_blueprint () 
-{ 
-    case "$1" in 
-        bootstrap)
-            echo "core_types system_inspection system_summary cdi realsense chrony edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst gpu_accel npu_accel power_tuning system_info docker_io k3s_io intel_edge_graphics_driver"
-        ;;
-        *)
-            local modules=(core_types system_inspection system_summary power_tuning system_info cdi realsense chrony $(configure_edge_pack_selection "edge_pack_base_standard edge_pack_npu" "$@"));
-            if ensure_parse_option --k3s "$@"; then
-                modules+=(k3s_io);
-            else
-                modules+=(docker_io);
-            fi;
-            echo "${modules[*]}"
-        ;;
-    esac
 }
 debian_99_profile_edge_base () 
 { 
@@ -4781,17 +4389,9 @@ debian_99_profile_edge_base ()
         ;;
     esac
 }
-debian_99_profile_federal_and_aerospace_ai_suite_avionic () 
-{ 
-    [ "$1" = "start" ] || echo "avionic_blueprint"
-}
 debian_99_profile_federal_and_aerospace_ai_suite_handheld () 
 { 
-    [ "$1" = "start" ] || echo "handheld_blueprint handheld_multi_modal"
-}
-debian_99_profile_federal_and_aerospace_ai_suite_leo_satellite () 
-{ 
-    [ "$1" = "start" ] || echo "leo_satellite_blueprint"
+    [ "$1" = "start" ] || echo "handheld_blueprint handheld_multi_modal handheld_documentation_assistant"
 }
 debian_99_profile_federal_and_aerospace_ai_suite_mission_sensing_service () 
 { 
@@ -4815,24 +4415,6 @@ debian_99_profile_handheld_blueprint ()
                 modules+=(docker_io);
             fi;
             modules+=($(configure_edge_pack_selection "edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_media_ffmpeg edge_pack_media_gst" "$@"));
-            echo "${modules[*]}"
-        ;;
-    esac
-}
-debian_99_profile_leo_satellite_blueprint () 
-{ 
-    case "$1" in 
-        bootstrap)
-            echo "core_types system_inspection system_summary cdi realsense chrony edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst gpu_accel npu_accel power_tuning system_info docker_io k3s_io ubuntu_server"
-        ;;
-        *)
-            local modules=(core_types system_inspection system_summary power_tuning system_info cdi realsense chrony ubuntu_server);
-            if ensure_parse_option --k3s "$@"; then
-                modules+=(k3s_io);
-            else
-                modules+=(docker_io);
-            fi;
-            modules+=($(configure_edge_pack_selection "edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst" "$@"));
             echo "${modules[*]}"
         ;;
     esac
@@ -4878,15 +4460,7 @@ debian_99_profile_uncrewed_aerial_vehicle_blueprint ()
         ;;
     esac
 }
-debian_99_remove_avionic_blueprint () 
-{ 
-    :
-}
 debian_99_remove_handheld_blueprint () 
-{ 
-    :
-}
-debian_99_remove_leo_satellite_blueprint () 
 { 
     :
 }
@@ -7480,7 +7054,7 @@ subcommand_list ()
 
             ;;
             --auto-completion | --auto-completion=*)
-                local data="Y21kcyBpbnN0YWxsIHJlbW92ZSBzdGFydCBzdG9wCm5hbWVzIGN1cmwgZG1pZGVjb2RlIGttb2QgcGNpdXRpbHMgc3lzdGVtX2luc3BlY3Rpb24gZ251cGcgd2dldCBjcHVpZCBnYXdrIGpxIGxpYnRiYjEyIGxpYnplMSB5cSBlZGdlX3BhY2tfa2VybmVsX2ltYWdlIHVidW50dV9zZXJ2ZXIgcmVib290IGF1dG9jb25mIGF1dG9tYWtlIGJ1aWxkX2Vzc2VudGlhbCBjaHJvbnkgY21ha2UgZG9ja2VyX2lvIGdpdCBnb2xhbmcga2VybmVsX21vZHVsZV9lc3NlbnRpYWwgbGludXhfdG9vbHMgbG1fc2Vuc29ycyBtYWtlIG1zcl90b29scyBwa2dfY29uZmlnIHB5dGhvbjNfZGV2IHB5dGhvbjNfcGlwIHB5dGhvbjNfdmVudiBzdHJlc3Nfbmcgc3lzYmVuY2ggdjRsX3V0aWxzIGszc19pbyBpbnRlbF9scG1kIGVkZ2VfcGFjayBhcHRfdHJhbnNwb3J0X2h0dHBzIGJjIGNvcmVfdHlwZXMgZWRnZV9wYWNrX2Jhc2Vfc3RhbmRhcmQgZWRnZV9wYWNrX2lwdSBlZGdlX3BhY2tfbWFuYWdlYWJpbGl0eSBlZGdlX3BhY2tfbnB1IGVkZ2VfcGFja190c24gZ3B1X2FjY2VsIGxzYl9yZWxlYXNlIG5wdV9hY2NlbCBwY20gcHJvY3BzIHNvZnR3YXJlX3Byb3BlcnRpZXNfY29tbW9uIHN5c3RlbV9pbmZvIHBvd2VyX3R1bmluZyBjZGkgcmVhbHNlbnNlIGVkZ2VfcGFja19tZWRpYV9mZm1wZWcgZWRnZV9wYWNrX21lZGlhX2dzdCBmZm1wZWcgYXZpb25pY19ibHVlcHJpbnQgaGFuZGhlbGRfYmx1ZXByaW50IGxlb19zYXRlbGxpdGVfYmx1ZXByaW50IG1pc3Npb25fc2Vuc2luZ19zZXJ2aWNlX2JsdWVwcmludCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV9ibHVlcHJpbnQgZGV0ZXJtaW5pc3RpY190aHJlYXRfZGV0ZWN0aW9uIGVkZ2Vfd29ya2xvYWRzX2FuZF9iZW5jaG1hcmtzIGhhbmRoZWxkX211bHRpX21vZGFsIGludGVsX2VkZ2VfZ3JhcGhpY3NfZHJpdmVyIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2dyb3VuZF9zdGF0aW9uIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX3Zpc2lvbl9hbmFseXRpY3MgdmlwcGV0IHN5c3RlbV9zdW1tYXJ5IGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9oYW5kaGVsZCBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfYXZpb25pYyBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGUgZWRnZV9iYXNlIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9taXNzaW9uX3NlbnNpbmdfc2VydmljZSBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfbGVvX3NhdGVsbGl0ZQpmbGFncyBpbnN0YWxsIC0tY29udGludWUgLS1kcnktcnVuIC0tcmVpbnN0YWxsIC0tdmFsaWRhdGUKc3RhdGUgaW5zdGFsbCAtCm1vZCBpbnN0YWxsIHJlYm9vdAptb2QgaW5zdGFsbCBwY20gQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgYnVpbGRfZXNzZW50aWFsCm1vZCBpbnN0YWxsIHB5dGhvbjNfdmVudgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfdHNuIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGNocm9ueQptb2QgaW5zdGFsbCBrM3NfaW8KbW9kIGluc3RhbGwgc29mdHdhcmVfcHJvcGVydGllc19jb21tb24KbW9kIGluc3RhbGwgdmlwcGV0IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCBpbnN0YWxsIGdpdAptb2QgaW5zdGFsbCBlZGdlX2Jhc2UgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBkZXRlcm1pbmlzdGljX3RocmVhdF9kZXRlY3Rpb24gQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfdmlzaW9uX2FuYWx5dGljcyAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBrbW9kCm1vZCBpbnN0YWxsIGdwdV9hY2NlbCAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBjbWFrZQptb2QgaW5zdGFsbCBhdXRvbWFrZQptb2QgaW5zdGFsbCB2NGxfdXRpbHMKbW9kIGluc3RhbGwgc3lzdGVtX3N1bW1hcnkKbW9kIGluc3RhbGwgZ251cGcKbW9kIGluc3RhbGwgbnB1X2FjY2VsIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGxtX3NlbnNvcnMKbW9kIGluc3RhbGwgc3RyZXNzX25nCm1vZCBpbnN0YWxsIGF2aW9uaWNfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIGluc3RhbGwgZWRnZV9wYWNrX2lwdSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBzeXN0ZW1faW5zcGVjdGlvbgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfbWVkaWFfZmZtcGVnIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIG1ha2UKbW9kIGluc3RhbGwgcHl0aG9uM19waXAKbW9kIGluc3RhbGwgdWJ1bnR1X3NlcnZlcgptb2QgaW5zdGFsbCBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfbGVvX3NhdGVsbGl0ZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfYmFzZV9zdGFuZGFyZCBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBkb2NrZXJfaW8KbW9kIGluc3RhbGwgbGlidGJiMTIKbW9kIGluc3RhbGwgaW50ZWxfZWRnZV9ncmFwaGljc19kcml2ZXIgQHZhbHVlOi0tc2lnbi1jZXJ0IC0tcmVpbnN0YWxsIEB2YWx1ZTotLXNpZ24ta2V5IC0tc2lnbi1rZXkgLS1zaWduLWNlcnQKbW9kIGluc3RhbGwgcG93ZXJfdHVuaW5nIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIHB5dGhvbjNfZGV2Cm1vZCBpbnN0YWxsIHBrZ19jb25maWcKbW9kIGluc3RhbGwgaGFuZGhlbGRfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIGluc3RhbGwgZ2F3awptb2QgaW5zdGFsbCBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfaGFuZGhlbGQgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgbGliemUxIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGZmbXBlZwptb2QgaW5zdGFsbCBhdXRvY29uZgptb2QgaW5zdGFsbCBtaXNzaW9uX3NlbnNpbmdfc2VydmljZV9ibHVlcHJpbnQgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tdmVyc2lvbiAtLWszcwptb2QgaW5zdGFsbCBhcHRfdHJhbnNwb3J0X2h0dHBzCm1vZCBpbnN0YWxsIGVkZ2VfcGFja19tZWRpYV9nc3QgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgd2dldAptb2QgaW5zdGFsbCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV9ncm91bmRfc3RhdGlvbiAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBkbWlkZWNvZGUKbW9kIGluc3RhbGwgc3lzdGVtX2luZm8gLS1yZWluc3RhbGwKbW9kIGluc3RhbGwga2VybmVsX21vZHVsZV9lc3NlbnRpYWwKbW9kIGluc3RhbGwgY3B1aWQKbW9kIGluc3RhbGwgbHNiX3JlbGVhc2UKbW9kIGluc3RhbGwgZWRnZV9wYWNrX21hbmFnZWFiaWxpdHkgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgZWRnZV93b3JrbG9hZHNfYW5kX2JlbmNobWFya3MgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgc3lzYmVuY2gKbW9kIGluc3RhbGwganEKbW9kIGluc3RhbGwgcGNpdXRpbHMKbW9kIGluc3RhbGwgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX3VuY3Jld2VkX2FlcmlhbF92ZWhpY2xlIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGVkZ2VfcGFja19rZXJuZWxfaW1hZ2UgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIGluc3RhbGwgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2F2aW9uaWMgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgbXNyX3Rvb2xzCm1vZCBpbnN0YWxsIGNkaSAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBjdXJsCm1vZCBpbnN0YWxsIGJjCm1vZCBpbnN0YWxsIGludGVsX2xwbWQgLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgbGVvX3NhdGVsbGl0ZV9ibHVlcHJpbnQgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tdmVyc2lvbiAtLWszcwptb2QgaW5zdGFsbCBnb2xhbmcKbW9kIGluc3RhbGwgY29yZV90eXBlcyAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfbWlzc2lvbl9zZW5zaW5nX3NlcnZpY2UgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgaGFuZGhlbGRfbXVsdGlfbW9kYWwgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgbGludXhfdG9vbHMKbW9kIGluc3RhbGwgcHJvY3BzCm1vZCBpbnN0YWxsIGVkZ2VfcGFjayBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCB5cQptb2QgaW5zdGFsbCByZWFsc2Vuc2UgLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgZWRnZV9wYWNrX25wdSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgpmbGFncyByZW1vdmUgLS1kcnktcnVuIC0tcmVtb3ZlLWFsbCAtLXJlbW92ZS1tZQpzdGF0ZSByZW1vdmUgaW5zdGFsbGVkCm1vZCByZW1vdmUgcGNtIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCByZW1vdmUgYnVpbGRfZXNzZW50aWFsCm1vZCByZW1vdmUgZWRnZV9wYWNrX3Rzbgptb2QgcmVtb3ZlIGszc19pbwptb2QgcmVtb3ZlIHZpcHBldCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCByZW1vdmUgZ2l0Cm1vZCByZW1vdmUgZWRnZV9iYXNlIEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIHJlbW92ZSBkZXRlcm1pbmlzdGljX3RocmVhdF9kZXRlY3Rpb24gQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHJlbW92ZSB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV92aXNpb25fYW5hbHl0aWNzCm1vZCByZW1vdmUgZ3B1X2FjY2VsCm1vZCByZW1vdmUgY21ha2UKbW9kIHJlbW92ZSBhdXRvbWFrZQptb2QgcmVtb3ZlIHY0bF91dGlscwptb2QgcmVtb3ZlIG5wdV9hY2NlbCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGxtX3NlbnNvcnMKbW9kIHJlbW92ZSBzdHJlc3NfbmcKbW9kIHJlbW92ZSBhdmlvbmljX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCByZW1vdmUgZWRnZV9wYWNrX2lwdQptb2QgcmVtb3ZlIGVkZ2VfcGFja19tZWRpYV9mZm1wZWcKbW9kIHJlbW92ZSBtYWtlCm1vZCByZW1vdmUgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2xlb19zYXRlbGxpdGUgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIHJlbW92ZSBlZGdlX3BhY2tfYmFzZV9zdGFuZGFyZAptb2QgcmVtb3ZlIGRvY2tlcl9pbwptb2QgcmVtb3ZlIGludGVsX2VkZ2VfZ3JhcGhpY3NfZHJpdmVyCm1vZCByZW1vdmUgcG93ZXJfdHVuaW5nCm1vZCByZW1vdmUgcGtnX2NvbmZpZwptb2QgcmVtb3ZlIGhhbmRoZWxkX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCByZW1vdmUgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2hhbmRoZWxkIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCByZW1vdmUgZmZtcGVnCm1vZCByZW1vdmUgYXV0b2NvbmYKbW9kIHJlbW92ZSBtaXNzaW9uX3NlbnNpbmdfc2VydmljZV9ibHVlcHJpbnQgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tdmVyc2lvbiAtLWszcwptb2QgcmVtb3ZlIGFwdF90cmFuc3BvcnRfaHR0cHMKbW9kIHJlbW92ZSBlZGdlX3BhY2tfbWVkaWFfZ3N0Cm1vZCByZW1vdmUgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24KbW9kIHJlbW92ZSBkbWlkZWNvZGUKbW9kIHJlbW92ZSBzeXN0ZW1faW5mbwptb2QgcmVtb3ZlIGtlcm5lbF9tb2R1bGVfZXNzZW50aWFsCm1vZCByZW1vdmUgY3B1aWQKbW9kIHJlbW92ZSBlZGdlX3BhY2tfbWFuYWdlYWJpbGl0eQptb2QgcmVtb3ZlIHN5c2JlbmNoCm1vZCByZW1vdmUgZWRnZV93b3JrbG9hZHNfYW5kX2JlbmNobWFya3MgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHJlbW92ZSBqcQptb2QgcmVtb3ZlIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV91bmNyZXdlZF9hZXJpYWxfdmVoaWNsZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9hdmlvbmljIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCByZW1vdmUgbXNyX3Rvb2xzCm1vZCByZW1vdmUgY2RpCm1vZCByZW1vdmUgYmMKbW9kIHJlbW92ZSBpbnRlbF9scG1kCm1vZCByZW1vdmUgbGVvX3NhdGVsbGl0ZV9ibHVlcHJpbnQgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tdmVyc2lvbiAtLWszcwptb2QgcmVtb3ZlIGdvbGFuZwptb2QgcmVtb3ZlIGNvcmVfdHlwZXMKbW9kIHJlbW92ZSBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfbWlzc2lvbl9zZW5zaW5nX3NlcnZpY2UgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIHJlbW92ZSBoYW5kaGVsZF9tdWx0aV9tb2RhbCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGxpbnV4X3Rvb2xzCm1vZCByZW1vdmUgZWRnZV9wYWNrIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCByZW1vdmUgeXEKbW9kIHJlbW92ZSByZWFsc2Vuc2UKbW9kIHJlbW92ZSBlZGdlX3BhY2tfbnB1CmZsYWdzIHN0YXJ0IC0tY29udGludWUgLS1kcnktcnVuCnN0YXRlIHN0YXJ0IGluc3RhbGxlZAptb2Qgc3RhcnQgdmlwcGV0IEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBzdGFydCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV92aXNpb25fYW5hbHl0aWNzCm1vZCBzdGFydCBpbnRlbF9lZGdlX2dyYXBoaWNzX2RyaXZlciAtLWZsaWdodC1zaW0KbW9kIHN0YXJ0IHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2dyb3VuZF9zdGF0aW9uCm1vZCBzdGFydCBlZGdlX3dvcmtsb2Fkc19hbmRfYmVuY2htYXJrcyBAdmFsdWU6LS12ZXJzaW9uIC0tYWkgLS12ZXJzaW9uIC0tZ2VuYWkgLS12aXNpb24gLS1tZWRpYQptb2Qgc3RhcnQgaGFuZGhlbGRfbXVsdGlfbW9kYWwgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KZmxhZ3Mgc3RvcCAtLWRyeS1ydW4gLS1zdG9wLWFsbApzdGF0ZSBzdG9wIHN0YXJ0ZWQKbW9kIHN0b3AgdmlwcGV0IEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBzdG9wIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX3Zpc2lvbl9hbmFseXRpY3MKbW9kIHN0b3AgaW50ZWxfZWRnZV9ncmFwaGljc19kcml2ZXIKbW9kIHN0b3AgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2hhbmRoZWxkIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBzdG9wIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2dyb3VuZF9zdGF0aW9uCm1vZCBzdG9wIGVkZ2Vfd29ya2xvYWRzX2FuZF9iZW5jaG1hcmtzIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBzdG9wIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV91bmNyZXdlZF9hZXJpYWxfdmVoaWNsZQptb2Qgc3RvcCBoYW5kaGVsZF9tdWx0aV9tb2RhbCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgo=" cmd state;
+                local data="Y21kcyBpbnN0YWxsIHJlbW92ZSBzdGFydCBzdG9wCm5hbWVzIGN1cmwgZG1pZGVjb2RlIGttb2QgcGNpdXRpbHMgc3lzdGVtX2luc3BlY3Rpb24gZ251cGcgY3B1aWQgZ2F3ayBqcSBsaWJ0YmIxMiBsaWJ6ZTEgeXEgZWRnZV9wYWNrX2tlcm5lbF9pbWFnZSB1YnVudHVfc2VydmVyIHJlYm9vdCBhdXRvY29uZiBhdXRvbWFrZSBjaHJvbnkgY21ha2UgZG9ja2VyX2lvIGdpdCBnb2xhbmcga2VybmVsX21vZHVsZV9lc3NlbnRpYWwgbGludXhfdG9vbHMgbG1fc2Vuc29ycyBtYWtlIG1zcl90b29scyBwa2dfY29uZmlnIHB5dGhvbjNfdmVudiBzdHJlc3Nfbmcgc3lzYmVuY2ggdjRsX3V0aWxzIGszc19pbyBpbnRlbF9scG1kIGVkZ2VfcGFjayBjb3JlX3R5cGVzIGVkZ2VfcGFja19iYXNlX3N0YW5kYXJkIGVkZ2VfcGFja19pcHUgZWRnZV9wYWNrX21hbmFnZWFiaWxpdHkgZWRnZV9wYWNrX25wdSBlZGdlX3BhY2tfdHNuIGdwdV9hY2NlbCBucHVfYWNjZWwgcGNtIHN5c3RlbV9pbmZvIHBvd2VyX3R1bmluZyBjZGkgcmVhbHNlbnNlIGVkZ2VfcGFja19tZWRpYV9mZm1wZWcgZWRnZV9wYWNrX21lZGlhX2dzdCBoYW5kaGVsZF9ibHVlcHJpbnQgbWlzc2lvbl9zZW5zaW5nX3NlcnZpY2VfYmx1ZXByaW50IHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2JsdWVwcmludCBkZXRlcm1pbmlzdGljX3RocmVhdF9kZXRlY3Rpb24gaGFuZGhlbGRfZG9jdW1lbnRhdGlvbl9hc3Npc3RhbnQgaGFuZGhlbGRfbXVsdGlfbW9kYWwgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24gdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfdmlzaW9uX2FuYWx5dGljcyBzeXN0ZW1fc3VtbWFyeSBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfaGFuZGhlbGQgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX3VuY3Jld2VkX2FlcmlhbF92ZWhpY2xlIGVkZ2VfYmFzZSBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfbWlzc2lvbl9zZW5zaW5nX3NlcnZpY2UKZmxhZ3MgaW5zdGFsbCAtLWNvbnRpbnVlIC0tZHJ5LXJ1biAtLXJlaW5zdGFsbCAtLXZhbGlkYXRlCnN0YXRlIGluc3RhbGwgLQptb2QgaW5zdGFsbCByZWJvb3QKbW9kIGluc3RhbGwgcGNtIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHB5dGhvbjNfdmVudgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfdHNuIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGNocm9ueQptb2QgaW5zdGFsbCBrM3NfaW8KbW9kIGluc3RhbGwgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIGluc3RhbGwgZ2l0Cm1vZCBpbnN0YWxsIGVkZ2VfYmFzZSBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGRldGVybWluaXN0aWNfdGhyZWF0X2RldGVjdGlvbiBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV92aXNpb25fYW5hbHl0aWNzIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGttb2QKbW9kIGluc3RhbGwgZ3B1X2FjY2VsIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGNtYWtlCm1vZCBpbnN0YWxsIGF1dG9tYWtlCm1vZCBpbnN0YWxsIHY0bF91dGlscwptb2QgaW5zdGFsbCBzeXN0ZW1fc3VtbWFyeQptb2QgaW5zdGFsbCBnbnVwZwptb2QgaW5zdGFsbCBucHVfYWNjZWwgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgbG1fc2Vuc29ycwptb2QgaW5zdGFsbCBzdHJlc3NfbmcKbW9kIGluc3RhbGwgZWRnZV9wYWNrX2lwdSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBzeXN0ZW1faW5zcGVjdGlvbgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfbWVkaWFfZmZtcGVnIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGhhbmRoZWxkX2RvY3VtZW50YXRpb25fYXNzaXN0YW50IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIG1ha2UKbW9kIGluc3RhbGwgdWJ1bnR1X3NlcnZlcgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfYmFzZV9zdGFuZGFyZCBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBkb2NrZXJfaW8KbW9kIGluc3RhbGwgbGlidGJiMTIKbW9kIGluc3RhbGwgcG93ZXJfdHVuaW5nIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIHBrZ19jb25maWcKbW9kIGluc3RhbGwgaGFuZGhlbGRfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIGluc3RhbGwgZ2F3awptb2QgaW5zdGFsbCBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfaGFuZGhlbGQgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgbGliemUxIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGF1dG9jb25mCm1vZCBpbnN0YWxsIG1pc3Npb25fc2Vuc2luZ19zZXJ2aWNlX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCBpbnN0YWxsIGVkZ2VfcGFja19tZWRpYV9nc3QgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24gLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgZG1pZGVjb2RlCm1vZCBpbnN0YWxsIHN5c3RlbV9pbmZvIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGtlcm5lbF9tb2R1bGVfZXNzZW50aWFsCm1vZCBpbnN0YWxsIGNwdWlkCm1vZCBpbnN0YWxsIGVkZ2VfcGFja19tYW5hZ2VhYmlsaXR5IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHN5c2JlbmNoCm1vZCBpbnN0YWxsIGpxCm1vZCBpbnN0YWxsIHBjaXV0aWxzCm1vZCBpbnN0YWxsIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV91bmNyZXdlZF9hZXJpYWxfdmVoaWNsZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfa2VybmVsX2ltYWdlIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBpbnN0YWxsIG1zcl90b29scwptb2QgaW5zdGFsbCBjZGkgLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgY3VybAptb2QgaW5zdGFsbCBpbnRlbF9scG1kIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGdvbGFuZwptb2QgaW5zdGFsbCBjb3JlX3R5cGVzIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9taXNzaW9uX3NlbnNpbmdfc2VydmljZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBoYW5kaGVsZF9tdWx0aV9tb2RhbCBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBsaW51eF90b29scwptb2QgaW5zdGFsbCBlZGdlX3BhY2sgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgeXEKbW9kIGluc3RhbGwgcmVhbHNlbnNlIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGVkZ2VfcGFja19ucHUgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KZmxhZ3MgcmVtb3ZlIC0tZHJ5LXJ1biAtLXJlbW92ZS1hbGwgLS1yZW1vdmUtbWUKc3RhdGUgcmVtb3ZlIGluc3RhbGxlZAptb2QgcmVtb3ZlIHBjbSBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGVkZ2VfcGFja190c24KbW9kIHJlbW92ZSBrM3NfaW8KbW9kIHJlbW92ZSB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV9ibHVlcHJpbnQgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tdmVyc2lvbiAtLWszcwptb2QgcmVtb3ZlIGdpdAptb2QgcmVtb3ZlIGVkZ2VfYmFzZSBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uCm1vZCByZW1vdmUgZGV0ZXJtaW5pc3RpY190aHJlYXRfZGV0ZWN0aW9uIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCByZW1vdmUgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfdmlzaW9uX2FuYWx5dGljcwptb2QgcmVtb3ZlIGdwdV9hY2NlbAptb2QgcmVtb3ZlIGNtYWtlCm1vZCByZW1vdmUgYXV0b21ha2UKbW9kIHJlbW92ZSB2NGxfdXRpbHMKbW9kIHJlbW92ZSBucHVfYWNjZWwgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHJlbW92ZSBsbV9zZW5zb3JzCm1vZCByZW1vdmUgc3RyZXNzX25nCm1vZCByZW1vdmUgZWRnZV9wYWNrX2lwdQptb2QgcmVtb3ZlIGVkZ2VfcGFja19tZWRpYV9mZm1wZWcKbW9kIHJlbW92ZSBoYW5kaGVsZF9kb2N1bWVudGF0aW9uX2Fzc2lzdGFudCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIG1ha2UKbW9kIHJlbW92ZSBlZGdlX3BhY2tfYmFzZV9zdGFuZGFyZAptb2QgcmVtb3ZlIGRvY2tlcl9pbwptb2QgcmVtb3ZlIHBvd2VyX3R1bmluZwptb2QgcmVtb3ZlIHBrZ19jb25maWcKbW9kIHJlbW92ZSBoYW5kaGVsZF9ibHVlcHJpbnQgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tdmVyc2lvbiAtLWszcwptb2QgcmVtb3ZlIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9oYW5kaGVsZCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGF1dG9jb25mCm1vZCByZW1vdmUgbWlzc2lvbl9zZW5zaW5nX3NlcnZpY2VfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIHJlbW92ZSBlZGdlX3BhY2tfbWVkaWFfZ3N0Cm1vZCByZW1vdmUgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24KbW9kIHJlbW92ZSBkbWlkZWNvZGUKbW9kIHJlbW92ZSBzeXN0ZW1faW5mbwptb2QgcmVtb3ZlIGtlcm5lbF9tb2R1bGVfZXNzZW50aWFsCm1vZCByZW1vdmUgY3B1aWQKbW9kIHJlbW92ZSBlZGdlX3BhY2tfbWFuYWdlYWJpbGl0eQptb2QgcmVtb3ZlIHN5c2JlbmNoCm1vZCByZW1vdmUganEKbW9kIHJlbW92ZSBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGUgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHJlbW92ZSBtc3JfdG9vbHMKbW9kIHJlbW92ZSBjZGkKbW9kIHJlbW92ZSBpbnRlbF9scG1kCm1vZCByZW1vdmUgZ29sYW5nCm1vZCByZW1vdmUgY29yZV90eXBlcwptb2QgcmVtb3ZlIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9taXNzaW9uX3NlbnNpbmdfc2VydmljZSBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGhhbmRoZWxkX211bHRpX21vZGFsIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCByZW1vdmUgbGludXhfdG9vbHMKbW9kIHJlbW92ZSBlZGdlX3BhY2sgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIHJlbW92ZSB5cQptb2QgcmVtb3ZlIHJlYWxzZW5zZQptb2QgcmVtb3ZlIGVkZ2VfcGFja19ucHUKZmxhZ3Mgc3RhcnQgLS1jb250aW51ZSAtLWRyeS1ydW4Kc3RhdGUgc3RhcnQgaW5zdGFsbGVkCm1vZCBzdGFydCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV92aXNpb25fYW5hbHl0aWNzCm1vZCBzdGFydCBoYW5kaGVsZF9kb2N1bWVudGF0aW9uX2Fzc2lzdGFudCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2Qgc3RhcnQgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24KbW9kIHN0YXJ0IGhhbmRoZWxkX211bHRpX21vZGFsIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCmZsYWdzIHN0b3AgLS1kcnktcnVuIC0tc3RvcC1hbGwKc3RhdGUgc3RvcCBzdGFydGVkCm1vZCBzdG9wIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX3Zpc2lvbl9hbmFseXRpY3MKbW9kIHN0b3AgaGFuZGhlbGRfZG9jdW1lbnRhdGlvbl9hc3Npc3RhbnQgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHN0b3AgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2hhbmRoZWxkIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBzdG9wIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2dyb3VuZF9zdGF0aW9uCm1vZCBzdG9wIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV91bmNyZXdlZF9hZXJpYWxfdmVoaWNsZQptb2Qgc3RvcCBoYW5kaGVsZF9tdWx0aV9tb2RhbCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgo=" cmd state;
                 [[ $data != @@* ]] || { 
                     echo "Completion data not rendered; run bootstrap" 1>&2;
                     return 3
@@ -8113,10 +7687,6 @@ verify_edge_pack ()
     local updated="$(printf "%s\n" "$edge_pack_source")$(printf "%s\n" "${edge_pack_pref[@]}")$(printf "%s\n" "$edge_pack_ppa_source")";
     [ "$current" = "$updated" ]
 }
-verify_edge_workloads_and_benchmarks () 
-{ 
-    [ -e "$workspace"/workloads/media-benchmarks/media/avc/apple_1080.h264 ]
-}
 verify_gpu_accel () 
 { 
     [ -c /dev/dri/renderD128 ] && verify_gpu_accel_packages
@@ -8124,6 +7694,10 @@ verify_gpu_accel ()
 verify_gpu_accel_packages () 
 { 
     ensure_apt_is_installed intel-media-va-driver-non-free
+}
+verify_handheld_documentation_assistant () 
+{ 
+    [ -r "$app_dir/Makefile" ] && [ -r "$app_dir/compose/compose.yaml" ] && [ -r "$app_dir/config/images.env" ] && [ -r "$app_dir/.env" ] && [ -r "$app_dir/data/host/prereq-host.json" ]
 }
 verify_handheld_multi_modal () 
 { 
@@ -8141,25 +7715,6 @@ verify_handheld_multi_modal_ready ()
     [ "$status" -ne 7 ] || return 1;
     printf '%s\n' "$output" 1>&2;
     return "$status"
-}
-verify_intel_edge_graphics_driver_build () 
-{ 
-    [ -e "$workspace"/$driver_name.ko ] || { 
-        echo "Missing $driver_name build" 1>&2;
-        return 1
-    };
-    [ -e "$workspace"/test/iegd_hmi ] || { 
-        echo "Missing iegd_hmi" 1>&2;
-        return 1
-    };
-    [ -e "$workspace"/test/display-test/iegd_flight_sim ] || { 
-        echo "Missing iegd_flight_sim" 1>&2;
-        return 1
-    }
-}
-verify_intel_edge_graphics_driver_secure_boot () 
-{ 
-    [ "$(cat /sys/module/module/parameters/sig_enforce || true)" = Y ] || grep -qE '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown
 }
 verify_intel_lpmd () 
 { 
@@ -8272,10 +7827,6 @@ verify_uncrewed_aerial_vehicle_vision_analytics_services ()
     [ "$status" -ne 7 ] || return 1;
     printf '%s\n' "$output" 1>&2;
     return "$status"
-}
-verify_vippet () 
-{ 
-    [ -r "$workspace/tools/visual-pipeline-and-platform-evaluation-tool/.env" ]
 }
 
 [ "$0" != bash ] || set -- setup "$@"
