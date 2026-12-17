@@ -120,10 +120,10 @@ class InfluxDB3Backend:
         trigger_specification = f"every:{batch_window}" if is_batch else os.getenv(
             "INFLUXDB3_TRIGGER_SPEC"
         ) or "table:point_data"
-        sample_app = sample_app or os.getenv("SAMPLE_APP", plugin_name)
-        plugin_root = Path(os.getenv("TMPDIR") or tempfile.gettempdir()) / sample_app
+        package_name = sample_app or os.getenv("SAMPLE_APP", plugin_name)
+        plugin_root = Path(os.getenv("TMPDIR") or tempfile.gettempdir()) / package_name
         package_path = "plugin"
-        plugin_filename = f"{sample_app}/{package_path}"
+        plugin_filename = f"{package_name}/{package_path}"
 
         self.ensure_database()
 
