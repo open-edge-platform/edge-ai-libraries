@@ -30,7 +30,7 @@ debian_90_install_smart_tolling () {
 
     local delay=30
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION VIDEOS AND SCENES REQUIRED"
+    echo "@@ATTENTION @@CENTER VIDEOS AND SCENES REQUIRED"
     echo "@@ATTENTION @@BR"
     echo "@@ATTENTION Install videos and scenes following document:"
     echo "@@ATTENTION ${repository%.git}/"
@@ -39,7 +39,7 @@ debian_90_install_smart_tolling () {
     echo "@@ATTENTION @@BR"
     echo "@@ATTENTION RUN '$installer_name start' to resume setup."
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s "
+    echo "@@ATTENTION @@CENTER @@UNTIL +$delay Dismiss in %s "
     echo "@@ATTENTION @@BR"
     sleep $delay
 

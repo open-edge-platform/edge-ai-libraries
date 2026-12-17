@@ -195,15 +195,16 @@ debian_90_start_intel_edge_graphics_driver () {
   local delay=30
   subcommand_setup > /dev/null
   echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION STARTING ${driver_name^^} DEMO"
+  echo "@@ATTENTION @@CENTER STARTING ${driver_name^^} DEMO"
   echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION Your console screen may be black or flick a few times."
+  echo "@@ATTENTION Your console screen may be black or flick a few times.   "
   echo "@@ATTENTION After demo, login back and continue with $installer_name:"
-  echo "@@ATTENTION ~     $installer_name start [--flight-sim]      ~"
-  echo "@@ATTENTION ~     $installer_name stop                      ~"
-  echo "@@ATTENTION ~     $installer_name remove                    ~"
   echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION @@UNTIL +$delay Demo starting in %s"
+  echo "@@ATTENTION $installer_name start [--flight-sim]"
+  echo "@@ATTENTION $installer_name stop"
+  echo "@@ATTENTION $installer_name remove"
+  echo "@@ATTENTION @@BR"
+  echo "@@ATTENTION @@CENTER @@UNTIL +$delay Demo starting in %s"
   echo "@@ATTENTION @@BR"
   sleep $delay
 
