@@ -34,8 +34,6 @@ const axiosMockInstance = axios as unknown as { get: Mock; post: Mock; isAxiosEr
 const dispatchMock = vi.fn();
 const addSummaryActionMock = vi.fn();
 const selectSummaryActionMock = vi.fn();
-const setSelectedSummaryMock = vi.fn();
-const selectFrameSummaryMock = vi.fn();
 const closePromptActionMock = vi.fn();
 const setMuxActionMock = vi.fn();
 const videosLoadMock = vi.fn();
@@ -259,14 +257,6 @@ vi.mock('../redux/summary/summarySlice', () => ({
   },
 }));
 
-vi.mock('../redux/summary/videoChunkSlice', () => ({
-  VideoChunkActions: { setSelectedSummary: setSelectedSummaryMock },
-}));
-
-vi.mock('../redux/summary/videoFrameSlice', () => ({
-  VideoFramesAction: { selectSummary: selectFrameSummaryMock },
-}));
-
 vi.mock('../redux/ui/ui.slice', () => ({
   UIActions: {
     closePrompt: closePromptActionMock,
@@ -323,8 +313,6 @@ beforeEach(() => {
   mockState.search.suggestedTags = ['tag-alpha', 'tag-beta'];
   addSummaryActionMock.mockImplementation((payload) => ({ type: 'summary/addSummary', payload }));
   selectSummaryActionMock.mockImplementation((id: string) => ({ type: 'summary/selectSummary', payload: id }));
-  setSelectedSummaryMock.mockImplementation((id: string) => ({ type: 'videoChunk/setSelectedSummary', payload: id }));
-  selectFrameSummaryMock.mockImplementation((id: string) => ({ type: 'videoFrame/selectSummary', payload: id }));
   closePromptActionMock.mockImplementation(() => ({ type: 'ui/closePrompt' }));
   setMuxActionMock.mockImplementation((feature: string) => ({ type: 'ui/setMux', payload: feature }));
   videosLoadMock.mockImplementation(() => ({ type: 'videos/load' }));
@@ -441,8 +429,6 @@ describe('VideoSummarizeFlow integration', () => {
       expect(addSummaryActionMock).toHaveBeenCalledWith(expect.objectContaining({ stateId: 'state-123' })),
     );
     expect(selectSummaryActionMock).toHaveBeenCalledWith('state-123');
-    expect(setSelectedSummaryMock).toHaveBeenCalledWith('state-123');
-    expect(selectFrameSummaryMock).toHaveBeenCalledWith('state-123');
     expect(videosLoadMock).toHaveBeenCalled();
     expect(setMuxActionMock).toHaveBeenCalledWith('SUMMARY');
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));

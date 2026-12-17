@@ -269,6 +269,9 @@ export const SummaryRemove = createAsyncThunk('summary/remove', async (stateId: 
 
 const selectSummaryState = (state: RootState) => state.summaries;
 
+/** The open summary; the chunk and frame selectors read it too, so every panel shows the same summary. */
+export const selectSelectedSummaryId = (state: RootState) => state.summaries.selectedSummary;
+
 export const SummarySelector = createSelector([selectSummaryState], (summaryState) => ({
   summaries: summaryState.summaries ?? [],
   status: summaryState.status,

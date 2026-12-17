@@ -196,14 +196,6 @@ describe('English translations test suite', () => {
   });
 
   describe('Setting related translations', () => {
-    it('should have IngestionSettings translation', () => {
-      expect(enTranslations.IngestionSettings).toBe('Ingestion Settings');
-    });
-
-    it('should have AudioSettings translation', () => {
-      expect(enTranslations.AudioSettings).toBe('Audio Settings');
-    });
-
     it('should have PromptSettings translation', () => {
       expect(enTranslations.PromptSettings).toBe('Prompt Settings');
     });

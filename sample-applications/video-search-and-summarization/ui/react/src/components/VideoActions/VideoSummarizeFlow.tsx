@@ -23,8 +23,6 @@ import {
 import { useAppSelector, useAppDispatch } from '../../redux/store';
 import { SearchSelector } from '../../redux/search/searchSlice';
 import { SummaryActions } from '../../redux/summary/summarySlice';
-import { VideoChunkActions } from '../../redux/summary/videoChunkSlice';
-import { VideoFramesAction } from '../../redux/summary/videoFrameSlice';
 import { UIActions } from '../../redux/ui/ui.slice';
 import { MuxFeatures } from '../../redux/ui/ui.model';
 import { videosLoad, videosSelector } from '../../redux/video/videoSlice';
@@ -660,8 +658,6 @@ export default function VideoSummarizeFlow({ onClose, initialVideo, open = true 
     if (uiState) {
       dispatch(SummaryActions.addSummary(uiState.data));
       dispatch(SummaryActions.selectSummary(summaryPipelineId));
-      dispatch(VideoChunkActions.setSelectedSummary(summaryPipelineId));
-      dispatch(VideoFramesAction.selectSummary(summaryPipelineId));
       dispatch(UIActions.setMux(MuxFeatures.SUMMARY));
       setProgressText(t('allDone'));
       void resetForm();

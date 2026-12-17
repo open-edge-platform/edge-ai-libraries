@@ -11,7 +11,7 @@ import ChunksContainer, { ChunkContainer } from '../components/Summaries/ChunksC
 import i18n from '../utils/i18n';
 import { VideoChunkReducer } from '../redux/summary/videoChunkSlice.ts';
 import { VideoFrameReducer } from '../redux/summary/videoFrameSlice.ts';
-import { StateActionStatus, UIChunkForState } from '../redux/summary/summary.ts';
+import { StateActionStatus, StateStatus, UIChunkForState } from '../redux/summary/summary.ts';
 import { SummaryReducers } from '../redux/summary/summarySlice.ts';
 import { VideoReducers } from '../redux/video/videoSlice.ts';
 
@@ -34,6 +34,9 @@ vi.mock('../utils/featureFlags', () => ({ searchIndexKind: () => featureFlags.in
 vi.mock('../components/Summaries/ChunksContainer.scss', () => ({}));
 
 const createMockStore = (initialState: any = {}) => {
+  // The open summary lives in the summaries slice; tests may pass it with the chunks or frames.
+  const { selectedSummary: chunkSelection, ...videoChunks } = initialState.videoChunks || {};
+  const { selectedSummary: frameSelection, ...videoFrames } = initialState.videoFrames || {};
   return configureStore({
     reducer: {
       videoChunks: VideoChunkReducer,
@@ -42,15 +45,19 @@ const createMockStore = (initialState: any = {}) => {
       videos: VideoReducers,
     },
     preloadedState: {
+      summaries: {
+        summaries: {},
+        status: StateStatus.IDLE,
+        selectedSummary: chunkSelection ?? frameSelection ?? null,
+      },
       videoChunks: {
         chunks: {},
-        selectedSummary: null,
-        ...(initialState.videoChunks || {}),
+        ...videoChunks,
       },
       videoFrames: {
         frames: [],
         frameSummaries: [],
-        ...(initialState.videoFrames || {}),
+        ...videoFrames,
       },
     },
   });

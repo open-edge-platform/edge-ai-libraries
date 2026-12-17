@@ -197,7 +197,6 @@ describe('SummarySidebar Component', () => {
       expect(state.ui.view).toBe(AppView.MAIN);
       expect(state.ui.selectedMux).toBe(MuxFeatures.SUMMARY);
       expect(state.summaries.selectedSummary).toBe('summary-3');
-      expect(state.videoChunks.selectedSummary).toBe('summary-3');
     });
   });
 

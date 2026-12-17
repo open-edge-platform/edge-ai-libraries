@@ -12,6 +12,8 @@ import {
   UIChunkForState
 } from '../redux/summary/summary';
 import { RootState } from '../redux/store';
+import { SummaryLoad, SummaryReducers } from '../redux/summary/summarySlice';
+import { VideoFrameReducer, VideoFrameSelector } from '../redux/summary/videoFrameSlice';
 
 // Mock store setup
 const createMockStore = (initialState?: Partial<VideoChunkState>) => {
@@ -22,7 +24,6 @@ const createMockStore = (initialState?: Partial<VideoChunkState>) => {
     preloadedState: {
       videoChunks: {
         chunks: {},
-        selectedSummary: null,
         ...initialState,
       },
     },
@@ -47,50 +48,10 @@ describe('VideoChunkSlice', () => {
       const state = store.getState().videoChunks;
       
       expect(state.chunks).toEqual({});
-      expect(state.selectedSummary).toBeNull();
     });
   });
 
   describe('Reducers', () => {
-    describe('setSelectedSummary', () => {
-      it('should set the selected summary', () => {
-        const store = createMockStore();
-        
-        store.dispatch(VideoChunkActions.setSelectedSummary('state-1'));
-        
-        const state = store.getState().videoChunks;
-        expect(state.selectedSummary).toBe('state-1');
-      });
-
-      it('should update selected summary when called multiple times', () => {
-        const store = createMockStore();
-        
-        store.dispatch(VideoChunkActions.setSelectedSummary('state-1'));
-        store.dispatch(VideoChunkActions.setSelectedSummary('state-2'));
-        
-        const state = store.getState().videoChunks;
-        expect(state.selectedSummary).toBe('state-2');
-      });
-
-      it('should handle setting selected summary from null', () => {
-        const store = createMockStore({ selectedSummary: null });
-        
-        store.dispatch(VideoChunkActions.setSelectedSummary('new-state'));
-        
-        const state = store.getState().videoChunks;
-        expect(state.selectedSummary).toBe('new-state');
-      });
-
-      it('should handle setting selected summary to same value', () => {
-        const store = createMockStore({ selectedSummary: 'existing-state' });
-        
-        store.dispatch(VideoChunkActions.setSelectedSummary('existing-state'));
-        
-        const state = store.getState().videoChunks;
-        expect(state.selectedSummary).toBe('existing-state');
-      });
-    });
-
     describe('addChunks', () => {
       it('should add chunks to the state with correct key format', () => {
         const store = createMockStore();
@@ -291,7 +252,8 @@ describe('VideoChunkSlice', () => {
     describe('with no selected summary', () => {
       it('should return empty chunk keys', () => {
         const mockRootState = {
-          videoChunks: { chunks: {}, selectedSummary: null },
+          videoChunks: { chunks: {} },
+          summaries: { selectedSummary: null },
         } as unknown as RootState;
         
         const result = VideoChunkSelector(mockRootState);
@@ -311,8 +273,8 @@ describe('VideoChunkSlice', () => {
             chunks: {
               'state-1#chunk-1': chunk1,
             },
-            selectedSummary: null,
           },
+          summaries: { selectedSummary: null },
         } as unknown as RootState;
         
         const result = VideoChunkSelector(mockRootState);
@@ -346,8 +308,8 @@ describe('VideoChunkSlice', () => {
               'state-1#chunk-2': chunk2,
               'state-2#chunk-1': chunk3,
             },
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         const result = VideoChunkSelector(mockRootState);
@@ -374,8 +336,8 @@ describe('VideoChunkSlice', () => {
               'state-1#chunk-1': chunk1,
               'state-2#chunk-1': chunk2,
             },
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         const result = VideoChunkSelector(mockRootState);
@@ -397,8 +359,8 @@ describe('VideoChunkSlice', () => {
             chunks: {
               'state-1#chunk-1': chunk1,
             },
-            selectedSummary: 'state-non-existent',
           },
+          summaries: { selectedSummary: 'state-non-existent' },
         } as unknown as RootState;
         
         const result = VideoChunkSelector(mockRootState);
@@ -431,8 +393,8 @@ describe('VideoChunkSlice', () => {
               'state-1#chunk-a': chunk2,
               'state-1#chunk-m': chunk3,
             },
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         const result = VideoChunkSelector(mockRootState);
@@ -448,8 +410,8 @@ describe('VideoChunkSlice', () => {
         const mockRootState = {
           videoChunks: {
             chunks: {},
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         const result = VideoChunkSelector(mockRootState);
@@ -464,8 +426,8 @@ describe('VideoChunkSlice', () => {
         const mockRootState = {
           videoChunks: {
             chunks: null,
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         // The selector will throw an error when chunks is null and selectedSummary is not null
@@ -478,8 +440,8 @@ describe('VideoChunkSlice', () => {
         const mockRootState = {
           videoChunks: {
             chunks: undefined,
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         // The selector will throw an error when chunks is undefined and selectedSummary is not null
@@ -492,8 +454,8 @@ describe('VideoChunkSlice', () => {
         const mockRootState = {
           videoChunks: {
             chunks: null,
-            selectedSummary: null,
           },
+          summaries: { selectedSummary: null },
         } as unknown as RootState;
         
         const result = VideoChunkSelector(mockRootState);
@@ -501,6 +463,32 @@ describe('VideoChunkSlice', () => {
         expect(result.chunkData).toBeNull();
         expect(result.chunkKeys).toEqual([]);
       });
+    });
+  });
+
+  describe('selection after SummaryLoad', () => {
+    it('shows the chunks and frames of the summary the sidebar opens, whatever the API order', () => {
+      const store = configureStore({
+        reducer: { summaries: SummaryReducers, videoChunks: VideoChunkReducer, videoFrames: VideoFrameReducer },
+      });
+      const summaryFor = (stateId: string, createdAt: string) => ({
+        stateId,
+        createdAt,
+        chunks: [{ chunkId: '1', duration: { from: 0, to: 10 } }],
+        frames: [{ chunkId: '1', frameId: '1', url: `/${stateId}.jpeg`, videoTimeStamp: 0 }],
+        frameSummaries: [],
+      });
+
+      // The API lists the oldest summary first; the sidebar opens the newest.
+      store.dispatch({
+        type: SummaryLoad.fulfilled.type,
+        payload: [summaryFor('old', '2026-01-01T00:00:00Z'), summaryFor('new', '2026-01-02T00:00:00Z')],
+      });
+
+      const root = store.getState() as unknown as RootState;
+      expect(root.summaries.selectedSummary).toBe('new');
+      expect(VideoChunkSelector(root).chunkKeys).toEqual(['new#1']);
+      expect(VideoFrameSelector(root).frames.map((frame) => frame.url)).toEqual(['/new.jpeg']);
     });
   });
 });

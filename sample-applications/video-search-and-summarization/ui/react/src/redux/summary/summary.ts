@@ -240,13 +240,11 @@ export interface SummaryState {
 
 export interface VideoChunkState {
   chunks: Record<string, UIChunkForState>;
-  selectedSummary: string | null;
 }
 
 export interface VideoFrameState {
   frames: Record<string, UIFrameForState>;
   frameSummaries: Record<string, UIFrameSummary>;
-  selectedSummary: string | null;
 }
 
 export interface SummaryStatusWithFrames {

@@ -106,38 +106,6 @@ vi.mock('@carbon/icons-react', () => ({
 }));
 
 // Mock components
-vi.mock('../Drawer/Drawer.tsx', () => ({
-  default: ({ isOpen, close, title, children }: any) => (
-    <div data-testid='drawer' data-open={isOpen}>
-      <div data-testid='drawer-title'>{title}</div>
-      <div data-testid='drawer-content'>{children}</div>
-      <button onClick={close} data-testid='drawer-close'>
-        Close
-      </button>
-    </div>
-  ),
-}));
-
-vi.mock('../Drawer/VideoUpload.tsx', () => ({
-  default: ({ closeDrawer, isOpen }: any) => (
-    <div data-testid='video-upload' data-open={isOpen}>
-      <button onClick={closeDrawer} data-testid='video-upload-close'>
-        Close Upload
-      </button>
-    </div>
-  ),
-}));
-
-vi.mock('../Drawer/VideoUploadSearch.tsx', () => ({
-  VideoUploadSearch: ({ closeDrawer, isOpen }: any) => (
-    <div data-testid='video-upload-search' data-open={isOpen}>
-      <button onClick={closeDrawer} data-testid='video-upload-search-close'>
-        Close Upload Search
-      </button>
-    </div>
-  ),
-}));
-
 vi.mock('../components/Modals/PromptInputModal.tsx', () => ({
   default: () => <div data-testid='prompt-input-modal'>Prompt Input Modal</div>,
 }));

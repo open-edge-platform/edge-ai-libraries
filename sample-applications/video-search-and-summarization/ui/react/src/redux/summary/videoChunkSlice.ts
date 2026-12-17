@@ -3,20 +3,16 @@
 import { createSelector, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { UIChunk, UIChunkForState, UIState, VideoChunkState } from './summary';
 import { RootState } from '../store';
-import { SummaryLoad } from './summarySlice';
+import { selectSelectedSummaryId, SummaryLoad } from './summarySlice';
 
 const initialState: VideoChunkState = {
   chunks: {},
-  selectedSummary: null,
 };
 
 export const VideoChunkSlice = createSlice({
   name: 'chunks',
   initialState,
   reducers: {
-    setSelectedSummary: (state: VideoChunkState, action: PayloadAction<string>) => {
-      state.selectedSummary = action.payload;
-    },
     reset: (state: VideoChunkState) => {
       state.chunks = {};
     },
@@ -51,14 +47,9 @@ export const VideoChunkSlice = createSlice({
   extraReducers: (builder) => {
     builder.addCase(SummaryLoad.pending, (state) => {
       state.chunks = {};
-      state.selectedSummary = null;
     });
     builder.addCase(SummaryLoad.fulfilled, (state, action: PayloadAction<UIState[]>) => {
       let chunks: Record<string, UIChunkForState> = {};
-
-      if (action.payload.length > 0) {
-        state.selectedSummary = action.payload[0].stateId;
-      }
 
       for (const state of action.payload) {
         const stateId = state.stateId;
@@ -85,12 +76,15 @@ export const VideoChunksState = (root: RootState) => root.videoChunks;
 export const VideoChunkActions = VideoChunkSlice.actions;
 export const VideoChunkReducer = VideoChunkSlice.reducer;
 
-export const VideoChunkSelector = createSelector([VideoChunksState], (videoChunkState) => ({
-  chunkKeys: videoChunkState.selectedSummary
-    ? Object.values(videoChunkState.chunks)
-        .filter((el) => el.stateId === videoChunkState.selectedSummary)
-        .map((el) => [el.stateId, el.chunkId].join('#'))
-    : [],
+export const VideoChunkSelector = createSelector(
+  [VideoChunksState, selectSelectedSummaryId],
+  (videoChunkState, selectedSummary) => ({
+    chunkKeys: selectedSummary
+      ? Object.values(videoChunkState.chunks)
+          .filter((el) => el.stateId === selectedSummary)
+          .map((el) => [el.stateId, el.chunkId].join('#'))
+      : [],
 
-  chunkData: videoChunkState.chunks ?? null,
-}));
+    chunkData: videoChunkState.chunks ?? null,
+  }),
+);
