@@ -336,6 +336,117 @@ def test_vdms_delete_embeddings_raises_on_backend_failure(monkeypatch):
         store.delete_embeddings("bucket-a", "video-1")
 
 
+@pytest.mark.parametrize(
+    "descriptor, expected",
+    [({"returned": 17, "status": 0}, 17), ({"entities": [], "returned": 0, "status": 0}, 0)],
+)
+def test_vdms_count_embeddings_uses_filtered_count_query(monkeypatch, descriptor, expected):
+    from src.core.vectorstores.vdms_store import VDMSVectorStore
+
+    store = VDMSVectorStore(host="h", port="1", collection_name="c")
+    queries = []
+
+    class FakeClient:
+        def query(self, query):
+            queries.append(query)
+            return [{"FindDescriptor": descriptor}], []
+
+    store.client = FakeClient()
+    monkeypatch.setattr(store, "connect", lambda: None)
+
+    assert store.count_embeddings("bucket-a", "video-1") == expected
+    command = queries[0][0]["FindDescriptor"]
+    assert command["set"] == "c"
+    assert command["constraints"] == {
+        "video_id": ["==", "video-1"],
+        "bucket_name": ["==", "bucket-a"],
+    }
+    assert command["results"] == {"count": ""}
+
+
+def test_vdms_count_embeddings_surfaces_backend_failure(monkeypatch):
+    from src.core.vectorstores.vdms_store import VDMSVectorStore
+
+    store = VDMSVectorStore(host="h", port="1", collection_name="c")
+
+    class FakeClient:
+        def query(self, _query):
+            return [{"FailedCommand": "FindDescriptor", "info": "unavailable"}], []
+
+    store.client = FakeClient()
+    monkeypatch.setattr(store, "connect", lambda: None)
+
+    with pytest.raises(RuntimeError, match="unavailable"):
+        store.count_embeddings("bucket-a", "video-1")
+
+
+def test_vdms_count_embeddings_rejects_unsuccessful_descriptor_response(monkeypatch):
+    from src.core.vectorstores.vdms_store import VDMSVectorStore
+
+    store = VDMSVectorStore(host="h", port="1", collection_name="c")
+
+    class FakeClient:
+        def query(self, _query):
+            return [{"FindDescriptor": {"returned": 0, "status": -1}}], []
+
+    store.client = FakeClient()
+    monkeypatch.setattr(store, "connect", lambda: None)
+
+    with pytest.raises(RuntimeError, match="no valid count"):
+        store.count_embeddings("bucket-a", "video-1")
+
+
+def test_milvus_count_embeddings_uses_safe_filter(monkeypatch):
+    from src.core.vectorstores.milvus_store import MilvusVectorStore
+
+    store = MilvusVectorStore(uri="http://localhost:19530", collection_name="c")
+    captured = {}
+
+    class FakeCollection:
+        def query(self, expr, output_fields, consistency_level):
+            captured["expr"] = expr
+            captured["output_fields"] = output_fields
+            captured["consistency_level"] = consistency_level
+            return [{"count(*)": 23}]
+
+    class FakeStore:
+        col = FakeCollection()
+
+    store.store = FakeStore()
+    monkeypatch.setattr(store, "connect", lambda: None)
+
+    assert store.count_embeddings("bucket-a", "video-1") == 23
+    assert captured == {
+        "expr": 'video_id == "video-1" and bucket_name == "bucket-a"',
+        "output_fields": ["count(*)"],
+        "consistency_level": "Strong",
+    }
+
+
+@pytest.mark.parametrize(
+    "bucket, vid",
+    [
+        ('b"; drop', "v1"),
+        ("b", 'v" or "1"=="1'),
+        ("b", "v id"),
+        ("", "v1"),
+    ],
+)
+def test_milvus_count_embeddings_rejects_unsafe_identifiers(monkeypatch, bucket, vid):
+    from src.core.vectorstores.milvus_store import MilvusVectorStore
+
+    store = MilvusVectorStore(uri="http://localhost:19530", collection_name="c")
+
+    class FakeStore:
+        col = None
+
+    store.store = FakeStore()
+    monkeypatch.setattr(store, "connect", lambda: None)
+
+    with pytest.raises(ValueError):
+        store.count_embeddings(bucket, vid)
+
+
 def test_milvus_delete_embeddings_builds_safe_expr(monkeypatch):
     from src.core.vectorstores.milvus_store import MilvusVectorStore
 

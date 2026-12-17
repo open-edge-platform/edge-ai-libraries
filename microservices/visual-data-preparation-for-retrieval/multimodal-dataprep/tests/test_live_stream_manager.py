@@ -585,6 +585,7 @@ def test_worker_runs_the_pipeline_and_accumulates_stats(monkeypatch):
     # Counted once, from the callback -- the returned totals must not be added on
     # top or every live stream would report double.
     assert worker.stream.stats.embeddings_created == 3
+    assert worker.stream.stats.embeddings_retained == 3
     assert worker.stream.stats.frames_processed == 30
     assert worker.stream.stats.segments_stored == 2
     # The pipeline returning on its own means the source went away.

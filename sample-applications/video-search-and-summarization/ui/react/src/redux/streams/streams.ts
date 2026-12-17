@@ -16,6 +16,7 @@ export enum LiveStreamState {
 export interface LiveStreamStats {
   frames_processed: number;
   embeddings_created: number;
+  embeddings_retained?: number | null;
   segments_stored: number;
   frames_stored: number;
   reconnect_count: number;

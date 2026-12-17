@@ -2977,6 +2977,12 @@ components:
           type: integer
           title: Embeddings Created
           default: 0
+        embeddings_retained:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Embeddings Retained
+          description: Current indexed vector count; null until reconciled with the vector store.
         segments_stored:
           type: integer
           title: Segments Stored

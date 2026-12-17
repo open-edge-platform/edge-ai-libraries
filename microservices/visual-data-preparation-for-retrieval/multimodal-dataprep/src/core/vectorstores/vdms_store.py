@@ -299,6 +299,36 @@ class VDMSVectorStore(BaseVectorStore):
         return deleted
 
     @serialize_vdms_calls
+    def count_embeddings(self, bucket_name: str, video_id: str) -> int:
+        """Count VDMS descriptors belonging to one video."""
+        self.connect()
+        query = [
+            {
+                "FindDescriptor": {
+                    "set": self.collection_name,
+                    "constraints": {
+                        "video_id": ["==", video_id],
+                        "bucket_name": ["==", bucket_name],
+                    },
+                    "results": {"count": ""},
+                }
+            }
+        ]
+        response, _ = self.client.query(query)
+        result = response[0] if response else {}
+        if "FailedCommand" in result:
+            raise RuntimeError(
+                f"VDMS count failed for {bucket_name}/{video_id}: "
+                f"{result.get('info', 'unknown error')}"
+            )
+        descriptor = result.get("FindDescriptor", {})
+        # VDMS reports count-only FindDescriptor results in `returned`.
+        count = descriptor.get("returned")
+        if descriptor.get("status") != 0 or type(count) is not int or count < 0:
+            raise RuntimeError(f"VDMS returned no valid count for {bucket_name}/{video_id}.")
+        return count
+
+    @serialize_vdms_calls
     def update_embeddings_metadata(
         self, bucket_name: str, video_id: str, metadata: dict
     ) -> int:

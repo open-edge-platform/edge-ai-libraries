@@ -117,6 +117,8 @@ const StreamRow: FC<StreamRowProps> = ({ stream, onEdit, onDelete, onToggleState
         <Stats>
           {stats.frames_processed?.toLocaleString() ?? 0} {t('framesProcessed')}
           {' · '}
+          {stats.embeddings_retained?.toLocaleString() ?? '—'} {t('embeddingsRetained')}
+          {' · '}
           {stats.embeddings_created?.toLocaleString() ?? 0} {t('embeddingsCreated')}
           {' · '}
           {t('uptime')} {formatUptime(stats.uptime_seconds)}

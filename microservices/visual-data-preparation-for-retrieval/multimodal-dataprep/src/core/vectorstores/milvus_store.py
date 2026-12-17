@@ -294,6 +294,23 @@ class MilvusVectorStore(BaseVectorStore):
         )
         return -1 if deleted else 0
 
+    def count_embeddings(self, bucket_name: str, video_id: str) -> int:
+        """Count Milvus entities currently stored for one video."""
+        for name, value in (("bucket_name", bucket_name), ("video_id", video_id)):
+            if not value or not _SAFE_IDENTIFIER.match(value):
+                raise ValueError(f"Unsafe {name} for Milvus count: {value!r}")
+
+        self.connect()
+        expr = f'video_id == "{video_id}" and bucket_name == "{bucket_name}"'
+        results = self.store.col.query(
+            expr=expr,
+            output_fields=["count(*)"],
+            consistency_level="Strong",
+        )
+        if not results or "count(*)" not in results[0]:
+            raise RuntimeError(f"Milvus returned no count for {bucket_name}/{video_id}.")
+        return int(results[0]["count(*)"])
+
     def update_embeddings_metadata(
         self, bucket_name: str, video_id: str, metadata: dict
     ) -> int:

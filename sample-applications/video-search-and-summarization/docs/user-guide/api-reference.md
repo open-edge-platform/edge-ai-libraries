@@ -68,7 +68,8 @@ For full request/response schemas, refer to the interactive docs or the OpenAPI 
 Each video returned by `GET /videos` and `GET /videos/{videoId}` records which
 search index it has been embedded into. These flags apply to **uploaded videos
 only**; live RTSP cameras have no video record, and their ingestion progress is
-reported by `GET /streams` (`stats.embeddings_created`).
+reported by `GET /streams`. `stats.embeddings_created` is the lifetime total;
+`stats.embeddings_retained` is the current searchable count after retention.
 
 | Field | Set by | Meaning |
 | ----- | ------ | ------- |

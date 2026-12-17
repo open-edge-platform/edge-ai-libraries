@@ -32,6 +32,7 @@ class RecordingManager(LiveStreamManager):
         for stream in streams:
             self.store.upsert(stream)
         self.purges: List[Dict[str, Any]] = []
+        self.count_refreshes: List[str] = []
 
     def purge_embeddings(self, stream, before_epoch=None):  # type: ignore[override]
         self.purges.append({"kind": "embeddings", "before": before_epoch})
@@ -40,6 +41,12 @@ class RecordingManager(LiveStreamManager):
     def purge_media(self, stream, before_epoch=None):  # type: ignore[override]
         self.purges.append({"kind": "media", "before": before_epoch})
         return 1
+
+    def refresh_embeddings_retained(self, stream):  # type: ignore[override]
+        self.count_refreshes.append(stream.stream_id)
+        stream.stats.embeddings_retained = 2
+        self._persist(stream)
+        return 2
 
 
 @pytest.fixture
@@ -58,10 +65,14 @@ def test_retention_is_disabled_by_default(sweeper, monkeypatch):
     monkeypatch.setattr(settings, "LIVE_RETENTION_HOURS", 0.0)
 
     assert sweep.enabled is False
-    assert sweep.start() is False
+    assert sweep.start() is True
+    if sweep._thread is not None:
+        sweep._thread.join(timeout=2)
     assert sweep.sweep() == 0
     # Nothing is ever deleted while retention is off.
     assert manager.purges == []
+    # Counts are still initialized for streams restored from older registry rows.
+    assert manager.count_refreshes
 
 
 def test_sweep_purges_embeddings_and_media_past_the_cutoff(sweeper, monkeypatch):
@@ -81,6 +92,17 @@ def test_sweep_uses_a_fractional_hour_window(sweeper, monkeypatch):
 
     sweep.sweep(now=10_000.0)
     assert manager.purges[0]["before"] == 10_000.0 - 1800.0
+
+
+def test_sweep_refreshes_retained_embedding_count(sweeper, monkeypatch):
+    sweep, manager = sweeper
+    monkeypatch.setattr(settings, "LIVE_RETENTION_HOURS", 2.0)
+
+    sweep.sweep(now=10_000.0)
+
+    stream = manager.list()[0]
+    assert manager.count_refreshes == [stream.stream_id]
+    assert stream.stats.embeddings_retained == 2
 
 
 def test_sweep_is_a_no_op_without_registered_streams(monkeypatch):

@@ -970,7 +970,10 @@ response carries the redacted form (`rtsp://***@camera-1.local:554/stream1`).
 
 **Retention.** Live ingestion grows the index forever by default. Set
 `MM_DATAPREP_LIVE_RETENTION_HOURS` to a positive value to prune live embeddings
-and media older than that window.
+and media older than that window. In stream stats, `embeddings_created` is the
+lifetime total, while `embeddings_retained` is the current indexed count. The
+retained count is reconciled with the vector store on startup and each retention
+sweep; it may be omitted briefly for streams persisted by older versions.
 
 ### `POST /media/streams`
 
@@ -1009,6 +1012,7 @@ Register an RTSP stream and start ingesting it.
           "stats": {
               "frames_processed": 0,
               "embeddings_created": 0,
+              "embeddings_retained": 0,
               "segments_stored": 0,
               "reconnect_count": 0
           }

@@ -148,6 +148,7 @@ def test_row_round_trip_preserves_every_field():
     stream = _make_stream()
     stream.stats.frames_processed = 42
     stream.stats.embeddings_created = 7
+    stream.stats.embeddings_retained = 5
     restored = LiveStream.from_row(stream.to_row())
 
     assert restored.stream_id == stream.stream_id
@@ -160,7 +161,16 @@ def test_row_round_trip_preserves_every_field():
     assert restored.desired_state == stream.desired_state
     assert restored.stats.frames_processed == 42
     assert restored.stats.embeddings_created == 7
+    assert restored.stats.embeddings_retained == 5
 
+
+def test_legacy_row_marks_retained_embedding_count_unknown():
+    row = _make_stream().to_row()
+    row["stats"].pop("embeddings_retained")
+
+    restored = LiveStream.from_row(row)
+
+    assert restored.stats.embeddings_retained is None
 
 
 def test_row_with_removed_detection_confidence_still_loads():
@@ -172,6 +182,7 @@ def test_row_with_removed_detection_confidence_still_loads():
 
     assert restored.stream_id == row["stream_id"]
     assert not hasattr(restored, "detection_confidence")
+
 
 def test_uptime_tracks_wallclock_while_running():
     stream = _make_stream()

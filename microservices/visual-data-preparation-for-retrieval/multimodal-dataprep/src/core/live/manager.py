@@ -466,6 +466,19 @@ class LiveStreamManager:
             )
             raise LivePurgeBackendError(str(exc)) from exc
 
+    def refresh_embeddings_retained(self, stream: LiveStream) -> int:
+        """Recount indexed vectors for a stream and persist the refreshed stat."""
+        from src.core.vectorstores import get_vector_store
+
+        bucket = stream.bucket_name or settings.LIVE_STREAM_BUCKET
+        count = get_vector_store().count_embeddings(bucket, stream.stream_id)
+        with self._lock:
+            current_worker = self._workers.get(stream.stream_id)
+            current = current_worker.stream if current_worker else stream
+            current.stats.embeddings_retained = count
+            self._persist(current)
+        return count
+
     @staticmethod
     def purge_media(stream: LiveStream, before_epoch: Optional[float] = None) -> int:
         """Delete a stream's recorded media, optionally only older objects.

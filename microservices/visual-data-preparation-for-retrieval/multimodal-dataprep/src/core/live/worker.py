@@ -371,7 +371,10 @@ class LiveStreamWorker:
         ) -> None:
             with progress_lock:
                 self.stream.stats.frames_processed += int(frames_in_batch or 0)
-                self.stream.stats.embeddings_created += int(embeddings_stored or 0)
+                stored = int(embeddings_stored or 0)
+                self.stream.stats.embeddings_created += stored
+                if self.stream.stats.embeddings_retained is not None:
+                    self.stream.stats.embeddings_retained += stored
                 self.stream.stats.active_seconds += max(float(active_seconds or 0.0), 0.0)
 
         def _invoke() -> None:

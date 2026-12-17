@@ -685,6 +685,10 @@ class LiveStreamStats(BaseModel):
 
     frames_processed: int = 0
     embeddings_created: int = 0
+    embeddings_retained: Optional[int] = Field(
+        default=None,
+        description="Current indexed vector count; null until reconciled with the vector store.",
+    )
     segments_stored: int = 0
     reconnect_count: int = 0
     last_frame_ts: Optional[float] = None

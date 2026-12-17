@@ -425,7 +425,8 @@ export const enTranslations = {
   streamStateStopped: 'Stopped',
 
   framesProcessed: 'frames',
-  embeddingsCreated: 'embeddings',
+  embeddingsRetained: 'retained',
+  embeddingsCreated: 'created total',
   uptime: 'Uptime',
   reconnectsTotal: '{{count}} reconnects in total',
   reconnectsHint:

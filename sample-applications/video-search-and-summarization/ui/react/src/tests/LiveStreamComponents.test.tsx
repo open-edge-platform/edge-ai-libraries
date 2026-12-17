@@ -66,6 +66,7 @@ const makeStream = (overrides: Partial<LiveStream> = {}): LiveStream => ({
   stats: {
     frames_processed: 1234,
     embeddings_created: 56,
+    embeddings_retained: 42,
     segments_stored: 2,
     frames_stored: 10,
     reconnect_count: 0,
@@ -119,6 +120,9 @@ describe('StreamRow', () => {
     expect(screen.getByText('lobby-cam')).toBeTruthy();
     expect(screen.getByText('rtsp://cam-1:554/live')).toBeTruthy();
     expect(screen.getByTestId('stream-row-stream-1')).toBeTruthy();
+    const stats = screen.getByTestId('stream-row-stream-1').textContent ?? '';
+    expect(stats).toMatch(/42\s+embeddingsRetained/);
+    expect(stats).toMatch(/56\s+embeddingsCreated/);
   });
 
   it('formats uptime as hours and minutes', () => {
