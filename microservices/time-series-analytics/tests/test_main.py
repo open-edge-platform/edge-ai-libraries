@@ -96,7 +96,8 @@ def test_receive_data_success(monkeypatch):
     assert_condition(resp.status_code == 200)
     assert_condition(resp.json()["status"] == "success")
     backend.write_line_protocol.assert_called_once_with(
-        "sensor_data,location=factory1 temperature=23.5 1718000000000000000"
+        "sensor_data,location=factory1 temperature=23.5 1718000000000000000",
+        precision="nanosecond",
     )
 
 def test_receive_data_core_down(monkeypatch):
