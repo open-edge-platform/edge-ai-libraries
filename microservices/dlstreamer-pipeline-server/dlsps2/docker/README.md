@@ -59,6 +59,25 @@ docker compose --env-file .env --env-file .env.metrics down
 
 ---
 
+### 3. **Functional Tests** (`docker-compose.test.yml`)
+
+**File:** `docker-compose.test.yml`, layered on `docker-compose.yml`. For testing only; CI uses it for the
+functional tests.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --wait
+cd .. && make test-functional PYTHON=/path/to/venv/bin/python && cd docker
+docker compose -f docker-compose.yml -f docker-compose.test.yml down
+```
+
+**Changes to the server:**
+- Starts without proxy variables, because Paho C 1.3.13 in `gvametapublish method=mqtt` sends MQTT through `http_proxy`, even when it is empty, and ignores `no_proxy`. Remote HTTP(S) sources behind a proxy do not work in this setup.
+- Adds a healthcheck, so `up --wait` returns once the REST API answers.
+
+See [tests/functional/README.md](../tests/functional/README.md) for the test settings.
+
+---
+
 ## Quick Start - Metrics Manager Integration
 
 ### Step 1: Prepare Environment

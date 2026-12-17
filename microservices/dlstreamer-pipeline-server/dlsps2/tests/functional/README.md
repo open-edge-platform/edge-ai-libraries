@@ -11,17 +11,24 @@ tests, what reaches Metrics Manager.
 
 ## Running
 
-Start the server first, then run the tests from the host:
+Start the server with the test overlay, then run the tests from the host:
 
 ```bash
-cd docker && docker compose up -d && cd ..
+cd docker && docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --wait && cd ..
 make test-functional PYTHON=/path/to/venv/bin/python
 ```
 
-The interpreter needs `pytest` and `httpx`.
+The overlay, `docker/docker-compose.test.yml`, starts the server without proxy variables, which
+`gvametapublish method=mqtt` needs (see [Detection tests](#detection-tests)), and adds a healthcheck for
+`--wait`. CI starts the functional stack the same way. With the plain `docker-compose.yml` everything except the
+MQTT test works.
+
+The interpreter needs `pytest` and `httpx`, plus `paho-mqtt` (2.x) for the MQTT test and the dependencies of the
+groundtruth comparator (versions as in CI).
 
 ```bash
-python3 -m venv ~/.venvs/dlsps2-func && ~/.venvs/dlsps2-func/bin/pip install pytest httpx
+python3 -m venv ~/.venvs/dlsps2-func && ~/.venvs/dlsps2-func/bin/pip install pytest httpx "paho-mqtt>=2" \
+  numpy==2.3.5 tabulate==0.10.0 colorlog==6.10.1 tqdm==4.67.1
 ```
 
 | Setting | Default | Purpose |
@@ -31,6 +38,48 @@ python3 -m venv ~/.venvs/dlsps2-func && ~/.venvs/dlsps2-func/bin/pip install pyt
 | `DLSPS_METRICS_URL` | `http://localhost:9090` | Metrics Manager, used by `test_metrics_export.py` only. |
 | `DLSPS_METRICS_EXPORT_INTERVAL` | `10` | Export interval of the server in seconds. Must match `OTEL_EXPORT_INTERVAL_MILLIS`. |
 | `DLSPS_METRICS_REQUIRED` | unset | When set, an unreachable Metrics Manager fails the metrics tests instead of skipping them. CI sets it. |
+| `DLSPS_MQTT_HOST` / `DLSPS_MQTT_PORT` | `localhost` / `1883` | Broker as reached from the tests, used by the MQTT detection test. |
+| `DLSPS_MQTT_ADDRESS` | `mqtt:1883` | Broker as reached from the server, passed to `gvametapublish address=`. |
+| `DLSPS_CONTAINER` | `dlsps2-pipeline-server` | Server container the file detection tests read their output from with `docker exec`. |
+| `DLSTREAMER_TESTS_DIR` | `dl-streamer-tests` in the dlsps2 directory | Checkout of [dl-streamer-tests](https://github.com/open-edge-platform/dl-streamer-tests), which provides the groundtruth comparator. CI pins a commit. |
+| `DLSPS_UPDATE_GT` | unset | When set, the groundtruth test writes the groundtruth file instead of comparing with it. |
+
+### Detection tests
+
+`test_detection_pipeline.py` runs `gvadetect` with the dlsps 1.0 sample model
+(`resources/models/geti/pallet_defect_detection`) on `resources/videos/warehouse.avi`, which the compose file
+mounts at `/home/pipeline-server/resources`. `identity eos-after=300` limits the run to about 300 frames; a few
+more can pass because frames already in the decoder are still pushed after EOS.
+
+- The file test writes to the server's `/tmp` and reads the output with `docker exec` (`/tmp` is a tmpfs mount,
+  which `docker cp` cannot read). It is skipped when the `docker` CLI is missing.
+- The MQTT test subscribes to the compose broker and is skipped when `paho-mqtt` is missing. The server must run
+  without `http_proxy`: Paho C 1.3.13, used by `gvametapublish`, sends MQTT through that proxy, even an empty
+  one, and ignores `no_proxy`. The test overlay takes care of that.
+- The groundtruth test compares the file output with `groundtruth/pallet_defect_detection_warehouse_cpu.jsonl`
+  using `VideoGTComparator` from dl-streamer-tests, with the defaults of its `regression_test` runner (IoU 0.9,
+  absolute and relative difference 0.08, at most 3% failed frames). Only frames with a timestamp below 300
+  frames are compared, because the frames after that vary between runs. It is skipped when dl-streamer-tests or
+  the comparator dependencies are missing.
+
+Only the comparator is needed from dl-streamer-tests, which CI fetches with a sparse checkout. To do the same
+locally (into the default `DLSTREAMER_TESTS_DIR`):
+
+```bash
+git clone --filter=blob:none --no-checkout https://github.com/open-edge-platform/dl-streamer-tests
+cd dl-streamer-tests
+git sparse-checkout set --no-cone /functional_tests/gt_compare/ \
+  /functional_tests/pipeline_test/regression_test/__init__.py \
+  /functional_tests/pipeline_test/regression_test/config_keys.py
+git checkout 6d0bb476d4f7bf5a8ab2ea0d84e71761284f26cf
+```
+
+Regenerate the groundtruth after an intended change of the model, video or pipeline, and review the diff:
+
+```bash
+DLSPS_UPDATE_GT=1 make test-functional PYTHON=/path/to/venv/bin/python \
+  FUNCTIONAL_TESTS="tests/functional/test_detection_pipeline.py -k groundtruth"
+```
 
 ### Metrics tests
 
@@ -46,7 +95,8 @@ Without Metrics Manager these tests are skipped and the rest of the suite is una
 
 ## Conventions
 
-- Pipelines only use `videotestsrc`, `appsrc` and `fakesink`, so no models or media files are needed.
+- Pipelines use `videotestsrc`, `appsrc` and `fakesink`, except the detection tests, which use the sample model
+  and video from the dlsps 1.0 `resources` directory.
 - Every test stops the pipelines it started (the `start_pipeline` fixture), and the HTTP clients ignore
   proxy variables so calls to the server are never routed through a proxy.
 - Tests that pin CPUs only use cores 0 and 1, so the host needs at least two cores available to the
@@ -56,18 +106,19 @@ Without Metrics Manager these tests are skipped and the rest of the suite is una
 
 ## What is tested
 
-| File | Checks |
-|------|--------|
+| Test File Name | Checks |
+|----------------|--------|
 | `test_pipelines.py` | The pipeline lifecycle: start, `RUNNING`, frames produced, summary and status, `DELETE` and `ABORTED`, a finite pipeline reaching `COMPLETED`, and `409` for a finished or already stopped pipeline. Failures: a missing element, validation message, a runtime error and a parse error without validation. Options: `warmup_frames`, `cpu_cores` (valid and unavailable core), `restart_config`, `fps_element` (valid and unknown). Input errors: empty or missing pipeline, unknown and malformed instance ID. |
 | `test_pipelines_concurrency.py` | Several pipelines at once: a failing pipeline does not affect a running one, pipelines pinned to different cores run in parallel, stopping one leaves the other running, a pipeline pinned to both cores, and a failure on one pinned core. |
 | `test_validate.py` | `POST /validate` for valid and invalid pipelines, the cause named in the message (element, property, syntax, caps, missing file), a timeout for a pipeline that never prerolls, the status list, and the error responses. |
 | `test_optimize.py` | `/optimize/preprocess`, a job's status and result shape, the status list, `409` while a job runs, cancel (running and finished), invalid requests, and unknown or malformed job IDs. |
 | `test_elements.py` | `/elements` lists core and DL Streamer elements, details for one element, and `404` for an unknown one. |
 | `test_devices.py` | `/devices` returns devices with properties, including the CPU. |
+| `test_detection_pipeline.py` | A decode, `gvadetect`, `gvametaconvert` and `gvametapublish` pipeline on the sample video reaches `COMPLETED` after about 300 frames, and the metadata published to a JSON Lines file and over MQTT has increasing timestamps, the video resolution, model labels, and valid confidences and bounding boxes. The file output also matches the groundtruth of the first 300 frames. |
 | `test_metrics_export.py` | OpenTelemetry export to Metrics Manager: FPS and state metrics of a running pipeline, start and first-frame times equal to the REST status, final values exported at once when a pipeline stops, short-lived pipelines exported before the next interval, and a separate series per pipeline. |
 
 ## Not covered
 
 - The legacy named API (`POST /pipelines/{name}/{version}`), which needs a `config.json`.
-- Inference pipelines with real models, GPU or NPU, and publishers (MQTT, OPC-UA, InfluxDB, S3).
+- Inference on GPU or NPU, and the publisher elements (`mqttsinkpy`, OPC-UA, InfluxDB, S3).
 - A completed optimizer run and the behaviour of automatic restarts.
