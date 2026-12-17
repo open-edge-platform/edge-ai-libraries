@@ -141,7 +141,10 @@ def check_plugin_package(service_config, dir_name):
     plugin_name = plugin_config.get("name")
     if not isinstance(plugin_name, str) or not plugin_name:
         return False
-    root = os.path.realpath(os.path.join(tempfile.gettempdir(), dir_name))
+    base_dir = os.path.realpath(tempfile.gettempdir())
+    root = os.path.realpath(os.path.join(base_dir, dir_name))
+    if root == base_dir or os.path.commonpath((base_dir, root)) != base_dir:
+        return False
     plugin_dir = os.path.realpath(os.path.join(root, "plugin"))
     if os.path.commonpath((root, plugin_dir)) != root:
         return False
@@ -164,6 +167,7 @@ def restart_influxdb3():
         if not config:
             return None
         try:
+            processing_ready = False
             result = get_influxdb3_backend().configure_plugin(config, os.getenv("SAMPLE_APP"))
         except InfluxDB3Error:
             processing_ready = False
@@ -210,6 +214,20 @@ def apply_configuration(config_data):
         processing_ready = True
 
 
+def _write_line_protocol_when_ready(line_protocol, **write_options):
+    with config_lock:
+        if not processing_ready:
+            raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
+        backend = get_influxdb3_backend()
+        database = write_options.get("database")
+        if database is not None and database != backend.database:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Writes are only accepted for database '{backend.database}'",
+            )
+        return backend.write_line_protocol(line_protocol, **write_options)
+
+
 @app.on_event("startup")
 def restore_saved_configuration():
     if not CONFIG_FILE_PATH.is_file():
@@ -224,6 +242,10 @@ def restore_saved_configuration():
         restart_influxdb3()
     except Exception:
         logger.exception("Failed to restore persisted InfluxDB 3 configuration")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to restore persisted InfluxDB 3 configuration"
+        )
 
 
 @app.get("/health")
@@ -407,7 +429,11 @@ async def receive_data(data_point: DataPoint):
         result = health_check(response)
         if result["status"] != "InfluxDB 3 Core is running":
             raise HTTPException(status_code=503, detail="InfluxDB 3 Core is not running")
-        get_influxdb3_backend().write_line_protocol(line_protocol)
+        await run_in_threadpool(
+            _write_line_protocol_when_ready,
+            line_protocol,
+            precision="nanosecond",
+        )
         return {"status": "success", "message": "Data sent to Time Series Analytics microservice"}
     except HTTPException:
         raise
@@ -431,6 +457,9 @@ async def receive_line_protocol(
     try:
         if not processing_ready:
             raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
+        configured_database = get_influxdb3_backend().database
+        if db != configured_database:
+            raise HTTPException(status_code=400, detail=f"Writes are only accepted for database '{configured_database}'")
         body = await request.body()
         content_encoding = request.headers.get("content-encoding", "identity").lower()
         if content_encoding == "gzip":
@@ -446,7 +475,8 @@ async def receive_line_protocol(
             raise HTTPException(status_code=400, detail="Line protocol body must be UTF-8") from error
         if not line_protocol:
             raise HTTPException(status_code=400, detail="Line protocol body is empty")
-        get_influxdb3_backend().write_line_protocol(
+        await run_in_threadpool(
+            _write_line_protocol_when_ready,
             line_protocol,
             database=db,
             precision=precision,
@@ -912,7 +942,7 @@ async def adds_plugin_package(
 
         # Reserved names that must not be used as extraction directory names
         # to avoid colliding with service-critical paths under /tmp.
-        _RESERVED_DIR_NAMES = {"tmp", "log", "plugin", "models", ".", ".."}
+        _RESERVED_DIR_NAMES = {"tmp", "log", "plugin", "models", ".venv",".", ".."}
 
         def _safe_dir_name(name: str) -> str:
             """Validate and return a safe directory name, or raise HTTPException."""

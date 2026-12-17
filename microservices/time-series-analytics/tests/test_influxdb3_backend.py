@@ -187,6 +187,7 @@ class InfluxDB3BackendTests(unittest.TestCase):
                         "mqtt": {
                             "mqtt_broker_host": "secure-broker",
                             "mqtt_broker_port": 8883,
+                            "mqtt_topic": "factory/temperature/alerts",
                             "tls_ca": "/run/secrets/ca_certificate.pem",
                         }
                     },
@@ -206,6 +207,10 @@ class InfluxDB3BackendTests(unittest.TestCase):
         self.assertEqual(
             create_call.kwargs["json"]["trigger_arguments"]["mqtt_tls_ca"],
             "/run/secrets/ca_certificate.pem",
+        )
+        self.assertEqual(
+            create_call.kwargs["json"]["trigger_arguments"]["mqtt_topic"],
+            "factory/temperature/alerts",
         )
 
 

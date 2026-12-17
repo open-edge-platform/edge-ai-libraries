@@ -15,8 +15,7 @@ on:
       - 'microservices/time-series-analytics/docker/**'
       - 'microservices/time-series-analytics/src/**'
       - 'microservices/time-series-analytics/tests/**'
-      - 'microservices/time-series-analytics/tick_scripts/**'
-      - 'microservices/time-series-analytics/udfs/**'
+      - 'microservices/time-series-analytics/plugin/**''
   pull_request:
     paths:
       - 'microservices/time-series-analytics/*'
@@ -24,8 +23,7 @@ on:
       - 'microservices/time-series-analytics/docker/**'
       - 'microservices/time-series-analytics/src/**'
       - 'microservices/time-series-analytics/tests/**'
-      - 'microservices/time-series-analytics/tick_scripts/**'
-      - 'microservices/time-series-analytics/udfs/**'
+      - 'microservices/time-series-analytics/plugin/**'
   workflow_call:
   workflow_dispatch:
   

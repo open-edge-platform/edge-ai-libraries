@@ -90,7 +90,7 @@ def test_test_timeseries_microservice_start():
     Test that the configured InfluxDB 3 trigger is enabled and ready.
     """
     try:
-        utils.check_core_trigger_ready()
+        assert_condition(utils.check_core_trigger_ready())
     except Exception as e:
         pytest.fail(f"Failed to check InfluxDB 3 trigger readiness: {e}")
 

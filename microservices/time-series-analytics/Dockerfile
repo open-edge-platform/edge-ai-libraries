@@ -33,7 +33,7 @@ WORKDIR /app
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
-    bash ca-certificates gettext-base hardlink python3 python3-venv python3-pip wget curl intel-gpu-tools libgomp1 libnuma1 ocl-icd-libopencl1 && \
+    bash ca-certificates gettext-base hardlink python3 python3-venv curl intel-gpu-tools libgomp1 libnuma1 ocl-icd-libopencl1 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /root/.cache/pip
 

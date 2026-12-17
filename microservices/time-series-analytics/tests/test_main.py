@@ -136,6 +136,7 @@ def test_receive_data_preserves_core_client_error(monkeypatch):
 
 def test_receive_line_protocol_forwards_to_core(monkeypatch):
     backend = mock.Mock()
+    backend.write_line_protocol.side_effect = lambda *args, **kwargs: assert_condition(main.config_lock.locked())
     monkeypatch.setattr(main, "get_influxdb3_backend", lambda: backend)
     line = "wind-turbine-data,source=test wind_speed=8.83 1718000000000000000"
 
@@ -152,6 +153,32 @@ def test_receive_line_protocol_forwards_to_core(monkeypatch):
         accept_partial=True,
         no_sync=True,
     )
+
+
+@pytest.mark.asyncio
+async def test_receive_line_protocol_rechecks_readiness_after_body_read(monkeypatch):
+    backend = mock.Mock()
+    backend.database = "datain"
+    monkeypatch.setattr(main, "get_influxdb3_backend", lambda: backend)
+
+    class RequestPausedDuringBody:
+        headers = {}
+
+        async def body(self):
+            main.processing_ready = False
+            return b"sensor temperature=20i"
+
+    with pytest.raises(main.HTTPException) as error:
+        await main.receive_line_protocol(
+            RequestPausedDuringBody(),
+            db="datain",
+            precision="auto",
+            accept_partial=True,
+            no_sync=False,
+        )
+
+    assert_condition(error.value.status_code == 503)
+    backend.write_line_protocol.assert_not_called()
 
 
 def test_receive_line_protocol_preserves_core_client_error(monkeypatch):

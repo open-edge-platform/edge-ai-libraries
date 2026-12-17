@@ -312,6 +312,7 @@ def concurrent_api_requests(port):
             assert_condition(
                 future_post_input.result()[1] == {"status": "success", "message": "Data sent to Time Series Analytics microservice"}
                 or future_post_input.result()[1] == {"detail": "InfluxDB 3 Core is not running"}
+                or future_post_input.result()[1] == {"detail": "InfluxDB 3 processing plugin is not ready"}
             )
             assert_condition(future_post_config.result()[0] == 200)
             assert_condition(future_post_config.result()[1] == {"status": "success", "message": "Configuration updated successfully"})

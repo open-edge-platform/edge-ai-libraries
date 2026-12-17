@@ -97,6 +97,11 @@ The shipped `config.json` selects the built-in plugin in `plugin/__init__.py`.
 It processes the `point_data` measurement and logs temperatures outside the
 inclusive 20–25 range. No model or extra Python package is needed.
 
+Custom plugins that need Python packages must include a `plugin/requirements.txt`
+file in the uploaded package. Core installs those dependencies into its plugin
+environment when the configuration is applied. Packages installed for the API
+service in `/opt/tsam-venv` are not shared with plugins.
+
 ## Deploy with Docker Compose
 
 From `microservices/time-series-analytics/docker/`, start the standalone stack:

@@ -2,11 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import logging
 import os
 from pathlib import Path
 import tempfile
 
 import requests
+
+
+logger = logging.getLogger(__name__)
 
 
 class InfluxDB3Error(RuntimeError):
@@ -167,7 +171,7 @@ class InfluxDB3Backend:
             trigger_arguments.update({
                 "mqtt_host": str(mqtt_config.get("mqtt_broker_host", "ia-mqtt-broker")),
                 "mqtt_port": str(mqtt_config.get("mqtt_broker_port", 1883)),
-                "mqtt_topic": "alerts/wind_turbine",
+                "mqtt_topic": str(mqtt_config.get("mqtt_topic") or "alerts/wind_turbine"),
                 "mqtt_qos": "1",
             })
             if mqtt_config.get("tls_ca"):
@@ -221,12 +225,12 @@ class InfluxDB3Backend:
             try:
                 remove_trigger(trigger_name)
             except Exception:
-                pass
+                logger.exception("Failed to clean up trigger %s after plugin setup failure", trigger_name)
             if previous_config:
                 try:
                     self.configure_plugin(previous_config, sample_app)
                 except Exception:
-                    pass
+                    logger.exception("Failed to restore previous trigger %s after plugin setup failure", previous_name)
             raise
 
         return {"trigger_name": trigger_name, "trigger_specification": trigger_specification}
