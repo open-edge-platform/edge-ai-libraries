@@ -194,6 +194,7 @@ def test_receive_line_protocol_preserves_core_client_error(monkeypatch):
 
 def test_receive_gzip_line_protocol_forwards_to_core(monkeypatch):
     backend = mock.Mock()
+    backend.database = "datain"
     monkeypatch.setattr(main, "get_influxdb3_backend", lambda: backend)
     line = "wind-turbine-data,source=test wind_speed=8.83 1718000000000000000"
 
