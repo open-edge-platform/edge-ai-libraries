@@ -1,0 +1,4 @@
+
+debian_99_profile_federal_and_aerospace_ai_suite_avionic () {
+  [ "$1" = "start" ] || echo "avionic_blueprint"
+}

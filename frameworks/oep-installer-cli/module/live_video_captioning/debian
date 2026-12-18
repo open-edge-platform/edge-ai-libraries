@@ -33,7 +33,7 @@ debian_90_install_live_video_captioning () {
     echo "Live Video Captioning is installed." >&2
   else
     ensure_disk_size 10000
-    ensure_ports_open install live_video_captioning "${used_ports[@]}"
+    ensure_container_namespace install live_video_captioning "${used_ports[@]/#/port:}"
 
     # clone the repository
     ensure_git_clone "$workspace" $version $repository live-video-analysis/live-video-captioning
@@ -60,8 +60,7 @@ debian_90_install_live_video_captioning () {
 
 debian_90_start_live_video_captioning () {
   configure_live_video_captioning "$@"
-  ensure_ports_open start live_video_captioning "${used_ports[@]}"
-  ensure_container_namespace start live_video_captioning $(ensure_container_parse_yaml "$workspace"/live-video-analysis/live-video-captioning/compose.yaml)
+  ensure_container_namespace start live_video_captioning "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/live-video-analysis/live-video-captioning/compose.yaml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_live_video_captioning_device "${device^^}"

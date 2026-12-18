@@ -32,7 +32,7 @@ debian_90_install_suspicious_activity_detection () {
     echo "Suspicious Activity Detection is installed" >&2
   else
     ensure_disk_size 15000
-    ensure_ports_open install suspicious_activity_detection "${used_ports[@]}"
+    ensure_container_namespace install suspicious_activity_detection "${used_ports[@]/#/port:}"
 
     echo "@@STEP Cloning repository"
     ensure_git_export "$workspace" "$version" "$repository" suspicious-activity-detection scenescape .gitmodules
@@ -62,8 +62,7 @@ debian_90_install_suspicious_activity_detection () {
 
 debian_90_start_suspicious_activity_detection () {
   configure_suspicious_activity_detection "$@"
-  ensure_ports_open start suspicious_activity_detection "${used_ports[@]}"
-  ensure_container_namespace start suspicious_activity_detection $(ensure_container_parse_yaml "$workspace"/suspicious-activity-detection/docker/docker-compose*.yaml "$workspace"/scenescape/docker-compose.yaml)
+  ensure_container_namespace start suspicious_activity_detection "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/suspicious-activity-detection/docker/docker-compose*.yaml "$workspace"/scenescape/docker-compose.yaml)
 
   local device="$(ensure_parse_device "$@")"
   [[ " ${*,,} " = *" --$device "* ]] && echo "$device" > "$workspace"/.input || device="$(< "$workspace"/.input)"

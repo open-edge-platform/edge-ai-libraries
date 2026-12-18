@@ -41,6 +41,7 @@ public:
 
   std::deque<ExecutionNode*>& getQueuedMotions();
   bool isStoppingOnError() const;
+  MC_ERROR_CODE getFailedStopError() const;
 
   void getCommands(mcLREAL* pos_cmd, mcLREAL* vel_cmd, mcLREAL* acc_cmd);
 

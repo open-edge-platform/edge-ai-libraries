@@ -37,6 +37,35 @@ PROD_DTYPE = torch.float16
 
 
 # ---------------------------------------------------------------------------
+# KV element dtype (attention input / output)
+# ---------------------------------------------------------------------------
+# ``TEST_KV_DTYPE`` selects the attention KV dtype of the *perf* tests (default fp16 = vLLM ``--kv-cache-dtype auto``).  The fp8 formats
+# are what ``--kv-cache-dtype fp8`` hands over (e4m3 = vLLM's ``fp8``).  The accuracy tests cover fp8 explicitly (``FP8_DTYPES``) and
+# stay on their own dtypes, so with ``TEST_KV_DTYPE`` set only perf tests run.
+KV_DTYPES = {
+    "fp16": torch.float16,
+    "bf16": torch.bfloat16,
+    "fp8_e4m3": torch.float8_e4m3fn,
+    "fp8_e5m2": torch.float8_e5m2,
+}
+KV_DTYPE_NAME = os.environ.get("TEST_KV_DTYPE", "fp16")
+if KV_DTYPE_NAME not in KV_DTYPES:
+    raise ValueError(f"TEST_KV_DTYPE={KV_DTYPE_NAME!r}: expected one of {sorted(KV_DTYPES)}")
+KV_DTYPE = KV_DTYPES[KV_DTYPE_NAME]
+FP8_DTYPES = [pytest.param(torch.float8_e4m3fn, id="fp8_e4m3"), pytest.param(torch.float8_e5m2, id="fp8_e5m2")]
+
+
+def is_fp8(dtype: torch.dtype) -> bool:
+    return dtype in (torch.float8_e4m3fn, torch.float8_e5m2)
+
+
+def dtype_suffix(dtype: torch.dtype) -> str:
+    """Perf stage-name suffix: fp16 keeps the historical names."""
+    name = {v: k for k, v in KV_DTYPES.items()}.get(dtype, str(dtype))
+    return "" if dtype == torch.float16 else f"_{name}"
+
+
+# ---------------------------------------------------------------------------
 # Parametrized fixtures
 # ---------------------------------------------------------------------------
 
@@ -136,7 +165,7 @@ def preconditioning_size_for_half(
     if scaling_method == "per_token":
         return half_elements // (blocks_num_half * block_size)
     if scaling_method == "per_channel":
-        return half_elements // head_dim
+        return head_dim  # rotation runs along the channel axis
     return half_elements
 
 
@@ -402,7 +431,12 @@ class BenchResult:
 
 
 def bench(fn: Callable, warmup: int, iters: int, data_bytes: int, stage: str) -> BenchResult:
-    """Run fn() for warmup + iters iterations and return timing statistics."""
+    """Run fn() for warmup + iters iterations and return timing statistics.
+
+    With ``TEST_KV_DTYPE`` != fp16 the attention stages get the dtype as a name suffix (the Mamba / spectral stages do not follow it)."""
+    suffix = dtype_suffix(KV_DTYPE)
+    if suffix and suffix not in stage and not any(k in stage for k in ("mamba", "ssm", "spectral")):
+        stage += suffix
     for _ in range(warmup):
         fn()
 
@@ -442,6 +476,16 @@ def print_bench_result(r: BenchResult) -> None:
     )
 
 
+def pytest_collection_modifyitems(config, items):
+    """With TEST_KV_DTYPE set to a non-default dtype only the perf tests are meaningful (they follow it); skip the rest."""
+    if KV_DTYPE == torch.float16:
+        return
+    skip = pytest.mark.skip(reason=f"TEST_KV_DTYPE={KV_DTYPE_NAME} applies to perf tests only")
+    for item in items:
+        if "perf" not in item.keywords:
+            item.add_marker(skip)
+
+
 @pytest.fixture(scope="session")
 def perf_collector():
     """Collect performance results across the session, write JSON at end."""
@@ -452,3 +496,30 @@ def perf_collector():
         with open(out_path, "w") as f:
             json.dump([asdict(r) for r in results], f, indent=2)
         print(f"\n[perf] Results written to {out_path}")
+
+
+# ---------------------------------------------------------------------------
+# diag weight table of the spectral ssm codec
+# ---------------------------------------------------------------------------
+def diag_table_path() -> str:
+    """A diag weight table for the tests: ``TEST_SVD_WEIGHTS_PATH``, else the table bundled with kvweave.gdn when the package
+    has one, else a synthetic table (deterministic positive diagonals of the shape of the Qwen3.5-9B table; no real data)."""
+    env = os.environ.get("TEST_SVD_WEIGHTS_PATH")
+    if env:
+        return env
+    from kvweave.gdn.weights import Weights, default_table_path
+
+    bundled = default_table_path()
+    if os.path.isfile(bundled):
+        return bundled
+    import tempfile
+
+    path = os.path.join(tempfile.gettempdir(), "kvweave_test_synthetic_diag_table.pt")
+    if not os.path.isfile(path):
+        g = torch.Generator().manual_seed(2024)
+        m = torch.rand(24, 32, 128, generator=g, dtype=torch.float64) ** 2 + 1e-3
+        n = torch.rand(24, 32, 128, generator=g, dtype=torch.float64) ** 2 + 1e-3
+        tmp = f"{path}.{os.getpid()}"
+        Weights.from_moments(m, n, "diag", 1e-2, meta={"model": "synthetic-test-table"}).save(tmp)
+        os.replace(tmp, path)
+    return path

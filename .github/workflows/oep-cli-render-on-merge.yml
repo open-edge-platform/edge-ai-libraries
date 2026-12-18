@@ -36,12 +36,13 @@ concurrency:
   group: oep-cli-render-${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   render:
     name: Regenerate rendered installers
+    permissions:
+      contents: write # push regenerated rendered/ files
     # Loop guard: never act on the bot's own render commit.
     if: >-
       github.actor != 'github-actions[bot]' &&
@@ -84,6 +85,8 @@ jobs:
             federal_and_aerospace_ai_suite_handheld \
             federal_and_aerospace_ai_suite_uncrewed_aerial_vehicle \
             federal_and_aerospace_ai_suite_mission_sensing_service \
+            federal_and_aerospace_ai_suite_leo_satellite \
+            federal_and_aerospace_ai_suite_avionic \
             edge_workloads_and_benchmarks \
             vippet \
             --output rendered/openedge-cli-federal-aerospace

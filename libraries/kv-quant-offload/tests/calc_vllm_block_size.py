@@ -5,6 +5,8 @@ Example matching an API-server launch:
     python tests/calc_vllm_block_size.py /llm/models/Qwen3.5-35B-A3B \
         --dtype float16 --tp-size 1 --block-size 1024 --ma-mode align \
         --enable-prefix-caching
+
+Add ``--kv-cache-dtype fp8`` when the server runs with ``--kv-cache-dtype fp8``.
 """
 
 import argparse
@@ -27,6 +29,7 @@ def get_vllm_config(args: argparse.Namespace):
         enable_prefix_caching=args.enable_prefix_caching,
         mamba_cache_mode=args.ma_mode,
         mamba_ssm_cache_dtype=args.mamba_ssm_cache_dtype,
+        kv_cache_dtype=args.kv_cache_dtype,
     )
     return engine_args.create_engine_config()
 
@@ -72,6 +75,9 @@ def main() -> None:
     parser.add_argument("--tp-size", type=int, default=1)
     parser.add_argument("--ma-mode", choices=("none", "align", "all"), default="align")
     parser.add_argument("--mamba-ssm-cache-dtype", default="auto")
+    # Must match the server's --kv-cache-dtype: an fp8 KV cache halves the attention page
+    # size, so vLLM picks a larger hybrid block size than for fp16/bf16.
+    parser.add_argument("--kv-cache-dtype", default="auto")
     parser.add_argument("--enable-prefix-caching", action="store_true")
     parser.add_argument("--chunk-multiplier", type=int, default=1)
     args = parser.parse_args()
@@ -86,6 +92,7 @@ def main() -> None:
     print(f"model                  : {args.model_dir}")
     print(f"model type             : {vllm_config.model_config.hf_text_config.model_type}")
     print(f"dtype                  : {vllm_config.model_config.dtype}")
+    print(f"KV cache dtype         : {cache_config.cache_dtype}")
     print(f"mamba SSM cache dtype  : {cache_config.mamba_ssm_cache_dtype}")
     print(f"mamba cache mode       : {cache_config.mamba_cache_mode}")
     print(f"requested block size   : {initial_block_size} tokens")

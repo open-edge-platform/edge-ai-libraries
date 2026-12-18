@@ -1,67 +1,159 @@
 
-debian_40_profile_intel_edge_graphics_driver () {
-  echo "git make kmod kernel_module_essential build_essential edge_pack_kernel_image ubuntu_server"
+configure_intel_edge_graphics_driver () {
+  driver_name=iegd
+  workspace="$(ensure_project_path)/intel-edge-graphics-driver"
+  version=demo/carousel-installer
+  repository="https://github.com/astead/drivers.gpu.iegd.git"
+  signing_conf=.iegd_install/signing
+
+  packages=(
+    ninja-build
+    glslang-dev glslang-tools
+    libllvmspirvlib-18-dev llvm-18-dev
+    clang libclang-18-dev libclang-cpp18-dev
+    bison flex byacc
+    libxcb-glx0-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-dri3-dev libxcb-present-dev
+    libxshmfence-dev libglvnd-dev
+    libclc-18-dev libdrm-dev
+    libwayland-dev libwayland-bin wayland-protocols libwayland-egl-backend-dev
+    libxext-dev libx11-xcb-dev libxxf86vm-dev libxrandr-dev
+  )
+
+  packages_python3=(
+    meson mako packaging pyyaml
+  )
 }
 
-debian_40_install_intel_edge_graphics_driver () {
+verify_intel_edge_graphics_driver_build () {
+  [ -e "$workspace"/$driver_name.ko ] || {
+    echo "Missing $driver_name build" >&2
+    return 1
+  }
+  [[ -e "$workspace"/test/iegd_hmi || -e "$workspace"/test/display-test/iegd_flight_sim ]] || {
+    echo "Missing iegd_hmi or iegd_flight_sim" >&2
+    return 1
+  }
+}
+
+debian_90_profile_intel_edge_graphics_driver () {
+  echo "git make kmod kernel_module_essential build_essential pciutils cmake python3_pip python3_venv pkg_config secure_boot_signing_key"
+}
+
+debian_90_install_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
+  echo "@@FOCUS intel_edge_graphics_driver"
 
   if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
     echo "Intel edge graphics driver is installed" >&2
   else
+    debian_90_remove_intel_edge_graphics_driver "$@" 2> /dev/null || true
+
     echo "@@STEP Cloning repository"
     ensure_git_export "$workspace" "$version" "$repository"
  
     echo "@@STEP Building $driver_name"
     cd "$workspace"
-    make -j
+    (
+      configure_kernel_module_essential_debian "$@"
+      make -j CC=$CC
+    )
 
     echo "@@STEP Building tests"
-    make test
-    make -C test/iegd-igt
+    make -C test -j$(nproc)
 
-    echo "@@STEP Copying firmware"
-    local firmware=ptl_guc_70.bin
-    if [ -e "/lib/firmware/$DRIVER/$firmware.zst" ]; then
-      ensure_sudo mkdir -p $driver_name
-      ensure_sudo zstd -d -o $driver_name/$firmware /lib/firmware/$DRIVER/$firmware.zst
+    if [ -d test/iegd_hmi ]; then
+      echo "@@STEP Rebuilding Mesa"
+      ensure_apt update
+      apt-mark showmanual | sort > .package-before
+      ensure_apt install --no-install-recommends --allow-downgrades -y "${packages[@]}" \
+        $(ensure_apt_policy_version libwayland-dev)
+      apt-mark showmanual | sort > .package-after
+      python3 -m venv .venv
+      (
+        . .venv/bin/activate
+        pip install "${packages_python3[@]}"
+        make -C test/opengles/mesa -j$(nproc)
+      )
+
+      echo "@@STEP Building HMI"
+      make -C test/iegd_hmi MESA_INSTALL="$workspace/test/opengles/mesa/mesa-install" -j$(nproc)
     fi
-
-    echo "@@STEP Creating scripts"
-    configure_intel_edge_graphics_driver_scripts
 
     verify_intel_edge_graphics_driver_build
   fi
-  
-  echo "@@HIGHLIGHT $installer_name start [-igt]"
+
+  local workspace1="${workspace/"$HOME"/"~"}"
+  echo "workspace: $workspace1"
+  echo "@@HIGHLIGHT workspace: $workspace1"
+  echo "@@HIGHLIGHT $installer_name install"
+  echo "@@HIGHLIGHT $installer_name start"
   echo "@@HIGHLIGHT $installer_name remove"
 }
 
-debian_40_start_intel_edge_graphics_driver () {
+
+debian_90_start_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
+  echo "@@FOCUS intel_edge_graphics_driver"
 
+  debian_90_stop_intel_edge_graphics_driver "$@" || true
   cd "$workspace"
-  ensure_sudo true
+ 
+  echo "@@STEP Starting Demo"
+  echo "@@HIGHLIGHT $installer_name start"
+  echo "@@HIGHLIGHT $installer_name stop|remove"
 
-  local delay=5
+  local options=()
+  [ -d test/iegd_hmi ] || options+=(--flight-sim)
+  if verify_secure_boot_signing_key_required 2> /dev/null; then
+    local pair
+    pair=$(configure_secure_boot_signing_key)
+    if [ -n "$pair" ]; then
+      options+=(--sign-key "${pair%%:*}" --sign-cert "${pair#*:}")
+    fi
+  fi
+
+  local delay=30
+  subcommand_setup > /dev/null
   echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION SWITCHING TO IEGD"
+  echo "@@ATTENTION @@CENTER STARTING ${driver_name^^} DEMO"
   echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION Screen will go black for a few seconds."
-  echo "@@ATTENTION Reboot if the display is not restored."
+  echo "@@ATTENTION Your console screen may be black or flick a few times.   "
+  echo "@@ATTENTION After demo, login back and continue with $installer_name:"
   echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION @@UNTIL +$delay Switching in %s "
+  echo "@@ATTENTION $installer_name start"
+  echo "@@ATTENTION $installer_name stop"
+  echo "@@ATTENTION $installer_name remove"
+  echo "@@ATTENTION @@BR"
+  echo "@@ATTENTION @@CENTER @@UNTIL +$delay Demo starting in %s"
   echo "@@ATTENTION @@BR"
   sleep $delay
 
-  ensure_sudo ./validate.sh "$@"
+  ensure_sudo ./install.sh --skip-build -y "${options[@]}" || {
+    echo -e "${red}Failed to start demo.${reset}" >&2
+    echo "Did you connect the display before starting the demo?" >&2
+    echo "Connect the display and then use $installer_name start to" >&2
+    echo "restart the demo." >&2
+    return 3
+  }
 }
 
-debian_40_remove_intel_edge_graphics_driver () {
+debian_90_stop_intel_edge_graphics_driver () {
   configure_intel_edge_graphics_driver "$@"
-  cd "$workspace" && {
-    [ ! -x restore-dd.sh ] || ensure_sudo ./restore-dd.sh
-  } || true
-  ensure_rm "$workspace"
+  ensure_sudo "$workspace"/install.sh --restore -y || true
 }
 
+debian_90_remove_intel_edge_graphics_driver () {
+  debian_90_stop_intel_edge_graphics_driver "$@"
+  cd "$workspace" && {
+    if [ -e .package-before ] && [ -e .package-after ]; then
+      local deltas=($(comm -13 .package-before .package-after | grep -v mokutil))
+      [ "${#deltas[@]}" -eq 0 ] || ensure_apt remove -y "${deltas[@]}"
+    fi
+  } || true
+  ensure_rm "$workspace" /lib/firmware/$driver_name
+}
+
+debian_90_sbom_intel_edge_graphics_driver () {
+  configure_intel_edge_graphics_driver "$@"
+  ensure_sbom_format pkg-list "${packages[@]}"
+}

@@ -9,22 +9,25 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = [
-    "torch==2.12.0+xpu",
+    "torch==2.15.0+xpu",
     "numpy",
 ]
 
 [project.optional-dependencies]
-# Needed for the lmcache/vLLM integration under integration/vllm/. The L1
-# KVWeave codec itself ships inside integration/lmcache/patches/ (applied to
-# the LMCache source tree), not as part of this package.
+# Needed for the lmcache/vLLM integration; the KVWeave codec ships in integration/lmcache/patches/.
 lmcache = ["lmcache"]
+# python -m kvweave.gdn.calibrate (generates the diag weight table of the spectral ssm codec)
+calibrate = ["transformers"]
 
 [build-system]
-requires = ["setuptools>=61", "wheel", "torch==2.12.0+xpu"]
+requires = ["setuptools>=61", "wheel", "torch==2.15.0+xpu"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["kvweave"]
+packages = ["kvweave", "kvweave.gdn"]
+
+[tool.setuptools.package-data]
+"kvweave.gdn" = ["tables/*.pt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

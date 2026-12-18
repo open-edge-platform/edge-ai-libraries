@@ -55,6 +55,21 @@ _ELEMENT_BLOCK_RE = re.compile(
     re.DOTALL,
 )
 
+# Characters that end or alter an unquoted value in gst_parse_launch.
+_NEEDS_QUOTING_RE = re.compile(r"[\s!\"'\\]")
+
+
+def _format_value(value: Any) -> str:
+    """Render *value* as a gst_parse_launch property value, quoting strings that would not parse as-is.
+
+    Unquoted, an empty value lets the parser take the following ``!`` as the value (leaving the element
+    unlinked), and whitespace or quotes split the value into stray tokens.
+    """
+    if not isinstance(value, str) or (value and not _NEEDS_QUOTING_RE.search(value)):
+        return str(value)
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
 
 def _inject_element_property(pipeline: str, element_name: str, prop: str, value: Any) -> str:
     """Return *pipeline* with ``prop=value`` injected into the named element block.
@@ -71,7 +86,7 @@ def _inject_element_property(pipeline: str, element_name: str, prop: str, value:
         return pipeline
 
     insertion_point = match.end(1)
-    prop_token = f" {prop}={value}"
+    prop_token = f" {prop}={_format_value(value)}"
     # Strip any trailing whitespace already present at the insertion point so
     # we don't accumulate double spaces before the next "!" separator.
     trimmed = pipeline[:insertion_point].rstrip()

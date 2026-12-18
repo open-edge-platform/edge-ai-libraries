@@ -36,7 +36,7 @@ debian_90_install_dine_in () {
     echo "Order accuracy is installed." >&2
   else 
     ensure_disk_size 45000
-    ensure_ports_open install dine_in "${ports[@]}"
+    ensure_container_namespace install dine_in "${ports[@]/#/port:}"
 
     # clone the repository
     ensure_git_clone "$workspace" $version $repository
@@ -68,8 +68,7 @@ debian_90_install_dine_in () {
 
 debian_90_start_dine_in () {
   configure_dine_in "$@"
-  ensure_ports_open start dine_in "${ports[@]}"
-  ensure_container_namespace start dine_in $(ensure_container_parse_yaml "$workspace"/dine-in/docker-compose.yaml)
+  ensure_container_namespace start dine_in "${ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/dine-in/docker-compose.yaml)
 
   local device=$(ensure_parse_device "$@")
   [[ " ${*,,} " != *" --$device "* ]] || configure_dine_in_device "${device^^}"

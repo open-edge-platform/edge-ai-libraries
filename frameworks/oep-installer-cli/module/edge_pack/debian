@@ -3,8 +3,15 @@ configure_edge_pack () {
   edge_pack_repo="apt.repos.intel.com"
   edge_pack_key_url="https://$edge_pack_repo/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB"
   edge_pack_key_file=/etc/apt/keyrings/intel-edge-pack.gpg
-  edge_pack_source="deb [signed-by=$edge_pack_key_file] https://$edge_pack_repo/edgepack $VERSION_CODENAME stable"
-  edge_pack_list_file=/etc/apt/sources.list.d/intel-edge-pack.list
+  edge_pack_source=(
+    "Types: deb"
+    "URIs: https://$edge_pack_repo/edgepack"
+    "Suites: $VERSION_CODENAME"
+    "Components: stable"
+    "Signed-By: $edge_pack_key_file"
+    "Enabled: yes"
+  )
+  edge_pack_source_file=/etc/apt/sources.list.d/intel-edge-pack.sources
   edge_pack_pref=(
     "Package: *"
     "Pin: origin $edge_pack_repo"
@@ -12,11 +19,18 @@ configure_edge_pack () {
   )
   edge_pack_pref_file=/etc/apt/preferences.d/intel-edge-pack.pref
 
-  edge_pack_ppa_repo="keyserver.ubuntu.com"
-  edge_pack_ppa_key_url="https://$edge_pack_ppa_repo/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f"
+  edge_pack_ppa_repo="snapshot.ppa.launchpadcontent.net"
+  edge_pack_ppa_key_url="https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f"
   edge_pack_ppa_key_file=/etc/apt/keyrings/kobuk-ppa.gpg
-  edge_pack_ppa_source="deb [signed-by=$edge_pack_ppa_key_file] https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/$ID/20260830T100000Z/ $VERSION_CODENAME main"
-  edge_pack_ppa_list_file=/etc/apt/sources.list.d/kobuk-ppa.list
+  edge_pack_ppa_source=(
+    "Types: deb"
+    "URIs: https://$edge_pack_ppa_repo/kobuk-team/intel-graphics/$ID/20260830T100000Z"
+    "Suites: $VERSION_CODENAME" 
+    "Components: main" 
+    "Signed-By: $edge_pack_ppa_key_file" 
+    "Enabled: yes"
+  )
+  edge_pack_ppa_source_file=/etc/apt/sources.list.d/kobuk-ppa.sources
 
   edge_pack_install_options=(
     "--no-install-recommends" 
@@ -26,7 +40,7 @@ configure_edge_pack () {
 }
 
 debian_39_profile_edge_pack () {
-  echo "curl gnupg edge_pack_kernel_image"
+  echo "curl gnupg edge_pack_kernel_image secure_boot_signing_key"
 }
 
 verify_edge_pack () {
@@ -44,11 +58,11 @@ debian_39_install_edge_pack () {
     ensure_prop set installed/edge_pack/owned true
 
     ensure_apt_key "$edge_pack_key_file" "$edge_pack_key_url" --dearmor
-    ensure_apt_source "$edge_pack_list_file" "$edge_pack_source"
+    ensure_apt_source "$edge_pack_source_file" "${edge_pack_source[@]}"
     ensure_apt_preference "$edge_pack_pref_file" "${edge_pack_pref[@]}"
 
     ensure_apt_key "$edge_pack_ppa_key_file" "$edge_pack_ppa_key_url" --dearmor
-    ensure_apt_source "$edge_pack_ppa_list_file" "$edge_pack_ppa_source"
+    ensure_apt_source "$edge_pack_ppa_source_file" "${edge_pack_ppa_source[@]}"
 
     ensure_apt update -y
   fi
@@ -65,7 +79,7 @@ debian_39_remove_edge_pack () {
   dpkg -l | grep -q -F intel-edge- || { 
     configure_edge_pack "$@"
     [ "$(ensure_prop get installed/edge_pack/owned)" = "true" ] || return 0
-    ensure_rm "$edge_pack_key_file" "$edge_pack_source_file" "$edge_pack_pref_file" "$edge_pack_ppa_key_file" "$edge_pack_ppa_list_file"
+    ensure_rm "$edge_pack_key_file" "$edge_pack_source_file" "$edge_pack_pref_file" "$edge_pack_ppa_key_file" "$edge_pack_ppa_source_file"
   }
 }
 
@@ -87,14 +101,14 @@ sbom_edge_pack_repo_entries () {
   ensure_sbom_format repo-name "$edge_pack_ppa_repo"
   ensure_sbom_format gpg-key "$edge_pack_ppa_key_url"
   ensure_sbom_format key-file "$edge_pack_ppa_key_file"
-  ensure_sbom_format apt-source "$edge_pack_ppa_source"
-  ensure_sbom_format apt-list-file "$edge_pack_ppa_list_file"
+  ensure_sbom_format apt-source "${edge_pack_ppa_source[@]}"
+  ensure_sbom_format apt-source-file "$edge_pack_ppa_source_file"
   echo "---"
   ensure_sbom_format repo-name "$edge_pack_repo"
   ensure_sbom_format gpg-key "$edge_pack_key_url"
   ensure_sbom_format key-file "$edge_pack_key_file"
-  ensure_sbom_format apt-source "$edge_pack_source"
-  ensure_sbom_format apt-list-file "$edge_pack_list_file"
+  ensure_sbom_format apt-source "${edge_pack_source[@]}"
+  ensure_sbom_format apt-source-file "$edge_pack_source_file"
   ensure_sbom_format apt-pref "${edge_pack_pref[@]}"
   ensure_sbom_format apt-pref-file "$edge_pack_pref_file"
 }

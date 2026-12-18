@@ -21,7 +21,7 @@
 
 # Array of repositories to clone: "url|branch|directory"
 repositories=(
-  "https://github.com/open-edge-platform/federal-and-aerospace-ai-suite|v2026.3.0-rc3|federal-and-aerospace-ai-suite"
+  "https://github.com/open-edge-platform/federal-and-aerospace-ai-suite|v2026.3.0|federal-and-aerospace-ai-suite"
 )
 
 # Placeholder for Docker images to pull;

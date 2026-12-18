@@ -5,14 +5,22 @@ Set-StrictMode -Version 2.0
 function ConfigureReboot {
     param([string[]]$Arguments)
 
-    EnsureProp -Operation Set -Key 'reboot_requested' -Value 'true'
+    EnsureProp -Operation Set -Key 'installed/reboot/requested' -Value 'true'
+    $messages = @()
+    $existingMessages = [string](EnsureProp -Operation Get -Key 'installed/reboot/messages')
+    if (-not [string]::IsNullOrEmpty($existingMessages)) {
+        $messages += @($existingMessages -split "\r?\n" | Where-Object { $_.Length -gt 0 })
+    }
+    $messages += @($Arguments)
+    EnsureProp -Operation Set -Key 'installed/reboot/messages' -Value ($messages -join "`n")
 }
 
 function Windows29InstallReboot {
     param([string[]]$Arguments)
 
-    if ((EnsureProp -Operation Get -Key 'reboot_requested') -ne 'true') { return }
-    if (@(ActGetResumeCommand).Count -eq 0) { throw 'Nothing to resume. Reboot deferred.' }
+    if ((EnsureProp -Operation Get -Key 'installed/reboot/requested') -ne 'true') { return }
+    EnsureProp -Operation Remove -Key 'installed/reboot/requested'
+    if (@(ActGetResumeCommand).Count -eq 0) { throw 'Nothing to resume? Reboot deferred!' }
 
     foreach ($line in @(SubcommandSetup -Context $null -Arguments @())) {
         if ($line -is [int]) {
@@ -27,18 +35,29 @@ function Windows29InstallReboot {
     $delaySeconds = 120
 
     Write-Output '@@ATTENTION @@BR'
-    Write-Output '@@ATTENTION SYSTEM REBOOT REQUIRED'
-    Write-Output '@@ATTENTION Save your work. Windows will restart in two minutes.'
-    Write-Output ('@@ATTENTION Log back in after the reboot and run: {0} resume' -f $installerName)
-    Write-Output '@@ATTENTION Cancel the scheduled reboot from an administrator terminal: shutdown /a'
-    Write-Output ('@@HIGHLIGHT After reboot, log back in and run {0} resume' -f $installerName)
+    Write-Output '@@ATTENTION @@CENTER SYSTEM REBOOT REQUIRED'
+    Write-Output '@@ATTENTION @@BR'
+
+    $existingMessages = [string](EnsureProp -Operation Get -Key 'installed/reboot/messages')
+    EnsureProp -Operation Remove -Key 'installed/reboot/messages'
+    if (-not [string]::IsNullOrEmpty($existingMessages)) {
+        foreach ($message in @($existingMessages -split "\r?\n" | Where-Object { $_.Length -gt 0 })) {
+            Write-Output ('@@ATTENTION {0}' -f $message)
+        }
+    }
+
+    Write-Output ('@@ATTENTION RERUN ''{0} resume'' AFTER SYSTEM IS BACK.' -f $installerName)
+    Write-Output '@@ATTENTION @@BR'
+    Write-Output ('@@ATTENTION @@CENTER @@UNTIL +{0} Rebooting in %s (cancel: shutdown /a)' -f $delaySeconds)
+    Write-Output '@@ATTENTION @@BR'
+
+    Write-Output ('@@HIGHLIGHT RERUN {0} resume' -f $installerName)
 
     $shutdownPath = Join-Path $env:SystemRoot 'System32/shutdown.exe'
     $result = EnsureSudo -FilePath $shutdownPath -ArgumentList @('/r', '/t', [string]$delaySeconds)
     foreach ($line in $result.Output) { Write-Output ([string]$line) }
     if ($result.ExitCode -ne 0) { throw ('Windows reboot scheduling failed with exit code {0}.' -f $result.ExitCode) }
-    EnsureProp -Operation Remove -Key 'reboot_requested'
-    Write-Output ('@@ATTENTION @@UNTIL +{0} Rebooting in %s' -f $delaySeconds)
+
     $pending = New-Object System.Threading.ManualResetEventSlim($false)
     try { while (-not $pending.Wait(1000)) { } }
     finally { $pending.Dispose() }

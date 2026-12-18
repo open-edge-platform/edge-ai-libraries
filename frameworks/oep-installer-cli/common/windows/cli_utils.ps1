@@ -12,28 +12,6 @@ function ConvertFrom-ActFunctionSuffix {
     return ([regex]::Replace($Name, '([a-z0-9])([A-Z])', '$1_$2')).ToLowerInvariant()
 }
 
-function EnsureSbomFormat {
-    param(
-        [string]$Key,
-        [string[]]$Values
-    )
-
-    $arrayKeys = @('pkg-list', 'apt-pref', 'yum-repo-conf', 'kernel-cmdline', 'module-list', 'install-cmdline')
-    $scalarKeys = @('component', 'repo-name', 'gpg-key', 'gpg-key-fingerprint', 'key-file', 'apt-source', 'apt-src-source', 'apt-list-file', 'apt-pref-file', 'apt-repository', 'yum-repo-file', 'schema-version', 'cli-version', 'cli-url', 'cli-sha256')
-    if ($arrayKeys -contains $Key) {
-        $formattedValue = ConvertTo-Json -InputObject @($Values) -Compress
-    }
-    elseif ($scalarKeys -contains $Key) {
-        $formattedValue = ConvertTo-Json -InputObject (($Values | ForEach-Object { [string]$_ }) -join ' ') -Compress
-    }
-    else {
-        [Console]::Error.WriteLine('Unsupported SBOM key: {0}' -f $Key)
-        return 3
-    }
-
-    Write-Output ('"{0}": {1}' -f $Key, $formattedValue)
-}
-
 function ActGet {
     param(
         [ValidateSet('init', 'prefix')]
@@ -50,11 +28,11 @@ function ActGet {
             $functions = @{}
 
             foreach ($command in Get-Command -CommandType Function -Name 'Windows[0-9][0-9]*' -ErrorAction SilentlyContinue | Sort-Object Name) {
-                if ($command.Name -match '^Windows(\d+)(Install|Remove|Start|Stop|Profile|Sbom)(.+)$') {
+                if ($command.Name -match '^Windows(\d+)(Install|Remove|Start|Stop|Profile|Sbom|License)(.+)$') {
                     $verb = $Matches[2].ToLowerInvariant()
                     $moduleName = ConvertFrom-ActFunctionSuffix -Name $Matches[3]
-                    if ($verb -eq 'sbom') {
-                        $functions['sbom_' + $moduleName] = $command.Name
+                    if ($verb -in @('sbom', 'license')) {
+                        $functions[$verb + '_' + $moduleName] = $command.Name
                     }
                     elseif ($verb -eq 'profile') {
                         $functions['profile_' + $moduleName] = $command.Name
@@ -488,6 +466,7 @@ function ActHelper {
         [string[]]$Arguments
     )
 
+    InitializeActLoggerState
     $parts = $ActDescriptor.Split(',')
     $actName = $parts[0]
 
@@ -509,6 +488,8 @@ function ActHelper {
             if ($handlers.Count -gt 0) {
                 Write-Output '  --reinstall  force reinstallation of the component if present.'
                 Write-Output '  --validate   validate component features if present.'
+                Write-Output '  --accept-license[=ID,...]  accept all licenses or the specified license IDs.'
+                Write-Output '  --reset-license            request acceptance again.'
             }
         }
         Write-Output ''
@@ -569,6 +550,35 @@ function ActHelper {
     $continueOnError = $resolvedArguments -contains '--continue'
     $dryRun = $resolvedArguments -contains '--dry-run'
     $projectPath = EnsureProjectPath
+    if ($actName -eq 'install' -and -not $dryRun) {
+        $licenseRecords = New-Object System.Collections.ArrayList
+        try {
+            foreach ($moduleName in $resolvedModuleNames) {
+                $licenseKey = 'license_' + $moduleName
+                if (-not $Context.Functions.ContainsKey($licenseKey)) { continue }
+                $argumentSplit = ActExtractArgs -Context $Context -ActName $actName -ModuleName $moduleName -ResolvedModules @($resolvedModuleNames) -Arguments $resolvedArguments
+                $invokeArgs = @($argumentSplit.GlobalArgs + @($resolvedModuleNames) + '--' + $argumentSplit.ModuleArgs)
+                $licenseHandler = [string]$Context.Functions[$licenseKey]
+                $record = @(& $licenseHandler -Arguments $invokeArgs) -join "`n"
+                if (-not [string]::IsNullOrWhiteSpace($record)) {
+                    $record = $record -replace '(?m)^(@@LICENSE-ID[^\r\n]*)', ('$1' + "`n@@LICENSE-COMPONENT " + $moduleName)
+                    [void]$licenseRecords.Add($record)
+                }
+            }
+            if ($licenseRecords.Count -gt 0) {
+                $licenseResult = EnsureLicenseGate -Bundle ($licenseRecords -join "`n") -Arguments $resolvedArguments -HistoryDirectory (Join-Path $projectPath 'licenses')
+                if ($licenseResult -ne 0) {
+                    if ($licenseResult -eq 1) { [Console]::Error.WriteLine('License declined') }
+                    else { [Console]::Error.WriteLine('License gate failed') }
+                    return 3
+                }
+            }
+        }
+        catch {
+            [Console]::Error.WriteLine('License gate failed: {0}', $_.Exception.Message)
+            return 3
+        }
+    }
     $commandLine = ($actName + ' ' + (($resolvedArguments | ForEach-Object { [string]$_ }) -join ' ')).Trim()
     $operationResult = [pscustomobject]@{ ExitCode = 0 }
 

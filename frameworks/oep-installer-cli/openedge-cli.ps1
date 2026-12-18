@@ -389,6 +389,12 @@ function Get-RenderedCommonPaths {
             [void]$resolvedPaths.Add($item.FullName)
         }
     }
+    $licenseRoot = Join-Path $root 'license/windows'
+    if (Test-Path $licenseRoot) {
+        foreach ($item in @(Get-ChildItem -Path $licenseRoot -Filter '*.ps1' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            [void]$resolvedPaths.Add($item.FullName)
+        }
+    }
 
     return @($resolvedPaths)
 }
@@ -456,6 +462,52 @@ function Get-SourceEntrypointPaths {
     return @($resolvedPaths)
 }
 
+function Assert-FunctionOnlySourceFile {
+    param(
+        [string]$Path
+    )
+
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors.Count -gt 0) {
+        $parseError = $parseErrors[0]
+        throw ("Invalid bootstrap source '{0}' at line {1}: {2}" -f $Path, $parseError.Extent.StartLineNumber, $parseError.Message)
+    }
+    if ($null -ne $ast.ParamBlock) {
+        throw ("Invalid bootstrap source '{0}': script-level param blocks are not allowed." -f $Path)
+    }
+    if (@($ast.UsingStatements).Count -gt 0) {
+        throw ("Invalid bootstrap source '{0}': script-level using statements are not allowed." -f $Path)
+    }
+
+    foreach ($block in @($ast.DynamicParamBlock, $ast.BeginBlock, $ast.ProcessBlock, $ast.EndBlock)) {
+        if ($null -eq $block) { continue }
+        foreach ($statement in $block.Statements) {
+            if (($statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and
+                (-not $statement.IsFilter) -and (-not $statement.IsWorkflow)) {
+                continue
+            }
+            if ($statement -is [System.Management.Automation.Language.PipelineAst]) {
+                $pipelineElements = @($statement.PipelineElements)
+                if (($pipelineElements.Count -eq 1) -and
+                    ($pipelineElements[0] -is [System.Management.Automation.Language.CommandAst]) -and
+                    ($pipelineElements[0].GetCommandName() -eq 'Set-StrictMode')) {
+                    $commandElements = @($pipelineElements[0].CommandElements)
+                    if (($commandElements.Count -eq 3) -and
+                        ($commandElements[1] -is [System.Management.Automation.Language.CommandParameterAst]) -and
+                        ($commandElements[1].ParameterName -eq 'Version') -and
+                        ($commandElements[2] -is [System.Management.Automation.Language.ConstantExpressionAst]) -and
+                        ($commandElements[2].Value -eq 2.0)) {
+                        continue
+                    }
+                }
+            }
+            throw ("Invalid bootstrap source '{0}' at line {1}: top-level {2} statements are not allowed; source files may contain function definitions and Set-StrictMode -Version 2.0 only." -f $Path, $statement.Extent.StartLineNumber, $statement.GetType().Name)
+        }
+    }
+}
+
 function SubcommandBootstrap {
     param(
         $Context,
@@ -506,7 +558,13 @@ function SubcommandBootstrap {
         return 0
     }
 
-    foreach ($sourcePath in @(Get-SourceEntrypointPaths -ScriptPath $resolvedScriptPath)) {
+    $sourcePaths = @(Get-SourceEntrypointPaths -ScriptPath $resolvedScriptPath)
+    $guardPaths = @((@(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath) + $sourcePaths) | Sort-Object -Unique)
+    foreach ($sourcePath in $guardPaths) {
+        Assert-FunctionOnlySourceFile -Path $sourcePath
+    }
+
+    foreach ($sourcePath in $sourcePaths) {
         if ([string]::IsNullOrEmpty([System.IO.Path]::GetExtension($sourcePath))) {
             . (Get-InstallerSourceScriptBlock -SourcePath $sourcePath)
         }
@@ -757,9 +815,19 @@ function SubcommandBootstrap {
     }
 
     $orderedScripts = @($selectedScripts.Keys | Sort-Object)
+    $requiresLicenses = $false
     foreach ($scriptFile in $orderedScripts) {
         $relativePath = $scriptFile.Substring($root.Length).TrimStart([char[]]@(92, 47))
         Write-Output ('==== bootstrapping {0} ====' -f $relativePath)
+        $tokens = $null
+        $parseErrors = $null
+        $sourceAst = [System.Management.Automation.Language.Parser]::ParseFile($scriptFile, [ref]$tokens, [ref]$parseErrors)
+        foreach ($statement in $sourceAst.EndBlock.Statements) {
+            if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $statement.Name -match '^Windows\d+License(.+)$') {
+                $licenseModule = ConvertFrom-ActFunctionSuffix -Name $Matches[1]
+                if ($seenNames.ContainsKey($licenseModule)) { $requiresLicenses = $true; break }
+            }
+        }
     }
 
     if ($dryRun) {
@@ -788,7 +856,12 @@ function SubcommandBootstrap {
     }
     [void]$builder.Add('')
 
-    foreach ($commonPath in @(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath)) {
+    $commonPaths = @(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath)
+    if (-not $requiresLicenses) {
+        $licenseDirectory = [System.IO.Path]::GetFullPath((Join-Path $root 'license/windows'))
+        $commonPaths = @($commonPaths | Where-Object { [System.IO.Path]::GetDirectoryName($_) -ne $licenseDirectory })
+    }
+    foreach ($commonPath in $commonPaths) {
         foreach ($line in @(Get-Content -LiteralPath $commonPath)) {
             [void]$builder.Add($line)
         }
@@ -803,7 +876,7 @@ function SubcommandBootstrap {
     }
 
     $completionFunctionAsts = @{}
-    foreach ($sourcePath in @(@(Get-BootstrapCommonPaths -ScriptPath $resolvedScriptPath) + $orderedScripts)) {
+    foreach ($sourcePath in @($commonPaths + $orderedScripts)) {
         $sourceTokens = $null
         $sourceErrors = $null
         $sourceAst = [System.Management.Automation.Language.Parser]::ParseFile($sourcePath, [ref]$sourceTokens, [ref]$sourceErrors)

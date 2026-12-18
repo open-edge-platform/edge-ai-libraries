@@ -40,7 +40,7 @@ debian_90_install_multi_modal_patient_monitoring () {
     echo "Multi Modal Patient Monitoring is installed" >&2
   else
     ensure_disk_size 50000
-    ensure_ports_open install multi_modal_patient_monitoring "${used_ports[@]}"
+    ensure_container_namespace install multi_modal_patient_monitoring "${used_ports[@]/#/port:}"
 
     ensure_git_export "$workspace" "$version" "$repository" multi_modal_patient_monitoring
     rm -rf "$workspace_mdpnp"
@@ -76,8 +76,7 @@ debian_90_install_multi_modal_patient_monitoring () {
 
 debian_90_start_multi_modal_patient_monitoring () {
   configure_multi_modal_patient_monitoring "$@"
-  ensure_ports_open start multi_modal_patient_monitoring "${used_ports[@]}"
-  ensure_container_namespace start multi_modal_patient_monitoring $(ensure_container_parse_yaml "$workspace"/multi_modal_patient_monitoring/docker-compose.yaml)
+  ensure_container_namespace start multi_modal_patient_monitoring "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/multi_modal_patient_monitoring/docker-compose.yaml)
 
   cd "$workspace"/multi_modal_patient_monitoring
 
