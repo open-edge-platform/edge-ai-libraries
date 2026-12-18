@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Runs tests/package/lifecycle.sh inside a throwaway
-# Ubuntu 24.04 container booted with systemd. 
+# Ubuntu 24.04 container booted with systemd.
 #
 # Usage: tests/container/run.sh dist/intel-edge-device-virtualization_*.deb
 

@@ -19,7 +19,7 @@ if [ -d /run/systemd/system ]; then
 	if systemctl is-enabled --quiet intel-cdi-regenerate.service; then
 		systemctl restart intel-cdi-regenerate.service
 	fi
-	
+
 	if systemctl is-active --quiet docker && ! docker info --format '{{json .CDISpecDirs}}' 2>/dev/null | grep -q '"/etc/cdi"'; then
 		/opt/intel/edge/device-virtualization/scripts/cdi/configure-docker-cdi.sh
 	fi

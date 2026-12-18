@@ -3,7 +3,7 @@
 
 name: Edge Device Virtualization
 
-on: 
+on:
   pull_request:
     paths:
       - 'tools/edge-device-virtualization/**'

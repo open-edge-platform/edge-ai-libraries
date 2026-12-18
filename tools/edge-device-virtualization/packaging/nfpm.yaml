@@ -39,13 +39,13 @@ contents:
     dst: /opt/intel/edge/device-virtualization/scripts/provision-sriov/
     file_info: { mode: 0755 }
 
-  - src: scripts/cdi/*.sh
-    dst: /opt/intel/edge/device-virtualization/scripts/cdi/
+  - src: scripts/cdi/intel-cdi-npu-generator.sh
+    dst: /opt/intel/edge/device-virtualization/scripts/cdi/intel-cdi-npu-generator.sh
     file_info: { mode: 0755 }
 
-  - src: scripts/cdi/Dockerfile
-    dst: /opt/intel/edge/device-virtualization/scripts/cdi/Dockerfile
-    file_info: { mode: 0644 }
+  - src: scripts/cdi/configure-docker-cdi.sh
+    dst: /opt/intel/edge/device-virtualization/scripts/cdi/configure-docker-cdi.sh
+    file_info: { mode: 0755 }
 
   - src: .agents
     dst: /opt/intel/edge/device-virtualization/.agents

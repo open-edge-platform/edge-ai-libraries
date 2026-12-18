@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Copyright (C) 2025 Intel Corporation
+# SPDX-FileCopyrightText: (C) 2025 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
 # These contents may have been developed with support from one or more
