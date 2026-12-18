@@ -39,12 +39,12 @@ counts must not be added to the outer count as independent top-level results.
 
 | Scope | Command | Current cases |
 |---|---|---|
-| Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 80, including three nested-suite wrappers |
+| Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 69; see [runtime behavior coverage](README.md#installer-runtime-regression) |
+| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 82, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
-| Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
+| Agent model defaults | `node --test test/model-defaults-test.mjs` | 10 offline; 13 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
 The Bash runners execute their registered cases in order; they do not currently
 accept a case-name filter. Use the focused suite to reproduce a Bash failure.
@@ -382,23 +382,27 @@ helper against temporary files, not an LLM.
 | Qwen OpenClaw defaults cover catalog, request parameters and lean prompt | Verify 65536 context, 4096 output cap, sampling/thinking/prompt settings, preservation of unrelated values and idempotence. |
 | explicit OpenClaw overrides survive initial application and restarts | Preserve explicit catalog, sampling, thinking, prompt and tool settings. |
 | user edits to generated defaults survive later restarts and model changes | Retain edits rather than overwrite them as managed defaults. |
+| loop detection applies to every model and preserves explicit opt-outs | Enable loop detection for Qwen and other models while preserving an operator's later opt-out. |
+| pre-existing disabled loop detection is not replaced | Preserve an explicit opt-out through initial configuration and model changes. |
+| workspace-only file tools default on and preserve explicit overrides | Enable workspace-only tools for both model classes while preserving global and per-agent opt-outs across restarts and model changes. |
 | switching away removes managed Qwen tuning and restores generic catalog defaults | Remove unchanged Qwen defaults, restore generic budgets and reapply Qwen defaults when selected again. |
 | non-Qwen models retain existing configuration | Preserve existing budgets/tool settings without injecting Qwen-specific thinking defaults. |
 | selection-only updates do not modify agent defaults | Leave configuration unchanged and do not create the managed-default tracking file. |
 | pre-existing empty configuration sections retain their identity and ordering | Keep existing empty sections and stable serialization across applications and model changes. |
 | Hermes Qwen defaults normalize into actual custom-provider request overrides | In the Hermes runtime, verify YAML settings, real provider normalization into request overrides, idempotence and removal of unchanged defaults when switching away. |
 | Hermes explicit overrides survive restart and switching away | In the Hermes runtime, preserve explicit context, sampling, output and reasoning overrides across restart and model changes. |
+| Hermes security guards and write-safe root | In the Hermes runtime, verify file-write containment, protected reads, dangerous-command checks, URL checks, and project-context scanning with synthetic inputs. |
 
 ### Hermes runtime-dependent cases
 
-The final two cases remain registered in every run with explicit skip reasons.
-The normal offline host/CI run executes seven cases and reports two image-required skips; it does not
+The final three cases remain registered in every run with explicit skip reasons.
+The normal offline host/CI run executes ten cases and reports three image-required skips; it does not
 probe or invoke Hermes, even if it is installed. Explicit Hermes mode requires
 the pinned runtime at `/home/node/.local/bin/hermes` and fails if it is missing.
 
 The separate automatic **Hermes image runtime gate** builds the production
 image and requires a complete, nonempty passing TAP report without failures or
-skips (currently nine cases). To reproduce it from the
+skips (currently thirteen cases). To reproduce it from the
 component directory (Docker and network access required for the build):
 
 ```bash

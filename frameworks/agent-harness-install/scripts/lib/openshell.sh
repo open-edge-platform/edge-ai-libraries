@@ -618,6 +618,9 @@ _install_openshell_agent() {
   else
     agent_env+=(--env "OPENAI_API_KEY=not-needed")
   fi
+  if [[ "$agent" == hermes ]]; then
+    agent_env+=(--env "HERMES_WRITE_SAFE_ROOT=/sandbox")
+  fi
   # OpenShell's host-service alias reaches loopback IR without exposing it on a LAN interface.
   # Allow only the agent clients that need to reach the shared inference endpoint.
   provider="$(node - "$name" "$HARNESS_IR_PORT" <<'JS'

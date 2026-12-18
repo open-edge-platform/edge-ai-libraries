@@ -90,7 +90,7 @@ const config = {
     baseUrl: process.env.HARNESS_SANDBOX_ENDPOINT, api: "openai-completions", apiKey: "not-needed",
     models: [{id, name: id, reasoning: false, input: ["text"]}]
   }}},
-  agents: {defaults: {model: {primary: `ovms/${id}`}, workspace: "/sandbox"}},
+  agents: {defaults: {model: {primary: `ovms/${id}`}, workspace: "/sandbox/workspace"}},
   gateway: {mode: "local", bind: "loopback", auth: {mode: "token", token: crypto.randomBytes(32).toString("hex")}}
 };
 fs.writeFileSync(`${process.env.HOME}/.openclaw/openclaw.json`, JSON.stringify(config), {mode: 0o600, flag: "wx"});

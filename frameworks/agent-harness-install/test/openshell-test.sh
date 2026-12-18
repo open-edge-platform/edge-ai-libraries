@@ -73,6 +73,12 @@ startup_fresh() {
   bash "$SCRIPT_DIR/openshell/agent-start.sh"
   [[ -f "$HOME/.openclaw/openclaw.json" ]]
   [[ -f "$HOME/.openclaw/startup-test.sqlite" ]]
+  "$REAL_NODE" - "$HOME/.openclaw/openclaw.json" <<'JS'
+const assert = require("node:assert/strict"), fs = require("node:fs");
+const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+assert.equal(config.agents.defaults.workspace, "/sandbox/workspace");
+assert.equal(config.tools.fs.workspaceOnly, true);
+JS
 }
 startup_inherited_temp() {
   startup_fixture
@@ -90,6 +96,12 @@ startup_private_temp() {
 startup_restart() {
   startup_fixture
   bash "$SCRIPT_DIR/openshell/agent-start.sh"
+  "$REAL_NODE" - "$HOME/.openclaw/openclaw.json" <<'JS'
+const fs = require("node:fs"), file = process.argv[2];
+const config = JSON.parse(fs.readFileSync(file, "utf8"));
+config.agents.defaults.workspace = "/sandbox";
+fs.writeFileSync(file, JSON.stringify(config, null, 2));
+JS
   cp "$HOME/.openclaw/openclaw.json" "$HOME/config-before.json"
   printf 'preserved history\n' >"$HOME/.openclaw/history-marker"
   bash "$SCRIPT_DIR/openshell/agent-start.sh"
@@ -228,6 +240,15 @@ set -euo pipefail
 SH
   chmod 755 "$fixture/bin/sleep"
   export PATH="$fixture/bin:$PATH"
+  HOME="$fixture/fresh-home" bash "$SCRIPT_DIR/openshell/agent-start.sh"
+  python3 - "$fixture/fresh-home/.deepagents/config.toml" <<'PY'
+import sys, tomllib
+with open(sys.argv[1], "rb") as config_file:
+    config = tomllib.load(config_file)
+assert config["startup"]["read_project_dotenv"] is False
+assert config["startup"]["yolo_switcher"] is False
+assert config["models"]["default"] == "openai:test-model"
+PY
   bash "$SCRIPT_DIR/openshell/agent-start.sh"
   grep -Fq 'user_setting = "preserve me"' "$HOME/.deepagents/config.toml"
   grep -Fq 'default = "openai:test-model"' "$HOME/.deepagents/config.toml"
@@ -459,6 +480,11 @@ JS
   else
     ! grep -Fq 'FF_INMEM_CORE=' "$TEST_ROOT/sandbox-create-args"
     ! grep -Fq 'PYTHON_GRPC_BIND_HOST=' "$TEST_ROOT/sandbox-create-args"
+  fi
+  if [[ "$HARNESS_AGENT" == hermes ]]; then
+    grep -Fxq 'HERMES_WRITE_SAFE_ROOT=/sandbox' "$TEST_ROOT/sandbox-create-args"
+  else
+    ! grep -Fq 'HERMES_WRITE_SAFE_ROOT=' "$TEST_ROOT/sandbox-create-args"
   fi
 }
 profile_invalid() {
@@ -708,6 +734,7 @@ run_case 'saved workspace overrides caller defaults for OpenShell commands' prof
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
 run_case 'new ownership profiles persist the selected workspace' profile_creation_persists_workspace
 run_case 'Deep Agents Code sandbox uses Python in-memory runtime and native loopback' profile_creation_persists_workspace deepagents-code
+run_case 'Hermes sandbox limits file writes to its workspace' profile_creation_persists_workspace hermes
 # Each test gets a subshell, but fixtures on disk must also be reset between cases.
 rm -rf -- "$HOME/$HARNESS_STATE_DIRNAME"
 run_case 'missing profile rejected' profile_missing
