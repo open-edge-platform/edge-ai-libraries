@@ -17,6 +17,8 @@ import { GeoReducer } from '../redux/geo/geoSlice';
 import { UISliceState } from '../redux/ui/ui.model';
 import { initialState as uiInitialState } from '../redux/ui/ui.slice';
 import { Video } from '../redux/video/video';
+import { LibraryReducer } from '../redux/library/librarySlice';
+import { SettingsReducer } from '../redux/settings/settingsSlice';
 
 // Mirrors the reducer map in redux/store.ts, which does not export it.
 const testRootReducer = {
@@ -29,6 +31,8 @@ const testRootReducer = {
   streams: StreamsReducers,
   ui: UIReducer,
   geo: GeoReducer,
+  library: LibraryReducer,
+  settings: SettingsReducer,
 };
 
 type SearchResultMetadata = SearchResult['metadata'];

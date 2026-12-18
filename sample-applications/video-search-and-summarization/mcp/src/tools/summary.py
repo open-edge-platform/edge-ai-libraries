@@ -20,6 +20,7 @@ from ..projections import (
     parse_iso_epoch,
     slim_summary,
     slim_video,
+    summary_error,
 )
 from ..schemas import Timeline, VideoSummary
 from ._deps import READ_ONLY, STARTS_WORK, Deps, require_video
@@ -27,10 +28,10 @@ from ._deps import READ_ONLY, STARTS_WORK, Deps, require_video
 logger = logging.getLogger(__name__)
 
 #: Frames sampled per chunk when the deployment allows it; the UI default.
-PREFERRED_SAMPLING_FRAMES = 8
+PREFERRED_SAMPLING_FRAMES = 6
 
 #: Chunk length in seconds; the UI default.
-DEFAULT_CHUNK_DURATION = 8
+DEFAULT_CHUNK_DURATION = 18
 
 
 def _positive_int(name: str, value: Any, *, minimum: int) -> int:
@@ -235,9 +236,10 @@ async def run_summary(
             f"Captioned {progress['complete']} of {progress['total']} chunks",
         )
 
+    is_done = is_final_summary_done if final_summary else is_timeline_done
     state, completed = await deps.client.poll_state(
         state_id,
-        is_final_summary_done if final_summary else is_timeline_done,
+        lambda state: is_done(state) or summary_error(state) is not None,
         wait_seconds=(
             deps.settings.default_wait_seconds
             if wait_seconds is None
@@ -246,7 +248,8 @@ async def run_summary(
         poll_interval_seconds=deps.settings.poll_interval_seconds,
         on_state=report if ctx else None,
     )
-    return state_id, state, completed
+    failed = state is not None and summary_error(state) is not None
+    return state_id, state, completed and not failed
 
 
 def produced_final_summary(state: dict[str, Any]) -> bool:
@@ -268,7 +271,8 @@ async def summarize_video(
     """Caption a video chunk by chunk and, by default, roll the captions up
     into a final summary, as VSS does. Returns only the final summary then,
     or the full timeline with ``final_summary=False``. ``completed`` is false
-    when the wait budget expires first.
+    when the wait budget expires first or the run fails; a failed run also
+    carries ``failed`` and ``error``.
 
     ``options`` are the sampling, EVAM and audio options of
     :func:`build_summary_body`.
@@ -388,7 +392,8 @@ def register(mcp: FastMCP, deps: Deps) -> None:
 
         Defaults match the VSS UI and API. Set final_summary=false to get
         the chunk-level timeline (what happens when) instead, which is
-        faster. completed=false means the wait budget ran out: call
+        faster. failed=true means the run stopped with an error (see error);
+        otherwise completed=false means the wait budget ran out: call
         vss_get_video_summary_timeline with state_id later for the result. Leave
         the sampling, pipeline and audio options unset unless the user asks
         for them; an invalid value is rejected with the allowed ones.
@@ -440,7 +445,8 @@ def register(mcp: FastMCP, deps: Deps) -> None:
         """Return the full caption timeline of an already-summarized video,
         with its final summary when the run produced one.
 
-        completed=false means the run is still going.
+        failed=true means the run stopped with an error (see error);
+        otherwise completed=false means the run is still going.
 
         Args:
             video_id: Video whose most recently created run should be used,

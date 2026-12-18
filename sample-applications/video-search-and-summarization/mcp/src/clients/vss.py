@@ -287,8 +287,9 @@ class VssClient:
         awaiting ``on_state`` with each state observed. Returns
         ``(last_state, completed)``.
 
-        The budget is mandatory: Pipeline Manager has no failure terminal
-        state, so a crashed pipeline would otherwise be polled forever.
+        The budget is mandatory: a pipeline that stops without reporting
+        an error (for example a crashed service) would otherwise be polled
+        forever. Include failure in is_done to stop early on an error.
         """
 
         async def fetch() -> dict[str, Any] | None:

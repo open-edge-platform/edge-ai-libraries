@@ -64,7 +64,7 @@ class TestFeatures:
         search_on  = body["search"]  == "FEATURE_ON"
         assert summary_on or search_on, (
             f"Both features are OFF — is the stack fully deployed? Features: {body}\n"
-            "Fix: source setup.sh --summary  OR  source setup.sh --search"
+            "Fix: make deploy-summary  OR  make deploy-search"
         )
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -116,7 +116,7 @@ class TestFeatures:
         if features.get("summary") != "FEATURE_ON":
             pytest.skip(
                 "Skipping Whisper model check — summary feature is OFF in this deployment. "
-                "Deploy with --summary or --summary --search to test audio models."
+                "Run make deploy-summary, make deploy-dual or make deploy-unified to test audio models."
             )
 
         # Step 2: Now check that Whisper models are actually loaded

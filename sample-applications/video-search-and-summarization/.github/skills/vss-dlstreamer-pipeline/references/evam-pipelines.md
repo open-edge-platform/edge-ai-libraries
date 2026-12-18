@@ -7,7 +7,7 @@ This reference is grounded in the Video Search & Summarization sample applicatio
 | Concern | Repo path | Notes |
 |---|---|---|
 | Pipeline definitions | `video-ingestion/resources/conf/config.json` | Copied into the image as `/home/pipeline-server/config.json`. |
-| Pipeline Server image | `video-ingestion/docker/Dockerfile` | `FROM intel/dlstreamer-pipeline-server:2026.2.0-ubuntu24`. |
+| Pipeline Server image | `video-ingestion/docker/Dockerfile` | `FROM intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24`. |
 | Python publisher used by `gvapython` | `video-ingestion/src/publish.py` | Copied to `/home/pipeline-server/gvapython/publisher/`. |
 | EVAM request DTO and pipeline enum | `pipeline-manager/src/evam/models/evam.model.ts` | Defines `ChunkingRequestDTO`, `EVAMPipelines`. |
 | EVAM HTTP client | `pipeline-manager/src/evam/services/evam.service.ts` | Builds POST URL/body and polls status. |
@@ -64,7 +64,7 @@ and sends JSON with `Content-Type: application/json`:
   },
   "parameters": {
     "detection-properties": {
-      "model": "/home/pipeline-server/models/object-detection/ultralytics/public/yolov8l/FP32/yolov8l.xml",
+      "model": "/home/pipeline-server/models/object-detection/huggingface/OpenVINO_yolox_s-int8-ov/yolox_s.xml",
       "device": "CPU"
     },
     "publish": {
@@ -225,33 +225,37 @@ The current default is environment-driven in
 `pipeline-manager/src/config/configuration.ts`:
 
 ```ts
-model: process.env.EVAM_DETECTION_MODEL ?? 'yolov8l'
+model: process.env.EVAM_DETECTION_MODEL || 'OpenVINO/yolox_s-int8-ov'
 modelPath:
-  process.env.EVAM_DETECTION_MODEL_PATH ??
-  '/home/pipeline-server/models/object-detection/ultralytics/public/yolov8l/FP32/yolov8l.xml'
+  process.env.EVAM_DETECTION_MODEL_PATH ||
+  '/home/pipeline-server/models/object-detection/huggingface/OpenVINO_yolox_s-int8-ov/yolox_s.xml'
 ```
 
 The container sees models under `/home/pipeline-server/models` because compose mounts `../ov_models` there.
 
-For a generic YOLO model supported by the model-download Ultralytics plugin:
+Only Hugging Face `OpenVINO/<repo>` detection models are supported. As with
+OVMS `OpenVINO/*` models, the model-download `huggingface` plugin downloads the
+whole repo as-is, with no conversion, to
+`ov_models/object-detection/huggingface/<OpenVINO_repo>/`. `gvadetect` reads
+labels and pre/post-processing from the IR `model_info`, so no model-proc file
+is needed. Any other `OD_MODEL_NAME` makes `scripts/deploy.sh` fail with an error.
 
-1. Set `OD_MODEL_NAME` to the generic model id. YOLO-World ids are not
-   supported and `setup.sh` falls back to `yolov8l`.
-2. Source the desired summary-capable setup mode. Before Compose starts,
-   `setup.sh` uses the model-download REST API and writes the IR under
-   `ov_models/object-detection/ultralytics/public/<model>/FP32/`.
-3. Setup derives `EVAM_DETECTION_MODEL` and
-   `EVAM_DETECTION_MODEL_PATH=/home/pipeline-server/models/object-detection/ultralytics/public/<model>/FP32/<model>.xml`.
+Setup derives `EVAM_DETECTION_MODEL` from `OD_MODEL_NAME` and
+`EVAM_DETECTION_MODEL_PATH` from the first `.xml` with a matching `.bin` in the
+model directory. Directly exporting those EVAM variables does not work because
+setup recomputes them.
 
-For an already converted custom OpenVINO IR:
+For an already converted custom OpenVINO IR, choose a local `<name>`, place the
+`.xml` and `.bin` in `ov_models/object-detection/huggingface/OpenVINO_<name>/`,
+and set `OD_MODEL_NAME=OpenVINO/<name>` before deployment. Because an IR is
+already present, `scripts/deploy.sh` skips model-download. The IR needs `model_info`
+runtime metadata (labels, model type) for `gvadetect` to decode it without a
+model-proc file.
 
-1. Choose a local `<custom-id>` and place the `.xml` and `.bin` at
-   `ov_models/object-detection/ultralytics/public/<custom-id>/FP32/<custom-id>.xml`
-   and `.bin`.
-2. Set `OD_MODEL_NAME=<custom-id>` before deployment. Because both expected
-   files already exist, `setup.sh` skips model-download and derives the matching
-   `EVAM_DETECTION_MODEL` and in-container path. Directly exporting those EVAM
-   variables does not work because setup currently recomputes them.
+Detections reach Pipeline Manager because `video-ingestion/src/publish.py` reads
+the `gvadetect` regions of each frame (`frame.regions()`) into the frame
+metadata `objects` list; the pipelines do not include `gvametaconvert`.
+Pipeline Manager adds the detected labels to the chunk captioning prompt.
 
 For either path, ensure the request's `detection-properties.model` and `device`
 reach the `gvadetect name=detection` element. This only applies to
@@ -285,7 +289,7 @@ To add `my_pipeline`:
 6. Update UI/API tests or config docs that enumerate valid EVAM pipelines.
 7. Rebuild `video-ingestion`; its Dockerfile copies the config file into the image.
 
-If a required DL Streamer element, model-proc file, or post-processing setup lives only inside `intel/dlstreamer-pipeline-server:2026.2.0-ubuntu24`, say so explicitly in docs and use this repo's integration seam (`config.json`, model mount, Python publisher, and request payload) rather than pretending the external image internals are in this repository.
+If a required DL Streamer element, model-proc file, or post-processing setup lives only inside `intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24`, say so explicitly in docs and use this repo's integration seam (`config.json`, model mount, Python publisher, and request payload) rather than pretending the external image internals are in this repository.
 
 ## Validation commands
 
@@ -307,7 +311,7 @@ curl http://${host_ip}:${EVAM_HOST_PORT}/pipelines/user_defined_pipelines/object
       "chunk_duration": 10,
       "frame_width": 480,
       "detection-properties": {
-        "model": "/home/pipeline-server/models/object-detection/ultralytics/public/yolov8l/FP32/yolov8l.xml",
+        "model": "/home/pipeline-server/models/object-detection/huggingface/OpenVINO_yolox_s-int8-ov/yolox_s.xml",
         "device": "CPU"
       },
       "publish": {

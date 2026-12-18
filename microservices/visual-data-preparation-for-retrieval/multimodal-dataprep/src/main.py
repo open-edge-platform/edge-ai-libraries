@@ -35,6 +35,7 @@ from src.endpoints import (
     process_document_router,
     process_minio_video_router,
     telemetry_router,
+    update_video_router,
     upload_and_process_video_router,
 )
 
@@ -322,3 +323,4 @@ app.include_router(list_videos_router)
 app.include_router(download_video_router)
 app.include_router(get_frame_router)
 app.include_router(delete_video_router)
+app.include_router(update_video_router)

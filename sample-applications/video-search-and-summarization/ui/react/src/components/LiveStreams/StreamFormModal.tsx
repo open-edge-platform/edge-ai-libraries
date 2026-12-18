@@ -14,10 +14,15 @@ import { Information } from '@carbon/icons-react';
 import { FC, ReactElement, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
-import { useAppDispatch } from '../../redux/store';
-import { LiveStream, LiveStreamCreatePayload, LiveStreamUpdatePayload } from '../../redux/streams/streams';
+import { useAppDispatch, useAppSelector } from '../../redux/store';
+import {
+  LiveStream,
+  LiveStreamCreatePayload,
+  LiveStreamUpdatePayload,
+  rememberStreamNames,
+} from '../../redux/streams/streams';
 import { streamErrorMessage, streamsApi } from '../../redux/streams/streamsApi';
-import { StreamsActions, streamUpdate } from '../../redux/streams/streamsSlice';
+import { StreamsActions, streamsSelector, streamUpdate } from '../../redux/streams/streamsSlice';
 import { NotificationSeverity, notify } from '../Notification/notify';
 
 const StyledModal = styled(Modal)`
@@ -30,6 +35,19 @@ const StyledModal = styled(Modal)`
 
 const Field = styled.div`
   margin-bottom: 1rem;
+
+  // Yellow (not the theme's orange) warning for a non-blocking duplicate URL.
+  & .cds--text-input__field-wrapper--warning .cds--text-input {
+    border-color: var(--oep-caution);
+  }
+
+  & .cds--text-input__invalid-icon--warning {
+    fill: var(--oep-caution);
+  }
+
+  & .cds--text-input__field-wrapper--warning ~ .cds--form-requirement {
+    color: var(--oep-caution-foreground);
+  }
 `;
 
 const ReadOnlyValue = styled.p`
@@ -61,6 +79,14 @@ const OptionalMark = styled.span`
 `;
 
 const RTSP_URL = /^rtsps?:\/\/\S+$/i;
+
+// Registered URLs come back redacted, so compare without credentials or a trailing slash.
+const comparableUrl = (url: string) =>
+  url
+    .trim()
+    .replace(/^(rtsps?:\/\/)[^/@]*@/i, '$1')
+    .replace(/\/+$/, '')
+    .toLowerCase();
 
 /**
  * Form defaults, mirroring the ingestion service's own defaults
@@ -146,6 +172,7 @@ const StreamFormModal: FC<StreamFormModalProps> = ({ open, onClose, stream = nul
   const [form, setForm] = useState<FormState>(() => formStateFor(stream));
   const [submitting, setSubmitting] = useState(false);
   const [touched, setTouched] = useState(false);
+  const { streams } = useAppSelector(streamsSelector);
 
   /**
    * Field label with an optional required/optional marker and an info
@@ -185,12 +212,18 @@ const StreamFormModal: FC<StreamFormModalProps> = ({ open, onClose, stream = nul
   // so an out-of-range or empty value is flagged rather than silently snapped
   // back to a default. The field's red invalid state carries the message and
   // the submit button is gated on these, so a bad value can never be sent.
-  const frameIntervalInvalid =
-    form.frameInterval === '' || form.frameInterval < 1 || form.frameInterval > 60;
+  const frameIntervalInvalid = form.frameInterval === '' || form.frameInterval < 1 || form.frameInterval > 60;
 
   // `stream_url` is the only field the ingestion API requires; everything else
   // has a server-side default (the name falls back to the redacted URL). The
   // frame interval must still be in range before the form can be submitted.
+  // A URL that is already registered only warns: the same camera may be
+  // ingested more than once (e.g. with different frame intervals or tags).
+  const urlDuplicate = useMemo(() => {
+    if (isEdit || !RTSP_URL.test(form.streamUrl.trim())) return false;
+    const typed = comparableUrl(form.streamUrl);
+    return streams.some((existing) => comparableUrl(existing.stream_url) === typed);
+  }, [form.streamUrl, isEdit, streams]);
   const canSubmit = (isEdit || RTSP_URL.test(form.streamUrl.trim())) && !frameIntervalInvalid;
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
@@ -226,6 +259,7 @@ const StreamFormModal: FC<StreamFormModalProps> = ({ open, onClose, stream = nul
 
         // Only the redacted response reaches Redux.
         const created = await streamsApi.createStream(payload);
+        rememberStreamNames([created]);
         dispatch(StreamsActions.streamUpserted(created));
         notify(t('streamCreateSuccess'), NotificationSeverity.SUCCESS);
       }
@@ -245,7 +279,7 @@ const StreamFormModal: FC<StreamFormModalProps> = ({ open, onClose, stream = nul
     <StyledModal
       open={open}
       modalHeading={isEdit ? t('editStream') : t('addStream')}
-      primaryButtonText={isEdit ? t('editStream') : t('addStream')}
+      primaryButtonText={isEdit ? t('libSave') : t('addStream')}
       secondaryButtonText={t('cancel')}
       primaryButtonDisabled={submitting || !canSubmit}
       onRequestClose={onClose}
@@ -270,6 +304,8 @@ const StreamFormModal: FC<StreamFormModalProps> = ({ open, onClose, stream = nul
             value={form.streamUrl}
             invalid={urlInvalid}
             invalidText={t('streamUrlInvalid')}
+            warn={urlDuplicate}
+            warnText={t('streamUrlDuplicate')}
             onChange={(event) => update('streamUrl', event.target.value)}
             onBlur={() => setTouched(true)}
           />
@@ -330,9 +366,7 @@ const StreamFormModal: FC<StreamFormModalProps> = ({ open, onClose, stream = nul
           invalid={frameIntervalInvalid}
           invalidText={t('frameIntervalInvalid')}
           value={form.frameInterval}
-          onChange={(_event, { value }) =>
-            update('frameInterval', value === '' ? '' : Number(value))
-          }
+          onChange={(_event, { value }) => update('frameInterval', value === '' ? '' : Number(value))}
         />
       </Field>
 

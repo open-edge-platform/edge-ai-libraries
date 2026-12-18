@@ -3,7 +3,7 @@
 The application is built on a modular microservices approach using the [LangChain framework](https://www.langchain.com/).
 
 ![System architecture](../_assets/TEAI_VideoSearch.drawio.svg)\
-\*Figure 1: Video Search mode system architecture
+\*Figure 1: `Search` mode system architecture
 
 ## Pipeline Components
 
@@ -126,7 +126,7 @@ immediately.
 
 | Environment variable | Purpose | Default |
 | --- | --- | --- |
-| `SEARCH_WATCH_REFRESH_ENABLED` | Enable/disable automatic refresh of watched queries. When disabled, the checkbox is greyed out in the UI. | `true` |
+| `SEARCH_WATCH_REFRESH_ENABLED` | Default for automatic refresh of watched queries. **Auto-refresh watched queries** on the UI **Settings** page (the saved `searchAutoRefresh` setting) overrides it in either direction. When refresh is off, the watch checkbox is greyed out in the UI. | `true` |
 | `SEARCH_WATCH_REFRESH_INTERVAL_MS` | Scheduler tick interval. Lower values shorten the delay before new video appears in watched results; higher values reduce load. Clamped to at least `1000`. | `10000` |
 | `SEARCH_WATCH_REFRESH_QUIET_PERIOD_MS` | Time ingestion must be quiet before a refresh cycle runs. | `2000` |
 | `SEARCH_WATCH_REFRESH_BATCH_SIZE` | Watched queries per batched search request. | `10` |
@@ -149,11 +149,14 @@ segments, so each result's best frame scores at least the threshold.
 
 - The deployment default is `SEARCH_MIN_PEAK_SCORE` (default `0`, which
   disables the filter). It is read by both Pipeline Manager and the Video
-  Search backend.
-- In the UI, use **Filter by minimum peak score** in the search dialog or in a
-  saved query's settings. Turning it on starts at `0.2`, or at the deployment
-  default when that is higher than 0. Set an exact value with the slider or by
-  typing up to three decimals.
+  Search backend. **Minimum match score** on the UI **Settings** page (the
+  saved `searchMinPeakScore` setting) replaces it as the default for new
+  queries.
+- In the UI, open the **Min. peak score** filter below the search bar, either
+  for the next search or for the open search's results, and turn on **Hide
+  weak matches**. Turning it on starts at the default when that is higher
+  than 0, otherwise at `0.2`. Set an exact value with the slider or by typing
+  up to three decimals.
 - The value is saved with each query and reused by its watched refreshes.
 
 See [API Reference](../api-reference.md#filtering-search-results-by-minimum-peak-score)
@@ -245,10 +248,10 @@ embeddings are well under 1%.
 
 ### From per-hour to a retention budget
 
-Steady-state disk ≈ `per-hour footprint × MM_DATAPREP_LIVE_RETENTION_HOURS ×
-number of cameras`. At ~2.5 GB/camera-hour:
+Steady-state disk ≈ `per-hour footprint × LIVE_RETENTION_HOURS ×
+number of cameras` (`MM_DATAPREP_LIVE_RETENTION_HOURS` when you run DataPrep on its own). At ~2.5 GB/camera-hour:
 
-| Retention window | Per camera | 4 cameras | 8 cameras (`MM_DATAPREP_LIVE_STREAM_MAX_CONCURRENT` default) |
+| Retention window | Per camera | 4 cameras | 8 cameras (`LIVE_STREAM_MAX_CONCURRENT` default) |
 | --- | --- | --- | --- |
 | 1 hour | ~2.5 GB | ~10 GB | ~20 GB |
 | 24 hours (VSS demo default) | ~60 GB | ~240 GB | ~480 GB |
@@ -264,8 +267,8 @@ number of cameras`. At ~2.5 GB/camera-hour:
 
 | Knob | Effect |
 | --- | --- |
-| `MM_DATAPREP_LIVE_RETENTION_HOURS` | Primary lever. A sweeper deletes embeddings **and** segments older than this window. `0` keeps everything. In VSS, set `LIVE_RETENTION_HOURS`. |
-| `MM_DATAPREP_LIVE_RETENTION_SWEEP_MINUTES` | Minutes between sweeps (default 15); must be positive. In VSS, set `LIVE_RETENTION_SWEEP_MINUTES`. |
+| `LIVE_RETENTION_HOURS` (`MM_DATAPREP_LIVE_RETENTION_HOURS`) | Primary lever. A sweeper deletes embeddings **and** segments older than this window, for paused cameras too. `0` keeps everything. Pausing a camera stops new ingestion but keeps its existing results searchable until they age out. |
+| `LIVE_RETENTION_SWEEP_MINUTES` (`MM_DATAPREP_LIVE_RETENTION_SWEEP_MINUTES`) | Minutes between sweeps (default 15); must be positive. |
 | `MM_DATAPREP_LIVE_STORE_SEGMENTS=false` | Stop recording playback video entirely. Removes ~99% of the cost (leaving only ~20 MB/hour of embeddings), **but search hits on live footage then have no clip to play back**. |
 | Camera bitrate / codec / resolution | The most effective way to shrink the dominant cost. Lower bitrate, H.265 over H.264, or a smaller resolution directly reduces segment size. |
 | `MM_DATAPREP_FRAME_INTERVAL` | Higher = fewer embeddings. Reduces only the small embedding cost (and recall granularity); **does not change video segment size.** |
@@ -306,7 +309,7 @@ The Visual Data Prep. microservice ingests common video formats, converts them i
 1. **Input Sources**:
    - **Videos**: The Visual Data Prep. microservice ingests common video formats.
 
-   - **Live RTSP streams**: Registered RTSP cameras are decoded continuously and indexed alongside uploaded videos. A live stream is a long-lived resource with its own identity, so its embeddings are listed, filtered, and deleted like any other ingested video. Register and manage cameras from the **Live Streams** button in the UI toolbar, or through the Pipeline Manager `/streams` endpoints.
+   - **Live RTSP streams**: Registered RTSP cameras are decoded continuously and indexed alongside uploaded videos. A live stream is a long-lived resource with its own identity, so its embeddings are listed, filtered, and deleted like any other ingested video. Register and manage cameras from the **Live streams** tab on the UI's **Videos** page, or through the Pipeline Manager `/streams` endpoints.
 
 2. **Create Context**
 
@@ -332,7 +335,7 @@ The Visual Data Prep. microservice ingests common video formats, converts them i
 
 The following figure shows the application flow, including the APIs and data sharing protocols:
 ![Data flow figure](../_assets/VideoSearch-request.png)\
-*Data flow for Video Search mode
+*Data flow for `Search` mode
 
 ## Key Components and Their Roles
 <!--
@@ -341,7 +344,7 @@ The following figure shows the application flow, including the APIs and data sha
 - Explain how it contributes to the application and its benefits.
 -->
 
-The key components of the Video Search mode are as follows:
+The key components of the `Search` mode are as follows:
 
 1. **Intel's Edge AI Inference microservices**:
    - **What it is**: Inference microservices are the embeddings and reranker microservices that run the chosen models on the hardware, optimally.
@@ -370,7 +373,7 @@ The key components of the Video Search mode are as follows:
 
 ## Extensibility
 
-The Video Search mode is modular and allows you to:
+The `Search` mode is modular and allows you to:
 
 1. **Change inference microservices**:
 

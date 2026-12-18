@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # How to Build from Source
 
 This section shows how to build the Video Search and Summary sample application from source.
@@ -42,27 +47,42 @@ This section shows how to build the Video Search and Summary sample application 
    **3.1 Customizing Build Configuration**
 
    The Makefile constructs image names from registry URL, project name, and tag.
+   Build options follow the same precedence: Make arguments, exported environment,
+   non-empty values in `ENV_FILE` (default `.env`), then defaults.
+   `make build ENV_FILE=build.env` reads `NO_CACHE`, `ADD_COPYLEFT_SOURCES`,
+   `http_proxy`, `https_proxy`, and `no_proxy` from that file. For `make build-deps`,
+   the embedding image uses the same flags. Upstream build scripts support their
+   own options; the vector retriever also receives `--copyleft` when enabled.
 
      ```bash
-     export REGISTRY_URL=<your-container-registry-url>    # e.g. "docker.io/username/"
-     export PROJECT_NAME=<your-project-name>              # e.g. "video-search-and-summarization"
-     export TAG=<your-tag>                                # e.g. "rc4" or "latest"
+     make init-env
+     make list
      ```
 
-   > **_IMPORTANT:_** Each image is named as **\<REGISTRY_URL>\<PROJECT_NAME>/\<microservice-name>:\<TAG>**. For example, with `REGISTRY_URL=docker.io/username/` and `PROJECT_NAME=video-search-and-summarization`, an image is built as **docker.io/username/video-search-and-summarization/\<microservice-name>:\<TAG>**. If `REGISTRY_URL` or `PROJECT_NAME` are unset, the corresponding part is omitted. If `TAG` is unset, **latest** is used.
+   The generated `.env` uses `intel/` and `latest`, for example `intel/pipeline-manager:latest`.
+   `PROJECT_NAME` adds a registry namespace. For example,
+   `make list REGISTRY_URL=registry.example.com PROJECT_NAME=team TAG=dev` shows
+   `registry.example.com/team/pipeline-manager:dev`. `REGISTRY` overrides the
+   entire prefix. Use `REGISTRY=` for bare local tags and repeat the same
+   settings when deploying. `make list` shows names, not whether images exist.
 
    **3.2 Building Images**
 
    The Makefile provides targets to build and push images. Use make commands to build the dependent microservices and application microservices.
 
-   The application microservices are: `pipeline-manager`, `vss-ui`, `video-search`, and `video-ingestion`. The dependent microservices are: [Multimodal Embedding Serving](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/index.html), [Multimodal Data Preparation](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-data-preparation/index.html), and [Vector Retriever](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/vector-retriever/index.html) (the search path delegates all vector similarity search to it). `make build-deps` builds the vector-retriever via its own `build.sh`, producing one image per backend flavor bundled into the search stack (`vector-retriever-vdms` and `vector-retriever-milvus`).
+   `make build` builds five application images: `pipeline-manager`, `vss-ui`,
+   `video-search`, `video-ingestion`, and `vss-mcp-server`. `make build-deps`
+   builds [Multimodal Embedding Serving](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/index.html),
+   [Multimodal Data Preparation](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-data-preparation/index.html),
+   and both [Vector Retriever](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/vector-retriever/index.html)
+   images (`vector-retriever-vdms` and `vector-retriever-milvus`).
 
    ```bash
 
-   # Build the sample applications services
+   # Build the application images
    make build
 
-   # Build the sample applications dependencies
+   # Optional: rebuild dependencies from source
    make build-deps
 
    # Push all built images to the configured registry
@@ -72,7 +92,7 @@ This section shows how to build the Video Search and Summary sample application 
    After building, you can verify the created images with:
 
    ```bash
-   docker images | grep <your-project-name>
+   docker image ls
    ```
 
 4. **Run the Application**:

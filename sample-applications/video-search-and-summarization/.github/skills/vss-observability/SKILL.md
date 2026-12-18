@@ -8,7 +8,7 @@ description: Use this skill for VSS live metrics, OpenTelemetry traces, pipeline
 Use this only for `sample-applications/video-search-and-summarization`. Check
 `docker/compose.metrics-manager.yaml`, `config/nginx/nginx.conf`,
 `ui/react/src/components/Search/TelemetryAccordion.tsx`,
-`pipeline-manager/src/tracing.ts`, and `setup.sh` before giving operational
+`pipeline-manager/src/tracing.ts`, and `Makefile` before giving operational
 advice.
 
 ## Environment setup
@@ -41,9 +41,9 @@ VSS does not bundle Jaeger, Tempo, an OpenTelemetry Collector, or a trace UI.
 ## Enable and verify live metrics
 
 ```bash
-ENABLE_METRICS_MANAGER=true source setup.sh --search
+make deploy-search ENABLE_METRICS_MANAGER=true
 # or
-ENABLE_METRICS_MANAGER=true source setup.sh --summary --search
+make deploy-dual ENABLE_METRICS_MANAGER=true
 
 curl -f http://localhost:12345/metrics-manager/health
 curl -N http://localhost:12345/metrics-manager/metrics/stream
@@ -61,7 +61,7 @@ metrics are valid on hosts without those devices.
 
 ```bash
 OTLP_TRACE_URL=http://<trace-backend>:4318/v1/traces \
-  source setup.sh --summary --search
+  make deploy-dual
 ```
 
 No credentials or headers are configured by VSS, so use an endpoint reachable

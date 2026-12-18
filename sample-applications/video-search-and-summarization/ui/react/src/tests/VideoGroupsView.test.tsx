@@ -13,10 +13,16 @@ import i18n from '../utils/i18n';
 // Mock react-i18next
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-i18next')>();
+  const { enTranslations } = await import('../utils/i18n/translations/en');
+  const strings = enTranslations as Record<string, string>;
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, defaultValue?: string) => defaultValue || key,
+      t: (key: string, option?: string | { count: number }) => {
+        if (typeof option !== 'object') return option || key;
+        const template = strings[`${key}_${option.count === 1 ? 'one' : 'other'}`] ?? key;
+        return template.replace('{{count}}', String(option.count));
+      },
       i18n: {
         changeLanguage: () => new Promise(() => {}),
       },
@@ -178,7 +184,7 @@ describe('VideoGroupsView Component', () => {
 
       expect(screen.getByText('Video Groups by Tags')).toBeInTheDocument();
       // When there are no tags, the component shows an "Untagged" group instead of "No Tagged Videos"
-      expect(screen.getByRole('heading', { name: /Untagged.*1.*videos/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Untagged.*1.*videos?/ })).toBeInTheDocument();
     });
   });
 
@@ -209,9 +215,9 @@ describe('VideoGroupsView Component', () => {
       renderWithProviders(<VideoGroupsView />, store);
 
       // Check for group headers and video counts
-      expect(screen.getByRole('heading', { name: /action.*2.*videos/ })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: /adventure.*1.*videos/ })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: /comedy.*1.*videos/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /action.*2.*videos?/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /adventure.*1.*videos?/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /comedy.*1.*videos?/ })).toBeInTheDocument();
     });
 
     it('should handle videos with no tags by putting them in Untagged group', () => {
@@ -235,8 +241,8 @@ describe('VideoGroupsView Component', () => {
       const store = createMockStore(mockResults);
       renderWithProviders(<VideoGroupsView />, store);
 
-      expect(screen.getByRole('heading', { name: /action.*1.*videos/ })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: /Untagged.*1.*videos/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /action.*1.*videos?/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Untagged.*1.*videos?/ })).toBeInTheDocument();
     });
 
     it('should handle array format tags', () => {
@@ -253,8 +259,8 @@ describe('VideoGroupsView Component', () => {
       const store = createMockStore(mockResults);
       renderWithProviders(<VideoGroupsView />, store);
 
-      expect(screen.getByRole('heading', { name: /action.*1.*videos/ })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: /adventure.*1.*videos/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /action.*1.*videos?/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /adventure.*1.*videos?/ })).toBeInTheDocument();
     });
 
     it('should filter out empty and whitespace-only tags', () => {
@@ -271,8 +277,8 @@ describe('VideoGroupsView Component', () => {
       const store = createMockStore(mockResults);
       renderWithProviders(<VideoGroupsView />, store);
 
-      expect(screen.getByRole('heading', { name: /action.*1.*videos/ })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: /adventure.*1.*videos/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /action.*1.*videos?/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /adventure.*1.*videos?/ })).toBeInTheDocument();
       // Should not have empty tag groups - check that we don't have more than 2 groups
       const headings = screen.getAllByRole('heading');
       expect(headings).toHaveLength(3); // "Video Groups by Tags" + "action" + "adventure"
@@ -356,7 +362,7 @@ describe('VideoGroupsView Component', () => {
       renderWithProviders(<VideoGroupsView />, store);
 
       // Check that the component renders with the video content
-      expect(screen.getByRole('heading', { name: /action.*1.*videos/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /action.*1.*videos?/ })).toBeInTheDocument();
       expect(screen.getByText('Relevance Score: 0.950')).toBeInTheDocument();
     });
 
@@ -476,7 +482,7 @@ describe('VideoGroupsView Component', () => {
       const store = createMockStore(mockResults);
       renderWithProviders(<VideoGroupsView />, store);
 
-      expect(screen.getByRole('heading', { name: /action.*1.*videos/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /action.*1.*videos?/ })).toBeInTheDocument();
     });
 
     it('should handle null metadata', () => {
@@ -525,7 +531,7 @@ describe('VideoGroupsView Component', () => {
       renderWithProviders(<VideoGroupsView />, store);
 
       expect(screen.getByText('Video Groups by Tags')).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: /action.*1.*videos/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /action.*1.*videos?/ })).toBeInTheDocument();
     });
 
     it('should render video cards with relevance scores', () => {
@@ -585,10 +591,10 @@ describe('VideoGroupsView Component', () => {
       renderWithProviders(<VideoGroupsView />, store);
 
       // Should have 4 groups: action (2 videos), adventure (1), comedy (2), romance (1)
-      expect(screen.getByRole('heading', { name: /action.*2.*videos/ })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: /adventure.*1.*videos/ })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: /comedy.*2.*videos/ })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: /romance.*1.*videos/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /action.*2.*videos?/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /adventure.*1.*videos?/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /comedy.*2.*videos?/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /romance.*1.*videos?/ })).toBeInTheDocument();
 
       // Check that all relevance scores are displayed
       const relevanceScores = screen.getAllByText(/Relevance Score: 0\.\d{3}/);
@@ -629,7 +635,7 @@ describe('VideoGroupsView Component', () => {
       expect(screen.getByText('Relevance Score: 0.700')).toBeInTheDocument();
 
       // The group is one video but three results.
-      expect(screen.getByRole('heading', { name: /ceramic.*1.*videos.*3.*results/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /ceramic.*1 video.*3 results/ })).toBeInTheDocument();
     });
 
     it('should keep all hits across several videos sharing a tag', () => {
@@ -776,7 +782,7 @@ describe('VideoGroupsView Component', () => {
       const results = [
         upload('u1', 'video-1', 'Clip A', '2026-01-01T10:00:00Z', 0.9),
         live('l1', '2026-01-03T10:00:00Z', 0.5),
-        upload('u2', 'video-2', 'Clip B', '2026-01-02T10:00:00Z', 0.8),
+        upload('u2', 'video-2', 'Clip B.mp4', '2026-01-02T10:00:00Z', 0.8),
         live('l2', '2026-01-04T10:00:00Z', 0.4),
       ];
       renderWithProviders(<VideoGroupsView groupBy='camera' />, storeWith(results, 'newest'));
@@ -785,12 +791,22 @@ describe('VideoGroupsView Component', () => {
       const groups = screen.getAllByTestId('result-group');
       const headings = groups.map((group) => group.querySelector('h3')?.textContent);
       expect(headings[0]).toMatch(/^Front Door.*Live.*2 results/);
-      expect(headings[1]).toMatch(/^Clip B.*Video.*1 results/);
-      expect(headings[2]).toMatch(/^Clip A.*Video.*1 results/);
+      // Same display name as the video library, without the file extension.
+      expect(headings[1]).toMatch(/^Clip BVideo1 result$/);
+      expect(headings[2]).toMatch(/^Clip A.*Video.*1 result$/);
 
       // Newest first inside the group: 0.4 (Jan 4) before 0.5 (Jan 3).
       const frontDoor = groups[0].textContent ?? '';
       expect(frontDoor.indexOf('0.400')).toBeLessThan(frontDoor.indexOf('0.500'));
+    });
+
+    it('names hits from a removed camera without the raw stream id', () => {
+      const orphan = live('l1', '2026-01-03T10:00:00Z', 0.5);
+      orphan.streamId = 'dfac8e9f4f824f08bd090484d5026087';
+      renderWithProviders(<VideoGroupsView groupBy='camera' />, storeWith([orphan], 'relevance'));
+      const heading = screen.getByTestId('result-group').querySelector('h3')?.textContent ?? '';
+      expect(heading).toMatch(/^(unknownCamera|Camera)/);
+      expect(heading).not.toContain(orphan.streamId);
     });
 
     it('labels live hits with capture time and uploads with upload time and offset', () => {

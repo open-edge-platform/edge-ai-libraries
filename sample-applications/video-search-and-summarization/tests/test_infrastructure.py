@@ -23,10 +23,14 @@ Tests in this file:
 """
 
 import json
+import os
 import subprocess
 
 import pytest
 import requests
+
+PROJECT = os.getenv("COMPOSE_PROJECT_NAME") or "vss"
+COMPOSE = ["docker", "compose", "-p", PROJECT]
 
 
 class TestInfrastructure:
@@ -37,7 +41,7 @@ class TestInfrastructure:
 
     def test_all_containers_running(self):
         result = subprocess.run(
-            ["docker", "compose", "-p", "docker", "ps", "--format", "json"],
+            [*COMPOSE, "ps", "--format", "json"],
             capture_output=True,   # capture what the command prints
             text=True,             # give us text (str), not raw bytes
         )
@@ -50,7 +54,7 @@ class TestInfrastructure:
         raw_output = result.stdout.strip()
         assert raw_output, (
             "No output from 'docker compose ps'. "
-            "Is the VSS stack deployed? Try: source setup.sh --summary (or --search)"
+            "Is the VSS stack deployed? Try: make deploy-summary (or make deploy-search)"
         )
 
         containers = []
@@ -60,7 +64,7 @@ class TestInfrastructure:
                 containers.append(json.loads(line))
 
         assert len(containers) > 0, (
-            "No containers found in the 'docker' compose project. "
+            f"No containers found in the '{PROJECT}' compose project. "
             "Deploy the stack first."
         )
 
@@ -75,7 +79,7 @@ class TestInfrastructure:
         assert not bad_containers, (
             "The following containers are NOT running:\n"
             + "\n".join(bad_containers)
-            + "\n\nFix: docker compose -p docker logs <service-name>"
+            + f"\n\nFix: docker compose -p {PROJECT} logs <service-name>"
         )
 
 
@@ -88,7 +92,7 @@ class TestInfrastructure:
         except requests.exceptions.ConnectionError:
             pytest.fail(
                 f"Cannot reach nginx gateway at {base_url}. "
-                "Is the stack running? Check: docker compose -p docker ps"
+                f"Is the stack running? Check: docker compose -p {PROJECT} ps"
             )
 
 
@@ -98,7 +102,7 @@ class TestInfrastructure:
 
     def test_postgres_connection_healthy(self):
         result = subprocess.run(
-            ["docker", "compose", "-p", "docker", "logs", "--tail=100", "pipeline-manager"],
+            [*COMPOSE, "logs", "--tail=100", "pipeline-manager"],
             capture_output=True,
             text=True,
         )
@@ -129,7 +133,7 @@ class TestInfrastructure:
         assert not found_errors, (
             "Database connection errors found in pipeline-manager logs:\n"
             + "\n".join(found_errors)
-            + "\n\nFix: source setup.sh --clean-data  then redeploy"
+            + "\n\nFix: make clean-data  then redeploy"
         )
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -138,7 +142,7 @@ class TestInfrastructure:
 
     def test_minio_service_running(self):
         result = subprocess.run(
-            ["docker", "compose", "-p", "docker", "ps", "--format", "json", "minio-service"],
+            [*COMPOSE, "ps", "--format", "json", "minio-service"],
             capture_output=True,
             text=True,
         )
@@ -158,12 +162,12 @@ class TestInfrastructure:
 
         assert state == "running", (
             f"minio-service is not running. Current state: '{state}'\n"
-            f"Fix: docker compose -p docker logs {name}"
+            f"Fix: docker compose -p {PROJECT} logs {name}"
         )
 
     def test_rabbitmq_service_running(self):
         result = subprocess.run(
-            ["docker", "compose", "-p", "docker", "ps", "--format", "json", "rabbitmq-service"],
+            [*COMPOSE, "ps", "--format", "json", "rabbitmq-service"],
             capture_output=True,
             text=True,
         )
@@ -179,8 +183,8 @@ class TestInfrastructure:
         if not raw_output:
             pytest.skip(
                 "rabbitmq-service container not found — "
-                "this is expected in search-only mode (--search). "
-                "Deploy with --summary or --summary --search to test RabbitMQ."
+                "this is expected in Search mode. "
+                "Run make deploy-summary, make deploy-dual or make deploy-unified to test RabbitMQ."
             )
 
         container = json.loads(raw_output.splitlines()[0])
@@ -189,7 +193,7 @@ class TestInfrastructure:
 
         assert state == "running", (
             f"rabbitmq-service is not running. Current state: '{state}'\n"
-            f"Fix: docker compose -p docker logs {name}"
+            f"Fix: docker compose -p {PROJECT} logs {name}"
         )
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -199,7 +203,7 @@ class TestInfrastructure:
     @staticmethod
     def _get_container_state(service_name):
         result = subprocess.run(
-            ["docker", "compose", "-p", "docker", "ps", "--format", "json", service_name],
+            [*COMPOSE, "ps", "--format", "json", service_name],
             capture_output=True,
             text=True,
         )
@@ -221,34 +225,34 @@ class TestInfrastructure:
             if rabbitmq_state is None:
                 pytest.skip(
                     "No model server found (ovms-service or vllm-cpu-service) — "
-                    "this is expected in search-only mode (--search). "
-                    "Deploy with --summary or --summary --search to test the model server."
+                    "this is expected in Search mode. "
+                    "Run make deploy-summary, make deploy-dual or make deploy-unified to test the model server."
                 )
             # RabbitMQ is present but model server is missing → real failure
             pytest.fail(
                 "No model server found (neither ovms-service nor vllm-cpu-service) "
                 "but rabbitmq-service is running — summary mode is deployed but the "
                 "model server is missing.\n"
-                "Fix: redeploy with --summary or check your compose files."
+                "Fix: redeploy with make deploy-summary or check your Compose files."
             )
 
         if ovms_state is not None:
             assert ovms_state == "running", (
                 f"ovms-service is deployed but not running. State: '{ovms_state}'\n"
-                "Fix: docker compose -p docker logs ovms-service"
+                f"Fix: docker compose -p {PROJECT} logs ovms-service"
             )
 
         if vllm_state is not None:
             assert vllm_state == "running", (
                 f"vllm-cpu-service is deployed but not running. State: '{vllm_state}'\n"
-                "Fix: docker compose -p docker logs vllm-cpu-service"
+                f"Fix: docker compose -p {PROJECT} logs vllm-cpu-service"
             )
 
     def test_ovms_health_requires_both_models(self):
         containers = subprocess.run(
             [
                 "docker", "ps", "-q",
-                "--filter", "label=com.docker.compose.project=docker",
+                "--filter", f"label=com.docker.compose.project={PROJECT}",
                 "--filter", "label=com.docker.compose.service=ovms-service",
             ],
             capture_output=True, text=True, check=True,

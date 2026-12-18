@@ -1,0 +1,133 @@
+// SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+//
+// Open Edge Platform (OEP) design tokens: the single source of colour, type,
+// radius, spacing and shadow for the VSS UI. Values mirror oep-ux
+// `src/tokens/colors-base.css` + `colors-semantic.css` (classic blue light /
+// energy blue dark). Light is the default; dark applies when
+// `<html data-theme="dark">` is set by the theme toggle.
+//
+// Everything else (legacy `--color-*`, Carbon `--cds-*`) points at these
+// tokens, see theme.scss. Components should use `var(--oep-*)`.
+
+:root {
+  // Base palette (oep-ux colors-base)
+  --oep-classic-blue: #0054ae;
+  --oep-classic-blue-hover: #004a9d;
+  --oep-energy-blue: #00c7fd;
+  --oep-energy-blue-shade-1: #0095ca;
+  --oep-carbon: #808080;
+  --oep-carbon-tint-1: #aeaeae;
+  --oep-carbon-tint-2: #e9e9e9;
+  --oep-carbon-shade-2: #262626;
+  --oep-electric-moss: #9fd541;
+  --oep-electric-rust: #fe8022;
+  --oep-electric-coral: #da2e56;
+  --oep-coral-tint-1: #ff848a;
+  --oep-green: #008a00;
+  --oep-spark-light-gray-100: #f4f5f5;
+  --oep-spark-dark-gray-50: #242528;
+  --oep-spark-dark-gray-200: #3c3e42;
+  --oep-white: #ffffff;
+  --oep-black: #000000;
+
+  // Surfaces and text
+  --oep-background: var(--oep-white);
+  --oep-foreground: var(--oep-black);
+  --oep-page: color-mix(in srgb, var(--oep-spark-light-gray-100) 55%, var(--oep-white));
+  --oep-card: var(--oep-spark-light-gray-100);
+  --oep-muted: var(--oep-spark-light-gray-100);
+  --oep-muted-foreground: #5c5c5c;
+  --oep-disabled-foreground: var(--oep-carbon);
+  --oep-accent: var(--oep-carbon-tint-2);
+  --oep-border: var(--oep-carbon-tint-2);
+  --oep-input: var(--oep-carbon-tint-1);
+  --oep-ring: var(--oep-carbon);
+  --oep-inverse: var(--oep-carbon-shade-2);
+  --oep-inverse-foreground: var(--oep-white);
+  --oep-video-background: var(--oep-black);
+  // Categorical pastel palettes are blended with the background by this much.
+  --oep-palette-strength: 100%;
+
+  --oep-sidebar: var(--oep-spark-light-gray-100);
+  --oep-sidebar-accent: var(--oep-carbon-tint-2);
+
+  // Brand / interactive
+  --oep-primary: var(--oep-classic-blue);
+  --oep-primary-foreground: var(--oep-white);
+  --oep-primary-hover: var(--oep-classic-blue-hover);
+  --oep-primary-active: color-mix(in srgb, var(--oep-primary) 80%, var(--oep-black));
+  --oep-primary-tint: color-mix(in oklch, var(--oep-primary) 10%, var(--oep-background));
+  --oep-focus: var(--oep-primary);
+
+  // Status: unified-ui-ux-builder pattern (12% background, 32% border, 72% text)
+  --oep-success: var(--oep-green);
+  --oep-warning: var(--oep-electric-rust);
+  --oep-error: var(--oep-electric-coral);
+  --oep-info: var(--oep-primary);
+  --oep-success-tint: color-mix(in oklch, var(--oep-success) 12%, var(--oep-background));
+  --oep-warning-tint: color-mix(in oklch, var(--oep-warning) 12%, var(--oep-background));
+  --oep-error-tint: color-mix(in oklch, var(--oep-error) 12%, var(--oep-background));
+  --oep-info-tint: color-mix(in oklch, var(--oep-info) 12%, var(--oep-background));
+  --oep-warning-border: color-mix(in oklch, var(--oep-warning) 32%, var(--oep-background));
+  --oep-error-border: color-mix(in oklch, var(--oep-error) 32%, var(--oep-background));
+  --oep-success-foreground: color-mix(in oklch, var(--oep-success) 72%, var(--oep-foreground));
+  --oep-warning-foreground: color-mix(in oklch, var(--oep-warning) 72%, var(--oep-foreground));
+  --oep-error-foreground: color-mix(in oklch, var(--oep-error) 72%, var(--oep-foreground));
+  --oep-info-foreground: color-mix(in oklch, var(--oep-info) 72%, var(--oep-foreground));
+  // Yellow caution for non-blocking notices; text is mixed toward the foreground so it reads in both themes.
+  --oep-caution: #f1c21b;
+  --oep-caution-foreground: color-mix(in oklch, var(--oep-caution) 55%, var(--oep-foreground));
+
+  // Shape, elevation, type, spacing
+  --oep-radius: 0.625rem;
+  --oep-radius-sm: calc(var(--oep-radius) - 0.25rem);
+  --oep-radius-md: calc(var(--oep-radius) - 0.125rem);
+  --oep-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --oep-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.12);
+  --oep-shadow-lg: 0 24px 48px rgba(0, 0, 0, 0.18);
+  --oep-overlay: rgba(38, 38, 38, 0.5);
+  --oep-font-sans: 'Montserrat', 'Open Sans', ui-sans-serif, system-ui, sans-serif;
+  --oep-font-body: 'Open Sans', 'Montserrat', ui-sans-serif, system-ui, sans-serif;
+  --oep-space-1: 0.25rem;
+  --oep-space-2: 0.5rem;
+  --oep-space-3: 0.75rem;
+  --oep-space-4: 1rem;
+  --oep-space-6: 1.5rem;
+
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --oep-background: var(--oep-spark-dark-gray-50);
+  --oep-foreground: var(--oep-white);
+  --oep-page: #1c1d20;
+  --oep-card: var(--oep-spark-dark-gray-200);
+  --oep-muted: var(--oep-spark-dark-gray-200);
+  --oep-muted-foreground: var(--oep-carbon-tint-1);
+  --oep-accent: rgba(255, 255, 255, 0.15);
+  --oep-border: rgba(255, 255, 255, 0.1);
+  --oep-input: rgba(255, 255, 255, 0.15);
+  --oep-ring: var(--oep-carbon-tint-1);
+  --oep-inverse: var(--oep-carbon-tint-2);
+  --oep-inverse-foreground: var(--oep-black);
+  --oep-palette-strength: 12%;
+
+  --oep-sidebar: var(--oep-spark-dark-gray-200);
+  --oep-sidebar-accent: #4a4c53;
+
+  --oep-primary: var(--oep-energy-blue);
+  --oep-primary-foreground: var(--oep-black);
+  --oep-primary-hover: var(--oep-energy-blue-shade-1);
+  --oep-primary-active: color-mix(in srgb, var(--oep-primary) 70%, var(--oep-black));
+
+  --oep-success: var(--oep-electric-moss);
+  --oep-error: var(--oep-coral-tint-1);
+
+  --oep-overlay: rgba(0, 0, 0, 0.6);
+  --oep-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --oep-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --oep-shadow-lg: 0 24px 48px rgba(0, 0, 0, 0.55);
+
+  color-scheme: dark;
+}

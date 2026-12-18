@@ -17,6 +17,7 @@ comes with FastMCP's anyio dependency. Shared fixtures (``fake``, ``deps``,
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timezone
 
@@ -404,6 +405,35 @@ async def test_summarize_returns_progress_when_the_budget_expires() -> None:
     assert not result["completed"]
     assert result["state_id"] == "s1"
     assert "timeline" not in result
+    assert "summary" not in result
+
+
+@pytest.mark.parametrize(
+    ("step", "final_summary"),
+    [
+        ("videoSummaryStatus", True),
+        ("chunkingStatus", True),
+        ("chunkingStatus", False),
+    ],
+)
+async def test_summarize_stops_waiting_when_the_run_fails(
+    step: str, final_summary: bool
+) -> None:
+    """A failed run is terminal, so it must not wait out the whole budget."""
+
+    fake = FakeVss(videos=[make_video("v1", "clip.mp4")])
+    fake.state_on_create = make_state("s1", "v1", in_progress=1, chunking="inProgress")
+    fake.state_on_create[step] = "error"
+    fake.state_on_create["lastError"] = "OVMS unreachable at rtsp://user:pw@cam/1"
+    deps = Deps(client=fake.client(), settings=make_settings(default_wait_seconds=30))
+
+    started = asyncio.get_running_loop().time()
+    result = await summarize_video(deps, "v1", final_summary=final_summary)
+
+    assert asyncio.get_running_loop().time() - started < 5
+    assert result["completed"] is False
+    assert result["failed"] is True
+    assert result["error"] == "OVMS unreachable at rtsp://***@cam/1"
     assert "summary" not in result
 
 
@@ -1325,10 +1355,10 @@ async def test_summary_defaults_match_the_vss_ui(fake: FakeVss, deps: Deps) -> N
 
     posted = posted_body(fake, "/summary")
     assert posted["sampling"] == {
-        "chunkDuration": 8,
-        "samplingFrame": 8,
+        "chunkDuration": 18,
+        "samplingFrame": 6,
         "frameOverlap": 0,
-        "multiFrame": 8,
+        "multiFrame": 6,
     }
     assert posted["evam"] == {"evamPipeline": "video_ingestion"}
     assert posted["audio"] == {"audioModel": "tiny.en", "useFullTranscriptSummary": False}

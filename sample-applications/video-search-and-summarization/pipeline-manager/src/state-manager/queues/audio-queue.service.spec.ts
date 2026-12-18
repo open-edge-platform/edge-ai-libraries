@@ -11,7 +11,7 @@ import { AudioService } from 'src/audio/services/audio.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
 import { PipelineEvents } from 'src/events/Pipeline.events';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, Subject, throwError } from 'rxjs';
 import { AudioDevice, AudioTranscriptDTO } from 'src/audio/models/audio.model';
 
 describe('AudioQueueService', () => {
@@ -29,6 +29,7 @@ describe('AudioQueueService', () => {
     systemConfig: {
       audioModel: 'whisper-large-v3',
     },
+    status: { chunking: 'inProgress' },
     video: {
       url: 'test-state-id/source.mp4',
       dataStore: {
@@ -105,13 +106,43 @@ describe('AudioQueueService', () => {
       });
     });
 
-    it('should add stateId to audioProcessing set', () => {
+    it('should track the state while transcription is running', () => {
+      const stateId = 'test-state-id';
+      stateService.fetch.mockReturnValue(mockState);
+      audioService.generateTranscript.mockReturnValue(NEVER);
+
+      service.startAudioProcessing(stateId);
+
+      expect(service.audioProcessing.has(stateId)).toBeTruthy();
+    });
+
+    it('should not track a state that cannot be transcribed', () => {
       const stateId = 'test-state-id';
       stateService.fetch.mockReturnValue(undefined);
 
       service.startAudioProcessing(stateId);
 
-      expect(service.audioProcessing.has(stateId)).toBeTruthy();
+      expect(service.audioProcessing.has(stateId)).toBeFalsy();
+    });
+
+    it('should stop tracking and ignore the result when ingestion failed', () => {
+      const stateId = 'test-state-id';
+      const result = new Subject<any>();
+      stateService.fetch.mockReturnValue(mockState);
+      audioService.generateTranscript.mockReturnValue(result);
+
+      service.startAudioProcessing(stateId);
+      service.ingestionFailed({ stateId, reason: 'boom' });
+      expect(service.audioProcessing.has(stateId)).toBeFalsy();
+
+      stateService.fetch.mockReturnValue({
+        ...mockState,
+        status: { chunking: 'error' },
+      });
+      eventEmitter.emit.mockClear();
+      result.next({ status: 200, data: { transcript_path: 'a/b.srt' } });
+
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
 
     it('should not process audio if state is not found', () => {

@@ -42,10 +42,15 @@ export interface UIStateStatus {
   videoChunkingStatus: StateActionStatus;
   audioStatus?: StateActionStatus;
   audioTranscriptSummaryStatus?: StateActionStatus;
+  /** 1-based place in the ingestion queue while the request waits; else null. */
+  queuePosition?: number | null;
+  /** Reason the pipeline stopped when a step is in error; else null. */
+  lastError?: string | null;
 }
 
 export interface UIState extends UIStateStatus {
   stateId: string;
+  createdAt?: string;
 
   chunks: UIChunk[];
   frames: UIFrame[];

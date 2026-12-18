@@ -147,7 +147,10 @@ describe('StreamPollerService', () => {
     const runningStream = (embeddings = 0) => ({
       stream_id: 's1',
       state: LiveStreamState.RUNNING,
-      stats: { embeddings_created: embeddings },
+      stats: {
+        embeddings_created: embeddings,
+        embeddings_retained: embeddings,
+      },
     });
 
     it('keeps polling while a stream runs even with no subscribers', async () => {
@@ -315,13 +318,16 @@ describe('StreamPollerService', () => {
   });
 
   describe('watched-query refresh', () => {
-    const streamWith = (embeddings: number) => ({
+    const streamWith = (embeddings: number, retained = embeddings) => ({
       count: 1,
       streams: [
         {
           stream_id: 'a',
           state: 'running',
-          stats: { embeddings_created: embeddings },
+          stats: {
+            embeddings_created: embeddings,
+            embeddings_retained: retained,
+          },
         },
       ],
     });
@@ -353,6 +359,67 @@ describe('StreamPollerService', () => {
       jest.advanceTimersByTime(5000);
       await flush();
       expect(emit).not.toHaveBeenCalledWith(SearchEvents.EMBEDDINGS_UPDATE);
+    });
+
+    it('fires EMBEDDINGS_UPDATE when retention removes indexed embeddings', async () => {
+      list.mockResolvedValueOnce(streamWith(10, 10));
+      service.addSubscriber();
+      await flush();
+
+      list.mockResolvedValue(streamWith(10, 6));
+      jest.advanceTimersByTime(5000);
+      await flush();
+      expect(emit).toHaveBeenCalledWith(SearchEvents.EMBEDDINGS_UPDATE);
+    });
+
+    it('refreshes for new embeddings even when the retained count is stable', async () => {
+      list.mockResolvedValueOnce(streamWith(20, 10));
+      service.addSubscriber();
+      await flush();
+
+      list.mockResolvedValue(streamWith(21, 10));
+      jest.advanceTimersByTime(5000);
+      await flush();
+      expect(emit).toHaveBeenCalledWith(SearchEvents.EMBEDDINGS_UPDATE);
+    });
+
+    it('detects retention changes across streams even when aggregate count is unchanged', async () => {
+      list.mockResolvedValueOnce({
+        count: 2,
+        streams: [
+          {
+            stream_id: 'a',
+            state: LiveStreamState.RUNNING,
+            stats: { embeddings_created: 10, embeddings_retained: 10 },
+          },
+          {
+            stream_id: 'b',
+            state: LiveStreamState.RUNNING,
+            stats: { embeddings_created: 5, embeddings_retained: 5 },
+          },
+        ],
+      });
+      service.addSubscriber();
+      await flush();
+
+      list.mockResolvedValue({
+        count: 2,
+        streams: [
+          {
+            stream_id: 'a',
+            state: LiveStreamState.RUNNING,
+            stats: { embeddings_created: 10, embeddings_retained: 8 },
+          },
+          {
+            stream_id: 'b',
+            state: LiveStreamState.RUNNING,
+            stats: { embeddings_created: 7, embeddings_retained: 7 },
+          },
+        ],
+      });
+      jest.advanceTimersByTime(5000);
+      await flush();
+      expect(emit).toHaveBeenCalledWith(SearchEvents.EMBEDDINGS_UPDATE);
     });
   });
   describe('live stream tags', () => {

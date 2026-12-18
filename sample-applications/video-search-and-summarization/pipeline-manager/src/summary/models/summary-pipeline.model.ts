@@ -9,8 +9,8 @@ export interface SummaryPipelineSampling {
   videoEnd?: number;
   chunkDuration: number;
   samplingFrame: number;
-  frameOverlap: number;
-  multiFrame: number;
+  frameOverlap?: number;
+  multiFrame?: number;
 }
 export class SummaryPipelineSamplingSwagger implements SummaryPipelineSampling {
   @ApiProperty({
@@ -26,16 +26,18 @@ export class SummaryPipelineSamplingSwagger implements SummaryPipelineSampling {
   samplingFrame: number;
 
   @ApiProperty({
-    required: true,
-    description: 'Frame overlap count',
+    required: false,
+    description:
+      'Frames carried over from the previous chunk. Defaults to the saved frameOverlap setting, then FRAME_OVERLAP.',
   })
-  frameOverlap: number;
+  frameOverlap?: number;
 
   @ApiProperty({
-    required: true,
-    description: 'Multi frame count (batch size)',
+    required: false,
+    description:
+      'Frames per VLM request. Defaults to samplingFrame + frameOverlap; when sent it must equal that sum and not exceed MULTI_FRAME_COUNT.',
   })
-  multiFrame: number;
+  multiFrame?: number;
 }
 
 export interface SummaryPipelinePrompts {
@@ -116,6 +118,9 @@ export class SummaryPipelineEvamSwagger implements SummaryPipelineEvam {
     type: String,
     enum: EVAMPipelines,
     enumName: 'EVAM Pipeline',
+    required: false,
+    description:
+      'Ingestion pipeline. Defaults to the saved evamPipeline setting, then object_detection.',
   })
   evamPipeline: EVAMPipelines;
 }
@@ -125,7 +130,7 @@ export interface SummaryPipelineDTO {
   video?: Video;
   title: string;
   sampling: SummaryPipelineSampling;
-  evam: SummaryPipelineEvam;
+  evam?: SummaryPipelineEvam;
   prompts?: SummaryPipelinePrompts;
   audio?: SummaryPipelineAudio;
   produceFinalSummary?: boolean;
@@ -146,11 +151,12 @@ export class SummaryPipelineDTOSwagger implements SummaryPipelineDTO {
   sampling: SummaryPipelineSampling;
 
   @ApiProperty({
-    required: true,
-    description: 'EVAM pipeline configuration',
+    required: false,
+    description:
+      'EVAM pipeline configuration. Defaults to the saved evamPipeline setting.',
     type: SummaryPipelineEvamSwagger,
   })
-  evam: SummaryPipelineEvam;
+  evam?: SummaryPipelineEvam;
 
   @ApiProperty({
     required: false,

@@ -106,6 +106,8 @@ class _SummaryRun(TypedDict):
     completed: bool
     captioned: int
     total_chunks: int
+    failed: NotRequired[bool]
+    error: NotRequired[str]
     summary: NotRequired[str]
     audio_summary: NotRequired[str]
 

@@ -304,6 +304,8 @@ async def update_live_stream(
     - **frame_interval / enable_object_detection (optional) :**
       Processing parameters.
     - **tags (list(str), optional) :** Replaces the existing tag list.
+      Embeddings already indexed from this stream are retagged in the
+      background once any in-flight session has drained.
     - **state (str, optional) :** `paused` or `running`.
 
     #### Raises:

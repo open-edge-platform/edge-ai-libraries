@@ -1,8 +1,36 @@
 openapi: 3.0.0
 paths:
+  /app/models:
+    get:
+      operationId: AppController_getModels
+      description: >-
+        Read-only list of the models this deployment runs. Summary deployments
+        report the captioning, summarization and detection models; search
+        deployments report the embedding model. `model` and `device` are null
+        when not configured.
+      parameters: []
+      responses:
+        '200':
+          description: Models by role
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeploymentModel'
+      summary: List the models this deployment runs (read-only)
+      tags:
+        - App
   /app/config:
     get:
       operationId: AppController_getSystemConfig
+      description: >-
+        Defaults for a new summary: environment and prompt-template defaults
+        with the saved settings (`/app/settings`) applied to the prompts,
+        `frameOverlap`, `evamPipeline`, `produceFinalSummary` and
+        `audioUseFullTranscriptSummary`. `multiFrame` is the deployment's
+        `MULTI_FRAME_COUNT`. `meta` lists the available EVAM pipelines and
+        audio models.
       parameters: []
       responses:
         '200':
@@ -22,6 +50,132 @@ paths:
               schema:
                 $ref: '#/components/schemas/FeaturesRO'
       summary: Get enabled features
+      tags:
+        - App
+  /app/settings:
+    get:
+      operationId: AppController_getSettings
+      description: >-
+        Deployment-wide defaults for new summary and search runs. `values` are
+        the effective defaults (`factory` with `overrides` applied); `factory`
+        comes from the environment and prompt templates.
+      parameters: []
+      responses:
+        '200':
+          description: Current settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsRO'
+      summary: Get the defaults used for new runs
+      tags:
+        - App
+    put:
+      operationId: AppController_updateSettings
+      description: >-
+        Replaces all saved overrides. Send every value to keep: omitted keys
+        revert to the factory default, and values equal to the factory default
+        are not stored. Unknown keys, wrong types and out-of-range values
+        return 400 (see `limits` in the response).
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsValues'
+      responses:
+        '200':
+          description: Settings saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsRO'
+        '400':
+          description: Invalid settings
+      summary: Replace the saved defaults
+      tags:
+        - App
+    delete:
+      operationId: AppController_resetSettings
+      description: Clears every saved override, so the factory defaults apply.
+      parameters: []
+      responses:
+        '200':
+          description: Settings reset
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsRO'
+      summary: Restore the deployment defaults
+      tags:
+        - App
+  /app/settings/presets:
+    get:
+      operationId: AppController_listPresets
+      description: >-
+        Built-in presets (Faster, Balanced, Detailed) followed by saved custom
+        presets. Built-in `samplingFrame` is clamped so that
+        `samplingFrame + frameOverlap` fits the deployment's `multiFrame`.
+      parameters: []
+      responses:
+        '200':
+          description: Summary presets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SummaryPreset'
+      summary: List built-in and saved summary presets
+      tags:
+        - App
+    post:
+      operationId: AppController_createPreset
+      description: >-
+        Saves a custom preset. All fields are required. The name is trimmed,
+        1-60 characters, and must not match an existing preset name (case
+        insensitive, built-ins included). At most 50 custom presets can be
+        saved. Values are validated with the same limits as `/app/settings`.
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SummaryPresetDTO'
+      responses:
+        '201':
+          description: Preset saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryPreset'
+        '400':
+          description: >-
+            Invalid or missing values, invalid or duplicate name, or the preset
+            limit is reached
+      summary: Save a summary preset
+      tags:
+        - App
+  /app/settings/presets/{presetId}:
+    delete:
+      operationId: AppController_removePreset
+      parameters:
+        - name: presetId
+          required: true
+          in: path
+          description: ID of the custom preset to delete
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Preset deleted
+        '400':
+          description: Built-in presets cannot be deleted
+        '404':
+          description: Preset not found
+      summary: Delete a saved summary preset
       tags:
         - App
   /pipeline/frames:
@@ -93,6 +247,26 @@ paths:
       summary: Get all watched search queries
       tags:
         - Search
+  /search/refresh-config:
+    get:
+      operationId: SearchController_getRefreshConfig
+      description: >-
+        Effective auto-refresh settings applied to watched queries, from the
+        `SEARCH_WATCH_REFRESH_*` variables (clamped to safe bounds). `enabled`
+        follows the saved `searchAutoRefresh` setting when one is saved.
+      parameters: []
+      responses:
+        '200':
+          description: >-
+            Effective auto-refresh settings applied to watched (checked)
+            queries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchRefreshConfigRO'
+      summary: Get the auto-refresh configuration for watched search queries
+      tags:
+        - Search
   /search/config:
     get:
       operationId: SearchController_getSearchConfig
@@ -100,8 +274,9 @@ paths:
       responses:
         '200':
           description: >-
-            Search defaults for clients, e.g. `{ "minPeakScoreDefault": 0 }`
-            (from `SEARCH_MIN_PEAK_SCORE`).
+            Search defaults for clients, e.g. `{ "minPeakScoreDefault": 0 }`:
+            the saved `searchMinPeakScore` setting, otherwise
+            `SEARCH_MIN_PEAK_SCORE` (0 = off).
       summary: Get search defaults
       tags:
         - Search
@@ -250,6 +425,114 @@ paths:
       summary: Toggle watch status for a search query
       tags:
         - Search
+  /frames:
+    get:
+      operationId: FrameController_getFrame
+      description: >-
+        Extracts one frame of stored media (whole frame, or the region of a
+        detected object) located by a search hit's `best_frame_info`. Proxied
+        to Multimodal DataPrep, which decodes the frame on demand and does not
+        store it. Search deployments only.
+      parameters:
+        - name: video_id
+          required: true
+          in: query
+          description: Uploaded video_id or live stream_id.
+          schema:
+            type: string
+            example: cam-lobby-01
+        - name: timestamp
+          required: true
+          in: query
+          description: >-
+            Seconds from the start of the addressed media: the position in the
+            file for an upload, or the offset within the segment named by
+            `media_path` for a live stream. Pass `best_frame_info.timestamp`.
+          schema:
+            type: number
+            minimum: 0
+            example: 4.5
+        - name: bucket_name
+          required: false
+          in: query
+          description: Bucket holding the media. Defaults to the configured bucket.
+          schema:
+            type: string
+        - name: media_path
+          required: false
+          in: query
+          description: >-
+            Relative object path inside the video_id directory, e.g.
+            `segments/1790655530.mp4`. Required for live-stream frames.
+          schema:
+            type: string
+        - name: variant
+          required: false
+          in: query
+          description: '`full` returns the whole frame; `crop` returns the `crop_bbox` region.'
+          schema:
+            type: string
+            enum:
+              - full
+              - crop
+            default: full
+        - name: crop_bbox
+          required: false
+          in: query
+          description: >-
+            Pixel box `x1,y1,x2,y2` for `variant=crop`. Supply
+            `best_frame_info.crop_bbox`. Ignored when `variant=full`.
+          schema:
+            type: string
+            pattern: '^\d+,\d+,\d+,\d+$'
+            example: 120,80,360,420
+        - name: format
+          required: false
+          in: query
+          description: '`image` returns raw JPEG bytes; `json` returns base64 and metadata.'
+          schema:
+            type: string
+            enum:
+              - image
+              - json
+            default: image
+        - name: quality
+          required: false
+          in: query
+          description: Output JPEG quality.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 90
+      responses:
+        '200':
+          description: >-
+            Raw image/jpeg bytes by default, or a JSON object (base64 image +
+            metadata) when format=json.
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FrameJsonRO'
+        '400':
+          description: Invalid query parameters
+        '404':
+          description: Media or frame not found
+        '408':
+          description: Frame service did not respond in time
+        '502':
+          description: Frame service error
+        '503':
+          description: No DataPrep endpoint is configured
+      summary: >-
+        Extract one frame of stored media (full frame or detected-crop region)
+        by location + time.
+      tags:
+        - Frames
   /videos:
     post:
       operationId: VideoController_videoUpload
@@ -289,6 +572,91 @@ paths:
         '200':
           description: Video details
       summary: Get a video by ID
+      tags:
+        - Video
+    patch:
+      operationId: VideoManagementController_updateVideo
+      description: >-
+        Renames a video and/or replaces its tags. Changed tags are also applied
+        to the video's search embeddings and added to the tag list returned by
+        GET /tags; tags no video or live stream uses any more leave that list.
+        A rename is always allowed; summaries whose title still matches the old
+        name (with or without its extension) are retitled to the new name. In
+        search deployments, a tag change returns 409 while the video is being
+        indexed or summarized.
+      parameters:
+        - name: videoId
+          required: true
+          in: path
+          description: ID of the video
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name:
+                  type: string
+                  maxLength: 255
+                  example: Loading dock - morning
+                tags:
+                  type: array
+                  maxItems: 100
+                  description: Replaces the video's tags. Send [] to clear them.
+                  items:
+                    type: string
+                    maxLength: 256
+                  example:
+                    - outdoor
+                    - daytime
+      responses:
+        '200':
+          description: >-
+            Video updated; returns the video and the number of search
+            embeddings whose tags changed
+        '400':
+          description: Invalid body
+        '404':
+          description: Video not found
+        '409':
+          description: >-
+            Search deployments only: the tags changed while the video is being
+            indexed or summarized
+        '502':
+          description: DataPrep could not update the embeddings
+      summary: Rename a video or change its tags
+      tags:
+        - Video
+    delete:
+      operationId: VideoManagementController_deleteVideo
+      description: >-
+        Deletes the stored file, its search embeddings, its summaries and its
+        record. Its tags leave GET /tags unless another video or a live stream
+        uses them. Returns 409 while the video is being indexed or summarized.
+      parameters:
+        - name: videoId
+          required: true
+          in: path
+          description: ID of the video
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Video deleted; returns the videoId and the deleted summary IDs
+        '404':
+          description: Video not found
+        '409':
+          description: >-
+            The video is being indexed or summarized; the body lists
+            activeSummaryIds when summaries are running
+        '502':
+          description: The stored file or its embeddings could not be deleted
+      summary: Delete a video
       tags:
         - Video
   /videos/{videoId}/copy:
@@ -415,20 +783,38 @@ paths:
       summary: Get all tags
       tags:
         - Tags
-  /tags/{tagId}:
+  /tags/{tag}:
     delete:
       operationId: TagsController_removeTag
+      description: >-
+        Removes a tag from the list returned by GET /tags. Videos and live
+        streams keep the tag on their own records. Tags no video or live
+        stream uses are removed automatically, so this is rarely needed.
       parameters:
-        - name: tagId
+        - name: tag
           required: true
           in: path
-          description: ID of the tag to remove
+          description: >-
+            Tag name as returned by GET /tags, URL-encoded. A numeric internal
+            tag ID is also accepted when no tag has that name.
           schema:
-            type: number
+            type: string
       responses:
         '200':
-          description: Tag removed successfully
-      summary: Remove a tag by ID
+          description: Tag removed from the tag list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tag:
+                    type: string
+                    description: Name of the removed tag
+        '400':
+          description: Empty tag
+        '404':
+          description: Tag not found
+      summary: Remove a tag from the tag list
       tags:
         - Tags
   /streams:
@@ -599,6 +985,13 @@ paths:
         - Summary
     post:
       operationId: SummaryController_startSummaryPipeline
+      description: >-
+        Omitted optional values fall back to the saved settings
+        (`/app/settings`), then to the deployment defaults: prompts (empty
+        prompts too), `sampling.frameOverlap`, `produceFinalSummary` and
+        `audio.useFullTranscriptSummary`. `sampling.multiFrame` defaults to
+        `samplingFrame + frameOverlap`. GET /app/config returns these
+        effective defaults.
       parameters: []
       requestBody:
         required: true
@@ -879,7 +1272,7 @@ components:
           description: >-
             Query image as a base64 string or data URL, for image-based
             search. Provide exactly one of `query`, `image` or `imageUrl`.
-            Only supported in frame-embedding modes (--search/--dual).
+            Only supported in frame-embedding modes (Search and Dual UI).
         imageUrl:
           type: string
           description: >-
@@ -887,7 +1280,7 @@ components:
             `POST /search/images`: its `imageUrl`, `imagePath` or `imageId`.
             Any host is accepted; only the path is used. Provide exactly one of
             `query`, `image` or `imageUrl`. Only supported in frame-embedding
-            modes (--search/--dual).
+            modes (Search and Dual UI).
           example: http://192.168.1.10:12345/datastore/video-summary/search-images/3f0c1f1e-7c1b-4a8e-9a55-0d6f6c2b9e11.jpg
         tags:
           type: string
@@ -907,8 +1300,9 @@ components:
             Minimum peak (best-frame) similarity score, 0-1. Frames scoring
             below it are dropped at retrieval, before segment aggregation, so
             every returned result's peak score is at least this value. 0
-            turns the filter off. Defaults to `SEARCH_MIN_PEAK_SCORE` (0).
-            Saved with a query created by `POST /search`.
+            turns the filter off. Defaults to the saved `searchMinPeakScore`
+            setting, otherwise `SEARCH_MIN_PEAK_SCORE` (0). Saved with a query
+            created by `POST /search`.
           example: 0.2
     SearchImageUploadDTO:
       type: object
@@ -977,6 +1371,19 @@ components:
             Optional minimum peak score override (0-1, 0 = off). Saved with
             the query, so later refetches and watched-query refreshes use it.
           example: 0.2
+        tags:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 100
+          description: >-
+            Optional tag filter override. Replaces the tags saved on the
+            query; an empty array searches every video. Saved for later
+            refetches. Omit to keep the saved tags.
+          example:
+            - outdoor
+            - daytime
     WatchBodyDTO:
       type: object
       properties:
@@ -1020,15 +1427,20 @@ components:
           description: Number of frames to sample per chunk
         frameOverlap:
           type: number
-          description: Frame overlap count
+          description: >-
+            Frame overlap count. When omitted, the saved `frameOverlap`
+            setting (`/app/settings`) is used, otherwise the deployment
+            default. An explicit 0 overrides a saved non-zero value.
         multiFrame:
           type: number
-          description: Multi frame count (batch size)
+          description: >-
+            Multi frame count (batch size). When omitted, it is
+            `samplingFrame + frameOverlap`. When sent, it must equal that sum
+            and must not exceed the deployment's `MULTI_FRAME_COUNT`
+            (otherwise 400).
       required:
         - chunkDuration
         - samplingFrame
-        - frameOverlap
-        - multiFrame
     SummaryPipelineEvamSwagger:
       type: object
       properties:
@@ -1037,10 +1449,15 @@ components:
           enum:
             - object_detection
             - video_ingestion
-      required:
-        - evamPipeline
+          description: >-
+            Ingestion pipeline. When omitted, the saved `evamPipeline` setting
+            (`/app/settings`) is used, otherwise `object_detection`. Any other
+            value returns 400.
     SummaryPipelinePromptsSwagger:
       type: object
+      description: >-
+        Omitted or empty prompts fall back to the saved settings
+        (`/app/settings`), then to the deployment's prompt templates.
       properties:
         framePrompt:
           type: string
@@ -1073,7 +1490,10 @@ components:
           description: Audio model configuration
         useFullTranscriptSummary:
           type: boolean
-          description: Enable full transcript summarization for audio-dominant videos
+          description: >-
+            Enable full transcript summarization for audio-dominant videos.
+            When omitted, the saved `audioUseFullTranscriptSummary` setting is
+            used, otherwise the deployment default.
       required:
         - audioModel
     SummaryPipelineDTOSwagger:
@@ -1090,7 +1510,9 @@ components:
           allOf:
             - $ref: '#/components/schemas/SummaryPipelineSamplingSwagger'
         evam:
-          description: EVAM pipeline configuration
+          description: >-
+            EVAM pipeline configuration. Optional; defaults to the saved
+            `evamPipeline` setting.
           allOf:
             - $ref: '#/components/schemas/SummaryPipelineEvamSwagger'
         prompts:
@@ -1106,12 +1528,12 @@ components:
           description: >-
             When true, chunk-level summaries are combined into a final video
             summary via LLM map-reduce. When false, only individual chunk
-            summaries are kept.
+            summaries are kept. When omitted, the saved `produceFinalSummary`
+            setting is used, otherwise the deployment default.
       required:
         - videoId
         - title
         - sampling
-        - evam
     SummaryPipelineROSwagger:
       type: object
       properties:
@@ -1183,7 +1605,7 @@ components:
         enable_object_detection:
           type: boolean
         tags:
-          description: Replaces the existing tag list.
+          description: Replaces the existing tag list. Footage the stream already indexed is retagged too.
           type: array
           items:
             type: string
@@ -1202,3 +1624,304 @@ components:
             type: string
       required:
         - stream_ids
+    DeploymentModel:
+      type: object
+      properties:
+        role:
+          type: string
+          enum:
+            - captioning
+            - summarization
+            - detection
+            - embedding
+        model:
+          type: string
+          nullable: true
+          example: Qwen/Qwen2.5-VL-3B-Instruct
+        device:
+          type: string
+          nullable: true
+          example: GPU
+      required:
+        - role
+        - model
+        - device
+    SettingsValues:
+      type: object
+      description: >-
+        Defaults for new runs. In a PUT body every key is optional and unknown
+        keys are rejected; omitted keys revert to the factory default.
+        `samplingFrame + frameOverlap` must not exceed `limits.multiFrame`.
+      additionalProperties: false
+      properties:
+        chunkDuration:
+          type: integer
+          minimum: 2
+          maximum: 600
+          description: Chunk duration in seconds (UI default for new summaries)
+        samplingFrame:
+          type: integer
+          minimum: 2
+          description: >-
+            Frames sampled per chunk, up to `limits.multiFrame` (UI default for
+            new summaries)
+        frameOverlap:
+          type: integer
+          minimum: 0
+          description: Frames carried over from the previous chunk, up to `limits.multiFrame - 1`
+        evamPipeline:
+          type: string
+          enum:
+            - object_detection
+            - video_ingestion
+        produceFinalSummary:
+          type: boolean
+        audioEnabled:
+          type: boolean
+          description: Whether new summaries transcribe audio by default (UI default)
+        audioUseFullTranscriptSummary:
+          type: boolean
+        framePrompt:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        summaryMapPrompt:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        summaryReducePrompt:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        summarySinglePrompt:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        audioSummaryMapPrompt:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        audioSummaryReducePrompt:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        audioSummarySinglePrompt:
+          type: string
+          minLength: 1
+          maxLength: 20000
+        searchMaxResults:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: Results shown per search (UI default)
+        searchMinPeakScore:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Default `minPeakScore` for searches that set none (0 = off)
+        searchAutoRefresh:
+          type: boolean
+          description: Whether watched queries are refreshed automatically
+    SettingsLimits:
+      type: object
+      properties:
+        multiFrame:
+          type: integer
+          description: >-
+            Most frames the VLM accepts per chunk (frames per chunk + overlap);
+            `MULTI_FRAME_COUNT`, or 12 when that is not a positive integer
+          example: 12
+        chunkDurationMin:
+          type: integer
+          example: 2
+        chunkDurationMax:
+          type: integer
+          example: 600
+        samplingFrameMin:
+          type: integer
+          example: 2
+        searchMaxResultsMax:
+          type: integer
+          example: 20
+        promptMaxLength:
+          type: integer
+          example: 20000
+      required:
+        - multiFrame
+        - chunkDurationMin
+        - chunkDurationMax
+        - samplingFrameMin
+        - searchMaxResultsMax
+        - promptMaxLength
+    SettingsRO:
+      type: object
+      properties:
+        values:
+          description: Effective defaults used for new runs (factory with overrides applied)
+          allOf:
+            - $ref: '#/components/schemas/SettingsValues'
+        factory:
+          description: Defaults supplied by the deployment (environment and prompt templates)
+          allOf:
+            - $ref: '#/components/schemas/SettingsValues'
+        overrides:
+          description: Saved values that differ from the factory defaults
+          allOf:
+            - $ref: '#/components/schemas/SettingsValues'
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the overrides were last saved
+        limits:
+          description: Bounds used to validate the values
+          allOf:
+            - $ref: '#/components/schemas/SettingsLimits'
+      required:
+        - values
+        - factory
+        - overrides
+        - updatedAt
+        - limits
+    SummaryPresetDTO:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+          description: Trimmed; must be unique (case insensitive)
+          example: Night shift
+        chunkDuration:
+          type: integer
+          minimum: 2
+          maximum: 600
+          description: Chunk duration in seconds
+          example: 15
+        samplingFrame:
+          type: integer
+          minimum: 2
+          description: Frames sampled per chunk
+          example: 6
+        frameOverlap:
+          type: integer
+          minimum: 0
+          description: Frames carried over from the previous chunk
+          example: 0
+        evamPipeline:
+          type: string
+          enum:
+            - object_detection
+            - video_ingestion
+          example: object_detection
+      required:
+        - name
+        - chunkDuration
+        - samplingFrame
+        - frameOverlap
+        - evamPipeline
+    SummaryPreset:
+      type: object
+      properties:
+        id:
+          type: string
+          description: '`builtin-faster`, `builtin-balanced`, `builtin-detail`, or a UUID'
+        name:
+          type: string
+        builtIn:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+          description: Custom presets only
+        chunkDuration:
+          type: integer
+        samplingFrame:
+          type: integer
+        frameOverlap:
+          type: integer
+        evamPipeline:
+          type: string
+          enum:
+            - object_detection
+            - video_ingestion
+      required:
+        - id
+        - name
+        - builtIn
+        - chunkDuration
+        - samplingFrame
+        - frameOverlap
+        - evamPipeline
+    SearchRefreshConfigRO:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          example: true
+        intervalMs:
+          type: integer
+          example: 10000
+        quietPeriodMs:
+          type: integer
+          example: 2000
+        batchSize:
+          type: integer
+          example: 10
+        minQueryIntervalMs:
+          type: integer
+          example: 10000
+        maxQueriesPerTick:
+          type: integer
+          example: 50
+      required:
+        - enabled
+        - intervalMs
+        - quietPeriodMs
+        - batchSize
+        - minQueryIntervalMs
+        - maxQueriesPerTick
+    FrameJsonRO:
+      type: object
+      properties:
+        mime:
+          type: string
+          example: image/jpeg
+        image_base64:
+          type: string
+        frame:
+          type: object
+          properties:
+            video_id:
+              type: string
+            bucket_name:
+              type: string
+            media_path:
+              type: string
+              nullable: true
+            requested_timestamp:
+              type: number
+            actual_timestamp:
+              type: number
+              nullable: true
+            variant:
+              type: string
+            width:
+              type: integer
+            height:
+              type: integer
+            cropped:
+              type: boolean
+          required:
+            - video_id
+            - bucket_name
+            - requested_timestamp
+            - variant
+            - width
+            - height
+            - cropped
+      required:
+        - mime
+        - image_base64
+        - frame

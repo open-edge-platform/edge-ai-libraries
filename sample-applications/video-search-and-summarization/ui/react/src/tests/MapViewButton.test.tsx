@@ -3,14 +3,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { describe, expect, it, vi } from 'vitest';
-import { QueryInfo } from '../components/Search/SearchContent';
+import { SearchResultsHeader } from '../components/Search/SearchEntry';
 import { createSearchQuery, createSearchState, createTestStore } from './testUtils';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-const renderQueryInfo = (withIntersections: boolean) => {
+const renderHeader = (withIntersections: boolean) => {
   const store = createTestStore({
     search: createSearchState({
       searchQueries: [createSearchQuery({ queryId: 'query-1', query: 'vehicles' })],
@@ -24,7 +24,7 @@ const renderQueryInfo = (withIntersections: boolean) => {
   });
   render(
     <Provider store={store}>
-      <QueryInfo />
+      <SearchResultsHeader />
     </Provider>,
   );
   return store;
@@ -32,15 +32,15 @@ const renderQueryInfo = (withIntersections: boolean) => {
 
 describe('Map View button', () => {
   it('is hidden when no locations are known', () => {
-    renderQueryInfo(false);
+    renderHeader(false);
     expect(screen.queryByRole('button', { name: 'MapView' })).toBeNull();
-    expect(screen.getByRole('combobox', { name: 'groupBy' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^groupBy/ })).toBeInTheDocument();
   });
 
   it('sits before the Group picker and toggles the map drawer without touching grouping', () => {
-    const store = renderQueryInfo(true);
+    const store = renderHeader(true);
     const mapButton = screen.getByRole('button', { name: 'MapView' });
-    const groupButton = screen.getByRole('combobox', { name: 'groupBy' });
+    const groupButton = screen.getByRole('button', { name: /^groupBy/ });
 
     expect(mapButton.compareDocumentPosition(groupButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(mapButton).toHaveAttribute('aria-pressed', 'false');

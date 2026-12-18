@@ -57,7 +57,7 @@ const PopupModal: FC<PopupModalProps> = ({
   children,
   onSubmit,
   onClose,
-  preventCloseOnClickOutside = false,
+  preventCloseOnClickOutside = !passiveModal,
   primaryButtonDisabled = false,
 }) => {
   const { t } = useTranslation();

@@ -101,7 +101,7 @@ describe('VideoController', () => {
         mockFile.path,
         mockFile.originalname,
         {
-          name: mockFile.filename,
+          name: 'test-video.mp4',
           tagsArray: ['tag1', 'tag2', 'tag3']
         }
       );
@@ -119,9 +119,29 @@ describe('VideoController', () => {
         mockFile.path,
         mockFile.originalname,
         {
-          name: mockFile.filename,
+          name: 'test-video.mp4',
           tagsArray: []
         }
+      );
+    });
+
+    it('should fall back to the original file name when no name is sent', async () => {
+      await controller.videoUpload(mockFile, { name: '   ' });
+
+      expect(videoService.uploadVideo).toHaveBeenCalledWith(
+        mockFile.path,
+        mockFile.originalname,
+        { name: mockFile.originalname, tagsArray: [] },
+      );
+    });
+
+    it('should cap the stored name length', async () => {
+      await controller.videoUpload(mockFile, { name: 'x'.repeat(300) });
+
+      expect(videoService.uploadVideo).toHaveBeenCalledWith(
+        mockFile.path,
+        mockFile.originalname,
+        { name: 'x'.repeat(255), tagsArray: [] },
       );
     });
 
@@ -160,7 +180,7 @@ describe('VideoController', () => {
         mockFile.path,
         mockFile.originalname,
         {
-          name: 'test-video-123.mp4',
+          name: 'test-video.mp4',
           tagsArray: []
         }
       );
@@ -384,7 +404,7 @@ describe('VideoController', () => {
         mockFile.path,
         mockFile.originalname,
         {
-          name: mockFile.filename,
+          name: mockFile.originalname,
           tagsArray: ['tag1', '', '', 'tag2', 'tag3']
         }
       );

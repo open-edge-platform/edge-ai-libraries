@@ -72,6 +72,11 @@ class LivePurgeBackendError(RuntimeError):
     """
 
 
+def _run_in_daemon_thread(task: Callable[[], None]) -> None:
+    """Run ``task`` on a short-lived daemon thread."""
+    threading.Thread(target=task, name="live-tag-sync", daemon=True).start()
+
+
 class LiveStreamManager:
     """Owns every registered live stream and its worker."""
 
@@ -80,13 +85,19 @@ class LiveStreamManager:
         store: Optional[LiveStreamStore] = None,
         *,
         worker_factory: Optional[Callable[..., LiveStreamWorker]] = None,
+        background: Optional[Callable[[Callable[[], None]], None]] = None,
     ) -> None:
         self._store = store
         #: Injectable so tests (and future alternative runtimes) can supply a
         #: worker that does not open a real RTSP connection.
         self._worker_factory = worker_factory or LiveStreamWorker
+        #: Runs slow vector-DB maintenance off the request path; injectable so
+        #: tests can run it inline.
+        self._background = background or _run_in_daemon_thread
         self._workers: Dict[str, LiveStreamWorker] = {}
         self._lock = threading.RLock()
+        #: Serialises tag rewrites so the last one always applies the latest tags.
+        self._tag_sync_lock = threading.Lock()
 
     # -- plumbing ----------------------------------------------------------
     @property
@@ -241,11 +252,13 @@ class LiveStreamManager:
             worker = self._workers.get(stream_id)
 
             processing_changed = False
+            tags_changed = False
             if stream_name is not None:
                 stream.stream_name = stream_name
             if description is not None:
                 stream.description = description
             if tags is not None:
+                tags_changed = list(tags) != stream.tags
                 stream.tags = list(tags)
                 processing_changed = True
             if frame_interval is not None and frame_interval != stream.frame_interval:
@@ -260,6 +273,11 @@ class LiveStreamManager:
 
             stream.updated_ts = time.time()
             self._persist(stream)
+
+            if tags_changed:
+                # Queue before the bounce below ends the session, so the rewrite
+                # also covers what that session is still writing with old tags.
+                self._schedule_tag_sync(stream_id, worker)
 
             if state is LiveStreamStateEnum.paused:
                 self._pause_locked(stream, worker)
@@ -276,6 +294,53 @@ class LiveStreamManager:
                     self._resume_locked(stream, worker)
 
             return stream
+
+    def _schedule_tag_sync(self, stream_id: str, worker: Optional[LiveStreamWorker]) -> None:
+        """Rewrite the stream's already-indexed tags once no session can add old ones."""
+
+        def start() -> None:
+            self._background(lambda: self.sync_indexed_tags(stream_id))
+
+        run_after_session = getattr(worker, "run_after_session", None)
+        if not (callable(run_after_session) and run_after_session(start)):
+            start()
+
+    def sync_indexed_tags(self, stream_id: str) -> Optional[int]:
+        """Apply a stream's current tags to every embedding it already stored.
+
+        New embeddings take the tags from the session's metadata, so without
+        this a tag edit would only label footage recorded afterwards. Reads the
+        tags at run time (under a lock), so overlapping edits settle on the
+        latest. Best-effort: returns the number of embeddings updated, or
+        ``None`` when the stream is gone or the vector DB update failed.
+        """
+        from src.core.vectorstores import get_vector_store
+
+        with self._tag_sync_lock:
+            with self._lock:
+                try:
+                    stream = self.get(stream_id)
+                except LiveStreamNotFoundError:
+                    return None
+                bucket = stream.bucket_name or settings.LIVE_STREAM_BUCKET
+                tags = list(stream.tags)
+            try:
+                updated = get_vector_store().update_embeddings_metadata(
+                    bucket, stream_id, {"tags": tags}
+                )
+            except Exception as exc:  # noqa: BLE001 - the tag edit itself already succeeded
+                logger.error(
+                    "Failed to update indexed tags for live stream %s: %s",
+                    sanitize_for_log(stream_id, max_length=64),
+                    sanitize_for_log(str(exc), max_length=256),
+                )
+                return None
+        logger.info(
+            "Updated tags on %d indexed embeddings of live stream %s",
+            updated,
+            sanitize_for_log(stream_id, max_length=64),
+        )
+        return updated
 
     def _pause_locked(self, stream: LiveStream, worker: Optional[LiveStreamWorker]) -> None:
         """Pause a stream (caller holds the lock)."""
@@ -400,6 +465,19 @@ class LiveStreamManager:
                 sanitize_for_log(str(exc), max_length=256),
             )
             raise LivePurgeBackendError(str(exc)) from exc
+
+    def refresh_embeddings_retained(self, stream: LiveStream) -> int:
+        """Recount indexed vectors for a stream and persist the refreshed stat."""
+        from src.core.vectorstores import get_vector_store
+
+        bucket = stream.bucket_name or settings.LIVE_STREAM_BUCKET
+        count = get_vector_store().count_embeddings(bucket, stream.stream_id)
+        with self._lock:
+            current_worker = self._workers.get(stream.stream_id)
+            current = current_worker.stream if current_worker else stream
+            current.stats.embeddings_retained = count
+            self._persist(current)
+        return count
 
     @staticmethod
     def purge_media(stream: LiveStream, before_epoch: Optional[float] = None) -> int:

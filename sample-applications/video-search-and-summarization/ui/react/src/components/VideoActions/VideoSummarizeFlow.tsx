@@ -1,18 +1,16 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { Information } from '@carbon/icons-react';
+import { ArrowRight, Checkmark, Information, MagicWand, Time } from '@carbon/icons-react';
 import { useTranslation } from 'react-i18next';
 import { useState, useRef, useEffect, Fragment, useCallback, useMemo } from 'react';
-import styled from 'styled-components';
+import type { MouseEvent } from 'react';
 import {
   Accordion,
   AccordionItem,
   Button,
-  Checkbox,
   ModalBody,
   ModalFooter,
   MultiSelect,
-  NumberInput,
   ProgressBar,
   Select,
   SelectItem,
@@ -25,23 +23,36 @@ import {
 import { useAppSelector, useAppDispatch } from '../../redux/store';
 import { SearchSelector } from '../../redux/search/searchSlice';
 import { SummaryActions } from '../../redux/summary/summarySlice';
-import { VideoChunkActions } from '../../redux/summary/videoChunkSlice';
-import { VideoFramesAction } from '../../redux/summary/videoFrameSlice';
 import { UIActions } from '../../redux/ui/ui.slice';
 import { MuxFeatures } from '../../redux/ui/ui.model';
 import { videosLoad, videosSelector } from '../../redux/video/videoSlice';
 import { Video } from '../../redux/video/video';
 import { EVAMPipelines, SystemConfigWithMeta } from '../../redux/summary/summary';
 import { SummaryPipelineDTO } from '../../redux/summary/summaryPipeline';
+import {
+  DeploymentModel,
+  matchPreset,
+  SettingsLimits,
+  SummaryPreset,
+  SummaryPresetValues,
+} from '../../redux/settings/settings';
+import { settingsApi } from '../../redux/settings/settingsApi';
 import { APP_URL, ASSETS_ENDPOINT } from '../../config';
 import { PromptInput } from '../Prompts/PromptInput';
 import { NotificationSeverity, notify } from '../Notification/notify';
 import { getSafePreviewVideoUrl } from '../../utils/util';
 import axios from 'axios';
-import type { MouseEvent } from 'react';
+import { videoDisplayName } from '../Videos/videoLibrary';
+import VideoThumb from '../Videos/VideoThumb';
+import { IntField, PipelineChoice, pipelineOptions, SwitchField } from '../Settings/SettingsControls';
+import { estimateChunks, validateSampling } from '../Settings/settingsForm';
+import { mergeTagInputs } from '../../utils/tags';
+import { searchIndexKind } from '../../utils/featureFlags';
+import '../Videos/Videos.scss';
+import '../Settings/Settings.scss';
+import './SummarizeFlow.scss';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 const toIdString = (value: unknown): string | undefined => {
   if (typeof value === 'string' && value.trim().length > 0) {
@@ -91,299 +102,391 @@ const pickFirstId = (value: unknown, paths: string[][]): string | undefined => {
   return undefined;
 };
 
-const CenteredContainer = styled.div` 
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-  width: 100%;
-  padding-bottom: 0 rem;  
-`;
-const DropArea = styled.div<{ dragging: boolean }>`
-  border: 2.5px dashed #0072c3;
-  border-radius: 0px;
-  padding: 2rem 3.5rem;
-  background: ${({ dragging }) => (dragging ? '#e5f6ff' : '#fafdff')};
-  color: #0072c3;
-  text-align: center;
-  cursor: pointer;
-  font-size: 1.15rem;
-  font-weight: 500;
-  box-shadow: 0 2px 16px rgba(0, 114, 195, 0.07);
-  transition: background 0.2s, box-shadow 0.2s;
-  &:hover {
-    background: #e5f6ff;
-    box-shadow: 0 4px 24px rgba(0, 114, 195, 0.12);
-  }
-`;
+/** Used when `/app/settings` is unavailable; the server still validates the run. */
+const fallbackLimits = (multiFrame: number | undefined): SettingsLimits => ({
+  multiFrame: multiFrame ?? 12,
+  chunkDurationMin: 2,
+  chunkDurationMax: Number.MAX_SAFE_INTEGER,
+  samplingFrameMin: 2,
+  searchMaxResultsMax: 20,
+  promptMaxLength: 20000,
+});
 
-const TimelineContainer = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto 1.75rem;
-  width: 100%;
-  max-width: 720px;
-  gap: 0.5rem;
-  padding: 0 0.5rem;
-`;
+const RECENT_VIDEO_COUNT = 6;
 
-const TimelineStep = styled.div<{ active: boolean; completed: boolean }>`
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex: 1 1 0;
-  min-width: 120px;
-  max-width: 200px;
-  padding: 0 0.75rem;
-`;
+const formatBytes = (bytes: number) =>
+  bytes >= 1024 * 1024 * 1024
+    ? `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`
+    : bytes >= 1024 * 1024
+      ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
-const TimelineCircle = styled.div<{ active: boolean; completed: boolean }>`
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: ${({ active, completed }) =>
-    active ? 'var(--color-info)' : completed ? '#0072c3' : '#e0e0e0'};
-  color: ${({ active, completed }) =>
-    active || completed ? 'var(--color-white)' : '#333'};
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 600;
-  font-size: 1rem;
-  z-index: 2;
-  border: 2px solid ${({ active }) => (active ? '#005fa3' : 'transparent')};
-  transition: all 0.2s ease;
-`;
+const formatDuration = (seconds: number) => {
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+};
 
-const TimelineLabel = styled.div<{ active: boolean }>`
-  margin-top: 0.5rem;
-  font-size: 1rem;
-  color: ${({ active }) => (active ? 'var(--color-info)' : '#333')};
-  font-weight: ${({ active }) => (active ? 'bold' : 'normal')};
-  text-align: center;
-  max-width: 8rem;
-`;
-
-const TimelineConnector = styled.div<{ completed: boolean }>`
-  flex: 1 1 0;
-  max-width: 160px;
-  height: 4px;
-  background: ${({ completed }) => (completed ? '#0072c3' : '#e0e0e0')};
-  transition: background 0.2s ease;
-  align-self: center;
-  border-radius: 2px;
-`;
-
-const AccordionFieldGroup = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  padding-top: 0.75rem;
-`;
-
-const MainButton = styled(Button)`
-  min-width: 280px;
-  font-size: 1.15rem;
-  font-weight: 600;
-  border-radius: 0px;
-  box-shadow: 0 2px 8px rgba(0,114,195,0.08);
-  padding: 0.8rem 2rem;
-  margin-top: 1.5rem;
-  background: var(--color-info);
-  color: var(--color-white);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  text-align: center;
-    &:hover {
-      background: #005fa3;
-      color: var(--color-white);
-      box-shadow: 0 4px 16px rgba(0,114,195,0.14);
-    }
-    &:active {
-      background: #003d66;
-      color: var(--color-white);
-    }
-    &:disabled {
-      background: #e0e0e0;
-      color: #aaa;
-      cursor: not-allowed;
-    }
-  `;
-
-const WarningBox = styled.p`
-  background-color: #fff3cd;
-  color: #856404;
-  border-radius: 0px;
-    padding: 1rem 1.5rem;
-    margin-top: 1rem;
-    font-size: 1rem;
-    display: flex;
-    align-items: center;
-    gap: 0.7rem;
-    box-shadow: 0 2px 8px rgba(255, 193, 7, 0.08);
-  `;
-
-const ErrorBox = styled.div`
-  background-color: #f8d7da;
-  color: #721c24;
-  padding: 1rem;
-  font-size: 0.9rem;
-`;
-
-const CodePara = styled.p`
-  font-family: monospace;
-  background: #f5f5f5;
-  padding: 0.5rem;
-  margin-top: 0.5rem;
-  font-size: 0.85rem;
-  color: #333;
-`;
-
-const SettingsPanel = styled.div`
-    display: flex;
-    flex-direction: column;
-    gap: 1.2rem;
-    width: 100%;
-    padding-bottom: 1rem;
-    overflow-y: auto;
-    overflow-x: visible;
-    max-height: 50vh;
-  `;
-
-const VideoSelectorContainer = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  width: 100%;
-  margin-top: 0.5rem;
-`;
-
-const VideoSelectorDivider = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  margin: 0.25rem 0;
-  color: #666;
-  font-size: 0.9rem;
-  
-  &::before,
-  &::after {
-    content: '';
-    flex: 1;
-    height: 1px;
-    background: #e0e0e0;
-  }
-`;
-
-const RecentVideosList = styled.div`
-  display: flex;
-  flex-direction: row;
-  gap: 0.75rem;
-  padding: 0.5rem;
-  background: #fafafa;
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
-  width: 100%;
-`;
-
-const RecentVideoItem = styled.div<{ selected: boolean }>`
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex: 0 0 calc(20% - 0.6rem);
-  min-width: 120px;
-  padding: 0.5rem;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  background: ${({ selected }) => (selected ? '#e5f6ff' : '#fff')};
-  border: 2px solid ${({ selected }) => (selected ? '#0072c3' : '#e0e0e0')};
-  
-  &:hover {
-    background: ${({ selected }) => (selected ? '#e5f6ff' : '#f0f0f0')};
-    border-color: #0072c3;
-  }
-`;
-
-const VideoItemInfo = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  width: 100%;
-  text-align: center;
-  margin-top: 0.5rem;
-`;
-
-const VideoItemName = styled.span`
-  font-weight: 500;
-  color: #333;
-  font-size: 0.8rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  width: 100%;
-`;
-
-const VideoItemDate = styled.span`
-  font-size: 0.65rem;
-  color: #666;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  width: 100%;
-`;
-
-const VideoThumbnail = styled.video`
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  border-radius: 4px;
-  background: #000;
-`;
-
-const StyledModalFooter = styled(ModalFooter)`
-    padding: 0rem 0 0 0 !important;
-    margin: 0 -1rem -1rem -1rem !important;
-    z-index: 10 !important;
-    position: relative !important;
-
-    button {
-      font-size: 1.1rem;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      text-align: center;
-    }
-  `;
-
-const VideoPreviewContainer = styled.div`
-    width: 100%;
-    max-width: 320px;
-    margin: 0.75rem auto;
-    background: var(--color-black);
-    border-radius: 8px;
-    overflow: hidden;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
-  `;
-
-const StyledVideoPlayer = styled.video`
-    width: 100%;
-    height: auto;
-    max-height: 180px;
-    display: block;
-    background: var(--color-black);
-  `;
+interface PresetOption {
+  id: string;
+  name: string;
+  values: SummaryPresetValues;
+}
 
 export interface VideoSummarizeFlowProps {
   onClose?: () => void;
+  /** Already-uploaded video to preselect, e.g. when opened from the Videos page. */
+  initialVideo?: Video | null;
+  /** Whether the hosting dialog is visible; saved settings and presets are refreshed when it opens. */
+  open?: boolean;
 }
 
-export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps) {
+export default function VideoSummarizeFlow({ onClose, initialVideo, open = true }: VideoSummarizeFlowProps) {
   // API endpoints
   const summaryApi = `${APP_URL}/summary`;
   const videoUploadAPi = `${APP_URL}/videos`;
   const stateApi = `${APP_URL}/states`;
+
+  const { t } = useTranslation();
+  const dispatch = useAppDispatch();
+  const { suggestedTags } = useAppSelector(SearchSelector);
+  const { videos } = useAppSelector(videosSelector);
+
+  // UI State
+  const [step, setStep] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [processing, setProcessing] = useState(false);
+  const [progressText, setProgressText] = useState('');
+  const [uploadError, setUploadError] = useState(false);
+  const [formatError, setFormatError] = useState<string | null>(null);
+  const [uploadErrorMessage, setUploadErrorMessage] = useState<string | null>(null);
+  const [recentFilter, setRecentFilter] = useState('');
+
+  // Video & Summary State
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedExistingVideo, setSelectedExistingVideo] = useState<Video | null>(null);
+  const [summaryName, setSummaryName] = useState('');
+  const [videoTags, SetVideoTags] = useState<string | null>('');
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [tagsMenuOpen, setTagsMenuOpen] = useState(false);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [probedDuration, setProbedDuration] = useState<{ url: string; seconds: number } | null>(null);
+
+  // Configuration State
+  // Until saved settings load, start from the server's defaults (the Balanced preset).
+  const [chunkDuration, setChunkDuration] = useState(18);
+  const [sampleFrame, setSampleFrame] = useState(6);
+  const [frameOverlap, setFrameOverlap] = useState(0);
+  const [audio, setAudio] = useState(true);
+  const [selectedAudioModel, setSelectedAudioModel] = useState<string>('');
+  const [useAudioSummary, setUseAudioSummary] = useState(false);
+  const [produceFinalSummary, setProduceFinalSummary] = useState(true);
+  const [systemConfig, setSystemConfig] = useState<SystemConfigWithMeta>();
+  const [selectedEvamPipeline, setSelectedEvamPipeline] = useState<EVAMPipelines | undefined>();
+
+  // Saved defaults and presets (Settings page); absent when the server has none.
+  const [savedDefaults, setSavedDefaults] = useState<SummaryPresetValues | null>(null);
+  const [limits, setLimits] = useState<SettingsLimits | null>(null);
+  const [presets, setPresets] = useState<SummaryPreset[]>([]);
+  const [models, setModels] = useState<DeploymentModel[]>([]);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [presetName, setPresetName] = useState('');
+  const [savingPreset, setSavingPreset] = useState(false);
+
+  // Prompt State
+  const [framePrompt, setFramePrompt] = useState('');
+  const [mapPrompt, setMapPrompt] = useState('');
+  const [reducePrompt, setReducePrompt] = useState('');
+  const [singleReducePrompt, setSingleReducePrompt] = useState('');
+
+  // Accordion State - track which items are open
+  const [accordionOpen, setAccordionOpen] = useState({
+    ingestion: true,
+    audio: false,
+    prompts: false,
+  });
+
+  // Refs
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoLabelRef = useRef<HTMLInputElement>(null);
+  const videoPreviewUrlRef = useRef<string | null>(null);
+  const safeVideoPreviewUrl = useMemo(
+    () => getSafePreviewVideoUrl(videoPreviewUrl, ASSETS_ENDPOINT),
+    [videoPreviewUrl],
+  );
+  const shouldKeepTagsMenuOpenRef = useRef(false);
+  const videoDuration = probedDuration && probedDuration.url === safeVideoPreviewUrl ? probedDuration.seconds : null;
+
+  const calculatedMultiFrame = useMemo(() => sampleFrame + frameOverlap, [sampleFrame, frameOverlap]);
+
+  const recentVideos = useMemo(() => {
+    const needle = recentFilter.trim().toLowerCase();
+    return [...videos]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .filter((video) => !needle || videoDisplayName(video).toLowerCase().includes(needle))
+      .slice(0, RECENT_VIDEO_COUNT);
+  }, [videos, recentFilter]);
+
+  const sampling: SummaryPresetValues = {
+    chunkDuration,
+    samplingFrame: sampleFrame,
+    frameOverlap,
+    evamPipeline:
+      selectedEvamPipeline ??
+      (systemConfig?.evamPipeline as EVAMPipelines | undefined) ??
+      EVAMPipelines.OBJECT_DETECTION,
+  };
+  const effectiveLimits = limits ?? fallbackLimits(systemConfig?.multiFrame);
+  const samplingErrors = validateSampling(sampling, effectiveLimits);
+  const samplingInvalid = Object.keys(samplingErrors).length > 0;
+  const samplingError = (key: keyof SummaryPresetValues) =>
+    samplingErrors[key] ? t(samplingErrors[key]!, { ...effectiveLimits }) : undefined;
+
+  // A separate "Defaults" chip only appears when the saved defaults match no preset (e.g. Balanced).
+  const presetOptions: PresetOption[] = useMemo(
+    () => [
+      ...(savedDefaults && !matchPreset(presets, savedDefaults)
+        ? [{ id: 'defaults', name: t('summaryPresetDefaults'), values: savedDefaults }]
+        : []),
+      ...presets.map((preset) => ({ id: preset.id, name: preset.name, values: preset })),
+    ],
+    [savedDefaults, presets, t],
+  );
+  const activePreset = presetOptions.find((option) => matchPreset([option.values as SummaryPreset], sampling));
+
+  const pipelines = pipelineOptions(systemConfig?.meta?.evamPipelines);
+  const pipelineName = (value: string) => pipelines.find((option) => option.value === value)?.name ?? value;
+  const chunkEstimate = estimateChunks(videoDuration, chunkDuration);
+
+  const editedPrompts = systemConfig
+    ? [
+        framePrompt !== systemConfig.framePrompt && t('FramePrompt'),
+        mapPrompt !== systemConfig.summaryMapPrompt && t('SummaryPrompt'),
+        reducePrompt !== systemConfig.summaryReducePrompt && t('SummaryReducePrompt'),
+        singleReducePrompt !== systemConfig.summarySinglePrompt && t('SummarySinglePrompt'),
+      ].filter((label): label is string => Boolean(label))
+    : [];
+
+  useEffect(() => {
+    if (systemConfig) {
+      setFramePrompt(systemConfig.framePrompt);
+      setMapPrompt(systemConfig.summaryMapPrompt);
+      setReducePrompt(systemConfig.summaryReducePrompt);
+      setSingleReducePrompt(systemConfig.summarySinglePrompt);
+    }
+  }, [systemConfig]);
+
+  useEffect(() => {
+    if (step !== 1) {
+      setTagsMenuOpen(false);
+      shouldKeepTagsMenuOpenRef.current = false;
+    }
+  }, [step]);
+
+  // Read the video length (for the chunk estimate) without rendering a player.
+  useEffect(() => {
+    if (!safeVideoPreviewUrl) return;
+    const probe = document.createElement('video');
+    const onMeta = () => {
+      if (Number.isFinite(probe.duration) && probe.duration > 0) {
+        setProbedDuration({ url: safeVideoPreviewUrl, seconds: probe.duration });
+      }
+    };
+    probe.preload = 'metadata';
+    probe.muted = true;
+    probe.addEventListener('loadedmetadata', onMeta);
+    probe.src = safeVideoPreviewUrl;
+    return () => {
+      probe.removeEventListener('loadedmetadata', onMeta);
+      probe.removeAttribute('src');
+    };
+  }, [safeVideoPreviewUrl]);
+
+  const applySampling = (values: SummaryPresetValues) => {
+    setChunkDuration(values.chunkDuration);
+    setSampleFrame(values.samplingFrame);
+    setFrameOverlap(values.frameOverlap);
+    setSelectedEvamPipeline(values.evamPipeline);
+  };
+
+  // Settings and presets can change while the dialog is closed, so they are re-read on every open.
+  const loadSettings = useCallback(async (seed: boolean, config?: SystemConfigWithMeta) => {
+    const [saved, savedPresets, deployedModels] = await Promise.allSettled([
+      settingsApi.get(),
+      settingsApi.presets(),
+      settingsApi.models(),
+    ]);
+    const values = saved.status === 'fulfilled' ? saved.value?.values : undefined;
+    if (values) {
+      const defaults: SummaryPresetValues = {
+        chunkDuration: values.chunkDuration,
+        samplingFrame: values.samplingFrame,
+        frameOverlap: values.frameOverlap,
+        evamPipeline: values.evamPipeline,
+      };
+      setSavedDefaults(defaults);
+      setLimits(saved.status === 'fulfilled' ? (saved.value.limits ?? null) : null);
+      if (seed) {
+        setChunkDuration(defaults.chunkDuration);
+        setSampleFrame(defaults.samplingFrame);
+        setFrameOverlap(defaults.frameOverlap);
+        setSelectedEvamPipeline(defaults.evamPipeline);
+        setAudio(values.audioEnabled);
+        setProduceFinalSummary(values.produceFinalSummary);
+        setUseAudioSummary(values.audioUseFullTranscriptSummary);
+      }
+    } else if (seed) {
+      setSavedDefaults(
+        config
+          ? {
+              chunkDuration: 18,
+              samplingFrame: 6,
+              frameOverlap: Number(config.frameOverlap) || 0,
+              evamPipeline: (config.evamPipeline ?? EVAMPipelines.OBJECT_DETECTION) as EVAMPipelines,
+            }
+          : null,
+      );
+      setLimits(null);
+    }
+    setPresets(savedPresets.status === 'fulfilled' && Array.isArray(savedPresets.value) ? savedPresets.value : []);
+    setModels(deployedModels.status === 'fulfilled' && Array.isArray(deployedModels.value) ? deployedModels.value : []);
+  }, []);
+
+  const resetForm = useCallback(async () => {
+    // Clean up video preview URL first
+    if (videoPreviewUrlRef.current) {
+      URL.revokeObjectURL(videoPreviewUrlRef.current);
+      videoPreviewUrlRef.current = null;
+    }
+    setVideoPreviewUrl(null);
+    setSelectedFile(null);
+    setSelectedExistingVideo(null);
+    setSummaryName('');
+    setSampleFrame(8);
+    setChunkDuration(8);
+    setFrameOverlap(0);
+    setProgressText('');
+    setUploadProgress(0);
+    setUploading(false);
+    setProcessing(false);
+    setFormatError(null);
+    setUploadErrorMessage(null);
+    setStep(0);
+    SetVideoTags('');
+    setSelectedTags([]);
+    setTagsMenuOpen(false);
+    setRecentFilter('');
+    setSaveAsOpen(false);
+    setPresetName('');
+    shouldKeepTagsMenuOpenRef.current = false;
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (videoLabelRef.current) videoLabelRef.current.value = '';
+
+    // Load videos list for the selector
+    dispatch(videosLoad());
+
+    let config: SystemConfigWithMeta | undefined;
+    try {
+      const res = await axios.get<SystemConfigWithMeta>(`${APP_URL}/app/config`);
+      if (res.data) {
+        config = res.data;
+        setSystemConfig(res.data);
+        setSelectedAudioModel(res.data.meta?.defaultAudioModel ?? '');
+        setUseAudioSummary(res.data.audioUseFullTranscriptSummary ?? false);
+        setProduceFinalSummary(res.data.produceFinalSummary ?? true);
+        setFrameOverlap(Number(res.data.frameOverlap) || 0);
+        setSelectedEvamPipeline(
+          (res.data.evamPipeline ??
+            res.data.meta?.evamPipelines?.[0]?.value ??
+            EVAMPipelines.OBJECT_DETECTION) as EVAMPipelines,
+        );
+      }
+    } catch (error) {
+      console.error('Failed to load system config:', error);
+    }
+
+    // Saved defaults from the Settings page seed the form; the presets add one-click alternatives.
+    await loadSettings(true, config);
+  }, [dispatch, loadSettings]);
+
+  const clearErrorState = useCallback(() => {
+    setUploadErrorMessage(null);
+    setUploadProgress(0);
+    setProgressText('');
+    setUploadError(false);
+  }, []);
+
+  useEffect(() => {
+    void resetForm();
+    dispatch(UIActions.closePrompt());
+  }, [resetForm, dispatch]);
+
+  // Re-seed the sampling values only while nothing has been configured yet.
+  const wasOpenRef = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpenRef.current) void loadSettings(step === 0);
+    wasOpenRef.current = open;
+  }, [open, step, loadSettings]);
+
+  // Must run after the reset above, which clears any selection.
+  useEffect(() => {
+    if (initialVideo) {
+      handleSelectExistingVideo(initialVideo);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialVideo]);
+
+  // Initialize selected audio model from system config
+  useEffect(() => {
+    if (systemConfig?.meta?.defaultAudioModel && !selectedAudioModel) {
+      setSelectedAudioModel(systemConfig.meta.defaultAudioModel);
+    }
+  }, [systemConfig, selectedAudioModel]);
+
+  useEffect(() => {
+    if (step !== 2) {
+      clearErrorState();
+    }
+  }, [step, clearErrorState]);
+
+  // Cleanup video preview URL on unmount
+  useEffect(() => {
+    return () => {
+      if (videoPreviewUrlRef.current) {
+        URL.revokeObjectURL(videoPreviewUrlRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (selectedFile) {
+      const fileName = selectedFile.name.replace(/\.mp4$/i, '');
+      setSummaryName(fileName);
+      if (videoLabelRef.current) {
+        videoLabelRef.current.value = fileName;
+      }
+      // Clear existing video selection when a new file is selected
+      setSelectedExistingVideo(null);
+    }
+  }, [selectedFile]);
+
+  // Handle existing video selection
+  useEffect(() => {
+    if (selectedExistingVideo) {
+      const videoName = videoDisplayName(selectedExistingVideo);
+      setSummaryName(videoName);
+      if (videoLabelRef.current) {
+        videoLabelRef.current.value = videoName;
+      }
+      if (selectedExistingVideo.tags && selectedExistingVideo.tags.length > 0) {
+        setSelectedTags(selectedExistingVideo.tags);
+      }
+    }
+  }, [selectedExistingVideo]);
 
   // Helper to build summary pipeline DTO
   const getSummaryPipelineDTO = (videoId: string): SummaryPipelineDTO => {
@@ -423,7 +526,7 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
 
     return pipelineData;
   };
-  // Upload video and trigger summary pipeline
+
   const triggerSummaryPipeline = async (videoId: string): Promise<unknown> => {
     const pipelineData = getSummaryPipelineDTO(videoId);
     try {
@@ -480,9 +583,7 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
 
   const prepareVideoUploadData = (effectiveSummaryName: string) => {
     const videoData: { tags?: string; name?: string } = {};
-    const tags: string[] = [];
-    if (videoTags) tags.push(...videoTags.split(',').map(tag => tag.trim()));
-    if (selectedTags?.length > 0) tags.push(...selectedTags.map(tag => tag.trim()));
+    const tags = mergeTagInputs(videoTags, selectedTags);
     if (tags.length > 0) videoData.tags = tags.join(',');
     videoData.name = effectiveSummaryName;
     return videoData;
@@ -553,12 +654,10 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
 
     setProgressText(t('Fetching summary state...'));
     const uiState = await fetchUIState(summaryPipelineId);
-    
+
     if (uiState) {
       dispatch(SummaryActions.addSummary(uiState.data));
       dispatch(SummaryActions.selectSummary(summaryPipelineId));
-      dispatch(VideoChunkActions.setSelectedSummary(summaryPipelineId));
-      dispatch(VideoFramesAction.selectSummary(summaryPipelineId));
       dispatch(UIActions.setMux(MuxFeatures.SUMMARY));
       setProgressText(t('allDone'));
       void resetForm();
@@ -575,17 +674,15 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
       }
 
       setUploadError(false);
-      
+
       let videoIdToUse: string | undefined;
 
-      // Check if using existing video or uploading new one
       if (selectedExistingVideo) {
         // Use existing video - skip upload
         setProcessing(true);
         setProgressText(t('TriggeringPipeline'));
         videoIdToUse = selectedExistingVideo.videoId;
       } else {
-        // Upload new video
         setUploading(true);
         setProgressText(t('uploadingVideo'));
 
@@ -619,9 +716,7 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
         const responseMessage = error.response?.data?.message;
         const status = error.response?.status;
         const timeoutHit =
-          error.code === 'ECONNABORTED' ||
-          status === 504 ||
-          /timeout/i.test(responseMessage || error.message || '');
+          error.code === 'ECONNABORTED' || status === 504 || /timeout/i.test(responseMessage || error.message || '');
 
         if (timeoutHit) {
           errorMessage = t('timeoutError');
@@ -640,210 +735,9 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
       setUploadError(true);
     }
   };
-  const { t } = useTranslation();
-  const dispatch = useAppDispatch();
-  const { suggestedTags } = useAppSelector(SearchSelector);
-  const { videos } = useAppSelector(videosSelector);
-
-  // Get top 5 recent videos sorted by upload date
-  const recentVideos = useMemo(() => {
-    return [...videos]
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .slice(0, 5);
-  }, [videos]);
-
-  // UI State
-  const [step, setStep] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [processing, setProcessing] = useState(false);
-  const [progressText, setProgressText] = useState('');
-  const [uploadError, setUploadError] = useState(false);
-  const [formatError, setFormatError] = useState<string | null>(null);
-  const [uploadErrorMessage, setUploadErrorMessage] = useState<string | null>(null);
-
-  // Video & Summary State
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [selectedExistingVideo, setSelectedExistingVideo] = useState<Video | null>(null);
-  const [summaryName, setSummaryName] = useState('');
-  const [videoTags, SetVideoTags] = useState<string | null>('');
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [tagsMenuOpen, setTagsMenuOpen] = useState(false);
-  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
-
-  // Configuration State
-  const [chunkDuration, setChunkDuration] = useState(8);
-  const [sampleFrame, setSampleFrame] = useState(8);
-  const [frameOverlap, setFrameOverlap] = useState(0);
-  const [audio, setAudio] = useState(true);
-  const [selectedAudioModel, setSelectedAudioModel] = useState<string>('');
-  const [useAudioSummary, setUseAudioSummary] = useState(false);
-  const [produceFinalSummary, setProduceFinalSummary] = useState(true);
-  const [systemConfig, setSystemConfig] = useState<SystemConfigWithMeta>();
-  const [selectedEvamPipeline, setSelectedEvamPipeline] = useState<EVAMPipelines | undefined>();
-
-  // Prompt State
-  const [framePrompt, setFramePrompt] = useState('');
-  const [mapPrompt, setMapPrompt] = useState('');
-  const [reducePrompt, setReducePrompt] = useState('');
-  const [singleReducePrompt, setSingleReducePrompt] = useState('');
-
-  // Accordion State - track which items are open
-  const [accordionOpen, setAccordionOpen] = useState({
-    ingestion: false,
-    audio: false,
-    prompts: false
-  });
-
-  // Refs
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const videoLabelRef = useRef<HTMLInputElement>(null);
-  const videoPreviewUrlRef = useRef<string | null>(null);
-  const safeVideoPreviewUrl = useMemo(
-    () => getSafePreviewVideoUrl(videoPreviewUrl, ASSETS_ENDPOINT),
-    [videoPreviewUrl]
-  );
-  const encodedSafeVideoPreviewUrl = useMemo(
-    () => (safeVideoPreviewUrl ? encodeURI(safeVideoPreviewUrl) : null),
-    [safeVideoPreviewUrl]
-  );
-  const shouldKeepTagsMenuOpenRef = useRef(false);
-
-  const calculatedMultiFrame = useMemo(
-    () => sampleFrame + frameOverlap,
-    [sampleFrame, frameOverlap]
-  );
-
-  useEffect(() => {
-    if (systemConfig) {
-      setFramePrompt(systemConfig.framePrompt);
-      setMapPrompt(systemConfig.summaryMapPrompt);
-      setReducePrompt(systemConfig.summaryReducePrompt);
-      setSingleReducePrompt(systemConfig.summarySinglePrompt);
-    }
-  }, [systemConfig]);
-
-  useEffect(() => {
-    if (step !== 1) {
-      setTagsMenuOpen(false);
-      shouldKeepTagsMenuOpenRef.current = false;
-    }
-  }, [step]);
-
-  const resetForm = useCallback(async () => {
-    // Clean up video preview URL first
-    if (videoPreviewUrlRef.current) {
-      URL.revokeObjectURL(videoPreviewUrlRef.current);
-      videoPreviewUrlRef.current = null;
-    }
-    setVideoPreviewUrl(null);
-    setSelectedFile(null);
-    setSelectedExistingVideo(null);
-    setSummaryName('');
-    setSampleFrame(8);
-    setChunkDuration(8);
-    setFrameOverlap(0);
-    setProgressText('');
-    setUploadProgress(0);
-    setUploading(false);
-    setProcessing(false);
-    setFormatError(null);
-    setUploadErrorMessage(null);
-    setStep(0);
-  SetVideoTags('');
-  setSelectedTags([]);
-  setTagsMenuOpen(false);
-  shouldKeepTagsMenuOpenRef.current = false;
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    if (videoLabelRef.current) videoLabelRef.current.value = '';
-    
-    // Load videos list for the selector
-    dispatch(videosLoad());
-    
-    try {
-      const res = await axios.get<SystemConfigWithMeta>(`${APP_URL}/app/config`);
-      if (res.data) {
-        setSystemConfig(res.data);
-        setSelectedAudioModel(res.data.meta?.defaultAudioModel ?? '');
-        setUseAudioSummary(res.data.audioUseFullTranscriptSummary ?? false);
-        setProduceFinalSummary(res.data.produceFinalSummary ?? true);
-        setSelectedEvamPipeline(
-          (res.data.evamPipeline ??
-            res.data.meta?.evamPipelines?.[0]?.value ??
-            EVAMPipelines.OBJECT_DETECTION) as EVAMPipelines
-        );
-      }
-    } catch (error) {
-      console.error('Failed to load system config:', error);
-    }
-  }, [dispatch]); // Added dispatch dependency
-
-  const clearErrorState = useCallback(() => {
-    setUploadErrorMessage(null);
-    setUploadProgress(0);
-    setProgressText('');
-    setUploadError(false);
-  }, []);
-
-  useEffect(() => {
-    void resetForm();
-    dispatch(UIActions.closePrompt());
-  }, [resetForm, dispatch]);
-
-  // Initialize selected audio model from system config
-  useEffect(() => {
-    if (systemConfig?.meta?.defaultAudioModel && !selectedAudioModel) {
-      setSelectedAudioModel(systemConfig.meta.defaultAudioModel);
-    }
-  }, [systemConfig, selectedAudioModel]);
-
-  useEffect(() => {
-    if (step !== 2) {
-      clearErrorState();
-    }
-  }, [step, clearErrorState]);
-
-  // Cleanup video preview URL on unmount
-  useEffect(() => {
-    return () => {
-      if (videoPreviewUrlRef.current) {
-        URL.revokeObjectURL(videoPreviewUrlRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (selectedFile) {
-      const fileName = selectedFile.name.replace(/\.mp4$/i, '');
-      setSummaryName(fileName);
-      // Also update the ref if it exists
-      if (videoLabelRef.current) {
-        videoLabelRef.current.value = fileName;
-      }
-      // Clear existing video selection when a new file is selected
-      setSelectedExistingVideo(null);
-    }
-  }, [selectedFile]);
-
-  // Handle existing video selection
-  useEffect(() => {
-    if (selectedExistingVideo) {
-      const videoName = (selectedExistingVideo.dataStore?.fileName || selectedExistingVideo.name || selectedExistingVideo.videoId).replace(/\.mp4$/i, '');
-      setSummaryName(videoName);
-      if (videoLabelRef.current) {
-        videoLabelRef.current.value = videoName;
-      }
-      // Set tags from existing video
-      if (selectedExistingVideo.tags && selectedExistingVideo.tags.length > 0) {
-        setSelectedTags(selectedExistingVideo.tags);
-      }
-    }
-  }, [selectedExistingVideo]);
 
   // Handler for selecting an existing video
   const handleSelectExistingVideo = (video: Video) => {
-    // Clear new file selection
     if (videoPreviewUrlRef.current) {
       URL.revokeObjectURL(videoPreviewUrlRef.current);
       videoPreviewUrlRef.current = null;
@@ -854,29 +748,36 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
     }
     setFormatError(null);
     setSelectedExistingVideo(video);
-    // Set video preview URL from MinIO for existing videos
-    const existingVideoUrl = buildSafeAssetVideoUrl(video);
-    if (existingVideoUrl) {
-      setVideoPreviewUrl(existingVideoUrl);
-    } else {
-      setVideoPreviewUrl(null);
-    }
+    setVideoPreviewUrl(buildSafeAssetVideoUrl(video));
   };
 
-  const frameOverlapChange = (val: number) => {
-    const numericValue = Number.isFinite(val) ? val : 0;
-    const nonNegativeValue = Math.max(0, numericValue);
-    setFrameOverlap(nonNegativeValue);
+  const clearSelection = () => {
+    if (videoPreviewUrlRef.current) {
+      URL.revokeObjectURL(videoPreviewUrlRef.current);
+      videoPreviewUrlRef.current = null;
+    }
+    setVideoPreviewUrl(null);
+    setSelectedFile(null);
+    setSelectedExistingVideo(null);
+    setSummaryName('');
+    setSelectedTags([]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const onRecentVideoClick = (event: MouseEvent<HTMLButtonElement>) => {
+    const video = videos.find((item) => item.videoId === event.currentTarget.dataset.videoId);
+    if (!video) return;
+    if (selectedExistingVideo?.videoId === video.videoId) clearSelection();
+    else handleSelectExistingVideo(video);
   };
 
   const handleFileSelect = async (files: FileList | null) => {
     if (files && files.length > 0) {
       const file = files[0];
-      
-      // Validate file format
+
       const fileName = file.name.toLowerCase();
       const fileType = file.type;
-      
+
       if (!fileName.endsWith('.mp4') && fileType !== 'video/mp4') {
         setFormatError(t('invalidVideoFormat'));
         setSelectedFile(null);
@@ -886,8 +787,7 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
         }
         return;
       }
-      
-      // Check if MP4 is streamable
+
       try {
         const streamable = await isStreamable(file);
         if (!streamable) {
@@ -902,35 +802,29 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
       } catch (error) {
         console.error('Error checking streamability:', error);
       }
-      
-      // Clear previous errors
+
       setFormatError(null);
       setUploadError(false);
       setProgressText('');
-      
-      // Clean up previous preview URL if exists
+
       if (videoPreviewUrlRef.current) {
         URL.revokeObjectURL(videoPreviewUrlRef.current);
       }
-      
+
       setSelectedFile(file);
-      // Create a preview URL for the video
       const previewUrl = URL.createObjectURL(file);
       videoPreviewUrlRef.current = previewUrl;
       setVideoPreviewUrl(previewUrl);
     }
   };
 
-  const createLabelWithTooltip = (label: string, tooltipContent: string) => (
-    <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-      {label}
-      <Toggletip autoAlign>
-        <ToggletipButton>
-          <Information />
-        </ToggletipButton>
-        <ToggletipContent>{tooltipContent}</ToggletipContent>
-      </Toggletip>
-    </span>
+  const infoToggletip = (tooltipContent: string) => (
+    <Toggletip autoAlign>
+      <ToggletipButton label={t('info')}>
+        <Information />
+      </ToggletipButton>
+      <ToggletipContent>{tooltipContent}</ToggletipContent>
+    </Toggletip>
   );
 
   const findAtom = (buffer: Uint8Array, atomType: string): number => {
@@ -956,7 +850,6 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
       const moovIndex = findAtom(buffer, 'moov');
       const mdatIndex = findAtom(buffer, 'mdat');
 
-      // If either atom is missing, treat as not streamable
       if (moovIndex === -1 || mdatIndex === -1) return false;
 
       return moovIndex < mdatIndex;
@@ -966,501 +859,607 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
     }
   };
 
+  const savePreset = async () => {
+    const name = presetName.trim();
+    if (!name || samplingInvalid) return;
+    if (presets.some((preset) => preset.name.toLowerCase() === name.toLowerCase())) {
+      notify(t('settingsPresetNameTaken'), NotificationSeverity.ERROR);
+      return;
+    }
+    setSavingPreset(true);
+    try {
+      const created = await settingsApi.createPreset({ ...sampling, name });
+      setPresets((current) => [...current, created]);
+      setSaveAsOpen(false);
+      setPresetName('');
+      notify(t('settingsPresetSaved', { name }), NotificationSeverity.SUCCESS);
+    } catch (error) {
+      const message = axios.isAxiosError(error) ? error.response?.data?.message : undefined;
+      notify(
+        Array.isArray(message) ? message.join('; ') : (message ?? t('settingsSaveFailed')),
+        NotificationSeverity.ERROR,
+        8000,
+      );
+    } finally {
+      setSavingPreset(false);
+    }
+  };
 
-  const timelineSteps = useMemo(
-    () => [t('SelectVideo'), t('Set Parameter'), t('ReviewAndCreate')],
-    [t]
+  const timelineSteps = useMemo(() => [t('summaryStepSelect'), t('summaryStepConfigure'), t('ReviewAndCreate')], [t]);
+
+  const selectedName = selectedFile
+    ? selectedFile.name
+    : selectedExistingVideo
+      ? videoDisplayName(selectedExistingVideo)
+      : null;
+
+  const streamableHelp = (
+    <>
+      <div>{t('StreamableHelpText')}</div>
+      <code className='vsum-code'>
+        ffmpeg -i &lt;input mp4 video&gt; -c copy -map 0 -movflags +faststart &lt;output mp4 video&gt;
+      </code>
+    </>
+  );
+
+  const renderSelectStep = () => (
+    <div className='vsum-select'>
+      <div
+        className={`vsum-drop${dragging ? ' is-dragging' : ''}${selectedFile ? ' has-file' : ''}`}
+        role='button'
+        tabIndex={0}
+        aria-label={t('summaryDropLabel')}
+        onClick={() => fileInputRef.current?.click()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          void handleFileSelect(e.dataTransfer.files);
+        }}
+      >
+        {selectedFile ? (
+          <>
+            <b className='vsum-drop__title'>{selectedFile.name}</b>
+            <span className='vss-help'>
+              {formatBytes(selectedFile.size)}
+              {videoDuration ? ` · ${formatDuration(videoDuration)}` : ''} · {t('summaryDropReplace')}
+            </span>
+          </>
+        ) : (
+          <>
+            <b className='vsum-drop__title'>
+              {t('summaryDropTitle')} <span className='vsum-link'>{t('summaryDropBrowse')}</span>
+            </b>
+            <span className='vss-help'>{t('summaryDropHint')}</span>
+          </>
+        )}
+        <input
+          type='file'
+          accept='.mp4'
+          style={{ display: 'none' }}
+          ref={fileInputRef}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(e) => void handleFileSelect(e.target.files)}
+        />
+      </div>
+
+      {formatError && (
+        <div className='vsum-error' role='alert'>
+          <strong>{formatError}</strong>
+          {formatError === t('OnlyStreamableMp4') && streamableHelp}
+        </div>
+      )}
+
+      {videos.length > 0 && (
+        <section className='vsum-recent' aria-label={t('summaryRecentTitle')}>
+          <div className='vsum-recent__head'>
+            <h4>{selectedFile ? t('summaryRecentInstead') : t('summaryRecentTitle')}</h4>
+            {videos.length > RECENT_VIDEO_COUNT && (
+              <TextInput
+                id='recentVideoFilter'
+                size='sm'
+                labelText={t('summaryRecentFilter')}
+                hideLabel
+                placeholder={t('summaryRecentFilter')}
+                value={recentFilter}
+                onChange={(event) => setRecentFilter(event.currentTarget.value)}
+              />
+            )}
+          </div>
+          {recentVideos.length === 0 ? (
+            <p className='vss-help'>{t('summaryRecentNone')}</p>
+          ) : (
+            <div className='vsum-recent__grid'>
+              {recentVideos.map((video) => {
+                const selected = selectedExistingVideo?.videoId === video.videoId;
+                return (
+                  <button
+                    key={video.videoId}
+                    type='button'
+                    className={`vsum-video${selected ? ' is-on' : ''}`}
+                    aria-pressed={selected}
+                    data-video-id={video.videoId}
+                    onClick={onRecentVideoClick}
+                  >
+                    <VideoThumb url={buildSafeAssetVideoUrl(video)} active={open} />
+                    <span className='vsum-video__name' title={videoDisplayName(video)}>
+                      {videoDisplayName(video)}
+                    </span>
+                    <span className='vsum-video__date' title={new Date(video.createdAt).toLocaleString()}>
+                      {new Date(video.createdAt).toLocaleDateString()}
+                    </span>
+                    {selected && (
+                      <span className='vsum-video__check' aria-hidden='true'>
+                        <Checkmark size={14} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+
+  const renderPresetCallout = () => (
+    <div className='vsum-preset' data-testid='summary-preset'>
+      <MagicWand size={20} aria-hidden='true' className='vsum-preset__icon' />
+      <div className='vsum-preset__body'>
+        <p>
+          <b>
+            {t('summaryPresetLabel')}: {activePreset ? activePreset.name : t('summaryPresetCustom')}
+          </b>
+          <span className='vss-help'>
+            {' '}
+            —{' '}
+            {t('summaryPresetDescribe', {
+              chunk: chunkDuration,
+              frames: sampleFrame,
+              overlap: frameOverlap,
+              pipeline: pipelineName(sampling.evamPipeline),
+            })}
+          </span>
+        </p>
+        <div className='vsum-chips' role='group' aria-label={t('settingsTab_presets')}>
+          {presetOptions.map((option) => (
+            <button
+              key={option.id}
+              type='button'
+              className='vsum-chip'
+              aria-pressed={activePreset?.id === option.id}
+              onClick={() => applySampling(option.values)}
+            >
+              {option.name}
+            </button>
+          ))}
+          {!activePreset && (
+            <span className='vsum-chip is-static' aria-current='true'>
+              {t('summaryPresetCustom')}
+            </span>
+          )}
+          {!activePreset && !saveAsOpen && (
+            <button type='button' className='vsum-link' onClick={() => setSaveAsOpen(true)}>
+              {t('summaryPresetSaveAs')}
+            </button>
+          )}
+        </div>
+        {saveAsOpen && !activePreset && (
+          <form
+            className='vsum-saveas'
+            onSubmit={(event) => {
+              event.preventDefault();
+              void savePreset();
+            }}
+          >
+            <TextInput
+              id='summaryPresetName'
+              size='sm'
+              labelText={t('settingsPresetName')}
+              hideLabel
+              placeholder={t('settingsPresetName')}
+              maxLength={60}
+              value={presetName}
+              onChange={(event) => setPresetName(event.currentTarget.value)}
+            />
+            <Button
+              type='submit'
+              size='sm'
+              kind='primary'
+              disabled={!presetName.trim() || samplingInvalid || savingPreset}
+            >
+              {t('settingsPresetSave')}
+            </Button>
+            <Button type='button' size='sm' kind='ghost' onClick={() => setSaveAsOpen(false)}>
+              {t('cancel')}
+            </Button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderConfigureStep = () => (
+    <div className='vsum-config'>
+      <div className='vsum-grid2'>
+        <TextInput
+          ref={videoLabelRef}
+          onChange={(ev) => setSummaryName(ev.currentTarget.value)}
+          labelText={t('summaryTitle')}
+          helperText={t('videoSummaryinfo')}
+          id='summaryname'
+          value={summaryName || ''}
+        />
+        <TextInput
+          labelText={t('customVideoTags')}
+          // Summaries are searchable only in unified mode; elsewhere tags just label the video.
+          helperText={t(searchIndexKind() === 'captions' ? 'videoTagsinfo' : 'summaryTagsinfo')}
+          onChange={(ev) => SetVideoTags(ev.currentTarget.value)}
+          id='videoTags'
+          placeholder={t('summaryTagsPlaceholder')}
+          value={videoTags || ''}
+        />
+      </div>
+      {suggestedTags && suggestedTags.length > 0 && (
+        <MultiSelect
+          items={suggestedTags}
+          itemToString={(item) => (item ? item : '')}
+          selectedItems={selectedTags}
+          onChange={(data) => {
+            if (data.selectedItems) {
+              setSelectedTags(data.selectedItems);
+            }
+            shouldKeepTagsMenuOpenRef.current = true;
+            setTagsMenuOpen(true);
+          }}
+          id='availabel-tags-selector'
+          label={t('availableVideoTags')}
+          titleText={t('availableVideoTags')}
+          hideLabel
+          onMenuChange={(open) => {
+            if (!open && shouldKeepTagsMenuOpenRef.current) {
+              shouldKeepTagsMenuOpenRef.current = false;
+              setTagsMenuOpen(true);
+              return;
+            }
+            shouldKeepTagsMenuOpenRef.current = false;
+            setTagsMenuOpen(open);
+          }}
+          open={tagsMenuOpen}
+          sortItems={() => suggestedTags}
+        />
+      )}
+
+      {renderPresetCallout()}
+
+      <Accordion align='start' className='vsum-accordion'>
+        <AccordionItem
+          title={t('summarySamplingTitle')}
+          open={accordionOpen.ingestion}
+          onHeadingClick={() => setAccordionOpen((prev) => ({ ...prev, ingestion: !prev.ingestion }))}
+        >
+          <div className='vsum-acc-body'>
+            <div className='vset-fields'>
+              <IntField
+                id='chunkDuration'
+                label={t('settingsChunkDuration')}
+                value={chunkDuration}
+                min={effectiveLimits.chunkDurationMin}
+                max={limits ? effectiveLimits.chunkDurationMax : undefined}
+                helper={
+                  chunkEstimate && videoDuration
+                    ? t('summaryChunkEstimate', { count: chunkEstimate, length: formatDuration(videoDuration) })
+                    : t('settingsChunkDurationHelp')
+                }
+                error={samplingError('chunkDuration')}
+                onChange={setChunkDuration}
+              />
+              <IntField
+                id='sampleFrame'
+                label={t('FramePerChunkLabel')}
+                value={sampleFrame}
+                min={effectiveLimits.samplingFrameMin}
+                max={effectiveLimits.multiFrame}
+                helper={t('settingsSamplingFrameHelp')}
+                error={samplingError('samplingFrame')}
+                onChange={setSampleFrame}
+              />
+              <IntField
+                id='overrideMultiFrame'
+                label={t('settingsFrameOverlap')}
+                value={frameOverlap}
+                min={0}
+                max={effectiveLimits.multiFrame}
+                helper={t('settingsFrameOverlapHelp', { max: effectiveLimits.multiFrame })}
+                error={samplingError('frameOverlap')}
+                onChange={setFrameOverlap}
+              />
+              <div className='vset-readonly'>
+                <span className='cds--label'>{t('settingsMultiFrame')}</span>
+                <b id='overrideOverlap'>
+                  {Number.isFinite(calculatedMultiFrame) ? calculatedMultiFrame : '–'} / {effectiveLimits.multiFrame}
+                </b>
+                <span className='vss-help'>{t('summaryMultiFrameHelp')}</span>
+              </div>
+            </div>
+            <PipelineChoice
+              name='evam-pipeline'
+              legend={t('settingsPipeline')}
+              options={pipelines}
+              value={sampling.evamPipeline}
+              onChange={setSelectedEvamPipeline}
+            />
+          </div>
+        </AccordionItem>
+        {systemConfig?.meta?.defaultAudioModel && (
+          <AccordionItem
+            title={t('settingsAudio')}
+            open={accordionOpen.audio}
+            onHeadingClick={() => setAccordionOpen((prev) => ({ ...prev, audio: !prev.audio }))}
+          >
+            <div className='vsum-acc-body'>
+              <SwitchField
+                id='audiocheckBox'
+                label={t('settingsAudioEnabled')}
+                help={t('settingsAudioEnabledHelp')}
+                checked={audio}
+                onChange={setAudio}
+              />
+              {audio && (
+                <Select
+                  id='audioModelsSelector'
+                  labelText={t('AudioModels')}
+                  helperText={t('AudioModelsInfo')}
+                  value={selectedAudioModel}
+                  onChange={(e) => setSelectedAudioModel(e.target.value)}
+                >
+                  {systemConfig.meta.audioModels.map((option: { display_name: string; model_id: string }) => (
+                    <SelectItem key={option.model_id} text={option.display_name} value={option.model_id} />
+                  ))}
+                </Select>
+              )}
+              {audio && (
+                <SwitchField
+                  id='useAudioSummaryCheckbox'
+                  label={t('settingsAudioFullTranscript')}
+                  help={produceFinalSummary ? t('UseAudioSummaryInfo') : t('AudioSummaryDisabledHint')}
+                  checked={produceFinalSummary ? useAudioSummary : false}
+                  disabled={!produceFinalSummary}
+                  onChange={setUseAudioSummary}
+                />
+              )}
+            </div>
+          </AccordionItem>
+        )}
+        {systemConfig && (
+          <AccordionItem
+            title={
+              <span className='vsum-acc-title'>
+                {t('PromptSettings')}
+                <span className='vlib-count'>
+                  {editedPrompts.length > 0
+                    ? t('summaryPromptsEdited', { count: editedPrompts.length })
+                    : t('summaryPresetDefaults')}
+                </span>
+              </span>
+            }
+            open={accordionOpen.prompts}
+            onHeadingClick={() => setAccordionOpen((prev) => ({ ...prev, prompts: !prev.prompts }))}
+          >
+            <div className='vsum-acc-body'>
+              <PromptInput
+                label={t('FramePrompt')}
+                infoLabel={t('FramePromptInfo')}
+                defaultVal={systemConfig.framePrompt}
+                description={t('FramePromptDescription')}
+                onChange={(newPrompt) => setFramePrompt(newPrompt)}
+                reset={() => systemConfig && setFramePrompt(systemConfig.framePrompt)}
+                opener='FRAME_PROMPT'
+                prompt={framePrompt}
+                editHeading={t('FramePromptEditing')}
+              />
+              <PromptInput
+                label={t('SummaryPrompt')}
+                infoLabel={t('SummaryPromptInfo')}
+                defaultVal={systemConfig.summaryMapPrompt}
+                description={t('SummaryPromptDescription')}
+                onChange={(newPrompt) => setMapPrompt(newPrompt)}
+                reset={() => systemConfig && setMapPrompt(systemConfig.summaryMapPrompt)}
+                opener='MAP_PROMPT'
+                prompt={mapPrompt}
+                editHeading={t('SummaryPromptEditing')}
+              />
+              <PromptInput
+                label={t('SummaryReducePrompt')}
+                infoLabel={t('SummaryReducePromptInfo')}
+                defaultVal={systemConfig.summaryReducePrompt}
+                description={t('SummaryReducePromptDescription')}
+                onChange={(newPrompt) => setReducePrompt(newPrompt)}
+                reset={() => systemConfig && setReducePrompt(systemConfig.summaryReducePrompt)}
+                editHeading={t('SummaryReducePromptEditing')}
+                opener='REDUCE_PROMPT'
+                prompt={reducePrompt}
+              />
+              <PromptInput
+                label={t('SummarySinglePrompt')}
+                infoLabel={t('SummarySinglePromptInfo')}
+                defaultVal={systemConfig.summarySinglePrompt}
+                description={t('SummarySinglePromptDescription')}
+                onChange={(newPrompt) => setSingleReducePrompt(newPrompt)}
+                reset={() => systemConfig && setSingleReducePrompt(systemConfig.summarySinglePrompt)}
+                editHeading={t('SummarySinglePromptEditing')}
+                opener='SINGLE_PROMPT'
+                prompt={singleReducePrompt}
+              />
+            </div>
+          </AccordionItem>
+        )}
+      </Accordion>
+
+      <div className='vsum-final'>
+        <SwitchField
+          id='produceFinalSummaryCheckbox'
+          label={t('settingsFinalSummary')}
+          help={t('settingsFinalSummaryHelp')}
+          checked={produceFinalSummary}
+          onChange={setProduceFinalSummary}
+        />
+        {infoToggletip(t('ProduceFinalSummaryInfo'))}
+      </div>
+    </div>
+  );
+
+  const modelLine = models
+    .filter(
+      (model) =>
+        model.model &&
+        (model.role === 'captioning' ||
+          model.role === 'summarization' ||
+          (model.role === 'detection' && sampling.evamPipeline === EVAMPipelines.OBJECT_DETECTION)),
+    )
+    .map((model) => `${t(`settingsRole_${model.role}`)}: ${model.model}${model.device ? ` (${model.device})` : ''}`);
+
+  const tagList = mergeTagInputs(videoTags, selectedTags);
+
+  const renderReviewStep = () => (
+    <div className='vsum-review'>
+      <div className='vsum-review__video'>
+        <VideoThumb url={safeVideoPreviewUrl} large active={open} />
+        <div className='vsum-review__meta'>
+          <span className='vss-help'>{t('summaryTitle')}</span>
+          <h4>{summaryName}</h4>
+          <span className='vss-help'>
+            {selectedFile ? `${selectedFile.name} · ${formatBytes(selectedFile.size)}` : selectedName}
+            {videoDuration ? ` · ${formatDuration(videoDuration)}` : ''}
+          </span>
+          {tagList.length > 0 && (
+            <div className='vsum-tags'>
+              {tagList.map((tag) => (
+                <span key={tag} className='vlib-count'>
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <dl className='vsum-table'>
+        <div>
+          <dt>{t('summaryReviewChunks')}</dt>
+          <dd>
+            {t('summaryReviewChunksValue', {
+              chunk: chunkDuration,
+              frames: sampleFrame,
+              overlap: frameOverlap,
+            })}
+            {chunkEstimate ? ` → ${t('summaryReviewChunkCount', { count: chunkEstimate })}` : ''}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('settingsPipeline')}</dt>
+          <dd>{pipelineName(sampling.evamPipeline)}</dd>
+        </div>
+        {systemConfig?.meta?.defaultAudioModel && (
+          <div>
+            <dt>{t('settingsAudio')}</dt>
+            <dd>
+              {audio
+                ? `${selectedAudioModel || systemConfig.meta.defaultAudioModel}${
+                    produceFinalSummary && useAudioSummary ? ` · ${t('summaryReviewFullTranscript')}` : ''
+                  }`
+                : t('stateOff')}
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>{t('PromptSettings')}</dt>
+          <dd>
+            {editedPrompts.length > 0
+              ? `${t('summaryPromptsEdited', { count: editedPrompts.length })}: ${editedPrompts.join(', ')}`
+              : t('summaryPresetDefaults')}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('ProduceFinalSummary')}</dt>
+          <dd>{produceFinalSummary ? t('yes') : t('no')}</dd>
+        </div>
+        {modelLine.length > 0 && (
+          <div>
+            <dt>{t('settingsModels')}</dt>
+            <dd>
+              {modelLine.map((line) => (
+                <span key={line} className='vsum-table__line'>
+                  {line}
+                </span>
+              ))}
+            </dd>
+          </div>
+        )}
+      </dl>
+
+      <div className='vsum-callout'>
+        <Time size={16} aria-hidden='true' />
+        <span>
+          {chunkEstimate
+            ? t('summaryReviewCalloutCount', { count: chunkEstimate, frames: chunkEstimate * sampleFrame })
+            : t('summaryReviewCallout')}
+        </span>
+      </div>
+
+      {uploadErrorMessage && (
+        <div className='vsum-error' role='alert'>
+          <strong>{uploadErrorMessage}</strong>
+          {uploadErrorMessage === t('OnlyStreamableMp4')
+            ? streamableHelp
+            : uploadErrorMessage.toLowerCase().includes('batch size') && <div>{t('BatchSizeHelpText')}</div>}
+        </div>
+      )}
+      {uploading && (
+        <ProgressBar value={uploadProgress} helperText={uploadProgress.toFixed(2) + '%'} label={progressText} />
+      )}
+      {processing && <ProgressBar label={progressText} />}
+    </div>
   );
 
   return (
     <>
-      <ModalBody>
-        <CenteredContainer>
-          <TimelineContainer>
-            {timelineSteps.map((label, idx) => {
-              const isActive = step === idx;
-              const isCompleted = step > idx;
-              return (
-                <Fragment key={label}>
-                  <TimelineStep active={isActive} completed={isCompleted}>
-                    <TimelineCircle active={isActive} completed={isCompleted}>
-                      {idx + 1}
-                    </TimelineCircle>
-                    <TimelineLabel active={isActive}>{label}</TimelineLabel>
-                  </TimelineStep>
-                  {idx < timelineSteps.length - 1 && (
-                    <TimelineConnector completed={step > idx} />
-                  )}
-                </Fragment>
-              );
-            })}
-          </TimelineContainer>
-          {step === 0 && (
-            <>
-              {/* Show selected existing video if one is selected */}
-              {selectedExistingVideo && !selectedFile && (
-                <div style={{
-                  background: '#e5f6ff',
-                  border: '2px solid #0072c3',
-                  borderRadius: '8px',
-                  padding: '1.5rem',
-                  textAlign: 'center',
-                  marginBottom: '1rem'
-                }}>
-                  <h3 style={{ fontWeight: 600, fontSize: '1.2rem', marginBottom: '0.5rem', color: '#0072c3' }}>
-                    {t('selectedVideo')}: {selectedExistingVideo.dataStore?.fileName || selectedExistingVideo.name || selectedExistingVideo.videoId}
-                  </h3>
-                  <div style={{ fontSize: '0.9rem', color: '#666', marginBottom: '0.75rem' }}>
-                    {t('uploadedOn')}: {new Date(selectedExistingVideo.createdAt).toLocaleString()}
-                  </div>
-                  <MainButton 
-                    kind="tertiary" 
-                    style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', margin: '0 auto' }}
-                    onClick={() => {
-                      setSelectedExistingVideo(null);
-                      setSummaryName('');
-                      setSelectedTags([]);
-                    }}
-                  >
-                    {t('changeVideo')}
-                  </MainButton>
-                </div>
-              )}
-              
-              {/* Upload new video area - only show when no existing video is selected */}
-              {!selectedExistingVideo && (
-                <DropArea
-                  dragging={dragging}
-                  onClick={() => fileInputRef.current?.click()}
-                  onDragOver={e => {
-                    e.preventDefault();
-                    setDragging(true);
-                  }}
-                  onDragLeave={() => setDragging(false)}
-                  onDrop={e => {
-                    e.preventDefault();
-                    setDragging(false);
-                    handleFileSelect(e.dataTransfer.files);
-                  }}
-                >
-                  {selectedFile ? (
-                    <>
-                      <h3 style={{ fontWeight: 600, fontSize: '1.2rem', marginBottom: '0.5rem' }}>{selectedFile.name}</h3>
-                      <MainButton 
-                        kind="tertiary" 
-                        style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', margin: '0 auto' }}
-                        onClick={(e: MouseEvent<HTMLButtonElement>) => {
-                          e.stopPropagation();
-                          if (videoPreviewUrlRef.current) {
-                            URL.revokeObjectURL(videoPreviewUrlRef.current);
-                            videoPreviewUrlRef.current = null;
-                          }
-                          setVideoPreviewUrl(null);
-                          setSelectedFile(null);
-                          setSummaryName('');
-                          if (fileInputRef.current) {
-                            fileInputRef.current.value = '';
-                            // Open file picker after clearing
-                            setTimeout(() => {
-                              fileInputRef.current?.click();
-                            }, 0);
-                          }
-                        }}
-                      >
-                        {t('changeVideo')}
-                      </MainButton>
-                    </>
-                  ) : (
-                    <>
-                      <div style={{ fontWeight: 500 }}>{t('uploadNew') || 'Upload New Video'}</div>
-                      <div style={{ fontSize: '0.95rem', color: '#666', marginTop: '0.5rem' }}>or drag and drop here</div>
-                    </>
-                  )}
-                  <input
-                    type="file"
-                    accept=".mp4"
-                    style={{ display: 'none' }}
-                    ref={fileInputRef}
-                    onChange={e => handleFileSelect(e.target.files)}
-                  />
-                </DropArea>
-              )}
-
-              {/* Recent videos selector - only show when no file is selected and there are recent videos */}
-              {!selectedFile && recentVideos.length > 0 && (
-                <VideoSelectorContainer>
-                  <VideoSelectorDivider>{t('orSelectExisting')}</VideoSelectorDivider>
-                  <RecentVideosList>
-                    {recentVideos.map((video) => {
-                      const thumbnailUrl = buildSafeAssetVideoUrl(video);
-                      return (
-                        <RecentVideoItem
-                          key={video.videoId}
-                          selected={selectedExistingVideo?.videoId === video.videoId}
-                          onClick={() => handleSelectExistingVideo(video)}
-                        >
-                          {thumbnailUrl && (
-                            <VideoThumbnail
-                              src={thumbnailUrl}
-                              muted
-                              preload="metadata"
-                              onMouseEnter={(e) => (e.currentTarget as HTMLVideoElement).play()}
-                              onMouseLeave={(e) => {
-                                const el = e.currentTarget as HTMLVideoElement;
-                                el.pause();
-                                el.currentTime = 0;
-                              }}
-                            />
-                          )}
-                          <VideoItemInfo>
-                            <VideoItemName title={video.dataStore?.fileName || video.name || video.videoId}>
-                              {video.dataStore?.fileName || video.name || video.videoId}
-                            </VideoItemName>
-                            <VideoItemDate title={new Date(video.createdAt).toLocaleString()}>
-                              {new Date(video.createdAt).toLocaleDateString()}
-                            </VideoItemDate>
-                          </VideoItemInfo>
-                        </RecentVideoItem>
-                      );
-                    })}
-                  </RecentVideosList>
-                </VideoSelectorContainer>
-              )}
-            </>
-          )}
-          {formatError && (
-            formatError === t('OnlyStreamableMp4') ? (
-              <ErrorBox style={{ maxWidth: '800px', width: '100%', margin: '0 auto', textAlign: 'center', border: '2px solid #f5c6cb' }}>
-                <div style={{ fontSize: '1.1rem' }}><strong>{t('OnlyStreamableMp4')}</strong></div>
-                <div style={{ fontSize: '1.0rem', marginTop: '0.5rem' }}>{t('StreamableHelpText')}</div>
-                <CodePara>ffmpeg -i &lt;input mp4 video&gt; -c copy -map 0 -movflags +faststart &lt;output mp4 video&gt;</CodePara>
-              </ErrorBox>
-            ) : (
-              <ErrorBox style={{ maxWidth: '800px', width: '100%', margin: '0 auto', textAlign: 'center', border: '2px solid #f5c6cb' }}>
-                <div><strong>{formatError}</strong></div>
-              </ErrorBox>
-            )
-          )}
-          {step === 1 && (
-            <>
-              <SettingsPanel>
-                {/* Video Name and Tags */}
-                <TextInput
-                  ref={videoLabelRef}
-                  onChange={ev => setSummaryName(ev.currentTarget.value)}
-                  labelText={createLabelWithTooltip(t('summaryTitle'), t('videoSummaryinfo'))}
-                  id='summaryname'
-                  style={{ flex: 1 }}
-                  value={summaryName || ''}
-                />
-                {suggestedTags && suggestedTags.length > 0 && (
-                  <MultiSelect
-                    items={suggestedTags}
-                    itemToString={item => (item ? item : '')}
-                    selectedItems={selectedTags}
-                    onChange={data => {
-                      if (data.selectedItems) {
-                        setSelectedTags(data.selectedItems);
-                      }
-                      shouldKeepTagsMenuOpenRef.current = true;
-                      setTagsMenuOpen(true);
-                    }}
-                    id='availabel-tags-selector'
-                    label={t('availableVideoTags')}
-                    onMenuChange={open => {
-                      if (!open && shouldKeepTagsMenuOpenRef.current) {
-                        shouldKeepTagsMenuOpenRef.current = false;
-                        setTagsMenuOpen(true);
-                        return;
-                      }
-                      shouldKeepTagsMenuOpenRef.current = false;
-                      setTagsMenuOpen(open);
-                    }}
-                    open={tagsMenuOpen}
-                    sortItems={() => suggestedTags}
-                  />
-                )}
-                <TextInput
-                  labelText={createLabelWithTooltip(t('customVideoTags'), t('videoTagsinfo'))}
-                  onChange={ev => SetVideoTags(ev.currentTarget.value)}
-                  id='videoTags'
-                  value={videoTags || ''}
-                />
-                <NumberInput
-                  step={1}
-                  min={2}
-                  value={chunkDuration}
-                  onChange={(_evt, { value }) => setChunkDuration(Number(value))}
-                  label={createLabelWithTooltip(t('ChunkDurationLabel'), t('ChunkDurationInfo'))}
-                  id='chunkDuration'
-                />
-                <NumberInput
-                  step={1}
-                  min={2}
-                  value={sampleFrame}
-                  onChange={(_evt, { value }) => setSampleFrame(Number(value))}
-                  label={createLabelWithTooltip(t('FramePerChunkLabel'), t('FramePerChunkInfo'))}
-                  id='sampleFrame'
-                />
-                <Checkbox
-                  id='produceFinalSummaryCheckbox'
-                  labelText={createLabelWithTooltip(t('ProduceFinalSummary'), t('ProduceFinalSummaryInfo'))}
-                  checked={produceFinalSummary}
-                  onChange={(_, { checked }) => {
-                    setProduceFinalSummary(checked);
-                  }}
-                />
-                {systemConfig && (
-                  <Accordion align="start">
-                    <AccordionItem 
-                      title={t('IngestionSettings')}
-                      open={accordionOpen.ingestion}
-                      onHeadingClick={() => setAccordionOpen(prev => ({ ...prev, ingestion: !prev.ingestion }))}
-                    >
-                      <AccordionFieldGroup>
-                        <NumberInput
-                          id='overrideMultiFrame'
-                          value={frameOverlap}
-                          min={0}
-                          max={systemConfig.multiFrame}
-                          onChange={(_evt, { value }) => frameOverlapChange(Number(value))}
-                          label={createLabelWithTooltip(t('FramesOverlap'), t('FramesOverlapInfo'))}
-                        />
-                        <TextInput
-                          id='overrideOverlap'
-                          type='number'
-                          value={calculatedMultiFrame.toString()}
-                          readOnly
-                          labelText={createLabelWithTooltip(t('MultiFrame'), t('MultiFrameInfo'))}
-                        />
-                        {systemConfig.meta.evamPipelines && (
-                          <Select 
-                            id='evam-pipeline-select' 
-                            labelText={createLabelWithTooltip(t('Chunking Pipeline'), t('ChunkingPipelineInfo'))} 
-                            value={selectedEvamPipeline}
-                            onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {
-                              setSelectedEvamPipeline(event.target.value as EVAMPipelines);
-                            }}
-                          >
-                            {systemConfig.meta.evamPipelines.map((option: { name: string; value: string }) => (
-                              <SelectItem key={option.value} text={option.name} value={option.value} />
-                            ))}
-                          </Select>
-                        )}
-                      </AccordionFieldGroup>
-                    </AccordionItem>
-                    {systemConfig.meta.defaultAudioModel && (
-                      <AccordionItem 
-                        title={t('AudioSettings')}
-                        open={accordionOpen.audio}
-                        onHeadingClick={() => setAccordionOpen(prev => ({ ...prev, audio: !prev.audio }))}
-                      >
-                        <Checkbox
-                          id='audiocheckBox'
-                          labelText={t('UseAudio')}
-                          checked={audio}
-                          onChange={(_, { checked }) => setAudio(checked)}
-                        />
-                        {audio && (
-                          <Select 
-                            id='audioModelsSelector' 
-                            labelText={createLabelWithTooltip(t('AudioModels'), t('AudioModelsInfo'))} 
-                            value={selectedAudioModel}
-                            onChange={(e) => setSelectedAudioModel(e.target.value)}
-                          >
-                            {systemConfig.meta.audioModels.map((option: { display_name: string; model_id: string }) => (
-                              <SelectItem key={option.model_id} text={option.display_name} value={option.model_id} />
-                            ))}
-                          </Select>
-                        )}
-                        {audio && (
-                          <div style={{ marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid var(--cds-border-subtle)' }}>
-                            <Checkbox
-                              id='useAudioSummaryCheckbox'
-                              labelText={createLabelWithTooltip(t('UseAudioSummary'), t('UseAudioSummaryInfo'))}
-                              checked={produceFinalSummary ? useAudioSummary : false}
-                              disabled={!produceFinalSummary}
-                              onChange={(_, { checked }) => setUseAudioSummary(checked)}
-                            />
-                            {!produceFinalSummary && (
-                              <p style={{ fontSize: '0.75rem', color: 'var(--cds-text-helper)', marginTop: '0.25rem', fontStyle: 'italic' }}>
-                                {t('AudioSummaryDisabledHint', { defaultValue: 'Audio transcript summary is not generated when final summary is disabled.' })}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                      </AccordionItem>
-                    )}
-                    <AccordionItem 
-                      title={t('PromptSettings')}
-                      open={accordionOpen.prompts}
-                      onHeadingClick={() => setAccordionOpen(prev => ({ ...prev, prompts: !prev.prompts }))}
-                    >
-                      <PromptInput
-                        label={t('FramePrompt')}
-                        infoLabel={t('FramePromptInfo')}
-                        defaultVal={systemConfig.framePrompt}
-                        description={t('FramePromptDescription')}
-                        onChange={newPrompt => setFramePrompt(newPrompt)}
-                        reset={() => systemConfig && setFramePrompt(systemConfig.framePrompt)}
-                        opener='FRAME_PROMPT'
-                        prompt={framePrompt}
-                        editHeading={t('FramePromptEditing')}
-                      />
-                      <PromptInput
-                        label={t('SummaryPrompt')}
-                        infoLabel={t('SummaryPromptInfo')}
-                        defaultVal={systemConfig.summaryMapPrompt}
-                        description={t('SummaryPromptDescription')}
-                        onChange={newPrompt => setMapPrompt(newPrompt)}
-                        reset={() => systemConfig && setMapPrompt(systemConfig.summaryMapPrompt)}
-                        opener='MAP_PROMPT'
-                        prompt={mapPrompt}
-                        editHeading={t('SummaryPromptEditing')}
-                      />
-                      <PromptInput
-                        label={t('SummaryReducePrompt')}
-                        infoLabel={t('SummaryReducePromptInfo')}
-                        defaultVal={systemConfig.summaryReducePrompt}
-                        description={t('SummaryReducePromptDescription')}
-                        onChange={newPrompt => setReducePrompt(newPrompt)}
-                        reset={() => systemConfig && setReducePrompt(systemConfig.summaryReducePrompt)}
-                        editHeading={t('SummaryReducePromptEditing')}
-                        opener='REDUCE_PROMPT'
-                        prompt={reducePrompt}
-                      />
-                      <PromptInput
-                        label={t('SummarySinglePrompt')}
-                        infoLabel={t('SummarySinglePromptInfo')}
-                        defaultVal={systemConfig.summarySinglePrompt}
-                        description={t('SummarySinglePromptDescription')}
-                        onChange={newPrompt => setSingleReducePrompt(newPrompt)}
-                        reset={() => systemConfig && setSingleReducePrompt(systemConfig.summarySinglePrompt)}
-                        editHeading={t('SummarySinglePromptEditing')}
-                        opener='SINGLE_PROMPT'
-                        prompt={singleReducePrompt}
-                      />
-                    </AccordionItem>
-                  </Accordion>
-                )}
-                <p style={{ marginTop: '1rem' }}>
-                  {t('sampleRate', { frames: sampleFrame, interval: chunkDuration })}
-                </p>
-                {systemConfig && frameOverlap + sampleFrame > systemConfig.multiFrame && (
-                  <WarningBox>
-                    {t('frameOverlapWarning', {
-                      frames: frameOverlap + sampleFrame,
-                      maxFrames: systemConfig.multiFrame,
-                    })}
-                  </WarningBox>
-                )}
-              </SettingsPanel>
-            </>
-          )}
-          {step === 2 && (
-            <>
-              <div style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                minHeight: '300px',
-                textAlign: 'center',
-                gap: '1.5rem',
-                width: '100%'
-              }}>
-                <div style={{
-                  background: '#f4f4f4',
-                  border: '1px solid #e0e0e0',
-                  borderRadius: '8px',
-                  padding: '1.5rem 2rem',
-                  textAlign: 'left',
-                  maxWidth: '600px',
-                  width: '100%'
-                }}>
-                  {/* Video Preview inside the details box */}
-                  {encodedSafeVideoPreviewUrl && (
-                    <VideoPreviewContainer>
-                      <StyledVideoPlayer controls>
-                        <source src={encodedSafeVideoPreviewUrl} type="video/mp4" />
-                        Your browser does not support the video tag.
-                      </StyledVideoPlayer>
-                    </VideoPreviewContainer>
-                  )}
-                  
-                  <div style={{ marginTop: encodedSafeVideoPreviewUrl ? '1rem' : '0' }}>
-                    <div><strong>{t('summaryTitle')}:</strong> {summaryName}</div>
-                    {videoTags && videoTags.trim().length > 0 && (
-                      <div><strong>{t('customVideoTags')}:</strong> {videoTags}</div>
-                    )}
-                    <div><strong>{t('ChunkDurationLabel')}:</strong> {chunkDuration}</div>
-                    <div><strong>{t('FramePerChunkLabel')}:</strong> {sampleFrame}</div>
-                    {systemConfig && (
-                      <>
-                        <div style={{ marginTop: '1rem', fontWeight: 600 }}>{t('IngestionSettings')}</div>
-                        <div><strong>{t('FramesOverlap')}:</strong> {frameOverlap}</div>
-                        <div><strong>{t('MultiFrame')}:</strong> {calculatedMultiFrame}</div>
-                        <div><strong>{t('Chunking Pipeline')}:</strong> {selectedEvamPipeline ?? ''}</div>
-                        {systemConfig.meta.defaultAudioModel && (
-                          <>
-                            <div style={{ marginTop: '1rem', fontWeight: 600 }}>{t('AudioSettings')}</div>
-                            <div><strong>{t('UseAudio')}:</strong> {audio ? t('yes') : t('no')}</div>
-                            <div><strong>{t('AudioModels')}:</strong> {selectedAudioModel || systemConfig.meta.defaultAudioModel}</div>
-                            {audio && <div><strong>{t('UseAudioSummary')}:</strong> {(produceFinalSummary && useAudioSummary) ? t('yes') : t('no')}</div>}
-                          </>
-                        )}
-                            <div><strong>{t('ProduceFinalSummary')}:</strong> {produceFinalSummary ? t('yes') : t('no')}</div>
-                        {(framePrompt !== systemConfig.framePrompt || 
-                          mapPrompt !== systemConfig.summaryMapPrompt || 
-                          reducePrompt !== systemConfig.summaryReducePrompt || 
-                          singleReducePrompt !== systemConfig.summarySinglePrompt) && (
-                          <>
-                            <div style={{ marginTop: '1rem', fontWeight: 600 }}>{t('PromptSettings')} ({t('Modified', 'Modified')})</div>
-                            {framePrompt !== systemConfig.framePrompt && (
-                              <div><strong>{t('FramePrompt')}:</strong> {framePrompt}</div>
-                            )}
-                            {mapPrompt !== systemConfig.summaryMapPrompt && (
-                              <div><strong>{t('SummaryPrompt')}:</strong> {mapPrompt}</div>
-                            )}
-                            {reducePrompt !== systemConfig.summaryReducePrompt && (
-                              <div><strong>{t('SummaryReducePrompt')}:</strong> {reducePrompt}</div>
-                            )}
-                            {singleReducePrompt !== systemConfig.summarySinglePrompt && (
-                              <div><strong>{t('SummarySinglePrompt')}:</strong> {singleReducePrompt}</div>
-                            )}
-                          </>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </div>
-                {uploadErrorMessage && (
-                  <ErrorBox style={{ maxWidth: '800px', width: '100%', margin: '0 auto', textAlign: 'center', border: '2px solid #f5c6cb' }}>
-                    <div style={{ fontSize: '1.1rem' }}><strong>{uploadErrorMessage}</strong></div>
-                    {((uploadErrorMessage === t('OnlyStreamableMp4') && (
-                    <div>
-                      <div style={{ fontSize: '1.0rem', marginTop: '0.5rem' }}>{t('StreamableHelpText')}</div>
-                      <CodePara>ffmpeg -i &lt;input mp4 video&gt; -c copy -map 0 -movflags +faststart &lt;output mp4 video&gt;</CodePara>
-                    </div>
-                    ))) || ((uploadErrorMessage.toLowerCase().includes('batch size') && 
-                      (<div style={{ fontSize: '1.0rem', marginTop: '0.5rem' }}>{t('BatchSizeHelpText')}</div>)
-                    ))}
-                  </ErrorBox>
-                )}
-                {uploading && (
-                  <ProgressBar value={uploadProgress} helperText={uploadProgress.toFixed(2) + '%'} label={progressText} />
-                )}
-                {processing && <ProgressBar label={progressText} />}
-              </div>
-            </>
-          )}
-        </CenteredContainer>
+      <ModalBody className='vsum-body'>
+        <p className='vsum-subtitle'>{t('summaryDialogSubtitle')}</p>
+        <ol className='vsum-steps' aria-label={t('summaryStepsLabel')}>
+          {timelineSteps.map((label, idx) => {
+            const state = step === idx ? 'is-active' : step > idx ? 'is-done' : '';
+            return (
+              <Fragment key={label}>
+                <li className={`vsum-steps__item ${state}`} aria-current={step === idx ? 'step' : undefined}>
+                  <span className='vsum-steps__dot'>{step > idx ? <Checkmark size={14} /> : idx + 1}</span>
+                  <span>{label}</span>
+                </li>
+                {idx < timelineSteps.length - 1 && <li className='vsum-steps__bar' aria-hidden='true' />}
+              </Fragment>
+            );
+          })}
+        </ol>
+        {step === 0 && renderSelectStep()}
+        {step === 1 && renderConfigureStep()}
+        {step === 2 && renderReviewStep()}
       </ModalBody>
-      <StyledModalFooter>
+      <ModalFooter className='vsum-footer'>
         {step === 0 ? (
           <>
             <Button
-              kind="secondary"
+              kind='secondary'
               onClick={() => {
                 void resetForm();
                 if (onClose) {
@@ -1470,39 +1469,61 @@ export default function VideoSummarizeFlow({ onClose }: VideoSummarizeFlowProps)
             >
               {t('cancel')}
             </Button>
-            <Button kind="primary" disabled={!selectedFile && !selectedExistingVideo} onClick={() => setStep(1)}>
-              Next
+            <Button
+              kind='primary'
+              renderIcon={ArrowRight}
+              disabled={!selectedFile && !selectedExistingVideo}
+              onClick={() => setStep(1)}
+            >
+              {t('Next', 'Next')}
             </Button>
           </>
         ) : step === 1 ? (
           <>
-            <Button kind="secondary" onClick={() => {
-              clearErrorState();
-              setStep(0);
-            }}>
-              Back
+            <Button
+              kind='secondary'
+              onClick={() => {
+                clearErrorState();
+                setStep(0);
+              }}
+            >
+              {t('Back', 'Back')}
             </Button>
-            <Button kind="primary" onClick={() => {
-              clearErrorState();
-              setStep(2);
-            }}>
-              Next
+            <Button
+              kind='primary'
+              renderIcon={ArrowRight}
+              disabled={samplingInvalid || !summaryName.trim()}
+              onClick={() => {
+                clearErrorState();
+                setStep(2);
+              }}
+            >
+              {t('Next', 'Next')}
             </Button>
           </>
         ) : (
           <>
-            <Button kind="secondary" disabled={uploading || processing} onClick={() => {
-              clearErrorState();
-              setStep(1);
-            }}>
-              Back
+            <Button
+              kind='secondary'
+              disabled={uploading || processing}
+              onClick={() => {
+                clearErrorState();
+                setStep(1);
+              }}
+            >
+              {t('Back', 'Back')}
             </Button>
-            <Button kind="primary" disabled={uploading || (!selectedFile && !selectedExistingVideo) || uploadError} onClick={triggerSummary}>
-              {uploading ? t('uploadingVideoState') : t('CreateSummary')}
+            <Button
+              kind='primary'
+              renderIcon={MagicWand}
+              disabled={uploading || processing || (!selectedFile && !selectedExistingVideo) || uploadError}
+              onClick={triggerSummary}
+            >
+              {uploading ? t('uploadingVideoState') : t('CreateSummaryStart')}
             </Button>
           </>
         )}
-      </StyledModalFooter>
+      </ModalFooter>
     </>
   );
 }

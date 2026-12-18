@@ -11,8 +11,10 @@ import {
   DataPrepBatchJobStatusRO,
   DataPrepBatchProcessDTO,
   DataPrepBatchSubmitRO,
+  DataPrepMediaUpdateRO,
   DataPrepMinioDTO,
   DataPrepMinioRO,
+  DataPrepResponseRO,
   DataPrepSummaryDTO,
 } from '../models/data-prep.models';
 
@@ -96,6 +98,47 @@ export class DataPrepShimService {
       this.$config.get<number>('search.dataPrepTimeoutMs') ?? 30000;
 
     return this.$http.post<DataPrepBatchSubmitRO>(api, data, { timeout });
+  }
+
+  // Delete a stored video and all of its embeddings (frame and summary text)
+  // from data-prep. Data-prep answers 404 when nothing is stored under the id.
+  deleteMedia(bucketName: string, videoId: string) {
+    const api = this.mediaUrl(bucketName, videoId);
+    const timeout =
+      this.$config.get<number>('search.dataPrepTimeoutMs') ?? 30000;
+
+    return this.$http.delete<DataPrepResponseRO>(api, { timeout }).pipe(
+      tap(() => {
+        this.$emitter.emit(SearchEvents.EMBEDDINGS_UPDATE);
+      }),
+    );
+  }
+
+  // Replace the tags stored on every embedding of a video. Data-prep answers
+  // 404 when the video has no embeddings.
+  updateMediaTags(bucketName: string, videoId: string, tags: string[]) {
+    const api = this.mediaUrl(bucketName, videoId);
+    const timeout =
+      this.$config.get<number>('search.dataPrepTimeoutMs') ?? 30000;
+
+    return this.$http
+      .patch<DataPrepMediaUpdateRO>(api, { tags }, { timeout })
+      .pipe(
+        tap(() => {
+          this.$emitter.emit(SearchEvents.EMBEDDINGS_UPDATE);
+        }),
+      );
+  }
+
+  private mediaUrl(bucketName: string, videoId: string): string {
+    const dataPrepEndpoint: string =
+      this.$config.get<string>('search.dataPrep')!;
+    return [
+      dataPrepEndpoint,
+      'media',
+      encodeURIComponent(bucketName),
+      encodeURIComponent(videoId),
+    ].join('/');
   }
 
   // Poll the status of a previously submitted batch job. When the job reaches a

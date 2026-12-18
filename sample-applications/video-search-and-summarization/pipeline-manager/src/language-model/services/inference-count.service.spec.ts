@@ -3,20 +3,26 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { InferenceCountService } from './inference-count.service';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { AppEvents } from 'src/events/app.events';
 
 describe('InferenceCountService', () => {
   let service: InferenceCountService;
+  let emitter: { emit: jest.Mock };
 
   beforeEach(async () => {
+    emitter = { emit: jest.fn() };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         InferenceCountService,
+        { provide: EventEmitter2, useValue: emitter },
         {
           provide: ConfigService,
           useValue: {
             get: jest.fn((key: string) => {
+              // Env-sourced values can arrive as strings.
               const mockConfig = {
-                'openai.vlmCaptioning.concurrent': 2,
+                'openai.vlmCaptioning.concurrent': '2',
                 'openai.llmSummarization.concurrent': 3,
               };
               return mockConfig[key];
@@ -341,6 +347,77 @@ describe('InferenceCountService', () => {
       service.incrementLlmProcessCount();
       expect(service.getVlmCount()).toBe(1);
       expect(service.getLlmCount()).toBe(2);
+    });
+  });
+
+  describe('slot acquisition', () => {
+    const separate = () => {
+      service.setVlmConfig({ model: 'vlm', ip: 'a' });
+      service.setLlmConfig({ model: 'llm', ip: 'b' });
+    };
+    const shared = () => {
+      service.setVlmConfig({ model: 'same', ip: 'a' });
+      service.setLlmConfig({ model: 'same', ip: 'a' });
+    };
+
+    beforeEach(() => jest.spyOn(console, 'log').mockImplementation());
+    afterEach(() => jest.restoreAllMocks());
+
+    it('tryAcquireLlm takes slots up to the limit and releaseLlm frees them', () => {
+      separate();
+      expect(service.tryAcquireLlm()).toBe(true);
+      expect(service.tryAcquireLlm()).toBe(true);
+      expect(service.tryAcquireLlm()).toBe(true);
+      expect(service.tryAcquireLlm()).toBe(false);
+      expect(service.getLlmCount()).toBe(3);
+
+      service.releaseLlm();
+      expect(service.getLlmCount()).toBe(2);
+      expect(emitter.emit).toHaveBeenCalledWith(
+        AppEvents.INFERENCE_SLOT_RELEASED,
+      );
+    });
+
+    it('compares numerically when the limit comes from a string', () => {
+      service.incrementVlmProcessCount();
+      expect(service.hasVlmSlots()).toBe(true);
+      service.incrementVlmProcessCount();
+      expect(service.hasVlmSlots()).toBe(false);
+    });
+
+    it('emits one release event per freed shared slot', () => {
+      shared();
+      service.tryAcquireLlm();
+      emitter.emit.mockClear();
+
+      service.releaseLlm();
+
+      expect(emitter.emit).toHaveBeenCalledTimes(1);
+      expect(service.getVlmCount()).toBe(0);
+    });
+
+    it('does not emit when nothing was held', () => {
+      service.releaseLlm();
+      service.decrementVlmProcessCount();
+      expect(emitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('makes newer captions yield to a waiting LLM job on a shared model', () => {
+      shared();
+      service.setPendingLlmOrder(100);
+
+      expect(service.shouldVlmYieldToLlm(200)).toBe(true);
+      expect(service.shouldVlmYieldToLlm(100)).toBe(true);
+      expect(service.shouldVlmYieldToLlm(50)).toBe(false);
+
+      service.setPendingLlmOrder(null);
+      expect(service.shouldVlmYieldToLlm(200)).toBe(false);
+    });
+
+    it('never yields when VLM and LLM use separate models', () => {
+      separate();
+      service.setPendingLlmOrder(100);
+      expect(service.shouldVlmYieldToLlm(200)).toBe(false);
     });
   });
 });

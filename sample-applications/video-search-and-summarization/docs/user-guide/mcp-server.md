@@ -23,16 +23,17 @@ All commands below are run from the application root:
 cd sample-applications/video-search-and-summarization
 ```
 
-The MCP server **runs with every VSS deployment**: `source setup.sh <mode>`
-(starts it) and `source setup.sh --stop` (stops it) manage it along with the
+The MCP server **runs with every VSS deployment**: `make deploy-<mode>`
+(starts it) and `make stop` (stops it) manage it along with the
 rest of the stack. It reads the enabled VSS features from Pipeline Manager at
 startup, so no MCP-specific configuration is needed per mode.
 
-1. **Start VSS** (any mode). The MCP server comes up with the stack and the
+1. **Start VSS** after [configuring credentials and models](./get-started.md#set-required-environment-variables) for your mode. The MCP server comes up with the stack and the
    final output shows its URL:
 
    ```bash
-   source setup.sh --search   # or --summary, --dual, --unified
+   make deploy-search   # or deploy-summary, deploy-dual, deploy-unified
+   make health-check
    ```
 
    `HOST_IP` is auto-detected. `VSS_IP` — the VSS gateway host the MCP server
@@ -53,7 +54,7 @@ startup, so no MCP-specific configuration is needed per mode.
 3. **Stop.** Stop the MCP server together with the rest of VSS:
 
    ```bash
-   source setup.sh --stop
+   make stop
    ```
 
 ## Runtime Configuration
@@ -61,7 +62,7 @@ startup, so no MCP-specific configuration is needed per mode.
 | Variable                    | Required          | Default            | Description                                           |
 |-----------------------------|-------------------|--------------------|-------------------------------------------------------|
 | `VSS_IP`                    | No                | `HOST_IP`          | Host of the VSS gateway, reachable by your agent; every VSS URL is built from it. Not asked for when already set |
-| `HOST_IP`                   | No                | auto-detected by `setup.sh` | This host's address; fallback for `VSS_IP` and the host in the MCP URL |
+| `HOST_IP`                   | No                | auto-detected by `make deploy-*` | This host's address; fallback for `VSS_IP` and the host in the MCP URL |
 | `APP_HOST_PORT`             | No                | `12345`            | VSS gateway port                                      |
 | `MCP_HOST`                  | No                | `0.0.0.0`          | Bind address                                          |
 | `MCP_PORT`                  | No                | `8000`             | Listening port (pinned in the VSS stack; not published on the host) |
@@ -73,7 +74,7 @@ startup, so no MCP-specific configuration is needed per mode.
 
 The **Needs** column is the VSS feature a tool requires. `vss_get_deployment_info` reports
 the feature set behind the decision. **live** means search with a frame-embedding index
-(`--search` or `--dual`); unified mode ingests no live cameras.
+(`Search` or `Dual UI`); `Unified UI` mode ingests no live cameras.
 
 | Tool | Needs | Purpose |
 |---|---|---|

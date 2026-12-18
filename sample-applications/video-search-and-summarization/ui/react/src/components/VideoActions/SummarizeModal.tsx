@@ -5,13 +5,17 @@ import { FC } from 'react';
 import styled from 'styled-components';
 import VideoSummarizeFlow from './VideoSummarizeFlow';
 import { useTranslation } from 'react-i18next';
+import { Video } from '../../redux/video/video';
 
 export interface SummarizeModalProps {
   open: boolean;
   onClose: () => void;
+  /** Preselects an existing video, e.g. when started from the Videos page. */
+  initialVideo?: Video | null;
 }
 
-const StyledModal = styled(Modal)`
+/** Dialog shell shared by the New summary and Index Video for Search flows. */
+export const FlowModal = styled(Modal)`
   z-index: 8000 !important;
 
   & .cds--modal-container {
@@ -46,23 +50,40 @@ const StyledModal = styled(Modal)`
     mask-image: none;
   }
 
+  /*
+   * A passive modal wraps the flow's own ModalBody and ModalFooter in a second
+   * scrolling .cds--modal-content. Keep that wrapper fixed so the flow's
+   * ModalBody is the only scroll area and the footer stays pinned.
+   */
+  & .cds--modal-container > .cds--modal-content {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+    overflow: hidden;
+  }
+
+  & .cds--modal-container > .cds--modal-content > .cds--modal-content {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow-y: auto;
+  }
+
+  & .cds--modal-container > .cds--modal-content > .cds--modal-footer {
+    flex: none;
+  }
+
   & .cds--modal-scroll-content > *:last-child {
     margin-block-end: 0;
   }
 `;
 
-const SummarizeModal: FC<SummarizeModalProps> = ({ open, onClose }) => {
+const SummarizeModal: FC<SummarizeModalProps> = ({ open, onClose, initialVideo }) => {
   const { t } = useTranslation();
 
   return (
-    <StyledModal
-      open={open}
-      onRequestClose={onClose}
-      modalHeading={t('SummarizeVideo')}
-      passiveModal={true}
-    >
-      <VideoSummarizeFlow onClose={onClose} />
-    </StyledModal>
+    <FlowModal open={open} onRequestClose={onClose} modalHeading={t('newSummaryTitle')} passiveModal={true} size='lg'>
+      <VideoSummarizeFlow onClose={onClose} initialVideo={initialVideo} open={open} />
+    </FlowModal>
   );
 };
 

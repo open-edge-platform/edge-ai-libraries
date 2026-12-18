@@ -1,8 +1,14 @@
 .chunks-wrapper {
-  margin-top: 2rem;
+  margin-top: 1rem;
   width: 100%;
-  border: 1px solid var(--color-gray-4);
-  padding: 1rem 1rem;
+  border: 1px solid var(--oep-border);
+  border-radius: var(--oep-radius);
+  background-color: var(--oep-background);
+  box-shadow: var(--oep-shadow-sm);
+  padding: 1.5rem;
+  > h3 {
+    font-size: 1.125rem;
+  }
   .chunks-container {
     display: flex;
     flex-flow: row nowrap;
@@ -76,6 +82,32 @@
           & > *:not(:last-child) {
             margin-right: 0.5rem;
           }
+
+          /* Info-only icons: focusable so keyboard users get the tooltip. */
+          .chunk-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0.25rem;
+            border: 0;
+            border-radius: var(--oep-radius-sm);
+            background: none;
+            color: inherit;
+            cursor: default;
+
+            &.is-muted svg {
+              opacity: 0.35;
+            }
+
+            &:focus-visible {
+              outline: 2px solid var(--oep-focus);
+              outline-offset: 1px;
+            }
+          }
+
+          .chunk-action.cds--btn--sm {
+            min-height: 2rem;
+          }
         }
         .chunk-duration {
           display: flex;
@@ -90,7 +122,7 @@
         flex-flow: row nowrap;
         .frame {
           width: 4rem;
-          background-color: #fff;
+          background-color: var(--oep-background);
           overflow: hidden;
           transition: all 0.5s;
 

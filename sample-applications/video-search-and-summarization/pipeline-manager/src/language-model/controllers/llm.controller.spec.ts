@@ -18,6 +18,7 @@ describe('LlmController', () => {
       setHeader: jest.fn().mockReturnThis(),
       status: jest.fn().mockReturnThis(),
       send: jest.fn().mockReturnThis(),
+      json: jest.fn().mockReturnThis(),
       write: jest.fn().mockReturnThis(),
       end: jest.fn().mockReturnThis(),
     };
@@ -127,7 +128,9 @@ describe('LlmController', () => {
 
       // Assert
       expect(response.status).toHaveBeenCalledWith(500);
-      expect(response.send).toHaveBeenCalledWith(testError.message);
+      expect(response.json).toHaveBeenCalledWith({
+        message: 'Internal server error',
+      });
     });
 
     it('should handle exceptions thrown during processing', async () => {
@@ -144,7 +147,9 @@ describe('LlmController', () => {
 
       // Assert
       expect(response.status).toHaveBeenCalledWith(500);
-      expect(response.send).toHaveBeenCalledWith(testError);
+      expect(response.json).toHaveBeenCalledWith({
+        message: 'Internal server error',
+      });
     });
 
     it('should handle empty text array input', async () => {

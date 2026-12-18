@@ -15,9 +15,13 @@ import { SearchQuery, SearchQueryStatus } from '../../redux/search/search';
 const SidebarItemWrapper = styled.div`
   display: flex;
   flex-flow: row nowrap;
-  background-color: #fff;
+  position: relative;
+  min-height: 2.25rem;
+  margin-bottom: 2px;
+  background-color: transparent;
+  font-size: 0.875rem;
 
-  padding: 0 1rem;
+  padding: 0 0.5rem 0 0.75rem;
   cursor: pointer;
   transition:
     background-color 0.3s,
@@ -26,7 +30,7 @@ const SidebarItemWrapper = styled.div`
   align-items: center;
   justify-content: space-between;
 
-  border-radius: 0;
+  border-radius: var(--oep-radius-sm);
   border-right: 4px solid transparent;
 
   /* Checkbox, spinner and delete button keep their intrinsic size; only the
@@ -44,55 +48,77 @@ const SidebarItemWrapper = styled.div`
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
+    /* The sidebar inherits line-height: 1, which clips descenders (g, y, p). */
+    line-height: 1.25;
   }
 
+  .query-thumb {
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-right: 0.5rem;
+    border-radius: var(--oep-radius-sm);
+    border: 1px solid var(--oep-border);
+    object-fit: cover;
+  }
+
+  /* The query text is the row's keyboard target; a click anywhere on the row opens it too. */
   .text-container {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--oep-focus);
+      outline-offset: 2px;
+      border-radius: 2px;
+    }
   }
 
   .refresh-meta {
     font-size: 0.75rem;
-    color: #6f6f6f;
+    color: var(--oep-muted-foreground);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .refresh-meta.error-meta {
-    color: #da1e28;
+    color: var(--oep-error);
   }
 
-  &.unread {
-    border-color: #0f62fe;
-    background-color: #edf5ff;
-    
-    .text-container {
-      color: #0f62fe;
-      font-weight: 500;
-    }
-    
-    &::before {
-      content: "● ";
-      color: #0f62fe;
-      font-weight: bold;
-      margin-right: 4px;
-    }
+  /* New results: bold text and a dot, but no background, so only the open query looks selected. */
+  &.unread .text-container {
+    font-weight: 600;
+    color: var(--oep-foreground);
+  }
+
+  .unread-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-left: 0.5rem;
+    border-radius: 50%;
+    background: var(--oep-primary);
   }
 
   &.error {
-    /* border-color: #da1e28; */
-    background-color: #fdf2f2;
-    
+    /* border-color: var(--oep-error); */
+    background-color: var(--oep-error-tint);
+
     .text-container {
-      color: #da1e28;
+      color: var(--oep-error);
       font-weight: 500;
     }
-    
+
     &::before {
-      content: "⚠ ";
-      color: #da1e28;
+      content: '⚠ ';
+      color: var(--oep-error);
       font-weight: bold;
       margin-right: 4px;
     }
@@ -100,7 +126,7 @@ const SidebarItemWrapper = styled.div`
 
   &.running {
     .text-container {
-      color: #0f62fe;
+      color: var(--oep-primary);
     }
   }
 
@@ -111,10 +137,30 @@ const SidebarItemWrapper = styled.div`
     margin-left: 0.5rem;
   }
 
-  &.selected,
   &:hover {
-    border-radius: 0.25rem;
-    background-color: var(--color-active);
+    background-color: var(--oep-sidebar-accent);
+  }
+
+  &.selected {
+    background-color: var(--oep-background);
+    font-weight: 600;
+    box-shadow: var(--oep-shadow-sm);
+  }
+
+  &.selected::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0.5rem;
+    bottom: 0.5rem;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--oep-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: -2px;
   }
 `;
 
@@ -172,7 +218,7 @@ export const SearchSidebarItem: FC<SearchSidebarItemProps> = ({ item, selected, 
   const handleDeleteConfirm = async () => {
     setShowDeleteModal(false);
     try {
-      dispatch(SearchRemove(item.queryId));
+      await dispatch(SearchRemove(item.queryId)).unwrap();
       notify(t('queryDeleteSuccess'), NotificationSeverity.SUCCESS);
     } catch {
       notify(t('queryDeleteFailure'), NotificationSeverity.ERROR);
@@ -206,13 +252,18 @@ export const SearchSidebarItem: FC<SearchSidebarItemProps> = ({ item, selected, 
           id={`${item.queryId}-sync`}
         />
 
+        {item.image && <img className='query-thumb' src={item.image} alt='' data-testid='query-thumb' />}
+
         <span className='query-body'>
-          <span
+          <button
+            type='button'
             className='text-container'
             title={hasError && item.errorMessage ? item.errorMessage : displayLabel}
+            aria-current={selected ? 'page' : undefined}
+            aria-describedby={isUnread ? `${item.queryId}-unread` : undefined}
           >
             {displayLabel}
-          </span>
+          </button>
 
           {hasError && item.errorMessage && (
             <span className='refresh-meta error-meta' title={item.errorMessage}>
@@ -226,6 +277,10 @@ export const SearchSidebarItem: FC<SearchSidebarItemProps> = ({ item, selected, 
             </span>
           )}
         </span>
+
+        {isUnread && !isRunning && (
+          <span className='unread-dot' id={`${item.queryId}-unread`} role='img' aria-label={t('searchNewResults')} />
+        )}
 
         {isRunning && (
           <span className='running-indicator' data-testid={`search-running-${item.queryId}`}>

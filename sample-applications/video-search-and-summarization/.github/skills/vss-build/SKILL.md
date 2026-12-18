@@ -54,7 +54,7 @@ running it.
 
 | Command | Builds |
 |---|---|
-| `make build` | Application services: `pipeline-manager`, `vss-ui`, `video-search` (from `search-ms/`), `video-ingestion` |
+| `make build` | Application images: `pipeline-manager`, `vss-ui`, `video-search` (from `search-ms/`), `video-ingestion`, `vss-mcp-server` |
 | `make build-deps` | Dependency microservices: `multimodal-dataprep`, `multimodal-embedding-serving`, and `vector-retriever-vdms` + `vector-retriever-milvus` (one image per backend) |
 | `make push` | Push every app **and** dependency image to the configured registry |
 | `make list` | Print the resolved tag, registry prefix, and the exact image names - use it to confirm config before building |
@@ -65,10 +65,9 @@ Run `make build-deps` the first time, or when those upstream microservices
 changed; otherwise plain `make build` is enough for day-to-day app changes.
 Order between the two does not matter - they are independent.
 
-The `make deploy-*` targets already declare `build build-deps` as prerequisites,
-so a deploy through [`vss-deploy`](../vss-deploy/SKILL.md)'s Makefile path
-rebuilds first; a separate build is only needed when you want images without
-deploying.
+Deployment uses existing images or pulls them. It does not rebuild local
+changes. Run `make build` first and use the same image prefix and tag for
+deployment. Avoid `PULL_ALWAYS=true` for local-only images.
 
 ## Controls (registry, tag, proxy, copyleft)
 
@@ -79,7 +78,8 @@ deploying.
 | `REGISTRY` | the whole prefix at once; overrides the two above | `$(REGISTRY_URL)$(PROJECT_NAME)` |
 | `TAG` | image tag | `.env` value, else `latest` |
 | `http_proxy` / `https_proxy` / `no_proxy` | passed through as Docker `--build-arg`s; omitted entirely when unset | inherited |
-| `ADD_COPYLEFT_SOURCES=true` | builds with `--build-arg COPYLEFT_SOURCES=true` | unset |
+| `ADD_COPYLEFT_SOURCES=true` | Passes `COPYLEFT_SOURCES=true` to direct builds and `--copyleft` to vector retriever. The upstream DataPrep script has no equivalent switch. | unset |
+| `NO_CACHE=true` | Adds `--no-cache` to direct Docker builds, not upstream scripts | unset |
 
 Every image is named `<REGISTRY_URL><PROJECT_NAME>/<service>:<TAG>`.
 
@@ -87,10 +87,10 @@ Every image is named `<REGISTRY_URL><PROJECT_NAME>/<service>:<TAG>`.
 
 1. `make build TAG=dev REGISTRY_URL=...` - command-line variables win over everything.
 2. Exported shell variables (`export TAG=dev`).
-3. `.env` at the app root, which the Makefile reads at parse time. It is
-   **auto-created from `.env.example`** on the first `make build` / `build-deps` /
-   `push`, so with no overrides you get the shipped `intel/` prefix - **not**
-   bare local names.
+3. Non-empty values read by `scripts/env.sh` at recipe execution time. The
+   default `.env` is created from `.env.example` if missing. It supplies the
+   `intel/` prefix. A custom `ENV_FILE` must already exist.
+4. Built-in defaults (empty prefix and `latest` if not configured).
 
 To build genuinely un-prefixed local images, clear the prefix explicitly:
 
@@ -98,7 +98,7 @@ To build genuinely un-prefixed local images, clear the prefix explicitly:
 make build REGISTRY_URL= PROJECT_NAME=      # → pipeline-manager:latest, …
 ```
 
-Build and deploy must agree: `setup.sh` composes `REGISTRY` from
+Build and deploy must agree: `scripts/env.sh` composes `REGISTRY` from
 `REGISTRY_URL`/`PROJECT_NAME` the same way, so Compose only finds your images if
 the prefix and `TAG` match what you built. See
 [`vss-deploy/vss.config`](../vss-deploy/vss.config) (`REGISTRY_URL`, `TAG`) and keep
@@ -125,7 +125,7 @@ not need this.
 ```bash
 # Local app rebuild, then deploy:
 make build
-#   ! export VSS_CREDENTIALS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/vss/vss.credentials" && ./.github/skills/vss-deploy/scripts/gen-secrets.sh && source .github/skills/vss-deploy/vss.config && source "$VSS_CREDENTIALS_FILE" && source setup.sh --summary
+#   source .github/skills/vss-deploy/vss.config && make deploy-summary
 
 # First-time / dependency refresh:
 make build-deps && make build
@@ -146,8 +146,8 @@ make build-deps build ADD_COPYLEFT_SOURCES=true TAG=compliance-2026-07
   `REGISTRY`. It skips images that are not present locally, so build first.
 - Behind a corporate proxy, export `http_proxy`/`https_proxy`/`no_proxy` before
   building so they reach the image builds as build args.
-- `make clean` only removes the four application images; dependency images stay.
-- After building locally, deploy with [`vss-deploy`](../vss-deploy/SKILL.md); `setup.sh`
+- `make clean` only removes the five application images; dependency images stay.
+- After building locally, deploy with [`vss-deploy`](../vss-deploy/SKILL.md); `make deploy-*`
   uses the images you just built (match `TAG`/`REGISTRY_URL`).
 
 ## Verify

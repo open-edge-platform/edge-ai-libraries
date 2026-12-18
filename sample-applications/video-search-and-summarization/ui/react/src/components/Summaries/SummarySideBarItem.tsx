@@ -4,7 +4,7 @@ import { SyntheticEvent, useState, type FC } from 'react';
 import styled from 'styled-components';
 
 import { UISummaryState } from '../../redux/summary/summary.ts';
-import { IconButton } from '@carbon/react';
+import { IconButton, InlineLoading } from '@carbon/react';
 import { TrashCan } from '@carbon/icons-react';
 import { useTranslation } from 'react-i18next';
 import PopupModal from '../PopupModal/PopupModal.tsx';
@@ -15,9 +15,13 @@ import { SummaryRemove } from '../../redux/summary/summarySlice.ts';
 const SidebarWrapper = styled.div`
   display: flex;
   flex-flow: row nowrap;
-  background-color: #fff;
+  position: relative;
+  min-height: 2.25rem;
+  margin-bottom: 2px;
+  background-color: transparent;
+  font-size: 0.875rem;
 
-  padding: 0 1rem;
+  padding: 0 0.5rem 0 0.75rem;
   cursor: pointer;
   transition:
     background-color 0.3s,
@@ -26,21 +30,74 @@ const SidebarWrapper = styled.div`
   align-items: center;
   justify-content: space-between;
 
-  border-radius: 0;
+  border-radius: var(--oep-radius-sm);
 
-  &.selected,
   &:hover {
-    border-radius: 0.25rem;
-    background-color: var(--color-active);
+    background-color: var(--oep-sidebar-accent);
   }
+
+  &.selected {
+    background-color: var(--oep-background);
+    font-weight: 600;
+    box-shadow: var(--oep-shadow-sm);
+  }
+
+  &.selected::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0.5rem;
+    bottom: 0.5rem;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--oep-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: -2px;
+  }
+  /* The title is the row's keyboard target; a click anywhere on the row opens it too. */
   .text-container {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
+    white-space: nowrap;
     text-overflow: ellipsis;
+    padding: 0.5rem 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--oep-focus);
+      outline-offset: 2px;
+      border-radius: 2px;
+    }
+  }
+
+  &.running .text-container {
+    color: var(--oep-primary);
+  }
+
+  .running-indicator {
+    display: inline-flex;
+    flex: 0 0 auto;
+    margin-left: 0.5rem;
+
+    .cds--inline-loading {
+      min-height: auto;
+    }
   }
 `;
 
 interface SidebarItemWithSelect extends UISummaryState {
   selected: boolean;
+  /** Chunking, captioning or the final summary is still running. */
+  running?: boolean;
 }
 
 export interface SummarySideBarItemProps {
@@ -63,7 +120,7 @@ export const SummarySideBarItem: FC<SummarySideBarItemProps> = ({ item, onClick 
   const handleDeleteConfirm = async () => {
     setShowDeleteModal(false);
     try {
-      dispatch(SummaryRemove(item.stateId));
+      await dispatch(SummaryRemove(item.stateId)).unwrap();
       notify(t('summaryDeleteSuccess'), NotificationSeverity.SUCCESS);
     } catch {
       notify(t('summaryDeleteFailed'), NotificationSeverity.ERROR);
@@ -82,11 +139,22 @@ export const SummarySideBarItem: FC<SummarySideBarItemProps> = ({ item, onClick 
             onClick();
           }
         }}
-        className={item.selected ? 'selected' : ''}
+        className={(item.selected ? 'selected ' : '') + (item.running ? 'running' : '')}
+        data-testid={`summary-item-${item.stateId}`}
       >
-        <span className='text-container' title={item.title}>
+        <button
+          type='button'
+          className='text-container'
+          title={item.title}
+          aria-current={item.selected ? 'page' : undefined}
+        >
           {item.title}
-        </span>
+        </button>
+        {item.running && (
+          <span className='running-indicator' data-testid={`summary-running-${item.stateId}`}>
+            <InlineLoading status='active' description='' aria-label={t('summaryRunning')} />
+          </span>
+        )}
         <IconButton align='left' kind='ghost' onClick={handleDeleteClick} label={t('deleteSummaryLabel')}>
           <TrashCan />
         </IconButton>

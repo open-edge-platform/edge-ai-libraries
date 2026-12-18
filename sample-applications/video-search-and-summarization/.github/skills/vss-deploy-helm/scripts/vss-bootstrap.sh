@@ -43,7 +43,7 @@ log() { printf '[vss-bootstrap] %s\n' "$*" >&2; }
 # A directory is a VSS app root when it carries the app's unmistakable markers.
 is_vss_root() {
   local d="$1"
-  [ -n "$d" ] && [ -f "$d/setup.sh" ] \
+  [ -n "$d" ] && [ -f "$d/Makefile" ] \
     && [ -d "$d/docker" ] && [ -d "$d/pipeline-manager" ]
 }
 

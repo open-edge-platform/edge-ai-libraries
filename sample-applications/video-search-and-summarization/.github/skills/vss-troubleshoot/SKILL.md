@@ -1,11 +1,11 @@
 ---
 name: vss-troubleshoot
-description: Diagnose a running or failing video-search-and-summarization deployment. Probes Pipeline Manager health and feature/config endpoints to detect whether the backend is up and which mode is live, then runs structured cross-service triage grounded in setup.sh, Docker Compose files, health routes, and OVMS config. Use when users say "is vss up", "what mode is running", "check vss health", "debug vss", "VSS isn't working", "OVMS won't start", "no summary appears", "search returns nothing", containers are crash-looping, healthchecks fail, or ports are conflicting in the VSS sample app.
+description: Diagnose a running or failing video-search-and-summarization deployment. Probes Pipeline Manager health and feature/config endpoints to detect whether the backend is up and which mode is live, then runs structured cross-service triage grounded in scripts/deploy.sh, Docker Compose files, health routes, and OVMS config. Use when users say "is vss up", "what mode is running", "check vss health", "debug vss", "VSS isn't working", "OVMS won't start", "no summary appears", "search returns nothing", containers are crash-looping, healthchecks fail, or ports are conflicting in the VSS sample app.
 ---
 
 # VSS Troubleshoot
 
-Use this skill to diagnose a broken Video Search & Summarization deployment without guessing. The app is started with `source setup.sh --summary`, `--search`, `--summary --search`/`--dual`, or `--summary-and-search`/`--unified`; stopped with `source setup.sh --down`; user data reset with `source setup.sh --clean-data`.
+Use this skill to diagnose a broken Video Search & Summarization deployment without guessing. The app is started with `make deploy-summary`, `make deploy-search`, `make deploy-dual`, or `make deploy-unified`; stopped with `make stop`; user data reset with `make clean-data`.
 
 ## Environment setup (run first)
 
@@ -46,7 +46,7 @@ It prints Docker Compose/container status, tails recent logs, curls key health e
 If Docker Compose cannot resolve services, run from the app root and compare with setup's own generated config:
 
 ```bash
-source setup.sh --summary config     # or --search config / --summary-and-search config
+make config-summary     # or make config-search / make config-unified
 ```
 
 ## Quick health & mode check
@@ -89,24 +89,24 @@ Why: Compose `depends_on` gates many services on health. For example, summary mo
 
 Actions:
 - Read the first failing dependency's logs from `triage.sh`; later services often fail only because they waited for it.
-- Verify required environment variables from `setup.sh`: MinIO, Postgres, RabbitMQ credentials; `VLM_MODEL_NAME`, `ASR_MODEL`, `OD_MODEL_NAME` for summary; `MULTIMODAL_EMBEDDING_MODEL` for search; `TEXT_EMBEDDING_MODEL` for unified mode; `DATAPREP_DETECTION_MODEL` for search/dual unless `ENABLE_OBJECT_DETECTION=false`.
-- If containers start but app state is corrupt, only then consider `source setup.sh --clean-data` (this deletes Docker volumes listed by setup, including MinIO/Postgres/VDMS/data-prep data).
+- Verify required environment variables from `Makefile`: MinIO, Postgres, RabbitMQ credentials; `VLM_MODEL_NAME`, `ASR_MODEL`, `OD_MODEL_NAME` for summary; `MULTIMODAL_EMBEDDING_MODEL` for search; `TEXT_EMBEDDING_MODEL` for unified mode; `DATAPREP_DETECTION_MODEL` for search/dual unless `ENABLE_OBJECT_DETECTION=false`.
+- If containers start but app state is corrupt, only then consider `make clean-data` (this deletes Docker volumes listed by setup, including MinIO/Postgres/VDMS/data-prep data).
 
 ### 2. Port conflict or UI unreachable
 
-Default host ports from `setup.sh`/Compose:
+Default host ports from `Makefile`/Compose:
 - UI/nginx `12345`; pipeline-manager `3001`; search-ms `7890`
 - OVMS REST/gRPC `8300`/`9300`; vLLM `8200`; EVAM `8090`; audio `8999`
 - RabbitMQ AMQP/management/MQTT `5672`/`15672`/`1883`
 - MinIO API/console `4001`/`4002`; Postgres `5432`; VDMS `55555`; multimodal-dataprep `6016`; vector-retriever `6008`; embedding service `9777`; telemetry `9273`
-- Model-download REST `8640` is loopback-only and transient while `setup.sh`
+- Model-download REST `8640` is loopback-only and transient while `Makefile`
   downloads missing summary-path models; it should not remain running afterward.
 
 Why: Compose publishes these host ports. If another process owns one, the container may fail to bind or the UI may talk to the wrong service.
 
 Actions:
 - Use the port section in `triage.sh` to identify listeners.
-- Stop the conflicting process or override the corresponding environment variable before rerunning `source setup.sh ...`.
+- Stop the conflicting process or override the corresponding environment variable before rerunning `make deploy-*`.
 - Curl `http://localhost:3001/health` for `pipeline-manager` and `http://localhost:7890/health` for `video-search` when applicable.
 
 ### 3. OVMS will not start or final summary is stuck
@@ -132,7 +132,7 @@ Likely fixes:
 
 The model-download container runs before Compose only when an OD artifact or an
 OVMS VLM/split LLM artifact is missing. Inspect the error's
-`ov_models/model-download-*.log`, or `docker logs vss-model-download` while the
+`ov_models/model-download-*.log`, or use the `docker logs -f` command printed by deployment while the
 job is still running. Verify `MODEL_DOWNLOAD_IMAGE`, proxy settings, optional
 Hugging Face token, selected model/device/precision, free disk space, and that
 `MODEL_DOWNLOAD_HOST_PORT` (default `8640`) is available. Increase
@@ -165,9 +165,9 @@ Check `video-ingestion` health (`http://localhost:8090/pipelines`) and logs, the
 Why: summary ingestion uses DLStreamer Pipeline Server/EVAM to process video, publishes over RabbitMQ MQTT port `1883`, and stores media through MinIO. If any of those fail, no chunks reach downstream summarization.
 
 Actions:
-- Confirm `OD_MODEL_NAME` is a generic YOLO id supported by the model-download
-  Ultralytics plugin and that the IR exists under
-  `ov_models/object-detection/ultralytics/public/<model>/FP32/`.
+- Confirm `OD_MODEL_NAME` is a Hugging Face `OpenVINO/<repo>` detection model
+  and that its IR (`.xml` + `.bin`) exists under
+  `ov_models/object-detection/huggingface/<OpenVINO_repo>/`.
 - Check GPU/device visibility if `EVAM_DEVICE` or detection uses accelerators.
 - Verify RabbitMQ credentials match `RABBITMQ_USER`/`RABBITMQ_PASSWORD` and MinIO credentials match `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`.
 
@@ -189,7 +189,7 @@ Check `video-search` (`http://localhost:7890/health`), `multimodal-dataprep` (`/
 Why: search requires embeddings generated by `multimodal-dataprep`, stored in the active vector database under `VS_INDEX_NAME` (`video_frame_embeddings` for search, `video_summary_embeddings` for unified). `video-search` does not query the vector DB itself — it delegates all similarity search to `vector-retriever`, which embeds the query via `multimodal-embedding-serving` and reads the vector DB, then `video-search` aggregates the returned frames into ranked videos.
 
 Actions:
-- If `MULTIMODAL_EMBEDDING_MODEL` or `TEXT_EMBEDDING_MODEL` changed, old vectors may have incompatible dimensions. Re-ingest, or reset data with `source setup.sh --clean-data` and rerun the correct setup mode.
+- If `MULTIMODAL_EMBEDDING_MODEL` or `TEXT_EMBEDDING_MODEL` changed, old vectors may have incompatible dimensions. Re-ingest, or reset data with `make clean-data` and rerun the correct setup mode.
 - Confirm the `vector-retriever` container is healthy and matches the backend: `vector-retriever-vdms` for VDMS, `vector-retriever-milvus` for Milvus (selected by `VECTORDB_BACKEND`). A mismatch, or a metric/index mismatch (`VDB_METRIC_TYPE`/`VDB_INDEX_TYPE`) between `multimodal-dataprep` and `vector-retriever`, yields empty results.
 - Check `vector-retriever` logs for the embedding call to `multimodal-embedding-serving` and the vector-DB read; check `video-search` logs for the delegation call to `http://vector-retriever:8000/query`.
 - Check accuracy settings: model dimensionality, `FRAME_INTERVAL`, `ENABLE_OBJECT_DETECTION`, and video diversity affect result quality.
@@ -198,7 +198,7 @@ Actions:
 ### 9. A live RTSP camera will not ingest
 
 First decide whether the feature is even deployed. The **Live Streams** button
-is absent in `--summary` (no dataprep) and `--unified` (text-only embedding
+is absent in `make deploy-summary` (no dataprep) and `make deploy-unified` (text-only embedding
 model). If `curl -s "$HOST/manager/streams"` returns `503` with "no dataprep
 endpoint is configured", that is the deployment mode, not a bug.
 
@@ -242,10 +242,11 @@ the suspect - the server only polls while a client has emitted
 
 The Compose files do not define application log files; use Docker stdout/stderr
 via `docker logs` or `triage.sh`. Important persistent locations are Docker
-volumes `docker_minio_data`, `docker_pg_data`, `docker_vdms-db`,
-`docker_audio_analyzer_data`, `docker_data-prep`, `docker_collector_signals`;
+volumes `vss_minio_data`, `vss_pg_data`, `vss_vdms-db`,
+`vss_audio_analyzer_data`, and `vss_data-prep` (replace `vss_` with the
+selected project prefix for custom deployments);
 the host-backed OVMS repository at `ov_models/ovms/`; object detection models
-under `ov_models/object-detection/ultralytics/public/`; and failed setup logs at
+under `ov_models/object-detection/`; and failed setup logs at
 `ov_models/model-download-*.log`.
 
 See `references/common-failures.md` for a compact symptom/cause/fix table.

@@ -30,12 +30,12 @@ const Overlay = styled.div`
 
 const Spotlight = styled.div<{ $top: number; $left: number; $width: number; $height: number }>`
   position: fixed;
-  top: ${props => props.$top}px;
-  left: ${props => props.$left}px;
-  width: ${props => props.$width}px;
-  height: ${props => props.$height}px;
+  top: ${(props) => props.$top}px;
+  left: ${(props) => props.$left}px;
+  width: ${(props) => props.$width}px;
+  height: ${(props) => props.$height}px;
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.5);
-  border-radius: 4px;
+  border-radius: var(--oep-radius-sm);
   z-index: 9999;
   pointer-events: none;
   transition: all 0.3s ease;
@@ -44,16 +44,16 @@ const Spotlight = styled.div<{ $top: number; $left: number; $width: number; $hei
 const Tooltip = styled.div<{ $top: number; $left: number; $placement: string }>`
   position: fixed;
   background: white;
-  border-radius: 8px;
+  border-radius: var(--oep-radius);
   padding: 1.5rem;
   max-width: 400px;
   min-width: 320px;
   z-index: 10000;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--oep-shadow-md);
   pointer-events: auto;
   box-sizing: border-box;
-  
-  ${props => {
+
+  ${(props) => {
     switch (props.$placement) {
       case 'bottom':
         return `
@@ -99,7 +99,7 @@ const TooltipContent = styled.p`
   margin: 0 0 1.25rem 0;
   font-size: 1rem;
   line-height: 1.5;
-  color: #333;
+  color: var(--oep-foreground);
 `;
 
 const TooltipFooter = styled.div`
@@ -111,7 +111,7 @@ const TooltipFooter = styled.div`
 
 const StepIndicator = styled.span`
   font-size: 0.875rem;
-  color: #666;
+  color: var(--oep-muted-foreground);
   text-align: center;
 `;
 
@@ -121,7 +121,7 @@ const ButtonGroup = styled.div`
   gap: 0.5rem;
   justify-content: center;
   width: 100%;
-  
+
   button {
     flex: 0 1 auto;
     white-space: nowrap;
@@ -163,22 +163,22 @@ export const OnboardingTour: FC<OnboardingTourProps> = ({ steps, onComplete, isA
   const getTooltipPosition = () => {
     const padding = 20;
     const tooltipWidth = 400; // max-width of tooltip
-    
+
     switch (placement) {
       case 'bottom':
         // Calculate position to ensure tooltip doesn't go off-screen
         let leftPos = targetRect.left + targetRect.width / 2;
-        
+
         // Shift left if tooltip would be cropped on the right side
         if (leftPos + tooltipWidth / 2 > window.innerWidth - padding) {
           leftPos = window.innerWidth - tooltipWidth / 2 - padding;
         }
-        
+
         // Shift right if tooltip would be cropped on the left side
         if (leftPos - tooltipWidth / 2 < padding) {
           leftPos = tooltipWidth / 2 + padding;
         }
-        
+
         return {
           top: targetRect.bottom + padding,
           left: leftPos,
@@ -229,12 +229,7 @@ export const OnboardingTour: FC<OnboardingTourProps> = ({ steps, onComplete, isA
   return (
     <>
       <Overlay />
-      <Spotlight
-        $top={targetRect.top}
-        $left={targetRect.left}
-        $width={targetRect.width}
-        $height={targetRect.height}
-      />
+      <Spotlight $top={targetRect.top} $left={targetRect.left} $width={targetRect.width} $height={targetRect.height} />
       <Tooltip $top={tooltipPos.top} $left={tooltipPos.left} $placement={placement}>
         <TooltipTitle>{step.title}</TooltipTitle>
         <TooltipContent>{step.content}</TooltipContent>
@@ -244,16 +239,16 @@ export const OnboardingTour: FC<OnboardingTourProps> = ({ steps, onComplete, isA
           </StepIndicator>
           <ButtonGroup>
             {currentStep > 0 && (
-              <Button kind="secondary" size="sm" onClick={handleBack}>
+              <Button kind='secondary' size='sm' onClick={handleBack}>
                 Back
               </Button>
             )}
             {currentStep === 0 && (
-              <Button kind="tertiary" size="sm" onClick={handleSkip}>
+              <Button kind='tertiary' size='sm' onClick={handleSkip}>
                 Skip Tour
               </Button>
             )}
-            <Button kind="primary" size="sm" onClick={handleNext}>
+            <Button kind='primary' size='sm' onClick={handleNext}>
               {currentStep === steps.length - 1 ? 'Finish' : 'Next'}
             </Button>
           </ButtonGroup>

@@ -9,7 +9,7 @@ import { DatastoreService } from '../../datastore/services/datastore.service';
 import { TemplateService } from '../../language-model/services/template.service';
 import { ConfigService } from '@nestjs/config';
 import { PipelineEvents, VideoEvents } from '../../events/Pipeline.events';
-import { from, of, throwError } from 'rxjs';
+import { throwError } from 'rxjs';
 import { StateActionStatus } from '../models/state.model';
 import { DataPrepShimService } from '../../data-prep/services/data-prep-shim.service';
 import { FeaturesService } from '../../features/features.service';
@@ -30,8 +30,27 @@ describe('ChunkingService', () => {
   const mockStateId = 'test-state-id';
   const mockFrameIds = ['1', '2', '3'];
   const mockQueueKey = mockFrameIds.join('#');
+  let vlmSlots = 1;
+
+  const job = (
+    stateId: string,
+    frames: string[],
+    extra: Partial<{ order: number; attempts: number; notBefore: number }> = {},
+  ) => ({
+    stateId,
+    frames,
+    queueKey: frames.join('#'),
+    order: 0,
+    startFrame: Math.min(...frames.map(Number)),
+    attempts: 0,
+    notBefore: 0,
+    ...extra,
+  });
+
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
 
   beforeEach(async () => {
+    vlmSlots = 1;
     // Create mocks for all dependencies
     const stateMock = {
       fetch: jest.fn(),
@@ -89,12 +108,13 @@ describe('ChunkingService', () => {
 
     const featuresMock = {
       hasFeature: jest.fn().mockReturnValue(false),
+      embedsChunkCaptions: jest.fn().mockReturnValue(false),
     };
 
+    // Slots track the captions in flight, as imageInference does for real.
     const inferenceCountMock = {
-      hasVlmSlots: jest.fn().mockReturnValue(true),
-      incrementVlmProcessCount: jest.fn(),
-      decrementVlmProcessCount: jest.fn(),
+      hasVlmSlots: jest.fn(() => service.processing.length < vlmSlots),
+      shouldVlmYieldToLlm: jest.fn().mockReturnValue(false),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -113,6 +133,8 @@ describe('ChunkingService', () => {
     }).compile();
 
     service = module.get<ChunkingService>(ChunkingService);
+    // Dispatch is driven explicitly by the tests.
+    jest.spyOn(service, 'scheduleDispatch').mockImplementation();
     stateService = module.get(StateService) as jest.Mocked<StateService>;
     vlmService = module.get(VlmService) as jest.Mocked<VlmService>;
     eventEmitter = module.get(EventEmitter2) as jest.Mocked<EventEmitter2>;
@@ -140,6 +162,8 @@ describe('ChunkingService', () => {
 
   describe('prepareFrames', () => {
     const mockState = {
+      stateId: mockStateId,
+      status: { chunking: StateActionStatus.IN_PROGRESS },
       frames: {
         '1': { frameId: '1' },
         '2': { frameId: '2' },
@@ -166,11 +190,6 @@ describe('ChunkingService', () => {
 
       service.prepareFrames([mockStateId]);
 
-      // With multiFrame=3, overlap=1, and 6 frames, the actual implementation creates:
-      // Chunk 1: frames 1,2,3
-      // Chunk 2: frames 2,3,4,5
-      // Chunk 3: frames 4,5,6
-
       expect(service.addChunk).toHaveBeenCalledTimes(3);
       expect(service.addChunk).toHaveBeenNthCalledWith(1, mockStateId, [
         '1',
@@ -188,6 +207,46 @@ describe('ChunkingService', () => {
         '5',
         '6',
       ]);
+    });
+
+    it('should window the same way when the settings arrive as strings', () => {
+      stateService.fetch.mockReturnValue({
+        ...mockState,
+        systemConfig: { multiFrame: '3', frameOverlap: '1' },
+        userInputs: { samplingFrame: '6' },
+      } as any);
+
+      service.prepareFrames([mockStateId]);
+
+      expect(service.addChunk).toHaveBeenCalledTimes(3);
+      expect(service.addChunk).toHaveBeenNthCalledWith(2, mockStateId, [
+        '2',
+        '3',
+        '4',
+        '5',
+      ]);
+    });
+
+    it('should order frames numerically, not lexically', () => {
+      const frames = Object.fromEntries(
+        Array.from({ length: 11 }, (_, i) => [
+          `${i + 1}`,
+          { frameId: `${i + 1}` },
+        ]),
+      );
+      stateService.fetch.mockReturnValue({
+        ...mockState,
+        frames,
+        systemConfig: { multiFrame: 11, frameOverlap: 0 },
+        userInputs: { samplingFrame: 11 },
+      } as any);
+
+      service.prepareFrames([mockStateId]);
+
+      expect(service.addChunk).toHaveBeenCalledWith(
+        mockStateId,
+        ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
+      );
     });
 
     it('should handle empty state gracefully', () => {
@@ -209,6 +268,20 @@ describe('ChunkingService', () => {
       expect(service.addChunk).not.toHaveBeenCalled();
     });
 
+    it('should trigger the summary when nothing is left to caption', () => {
+      stateService.fetch.mockReturnValue({
+        ...mockState,
+        frames: {},
+      } as any);
+
+      service.prepareFrames([mockStateId]);
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        PipelineEvents.SUMMARY_TRIGGER,
+        { stateId: mockStateId },
+      );
+    });
+
     it('should process multiple states', () => {
       const secondStateId = 'second-state-id';
       stateService.fetch.mockImplementation((stateId) => {
@@ -216,6 +289,7 @@ describe('ChunkingService', () => {
           return mockState as any;
         } else if (stateId === secondStateId) {
           return {
+            status: { chunking: StateActionStatus.IN_PROGRESS },
             frames: {
               '1': { frameId: '1' },
               '2': { frameId: '2' },
@@ -238,29 +312,118 @@ describe('ChunkingService', () => {
     });
   });
 
+  describe('framesAdded (captioning during ingestion)', () => {
+    const progressiveState = (
+      frameIds: string[],
+      extra: Record<string, unknown> = {},
+    ) =>
+      ({
+        stateId: mockStateId,
+        status: { chunking: StateActionStatus.IN_PROGRESS },
+        frames: Object.fromEntries(
+          frameIds.map((frameId) => [frameId, { frameId }]),
+        ),
+        systemConfig: { multiFrame: 2, frameOverlap: 0 },
+        userInputs: { samplingFrame: 2 },
+        ...extra,
+      }) as any;
+
+    beforeEach(() => {
+      jest.spyOn(service, 'addChunk').mockImplementation();
+    });
+
+    it('queues only complete windows of the gap-free frame prefix', () => {
+      stateService.fetch.mockReturnValue(progressiveState(['1', '2', '3', '5']));
+
+      service.framesAdded(mockStateId);
+
+      expect(service.addChunk).toHaveBeenCalledTimes(1);
+      expect(service.addChunk).toHaveBeenCalledWith(mockStateId, ['1', '2']);
+    });
+
+    it('waits for the transcript before captioning when audio is enabled', () => {
+      stateService.fetch.mockReturnValue(
+        progressiveState(['1', '2'], {
+          systemConfig: { multiFrame: 2, frameOverlap: 0, audioModel: 'w' },
+          audio: { status: StateActionStatus.IN_PROGRESS },
+        }),
+      );
+
+      service.framesAdded(mockStateId);
+      expect(service.addChunk).not.toHaveBeenCalled();
+
+      stateService.fetch.mockReturnValue(
+        progressiveState(['1', '2'], {
+          systemConfig: { multiFrame: 2, frameOverlap: 0, audioModel: 'w' },
+          audio: { status: StateActionStatus.COMPLETE },
+        }),
+      );
+      service.queueStatusChanged([mockStateId]);
+      expect(service.addChunk).toHaveBeenCalledWith(mockStateId, ['1', '2']);
+    });
+
+    it('ignores a state whose ingestion failed', () => {
+      stateService.fetch.mockReturnValue(
+        progressiveState(['1', '2'], {
+          status: { chunking: StateActionStatus.ERROR },
+        }),
+      );
+
+      service.framesAdded(mockStateId);
+
+      expect(service.addChunk).not.toHaveBeenCalled();
+    });
+  });
+
   describe('addChunk', () => {
     it('should add a chunk to the waiting queue and call state service', () => {
+      stateService.fetch.mockReturnValue({
+        createdAt: '2026-01-01T00:00:00.000Z',
+        frameSummaries: {},
+      } as any);
+
       service.addChunk(mockStateId, mockFrameIds);
 
-      // Check internal queue updated
-      expect(service['waiting']).toHaveLength(1);
-      expect(service['waiting'][0]).toEqual({
-        stateId: mockStateId,
-        frames: mockFrameIds,
-        queueKey: mockQueueKey,
-      });
-
-      // Check state service called
+      expect(service.waiting).toEqual([
+        job(mockStateId, mockFrameIds, {
+          order: Date.parse('2026-01-01T00:00:00.000Z'),
+        }),
+      ]);
       expect(stateService.addFrameSummary).toHaveBeenCalledWith(
         mockStateId,
         mockFrameIds,
       );
+    });
+
+    it('should not queue the same window twice', () => {
+      stateService.fetch.mockReturnValue({ frameSummaries: {} } as any);
+
+      service.addChunk(mockStateId, mockFrameIds);
+      service.addChunk(mockStateId, mockFrameIds);
+
+      expect(service.waiting).toHaveLength(1);
+    });
+
+    it.each([
+      StateActionStatus.COMPLETE,
+      StateActionStatus.IN_PROGRESS,
+      StateActionStatus.ERROR,
+    ])('should not requeue a window whose caption is %s', (status) => {
+      stateService.fetch.mockReturnValue({
+        frameSummaries: { [mockQueueKey]: { status } },
+      } as any);
+
+      service.addChunk(mockStateId, mockFrameIds);
+
+      expect(service.waiting).toHaveLength(0);
+      expect(stateService.addFrameSummary).not.toHaveBeenCalled();
     });
   });
 
   describe('checkProcessing', () => {
     const mockState = {
       stateId: mockStateId,
+      status: { chunking: StateActionStatus.IN_PROGRESS },
       systemConfig: {
         framePrompt: 'Describe this frame:',
       },
@@ -276,19 +439,22 @@ describe('ChunkingService', () => {
       frameUri: 'test-frame-uri',
     };
 
-    beforeEach(() => {
-      // Reset service waiting and processing queues
-      service['waiting'] = [];
-      service['processing'] = [];
-
-      // Mock state and frame fetch
-      stateService.fetch.mockReturnValue(mockState as any);
-      stateService.fetchFrame.mockReturnValue(mockFrame as any);
-
-      // Set up VLM image inference to return a caption
-      vlmService.imageInference.mockReturnValue(
-        Promise.resolve('This is a test caption'),
+    const startedStates = () =>
+      vlmService.imageInference.mock.calls.map(
+        (_, index) => service.processing[index]?.stateId,
       );
+
+    beforeEach(() => {
+      service.waiting = [];
+      service.processing = [];
+
+      stateService.fetch.mockReturnValue(mockState as any);
+      stateService.fetchFrame.mockImplementation(
+        (_stateId, frameId) => ({ ...mockFrame, frameId }) as any,
+      );
+
+      // Never settles unless a test says otherwise, so jobs stay in flight.
+      vlmService.imageInference.mockReturnValue(new Promise(() => {}));
     });
 
     it('should not process anything when no items in waiting queue', () => {
@@ -297,32 +463,22 @@ describe('ChunkingService', () => {
     });
 
     it('should not process when service is not ready', () => {
-      // Setup
-      service['waiting'] = [
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-      ];
+      service.waiting = [job(mockStateId, mockFrameIds)];
       vlmService.serviceReady = false;
 
-      // Execute
       service.checkProcessing();
 
-      // Assert
       expect(vlmService.imageInference).not.toHaveBeenCalled();
-      expect(service['processing']).toHaveLength(0);
+      expect(service.processing).toHaveLength(0);
     });
 
     it('should process a frame from the waiting queue', () => {
-      // Setup
-      service['waiting'] = [
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-      ];
+      service.waiting = [job(mockStateId, mockFrameIds)];
 
-      // Execute
       service.checkProcessing();
 
-      // Assert
-      expect(service['processing']).toHaveLength(1);
-      expect(service['waiting']).toHaveLength(0);
+      expect(service.processing).toHaveLength(1);
+      expect(service.waiting).toHaveLength(0);
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         PipelineEvents.FRAME_CAPTION_PROCESSING,
         expect.objectContaining({
@@ -331,52 +487,78 @@ describe('ChunkingService', () => {
         }),
       );
       expect(vlmService.imageInference).toHaveBeenCalled();
-    });
-
-    it('should respect maxConcurrent limit', () => {
-      // Setup - Three waiting items but maxConcurrent is 2
-      service['waiting'] = [
-        { stateId: 'state1', frames: ['1'], queueKey: '1' },
-        { stateId: 'state2', frames: ['2'], queueKey: '2' },
-        { stateId: 'state3', frames: ['3'], queueKey: '3' },
-      ];
-
-      // Execute
-      service.checkProcessing();
-
-      // Assert
-      expect(service['processing']).toHaveLength(1);
-      expect(service['waiting']).toHaveLength(2);
-    });
-
-    it('should handle VLM image inference success', () => {
-      // Setup
-      service['waiting'] = [
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-      ];
-      const mockCaption = 'This is a test caption';
-      vlmService.imageInference.mockReturnValue(Promise.resolve(mockCaption));
-
-      // Create a spy on the 'from' function
-      jest.spyOn(from as any, 'call').mockImplementation(() => {
-        return {
-          subscribe: (observer: any) => {
-            observer.next(mockCaption);
-            return { unsubscribe: jest.fn() };
-          },
-        };
-      });
-
-      // Execute
-      service.checkProcessing();
-
-      // Assert
-      expect(vlmService.getInferenceConfig).toHaveBeenCalled();
       expect(stateService.addImageInferenceConfig).toHaveBeenCalled();
     });
 
+    it('should fill every free slot in one pass', () => {
+      vlmSlots = 2;
+      service.waiting = [
+        job('state1', ['1']),
+        job('state2', ['2']),
+        job('state3', ['3']),
+      ];
+
+      service.checkProcessing();
+
+      expect(service.processing).toHaveLength(2);
+      expect(service.waiting).toHaveLength(1);
+    });
+
+    it('should alternate between requests under the fair policy', () => {
+      vlmSlots = 4;
+      service.waiting = [
+        job('A', ['1'], { order: 1 }),
+        job('A', ['2'], { order: 1 }),
+        job('A', ['3'], { order: 1 }),
+        job('B', ['1'], { order: 2 }),
+      ];
+
+      service.checkProcessing();
+
+      expect(startedStates()).toEqual(['A', 'B', 'A', 'A']);
+      expect(service.processing.map((el) => el.startFrame)).toEqual([
+        1, 1, 2, 3,
+      ]);
+    });
+
+    it('should finish the oldest request first under the fifo policy', () => {
+      vlmSlots = 3;
+      (service as any).policy = 'fifo';
+      service.waiting = [
+        job('B', ['1'], { order: 2 }),
+        job('A', ['2'], { order: 1 }),
+        job('A', ['1'], { order: 1 }),
+      ];
+
+      service.checkProcessing();
+
+      expect(service.processing.map((el) => [el.stateId, el.startFrame])).toEqual(
+        [
+          ['A', 1],
+          ['A', 2],
+          ['B', 1],
+        ],
+      );
+    });
+
+    it('should skip jobs that are backing off or yielding to the LLM', () => {
+      vlmSlots = 3;
+      inferenceCountService.shouldVlmYieldToLlm.mockImplementation(
+        (order) => order >= 3,
+      );
+      service.waiting = [
+        job('A', ['1'], { order: 1, notBefore: Date.now() + 60_000 }),
+        job('B', ['1'], { order: 2 }),
+        job('C', ['1'], { order: 3 }),
+      ];
+
+      service.checkProcessing();
+
+      expect(service.processing.map((el) => el.stateId)).toEqual(['B']);
+      expect(service.waiting).toHaveLength(2);
+    });
+
     it('should handle audio transcript integration when available', () => {
-      // Setup state with audio
       const stateWithAudio = {
         ...mockState,
         audio: {
@@ -393,37 +575,27 @@ describe('ChunkingService', () => {
         },
       };
       stateService.fetch.mockReturnValue(stateWithAudio as any);
-      service['waiting'] = [
-        { stateId: mockStateId, frames: ['1'], queueKey: '1' },
-      ];
+      service.waiting = [job(mockStateId, ['1'])];
 
-      // Execute
       service.checkProcessing();
 
-      // Assert
       expect(vlmService.imageInference).toHaveBeenCalledWith(
         expect.stringContaining('Audio transcripts for this chunk of video:'),
         expect.anything(),
       );
     });
 
-    it('should requeue frames after image inference errors', () => {
-      // Setup
-      service['waiting'] = [
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-      ];
-      vlmService.imageInference.mockReturnValue(
-        throwError(() => new Error('Test error')) as any,
-      );
+    it('should requeue a failed caption with a backoff', async () => {
+      service.waiting = [job(mockStateId, mockFrameIds)];
+      vlmService.imageInference.mockRejectedValue(new Error('Test error'));
 
-      // Execute
       service.checkProcessing();
+      await flush();
 
-      // Assert
-      expect(service['processing']).toHaveLength(0);
-      expect(service['waiting']).toEqual([
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-      ]);
+      expect(service.processing).toHaveLength(0);
+      expect(service.waiting).toHaveLength(1);
+      expect(service.waiting[0].attempts).toBe(1);
+      expect(service.waiting[0].notBefore).toBeGreaterThan(Date.now());
       expect(stateService.updateFrameSummary).toHaveBeenCalledWith(
         mockStateId,
         mockQueueKey,
@@ -434,12 +606,80 @@ describe('ChunkingService', () => {
         expect.anything(),
       );
     });
+
+    it('should treat an empty caption as a failure', async () => {
+      service.waiting = [job(mockStateId, mockFrameIds)];
+      vlmService.imageInference.mockResolvedValue('   ');
+
+      service.checkProcessing();
+      await flush();
+
+      expect(service.waiting[0]?.attempts).toBe(1);
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        PipelineEvents.FRAME_CAPTION_COMPLETE,
+        expect.anything(),
+      );
+    });
+
+    it('should mark the caption as failed once retries run out', async () => {
+      stateService.fetch.mockReturnValue({
+        ...mockState,
+        status: { chunking: StateActionStatus.COMPLETE },
+      } as any);
+      service.waiting = [job(mockStateId, mockFrameIds, { attempts: 3 })];
+      vlmService.imageInference.mockRejectedValue(new Error('Test error'));
+
+      service.checkProcessing();
+      await flush();
+
+      expect(service.waiting).toHaveLength(0);
+      expect(stateService.updateFrameSummary).toHaveBeenCalledWith(
+        mockStateId,
+        mockQueueKey,
+        StateActionStatus.ERROR,
+      );
+      // The summary still runs on the captions that did succeed.
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        PipelineEvents.SUMMARY_TRIGGER,
+        { stateId: mockStateId },
+      );
+    });
+
+    it('should ignore the result of a caption whose summary was removed', async () => {
+      let resolve!: (caption: string) => void;
+      vlmService.imageInference.mockReturnValue(
+        new Promise((res) => (resolve = res)),
+      );
+      service.waiting = [job(mockStateId, mockFrameIds)];
+
+      service.checkProcessing();
+      service.removeChunking(mockStateId);
+      resolve('late caption');
+      await flush();
+
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        PipelineEvents.FRAME_CAPTION_COMPLETE,
+        expect.anything(),
+      );
+    });
+  });
+
+  describe('ingestionFailed', () => {
+    it('drops every job of the failed state', () => {
+      service.waiting = [job(mockStateId, ['1']), job('other', ['1'])];
+      service.processing = [job(mockStateId, ['2'])];
+
+      service.ingestionFailed({ stateId: mockStateId, reason: 'boom' });
+
+      expect(service.waiting.map((el) => el.stateId)).toEqual(['other']);
+      expect(service.processing).toHaveLength(0);
+    });
   });
 
   describe('hasProcessing', () => {
     beforeEach(() => {
-      service['waiting'] = [];
-      service['processing'] = [];
+      service.waiting = [];
+      service.processing = [];
     });
 
     it('should return false when no items for the given stateId', () => {
@@ -447,111 +687,88 @@ describe('ChunkingService', () => {
     });
 
     it('should return true when stateId is in waiting queue', () => {
-      service['waiting'] = [
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-      ];
+      service.waiting = [job(mockStateId, mockFrameIds)];
       expect(service.hasProcessing(mockStateId)).toBe(true);
     });
 
     it('should return true when stateId is in processing queue', () => {
-      service['processing'] = [
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-      ];
-      expect(service.hasProcessing(mockStateId)).toBe(true);
-    });
-
-    it('should return true when stateId is in both waiting and processing queues', () => {
-      service['waiting'] = [
-        { stateId: mockStateId, frames: ['1'], queueKey: '1' },
-      ];
-      service['processing'] = [
-        { stateId: mockStateId, frames: ['2'], queueKey: '2' },
-      ];
+      service.processing = [job(mockStateId, mockFrameIds)];
       expect(service.hasProcessing(mockStateId)).toBe(true);
     });
   });
 
   describe('frameCaptionComplete', () => {
+    const withChunking = (chunking: StateActionStatus) =>
+      stateService.fetch.mockReturnValue({ status: { chunking } } as any);
+
     beforeEach(() => {
-      service['processing'] = [];
+      service.processing = [];
+      withChunking(StateActionStatus.COMPLETE);
     });
 
     it('should remove the frame from processing queue when completed', () => {
-      // Setup
-      service['processing'] = [
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-        { stateId: 'other-state', frames: ['5'], queueKey: '5' },
+      service.processing = [
+        job(mockStateId, mockFrameIds),
+        job('other-state', ['5']),
       ];
 
-      // Execute
       service.frameCaptionComplete({
         stateId: mockStateId,
         frameIds: mockFrameIds,
         caption: 'Test caption',
       });
 
-      // Assert
-      expect(service['processing']).toHaveLength(1);
-      expect(service['processing'][0].stateId).toBe('other-state');
+      expect(service.processing).toHaveLength(1);
+      expect(service.processing[0].stateId).toBe('other-state');
     });
 
-    it('should emit SUMMARY_TRIGGER when all processing for a stateId is complete', () => {
-      // Setup
-      service['processing'] = [
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-      ];
-      jest.spyOn(service, 'hasProcessing').mockReturnValue(false);
+    it('should emit SUMMARY_TRIGGER when ingestion is done and nothing is pending', () => {
+      service.processing = [job(mockStateId, mockFrameIds)];
 
-      // Execute
       service.frameCaptionComplete({
         stateId: mockStateId,
         frameIds: mockFrameIds,
         caption: 'Test caption',
       });
 
-      // Assert
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         PipelineEvents.SUMMARY_TRIGGER,
         { stateId: mockStateId },
       );
     });
 
-    it('should not emit SUMMARY_TRIGGER when processing for a stateId is still pending', () => {
-      // Setup
-      service['processing'] = [
-        { stateId: mockStateId, frames: mockFrameIds, queueKey: mockQueueKey },
-      ];
-      jest.spyOn(service, 'hasProcessing').mockReturnValue(true);
+    it('should not emit SUMMARY_TRIGGER while ingestion is still producing frames', () => {
+      withChunking(StateActionStatus.IN_PROGRESS);
+      service.processing = [job(mockStateId, mockFrameIds)];
 
-      // Execute
       service.frameCaptionComplete({
         stateId: mockStateId,
         frameIds: mockFrameIds,
         caption: 'Test caption',
       });
 
-      // Assert
       expect(eventEmitter.emit).not.toHaveBeenCalledWith(
         PipelineEvents.SUMMARY_TRIGGER,
         expect.anything(),
       );
     });
 
-    it('should handle case when frame is not found in processing queue', () => {
-      // Setup
-      service['processing'] = [
-        { stateId: 'other-state', frames: ['5'], queueKey: '5' },
+    it('should not emit SUMMARY_TRIGGER when processing for a stateId is still pending', () => {
+      service.processing = [
+        job(mockStateId, mockFrameIds),
+        job(mockStateId, ['4']),
       ];
 
-      // Execute
       service.frameCaptionComplete({
         stateId: mockStateId,
         frameIds: mockFrameIds,
         caption: 'Test caption',
       });
 
-      // Assert - processing queue unchanged
-      expect(service['processing']).toHaveLength(1);
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        PipelineEvents.SUMMARY_TRIGGER,
+        expect.anything(),
+      );
     });
   });
 
@@ -572,7 +789,11 @@ describe('ChunkingService', () => {
       });
 
       expect(dataPrepShimService.createEmbeddingsFromSummary).toHaveBeenCalledWith(
-        expect.objectContaining({ video_id: 'video-1', video_start_time: 8 }),
+        expect.objectContaining({
+          video_id: 'video-1',
+          video_start_time: 0,
+          video_end_time: 8,
+        }),
       );
       expect(stateService.searchEmbeddingsCreated).toHaveBeenCalledWith(
         mockStateId,
@@ -581,6 +802,23 @@ describe('ChunkingService', () => {
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         VideoEvents.EMBEDDINGS_STATUS,
         { videoId: 'video-1', kind: 'textEmbeddings', created: true },
+      );
+    });
+
+    it('points later chunks at their own start time', () => {
+      stateService.fetch.mockReturnValue({
+        ...chunkState,
+        frames: { '2': { chunkId: '3' } },
+      } as any);
+
+      service.createChunkSearchEmbeddings({
+        stateId: mockStateId,
+        frameIds: mockFrameIds,
+        caption: 'A tram passes',
+      });
+
+      expect(dataPrepShimService.createEmbeddingsFromSummary).toHaveBeenCalledWith(
+        expect.objectContaining({ video_start_time: 16, video_end_time: 24 }),
       );
     });
 
@@ -601,5 +839,36 @@ describe('ChunkingService', () => {
         expect.anything(),
       );
     });
+  });
+
+  describe('caption completion', () => {
+    const complete = () =>
+      service['inferenceCompleteHandler']('A caption', mockStateId, [
+        { frameData: { frameId: '1' } as any, query: '', imageUrl: '' },
+      ]);
+
+    it.each([
+      [true, 'unified'],
+      [false, 'dual'],
+    ])(
+      'requests chunk-caption embeddings only when captions are indexed (%s, %s mode)',
+      (embeds) => {
+        featuresService.embedsChunkCaptions.mockReturnValue(embeds);
+
+        complete();
+
+        const requested = eventEmitter.emit.mock.calls.some(
+          ([event]) => event === PipelineEvents.CHUNK_SEARCH_EMBEDDINGS,
+        );
+        expect(requested).toBe(embeds);
+        expect(eventEmitter.emit).toHaveBeenCalledWith(
+          PipelineEvents.FRAME_CAPTION_COMPLETE,
+          expect.objectContaining({
+            stateId: mockStateId,
+            caption: 'A caption',
+          }),
+        );
+      },
+    );
   });
 });

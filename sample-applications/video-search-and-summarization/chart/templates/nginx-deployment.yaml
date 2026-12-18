@@ -104,6 +104,16 @@ data:
             proxy_cache off;
             add_header X-Accel-Buffering no;
         }
+
+        location = /metrics-manager/api/v1/capabilities {
+            limit_except GET { deny all; }
+            # Expanded profile adds each GPU's driver; the trailing "?" drops
+            # client query arguments.
+            rewrite ^ /api/v1/capabilities?profile=expanded? break;
+            proxy_pass http://metrics-manager:9090;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+        }
         {{- end }}
 
         location /ws/ {

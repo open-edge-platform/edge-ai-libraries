@@ -44,7 +44,7 @@ export class SearchQueryDTO {
     description:
       'Query image as a base64 string or data URL, for image-based search. ' +
       'Provide exactly one of `query`, `image` or `imageUrl`. Only ' +
-      'supported in frame-embedding modes (--search/--dual).',
+      'supported in frame-embedding modes (Search and Dual UI).',
   })
   image?: string;
 
@@ -54,7 +54,7 @@ export class SearchQueryDTO {
       '`POST /search/images`: its `imageUrl`, `imagePath` or `imageId`. ' +
       'Any host is accepted; only the path is used. Provide exactly one of ' +
       '`query`, `image` or `imageUrl`. Only supported in frame-embedding ' +
-      'modes (--search/--dual).',
+      'modes (Search and Dual UI).',
     example:
       'http://192.168.1.10:12345/datastore/video-summary/search-images/3f0c1f1e-7c1b-4a8e-9a55-0d6f6c2b9e11.jpg',
   })
@@ -101,6 +101,15 @@ export class RefetchBodyDTO {
     maximum: 1,
   })
   minPeakScore?: number;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Optional tag filter override. Replaces the tags saved on the query; ' +
+      'an empty array searches every video. Saved for later refetches.',
+    example: ['outdoor', 'daytime'],
+  })
+  tags?: string[];
 }
 
 export class WatchBodyDTO {
@@ -183,6 +192,8 @@ export interface BestFrameInfo {
    * 'segments/1790655530.mp4'. REQUIRED as `media_path` for live frames.
    */
   media_path?: string | null;
+  /** Camera name recorded when a live frame was indexed; null for uploads. */
+  stream_name?: string | null;
 }
 
 export interface SearchResult {
@@ -218,7 +229,7 @@ export interface SearchResult {
     /**
      * Point (seconds into the video) to seek playback to, as returned by
      * the search-ms frame-to-video aggregation. Only present in
-     * frame-embedding search modes (--search/--dual); older/VDMS result
+     * frame-embedding search modes (Search and Dual UI); older/VDMS result
      * shapes may omit it.
      */
     seek_timestamp?: number;
@@ -274,4 +285,10 @@ export interface SearchQuery {
   errorMessage?: string;
   lastRefreshedAt?: string | null;
   resultsFingerprint?: string | null;
+}
+
+/** Socket payload for a watched-query refresh that found no changes. */
+export interface SearchRefreshedPayload {
+  queryId: string;
+  lastRefreshedAt: string;
 }

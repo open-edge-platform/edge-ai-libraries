@@ -253,7 +253,9 @@ export class SearchStateService {
    * after being indexed) is left without `video`/`videoPlaybackUrl` rather
    * than dropping the hit.
    */
-  async enrichResultsWithVideos(results: SearchResult[]): Promise<SearchResult[]> {
+  async enrichResultsWithVideos(
+    results: SearchResult[],
+  ): Promise<SearchResult[]> {
     if (!results || results.length === 0) {
       return results;
     }
@@ -334,6 +336,7 @@ export class SearchStateService {
     queryId: string,
     timeFilter?: TimeFilterSelection | null,
     minPeakScore?: number,
+    tags?: string[],
   ) {
     const query = await this.$searchDB.read(queryId);
     if (!query) {
@@ -346,6 +349,11 @@ export class SearchStateService {
     if (minPeakScore !== undefined) {
       await this.$searchDB.update(queryId, { minPeakScore });
       query.minPeakScore = minPeakScore;
+    }
+
+    if (tags !== undefined) {
+      await this.$searchDB.update(queryId, { tags });
+      query.tags = tags;
     }
 
     // Resolve the time filter for this run. A relative selection (value+unit)
@@ -530,13 +538,16 @@ export class SearchStateService {
       );
 
       // Keep the fingerprint in sync so a manual re-run does not make the next
-      // automatic refresh report a spurious change.
-      await this.$searchDB.markRefreshed(
+      // automatic refresh report a spurious change. Emit the row it saved, so
+      // clients get this run's lastRefreshedAt rather than the previous one.
+      const refreshed = await this.$searchDB.markRefreshed(
         query.queryId,
         this.buildResultsFingerprint(results.results),
       );
 
-      const enrichedQuery = await this.enrichQueryWithVideos(query);
+      const enrichedQuery = await this.enrichQueryWithVideos(
+        refreshed ?? query,
+      );
       console.log('=== EMITTING SOCKET UPDATE ===');
       console.log('Enriched query:', JSON.stringify(enrichedQuery, null, 2));
       Logger.log(
@@ -800,8 +811,15 @@ export class SearchStateService {
       const fingerprint = this.buildResultsFingerprint(block.results);
 
       if (fingerprint === entity.resultsFingerprint) {
-        // Nothing new for this query: record the refresh only.
-        await this.$searchDB.markRefreshed(entity.queryId);
+        // Nothing new for this query: record the refresh and tell clients only
+        // when it ran, without resending the unchanged results.
+        const stamped = await this.$searchDB.markRefreshed(entity.queryId);
+        if (stamped?.lastRefreshedAt) {
+          this.$emitter.emit(SocketEvent.SEARCH_REFRESHED, {
+            queryId: entity.queryId,
+            lastRefreshedAt: stamped.lastRefreshedAt,
+          });
+        }
         continue;
       }
 
@@ -809,11 +827,17 @@ export class SearchStateService {
         entity.queryId,
         block.results ?? [],
       );
-      await this.$searchDB.markRefreshed(entity.queryId, fingerprint);
+      // Emit the row markRefreshed saved, so it carries this run's timestamp.
+      const refreshed = await this.$searchDB.markRefreshed(
+        entity.queryId,
+        fingerprint,
+      );
 
       if (updated) {
         changed += 1;
-        const enrichedQuery = await this.enrichQueryWithVideos(updated);
+        const enrichedQuery = await this.enrichQueryWithVideos(
+          refreshed ?? updated,
+        );
         Logger.log(
           `Auto-refresh updated ${entity.queryId} with ${block.results?.length ?? 0} results`,
         );

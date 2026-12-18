@@ -7,13 +7,30 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Containers have started but the application is not working
 
-You can try resetting the volume storage by deleting the previously created volumes:
-
-**Note that this step does not apply when you are setting up the application for the first time.**
+From the VSS application directory, use the same `ENV_FILE`, `COMPOSE_PROJECT_NAME`,
+and gateway overrides as the deployment. Check the failing service before
+resetting any data:
 
 ```bash
-source setup.sh --clean-data
+make status
+make health-check HEALTH_TIMEOUT=300
+make logs SERVICE=pipeline-manager
 ```
+
+`make logs` follows logs until you press Ctrl+C. Use `make stop` to remove
+containers without deleting data. Only if you intend to discard persisted data,
+back it up and run `make clean-data`. This stops the stack and deletes the
+selected project's MinIO, PostgreSQL, DataPrep, VDMS and Milvus data volumes.
+It preserves model caches. Redeploy the desired mode after cleanup.
+
+## Configuration or credentials are missing
+
+Run `make init-env` to create a missing `.env`, then [set the model IDs for your mode](./get-started.md#set-required-environment-variables).
+For a custom file, use `make init-env ENV_FILE=local.env` and supply the same
+`ENV_FILE` to later commands. Initialization does not repair or replace an
+existing file. If a value looks wrong, check Make arguments and exported
+environment variables first; both override file values. Do not post raw
+`make config-<mode>` output in bug reports because it can include credentials.
 
 ## OpenGL/Mesa Library Dependencies (Certain Kernel Versions)
 
@@ -26,22 +43,22 @@ sudo apt install libgl1-mesa-dri libgl1-mesa-dev
 
 After installing these dependencies:
 
-1. Remove the `ov_models/` directory (if it exists)
-2. Redeploy the VSS stack using the latest tagged images
-3. Rerun your tests
+1. Run `make stop`.
+2. Redeploy the same mode with the same settings.
+3. Rerun your tests.
 
 This should resolve OpenCV-related dependency issues and allow the summary stack to work as expected.
 
 ## Search returns no results after changing embedding model
 
-**Problem**: The UI displays `No videos found matching your search query. Try using different keywords or check if videos have been uploaded.` even though videos were ingested after running the setup script.
+**Problem**: The UI displays `No videos found matching your search query. Try using different keywords or check if videos have been uploaded.` even though videos were ingested after deployment.
 
 **Cause**: Either no videos have been processed yet, or the embedding model was switched to one with a different embedding dimension. Previously indexed vectors stay in the database, and their dimensions must match the active model. A mismatch prevents similarity lookups from returning any results.
 
 **Solution**:
 
 1. Verify at least one video has been uploaded or a summary run completed after the model change.
-2. If you recently changed `MULTIMODAL_EMBEDDING_MODEL` or `TEXT_EMBEDDING_MODEL`, re-run ingestion so embeddings are recreated with the new dimensions. You can clean existing data with `source setup.sh --clean-data` and then bring the application back up with `source setup.sh --search`.
+2. If you changed `MULTIMODAL_EMBEDDING_MODEL`, re-index videos in `Search` or `Dual UI` mode. If you changed `TEXT_EMBEDDING_MODEL`, regenerate summaries in `Unified UI` mode. If you must reset the index, review the [data removal warning](#containers-have-started-but-the-application-is-not-working) first.
 3. Review the supported embedding models and their dimensions in [Supported Models for Multimodal Embedding Serving](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/supported-models.html) before switching models.
 
 ## Model-download cache permission errors
@@ -50,51 +67,26 @@ This should resolve OpenCV-related dependency issues and allow the summary stack
 
 **Cause**: The container runs as a non-root user whose UID can differ from the host user. Adding the host group to the container does not grant write access to a host directory that is not group-writable.
 
-**Solution**: Use the updated `setup.sh`. It places the UV dependency cache in the container's `/tmp/model-download-cache/uv`, which is discarded when the transient container is removed. Downloaded models remain persistent in the host's `ov_models/` directory.
+**Solution**: Use the updated `Makefile` (`make deploy-*`). It places the UV dependency cache in the container's `/tmp/model-download-cache/uv`, which is discarded when the transient container is removed. Downloaded models remain persistent in the host's `ov_models/` directory.
 
-Before starting model-download, setup assigns `ov_models/` to the host user's primary group and grants that group read, write, and traversal access. It stops with an error if this preparation fails. For an existing model tree owned by another user, have its owner or administrator grant the intended shared group access to the affected directories and files, then retry. Do not run model-download as root or make the model directory world-writable.
+The downloader mounts `OV_MODELS_ROOT` (default `ov_models/`) at `/opt/models`
+and adds the invoking user's primary group to the container. Check that the
+group can traverse and write the dedicated model directory. If another user
+owns it, ask the owner or administrator to grant the required access. Do not
+run model-download as root or make the directory world-writable.
 
 ## VLM Microservice Model Loading Issues
 
-**Problem**: VLM microservice fails to load or save models with permission errors, or you see errors related to model access in the logs.
+For OVMS, check `make logs SERVICE=ovms-service`. The container reads
+`OV_MODELS_ROOT` at `/workspace` and loads `ovms/config.json`. Confirm that
+the deployment uses the same model directory as the download and that the
+container can read the model files. The `ov-models` Docker volume belongs
+to search embeddings; removing it will not repair an OVMS model.
 
-**Cause**: This issue occurs when the `ov-models` Docker volume was created with incorrect ownership (root user) in previous versions of the application. The VLM microservice runs as a non-root user and requires proper permissions to read/write models.
-
-**Symptoms**:
-
-- VLM microservice container fails to start or crashes during model loading
-- Permission denied errors in VLM service logs
-- Model conversion or caching failures
-- Error messages mentioning `/home/appuser/.cache/huggingface` or `/app/ov-model` access issues
-
-**Solution**:
-
-1. Stop the running application:
-
-   ```bash
-   source setup.sh --down
-   ```
-
-2. Remove the existing `ov-models` (old volume name) and `docker_ov-models` (updated volume name) Docker volume:
-
-   ```bash
-   docker volume rm ov-models docker_ov-models
-   ```
-
-3. Restart the application (the volume will be recreated with correct permissions):
-
-   ```bash
-   # For Video Summarization
-   source setup.sh --summary
-
-   # Or for Video Search
-   source setup.sh --search
-   ```
-
-> [!NOTE]
-> Removing the `ov-models` or `docker_ov-models` volume will delete any previously cached or converted models. The VLM service will automatically re-download and convert models on the next startup, which may take additional time depending on your internet connection and the model size.
-
-**Prevention**: This issue has been fixed in the current version of the VLM microservice Dockerfile. New installations will automatically create the volume with correct permissions.
+For vLLM, check `make logs SERVICE=vllm-cpu-service` or
+`make logs SERVICE=vllm-xpu-service`. Use a source checkpoint, not a
+preconverted OpenVINO model. After correcting the configuration, run
+`make stop` and repeat the original deployment command.
 
 ## VLM Final Summary Hallucination Issues
 
@@ -115,7 +107,7 @@ Try using a larger, more capable VLM model by updating the `VLM_MODEL_NAME` envi
 1. Stop the running application:
 
    ```bash
-   source setup.sh --down
+   make stop
    ```
 
 2. Set a larger VLM model (e.g., upgrade from 4B to 9B parameters):
@@ -127,7 +119,7 @@ Try using a larger, more capable VLM model by updating the `VLM_MODEL_NAME` envi
 3. Restart the application:
 
    ```bash
-   source setup.sh --summary
+   make deploy-summary
    ```
 
 **Alternative Models to Try**:
@@ -175,8 +167,8 @@ Try using a larger, more capable VLM model by updating the `VLM_MODEL_NAME` envi
 - After fixing the configuration, restart the application:
 
    ```bash
-   source setup.sh --down
-   source setup.sh --summary
+   make stop
+   make deploy-summary
    ```
 
 ## Smaller Models May Block Final Summary Due to Limited Context Window
@@ -197,7 +189,7 @@ Reduce `PM_SUMMARIZATION_MAX_COMPLETION_TOKENS` to a value below the default of 
 
 ```bash
 export PM_SUMMARIZATION_MAX_COMPLETION_TOKENS=2000
-source setup.sh --summary
+make deploy-summary
 ```
 
 Alternatively, switch to a model with a larger context window.
@@ -220,7 +212,7 @@ Alternatively, switch to a model with a larger context window.
 
    ```bash
    export VLM_TARGET_DEVICE="GPU"
-   source setup.sh --summary
+   make deploy-summary
    ```
 
 2. To use the NPU, move only the final-summary LLM to it with a text-only `-cw-` model. See [Final Summary Fails or Is Cut Short with the LLM on NPU](#final-summary-fails-or-is-cut-short-with-the-llm-on-npu).
@@ -234,7 +226,7 @@ Alternatively, switch to a model with a larger context window.
 **Solution**:
 
 1. Use a text-only LLM on NPU, for example `OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov` or `OpenVINO/Qwen3-8B-int4-cw-ov`, or move the LLM to GPU/CPU.
-2. Leave `PM_LLM_MAX_CONTEXT_LENGTH` and `PM_SUMMARIZATION_MAX_COMPLETION_TOKENS` unset so the setup script sizes them to the NPU limits, or lower them below the values printed in the `NPU LLM limits` log line.
+2. Leave `PM_LLM_MAX_CONTEXT_LENGTH` and `PM_SUMMARIZATION_MAX_COMPLETION_TOKENS` unset so the deployment script sizes them to the NPU limits, or lower them below the values printed in the `NPU LLM limits` log line.
 3. For long, speech-heavy videos, raise the limit (for example `export OVMS_NPU_MAX_PROMPT_LEN=16384`, which needs about 20 GB of system memory for `Phi-3.5-mini-instruct`) or disable audio. On systems with 16 GB of memory or less, lower it to `4096` if OVMS fails to load the model on NPU. A single audio transcript longer than the prompt budget is sent in one request and fails on NPU.
 
 On Helm, set `ovms.env.OVMS_NPU_MAX_PROMPT_LEN` and `ovms.env.OVMS_NPU_MIN_RESPONSE_LEN`, then restart the OVMS pod.
@@ -278,8 +270,8 @@ On Helm, set `ovms.env.OVMS_NPU_MAX_PROMPT_LEN` and `ovms.env.OVMS_NPU_MIN_RESPO
 4. After making changes, restart the application:
 
    ```bash
-   source setup.sh --down
-   source setup.sh --summary
+   make stop
+   make deploy-summary
    ```
 
 ## vLLM XPU Fails to Start with "No available memory for the cache blocks"
@@ -312,7 +304,7 @@ Because `pipeline-manager` waits on `vllm-xpu-service` being healthy, `pipeline-
      "import torch; p = torch.xpu.get_device_properties(0); print(p.name, round(p.total_memory/1024**3, 2), 'GiB')"
    ```
 
-2. Apply the fixes below, cheapest first, then restart with `source setup.sh --down` followed by your usual `setup.sh` command.
+2. Apply the fixes below, cheapest first, then restart with `make stop` followed by your usual `make deploy-*` command.
 
    - **Use the FP8 checkpoint** — the single biggest win. This halves the weight footprint from 8.6 GB to 5.9 GB with no change to context length:
 
@@ -429,7 +421,7 @@ The first row is the recommended recipe, and all four of its settings are requir
 
 **Solution**:
 
-Increase the KV cache size by setting the `OVMS_CACHE_SIZE_GB` environment variable before running the setup script. The default is dynamically calculated based on available memory:
+Increase the KV cache size by setting the `OVMS_CACHE_SIZE_GB` environment variable before deployment. The default is dynamically calculated based on available memory:
 
 | Device | Allocation | Clamp range |
 | ------ | ---------- | ----------- |
@@ -437,12 +429,12 @@ Increase the KV cache size by setting the `OVMS_CACHE_SIZE_GB` environment varia
 | Integrated GPU (iGPU) | 25 % of system RAM | [2, 6] GB |
 | Discrete GPU (dGPU) | 33 % of dedicated VRAM | [2, 16] GB |
 
-The setup script detects a discrete GPU by reading its dedicated VRAM from sysfs; if none is found, an Intel GPU at PCI address `0000:00:02.0` is treated as an iGPU. Setting `OVMS_CACHE_SIZE_GB` overrides the dynamic calculation for all device types.
+The deployment script detects a discrete GPU by reading its dedicated VRAM from sysfs; if none is found, an Intel GPU at PCI address `0000:00:02.0` is treated as an iGPU. Setting `OVMS_CACHE_SIZE_GB` overrides the dynamic calculation for all device types.
 
 ```bash
 # Example: set KV cache to 8 GB
 export OVMS_CACHE_SIZE_GB=8
-source setup.sh --summary   # or --search
+make deploy-summary   # or make deploy-dual / make deploy-unified
 ```
 
 The updated cache size is applied to the existing model configuration on the next run — no re-export is required.
@@ -452,7 +444,7 @@ The updated cache size is applied to the existing model configuration on the nex
 
 ## OVMS Fails to Start with `reserved_la_bytes <= budget_in_bytes`
 
-**Problem**: `setup.sh` stops with `dependency failed to start: container ... ovms-service ... exited` (sometimes exit code `139`), or the OVMS logs show:
+**Problem**: `make deploy-*` stops with `dependency failed to start: container ... ovms-service ... exited` (sometimes exit code `139`), or the OVMS logs show:
 
 ```text
 Error during llm node initialization ... Check 'reserved_la_bytes <= budget_in_bytes' failed
@@ -460,20 +452,32 @@ Error during llm node initialization ... Check 'reserved_la_bytes <= budget_in_b
 
 **Cause**: Hybrid linear-attention models such as Qwen3.5 reserve a fixed recurrent state for every sequence OVMS may batch (`max_num_seqs` in `graph.pbtxt`), and this reservation comes out of the KV cache budget (`cache_size`). For example, Qwen3.5-4B needs about 25 MB per sequence, so `max_num_seqs: 256` (about 6.3 GB) does not fit the 6 GB integrated-GPU cache.
 
-**Solution**: `setup.sh` sets `max_num_seqs` to the larger of 16 and `PM_VLM_CONCURRENT + PM_LLM_CONCURRENT`. Pipeline Manager never sends more concurrent requests than that, and any extra requests queue. The value is written to newly downloaded models and patched into existing `graph.pbtxt` files on the next run, so no re-export is required. To override it:
+**Solution**: `make deploy-*` sets `max_num_seqs` to the larger of 16 and `PM_VLM_CONCURRENT + PM_LLM_CONCURRENT`. Pipeline Manager never sends more concurrent requests than that, and any extra requests queue. The value is written to newly downloaded models and patched into existing `graph.pbtxt` files on the next run, so no re-export is required. To override it:
 
 ```bash
 export OVMS_MAX_NUM_SEQS=8
-source setup.sh --summary
+make deploy-summary
 ```
 
 Alternatively, increase `OVMS_CACHE_SIZE_GB` if the device has memory to spare.
 
 On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (default `16`) and `ovms.env.OVMS_CACHE_SIZE_GB` the same way. Restart the OVMS pod after changing them.
 
+## Summary Shows "Waiting to Start" or "Error"
+
+**Problem**: A new summary shows **Waiting to start (#N in queue)**, or a summary step shows **Error** with a **Summary failed** message.
+
+**Cause**: Pipeline Manager ingests at most `PM_INGEST_CONCURRENT` summaries at once (default `2`), and later requests wait in order of submission. A step shows **Error** when its request to the model server, or its ingestion start, still fails after `PM_INFERENCE_MAX_RETRIES` retries (default `3`). The message shows the last error. If some captions fail, the final summary still runs on the captions that succeeded.
+
+**Solution**:
+
+- Queued requests start on their own when a running summary finishes ingesting. To run more at once, raise `PM_INGEST_CONCURRENT`. Inference stays bounded by `PM_VLM_CONCURRENT` and `PM_LLM_CONCURRENT`.
+- For **Error**, check the `pipeline-manager` logs and the active model server (`ovms-service` or `vllm-cpu-service`). Common causes are a crashed model server or a prompt that exceeds the model's context window, as described in [Final Summary Stuck or OVMS Container Stopped](#final-summary-stuck-or-ovms-container-stopped).
+- If a long video holds the VLM while short ones wait, keep `PM_QUEUE_POLICY=fair` (the default), which shares VLM slots across summaries. Set it to `fifo` to finish the oldest request first.
+
 ## 4K/8K Video Ingestion Stalls with a Worker Timeout
 
-**Problem**: Ingesting a high-resolution (4K/8K) video in `--search`, `--dual`, or `--unified` mode never completes. Search never returns results for that video, and the `multimodal-dataprep` container reboots its worker mid-ingestion.
+**Problem**: Ingesting a high-resolution (4K/8K) video in `Search`, `Dual UI`, or `Unified UI` mode never completes. Search never returns results for that video, and the `multimodal-dataprep` container reboots its worker mid-ingestion.
 
 **Cause**: The DataPrep decoder moves each frame between pipeline stages through a pool of fixed-size shared-memory blocks. Each decoded frame is written into a single block as a raw RGB buffer of exactly `width × height × 3` bytes. The block size is `SDK_VIDEO_SHM_BLOCK_SIZE`, which defaults to `6220800 = 1920 × 1080 × 3` (1080p). A 4K or 8K frame is several times larger than the default block, so the write fails, the frame is never enqueued, and every downstream stage (detection → embed → store → result) starves until the worker hits the Gunicorn timeout and is force-killed.
 
@@ -509,7 +513,7 @@ On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (d
    ```bash
    # Example: enable 4K ingestion (3840 x 2160 x 3 = 24883200 bytes per block)
    export SDK_VIDEO_SHM_BLOCK_SIZE=24883200
-   source setup.sh --search   # re-run your mode so the new value applies
+   make deploy-search   # re-run your mode so the new value applies
    ```
 
 3. **Budget the total shared memory.** The pool pre-allocates `SDK_VIDEO_SHM_MAX_BLOCKS × SDK_VIDEO_SHM_BLOCK_SIZE` bytes in the host `/dev/shm`. With the default `512` blocks this is ≈ `12.7 GB` for 4K and ≈ `51 GB` for 8K. If the host cannot spare that much (check with `df -h /dev/shm`), lower `SDK_VIDEO_SHM_MAX_BLOCKS` so the product fits:
@@ -517,7 +521,7 @@ On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (d
    ```bash
    export SDK_VIDEO_SHM_BLOCK_SIZE=24883200   # 4K frame size
    export SDK_VIDEO_SHM_MAX_BLOCKS=128        # 128 x 24883200 ≈ 3.2 GB of /dev/shm
-   source setup.sh --search
+   make deploy-search
    ```
 
 > [!NOTE]
@@ -525,7 +529,7 @@ On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (d
 
 ## Video Embedding Fails with "Pipeline made no progress"
 
-**Problem**: Embedding a video in `--search` or `--dual` mode fails after a few minutes, and the `multimodal-dataprep` logs show `Pipeline made no progress for 300s while ... (MM_DATAPREP_PIPELINE_STALL_TIMEOUT_S=300)`. The video's `searchEmbeddings` is `false`, unless an earlier run already succeeded.
+**Problem**: Embedding a video in `Search` or `Dual UI` mode fails after a few minutes, and the `multimodal-dataprep` logs show `Pipeline made no progress for 300s while ... (MM_DATAPREP_PIPELINE_STALL_TIMEOUT_S=300)`. The video's `searchEmbeddings` is `false`, unless an earlier run already succeeded.
 
 **Cause**: A detection or embedding inference call in DataPrep never returned, usually because of a GPU hang. A stall watchdog fails the ingestion when no pipeline stage makes progress for `MM_DATAPREP_PIPELINE_STALL_TIMEOUT_S` seconds (default `300`), instead of leaving it in progress forever.
 
@@ -543,19 +547,19 @@ On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (d
 **Symptoms**:
 
 - `multimodal-embedding-serving` logs show `Qwen model loaded successfully`, followed by `Worker (pid:<N>) was sent SIGSEGV!` and `Booting worker with pid: <N>`, repeating.
-- `--summary-and-search` (unified) mode never finishes indexing summaries, and search returns no results.
+- `Unified UI` mode never finishes indexing summaries, and search returns no results.
 
 **Cause**: In OpenVINO™ CPU plugin releases up to 2026.4.1, the dynamic-quantization kernel for INT8-compressed weights, which the QwenText models use, has a register conflict when Intel® APX is enabled. The issue is fixed upstream in [openvinotoolkit/openvino#38042](https://github.com/openvinotoolkit/openvino/pull/38042) and included in OpenVINO™ 2026.5.0.
 
 **Solution**: Use service images built with OpenVINO™ 2026.5.0 or later. If upgrading is not possible, run embedding on CPU with PyTorch instead of OpenVINO™. This is slower than OpenVINO™, so use it only on affected systems.
 
-- **Docker Compose**: keep `DATAPREP_EMBEDDING_DEVICE`, `DATAPREP_DETECTION_DEVICE` and `MME_EMBEDDING_DEVICE` at their default `CPU` (`setup.sh` turns OpenVINO™ back on when any of them is `GPU` or `NPU`), then disable OpenVINO™ for embedding before starting the application:
+- **Docker Compose**: keep `DATAPREP_EMBEDDING_DEVICE`, `DATAPREP_DETECTION_DEVICE` and `MME_EMBEDDING_DEVICE` at their default `CPU` (`make deploy-*` turns OpenVINO™ back on when any of them is `GPU` or `NPU`), then disable OpenVINO™ for embedding before starting the application:
 
   ```bash
-  source setup.sh --down          # if the application is already running
+  make stop          # if the application is already running
   export SDK_USE_OPENVINO=false
-  export EMBEDDING_USE_OV=false   # overrides a value left over from an earlier setup.sh run
-  source setup.sh --summary-and-search
+  export EMBEDDING_USE_OV=false   # disables OpenVINO for embedding
+  make deploy-unified
   ```
 
 - **Helm**: set both values in `user_values_override.yaml` (the `multimodalembeddingms` default of `embeddingUseOV: true` takes precedence over the global value), keep the embedding devices on `CPU`, and run `helm upgrade`:

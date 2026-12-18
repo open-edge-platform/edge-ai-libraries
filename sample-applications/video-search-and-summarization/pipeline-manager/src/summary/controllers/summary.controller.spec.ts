@@ -176,7 +176,33 @@ describe('SummaryController', () => {
         .rejects.toThrow(NotFoundException);
     });
 
-    it('should throw BadRequestException when evam pipeline is missing', async () => {
+    it('should fall back to the saved evam pipeline when it is omitted', async () => {
+      appConfigService.systemConfig.mockReturnValueOnce({
+        ...mockSystemConfig,
+        evamPipeline: EVAMPipelines.BASIC_INGESTION,
+      } as any);
+      const reqBody = { ...basicReqBody, evam: undefined };
+
+      await controller.startSummaryPipeline(reqBody);
+
+      expect(stateService.create.mock.calls[0][2].evamPipeline).toBe(
+        EVAMPipelines.BASIC_INGESTION,
+      );
+    });
+
+    it('should throw BadRequestException for an unknown evam pipeline', async () => {
+      const reqBody = { ...basicReqBody, evam: { evamPipeline: 'nope' as any } };
+
+      await expect(controller.startSummaryPipeline(reqBody))
+        .rejects.toThrow(BadRequestException);
+      expect(stateService.create).not.toHaveBeenCalled();
+    });
+
+    it('should throw BadRequestException when no evam pipeline is configured', async () => {
+      appConfigService.systemConfig.mockReturnValueOnce({
+        ...mockSystemConfig,
+        evamPipeline: undefined,
+      } as any);
       const reqBody = { ...basicReqBody, evam: null as any };
 
       await expect(controller.startSummaryPipeline(reqBody))

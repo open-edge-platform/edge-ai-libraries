@@ -28,14 +28,22 @@ it hands to an agent is one it has reached itself.
   `vss_get_video_summary_timeline` always returns the timeline.
 - **Summaries use the VSS defaults.** `vss_summarize_video` sends
   `produceFinalSummary: true` and polls until `videoSummaryStatus` is
-  `"complete"`, like the UI. Sampling (8 s chunks, 8 frames, the deployment's
-  overlap), EVAM pipeline (the deployment's) and audio (on, with
-  `meta.defaultAudioModel` when there is one) also match the UI, and each can
-  be overridden; invalid values are rejected before `POST /summary`. With
+  `"complete"`, like the UI. Sampling defaults to 18 s chunks and 6 frames
+  (capped to the deployment's `multiFrame` minus overlap), i.e. the built-in
+  Balanced preset; these stay fixed in the MCP server, whereas the UI's New
+  summary dialog starts from the saved `/app/settings` defaults and presets.
+  Overlap and EVAM pipeline follow `GET /app/config` (which includes saved
+  settings overrides), and audio is on, with `meta.defaultAudioModel` when
+  there is one. Each can be overridden; invalid values are rejected before
+  `POST /summary`. With
   `final_summary=false`, `videoSummaryStatus` ends at `"na"`, so polling keys
   off chunking completion plus a drained `frameSummaryStatus`. Summary-based
   indexing (`vss_index_video`) stays chunk-only without audio. If the wait
   budget runs out, the tool returns a `state_id` for `vss_get_video_summary_timeline`.
+  `"error"` in `chunkingStatus`, `videoChunkingStatus`, or
+  `videoSummaryStatus` is terminal (`summary_error` in `src/projections.py`):
+  the wait stops at once and the result carries `completed=false`,
+  `failed=true`, and the run's redacted `lastError` as `error`.
 - **Searches are persisted.** `vss_search_video` creates a query with
   `POST /search`, as the UI does, then polls `GET /search/{queryId}` until
   `queryStatus` leaves `running` (default budget 60 s, or `wait_seconds`). It
@@ -86,7 +94,8 @@ it hands to an agent is one it has reached itself.
   `vss_get_search` is sent as `minPeakScore`; unlike
   `stream_ids` it filters at retrieval, so the ranked hits are the best ones
   above it. Omitted means the search's saved value, or for a new search the
-  deployment default (`SEARCH_MIN_PEAK_SCORE`, 0 = off). It is saved on
+  deployment default: the saved `searchMinPeakScore` setting
+  (`/app/settings`), falling back to `SEARCH_MIN_PEAK_SCORE` (0 = off). It is saved on
   the query, so every refresh of a watched search is gated by it; the watch
   result echoes it as `min_peak_score`.
 - **Hits locate their best frame.** A hit's `frame` is the search backend's
@@ -145,7 +154,7 @@ Pass `imageUrl` (or `imagePath`/`imageId`) as `image` to `vss_search_video`.
 `is_image_reference()` in `clients/vss.py` recognises it and sends
 `{"imageUrl": ...}`. Pipeline Manager ignores the host and only accepts paths in
 its own bucket under `search-images/`. The host in `imageUrl` comes from
-`PM_PUBLIC_BASE_URL` (set by `setup.sh`) or the request's forwarded host.
+`PM_PUBLIC_BASE_URL` (set by `scripts/deploy.sh`) or the request's forwarded host.
 
 | Status | Cause |
 |---|---|
@@ -164,12 +173,12 @@ its own bucket under `search-images/`. The host in `imageUrl` comes from
 | Inspector returns 403 on connect | Browser origin not in `ALLOWED_ORIGINS`. Browse at `http://localhost:6274` or `http://127.0.0.1:6274` on `INSPECTOR_PORT` |
 | "Add Server" fails with `crypto.randomUUID is not a function` | Inspector was opened from `http://<HOST_IP>:6274` (plain HTTP, non-localhost host) -- not a secure context, so the browser hides `crypto.randomUUID()`. Browse to `http://localhost:6274` instead; from a different machine, `ssh -L 6274:localhost:6274 <user>@<host-ip>` and browse to `localhost` there. The target MCP server is not at fault |
 | Search tools missing | Search feature off, or the server started before the mode changed. Restart it |
-| `--remove-orphans` took VSS down | Never use it with the MCP-only compose file set. `setup.sh` sets `COMPOSE_IGNORE_ORPHANS=true` instead |
+| `--remove-orphans` took VSS down | Never use it with the MCP-only compose file set. `scripts/deploy.sh` sets `COMPOSE_IGNORE_ORPHANS=true` instead |
 
 ## Inspector settings (`mcp/compose.yaml`)
 
-Standalone and name/port-isolated from the VSS stack's own `vss-mcp-server`
-container, so it runs alongside a live deployment without stopping it.
+Use a separate Compose project and host ports so the standalone services
+can run alongside the VSS stack's `mcp-server` service.
 `mcp-inspector` alone is enough to debug that deployment's MCP server at
 `http://<HOST_IP>:<APP_HOST_PORT>/mcp`; the optional `mcp-server` service here
 is only for exercising an uncommitted code change.

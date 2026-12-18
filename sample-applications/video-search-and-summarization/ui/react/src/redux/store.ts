@@ -12,6 +12,8 @@ import { VideoReducers } from './video/videoSlice.ts';
 import { SearchReducers } from './search/searchSlice.ts';
 import { StreamsReducers } from './streams/streamsSlice.ts';
 import { GeoReducer } from './geo/geoSlice.ts';
+import { LibraryReducer } from './library/librarySlice.ts';
+import { SettingsReducer } from './settings/settingsSlice.ts';
 
 /**
  * Slices that must never reach localStorage.
@@ -20,8 +22,10 @@ import { GeoReducer } from './geo/geoSlice.ts';
  * seconds - persisting it would both write to disk continuously and show the
  * user yesterday's frame counts on the next page load.
  * `geo` (map locations) is owned by the backend; a persisted copy would mask updates.
+ * `library` tracks in-flight jobs that do not survive a page reload.
+ * `settings` is owned by the backend and fetched on every load.
  */
-const NON_PERSISTED_SLICES = ['ui', 'streams', 'geo'] as const;
+const NON_PERSISTED_SLICES = ['ui', 'streams', 'geo', 'library', 'settings'] as const;
 
 export const loadFromLocalStorage = () => {
   try {
@@ -76,6 +80,8 @@ const store = configureStore({
     streams: StreamsReducers,
     ui: UIReducer,
     geo: GeoReducer,
+    library: LibraryReducer,
+    settings: SettingsReducer,
   }),
   // `import.meta.env.PROD || true` was always true, leaving the DevTools
   // action log - which carries every dispatched payload - enabled in

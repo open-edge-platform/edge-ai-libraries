@@ -63,11 +63,19 @@ export class SummaryModule {}
 ```
 
 ```ts
-// search/search.module.ts
+// search/search.module.ts (providers abridged)
 @Module({
-  providers: [SearchStateService, SearchDbService, SearchShimService],
-  controllers: [SearchController],
-  imports: [HttpModule, TypeOrmModule.forFeature([SearchEntity]), VideoUploadModule],
+  providers: [SearchStateService, SearchDbService, SearchShimService, SearchConfigService /* , ... */],
+  // SearchImageController first so `search/images` matches before `search/:queryId`.
+  controllers: [SearchImageController, SearchController],
+  imports: [
+    HttpModule,
+    TypeOrmModule.forFeature([SearchEntity]),
+    VideoUploadModule,
+    FeaturesModule,
+    DatastoreModule,
+    SettingsModule,
+  ],
   exports: [],
 })
 export class SearchModule {}
@@ -157,7 +165,8 @@ Why: validation/errors and orchestration live in services; controllers translate
 Import modules that export the services you need. Examples:
 
 - `SummaryModule` imports `VideoUploadModule` and `StateManagerModule` to inject `VideoService`, `AppConfigService`, `StateService`, `UiService`.
-- `VideoUploadModule` exports `AppConfigService`, `FeaturesService`, `VideoService`, `VideoDbService`.
+- `VideoUploadModule` imports `SettingsModule` (so `AppConfigService` can layer saved `/app/settings` overrides on env defaults) and exports `AppConfigService`, `FeaturesService`, `VideoService`, `VideoDbService`.
+- `SettingsModule` exports `SettingsService`; its HTTP routes live on `AppController` (`/app/settings`), not in the module.
 - `StateManagerModule` exports `StateService`, `UiService`, `AudioQueueService`.
 
 If another module must inject your service, add it to `exports`.
@@ -181,31 +190,38 @@ this.$emitter.emit(SearchEvents.RUN_QUERY, res.queryId);
 async reRunQuery(queryId: string) { ... }
 ```
 
-Pipeline examples include `pipeline.summary.start`, `pipeline.chunking.complete`, and `pipeline.summary.stream`. App tick events are emitted by `AppService` and consumed by queues.
+Pipeline examples include `pipeline.summary.start`, `pipeline.chunking.complete`, `pipeline.chunking.failed` (typed `ChunkingFailedEvent`), and `pipeline.summary.stream`. App tick events are emitted by `AppService` and consumed by queues; `app.inference.slotReleased` (no payload) fires when an inference slot frees so queues re-run dispatch. `Pipeline.events.ts` also holds `SearchEvents`, `StreamEvents` (`streams.tags.seen`/`released`), and `VideoEvents` (`video.embeddings.status`).
 
 Why: event enums prevent string drift and decouple controllers/services/queues/gateways.
 
 ## 7. Use the repo queue pattern for background work
 
-Queue processors are injectable services under `state-manager/queues` or a feature `queues/` folder. They keep in-memory `waiting`/`processing` state, enqueue on a domain event, process on `AppEvents.FAST_TICK`, emit progress/completion events, and remove stale work on `AppEvents.SUMMARY_REMOVED`.
+Queue processors are injectable services under `state-manager/queues` or a feature `queues/` folder. They keep in-memory `waiting`/`processing` state, enqueue on a domain event, dispatch on `AppEvents.FAST_TICK` and again on `AppEvents.INFERENCE_SLOT_RELEASED`, pick the oldest ready job (skipping ones still in retry backoff), retry failures with backoff up to `pipeline.inferenceMaxRetries` before marking the state `error`, and drop work on `AppEvents.SUMMARY_REMOVED` / `PipelineEvents.CHUNKING_FAILED`.
 
 ```ts
+// Abridged from state-manager/queues/summary-queue.service.ts
 @Injectable()
 export class SummaryQueueService {
-  waiting: SummaryQueueItem[] = [];
-  processing: SummaryQueueItem[] = [];
+  waiting: SummaryJob[] = []; // SummaryQueueItem + order, attempts, notBefore
+  processing: SummaryJob[] = [];
 
   @OnEvent(PipelineEvents.SUMMARY_TRIGGER)
-  streamTrigger({ stateId }: PipelineDTOBase) {
-    this.waiting.push({ stateId, taskType: 'videoSummary' });
-  }
+  streamTrigger({ stateId }: PipelineDTOBase) { /* guard dupes/status, then */ this.enqueue(state, 'videoSummary'); }
+
+  @OnEvent(AppEvents.INFERENCE_SLOT_RELEASED)
+  slotReleased() { this.scheduleDispatch(); } // setImmediate -> processQueue()
+
+  @OnEvent(PipelineEvents.CHUNKING_FAILED)
+  ingestionFailed({ stateId }: ChunkingFailedEvent) { this.removeSummary(stateId); }
 
   @OnEvent(AppEvents.FAST_TICK)
   processQueue() {
-    if (this.waiting.length > 0 && this.$inferenceCount.hasLlmSlots()) {
-      const queueItem = this.waiting.shift()!;
-      this.processing.push(queueItem);
-      this.startVideoSummary(queueItem);
+    for (;;) {
+      const next = this.nextReady(Date.now()); // oldest ready, notBefore <= now
+      if (!next || !this.$inferenceCount.tryAcquireLlm()) return;
+      this.waiting.splice(this.waiting.indexOf(next), 1);
+      this.processing.push(next);
+      void this.run(next); // catch -> handleFailure (backoff or setSummaryError); finally -> releaseLlm()
     }
   }
 }
@@ -254,7 +270,15 @@ import { NewFeatureEntity } from './new-feature/models/new-feature.entity';
     // existing imports...
     TypeOrmModule.forRoot({
       // existing options...
-      entities: [StateEntity, VideoEntity, SearchEntity, TagEntity, NewFeatureEntity],
+      entities: [
+        StateEntity,
+        VideoEntity,
+        SearchEntity,
+        TagEntity,
+        AppSettingEntity,
+        SummaryPresetEntity,
+        NewFeatureEntity,
+      ],
     }),
     NewFeatureModule,
   ],

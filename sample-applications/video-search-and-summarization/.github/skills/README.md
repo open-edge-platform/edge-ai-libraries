@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Agent skills for the **Video Search and Summarization (VSS)** sample application.
 Each skill teaches the agent how to drive VSS through its real interfaces -
-`setup.sh` deploy modes and the Pipeline Manager REST API - so common tasks run
+Make deployment targets and the Pipeline Manager REST API - so common tasks run
 the same way every time.
 
 These skills live under `.github/skills` as the canonical cross-harness
@@ -29,7 +29,7 @@ the services, and more - so that an AI coding agent (GitHub Copilot CLI, Claude 
 or any agent that supports the [Agent Skills format](https://anthropic.com/news/skills)
 gets it right the first time.
 
-Skills are grounded in the **actual** VSS source: real `setup.sh` flags, Docker Compose
+Skills are grounded in the **actual** VSS source: real Make targets, Docker Compose
 overlays, the OpenAPI spec, OVMS model layout, NestJS module conventions, the MCP tool server,
 and the search/embedding internals. They reference real file paths so guidance stays accurate.
 
@@ -45,6 +45,7 @@ A comprehensive reference of all VSS skills and their use cases:
 
 | Skill | Persona | Use it when you want to… |
 |---|---|---|
+| [`vss-create-vision-app`](./vss-create-vision-app/SKILL.md) | Ops | Go from "what should my vision app do" to a verified deployment: pick capabilities (guided or plain-language), probe the host and place models on CPU/iGPU/Arc/NPU, write an env-only build profile, render + validate the exact Compose model, deploy, check readiness, and optionally install or connect an agent to the VSS MCP server. Ships `probe_host.sh`, `resolve_build.py`, `render_config.sh`, `validate_resolved.py`. |
 | [`vss-deploy`](./vss-deploy/SKILL.md) | Ops | Deploy, dry-run, switch modes, inspect config, stop, or clean VSS in any mode (Summary, Search, Dual, Unified); choose OVMS vs vLLM and CPU vs GPU; manage Compose overlays/ports/credentials. Generates credentials outside the checkout, waits for health, and prints URLs. Ships `scripts/gen-secrets.sh` and `vss.config`. |
 | [`vss-build`](./vss-build/SKILL.md) | Ops | Build or push the VSS Docker images from source; manage registry/tag and proxy controls. |
 | [`vss-troubleshoot`](./vss-troubleshoot/SKILL.md) | Ops | Check health and which mode is live, then diagnose a broken deployment - containers, OVMS/vLLM load, DLStreamer, RabbitMQ/MinIO/Postgres/VDMS, "no summary", "search returns nothing". Probes Pipeline Manager health/feature endpoints; ships `scripts/triage.sh`. |
@@ -167,6 +168,8 @@ applies based on its `description`. You generally don't name skills explicitly.
 
 | You say… | Skill that fires |
 |---|---|
+| "Build me a vision app with summaries, search and my RTSP cameras on this Arc box" | `vss-create-vision-app` |
+| "What VSS setup fits this machine?" | `vss-create-vision-app` |
 | "Deploy VSS in summary mode with GPU" | `vss-deploy` |
 | "Spin up VSS in search mode" | `vss-deploy` |
 | "Switch my VSS deployment from summary to search mode" | `vss-deploy` |

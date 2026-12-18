@@ -2,7 +2,7 @@
 
 Verified on this checkout:
 
-- `APP_ROOT/data/` exists but contains no video files. It is the default search watcher directory (`VS_WATCHER_DIR=$PWD/data`) in `setup.sh`, not a populated sample-video folder in this tree.
+- `APP_ROOT/data/` exists but contains no video files. It is the default search watcher directory (`VS_WATCHER_DIR=$PWD/data`) in `scripts/deploy.sh`, not a populated sample-video folder in this tree.
 - Repository video assets found outside `data/`:
   - `APP_ROOT/cli/resources/ceramic_store.mp4`
   - `APP_ROOT/video-ingestion/resources/videos/store-aisle-detection.mp4`

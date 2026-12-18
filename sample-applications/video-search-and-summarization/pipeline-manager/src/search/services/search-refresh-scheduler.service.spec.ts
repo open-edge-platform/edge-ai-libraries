@@ -27,6 +27,7 @@ describe('SearchRefreshSchedulerService', () => {
   };
 
   let config: SearchWatchRefreshConfig;
+  let settingsCanEnable: boolean;
   let configService: SearchRefreshConfigService;
   let indexVersion: SearchIndexVersionService;
   let searchDb: jest.Mocked<Pick<SearchDbService, 'readAllWatched'>>;
@@ -39,8 +40,10 @@ describe('SearchRefreshSchedulerService', () => {
 
   beforeEach(() => {
     config = { ...defaultConfig };
+    settingsCanEnable = false;
     configService = {
       getConfig: () => ({ ...config }),
+      canEnable: () => config.enabled || settingsCanEnable,
     } as unknown as SearchRefreshConfigService;
     indexVersion = new SearchIndexVersionService();
     searchDb = { readAllWatched: jest.fn().mockResolvedValue([]) } as any;
@@ -255,6 +258,24 @@ describe('SearchRefreshSchedulerService', () => {
       scheduler.onModuleInit();
 
       expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('should keep ticking when only the saved setting turns refresh off', async () => {
+      jest.useFakeTimers();
+      config.enabled = false;
+      settingsCanEnable = true;
+
+      scheduler.onModuleInit();
+      expect(jest.getTimerCount()).toBe(1);
+
+      indexVersion.markDirty();
+      jest.spyOn(indexVersion, 'isQuiet').mockReturnValue(true);
+      await expect(scheduler.tick()).resolves.toBeNull();
+      expect(searchDb.readAllWatched).not.toHaveBeenCalled();
+
+      config.enabled = true;
+      await expect(scheduler.tick()).resolves.not.toBeNull();
+      scheduler.onModuleDestroy();
     });
 
     it('should tick on the configured interval and stop on destroy', () => {

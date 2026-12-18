@@ -30,6 +30,9 @@ services:
       VLM_CAPTIONING_DEVICE: ${VLM_TARGET_DEVICE}
       LLM_CONCURRENT: ${PM_LLM_CONCURRENT}
       VLM_CONCURRENT: ${PM_VLM_CONCURRENT}
+      INGEST_CONCURRENT: ${PM_INGEST_CONCURRENT:-2}
+      QUEUE_POLICY: ${PM_QUEUE_POLICY:-fair}
+      INFERENCE_MAX_RETRIES: ${PM_INFERENCE_MAX_RETRIES:-3}
       SUMMARIZATION_MAX_COMPLETION_TOKENS: ${PM_SUMMARIZATION_MAX_COMPLETION_TOKENS}
       CAPTIONING_MAX_COMPLETION_TOKENS: ${PM_CAPTIONING_MAX_COMPLETION_TOKENS}
       MAX_CONTEXT_LENGTH: ${PM_LLM_MAX_CONTEXT_LENGTH}
@@ -39,7 +42,7 @@ services:
       USE_VLLM: CONFIG_OFF
       MULTI_FRAME_COUNT: ${PM_MULTI_FRAME_COUNT}
       AUDIO_HOST: http://${AUDIO_HOST:-audio-analyzer}:8010
-      AUDIO_DEVICE: CPU
+      AUDIO_DEVICE: ${ASR_DEVICE:-CPU}
       SEARCH_ENDPOINT: ""
       SEARCH_DATAPREP_ENDPOINT: ""
       SUMMARY_FEATURE: ${SUMMARY_FEATURE:-FEATURE_ON}
@@ -48,7 +51,8 @@ services:
       WORKERS: ${WORKERS:-1}
 
   ovms-service:
-    image: openvino/model_server:2026.5.0
+    image: openvino/model_server:2026.5.1
+    restart: unless-stopped
     profiles:
       - ovms
     environment:
@@ -65,7 +69,7 @@ services:
       - "${OVMS_HTTP_HOST_PORT:-8300}:80"
       - "${OVMS_GRPC_HOST_PORT:-9300}:81"
     volumes:
-      - "../ov_models:/workspace:ro"
+      - "${OV_MODELS_ROOT:-../ov_models}:/workspace:ro"
     devices:
       # NPU device passthrough (mount /dev/null if not available)
       - ${ACCEL_MOUNT_PATH:-/dev/null}:/dev/accel/accel0
@@ -92,6 +96,7 @@ services:
 
   video-ingestion:
     image: ${REGISTRY:-}video-ingestion:${TAG:-latest}
+    restart: unless-stopped
     read_only: true
     security_opt:
       - no-new-privileges
@@ -132,7 +137,7 @@ services:
       - "/dev:/dev"
       - "/tmp:/tmp"
       - vol_evam_pipeline_root:/var/cache/pipeline_root:uid=1999,gid=1999
-      - ../ov_models:/home/pipeline-server/models
+      - "${OV_MODELS_ROOT:-../ov_models}:/home/pipeline-server/models"
     group_add:
       # render group ID for ubuntu 20.04 host OS
       - "109"
@@ -172,7 +177,7 @@ services:
       - DEBUG=false
       - MAX_FILE_SIZE=314572800 # 300MB
       - USE_FP16=${USE_FP16:-true} # Use FP16 on GPUs
-      # Common ASR knobs, VSS-style (export then `source setup.sh`). The 2026.x image maps
+      # Common ASR knobs, VSS-style (export or set in .env before `make deploy-*`). The 2026.x image maps
       # AUDIO_ANALYZER__<SECTION>__<KEY> onto its baked config.yaml; these env vars take top priority.
       - AUDIO_ANALYZER__MODELS__ASR__NAME=${ASR_MODEL}
       - AUDIO_ANALYZER__MODELS__ASR__DEVICE=${ASR_DEVICE:-CPU}
@@ -206,6 +211,7 @@ services:
 
   rabbitmq-service:
     image: rabbitmq:3-management-alpine
+    restart: unless-stopped
     ports:
       - "${RABBITMQ_AMQP_HOST_PORT:-5672}:5672" # AMQP port
       - "${RABBITMQ_MANAGEMENT_UI_HOST_PORT:-15672}:15672" # Management UI

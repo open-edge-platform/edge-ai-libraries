@@ -22,8 +22,16 @@ import { Video } from 'src/video-upload/models/video.model';
 import { AppConfigService } from 'src/video-upload/services/app-config.service';
 import { StateService } from 'src/state-manager/services/state.service';
 import { State } from 'src/state-manager/models/state.model';
-import { ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBody,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiTags,
+} from '@nestjs/swagger';
 import { UiService } from 'src/state-manager/services/ui.service';
+import { EVAMPipelines } from 'src/evam/models/evam.model';
 import { SummaryService } from '../services/summary.service';
 
 @ApiTags('Summary')
@@ -46,7 +54,9 @@ export class SummaryController {
 
   @Get('ui')
   @ApiOperation({ summary: 'Get summary list for UI' })
-  @ApiOkResponse({ description: 'Get a list of summary states in UI-friendly format' })
+  @ApiOkResponse({
+    description: 'Get a list of summary states in UI-friendly format',
+  })
   getSummaryList() {
     const states = this.$state.fetchAll();
     const uiStates = states.map((curr) => this.$ui.getUiState(curr.stateId));
@@ -80,7 +90,10 @@ export class SummaryController {
   @Post('')
   @ApiOperation({ summary: 'Start a video summary pipeline' })
   @ApiBody({ type: SummaryPipelineDTOSwagger })
-  @ApiCreatedResponse({ description: 'Summary pipeline started', type: SummaryPipelineROSwagger })
+  @ApiCreatedResponse({
+    description: 'Summary pipeline started',
+    type: SummaryPipelineROSwagger,
+  })
   async startSummaryPipeline(
     @Body() reqBody: SummaryPipelineDTO,
   ): Promise<SummaryPipelinRO> {
@@ -102,7 +115,11 @@ export class SummaryController {
 
     const systemConfig = this.$appConfig.systemConfig();
 
-    if (reqBody.sampling.frameOverlap) {
+    // An explicit 0 must win over a saved non-zero default overlap.
+    if (
+      reqBody.sampling.frameOverlap !== undefined &&
+      reqBody.sampling.frameOverlap !== null
+    ) {
       systemConfig.frameOverlap = reqBody.sampling.frameOverlap;
     }
 
@@ -127,11 +144,17 @@ export class SummaryController {
       systemConfig.multiFrame = actualMultiFrame;
     }
 
-    // Setup EVAM Checks
-    if (!reqBody.evam || !reqBody.evam.evamPipeline) {
+    // An omitted pipeline falls back to the saved setting, then the factory default.
+    const requestedPipeline = reqBody.evam?.evamPipeline;
+    if (requestedPipeline) {
+      if (!Object.values(EVAMPipelines).includes(requestedPipeline)) {
+        throw new BadRequestException(
+          `Unknown EVAM pipeline. Use one of: ${Object.values(EVAMPipelines).join(', ')}.`,
+        );
+      }
+      systemConfig.evamPipeline = requestedPipeline;
+    } else if (!systemConfig.evamPipeline) {
       throw new BadRequestException('Evam pipeline not found');
-    } else {
-      systemConfig.evamPipeline = reqBody.evam.evamPipeline;
     }
 
     // Setup Prompt checks
@@ -149,7 +172,8 @@ export class SummaryController {
         systemConfig.summarySinglePrompt = reqBody.prompts.summarySinglePrompt;
       }
       if (reqBody.prompts.audioSummaryMapPrompt) {
-        systemConfig.audioSummaryMapPrompt = reqBody.prompts.audioSummaryMapPrompt;
+        systemConfig.audioSummaryMapPrompt =
+          reqBody.prompts.audioSummaryMapPrompt;
       }
       if (reqBody.prompts.audioSummaryReducePrompt) {
         systemConfig.audioSummaryReducePrompt =
@@ -165,7 +189,8 @@ export class SummaryController {
     if (reqBody.audio && reqBody.audio.audioModel) {
       systemConfig.audioModel = reqBody.audio.audioModel;
       systemConfig.audioUseFullTranscriptSummary =
-        reqBody.audio.useFullTranscriptSummary ?? systemConfig.audioUseFullTranscriptSummary;
+        reqBody.audio.useFullTranscriptSummary ??
+        systemConfig.audioUseFullTranscriptSummary;
     }
 
     // Setup Final Summary Flag

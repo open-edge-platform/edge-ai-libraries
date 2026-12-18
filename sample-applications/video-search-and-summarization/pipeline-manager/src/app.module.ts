@@ -26,6 +26,10 @@ import { DataPrepModule } from './data-prep/data-prep.module';
 import { StreamsModule } from './streams/streams.module';
 import { FramesModule } from './frames/frames.module';
 import { GeoModule } from './geo/geo.module';
+import { VideoManagementModule } from './video-management/video-management.module';
+import { SettingsModule } from './settings/settings.module';
+import { AppSettingEntity } from './settings/models/app-setting.entity';
+import { SummaryPresetEntity } from './settings/models/summary-preset.entity';
 
 const OpenTelemetryModuleConfig = OpenTelemetryModule.forRoot({
   metrics: {
@@ -51,7 +55,14 @@ const OpenTelemetryModuleConfig = OpenTelemetryModule.forRoot({
       username: process.env.DB_USER,
       password: process.env.DB_PASSWORD,
       database: process.env.DB_NAME,
-      entities: [StateEntity, VideoEntity, SearchEntity, TagEntity],
+      entities: [
+        StateEntity,
+        VideoEntity,
+        SearchEntity,
+        TagEntity,
+        AppSettingEntity,
+        SummaryPresetEntity,
+      ],
       migrations: ['./migrations/*.ts'],
       migrationsRun: true,
       synchronize: true,
@@ -64,6 +75,8 @@ const OpenTelemetryModuleConfig = OpenTelemetryModule.forRoot({
     StreamsModule,
     FramesModule,
     GeoModule,
+    VideoManagementModule,
+    SettingsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

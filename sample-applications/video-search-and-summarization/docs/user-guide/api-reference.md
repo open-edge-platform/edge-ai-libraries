@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # API Reference
 
 <!--hide_directive```{eval-rst}
@@ -10,13 +15,14 @@ The Video Search and Summarization application exposes REST APIs through several
 
 Each service listed below auto-generates an interactive API explorer (powered by [Swagger UI](https://swagger.io/tools/swagger-ui/) via FastAPI / NestJS) where you can browse endpoints, inspect request/response schemas, and execute live requests directly from the browser using **Try it out**.
 
-> **Prerequisite:** The application must be running (via `source setup.sh --summary`, `--search`, `--dual`, or `--unified`).
+> **Prerequisite:** The application must be running (via `make deploy-summary`, `make deploy-search`, `make deploy-dual`, or `make deploy-unified`).
 
 | Service | URL | Availability |
 | ------- | --- | ------------ |
 | **Pipeline Manager** | `http://<HOST_IP>:<APP_HOST_PORT>/manager/docs` | All modes |
-| **Data Prep** | `http://<HOST_IP>:<VS_HOST_PORT>/docs` | `--search`, `--dual`, `--unified` |
-| **Multimodal Embedding Serving** | `http://<HOST_IP>:<EMBEDDING_SERVER_PORT>/docs` | `--search`, `--dual`, `--unified` |
+| **Video Search** | `http://<HOST_IP>:<VS_HOST_PORT>/docs` | `Search`, `Dual UI`, `Unified UI` |
+| **Data Prep** | `http://<HOST_IP>:<MM_DATAPREP_HOST_PORT>/docs` | `Search`, `Dual UI`, `Unified UI` |
+| **Multimodal Embedding Serving** | `http://<HOST_IP>:<EMBEDDING_SERVER_PORT>/docs` | `Search`, `Dual UI`, `Unified UI` |
 
 With default ports, the URLs are:
 
@@ -24,8 +30,11 @@ With default ports, the URLs are:
 # Pipeline Manager — video upload, search, summarization, health, config
 http://<HOST_IP>:12345/manager/docs
 
-# Data Prep — data ingestion and frame processing
+# Video Search — query the video index
 http://<HOST_IP>:7890/docs
+
+# Data Prep — data ingestion and frame processing
+http://<HOST_IP>:6016/docs
 
 # Multimodal Embedding Serving — embedding generation
 http://<HOST_IP>:9777/docs
@@ -40,11 +49,11 @@ The Pipeline Manager is the primary API for interacting with the application. It
 | Category | Endpoints | Description |
 | -------- | --------- | ----------- |
 | **Health** | `GET /health` | Service health status |
-| **App** | `GET /app/config`, `GET /app/features` | System configuration and feature flags |
+| **App** | `GET /app/config`, `GET /app/features`, `GET /app/models`, `GET /app/settings`, `PUT /app/settings`, `DELETE /app/settings`, `GET /app/settings/presets`, `POST /app/settings/presets`, `DELETE /app/settings/presets/{presetId}` | System configuration, feature flags, deployed models (read-only), saved defaults for new runs and summary presets. `GET /app/config` reflects the saved settings. |
 | **Pipeline** | `GET /pipeline/frames`, `GET /pipeline/evam` | Frame and EVAM pipeline status |
 | **Audio** | `GET /audio/models` | Available audio transcription models |
-| **Tags** | `GET /tags`, `DELETE /tags/{tagId}` | Tag management |
-| **Video** | `POST /videos`, `GET /videos`, `GET /videos/{videoId}`, `POST /videos/search-embeddings/{videoId}` | Video upload, listing, and embedding creation |
+| **Tags** | `GET /tags`, `DELETE /tags/{tag}` | Tag list for upload and search filters; delete takes a tag name from `GET /tags` (URL-encoded) |
+| **Video** | `POST /videos`, `GET /videos`, `GET /videos/{videoId}`, `PATCH /videos/{videoId}`, `DELETE /videos/{videoId}`, `POST /videos/{videoId}/copy`, `POST /videos/search-embeddings/{videoId}`, `POST /videos/search-embeddings-batch`, `GET /videos/search-embeddings-jobs/{jobId}` | Video upload, listing, editing, deletion and embedding creation (single or batch) |
 | **Search** | `POST /search`, `GET /search`, `POST /search/query`, `GET /search/{queryId}`, `DELETE /search/{queryId}`, `POST /search/{queryId}/refetch`, `PATCH /search/{queryId}/watch`, `GET /search/watched`, `GET /search/refresh-config`, `GET /search/config`, `POST /search/images`, `DELETE /search/images/{imageId}` | Search query management and execution; query-image upload for search-by-image. `GET /search/refresh-config` returns the effective auto-refresh settings applied to watched queries; `GET /search/config` returns search defaults such as `minPeakScoreDefault`. |
 | **Frames** | `GET /frames` | One stored frame (whole, or cropped to a detected object) located by a search hit's `best_frame_info`; raw JPEG, or base64 JSON with `format=json` (search deployments only) |
 | **Live Streams** | `POST /streams`, `POST /streams/batch`, `GET /streams`, `GET /streams/{streamId}`, `PATCH /streams/{streamId}`, `DELETE /streams/{streamId}`, `DELETE /streams` | RTSP camera registration and lifecycle (search deployments only) |
@@ -54,7 +63,7 @@ The Pipeline Manager is the primary API for interacting with the application. It
 > The **Live Streams** and **Frames** endpoints are a thin pass-through to the
 > Multimodal DataPrep service. They are available only when
 > `SEARCH_DATAPREP_ENDPOINT` (or `STREAMS_DATAPREP_ENDPOINT`) is configured,
-> which is the case in `--search` and `--dual` deployments. In summary-only
+> which is the case in `Search` and `Dual UI` deployments. In `Summary`
 > deployments these routes return an error explaining that the feature is
 > not configured.
 
@@ -63,17 +72,79 @@ The Pipeline Manager is the primary API for interacting with the application. It
 
 For full request/response schemas, refer to the interactive docs or the OpenAPI spec.
 
+## Settings and Presets
+
+`/app/settings` holds deployment-wide defaults for new summary and search
+runs. `GET /app/settings` returns `values` (the effective defaults),
+`factory` (from the environment and prompt templates), `overrides` (only the
+saved values that differ from `factory`), `updatedAt` and `limits`.
+
+| Key | Type and limits | Applied by |
+| --- | --------------- | ---------- |
+| `chunkDuration` | integer, 2 to 600 seconds | UI default for new summaries |
+| `samplingFrame` | integer, 2 to `limits.multiFrame` | UI default for new summaries |
+| `frameOverlap` | integer, 0 to `limits.multiFrame - 1` | `POST /summary` when `sampling.frameOverlap` is omitted |
+| `evamPipeline` | `object_detection` or `video_ingestion` | `POST /summary` when `evam.evamPipeline` is omitted; `GET /app/config` and the UI |
+| `produceFinalSummary`, `audioUseFullTranscriptSummary` | boolean | `POST /summary` when omitted |
+| `audioEnabled` | boolean | UI default for new summaries |
+| `framePrompt`, `summaryMapPrompt`, `summaryReducePrompt`, `summarySinglePrompt`, `audioSummaryMapPrompt`, `audioSummaryReducePrompt`, `audioSummarySinglePrompt` | non-empty text, at most 20000 characters | `POST /summary` when the prompt is omitted or empty |
+| `searchMaxResults` | integer, 1 to 20 | UI default |
+| `searchMinPeakScore` | number, 0 to 1 | Searches that set no `minPeakScore`; `GET /search/config` |
+| `searchAutoRefresh` | boolean | Watched-query auto refresh; `GET /search/refresh-config` |
+
+- `samplingFrame + frameOverlap` must not exceed `limits.multiFrame`
+  (`MULTI_FRAME_COUNT`, or 12 when that is not a positive integer).
+- `PUT /app/settings` replaces all overrides. Send every value to keep:
+  omitted keys revert to the factory default. Unknown keys, wrong types and
+  out-of-range values return `400`.
+- `DELETE /app/settings` clears all overrides.
+- `GET /app/config` returns the summary defaults with the saved settings
+  applied. In `POST /summary`, an omitted prompt, `sampling.frameOverlap`,
+  `evam.evamPipeline`, `produceFinalSummary` or
+  `audio.useFullTranscriptSummary` falls back to the saved setting, then to
+  the deployment default. `sampling.multiFrame` is
+  optional and defaults to `samplingFrame + frameOverlap`.
+
+```bash
+curl -s -X PUT "$BASE/app/settings" -H 'Content-Type: application/json' \
+  -d '{"frameOverlap": 2, "searchMinPeakScore": 0.2}'
+```
+
+`GET /app/settings/presets` lists the built-in presets, then saved custom
+presets. Each preset sets `chunkDuration`, `samplingFrame`, `frameOverlap`
+and `evamPipeline`:
+
+| ID | Name | `chunkDuration` | `samplingFrame` | `frameOverlap` | `evamPipeline` |
+| -- | ---- | --------------- | --------------- | -------------- | -------------- |
+| `builtin-faster` | Faster | 30 | 5 | 0 | `video_ingestion` |
+| `builtin-balanced` | Balanced | 18 | 6 | 0 | `object_detection` |
+| `builtin-detail` | Detailed | 6 | 6 | 0 | `object_detection` |
+
+Built-in `samplingFrame` is clamped so `samplingFrame + frameOverlap` fits the
+deployment's `multiFrame`. `POST /app/settings/presets` saves a custom preset
+(`201`); all five fields (`name` plus the four values) are required and
+validated with the settings limits. The name is trimmed, 1 to 60 characters,
+and must not match an existing preset name (case insensitive, built-ins
+included). At most 50 custom presets can be saved.
+`DELETE /app/settings/presets/{presetId}` returns `204`, `400` for a built-in
+preset and `404` for an unknown ID.
+
+`GET /app/models` lists the models the deployment runs, as
+`{ "role", "model", "device" }` entries: `captioning`, `summarization` and
+`detection` in summary deployments, `embedding` in search deployments.
+
 ## Video Embedding Status
 
 Each video returned by `GET /videos` and `GET /videos/{videoId}` records which
 search index it has been embedded into. These flags apply to **uploaded videos
 only**; live RTSP cameras have no video record, and their ingestion progress is
-reported by `GET /streams` (`stats.embeddings_created`).
+reported by `GET /streams`. `stats.embeddings_created` is the lifetime total;
+`stats.embeddings_retained` is the current searchable count after retention.
 
 | Field | Set by | Meaning |
 | ----- | ------ | ------- |
-| `searchEmbeddings` | `POST /videos/search-embeddings/{videoId}` and `POST /videos/search-embeddings-batch` | `true` once frame embeddings were created (`--search`, `--dual`); `false` if DataPrep rejected the request or the batch item failed |
-| `textEmbeddings` | Summary pipeline, when search is enabled (`--unified`, `--dual`) | `true` once at least one chunk caption was embedded |
+| `searchEmbeddings` | `POST /videos/search-embeddings/{videoId}` and `POST /videos/search-embeddings-batch` | `true` once frame embeddings were created (`Search`, `Dual UI`); `false` if DataPrep rejected the request or the batch item failed |
+| `textEmbeddings` | Summary pipeline, when search is enabled (`Unified UI`, `Dual UI`) | `true` once at least one chunk caption was embedded |
 
 `null` means no outcome has been recorded, either because embedding was never
 requested or because the video was embedded before this status was tracked. A
@@ -106,6 +177,46 @@ upload dialog. Calling `POST /videos/search-embeddings/{videoId}` on a video
 that is already indexed adds a second set of embeddings under the same ID
 instead.
 
+## Editing and Deleting Videos
+
+`PATCH /videos/{videoId}` renames a video and/or replaces its tags:
+
+```json
+{ "name": "Loading dock - morning", "tags": ["outdoor", "daytime"] }
+```
+
+- Send at least one of `name` and `tags`. Other fields are rejected with `400`.
+- `tags` replaces the whole list; send `[]` to clear it. Tags are trimmed and
+  de-duplicated.
+- In search deployments, changed tags are also written to the video's search
+  embeddings (frame and summary text), so tag filters match the new tags
+  right away. The response reports how many embeddings changed in
+  `updatedEmbeddings`.
+- New tags are added to the list returned by `GET /tags`. A tag removed from
+  the video leaves that list once no other video and no live stream uses it.
+  If the live-stream list cannot be read at that moment, the tag is kept;
+  remove it later with `DELETE /tags/{tag}`, passing the URL-encoded name
+  from `GET /tags` (`404` if no such tag).
+- In search deployments, a tag change returns `409` while the video is being
+  indexed or summarized.
+- A rename is always allowed. Summaries whose title still matches the old
+  name (with or without its file extension) are retitled to the new name;
+  custom titles are kept.
+
+`DELETE /videos/{videoId}` removes the stored file, its search embeddings, its
+summaries and the video record. Its tags leave the `GET /tags` list unless
+another video or a live stream still uses them. It returns `409` while the
+video is being indexed or summarized; when summaries are running the response lists their
+IDs in `activeSummaryIds`. Delete or wait for those summaries, then retry.
+
+Both endpoints notify connected clients over Socket.IO, so open UIs update
+without a reload:
+
+| Event | Payload | Sent when |
+| ----- | ------- | --------- |
+| `videos:sync` | `{ "videoId": "...", "action": "updated" \| "deleted" }` | A video was edited or deleted |
+| `tags:sync` | none | Tags were added to or removed from the `GET /tags` list (uploads, copies, live-stream changes, video edits and deletes, `DELETE /tags/{tag}`) |
+
 ## Filtering Search Results by Minimum Peak Score
 
 `POST /search`, `POST /search/query`, `POST /search/{queryId}/refetch` and
@@ -118,7 +229,7 @@ filter rather than what remains of an unfiltered top N.
 
 | Value | Behavior |
 | ----- | -------- |
-| omitted | The query's saved value (refetch and watch), otherwise the deployment default `SEARCH_MIN_PEAK_SCORE` |
+| omitted | The query's saved value (refetch and watch), otherwise the default: the saved `searchMinPeakScore` setting (`/app/settings`), falling back to `SEARCH_MIN_PEAK_SCORE` |
 | `0` | Filter off (the default) |
 | `0` < value ≤ `1` | Only frames scoring at least `value` are ranked; outside `[0, 1]` returns `400` |
 
@@ -130,7 +241,7 @@ watch while turning it on, send the threshold with the toggle:
 When the value differs from the saved one, it is saved and the query re-runs
 in the background, so its stored results match the new threshold straight
 away; omit `minPeakScore` to keep the saved value. `GET /search/config` returns `{ "minPeakScoreDefault": <number> }` so
-clients can show the deployment default.
+clients can show the current default.
 
 ```bash
 curl -s -X POST "$BASE/search" -H 'Content-Type: application/json' \
@@ -147,10 +258,28 @@ curl -s -X PATCH "$BASE/search/<queryId>/watch" -H 'Content-Type: application/js
 >   VDMS and Milvus).
 > - With the filter on, segment scores are computed only from frames that pass
 >   it, so the ranking can also change, not only the number of results.
-> - A high threshold can return no results. In unified mode (`--unified`), the
+> - A high threshold can return no results. In `Unified UI` mode, the
 >   score is a text-to-text similarity over summaries and is distributed
 >   differently from frame similarity, so choose the threshold separately.
+>   Unified search does not show detection highlights on video tiles.
 > - Live-stream hits go through the same path and are filtered the same way.
+
+## Refetch Overrides
+
+`POST /search/{queryId}/refetch` re-runs a saved query. Every body field is
+optional; an omitted field keeps the value saved on the query, and a field you
+send replaces it, so later refetches and watched-query refreshes reuse it.
+
+| Field | Description |
+| ----- | ----------- |
+| `timeFilter` | Date filter; `null` searches every video regardless of upload time. |
+| `minPeakScore` | Minimum peak score (0 to 1, `0` turns the filter off). |
+| `tags` | Tag filter (up to 50 tags, each at most 100 characters). Only videos with at least one listed tag are searched; `[]` searches every video. |
+
+```bash
+curl -s -X POST "$BASE/search/<queryId>/refetch" -H 'Content-Type: application/json' \
+  -d '{"tags": ["parking"], "timeFilter": null}'
+```
 
 ## Search Result Timeline Fields
 
@@ -177,7 +306,7 @@ curl -s -X POST "$BASE/search/query" -H 'Content-Type: application/json' \
 
 ## Search by an Uploaded Image
 
-In `--search` and `--dual` modes, search-by-image can use an image stored in the
+In `Search` and `Dual UI` modes, search-by-image can use an image stored in the
 object store instead of inline base64 data (claim-check pattern). This keeps
 large image payloads out of search requests and out of agent/MCP tool calls.
 
@@ -187,7 +316,7 @@ large image payloads out of search requests and out of agent/MCP tool calls.
    extension. The response carries `imageId`, `imageUrl`, and `imagePath`.
    `imageUrl` is the image's externally reachable gateway URL, for example
    `http://<HOST_IP>:12345/datastore/<bucket>/search-images/<imageId>`. It is
-   built from `PM_PUBLIC_BASE_URL` (`setup.sh` defaults it to
+   built from `PM_PUBLIC_BASE_URL` (`make deploy-*` defaults it to
    `http://$HOST_IP:$APP_HOST_PORT`; set it for a DNS name or TLS proxy). If
    that is unset, it is built from the request's `Host`/`X-Forwarded-*`
    headers. `imagePath` is the same URL without the host.
