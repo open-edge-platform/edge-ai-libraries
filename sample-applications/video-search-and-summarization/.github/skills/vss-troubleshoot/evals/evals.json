@@ -77,7 +77,7 @@
         "Mentions running `skills/vss-troubleshoot/scripts/triage.sh` to collect Compose status, logs, port listeners, and environment-variable presence before changing configuration.",
         "Checks `video-ingestion` at `http://localhost:8090/pipelines` and then inspects `rabbitmq-service`, `minio-service`, and `postgres-service` health/logs as documented summary dependencies.",
         "References RabbitMQ ports `5672`, `15672`, and MQTT `1883`, MinIO ports `4001` and `4002`, and verifies `RABBITMQ_USER`/`RABBITMQ_PASSWORD` and `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`.",
-        "Mentions `OD_MODEL_NAME` and object detection models under `ov_models/object-detection/ultralytics/public/<model>/FP32` as ingestion-stall checks, and reserves `source setup.sh --clean-data` for confirmed corrupt persisted state."
+        "Mentions `OD_MODEL_NAME` and object detection models under `ov_models/object-detection/` as ingestion-stall checks, and reserves `source setup.sh --clean-data` for confirmed corrupt persisted state."
       ]
     },
     {

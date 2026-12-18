@@ -165,9 +165,9 @@ Check `video-ingestion` health (`http://localhost:8090/pipelines`) and logs, the
 Why: summary ingestion uses DLStreamer Pipeline Server/EVAM to process video, publishes over RabbitMQ MQTT port `1883`, and stores media through MinIO. If any of those fail, no chunks reach downstream summarization.
 
 Actions:
-- Confirm `OD_MODEL_NAME` is a generic YOLO id supported by the model-download
-  Ultralytics plugin and that the IR exists under
-  `ov_models/object-detection/ultralytics/public/<model>/FP32/`.
+- Confirm `OD_MODEL_NAME` is a Hugging Face `OpenVINO/<repo>` detection model
+  and that its IR (`.xml` + `.bin`) exists under
+  `ov_models/object-detection/huggingface/<OpenVINO_repo>/`.
 - Check GPU/device visibility if `EVAM_DEVICE` or detection uses accelerators.
 - Verify RabbitMQ credentials match `RABBITMQ_USER`/`RABBITMQ_PASSWORD` and MinIO credentials match `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`.
 
@@ -245,7 +245,7 @@ via `docker logs` or `triage.sh`. Important persistent locations are Docker
 volumes `docker_minio_data`, `docker_pg_data`, `docker_vdms-db`,
 `docker_audio_analyzer_data`, `docker_data-prep`, `docker_collector_signals`;
 the host-backed OVMS repository at `ov_models/ovms/`; object detection models
-under `ov_models/object-detection/ultralytics/public/`; and failed setup logs at
+under `ov_models/object-detection/`; and failed setup logs at
 `ov_models/model-download-*.log`.
 
 See `references/common-failures.md` for a compact symptom/cause/fix table.

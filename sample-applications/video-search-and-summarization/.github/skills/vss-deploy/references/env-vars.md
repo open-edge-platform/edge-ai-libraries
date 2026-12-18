@@ -16,7 +16,7 @@ Sources: `setup.sh`, `.env.example`, `docker/compose.*.yaml`, `README.md`, `docs
 | `RABBITMQ_PASSWORD` | all deployment modes | RabbitMQ password. |
 | `VLM_MODEL_NAME` | Summary, Dual UI, Unified UI | VLM model source for captioning/summarization. In vLLM mode it is also the final-summary model. |
 | `ASR_MODEL` | Summary, Dual UI, Unified UI | Audio-analyzer Whisper model (single model per instance): `whisper-{tiny,base,small,medium,large}`. Maps to `AUDIO_ANALYZER__MODELS__ASR__NAME`. |
-| `OD_MODEL_NAME` | Summary, Dual UI, Unified UI | Generic YOLO id accepted by the model-download Ultralytics plugin. Setup stores it under `ov_models/object-detection/ultralytics/public/<model>/FP32`. YOLO-World names fall back to `yolov8l`. |
+| `OD_MODEL_NAME` | Summary, Dual UI, Unified UI | Hugging Face `OpenVINO/<repo>` detection model, downloaded as-is (no conversion) to `ov_models/object-detection/huggingface/<OpenVINO_repo>/`. Any other value is not supported and setup fails with an error. |
 | `MULTIMODAL_EMBEDDING_MODEL` | Search, Dual UI | Model for video frame embeddings; assigned to `EMBEDDING_MODEL_NAME`. |
 | `TEXT_EMBEDDING_MODEL` | Unified UI | Text embedding model for summary-text search; assigned to `EMBEDDING_MODEL_NAME`. |
 | `DATAPREP_DETECTION_MODEL` | Search, Dual UI | Hugging Face OpenVINO detection model for `multimodal-dataprep` object crops (`MM_DATAPREP_DETECTION_MODEL_NAME`), e.g. `OpenVINO/yolox_s-int8-ov` (also verified on CPU/GPU/NPU: `OpenVINO/yolox_tiny-fp16-ov`, `OpenVINO/yolox_l-int8-ov`, `OpenVINO/YOLO11n-fp16-ov`); only `OpenVINO/<repo>` ids are accepted (see <https://huggingface.co/OpenVINO>). No default; only the selected model is downloaded on first use, if not already in the `docker_dataprep-detection-models` volume. Review the model card license (e.g. YOLOX Apache-2.0, YOLO11 AGPL-3.0). Not required when `ENABLE_OBJECT_DETECTION=false`; Unified UI always runs dataprep without detection (summary text only). |
@@ -56,7 +56,7 @@ For a summary-capable deployment, `setup.sh` checks the host-backed
 VLM/LLM artifact is missing, it starts a transient model-download REST service,
 submits the required jobs, persists failed logs, and removes the service
 container. The OD model and the OVMS models use separate containers with only
-the plugin each needs (`ultralytics` for OD, `openvino` for VLM/LLM). Both
+the plugin each needs (`huggingface` for OD, `openvino` for VLM/LLM). Both
 groups are always attempted, so a failure in one does not block the other, and
 a re-run downloads only what is still missing.
 

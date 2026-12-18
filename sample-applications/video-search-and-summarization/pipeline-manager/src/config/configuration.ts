@@ -147,10 +147,10 @@ export default () => ({
     publishPort: process.env.EVAM_PUBLISH_PORT,
     videoTopic: 'topic/video_stream',
     datetimeFormat: 'yyyy_MM_dd-HH_mm_ss.S',
-    model: process.env.EVAM_DETECTION_MODEL ?? 'yolov8l',
+    model: process.env.EVAM_DETECTION_MODEL || 'OpenVINO/yolox_s-int8-ov',
     modelPath:
-      process.env.EVAM_DETECTION_MODEL_PATH ??
-      '/home/pipeline-server/models/object-detection/ultralytics/public/yolov8l/FP32/yolov8l.xml',
+      process.env.EVAM_DETECTION_MODEL_PATH ||
+      '/home/pipeline-server/models/object-detection/huggingface/OpenVINO_yolox_s-int8-ov/yolox_s.xml',
     device: process.env.EVAM_DEVICE ?? 'CPU',
     rmq: {
       queue: 'my_mqtt_queue',

@@ -659,24 +659,33 @@ export ENABLE_METRICS_MANAGER=${ENABLE_METRICS_MANAGER:-false}
 # Set by mode below; tells the UI whether to probe Metrics Manager.
 export UI_METRICS_FEATURE=FEATURE_OFF
 
-# Object detection model (ultralytics hub id)   
+# True for Hugging Face OpenVINO/* repos, which ship ready-to-use OpenVINO IR
+# and are used as-is (no conversion), for OVMS and object detection alike.
+is_openvino_namespace_model() {
+    [[ "$1" == OpenVINO/* ]]
+}
+
+# Object detection model for video ingestion (DL Streamer gvadetect): a Hugging
+# Face OpenVINO/<repo> detection model (same family multimodal-dataprep uses),
+# downloaded as-is by the model-download huggingface plugin. gvadetect reads
+# labels and pre/post-processing from the IR's model_info, so no model-proc file
+# is needed.
 export OD_MODEL_NAME=${OD_MODEL_NAME}
-# Default object detection model; used as fallback for unsupported selections.
-OD_MODEL_DEFAULT="yolov8l"
 if [ "$1" != "--search" ]; then
-    case "$OD_MODEL_NAME" in
-        *-world|*-world[0-9]*|*-worldv[0-9]*)
-            echo -e "[video-ingestion] ${YELLOW}Warning: object detection model '${RED}${OD_MODEL_NAME}${YELLOW}' (YOLO-World) is not supported. Falling back to the default model '${GREEN}${OD_MODEL_DEFAULT}${YELLOW}'.${NC}" >&2
-            export OD_MODEL_NAME="$OD_MODEL_DEFAULT"
-            ;;
-    esac
+    if [ -n "$OD_MODEL_NAME" ] && ! is_openvino_namespace_model "$OD_MODEL_NAME" \
+        && [[ ! "$1" =~ ^--(down|stop|clean-data|help)$ ]]; then
+        echo -e "${RED}ERROR: object detection model '${OD_MODEL_NAME}' is not supported. OD_MODEL_NAME must be a Hugging Face OpenVINO/<repo> detection model.${NC}" >&2
+        return 1
+    fi
     export OD_MODEL_DOWNLOAD_PATH="object-detection"
-    # Host IR dir: <root>/<download_path>/ultralytics/public/<model>(/FP32/<model>.xml)
-    export OD_MODEL_OUTPUT_DIR=${OV_MODELS_ROOT}/${OD_MODEL_DOWNLOAD_PATH}/ultralytics/public/${OD_MODEL_NAME}
-    # These are derived for the active deployment from the selected OD model.
-    # Recompute them so sourced runs cannot retain a stale model path.
+    # huggingface plugin layout: <download_path>/huggingface/<org>_<repo>/; the IR
+    # inside it is located by od_find_model_xml.
+    export OD_MODEL_OUTPUT_DIR=${OV_MODELS_ROOT}/${OD_MODEL_DOWNLOAD_PATH}/huggingface/${OD_MODEL_NAME//\//_}
+    # Derived from the selected OD model on every run (set_evam_detection_model_path
+    # fills in the IR path once the model is on disk), so a sourced run cannot
+    # retain a stale model path.
     export EVAM_DETECTION_MODEL="${OD_MODEL_NAME}"
-    export EVAM_DETECTION_MODEL_PATH="/home/pipeline-server/models/${OD_MODEL_DOWNLOAD_PATH}/ultralytics/public/${OD_MODEL_NAME}/FP32/${OD_MODEL_NAME}.xml"
+    export EVAM_DETECTION_MODEL_PATH=""
     echo -e "[video-ingestion] ${GREEN}Object detection model: ${YELLOW}${OD_MODEL_NAME}${GREEN} (output: ${YELLOW}${OD_MODEL_OUTPUT_DIR}${GREEN})${NC}"
 fi
 
@@ -807,7 +816,7 @@ md_container_running() {
 }
 
 # Usage: md_start_service <plugins>
-# ultralytics: object-detection model. openvino: VLM/LLM pull (OpenVINO/*) or HF->OVMS conversion.
+# huggingface: object-detection model. openvino: VLM/LLM pull (OpenVINO/*) or HF->OVMS conversion.
 md_start_service() {
     local plugins="$1"
 
@@ -874,7 +883,7 @@ md_wait_healthy() {
 }
 
 md_payload_od() {
-    printf '{"models":[{"name":"%s","hub":"ultralytics"}]}' "$1"
+    printf '{"models":[{"name":"%s","hub":"huggingface"}]}' "$1"
 }
 
 md_payload_ovms() {
@@ -1015,12 +1024,32 @@ fix_model_dir_ownership() {
     }
 }
 
+# Print the host path of the object detection IR (.xml with a matching .bin);
+# fails when the model is not fully on disk. The repo is searched for its IR
+# because the file name is not derived from the repo name; the first match in
+# name order wins.
+od_find_model_xml() {
+    local xml
+    for xml in "${OD_MODEL_OUTPUT_DIR}"/*.xml; do
+        [ -f "$xml" ] && [ -f "${xml%.xml}.bin" ] && { printf '%s' "$xml"; return 0; }
+    done
+    return 1
+}
+
+# Point EVAM_DETECTION_MODEL_PATH at the IR as seen inside video-ingestion
+# (ov_models is mounted at /home/pipeline-server/models).
+set_evam_detection_model_path() {
+    local host_xml
+    host_xml=$(od_find_model_xml) || return 1
+    export EVAM_DETECTION_MODEL_PATH="/home/pipeline-server/models/${host_xml#"${OV_MODELS_ROOT}"/}"
+}
+
 # Verify the expected object detection IR exists after download.
 md_verify_od_model() {
-    if [ -f "${OD_MODEL_OUTPUT_DIR}/FP32/${OD_MODEL_NAME}.xml" ]; then
-        echo -e "[video-ingestion] ${GREEN}Object detection model ${OD_MODEL_NAME} ready at ${OD_MODEL_OUTPUT_DIR}/FP32/${NC}"
+    if set_evam_detection_model_path; then
+        echo -e "[video-ingestion] ${GREEN}Object detection model ${OD_MODEL_NAME} ready at $(od_find_model_xml)${NC}"
     else
-        echo -e "${RED}ERROR: Expected IR not found at ${OD_MODEL_OUTPUT_DIR}/FP32/${OD_MODEL_NAME}.xml after download.${NC}" >&2
+        echo -e "${RED}ERROR: No OpenVINO IR (.xml + .bin) for ${OD_MODEL_NAME} found under ${OD_MODEL_OUTPUT_DIR} after download.${NC}" >&2
         return 1
     fi
 }
@@ -1217,11 +1246,6 @@ if filtered_count < original_count:
 
 raise SystemExit(0)
 PY
-}
-
-# Check if model is from OpenVINO namespace (pre-converted, no conversion needed)
-is_openvino_namespace_model() {
-    [[ "$1" == OpenVINO/* ]]
 }
 
 # Host dir where the openvino plugin writes the converted OVMS model:
@@ -1482,9 +1506,9 @@ PY
 }
 
 # Download the object-detection model in its own transient container with only
-# the ultralytics plugin, so its setup cannot block the OVMS downloads.
+# the huggingface plugin, so its setup cannot block the OVMS downloads.
 md_run_od_download() {
-    md_start_service "ultralytics" || return 1
+    md_start_service huggingface || return 1
     md_wait_healthy || { md_teardown 1; return 1; }
     md_download_model "${OD_MODEL_DOWNLOAD_PATH}" "$(md_payload_od "$OD_MODEL_NAME")" \
         "Object Detection (${OD_MODEL_NAME})" || { md_teardown 1; return 1; }
@@ -1651,16 +1675,16 @@ if [ "$1" = "--summary" ] || [ "$1" = "--search" ] || [ "$1" = "--dual" ] || [ "
         echo -e  "[metrics-manager] ${YELLOW}Metrics Manager disabled (set ENABLE_METRICS_MANAGER=true to enable)${NC}"
     fi
 
-    # Validate expected OpenVINO artifact; directory-only checks can miss partial/incomplete model state.
-    od_model_xml="${OD_MODEL_OUTPUT_DIR}/FP32/${OD_MODEL_NAME}.xml"
-    od_model_bin="${OD_MODEL_OUTPUT_DIR}/FP32/${OD_MODEL_NAME}.bin"
-    if [ "$1" != "--search" ] && [ "$2" != "config" ]; then
-        if [ ! -f "${od_model_xml}" ] || [ ! -f "${od_model_bin}" ]; then
-            echo -e  "[video-ingestion] ${YELLOW}Object detection model file not found at ${od_model_xml} or ${od_model_bin}. Queueing model download...${NC}"
+    # Validate the expected OpenVINO IR (.xml + .bin); directory-only checks can miss partial/incomplete model state.
+    if [ "$1" != "--search" ]; then
+        if set_evam_detection_model_path; then
+            echo -e  "[video-ingestion] ${YELLOW}Object detection model found at $(od_find_model_xml). Skipping model setup...${NC}"
+        elif [ "$2" = "config" ]; then
+            echo -e  "[video-ingestion] ${YELLOW}Object detection model not downloaded yet; EVAM_DETECTION_MODEL_PATH is resolved on deploy.${NC}"
+        else
+            echo -e  "[video-ingestion] ${YELLOW}Object detection model not found under ${OD_MODEL_OUTPUT_DIR}. Queueing model download...${NC}"
             mkdir -p "${OD_MODEL_OUTPUT_DIR}"
             MD_NEED_OD=true
-        else
-            echo -e  "[video-ingestion] ${YELLOW}Object detection model file found at ${od_model_xml}. Skipping model setup...${NC}"
         fi
     fi
 

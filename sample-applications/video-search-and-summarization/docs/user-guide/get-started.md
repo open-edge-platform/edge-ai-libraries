@@ -115,7 +115,7 @@ Before running the application, you need to set several environment variables:
       | Variable | Mode | Purpose |
       | -------- | ---- | ------- |
       | `VLM_MODEL_NAME` | Summary, Dual UI, Unified UI | VLM model for video captioning and summarization. |
-      | `OD_MODEL_NAME` | Summary, Dual UI, Unified UI | YOLO model for object detection during video ingestion. |
+      | `OD_MODEL_NAME` | Summary, Dual UI, Unified UI | Object detection model for video ingestion. Only Hugging Face `OpenVINO/<repo>` detection models are supported; they are used as-is (no conversion). |
       | `ASR_MODEL` | Summary, Dual UI, Unified UI | Audio Analyzer transcription model. Only Whisper variants are supported: `whisper-{tiny,base,small,medium,large}`. |
       | `MULTIMODAL_EMBEDDING_MODEL` | Search, Dual UI | Multimodal model for generating video frame embeddings. |
       | `TEXT_EMBEDDING_MODEL` | Unified UI | Text embedding model for generating summary text embeddings. |
@@ -143,10 +143,9 @@ Before running the application, you need to set several environment variables:
 
       # When ENABLE_VLLM=true, vLLM is the only inference backend and setup.sh ignores OVMS_LLM_MODEL_NAME.
 
-      # Object detection model used for Video Ingestion Service. Only generic
-      # YOLO models supported by the model-download ultralytics hub are
-      # supported (e.g. yolov8l, yolov8s).
-      export OD_MODEL_NAME="yolov8l"
+      # Object detection model used for Video Ingestion Service. Only Hugging Face
+      # OpenVINO/<repo> detection models are supported (used as-is, no conversion).
+      export OD_MODEL_NAME="OpenVINO/yolox_s-int8-ov"
 
       # Audio Analyzer transcription model. Only Whisper variants are supported.
       export ASR_MODEL="whisper-base"  # whisper-{tiny,base,small,medium,large}
