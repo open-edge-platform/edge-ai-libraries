@@ -55,7 +55,7 @@ The service starts on port **8200** and exposes its API at `http://localhost:820
 | `MODELS_DIR` | `/opt/models` | Internal container path for model storage |
 | `MODEL_PATH` | `models` | Host path prefix shown in download_path responses |
 | `MAX_UPLOAD_SIZE_MB` | `500` | Max size for custom model ZIP uploads |
-| `OVMS_RELEASE_TAG` | `v2025.4.1` | OpenVINO Model Server release tag for export scripts |
+| `OVMS_RELEASE_TAG` | `v2026.5.2` | OpenVINO Model Server release tag for export scripts |
 
 ---
 
@@ -104,7 +104,7 @@ Options:
   --rebuild                 Rebuild from scratch (ignore cache)
   --model-path <path>       Host directory for model storage (default: ~/models)
   --plugins <list>          Comma-separated plugins or "all"
-  --ovms-release-tag <tag>  OVMS tag for export scripts (default: v2025.4.1)
+  --ovms-release-tag <tag>  OVMS tag for export scripts (default: v2026.5.2)
   --help                    Show help
 ```
 
