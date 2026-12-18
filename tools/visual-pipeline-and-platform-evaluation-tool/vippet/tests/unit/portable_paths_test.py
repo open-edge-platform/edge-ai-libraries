@@ -86,7 +86,7 @@ class TestPortablePathDefaults(unittest.TestCase):
                 )
                 with self.subTest(key=key):
                     self.assertEqual(config[key], expected)
-            self.assertEqual(config["DATABASE_URL"], "sqlite+aiosqlite:///:memory:")
+            self.assertEqual(config["DATABASE_URL"], "sqlite+aiosqlite:////db/app.db")
             self.assertEqual(config["TIMESERIES_METADATA_DIR"], config["METADATA_DIR"])
 
     def test_environment_overrides_win(self):

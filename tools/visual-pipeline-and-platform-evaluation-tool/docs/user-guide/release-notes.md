@@ -2,6 +2,13 @@
 
 Details about the changes, improvements, and known issues in this release of the application.
 
+## Release 2027.0
+
+- Added automatic database migrations, so data is kept across upgrades.
+
+For a detailed listing of all the changes, see the
+[Release notes for ViPPET 2027.0](./release-notes/release-2027.0.md).
+
 ## Release 2026.3
 
 - Uses DL Streamer Pipeline Server 2.0 as the execution engine for ViPPET pipelines,
@@ -83,6 +90,7 @@ For a detailed listing of all the changes, see the
 :::{toctree}
 :hidden:
 
+Release Notes 2027.0 <./release-notes/release-2027.0.md>
 Release Notes 2026.3 <./release-notes/release-2026.3.md>
 Release Notes 2026.2 <./release-notes/release-2026.2.md>
 Release Notes 2026.1 <./release-notes/release-2026.1.md>

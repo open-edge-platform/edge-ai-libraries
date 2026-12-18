@@ -88,6 +88,13 @@ remaining routers. The `AppStateManager` exposes the current phase (`STARTING`, 
 app is `READY`. This pattern lets Docker health checks succeed early without serving partially initialized
 state.
 
+Before the background thread starts, the lifespan hook calls `init_db()` (`vippet/database.py`). It brings the
+SQLite database (`shared/db/app.db`) to the latest Alembic migration (`vippet/migrations/`), then seeds it
+from the pipeline, benchmark and model YAML files. A database that cannot be migrated is moved to a
+timestamped backup next to it and recreated. A database migrated by a newer ViPPET stops startup with an
+error and is left unchanged. See
+[Database migrations](../contributing/database-migrations.md).
+
 ### Request Lifecycle
 
 A typical request flows through these stages:

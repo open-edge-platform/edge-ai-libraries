@@ -1,4 +1,11 @@
-"""SQLAlchemy ORM models for the benchmark database schema."""
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+"""SQLAlchemy ORM models for the benchmark database schema.
+
+Changing these models needs an Alembic migration:
+make db-migration NAME="<what changed>". See
+docs/user-guide/developer-guide/contributing/database-migrations.md.
+"""
 
 from datetime import datetime
 
@@ -17,15 +24,6 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
-
-
-class Metadata(Base):
-    """Singleton table; id is always 1."""
-
-    __tablename__ = "metadata"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
-    db_schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class BenchmarkSuite(Base):
