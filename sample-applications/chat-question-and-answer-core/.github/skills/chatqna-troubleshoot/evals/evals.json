@@ -16,19 +16,6 @@
     },
     {
       "id": 2,
-      "prompt": "I deployed with Helm and the UI URL does not load. Pods are running in namespace ai-demo. Help me debug and isolate whether this is nginx/service/nodeport related.",
-      "expected_output": "A Helm troubleshooting sequence using kubectl get/describe/logs plus hostIP/nodePort checks, with a concise diagnosis and corrective action.",
-      "files": [],
-      "expectations": [
-        "Uses Helm/Kubernetes diagnostics in namespace ai-demo with kubectl get pods and kubectl get svc.",
-        "Includes kubectl describe pod and kubectl logs for failing components.",
-        "Includes hostIP and nodePort based access checks for nginx/UI path.",
-        "Includes endpoint probes for docs or health under /v1/chatqna and reports HTTP status.",
-        "Provides a concise nginx/service/nodeport-oriented diagnosis and a corrective action."
-      ]
-    },
-    {
-      "id": 3,
       "prompt": "Document upload fails with 400 and sometimes 500 in ChatQnA. Show me how to troubleshoot request format vs backend ingestion/model errors.",
       "expected_output": "A document ingestion diagnostic flow validating multipart payload, supported formats, /documents behavior, and log-based root-cause guidance.",
       "files": [],

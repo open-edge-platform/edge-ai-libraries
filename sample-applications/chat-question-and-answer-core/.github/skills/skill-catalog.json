@@ -45,27 +45,6 @@
             ]
         },
         {
-            "name": "chatqna-helm-deploy",
-            "path": ".github/skills/chatqna-helm-deploy/SKILL.md",
-            "description": "Deploy ChatQnA to Kubernetes using Helm with runtime-specific values files, override mapping, verification, and uninstall workflows.",
-            "triggers": [
-                "deploy chatqna to kubernetes",
-                "helm install chatqna-core",
-                "helm upgrade chatqna-core",
-                "configure values.yaml",
-                "translate setup_env to helm",
-                "uninstall helm release"
-            ],
-            "requires": [
-                "chart/",
-                "chart/values.yaml",
-                "chart/values-openvino.yaml",
-                "chart/values-ollama.yaml",
-                "helm",
-                "kubectl"
-            ]
-        },
-        {
             "name": "chatqna-run-unit-tests",
             "path": ".github/skills/chatqna-run-unit-tests/SKILL.md",
             "description": "Run backend and UI unit tests with runtime-aware backend options, optional coverage, and concise pass or fail evidence.",
@@ -108,23 +87,19 @@
         {
             "name": "chatqna-troubleshoot",
             "path": ".github/skills/chatqna-troubleshoot/SKILL.md",
-            "description": "Troubleshoot ChatQnA deployment and runtime issues across Docker Compose and Helm using startup checks, logs, API probes, and root-cause isolation.",
+            "description": "Troubleshoot ChatQnA deployment and runtime issues across Docker Compose using startup checks, logs, API probes, and root-cause isolation.",
             "triggers": [
                 "troubleshoot chatqna",
                 "debug chatqna",
                 "chatqna not working",
                 "health check failed",
-                "chat endpoint 500",
-                "helm pod crashloop"
+                "chat endpoint 500"
             ],
             "requires": [
                 "docs/user-guide/get-started.md",
-                "docs/user-guide/deploy-with-helm.md",
                 "docs/user-guide/api-reference.md",
                 "scripts/setup_env.sh",
                 "docker/compose.yaml",
-                "kubectl",
-                "helm",
                 "curl"
             ]
         }

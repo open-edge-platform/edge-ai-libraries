@@ -1,16 +1,16 @@
 ---
 name: chatqna-troubleshoot
 description: >
-  Troubleshoot Chat Question-and-Answer Core end-to-end across Docker Compose and Helm deployments,
+  Troubleshoot Chat Question-and-Answer Core end-to-end across Docker Compose deployments,
   including startup failures, health/API errors, runtime mismatches (OpenVINO vs Ollama), model/config issues,
   UI access problems, and log-driven root-cause isolation with concrete fix steps.
   Use this skill whenever the user mentions "troubleshoot", "debug", "not working", "health check failed",
-  "chat endpoint error", "container crash", "helm pod failing", "docs page unavailable", or similar symptoms,
+  "chat endpoint error", "container crash", "docs page unavailable", or similar symptoms,
   even if they do not explicitly ask for a troubleshooting workflow.
 license: Apache-2.0
 metadata:
   version: "1.0.0"
-  tags: "chatqna troubleshoot debug diagnostics docker compose helm openvino ollama api health logs"
+  tags: "chatqna troubleshoot debug diagnostics docker compose openvino ollama api health logs"
 ---
 
 <!--
@@ -61,7 +61,6 @@ the bootstrap script:
 
 - A symptom-to-root-cause troubleshooting path tailored to deployment mode:
   - Docker Compose deployment
-  - Helm/Kubernetes deployment
   - Local build and unit test workflow
 - Command evidence for each hypothesis tested (status, logs, endpoint output).
 - A concise diagnosis summary:
@@ -76,7 +75,6 @@ the bootstrap script:
 - "health endpoint fails"
 - "chat returns 500"
 - "containers keep restarting"
-- "helm pod is crashlooping"
 - "docs/openapi page is unavailable"
 - "documents upload fails"
 - "OpenVINO/Ollama runtime mismatch issues"
@@ -85,12 +83,11 @@ the bootstrap script:
 
 Collect or infer these first:
 
-1. Deployment type: `docker-compose` or `helm`
+1. Deployment type: `docker-compose`
 2. Runtime: `openvino` or `ollama`
 3. Device mode for OpenVINO: `cpu` or `gpu`
-4. Host/namespace context:
+4. Host context:
    - Docker: `HOST_IP` (default `127.0.0.1`)
-   - Helm: namespace and release name
 5. User-visible symptom and first failure point:
    - startup
    - UI reachability
@@ -110,7 +107,6 @@ If any value is missing, infer from active services/logs and state assumptions e
    - run API/runtime diagnostics.
 4. If failures mention model loading, private model, or device:
    - run model/config diagnostics.
-5. For Helm issues, include PVC and namespace checks.
 
 ## Troubleshooting Workflow
 
@@ -128,13 +124,6 @@ For Docker deployment paths:
 
 ```bash
 docker compose version
-```
-
-For Helm deployment paths:
-
-```bash
-helm version
-kubectl version --client
 ```
 
 If commands are missing, stop and report install prerequisites from docs.
@@ -172,38 +161,7 @@ ls -l /dev/dri/render*
 
 If GPU nodes are absent, recommend CPU fallback and re-run with CPU profile.
 
-#### Helm/Kubernetes
-
-Check workload state:
-
-```bash
-kubectl get pods -n <namespace>
-kubectl get svc -n <namespace>
-kubectl describe pod <pod-name> -n <namespace>
-kubectl logs <pod-name> -n <namespace>
-```
-
-If PVC or scheduling blocks startup, inspect PVC and node constraints:
-
-```bash
-kubectl get pvc -n <namespace>
-```
-
-If stale PVC blocks recovery, delete only the affected PVC after user confirmation:
-
-```bash
-kubectl delete pvc <pvc-name> -n <namespace>
-```
-
 ### 3. Gateway and Reachability Diagnostics
-
-For Helm/Kubernetes, always pair `kubectl describe pod` with `kubectl logs` for the
-nginx/UI pod before probing endpoints, even if `kubectl get pods` already showed Running:
-
-```bash
-kubectl describe pod <nginx-or-ui-pod-name> -n <namespace>
-kubectl logs <nginx-or-ui-pod-name> -n <namespace>
-```
 
 Probe gateway endpoints through nginx exposure on port 8102:
 
@@ -322,9 +280,6 @@ Use test failures to narrow likely regression area before redeploying.
 - Missing Hugging Face token for gated model:
   - symptom: model download/auth failure.
   - fix: export token and restart backend.
-- Helm PVC stuck:
-  - symptom: pods pending/crashloop due to volume mount issues.
-  - fix: inspect and remove stale PVC, then redeploy.
 
 ## Reporting Format
 

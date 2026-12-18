@@ -31,7 +31,7 @@ To build the Docker image for the `Chat Q&A Core` application, follow these step
      - Build image:
 
        ```bash
-       docker build -t chatqna:latest -f docker/Dockerfile .
+       docker build -t chatqna:core_latest -f docker/Dockerfile .
        ```
 
        This build the image using OpenVINO toolkit and includes GPU and NPU driver installation by default.
@@ -41,7 +41,7 @@ To build the Docker image for the `Chat Q&A Core` application, follow these step
      - Build image (CPU-only inferencing):
 
         ```bash
-        docker build -t chatqna:latest -f docker/Dockerfile.ollama .
+        docker build -t chatqna:core_ollama_latest -f docker/Dockerfile.ollama .
         ```
 
         This build the image with Ollama framework to support CPU-based inferencing. Currently, Ollama is enabled only for CPU-based inferencing in this sample application.
@@ -52,7 +52,17 @@ To build the Docker image for the `Chat Q&A Core` application, follow these step
    docker images | grep chatqna
    ```
 
-   You should see an entry for `chatqna` with the `latest` tag.
+   You should see an entry for `chatqna` with the `core_latest` or `core_ollama_latest` tag.
+
+   > [!NOTE]
+   >
+   > (Optional) To additionally download the source archives of any copyleft-licensed (e.g. GPL, LGPL, MPL, EPL, CDDL) OS and Python packages bundled in the image, pass `--build-arg COPYLEFT_SOURCES=true`. This is disabled by default and not required for a normal build:
+   >
+   > ```bash
+   > docker build -t chatqna:latest -f docker/Dockerfile --build-arg COPYLEFT_SOURCES=true .
+   > ```
+   >
+   > The downloaded sources are stored under `/copyleft_sources` inside the built image.
 
 ## Building the UI image
 
@@ -67,7 +77,7 @@ To build the Docker image for the `chatqna-ui` application, follow these steps:
 2. Build the Docker image using the provided `Dockerfile`:
 
    ```bash
-   docker build -t chatqna-ui:latest .
+   docker build -t chatqna-ui:core_latest .
    ```
 
 3. Verify that the Docker image has been built successfully:
@@ -120,6 +130,15 @@ This guide explains how to build the images using the `compose.yaml` file via th
    ```bash
    docker compose -f docker/compose.yaml build
    ```
+
+   > [!NOTE]
+   >
+   > (Optional) To additionally download the source archives of any copyleft-licensed (e.g. GPL, LGPL, MPL, EPL, CDDL) OS and Python packages bundled in the backend image, export `COPYLEFT_SOURCES=true` before building. This is disabled by default and not required for a normal build:
+   >
+   > ```bash
+   > export COPYLEFT_SOURCES=true
+   > docker compose -f docker/compose.yaml build
+   > ```
 
 4. Verify that the Docker images have been built successfully:
 

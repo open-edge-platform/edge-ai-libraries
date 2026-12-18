@@ -17,7 +17,6 @@ Below, you'll find links to detailed documentation to help you get started, conf
 
 - **Deployment**
   - [How to Build from Source](./docs/user-guide/build-from-source.md): Instructions for building from source code.
-  - [How to Deploy with Helm](./docs/user-guide/deploy-with-helm.md): Guide for deploying using Helm.
 
 - **API Reference**
   - [API Reference](./docs/user-guide/api-reference.md): Comprehensive reference for the available REST API endpoints.

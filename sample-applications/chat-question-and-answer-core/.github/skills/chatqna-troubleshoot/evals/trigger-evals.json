@@ -8,10 +8,6 @@
         "should_trigger": true
     },
     {
-        "query": "Helm pods are crashlooping in namespace ai-demo and UI is unreachable. Diagnose root cause.",
-        "should_trigger": true
-    },
-    {
         "query": "Document upload to /v1/chatqna/documents returns 400 and 500 intermittently. Walk me through troubleshooting.",
         "should_trigger": true
     },
@@ -32,15 +28,7 @@
         "should_trigger": false
     },
     {
-        "query": "Deploy chatqna core to kubernetes with helm in namespace ai using values-openvino.yaml.",
-        "should_trigger": false
-    },
-    {
         "query": "Run backend pytest and UI vitest for chatqna.",
-        "should_trigger": false
-    },
-    {
-        "query": "Translate setup_env.sh variables into values-override.yaml for helm deployment.",
         "should_trigger": false
     },
     {

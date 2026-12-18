@@ -19,8 +19,8 @@ This page provides detailed hardware, software, and platform requirements to hel
 ## Operating Systems used for validation
 
 - Ubuntu 22.04.2 LTS for Xeon® only configurations.
-- If GPU is available, refer to the official [documentation](https://dgpu-docs.intel.com/devices/hardware-table.html) for details on required kernel version. For the listed hardware platforms, the kernel requirement translates to Ubuntu 24.04 or Ubuntu 24.10 depending on the GPU used.
-- Validation on latest version of EMT-S and EMT-D is also done periodically though there could be gaps in validation regression. Raise an issue if any defects are observed.
+- Ubuntu 24.04 and Ubuntu 26.04 are also supported.
+- If GPU is available, refer to the official [documentation](https://dgpu-docs.intel.com/devices/hardware-table.html) for details on required kernel version. For the listed hardware platforms, the kernel requirement translates to Ubuntu 24.04, Ubuntu 24.10, or Ubuntu 26.04 depending on the GPU used.
 
 ## Minimum Configuration
 

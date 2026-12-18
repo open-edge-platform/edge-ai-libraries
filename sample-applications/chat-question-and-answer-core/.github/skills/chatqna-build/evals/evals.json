@@ -90,7 +90,7 @@
             "expectations": [
                 "References use of http_proxy, https_proxy, and no_proxy as build-time inherited variables.",
                 "Keeps commands focused on build workflow.",
-                "Does not require Helm or runtime deployment commands for this request."
+                "Does not require runtime deployment commands for this request."
             ]
         },
         {

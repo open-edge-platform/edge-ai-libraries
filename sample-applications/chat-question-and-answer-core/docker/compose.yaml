@@ -71,6 +71,8 @@ services:
     build:
       context: ../
       dockerfile: docker/Dockerfile
+      args:
+        COPYLEFT_SOURCES: ${COPYLEFT_SOURCES:-false}
     devices:
       - /dev/dri:/dev/dri
       - "${NPU_DEVICE_PATH:-/dev/null}:${NPU_DEVICE_PATH:-/dev/null}"
@@ -83,6 +85,8 @@ services:
     build:
       context: ../
       dockerfile: docker/Dockerfile.ollama
+      args:
+        COPYLEFT_SOURCES: ${COPYLEFT_SOURCES:-false}
     environment:
       http_proxy: ${http_proxy}
       https_proxy: ${https_proxy}

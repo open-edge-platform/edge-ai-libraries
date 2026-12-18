@@ -28,14 +28,6 @@
         "should_trigger": true
     },
     {
-        "query": "Deploy chatqna core to kubernetes using helm in namespace ai.",
-        "should_trigger": false
-    },
-    {
-        "query": "Translate setup_env.sh variables into helm values-override.yaml for chatqna.",
-        "should_trigger": false
-    },
-    {
         "query": "Build chatqna backend and ui images from source.",
         "should_trigger": false
     },
