@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: Edge Device Virtualization
+
+on: 
+  pull_request:
+    paths:
+      - 'tools/edge-device-virtualization/**'
+      - '.github/workflows/edge-device-virtualization.yaml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'tools/edge-device-virtualization/**'
+      - '.github/workflows/edge-device-virtualization.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: tools/edge-device-virtualization
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install lint tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends devscripts
+
+      - name: Lint
+        run: make lint
+
+
+  build-package:
+    name: Build Package
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      deb-name: ${{ steps.checksums.outputs.deb-name }}
+      deb-sha256: ${{ steps.checksums.outputs.deb-sha256 }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: sudo make build-deps
+
+      - name: Build package
+        run: make build-deb BUILD_NUMBER="$GITHUB_RUN_NUMBER"
+
+      - name: Check package
+        run: make check-deb
+
+      - name: Package lifecycle test (container)
+        run: make test-container
+
+      - name: Generate checksums
+        id: checksums
+        working-directory: tools/edge-device-virtualization/dist
+        run: |
+          sha256sum -- *.deb > SHA256SUMS
+          cat SHA256SUMS
+          read -r sha name < SHA256SUMS
+          echo "deb-name=$name" >> "$GITHUB_OUTPUT"
+          echo "deb-sha256=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Upload package
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          path: tools/edge-device-virtualization/dist/*.deb
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload checksums
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          path: tools/edge-device-virtualization/dist/SHA256SUMS
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+
+  attest:
+    name: Attest Build Provenance
+    needs: build-package
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Attest package
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ needs.build-package.outputs.deb-name }}
+          subject-digest: sha256:${{ needs.build-package.outputs.deb-sha256 }}

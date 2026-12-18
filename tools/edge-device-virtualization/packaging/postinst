@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+mkdir -p /etc/cdi
+
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload
+	udevadm control --reload-rules || echo "Warning: could not reload udev rules; run 'udevadm control --reload-rules'" >&2
+	if [ "$1" = configure ] && [ -z "$2" ]; then
+		systemctl enable intel-sriov-vf.service
+		systemctl enable intel-cdi-regenerate.service
+		systemctl enable intel-cdi-regenerate.timer
+	fi
+	if systemctl is-enabled --quiet intel-cdi-regenerate.timer; then
+		systemctl restart intel-cdi-regenerate.timer
+	fi
+	if systemctl is-enabled --quiet intel-cdi-regenerate.service; then
+		systemctl restart intel-cdi-regenerate.service
+	fi
+	
+	if systemctl is-active --quiet docker && ! docker info --format '{{json .CDISpecDirs}}' 2>/dev/null | grep -q '"/etc/cdi"'; then
+		/opt/intel/edge/device-virtualization/scripts/cdi/configure-docker-cdi.sh
+	fi
+fi
+
+exit 0
