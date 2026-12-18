@@ -3,6 +3,16 @@
 
 # Release Notes: Model Download
 
+## 
+
+**Improved**:
+
+- **OpenVINO™ Model Server Release Handling**: the default OVMS release tag is now `v2026.5.2`. Export scripts and requirements are always fetched from the matching upstream release branch, and the `transformers==4.53.3` pin used for the previous default has been removed. Only the latest and previous (n-1) OpenVINO™ releases are supported.
+
+**Known Issues**:
+
+- `microsoft/Phi3.5-mini-instruct` conversion required `transformers` 4.53.3 and is not validated with the new default release.
+
 ## Version 2026.3.0
 
 **Release Date:** December 7, 2026

@@ -100,7 +100,7 @@ down                   Stop the services
 | `--rebuild`              | This flag instructs to ignore any existing cached images, and rebuild them from scratch using the Dockerfile definitions                      |
 | `--model-path <path>`    | Sets the custom model path (default: `$HOME/models/`)                                                                                         |
 | `--plugins <list>`       | Comma-separated list of plugins to enable (e.g., `huggingface,modelscope,ollama,openvino,ultralytics,pipeline-zoo-models,remote-url,omz,geti,hls`) or `all` to enable all available plugins |
-| `--ovms-release-tag <tag>` | Set OVMS release tag (e.g., `v2025.4.1`) (default: `v2025.4.1`)                                                                             |
+| `--ovms-release-tag <tag>` | Set OVMS release tag (e.g., `v2026.5.2`) (default: `v2026.5.2`). Only the latest and previous (n-1) OpenVINO™ releases are supported. |
 | `--help`                 | Shows this help message                                                                                                                       |
 
 **Examples**:
