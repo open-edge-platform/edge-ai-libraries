@@ -1,0 +1,7 @@
+debian_20_install_openssl () {
+  ensure_apt_install_package openssl
+}
+
+debian_25_sbom_openssl () {
+  ensure_sbom_format pkg-list openssl
+}

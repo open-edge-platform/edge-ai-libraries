@@ -27,7 +27,7 @@ function Windows29InstallReboot {
     $delaySeconds = 120
 
     Write-Output '@@ATTENTION @@BR'
-    Write-Output '@@ATTENTION SYSTEM REBOOT REQUIRED'
+    Write-Output '@@ATTENTION @@CENTER SYSTEM REBOOT REQUIRED'
     Write-Output '@@ATTENTION Save your work. Windows will restart in two minutes.'
     Write-Output ('@@ATTENTION Log back in after the reboot and run: {0} resume' -f $installerName)
     Write-Output '@@ATTENTION Cancel the scheduled reboot from an administrator terminal: shutdown /a'
@@ -38,7 +38,8 @@ function Windows29InstallReboot {
     foreach ($line in $result.Output) { Write-Output ([string]$line) }
     if ($result.ExitCode -ne 0) { throw ('Windows reboot scheduling failed with exit code {0}.' -f $result.ExitCode) }
     EnsureProp -Operation Remove -Key 'reboot_requested'
-    Write-Output ('@@ATTENTION @@UNTIL +{0} Rebooting in %s' -f $delaySeconds)
+    
+    Write-Output ('@@ATTENTION @@CENTER @@UNTIL +{0} Rebooting in %s' -f $delaySeconds)
     $pending = New-Object System.Threading.ManualResetEventSlim($false)
     try { while (-not $pending.Wait(1000)) { } }
     finally { $pending.Dispose() }
