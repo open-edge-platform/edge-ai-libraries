@@ -1,6 +1,6 @@
 # Video Search and Summarization
 
-The combined Video Search and Summarization mode uses all the components of the Video Search and Summarization application.
+The `Unified UI` mode uses all the components of the Video Search and Summarization application.
 
 ![System Architecture Diagram](../_assets/TEAI_VideoSearchSumm.drawio.svg)\
 \*Figure 1: Architecture of Video Search and Summarization sample application
@@ -14,7 +14,7 @@ The combined sample application:
 
 ## Pipeline Components
 
-The following are the components of the Video Search and Summarization pipeline. The combined mode uses components across the Video Search mode and the Video Summarization mode:
+The following are the components of the Video Search and Summarization pipeline. The `Unified UI` mode uses components across the `Search` mode and the `Summary` mode:
 
 1. **Video Search and Summarization UI**: You can use the reference UI to interact with the Video Search and Summarization application, including uploading videos, searching, and viewing summaries.
 
@@ -59,7 +59,7 @@ Select **Videos** in the UI's left sidebar to open the video library. The page l
 - **Edit name and tags**: rename a video or change its tags. Tag changes are copied to the video's search embeddings, and the tag lists in every open browser tab refresh without a page reload.
 - **Delete**: delete one video or a selection. Deleting removes the video files, its search index entries, and the summaries made from it. Videos that are still being summarized or indexed are skipped.
 - **Add to search** and **Summarize**: run either on one video or on a selection, without uploading the file again.
-- **Live streams** tab (`--search` and `--summary --search` modes): register, pause, resume, edit, and delete RTSP cameras.
+- **Live streams** tab (`Search` and `Dual UI` modes): register, pause, resume, edit, and delete RTSP cameras.
 - **Camera folders** (when the NVR camera integration is enabled in a search mode): choose which NVR cameras send their recordings to search. These videos go straight to the search index and are not listed on the Videos tab.
 
 The same operations are available through the Pipeline Manager API (`PATCH /videos/{videoId}` and `DELETE /videos/{videoId}`); see the [API reference](../api-reference.md).
@@ -123,7 +123,7 @@ The application flow involves the following steps for both search indexing and s
 - Explain how it contributes to the application and its benefits.
 -->
 
-The key components of Video Search and Summarization mode are as follows:
+The key components of `Unified UI` mode are as follows:
 
 1. **Intel's Edge AI Inference microservices**:
    - **What it is**: Inference microservices are the VLM, LLM, audio transcription, and multimodal embedding microservices that run the chosen models optimally on the hardware.
@@ -166,7 +166,7 @@ The key components of Video Search and Summarization mode are as follows:
 
 ## Extensibility
 
-The Video Search and Summarization mode is modular and allows you to:
+The `Unified UI` mode is modular and allows you to:
 
 1. **Change inference microservices**:
 

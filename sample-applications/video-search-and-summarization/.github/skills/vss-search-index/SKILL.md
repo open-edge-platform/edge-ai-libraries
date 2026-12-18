@@ -1,6 +1,6 @@
 ---
 name: vss-search-index
-description: Search a video library with natural language via the VSS Pipeline Manager - upload a video (POST /videos), generate its embeddings (POST /videos/search-embeddings/{id}), then run a query (POST /search/query) with optional tag and time filters and read the ranked clip results. Also covers continuously indexing a live RTSP camera (POST /streams). Use when the user says "search my videos", "find something in the videos", "when did X happen", wants to ingest/index a video for search, or wants to add/pause/remove a live camera from the index. Requires a search-capable deployment (--search, --dual, or --unified); live RTSP cameras require --search or --dual.
+description: Search a video library with natural language via the VSS Pipeline Manager - upload a video (POST /videos), generate its embeddings (POST /videos/search-embeddings/{id}), then run a query (POST /search/query) with optional tag and time filters and read the ranked clip results. Also covers continuously indexing a live RTSP camera (POST /streams). Use when the user says "search my videos", "find something in the videos", "when did X happen", wants to ingest/index a video for search, or wants to add/pause/remove a live camera from the index. Requires a search-capable deployment (search, dual, or unified); live RTSP cameras require search or dual.
 license: Apache-2.0
 metadata:
   version: "1.0.0"
@@ -41,7 +41,7 @@ Run the bundled bootstrap. It resolves the app root in this order and prints it
 as the only line on stdout:
 
 1. **Walk up from the current directory** looking for a VSS app root - a
-   directory carrying all three markers `setup.sh`, `docker/`, and
+   directory carrying all three markers `Makefile`, `docker/`, and
    `pipeline-manager/`.
 2. **Ask git for the enclosing repository** (`git rev-parse --show-toplevel`) and
    check whether it holds `sample-applications/video-search-and-summarization`,
@@ -125,8 +125,8 @@ which returns a new `videoId`, then embed the copy. With
 A registered camera is decoded, embedded, and indexed **continuously** - there
 is no separate embeddings step, and results appear while the camera runs.
 
-Available in `--search` and `--dual` only. It is **not** available in
-`--unified`, where the index holds text embeddings of summaries rather than
+Available in `make deploy-search` and `make deploy-dual` only. It is **not** available in
+`make deploy-unified`, where the index holds text embeddings of summaries rather than
 video frame embeddings, so there is nothing a live frame could be matched
 against. If these routes return `503`, the deployment has no dataprep endpoint
 configured - that is summary-only mode, not a fault.
@@ -186,7 +186,7 @@ curl -s -X POST "$HOST/manager/search/query" \
       | "score=\(.metadata.relevance_score)  clip=\(.metadata.segment_start)-\(.metadata.segment_end)s  seek=\(.metadata.seek_timestamp)s  video_id=\(.metadata.video_id)"'
 ```
 - `query`: natural language. Required unless searching by image.
-- `image` / `imageUrl` (`--search`/`--dual` only, instead of `query`): search by
+- `image` / `imageUrl` (`make deploy-search`/`make deploy-dual` only, instead of `query`): search by
   image. Upload once with `curl -F image=@q.jpg "$HOST/manager/search/images"`
   (jpg/jpeg/png/webp, at most 2 MB), pass the returned `imageUrl` as
   `"imageUrl"`, and delete it afterwards with

@@ -1,10 +1,20 @@
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # VSS environment variables
 
-Sources: `setup.sh`, `.env.example`, `docker/compose.*.yaml`, `README.md`, `docs/user-guide/get-started.md`, `docs/user-guide/get-started/system-requirements.md`, and `docs/user-guide/build-from-source.md`. Deployment reads the shell environment. The checked-in `.env.example` is a general application template, but this skill uses `vss.config` plus the generated `$VSS_CREDENTIALS_FILE` (default `${XDG_CONFIG_HOME:-$HOME/.config}/vss/vss.credentials`) because they track the current per-component device variables while keeping credentials outside the checkout. If using a copied `.env` manually, source it before exporting credentials because its empty credential assignments overwrite existing values.
+`scripts/env.sh` reads Make overrides, exported variables, non-empty values in
+`ENV_FILE` (default `.env`), then defaults, in that order. Do not source `.env`.
+`make init-env` creates an owner-only file with generated credentials and blank
+model IDs. Alternatively, export credentials from `$VSS_CREDENTIALS_FILE` before
+using `ENV_FILE=.github/skills/vss-deploy/vss.config` for model settings.
+Custom files are not initialized automatically.
 
 ## Required before starting containers
 
-`setup.sh` validates these unless the command is `--stop`, `--clean-data`, or config-only.
+`scripts/deploy.sh` validates these unless the command is `make stop`, `make clean-data`, or config-only.
 
 | Variable | Required when | What it controls |
 |---|---|---|
@@ -19,7 +29,7 @@ Sources: `setup.sh`, `.env.example`, `docker/compose.*.yaml`, `README.md`, `docs
 | `OD_MODEL_NAME` | Summary, Dual UI, Unified UI | Hugging Face `OpenVINO/<repo>` detection model, downloaded as-is (no conversion) to `ov_models/object-detection/huggingface/<OpenVINO_repo>/`. Any other value is not supported and setup fails with an error. |
 | `MULTIMODAL_EMBEDDING_MODEL` | Search, Dual UI | Model for video frame embeddings; assigned to `EMBEDDING_MODEL_NAME`. |
 | `TEXT_EMBEDDING_MODEL` | Unified UI | Text embedding model for summary-text search; assigned to `EMBEDDING_MODEL_NAME`. |
-| `DATAPREP_DETECTION_MODEL` | Search, Dual UI | Hugging Face OpenVINO detection model for `multimodal-dataprep` object crops (`MM_DATAPREP_DETECTION_MODEL_NAME`), e.g. `OpenVINO/yolox_s-int8-ov` (also verified on CPU/GPU/NPU: `OpenVINO/yolox_tiny-fp16-ov`, `OpenVINO/yolox_l-int8-ov`, `OpenVINO/YOLO11n-fp16-ov`); only `OpenVINO/<repo>` ids are accepted (see <https://huggingface.co/OpenVINO>). No default; only the selected model is downloaded on first use, if not already in the `docker_dataprep-detection-models` volume. Review the model card license (e.g. YOLOX Apache-2.0, YOLO11 AGPL-3.0). Not required when `ENABLE_OBJECT_DETECTION=false`; Unified UI always runs dataprep without detection (summary text only). |
+| `DATAPREP_DETECTION_MODEL` | Search, Dual UI | Hugging Face OpenVINO detection model for `multimodal-dataprep` object crops (`MM_DATAPREP_DETECTION_MODEL_NAME`), e.g. `OpenVINO/yolox_s-int8-ov` (also verified on CPU/GPU/NPU: `OpenVINO/yolox_tiny-fp16-ov`, `OpenVINO/yolox_l-int8-ov`, `OpenVINO/YOLO11n-fp16-ov`); only `OpenVINO/<repo>` ids are accepted (see <https://huggingface.co/OpenVINO>). No default; only the selected model is downloaded on first use, if not already in the `vss_dataprep-detection-models` volume. Review the model card license (e.g. YOLOX Apache-2.0, YOLO11 AGPL-3.0). Not required when `ENABLE_OBJECT_DETECTION=false`; Unified UI always runs dataprep without detection (summary text only). |
 | `DATAPREP_DETECTION_CLASSES` | optional for Search, Dual UI | Comma-separated class filter (`MM_DATAPREP_DETECTION_CLASSES`), e.g. `person,car`; case-insensitive, must match the model's labels. Empty (default) keeps all classes. |
 | `OVMS_LLM_MODEL_NAME` | optional for modes with summary | Dedicated OVMS final-summary LLM model. Split mode is selected when the effective LLM model, target device, or compression differs from the VLM; otherwise OVMS reuses the VLM. |
 
@@ -43,15 +53,15 @@ override individual ASR settings on top of it (mapped to
 | Variable | Default / behavior | What it controls |
 |---|---|---|
 | `http_proxy`, `https_proxy`, `no_proxy` | no default | Passed into nearly every service. Compose appends internal names such as `pipeline-manager`, `minio-service`, `ovms-service`, `multimodal-dataprep`, `vector-retriever`, `multimodal-embedding-serving`, and `localhost` to `no_proxy`. |
-| `REGISTRY_URL` | empty | `setup.sh` trims/adds a trailing slash, combines with `PROJECT_NAME`, and exports `REGISTRY`. |
+| `REGISTRY_URL` | `intel/` in generated `.env`, otherwise empty | `scripts/env.sh` normalizes the trailing slash and combines this with `PROJECT_NAME` unless `REGISTRY` is set. |
 | `PROJECT_NAME` | empty | Also normalized with trailing slash before composing `${REGISTRY_URL}${PROJECT_NAME}`. |
 | `REGISTRY` | derived | Prefix for images such as `${REGISTRY:-}pipeline-manager:${TAG:-latest}`. |
-| `TAG` | `latest` in `setup.sh`; docs example `2026.3.0-rc1` | Image tag for app images. |
-| `PULL_ALWAYS` | `false` | `true` (or `setup.sh --pull-always` / `--force-pull`) adds `--pull always` to Compose `up` and to the model-download `docker run`, refreshing cached moving tags such as `latest`. Only `true`/`false`/`1`/`0` are accepted; ignored for `config`, `--stop`, `--clean-data`, and `--setenv`. |
+| `TAG` | `latest` in generated `.env` | Image tag for app images. When unset, falls back to `VERSION`, then `latest`. |
+| `PULL_ALWAYS` | `false` | `true` adds `--pull always` to Compose `up` and to the model-download `docker run`, refreshing cached moving tags such as `latest`. Only `true`/`false`/`1`/`0` are accepted; applies only to deployment. |
 
 ## Model download service
 
-For a summary-capable deployment, `setup.sh` checks the host-backed
+For a summary-capable deployment, `scripts/deploy.sh` checks the host-backed
 `ov_models/` tree before starting Compose. If an OD artifact or an OVMS
 VLM/LLM artifact is missing, it starts a transient model-download REST service,
 submits the required jobs, persists failed logs, and removes the service
@@ -61,14 +71,16 @@ groups are always attempted, so a failure in one does not block the other, and
 a re-run downloads only what is still missing.
 
 For an `OpenVINO/*` model whose repo name carries a precision (for example
-`-int8-ov`), `setup.sh` uses that precision instead of
+`-int8-ov`), `scripts/deploy.sh` uses that precision instead of
 `VLM/LLM_COMPRESSION_WEIGHT_FORMAT`. `-nf4-ov` repos are rejected because
 model-download cannot fetch them.
 
 | Variable | Default | What it controls |
 |---|---|---|
-| `MODEL_DOWNLOAD_IMAGE` | `intel/model-download:${MODEL_DOWNLOAD_TAG:-mcp-rc}` | Full image reference for the transient model-download service. |
-| `MODEL_DOWNLOAD_TAG` | `mcp-rc` | Fallback tag when `MODEL_DOWNLOAD_IMAGE` is unset. |
+| `OV_MODELS_ROOT` | `ov_models/` | Dedicated model directory shared by the downloader, OVMS and ingestion. Relative paths start at the VSS application root. |
+| `DETECTION_MODELS_VOLUME_NAME` | `<project>_dataprep-detection-models` | Exact physical volume name for the DataPrep detection cache. |
+| `MODEL_DOWNLOAD_IMAGE` | `intel/model-download:${MODEL_DOWNLOAD_TAG:-latest}` | The skill's `vss.config` explicitly selects `intel/model-download:mcp-rc`. |
+| `MODEL_DOWNLOAD_TAG` | `latest` | Fallback tag when `MODEL_DOWNLOAD_IMAGE` is unset. |
 | `MODEL_DOWNLOAD_OVMS_TAG` | `v2026.5.1` | OVMS release used by the OpenVINO export plugin. |
 | `MODEL_DOWNLOAD_HOST_PORT` | `8640` | Loopback-only REST port while setup downloads models. |
 | `MODEL_DOWNLOAD_JOB_TIMEOUT` | `5400` | Per-job timeout in seconds; `0` disables the wall-clock limit. |
@@ -80,7 +92,7 @@ OVMS exports are stored under
 registered in `ov_models/ovms/config.json`. Failed model-download logs are
 written to `ov_models/model-download-*.log`.
 
-## Common ports and hosts set by `setup.sh`
+## Common ports and hosts set by `scripts/deploy.sh`
 
 | Variable | Default | Service / use |
 |---|---:|---|
@@ -102,14 +114,14 @@ written to `ov_models/model-download-*.log`.
 
 ## Summarization backend and model controls
 
-Derived settings: `setup.sh` works out these from other settings: `PM_VLM_CONCURRENT`, `PM_LLM_CONCURRENT`, `PM_MULTI_FRAME_COUNT`, the `PM_*_MAX_COMPLETION_TOKENS` limits, `PM_LLM_MAX_CONTEXT_LENGTH`, `LLM_TARGET_DEVICE`, the `*_COMPRESSION_WEIGHT_FORMAT` variables, `VSS_IP`, `PM_PUBLIC_BASE_URL`, `SDK_USE_OPENVINO`, `DATAPREP_EMBEDDING_DEVICE`, `EMBEDDING_USE_OV` and `VIDEO_FRAME_BATCH_SIZE`. A non-empty value in the environment is kept as an override; an empty or unset value is derived. The resolved values reach Compose through the generated `docker/.derived.env` (passed as `--env-file`) instead of the shell. When `setup.sh` finishes, each of these variables is restored to the user's own value or unset, so a later run in the same shell derives them again (for example after switching `VLM_TARGET_DEVICE` from `CPU` to `GPU`). To run a Compose command by hand with the same values, add the `--env-file` arguments shown in the `Running Docker command` line. A shell that ran an older `setup.sh` may still export the old derived values; `unset` them or open a new terminal.
+Derived settings: `scripts/deploy.sh` works out these from other settings: `PM_VLM_CONCURRENT`, `PM_LLM_CONCURRENT`, `PM_MULTI_FRAME_COUNT`, the `PM_*_MAX_COMPLETION_TOKENS` limits, `PM_LLM_MAX_CONTEXT_LENGTH`, `LLM_TARGET_DEVICE`, the `*_COMPRESSION_WEIGHT_FORMAT` variables, `VSS_IP`, `PM_PUBLIC_BASE_URL`, `SDK_USE_OPENVINO`, `DATAPREP_EMBEDDING_DEVICE`, `EMBEDDING_USE_OV` and `VIDEO_FRAME_BATCH_SIZE`. A non-empty value in the environment is kept as an override; an empty or unset value is derived. Each Make invocation passes its resolved values to Compose without modifying the calling shell.
 
 | Variable | Default | What it controls |
 |---|---|---|
-| `ENABLE_VLLM` | `false` | When `true`, `setup.sh` uses `compose.vllm.yaml` (which sets `USE_VLLM=CONFIG_ON`), profile `vllm`, and ignores a separate OVMS LLM model. |
-| `USE_VLLM` | `CONFIG_OFF` unless vLLM enabled | Set by the Compose files for `pipeline-manager`; not a user setting. |
+| `ENABLE_VLLM` | `false` | When `true`, `scripts/deploy.sh` uses `compose.vllm.yaml`, profile `vllm`, sets `USE_VLLM=CONFIG_ON`, and ignores a separate OVMS LLM model. |
+| `USE_VLLM` | `CONFIG_OFF` unless vLLM enabled | Passed to `pipeline-manager`. |
 | `VLM_TARGET_DEVICE` | `CPU` | OVMS VLM target: CPU, GPU or HETERO forms. NPU is not supported for the VLM (one image per request). If contains `GPU`, setup adds `compose.gpu_ovms.yaml`. |
-| `LLM_TARGET_DEVICE` | `VLM_TARGET_DEVICE` when `OVMS_LLM_MODEL_NAME` is unset, else `CPU` | OVMS final-summary LLM target; if contains `GPU`, setup adds `compose.gpu_ovms.yaml`. |
+| `LLM_TARGET_DEVICE` | `VLM_TARGET_DEVICE` for a shared model, `CPU` for a separate LLM | OVMS final-summary LLM target; if it contains `GPU`, deployment adds `compose.gpu_ovms.yaml`. |
 | `VLM_COMPRESSION_WEIGHT_FORMAT` | auto: `int8` for CPU, `int4` for GPU | OVMS export weight format for VLM unless overridden. Ignored for pre-converted `OpenVINO/*-<fmt>-ov` repos. |
 | `LLM_COMPRESSION_WEIGHT_FORMAT` | auto: `int8` for CPU, `int4` for GPU/NPU | OVMS export weight format for LLM unless overridden. |
 | `OVMS_CACHE_SIZE_GB` | dynamic | Overrides computed OVMS KV cache size; must be a positive integer. |
@@ -128,7 +140,7 @@ Derived settings: `setup.sh` works out these from other settings: `PM_VLM_CONCUR
 | `PM_MULTI_FRAME_COUNT` | `12`; `6` when unset and the OVMS VLM is not on CPU | Multi-frame captioning count. |
 | `PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY` | `true` in compose | Enables full-transcript summary injection by default. |
 | `PM_PRODUCE_FINAL_SUMMARY` | `true` | Whether Pipeline Manager produces final summary. |
-| `PM_PUBLIC_BASE_URL` | `http://$HOST_IP:$APP_HOST_PORT` (set by `setup.sh`) | Externally reachable gateway URL used in links Pipeline Manager returns, such as `POST /search/images` `imageUrl`. If empty, it is derived from request `Host`/`X-Forwarded-*` headers. |
+| `PM_PUBLIC_BASE_URL` | `http://$HOST_IP:$APP_HOST_PORT` (set by `scripts/deploy.sh`) | Externally reachable gateway URL used in links Pipeline Manager returns, such as `POST /search/images` `imageUrl`. If empty, it is derived from request `Host`/`X-Forwarded-*` headers. |
 | `HUGGINGFACE_TOKEN`, `HUGGINGFACEHUB_API_TOKEN` | unset | Optional token for gated model download. The model-download service accepts either; vLLM uses `HUGGINGFACE_TOKEN`. |
 
 ## vLLM-specific controls

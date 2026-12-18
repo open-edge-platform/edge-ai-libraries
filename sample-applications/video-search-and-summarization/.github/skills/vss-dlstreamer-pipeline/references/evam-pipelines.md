@@ -238,7 +238,7 @@ OVMS `OpenVINO/*` models, the model-download `huggingface` plugin downloads the
 whole repo as-is, with no conversion, to
 `ov_models/object-detection/huggingface/<OpenVINO_repo>/`. `gvadetect` reads
 labels and pre/post-processing from the IR `model_info`, so no model-proc file
-is needed. Any other `OD_MODEL_NAME` makes `setup.sh` fail with an error.
+is needed. Any other `OD_MODEL_NAME` makes `scripts/deploy.sh` fail with an error.
 
 Setup derives `EVAM_DETECTION_MODEL` from `OD_MODEL_NAME` and
 `EVAM_DETECTION_MODEL_PATH` from the first `.xml` with a matching `.bin` in the
@@ -248,7 +248,7 @@ setup recomputes them.
 For an already converted custom OpenVINO IR, choose a local `<name>`, place the
 `.xml` and `.bin` in `ov_models/object-detection/huggingface/OpenVINO_<name>/`,
 and set `OD_MODEL_NAME=OpenVINO/<name>` before deployment. Because an IR is
-already present, `setup.sh` skips model-download. The IR needs `model_info`
+already present, `scripts/deploy.sh` skips model-download. The IR needs `model_info`
 runtime metadata (labels, model type) for `gvadetect` to decode it without a
 model-proc file.
 

@@ -1,6 +1,6 @@
 ---
 name: vss-summarize-video
-description: Summarize a video through the VSS Pipeline Manager - start a summary pipeline with POST /summary (full required body), poll GET /summary/{stateId} until complete, then return the summary via GET /summary/{stateId}/raw. Use when the user says "summarize this video", "create a summary", "what happens in this video" (on an ingested video), or wants to run/inspect the summarization pipeline. Requires a summary-capable deployment (--summary, --dual, or --unified).
+description: Summarize a video through the VSS Pipeline Manager - start a summary pipeline with POST /summary (full required body), poll GET /summary/{stateId} until complete, then return the summary via GET /summary/{stateId}/raw. Use when the user says "summarize this video", "create a summary", "what happens in this video" (on an ingested video), or wants to run/inspect the summarization pipeline. Requires a summary-capable deployment (summary, dual, or unified).
 license: Apache-2.0
 metadata:
   version: "1.0.0"
@@ -45,7 +45,7 @@ Run the bundled bootstrap. It resolves the app root in this order and prints it
 as the only line on stdout:
 
 1. **Walk up from the current directory** looking for a VSS app root - a
-   directory carrying all three markers `setup.sh`, `docker/`, and
+   directory carrying all three markers `Makefile`, `docker/`, and
    `pipeline-manager/`.
 2. **Ask git for the enclosing repository** (`git rev-parse --show-toplevel`) and
    check whether it holds `sample-applications/video-search-and-summarization`,

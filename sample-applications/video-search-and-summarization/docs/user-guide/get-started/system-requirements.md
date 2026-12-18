@@ -28,7 +28,9 @@ It is possible to reduce the memory to 32 GB, provided that the model configurat
 
 ## Software Requirements
 
-The software requirements to install the sample application are provided in other documentation pages and are not repeated here.
+See [deployment prerequisites](../get-started.md#prerequisites) for the tools
+required by the Make targets and [build prerequisites](../build-from-source.md#prerequisites)
+for local image builds.
 
 ## Compatibility Notes
 

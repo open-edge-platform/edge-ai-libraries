@@ -14,7 +14,7 @@
   {"query": "How do I search for videos in VSS using the search-ms microservice directly?", "should_trigger": false},
   {"query": "Configure Claude Desktop with an MCP server for filesystem access", "should_trigger": false},
   {"query": "Build and push the VSS Docker images", "should_trigger": false},
-  {"query": "Deploy VSS in search mode using setup.sh and check if the pipeline manager is healthy", "should_trigger": false},
+  {"query": "Deploy VSS in search mode using Make and check if the pipeline manager is healthy", "should_trigger": false},
   {"query": "Write an MCP tool in Python using FastMCP that calls a weather API - nothing to do with VSS", "should_trigger": false},
   {"query": "Debug why the VSS search-ms embeddings microservice is returning empty results", "should_trigger": false},
   {"query": "How do I expose a new REST endpoint in the VSS Pipeline Manager NestJS API?", "should_trigger": false},

@@ -27,7 +27,7 @@ The UI reads its configuration from `VITE_*` variables in the `.env` file in the
 | `VITE_FEATURE_LIVE_STREAMS`, `VITE_FEATURE_METRICS`, `VITE_FEATURE_MAP` | `APP_LIVE_STREAMS_FEATURE`, `APP_METRICS_FEATURE`, `APP_MAP_FEATURE` | Optional features |
 | `VITE_UI_SUBTITLE`, `VITE_UI_VERSION`, `VITE_DOCS_VERSION` | `APP_UI_SUBTITLE`, `APP_UI_VERSION`, `APP_DOCS_VERSION` | Branding: sidebar subtitle, version label, and the documentation release used by help links |
 
-`setup.sh` sets the container variables for you (see `docker/compose.ui.yaml`). For a local `npm run dev`, replace the placeholders in `.env` with real values, for example `VITE_BACKEND_SERVICE_ENDPOINT=http://<HOST_IP>:12345/manager`. Placeholders left unset in branding variables fall back to built-in defaults.
+The VSS `make deploy-*` targets set the container variables for you (see `docker/compose.ui.yaml`). For a local `npm run dev`, replace the placeholders in `.env` with real values, for example `VITE_BACKEND_SERVICE_ENDPOINT=http://<HOST_IP>:12345/manager`. Placeholders left unset in branding variables fall back to built-in defaults.
 
 ### Running with Docker
 

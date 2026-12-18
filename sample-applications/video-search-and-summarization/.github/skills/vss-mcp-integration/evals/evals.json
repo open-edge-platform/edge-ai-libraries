@@ -5,14 +5,14 @@
       "id": 1,
       "prompt_file": "example-prompts/01-start-and-connect-claude.md",
       "prompt": "I already have VSS deployed in search mode and reachable at `http://10.10.1.20:12345`. I want the VSS MCP server running so Claude Desktop can call the VSS search tools. How do I start it, and exactly what URL and transport should I configure in Claude Desktop?",
-      "expected_output": "Explains the MCP server comes up with the VSS deployment (source setup.sh <mode>) and connecting via Streamable HTTP at http://<HOST_IP>:12345/mcp (proxied by the nginx gateway).",
+      "expected_output": "Explains the MCP server comes up with the VSS deployment (make deploy-<mode>) and connecting via Streamable HTTP at http://<HOST_IP>:12345/mcp (proxied by the nginx gateway).",
       "files": [],
       "expectations": [
-        "Uses the real start path: `source setup.sh <mode>` (e.g. `make deploy-search`) from the app root - the MCP server runs with the stack and needs no separate start step.",
+        "Uses the real start path: `make deploy-<mode>` (e.g. `make deploy-search`) from the app root - the MCP server runs with the stack and needs no separate start step.",
         "States HOST_IP is the only required setting and VSS_IP defaults to it (set only when VSS runs elsewhere); does not invent API_SPEC_URL, FILTER_FILE_PATH, search.json or mcp/.env.",
         "Gives the endpoint http://<HOST_IP>:12345/mcp (via the nginx gateway) with the Streamable HTTP transport, not stdio.",
         "Notes the tool surface follows GET /app/features, so a search-mode deployment exposes search tools but no summary tools.",
-        "Includes a verification step such as calling vss_get_deployment_info, checking `docker logs vss-mcp-server`, or probing /manager/health."
+        "Includes a verification step such as calling vss_get_deployment_info, checking `make logs SERVICE=mcp-server`, or probing /manager/health."
       ]
     },
     {
@@ -25,7 +25,7 @@
         "States that the VSS stack (docker/compose.mcp.yaml, profile mcp) runs only the MCP server and never MCP Inspector.",
         "Gives the standalone command from mcp/: `HOST_IP=192.168.1.50 docker compose up -d mcp-inspector` (no need to stop VSS first).",
         "Says to open http://<HOST_IP>:6274, choose Streamable HTTP, and connect to http://<HOST_IP>:12345/mcp (the running deployment's own MCP server via the nginx gateway).",
-        "For testing an uncommitted code change specifically, mentions the optional mcp-server service in the same file builds a separate vss-mcp-server-dev container on its own host port (default 8001), distinct from the deployment's vss-mcp-server container, so both can run at once.",
+        "For testing an uncommitted code change, mentions that the optional mcp-server service runs in a separate Compose project on its own host port (default 8001), so both servers can run at once.",
         "States Inspector auth is on by default (a token is printed in `docker compose logs mcp-inspector`) and that DANGEROUSLY_OMIT_AUTH=true should only be used on a trusted network."
       ]
     },
@@ -52,7 +52,7 @@
       "expectations": [
         "Explains that search tools register only when GET /manager/app/features returns search: FEATURE_ON at MCP server startup.",
         "Gives a concrete check: curl http://<VSS_IP>:12345/manager/app/features and/or vss_get_deployment_info (search_enabled).",
-        "Points at the server log startup line 'Deployment features: [...]' via docker logs vss-mcp-server or the dev stack logs.",
+        "Points at the server log startup line 'Deployment features: [...]' via make logs SERVICE=mcp-server or the dev stack logs.",
         "Notes the feature set is read once, so the MCP server must be restarted after switching VSS to a search-capable mode.",
         "Does not blame an OpenAPI filter, operationId or search.json."
       ]
@@ -95,7 +95,7 @@
         "Describes uploading the image to POST /manager/search/images (multipart field `image`, jpg/jpeg/png/webp, max 2 MB) and getting back imageId/imageUrl/imagePath.",
         "Says to pass that reference as the `image` argument of vss_search_video, which forwards it as imageUrl; no image bytes cross MCP and the MCP server fetches nothing.",
         "Notes arbitrary external URLs are rejected (400) by design, as SSRF protection; only images in the upload bucket are accepted.",
-        "Notes image search needs a frame-embedding mode (--search or --dual) and exactly one of query or image.",
+        "Notes image search needs a frame-embedding mode (search or dual) and exactly one of query or image.",
         "Mentions cleanup with DELETE /manager/search/images/{imageId}."
       ]
     }

@@ -1,21 +1,25 @@
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # VSS modes and Docker Compose overlays
 
-Sources: `setup.sh`, `docker/compose.base.yaml`, `docker/compose.summary.yaml`, `docker/compose.search.yaml`, `docker/compose.ui.yaml`, `docker/compose.ovms.yaml`, `docker/compose.vllm.yaml`, `docker/compose.gpu_ovms.yaml`, and `docker/compose.metrics-manager.yaml`.
+Sources: `scripts/deploy.sh`, `docker/compose.base.yaml`, `docker/compose.summary.yaml`, `docker/compose.search.yaml`, `docker/compose.ui.yaml`, `docker/compose.ovms.yaml`, `docker/compose.vllm.yaml`, `docker/compose.gpu_ovms.yaml`, and `docker/compose.metrics-manager.yaml`.
 
-`setup.sh` always begins active app deployments with `-f docker/compose.base.yaml`, appends mode overlays, appends `-f docker/compose.ui.yaml`, then appends backend/metrics overlays as needed. The final command is:
+`make deploy-<mode>` runs `scripts/deploy.sh` with the base, mode, UI and
+backend overlays. All modes include `compose.mcp.yaml` and the `mcp` profile.
+Use `make config-<mode>` to inspect the resolved configuration without startup.
 
-```bash
-docker compose $APP_COMPOSE_FILE --profile $BACKEND_PROFILE --profile $UI_PROFILE up -d
-```
+Search, Dual UI and Unified UI also select `compose.search.vdms.yaml` by
+default or `compose.search.milvus.yaml` with `VECTORDB_BACKEND=milvus`.
 
-For config-only inspection, `up -d` becomes `config`.
-
-| Mode | User command / aliases | Compose overlays in setup order | Profiles | Principal services | UI URL(s) |
+| Mode | Make command | Core overlays | Default backend and UI profiles | Principal services | UI URL(s) |
 |---|---|---|---|---|---|
-| Summary | `source setup.sh --summary` | `compose.base.yaml`, `compose.summary.yaml`, `compose.ui.yaml` | `ovms`, `singleton_summary_ui` | `nginx`, `pipeline-manager`, `postgres-service`, `minio-service`, `ovms-service`, `video-ingestion`, `audio-analyzer`, `rabbitmq-service`, `vss-singleton-ui` | `http://<host-ip>:12345/` |
-| Search | `source setup.sh --search` | `compose.base.yaml`, `compose.search.yaml`, `compose.ui.yaml` | `ovms`, `singleton_search_ui` | `nginx`, `pipeline-manager`, `postgres-service`, `minio-service`, `video-search`, `vdms-vector-db`, `multimodal-dataprep`, `vector-retriever`, `multimodal-embedding-serving`, `vss-singleton-ui` | `http://<host-ip>:12345/` |
-| Dual UI | `source setup.sh --summary --search`; alias `--search --summary`; internal `--dual` | `compose.base.yaml`, `compose.summary.yaml`, `compose.search.yaml`, `compose.ui.yaml` | `ovms`, `dual_ui` | base services plus summary services plus search services plus `vss-summary-ui` and `vss-search-ui` | Summary: `http://<host-ip>:12345/summary/`; Search: `http://<host-ip>:12345/search/`; root redirects to Summary |
-| Unified UI | `source setup.sh --summary-and-search`; aliases `--search-and-summary`, `--all`; internal `--unified` | `compose.base.yaml`, `compose.summary.yaml`, `compose.search.yaml`, `compose.ui.yaml` | `ovms`, `singleton_unified_ui` | base services plus summary services plus search services plus `vss-singleton-ui`; search index is `video_summary_embeddings` | `http://<host-ip>:12345/` |
+| Summary | `make deploy-summary` | `compose.base.yaml`, `compose.summary.yaml`, `compose.ui.yaml` | `ovms`, `singleton_summary_ui` | `nginx`, `pipeline-manager`, `postgres-service`, `minio-service`, `ovms-service`, `video-ingestion`, `audio-analyzer`, `rabbitmq-service`, `vss-singleton-ui` | `http://<host-ip>:12345/` |
+| Search | `make deploy-search` | `compose.base.yaml`, `compose.search.yaml`, `compose.ui.yaml` | `ovms`, `singleton_search_ui` | `nginx`, `pipeline-manager`, `postgres-service`, `minio-service`, `video-search`, `vdms-vector-db`, `multimodal-dataprep`, `vector-retriever`, `multimodal-embedding-serving`, `vss-singleton-ui` | `http://<host-ip>:12345/` |
+| Dual UI | `make deploy-dual` | `compose.base.yaml`, `compose.summary.yaml`, `compose.search.yaml`, `compose.ui.yaml` | `ovms`, `dual_ui` | base services plus summary services plus search services plus `vss-summary-ui` and `vss-search-ui` | Summary: `http://<host-ip>:12345/summary/`; Search: `http://<host-ip>:12345/search/`; root redirects to Summary |
+| Unified UI | `make deploy-unified` | `compose.base.yaml`, `compose.summary.yaml`, `compose.search.yaml`, `compose.ui.yaml` | `ovms`, `singleton_unified_ui` | base services plus summary services plus search services plus `vss-singleton-ui`; search index is `video_summary_embeddings` | `http://<host-ip>:12345/` |
 
 ## Backend and acceleration variants
 
@@ -23,15 +27,15 @@ For config-only inspection, `up -d` becomes `config`.
 |---|---|---|---|---|---|
 | OVMS CPU default | Summary, Dual UI, Unified UI | leave `ENABLE_VLLM` unset/false; default `VLM_TARGET_DEVICE=CPU`, `LLM_TARGET_DEVICE=CPU` | `compose.ovms.yaml` | `ovms` | Starts `ovms-service` as a required, healthy dependency of `pipeline-manager` image `openvino/model_server:2026.5.1` on `${OVMS_HTTP_HOST_PORT}:80` and `${OVMS_GRPC_HOST_PORT}:81` (defaults `8300`, `9300`). |
 | OVMS GPU | Summary, Dual UI, Unified UI | `VLM_TARGET_DEVICE` or `LLM_TARGET_DEVICE` contains `GPU` | `compose.ovms.yaml`, `compose.gpu_ovms.yaml` | `ovms` | Keeps `ovms-service` on `openvino/model_server:2026.5.1` (one image for CPU, GPU and NPU) and mounts `${DRI_MOUNT_PATH:-/dev/null}:/dev/dri`. |
-| OVMS NPU | Summary, Dual UI, Unified UI | e.g. `LLM_TARGET_DEVICE=NPU` | `compose.ovms.yaml` | `ovms` | `ovms-service` already passes `${ACCEL_MOUNT_PATH:-/dev/null}:/dev/accel/accel0`. No GPU overlay unless a target contains `GPU`. |
+| OVMS NPU | Summary, Dual UI, Unified UI | `LLM_TARGET_DEVICE=NPU` and a text-only NPU `OVMS_LLM_MODEL_NAME` | `compose.ovms.yaml`, `compose.npu_ovms.yaml` | `ovms` | A GPU VLM with an NPU LLM selects the GPU overlay instead of the NPU overlay. |
 | vLLM CPU | Summary, Dual UI, Unified UI | `ENABLE_VLLM=true` | `compose.vllm.yaml` | `vllm` plus UI profile | Starts `vllm-cpu-service` image `${VLLM_IMAGE:-vllm/vllm-openai-cpu:v0.31.0}` on `${VLLM_HOST_PORT:-8200}:8000`; setup uses the selected VLM for captioning and final summary. |
 | vLLM XPU/GPU (experimental) | Summary, Dual UI, Unified UI | `ENABLE_VLLM_GPU=true` | `compose.vllm.xpu.yaml` | `vllm-xpu` plus UI profile | Starts `vllm-xpu-service` and disables OVMS. Intended for supported Intel Arc Pro B-series hardware. |
-| Search embedding GPU | Search, Dual UI | `ENABLE_EMBEDDING_GPU=true` | none | unchanged | `setup.sh` sets `DATAPREP_EMBEDDING_DEVICE=GPU`; `multimodal-dataprep` and `multimodal-embedding-serving` mount `${DRI_MOUNT_PATH:-/dev/null}:/dev/dri`. Set `DATAPREP_DETECTION_DEVICE` independently. |
+| Search embedding GPU | Search, Dual UI | `ENABLE_EMBEDDING_GPU=true` | none | unchanged | `scripts/deploy.sh` sets `DATAPREP_EMBEDDING_DEVICE=GPU`; `multimodal-dataprep` and `multimodal-embedding-serving` mount `${DRI_MOUNT_PATH:-/dev/null}:/dev/dri`. Set `DATAPREP_DETECTION_DEVICE` independently. |
 | Live metrics | Search, Dual UI, Unified UI | `ENABLE_METRICS_MANAGER=true` | `compose.metrics-manager.yaml` | unchanged | Starts `metrics-manager` on API port `9090` and Prometheus port `9273`; nginx proxies its health and SSE stream. |
 
 ## Service names and default host ports
 
-| Service | Compose file | Default host port(s) from `setup.sh` / compose | Purpose |
+| Service | Compose file | Default host port(s) from `scripts/deploy.sh` / compose | Purpose |
 |---|---|---:|---|
 | `nginx` | `compose.base.yaml`, `compose.ui.yaml` | `APP_HOST_PORT=12345` -> container `80` | Reverse proxy for UI, manager, datastore, OVMS routes. |
 | `pipeline-manager` | `compose.base.yaml` plus mode overlays | `PM_HOST_PORT=3001` -> container `3000` | Orchestrates summary/search pipelines; health at container `/health`. |
@@ -53,14 +57,11 @@ For config-only inspection, `up -d` becomes `config`.
 | `metrics-manager` | `compose.metrics-manager.yaml` | `9090:9090`, `9273:9273` | Optional live metrics REST/SSE service. |
 
 The model-download container is not part of the final Compose stack.
-`setup.sh` starts it transiently on `127.0.0.1:${MODEL_DOWNLOAD_HOST_PORT:-8640}`
+`scripts/deploy.sh` starts it transiently on `127.0.0.1:${MODEL_DOWNLOAD_HOST_PORT:-8640}`
 only when summary-path model artifacts are missing, then removes it before
 starting the services above.
 
-When manually switching from OVMS to either vLLM backend in the same sourced
-interactive shell, unset `VLM_STORAGE_MODEL_NAME` and
-`LLM_STORAGE_MODEL_NAME` first. The standard skill deployment uses a fresh
-`bash -c` and does not carry these derived OVMS aliases between runs.
+Each Make invocation computes model aliases in a fresh subprocess.
 
 ## Index and UI behavior
 
@@ -73,7 +74,7 @@ interactive shell, unset `VLM_STORAGE_MODEL_NAME` and
 
 Registering live cameras for continuous indexing is gated per mode by
 `UI_LIVE_STREAMS_FEATURE` (the UI button) and `LIVE_STREAM_ENABLED` (the
-dataprep backend). `setup.sh` sets both together so they cannot disagree.
+dataprep backend). `scripts/deploy.sh` sets both together so they cannot disagree.
 
 | Mode | `UI_LIVE_STREAMS_FEATURE` | `LIVE_STREAM_ENABLED` | Why |
 |---|---|---|---|
@@ -82,11 +83,8 @@ dataprep backend). `setup.sh` sets both together so they cannot disagree.
 | Dual UI | `FEATURE_ON` | `true` | same as Search |
 | Unified UI | `FEATURE_OFF` | `false` | text-only embedding model - it indexes summary text and cannot embed live frames |
 
-Both are set unconditionally per mode, so exporting `UI_LIVE_STREAMS_FEATURE`
-or `LIVE_STREAM_ENABLED` before sourcing `setup.sh` has no effect. `setup.sh`
-is sourced, and a `:-` default would let a flag left in the shell by an earlier
-`--summary`/`--unified` run silently disable live streams in a later
-`--search`/`--dual` run.
+Make determines these values from the deployment mode. Setting them in
+the shell or `ENV_FILE` does not override the mode.
 
 `LIVE_RETENTION_HOURS` (default `24`) bounds how long live footage and its
 embeddings are kept. Set it to `0` to keep everything - a 24/7 camera then

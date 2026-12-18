@@ -1,13 +1,13 @@
 ---
 name: vss-deploy-helm
-description: Use this skill whenever a developer needs to deploy VSS to Kubernetes, helm install VSS, configure values.yaml for VSS, or run VSS on k8s with GPU/vLLM for the video-search-and-summarization sample app. This skill is especially useful when translating Docker Compose/setup.sh modes (--summary, --search, --summary-and-search/--unified, dual UI, ENABLE_VLLM, ENABLE_VLLM_GPU, OVMS GPU/NPU) into the actual Helm chart override files and values keys, including running vLLM on an Intel Arc GPU (XPU). Prefer this skill for VSS Helm install/upgrade/troubleshooting even if the user only says “put VSS on k8s” or “make values.yaml for VSS”.
+description: Use this skill whenever a developer needs to deploy VSS to Kubernetes, helm install VSS, configure values.yaml for VSS, or run VSS on k8s with GPU/vLLM for the video-search-and-summarization sample app. This skill is especially useful when translating Docker Compose/Makefile modes (summary, search, unified, dual UI, ENABLE_VLLM, ENABLE_VLLM_GPU, OVMS GPU/NPU) into the actual Helm chart override files and values keys, including running vLLM on an Intel Arc GPU (XPU). Prefer this skill for VSS Helm install/upgrade/troubleshooting even if the user only says “put VSS on k8s” or “make values.yaml for VSS”.
 ---
 
 # VSS Helm deploy
 
 Use this workflow for the VSS sample app Helm chart at `sample-applications/video-search-and-summarization/chart`. The chart’s real dependencies are `ovms`, `minioserver`, `audioanalyzer`, `postgresql`, `rabbitmq`, `videoingestion`, `videosearch`, `vdmsvectordb`, `multimodaldataprep`, `multimodalembeddingms`, `vectorretriever`, `vllm` (alias of `vllm-server`), `summaryui`, and `searchui` (aliases of `vssui`).
 
-If the user asks to map Compose or `setup.sh` settings to Helm values, read `references/helm-values-map.md`.
+If the user asks to map Compose or `Makefile` settings to Helm values, read `references/helm-values-map.md`.
 
 ## Answer contract when the cluster is not reachable
 
@@ -29,7 +29,7 @@ Run the bundled bootstrap. It resolves the app root in this order and prints it
 as the only line on stdout:
 
 1. **Walk up from the current directory** looking for a VSS app root - a
-   directory carrying all three markers `setup.sh`, `docker/`, and
+   directory carrying all three markers `Makefile`, `docker/`, and
    `pipeline-manager/`.
 2. **Ask git for the enclosing repository** (`git rev-parse --show-toplevel`) and
    check whether it holds `sample-applications/video-search-and-summarization`,
@@ -146,12 +146,12 @@ Use exactly these chart override files:
 
 | Docker/setup concept | Helm command files | What the chart enables |
 |---|---|---|
-| `source setup.sh --summary` | `-f summary_override.yaml -f user_values_override.yaml` | `rabbitmq`, `ovms`, `videoingestion`, `audioanalyzer`, `summaryui`; `pipelinemanager.env.SUMMARY_FEATURE=FEATURE_ON` |
-| `--summary` with `ENABLE_VLLM=true` | `-f summary_override.yaml -f xeon_vllm_values.yaml -f user_values_override.yaml` | summary mode plus `vllm.enabled=true`, `ovms.enabled=false`, `pipelinemanager.env.USE_VLLM=CONFIG_ON` |
-| `--summary` with `ENABLE_VLLM_GPU=true` | `-f summary_override.yaml -f arc_vllm_values.yaml -f user_values_override.yaml` | same as above but `vllm.device=XPU`: Intel Arc GPU image, `/dev/dri` mount, GPU device-plugin resource |
-| `source setup.sh --search` | `-f search_override.yaml -f user_values_override.yaml` | `multimodalembeddingms`, `multimodaldataprep`, `vdmsvectordb`, `vectorretriever`, `videosearch`, `searchui`; `global.vdmsIndexName=video_frame_embeddings` |
-| `VECTORDB_BACKEND=milvus` + `source setup.sh --search` | `-f search_override.yaml -f search_milvus_override.yaml -f user_values_override.yaml` | switches search backend to Milvus (`global.vectordbBackend=milvus`), enables `milvusstandalone`, disables `vdmsvectordb`, keeps `multimodaldataprep` + `vectorretriever` + `videosearch` |
-| `--summary-and-search` / `--all` / `--unified` | `-f unified_summary_search.yaml -f user_values_override.yaml` | combined search+summary in one `summaryui` named `unified-ui`; `global.vdmsIndexName=video_summary_embeddings` |
+| `make deploy-summary` | `-f summary_override.yaml -f user_values_override.yaml` | `rabbitmq`, `ovms`, `videoingestion`, `audioanalyzer`, `summaryui`; `pipelinemanager.env.SUMMARY_FEATURE=FEATURE_ON` |
+| `make deploy-summary` with `ENABLE_VLLM=true` | `-f summary_override.yaml -f xeon_vllm_values.yaml -f user_values_override.yaml` | summary mode plus `vllm.enabled=true`, `ovms.enabled=false`, `pipelinemanager.env.USE_VLLM=CONFIG_ON` |
+| `make deploy-summary` with `ENABLE_VLLM_GPU=true` | `-f summary_override.yaml -f arc_vllm_values.yaml -f user_values_override.yaml` | same as above but `vllm.device=XPU`: Intel Arc GPU image, `/dev/dri` mount, GPU device-plugin resource |
+| `make deploy-search` | `-f search_override.yaml -f user_values_override.yaml` | `multimodalembeddingms`, `multimodaldataprep`, `vdmsvectordb`, `vectorretriever`, `videosearch`, `searchui`; `global.vdmsIndexName=video_frame_embeddings` |
+| `VECTORDB_BACKEND=milvus` + `make deploy-search` | `-f search_override.yaml -f search_milvus_override.yaml -f user_values_override.yaml` | switches search backend to Milvus (`global.vectordbBackend=milvus`), enables `milvusstandalone`, disables `vdmsvectordb`, keeps `multimodaldataprep` + `vectorretriever` + `videosearch` |
+| `make deploy-unified` | `-f unified_summary_search.yaml -f user_values_override.yaml` | combined search+summary in one `summaryui` named `unified-ui`; `global.vdmsIndexName=video_summary_embeddings` |
 | unified with vLLM | `-f unified_summary_search.yaml -f xeon_vllm_values.yaml -f user_values_override.yaml` | unified mode plus vLLM backend |
 | unified with vLLM on Arc GPU | `-f unified_summary_search.yaml -f arc_vllm_values.yaml -f user_values_override.yaml` | unified mode plus vLLM on the XPU backend |
 | dual separate UIs | `-f summary_override.yaml -f search_override.yaml -f user_values_override.yaml` | both `summaryui` and `searchui`; nginx routes `/summary/` and `/search/` |

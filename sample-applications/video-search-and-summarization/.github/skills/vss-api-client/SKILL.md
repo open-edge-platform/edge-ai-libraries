@@ -124,7 +124,7 @@ curl -sS -X POST http://localhost:12345/manager/search/query \
   | python3 -m json.tool
 ```
 
-Search by image (`--search`/`--dual` only). Upload the image once, then pass its
+Search by image (`make deploy-search`/`make deploy-dual` only). Upload the image once, then pass its
 URL instead of `query`:
 
 ```bash

@@ -3,7 +3,7 @@
 
 # Standalone MCP Inspector, for poking at a VSS MCP server from a browser.
 #
-# Normal case: VSS is already deployed (`source setup.sh --search`, or any
+# Normal case: VSS is already deployed (`make deploy-search`, or any
 # other mode) and its MCP server is live through the nginx gateway. You only
 # need Inspector; it does not need to share a network with VSS, since it
 # reaches the gateway's published host port like any other client:
@@ -16,9 +16,8 @@
 # own MCP server, unchanged by this file.
 #
 # To instead exercise an uncommitted code change, also start mcp-server. It
-# builds and runs under its own name/image tag and a separate host port, so it
-# runs alongside the deployment's own `vss-mcp-server` container without
-# stopping it:
+# uses a separate Compose project and host port. If COMPOSE_PROJECT_NAME
+# is exported for VSS, pass a distinct project with -p for all dev commands.
 #
 #   HOST_IP=<vss-host-ip> docker compose up --build -d
 #
@@ -31,7 +30,6 @@ services:
       context: .
       dockerfile: Dockerfile
     image: ${REGISTRY:-}vss-mcp-server:${TAG:-dev}
-    container_name: vss-mcp-server-dev
     ports:
       - "${MCP_HOST_PORT:-8001}:8000"
     environment:
@@ -59,7 +57,6 @@ services:
 
   mcp-inspector:
     image: ghcr.io/modelcontextprotocol/inspector:${INSPECTOR_TAG:-2.10.0}
-    container_name: vss-mcp-inspector
     # The container port must equal the published one: the Inspector checks the
     # browser's Origin against it.
     ports:

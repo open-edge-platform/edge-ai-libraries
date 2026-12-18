@@ -27,7 +27,7 @@ do not assume a fixed list of skill files.
 
 ## Cursor workflow
 
-- Prefer the repo's real interfaces: `setup.sh`, `build.sh`, Docker Compose,
+- Prefer the repo's real interfaces: `Makefile`, `scripts/deploy.sh`, Docker Compose,
   and the Pipeline Manager API at `/manager/...`.
 - Run commands in the real environment when possible and investigate failures
   before giving up.

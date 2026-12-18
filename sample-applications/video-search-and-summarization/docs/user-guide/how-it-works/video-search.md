@@ -3,7 +3,7 @@
 The application is built on a modular microservices approach using the [LangChain framework](https://www.langchain.com/).
 
 ![System architecture](../_assets/TEAI_VideoSearch.drawio.svg)\
-\*Figure 1: Video Search mode system architecture
+\*Figure 1: `Search` mode system architecture
 
 ## Pipeline Components
 
@@ -335,7 +335,7 @@ The Visual Data Prep. microservice ingests common video formats, converts them i
 
 The following figure shows the application flow, including the APIs and data sharing protocols:
 ![Data flow figure](../_assets/VideoSearch-request.png)\
-*Data flow for Video Search mode
+*Data flow for `Search` mode
 
 ## Key Components and Their Roles
 <!--
@@ -344,7 +344,7 @@ The following figure shows the application flow, including the APIs and data sha
 - Explain how it contributes to the application and its benefits.
 -->
 
-The key components of the Video Search mode are as follows:
+The key components of the `Search` mode are as follows:
 
 1. **Intel's Edge AI Inference microservices**:
    - **What it is**: Inference microservices are the embeddings and reranker microservices that run the chosen models on the hardware, optimally.
@@ -373,7 +373,7 @@ The key components of the Video Search mode are as follows:
 
 ## Extensibility
 
-The Video Search mode is modular and allows you to:
+The `Search` mode is modular and allows you to:
 
 1. **Change inference microservices**:
 

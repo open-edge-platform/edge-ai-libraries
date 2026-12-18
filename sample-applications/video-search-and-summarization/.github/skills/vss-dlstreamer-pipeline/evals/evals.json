@@ -23,7 +23,7 @@
       "files": [],
       "expectations": [
         "Directs the user to place the OpenVINO IR model under ov_models/... so it appears inside video-ingestion at /home/pipeline-server/models/... via docker/compose.summary.yaml.",
-        "Explains that setup.sh recomputes EVAM_DETECTION_MODEL_PATH and EVAM_DETECTION_MODEL from OD_MODEL_NAME, so the custom XML/bin must go in `ov_models/object-detection/huggingface/OpenVINO_<name>/` with OD_MODEL_NAME=OpenVINO/<name>; uses EVAM_DEVICE as the CPU device source.",
+        "Explains that scripts/deploy.sh recomputes EVAM_DETECTION_MODEL_PATH and EVAM_DETECTION_MODEL from OD_MODEL_NAME, so the custom XML/bin must go in `ov_models/object-detection/huggingface/OpenVINO_<name>/` with OD_MODEL_NAME=OpenVINO/<name>; uses EVAM_DEVICE as the CPU device source.",
         "Explains that parameters.detection-properties.model/device are sent by EvamService.startChunkingStub() to the element named detection.",
         "Clarifies that the model change affects object_detection because it contains gvadetect name=detection, while video_ingestion has no detection element.",
         "Includes rebuild/restart and validation with POST to /pipelines/user_defined_pipelines/object_detection plus checking metadata.objects in chunk/MinIO metadata JSON."

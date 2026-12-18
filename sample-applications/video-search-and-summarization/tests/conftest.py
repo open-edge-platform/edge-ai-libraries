@@ -4,7 +4,7 @@
 """
 Shared pytest fixtures for VSS functional tests.
 
-All tests target the nginx gateway (default http://localhost:12345).
+All tests target the nginx gateway at HOST_IP:APP_HOST_PORT (default http://localhost:12345).
 Override the host with --host on the CLI or the VSS_HOST env variable.
 """
 
@@ -25,10 +25,12 @@ TEST_NONVIDEO_PATH = TEST_FUNCTIONAL_DIR / "test-data" / "not-a-video.txt"
 
 
 def pytest_addoption(parser):
+    host = os.getenv("HOST_IP") or "localhost"
+    port = os.getenv("APP_HOST_PORT") or "12345"
     parser.addoption(
         "--host",
         action="store",
-        default=os.getenv("VSS_HOST", "http://localhost:12345"),
+        default=os.getenv("VSS_HOST") or f"http://{host}:{port}",
         help="Base URL of the VSS nginx gateway (default: http://localhost:12345).",
     )
     parser.addoption(

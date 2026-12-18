@@ -1,5 +1,19 @@
 # Release Notes: Video Search and Summarization Sample Application
 
+## Version 2027.0.0
+
+**Release Date**: TBD
+
+**Improved**:
+
+- **Deployment workflow:** Make targets replace the setup script for all four deployment modes. Update existing automation using the [Get Started guide](./get-started.md).
+- **Service recovery:** Long-running services restart when Docker starts after a reboot unless they were explicitly stopped.
+- **Service discovery:** Compose assigns project-specific container names. Use service names instead of fixed container names in scripts and log commands.
+
+**Fixed**:
+
+- **Project cleanup:** Stopping a VSS project no longer removes another project's model downloader or the standalone MCP Inspector. Data cleanup checks project ownership before removing volumes.
+
 ## Version 2026.3.0
 
 **Release Date**: December 10, 2026

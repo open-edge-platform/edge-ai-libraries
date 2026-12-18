@@ -83,7 +83,7 @@ The following are steps in the application flow:
 The following figure shows the application flow, including the APIs and data sharing protocols:
 ![Data flow diagram](../_assets/VideoSummary-request.jpg)
 
-*Figure 3: Data flow for Video Summarization mode
+*Figure 3: Data flow for `Summary` mode
 
 ### Running Several Summaries at Once
 
@@ -104,7 +104,7 @@ For the default values on each device, see [Tune Inference Concurrency](../get-s
 - Explain how it contributes to the application and its benefits.
 -->
 
-The key components of the Video Summarization mode are as follows:
+The key components of the `Summary` mode are as follows:
 
 1. **Intel's Edge AI Inference microservices**:
    - **What it is**: Inference microservices are the VLM, LLM, and audio transcription microservices that run the chosen models on the hardware optimally.
@@ -145,7 +145,7 @@ The key components of the Video Summarization mode are as follows:
 
 ## Extensibility
 
-The Video Summarization mode is modular and allows you to:
+The `Summary` mode is modular and allows you to:
 
 1. **Change inference microservices**:
 

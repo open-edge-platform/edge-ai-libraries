@@ -52,7 +52,7 @@ that deploy and maintain VSS.
 
 When the MCP server starts, it reads which VSS features are enabled. It
 registers only the tools that the deployment supports. For example, on a
-search-only deployment, the agent does not see the summary tools.
+`Search` deployment, the agent does not see the summary tools.
 
 ## Prerequisites
 
@@ -74,20 +74,19 @@ from the application root,
 
 | Mode | Command | Use cases on this page |
 |---|---|---|
-| Search | `source setup.sh --search` | Incident review with search, person search by description or image, live cameras |
-| Summary | `source setup.sh --summary` | Video summaries, customized summaries, incident review from a summary |
-| Dual UI | `source setup.sh --dual` | **All use cases on this page** (recommended) |
-| Unified UI | `source setup.sh --unified` | Summaries, and text search over summary content. No image search and no live cameras. |
+| `Search` | `make deploy-search` | Incident review with search, person search by description or image, live cameras |
+| `Summary` | `make deploy-summary` | Video summaries, customized summaries, incident review from a summary |
+| `Dual UI` | `make deploy-dual` | **All use cases on this page** (recommended) |
+| `Unified UI` | `make deploy-unified` | Summaries, and text search over summary content. No image search and no live cameras. |
 
-You must `source` `setup.sh`. Do not run it as `./setup.sh`. For model and
-hardware options, see [Get Started](./get-started.md).
+Before deploying, [configure the required models and credentials](./get-started.md#set-required-environment-variables) for the selected mode.
 
-When the stack is ready, `setup.sh` prints the MCP URL. Check that VSS is
-healthy, and see which features are on:
+The deployment target prints the MCP URL after starting the containers.
+Wait for the gateway and check the enabled features:
 
 ```bash
-curl -s http://<HOST_IP>:12345/manager/health
-curl -s http://<HOST_IP>:12345/manager/app/features
+make health-check
+curl -fsS http://localhost:12345/manager/app/features
 ```
 
 ## Step 2: Add Footage
@@ -262,7 +261,7 @@ These skills do:
 
 | Skill | Use it to |
 |---|---|
-| `vss-deploy` | Start, stop, change modes, and clean up VSS with `setup.sh` |
+| `vss-deploy` | Start, stop, change modes, and clean up VSS with `Makefile` targets |
 | `vss-troubleshoot` | Check health, find the running mode, and find the cause of failing services |
 | `vss-mcp-integration` | Run, connect to, and debug the VSS MCP server, for example when tools are missing |
 
@@ -356,7 +355,7 @@ VSS does not have an incident classifier. The agent makes the incident list
 from the results that VSS returns. The agent can use two methods, and you can
 use both together.
 
-**A. Search-based review** (Search or Dual UI mode). Use this method across
+**A. Search-based review** (`Search` or `Dual UI` mode). Use this method across
 many videos and cameras:
 
 > *"Review the loading-dock cameras for the last 2 hours. Look for a person
@@ -375,7 +374,7 @@ The agent does these steps:
    do not show the incident.
 4. It puts the remaining hits in an incident list, in time order.
 
-**B. Summary-based review** (Summary or Dual UI mode). Use this method to read
+**B. Summary-based review** (`Summary` or `Dual UI` mode). Use this method to read
 one long recording from start to end:
 
 > *"Summarize `night-shift-cam3.mp4` with a focus on safety incidents, then
@@ -388,7 +387,7 @@ that VSS returns.
 
 ### 2. Find a person by description
 
-*Mode: Search or Dual UI.*
+*Mode: `Search` or `Dual UI`.*
 
 > *"Find a person in a dark blue jacket and grey trousers carrying a black
 > backpack near the main entrance between 13:00 and 14:00 UTC today."*
@@ -410,7 +409,7 @@ the top three hits"*. The agent calls `vss_get_media_frame`.
 
 ### 3. Find a person by reference image
 
-*Mode: Search or Dual UI. These modes have the frame-embedding index that
+*Mode: `Search` or `Dual UI`. These modes have the frame-embedding index that
 image search needs.*
 
 1. Upload the reference photo. VSS accepts JPEG, PNG, or WebP files of up to
@@ -445,7 +444,7 @@ VSS rejects external image URLs. This is intentional.
 
 ### 4. Track a person or object across live cameras
 
-*Mode: Search or Dual UI, with one or more live cameras running.*
+*Mode: `Search` or `Dual UI`, with one or more live cameras running.*
 
 > *"Track the person from hit 1 across all cameras for the next 15 minutes and
 > tell me each time they show up."*
@@ -480,7 +479,7 @@ value with the search and applies it to every refresh.
 
 ### 5. Summarize a video
 
-*Mode: Summary, Dual UI, or Unified UI.*
+*Mode: `Summary`, `Dual UI`, or `Unified UI`.*
 
 > *"Summarize the warehouse shift recording."*
 
@@ -498,7 +497,7 @@ If the video is not in VSS, upload it first as described in
 
 ### 6. Get a customized summary
 
-*Mode: Summary, Dual UI, or Unified UI.*
+*Mode: `Summary`, `Dual UI`, or `Unified UI`.*
 
 You can change a summary at two levels:
 
@@ -563,11 +562,11 @@ You can ask for other options in plain words:
 
 | Symptom | What to do |
 |---|---|
-| The agent cannot connect | Run `curl http://<HOST_IP>:12345/manager/health`. Then run the `tools/list` call from [Step 3](#other-mcp-clients). Read the server log with `docker logs vss-mcp-server`. |
+| The agent cannot connect | Run `curl http://<HOST_IP>:12345/manager/health`. Then run the `tools/list` call from [Step 3](#other-mcp-clients). Read the server log with `make logs SERVICE=mcp-server`. |
 | Search or summary tools are missing | The deployment mode does not enable them. Check `GET /manager/app/features`. The MCP server reads the features only when it starts, so deploy VSS again after you change the mode. |
 | `vss_get_media_frame` returns `404` for a camera hit | The agent removed `media_path` from the `frame` object of the hit, so VSS looked for the frame in an uploaded video. One camera `video_id` covers all the segments of that camera, so VSS cannot find a live frame from `video_id` and `timestamp` only. Tell the agent to send the `frame` object without changes. |
 | A camera state is `error` | VSS could not read the RTSP source and stopped trying again. Read `last_error` with `vss_get_stream`. Repair the source, then ask the agent to restart the camera. |
-| Image search returns `400` | Image search needs the Search mode or the Dual UI mode. VSS rejects external image URLs. Upload the image with `POST /manager/search/images`. |
+| Image search returns `400` | Image search needs the `Search` mode or the `Dual UI` mode. VSS rejects external image URLs. Upload the image with `POST /manager/search/images`. |
 | Searches return nothing | The videos are not indexed yet (ask *"which videos aren't indexed?"*), or the time window does not match. See [Tips for Good Results](#tips-for-good-results). |
 | A summary is not complete | The wait budget ended (`completed=false`). Ask the agent to get the timeline again later. |
 | Upload fails with `422` | The file is not a streamable MP4. Remux it with `ffmpeg` as shown in [Step 2](#step-2-add-footage). |

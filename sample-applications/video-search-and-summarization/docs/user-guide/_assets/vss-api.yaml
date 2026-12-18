@@ -1272,7 +1272,7 @@ components:
           description: >-
             Query image as a base64 string or data URL, for image-based
             search. Provide exactly one of `query`, `image` or `imageUrl`.
-            Only supported in frame-embedding modes (--search/--dual).
+            Only supported in frame-embedding modes (Search and Dual UI).
         imageUrl:
           type: string
           description: >-
@@ -1280,7 +1280,7 @@ components:
             `POST /search/images`: its `imageUrl`, `imagePath` or `imageId`.
             Any host is accepted; only the path is used. Provide exactly one of
             `query`, `image` or `imageUrl`. Only supported in frame-embedding
-            modes (--search/--dual).
+            modes (Search and Dual UI).
           example: http://192.168.1.10:12345/datastore/video-summary/search-images/3f0c1f1e-7c1b-4a8e-9a55-0d6f6c2b9e11.jpg
         tags:
           type: string

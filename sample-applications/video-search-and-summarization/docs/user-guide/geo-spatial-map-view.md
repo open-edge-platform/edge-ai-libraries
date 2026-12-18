@@ -14,8 +14,7 @@ location and shows how many matching clips were recorded there. Select
 Geo Spatial Map View is disabled by default. Enable it before starting VSS:
 
 ```bash
-export APP_MAP_FEATURE=FEATURE_ON
-source setup.sh --search
+make deploy-search APP_MAP_FEATURE=FEATURE_ON
 ```
 
 With Helm, set `feature.map: "FEATURE_ON"` in the `vss-ui` chart values.

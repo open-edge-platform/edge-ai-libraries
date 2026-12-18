@@ -1,9 +1,9 @@
 ---
 name: vss-deploy
-description: Deploys and manages VSS through setup.sh and its Docker Compose overlays. Use this skill for local lifecycle tasks such as configuration, startup, mode changes, inspection, shutdown, data cleanup, and health checks. It supports summary, search, dual, and unified modes with GPU and vLLM variants.
+description: Deploys and manages VSS through Makefile targets (scripts/deploy.sh + Docker Compose overlays). Use this skill for local lifecycle tasks such as configuration, startup, mode changes, inspection, shutdown, data cleanup, and health checks. It supports summary, search, dual, and unified modes with GPU and vLLM variants.
 license: Apache-2.0
 metadata:
-  version: "2.0.0"
+  version: "3.0.0"
   tags: "vss deployment operational"
 ---
 
@@ -14,19 +14,18 @@ SPDX-License-Identifier: Apache-2.0
 
 # VSS Deploy
 
-Deploy, switch, inspect, and tear down VSS with `setup.sh`. Use this skill only
+Deploy, switch, inspect, and tear down VSS with `Makefile` (`scripts/deploy.sh` + `scripts/env.sh`). Use this skill only
 for `sample-applications/video-search-and-summarization`. Ground every answer in
-the repository files - especially `setup.sh` and `docker/compose.*.yaml` - and do
+the repository files - especially `Makefile`, `scripts/deploy.sh`, `scripts/env.sh`, and `docker/compose.*.yaml` - and do
 not invent flags, services, ports, or variables. **Run the commands yourself and
-relay the output;** do not hand the deploy command to the user (the lone
-exception is `--setenv`, see below).
+relay the output;** do not hand the deploy command to the user.
 
 ## Answer contract when the host is not reachable
 
 The user may be planning ahead, or Docker / the VSS source may be unavailable
 here. In that case **do not stall and do not invent output.** Answer with the
 exact command sequence instead: the bootstrap step, the config/secrets step, the
-`setup.sh` invocation with its flags, the health wait, and the resulting URLs -
+Make target with its overrides, the health wait, and the resulting URLs -
 plus which command the user must run themselves and why. State plainly that the
 commands were not executed. Never end the answer by asking whether to run them.
 
@@ -53,9 +52,9 @@ external `$VSS_CREDENTIALS_FILE`; do **not** substitute stale filenames such as
 
 Before any real deploy, config render, stop, or model-download path, run a
 bounded Docker host preflight such as `docker info >/dev/null 2>&1`. If it fails,
-stop immediately: do not invoke `setup.sh`, do not wait for model download, and
+stop immediately: do not deploy, do not wait for model download, and
 do not retry a missing daemon. Report the observed host blocker and provide the
-exact deferred sourced command sequence required by the answer contract.
+exact deferred Make commands required by the answer contract.
 
 ## Environment setup (run first)
 
@@ -68,7 +67,7 @@ Run the bundled bootstrap. It resolves the app root in this order and prints it
 as the only line on stdout:
 
 1. **Walk up from the current directory** looking for a VSS app root - a
-   directory carrying all three markers `setup.sh`, `docker/`, and
+   directory carrying all three markers `Makefile`, `docker/`, and
    `pipeline-manager/`.
 2. **Ask git for the enclosing repository** (`git rev-parse --show-toplevel`) and
    check whether it holds `sample-applications/video-search-and-summarization`,
@@ -97,234 +96,159 @@ to overwrite an existing non-VSS clone destination.
 
 ## Mode routing
 
-| User says | Mode flag | UI URL |
-|---|---|---|
-| "summary" / "summarize videos" / "summary only" | `--summary` | `http://<host-ip>:12345/` |
-| "search" / "search my videos" / "search only" | `--search` | `http://<host-ip>:12345/` |
-| "both" / "dual" / "side by side" / "two UIs" | `--summary --search` (alias `--dual`) | `…/summary/` and `…/search/` |
-| "unified" / "one UI" / "search over summaries" / "all" | `--summary-and-search` (alias `--unified`, `--all`) | `http://<host-ip>:12345/` |
+| User says | Make target | Config dry-run | UI URL |
+|---|---|---|---|
+| "summary" / "summarize videos" / "summary only" | `make deploy-summary` | `make config-summary` | `http://<host-ip>:12345/` |
+| "search" / "search my videos" / "search only" | `make deploy-search` | `make config-search` | `http://<host-ip>:12345/` |
+| "both" / "dual" / "side by side" / "two UIs" | `make deploy-dual` | `make config-dual` | `…/summary/` and `…/search/` |
+| "unified" / "one UI" / "search over summaries" / "all" | `make deploy-unified` | `make config-unified` | `http://<host-ip>:12345/` |
 
 If the user is ambiguous, ask which mode; do **not** default silently.
 
-If the user wants to index **live RTSP cameras**, route to `--search` or
-`--dual`. Live ingestion is deliberately off in `--summary` (no dataprep) and
-in `--unified` (text-only embedding model, which cannot embed video frames).
+If the user wants to index **live RTSP cameras**, route to `make deploy-search` or
+`make deploy-dual`. Live ingestion is deliberately off in `make deploy-summary` (no dataprep) and
+in `make deploy-unified` (text-only embedding model, which cannot embed video frames).
 See [references/modes-and-overlays.md](references/modes-and-overlays.md) for the
 `UI_LIVE_STREAMS_FEATURE` / `LIVE_STREAM_ENABLED` / `LIVE_RETENTION_HOURS` /
 `LIVE_STREAM_MAX_CONCURRENT` knobs.
 
 ## Quick deployment flow
 
-1. Work from the app root:
+1. Work from the application root resolved by the bootstrap:
 
    ```bash
-   cd sample-applications/video-search-and-summarization
+   cd "$APP_ROOT"
    ```
 
-2. **Provide config + credentials.** `setup.sh` reads everything from the shell
-   environment and aborts on the first missing required var. The repository now
-   provides `.env.example` as a general application template, but this skill
-   keeps config and generated credentials split so credentials never enter a
-   committed file:
-   - **Non-secret config** - models, ports, tuning - lives in committed
-     [`vss.config`](./vss.config).
-   - **Credentials** are generated at runtime outside the checkout, at
-     `${XDG_CONFIG_HOME:-$HOME/.config}/vss/vss.credentials`, by
-     [`scripts/gen-secrets.sh`](./scripts/gen-secrets.sh) (strong random values,
-     created once and reused so data volumes stay valid).
+2. **Provide models + credentials.** `.env.example` intentionally leaves all
+   model variables (`VLM_MODEL_NAME`, `OD_MODEL_NAME`, `ASR_MODEL`,
+   `MULTIMODAL_EMBEDDING_MODEL`, `TEXT_EMBEDDING_MODEL`,
+   `DATAPREP_DETECTION_MODEL`) blank so users/skills choose them explicitly.
+   This skill provides ready-to-use model defaults in committed
+   [`vss.config`](./vss.config), and generates credentials outside the checkout
+   via [`scripts/gen-secrets.sh`](./scripts/gen-secrets.sh) (or `make init-env`
+   auto-generates random hex credentials into owner-only `0600` `.env`).
 
-   Generate credentials once, then source both files in the same shell:
+   Precedence is strictly: `Make CLI args > exported shell env > non-empty ENV_FILE (.env) > defaults`.
 
    ```bash
    export VSS_CREDENTIALS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/vss/vss.credentials"
    ./.github/skills/vss-deploy/scripts/gen-secrets.sh     # creates it if absent
-   source .github/skills/vss-deploy/vss.config
-   source "$VSS_CREDENTIALS_FILE"
+   source .github/skills/vss-deploy/vss.config            # exports required model IDs
+   source "$VSS_CREDENTIALS_FILE"                         # exports service credentials
    ```
 
-   Common to every mode: `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`,
-   `POSTGRES_USER`, `POSTGRES_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`.
-   Mode-specific model vars (`VLM_MODEL_NAME`, `ASR_MODEL`, `OD_MODEL_NAME` for summary;
-   `MULTIMODAL_EMBEDDING_MODEL` for search/dual; `TEXT_EMBEDDING_MODEL` for
-   unified; `DATAPREP_DETECTION_MODEL` for search/dual) ship with defaults in `vss.config` -
-   see [`references/env-vars.md`](./references/env-vars.md) for the full table.
-   To inject your own credentials (vault/CI) instead of random ones, export them
-   before running `gen-secrets.sh` - it reuses any credential already set.
-
-3. **Dry-run first when unsure** - append `config` to render the resolved
-   Compose configuration without starting containers, then review before the real deploy:
+3. **Dry-run first when unsure** - render the resolved Compose configuration
+   without starting containers. Do not publish raw output: it can contain
+   credentials. A preview skips required model and credential checks.
 
    ```bash
-   source setup.sh --summary config     # or --search / --summary --search / --summary-and-search
+   make config-summary >/dev/null     # or config-search / config-dual / config-unified
    ```
 
-4. **Deploy - run it yourself.** `setup.sh` must be **sourced** (it uses `return`
-   and exports env while building the Compose command), but it does not need the
-   user's interactive shell: deploy uses `docker compose up -d` (detached), so
-   containers keep running after the subshell exits. First bring any prior stack
-   down so a stale/wrong-mode deployment can't collide, then deploy - run the whole
-   chain in one `bash -c` invocation:
+4. **Deploy - run it yourself.** Make runs `scripts/deploy.sh` in a clean
+   subprocess (no script sourcing required). First stop any prior stack so a
+   different mode cannot collide, then deploy:
 
    ```bash
-   bash -c '
-     source setup.sh --stop                                  # clear any running stack first
-     export VSS_CREDENTIALS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/vss/vss.credentials"
-     ./.github/skills/vss-deploy/scripts/gen-secrets.sh       # creates it if absent
-     source .github/skills/vss-deploy/vss.config
-     source "$VSS_CREDENTIALS_FILE"
-     source setup.sh --summary                                # the chosen mode
-   '
+   make stop               # before switching modes on an existing deployment
+   make deploy-summary     # or deploy-search / deploy-dual / deploy-unified
    ```
 
    **Run this in the background** (`run_in_background: true`) or with a long
-   timeout. Before Compose starts, `setup.sh` launches a transient
-   `vss-model-download` container on loopback port `8640` when the selected OD
-   artifact or an OVMS VLM/split LLM artifact is missing. It submits REST jobs, waits up to
-   `MODEL_DOWNLOAD_JOB_TIMEOUT` per job (default `5400` seconds), writes failed
-   service logs to `ov_models/model-download-*.log`, removes the transient
-   container, and only then runs `docker compose up -d`.
+   timeout. Before Compose starts, `scripts/deploy.sh` launches a transient
+   `<project>-vss-model-download` container on loopback port `8640` when the selected OD
+   artifact or an OVMS VLM/split LLM artifact is missing.
 
-   > **Only exception:** `--setenv` exists solely to leave env vars in the user's
-   > *interactive* shell for later manual use - a subshell can't do that, so for
-   > that verb only, give the user the `!`-prefixed command to run themselves:
-   >
-   > ```bash
-   > APP_HOST_PORT=18080 source setup.sh --setenv      # port override optional
-   > ```
-   >
-   > `--setenv` takes **no mode flag**. `setup.sh` rejects any two-argument form
-   > other than `<mode> config` / `config <mode>`, so `--setenv --summary-and-search`
-   > fails with "Invalid argument combination". It returns before the mode dispatch,
-   > so it exports the mode-agnostic vars (credentials, `APP_HOST_PORT`, registry and
-   > device settings) - not the mode-derived ones such as `VS_INDEX_NAME` or
-   > `EMBEDDING_MODEL_NAME`. Export those by hand if the user needs full parity for
-   > manual `docker compose` calls.
-
-   If the user asks for both a deployment and persistent variables for later
-   manual Compose commands, satisfy both parts separately: first run the real
-   deployment flow with the selected mode and overrides (for example,
-   `APP_HOST_PORT=18080 source setup.sh --summary-and-search` in the deployment
-   subshell), then give the user the interactive
-   `APP_HOST_PORT=18080 source setup.sh --setenv` command plus any required
-   mode-derived exports. `--setenv` prepares their future shell; it is not a
-   substitute for the requested deployment.
-
-5. **Wait for health**, then **print URLs**. Keep the probe in the invoking
-   shell so this skill does not ship an executable network helper:
+5. **Wait for health, inspect status/logs, and print URLs:**
 
    ```bash
-   VSS_BASE="http://${HOST_IP:-localhost}:${APP_HOST_PORT:-12345}"
-   deadline=$(( $(date +%s) + 300 ))
-   until curl -sf --max-time 5 "$VSS_BASE/manager/health" >/dev/null; do
-     if [ "$(date +%s)" -ge "$deadline" ]; then
-       echo "VSS health check timed out: $VSS_BASE/manager/health" >&2
-       docker compose ps
-       exit 1
-     fi
-     sleep 5
-   done
-   echo "UI: $VSS_BASE/"
-   echo "Pipeline Manager: $VSS_BASE/manager/docs"
+   make health-check HEALTH_TIMEOUT=300
+   make status
+   # make logs SERVICE=pipeline-manager   # optional live log follow
    ```
 
-## Mode aliases and config-only inspection
-
-`setup.sh` normalizes `--summary --search` and `--search --summary` to `--dual`;
-`--summary-and-search`, `--search-and-summary`, and `--all` to `--unified`;
-`config` to `--dual config`; `config --summary` to `--summary config`; and
-`--down` to `--stop`. Use config mode to verify the resolved Compose without
-starting containers:
+## Config-only inspection
 
 ```bash
-source setup.sh --summary config
-source setup.sh --search config
-source setup.sh --summary --search config
-source setup.sh --summary-and-search config
+make config-summary
+make config-search
+make config-dual
+make config-unified
 ```
 
 ## Choose OVMS, vLLM, CPU, or GPU
 
 Default summarization backend is OVMS (`ovms-service`, profile `ovms`) from
-`docker/compose.summary.yaml`.
+`docker/compose.summary.yaml`. Pass overrides directly as Make CLI arguments
+(Tier 1 precedence) or exported shell variables (Tier 2):
 
 ```bash
-source setup.sh --summary                                                # OVMS CPU default
-VLM_TARGET_DEVICE=GPU source setup.sh --summary                          # OVMS GPU for VLM
-LLM_TARGET_DEVICE=GPU OVMS_LLM_MODEL_NAME=<llm> source setup.sh --summary # OVMS GPU for LLM
-ENABLE_VLLM=true source setup.sh --summary                               # vLLM CPU backend
-ENABLE_VLLM_GPU=true source setup.sh --summary                           # experimental vLLM XPU/GPU backend
-ENABLE_EMBEDDING_GPU=true source setup.sh --search                       # GPU for search embeddings
+make deploy-summary                                                       # OVMS CPU default
+make deploy-summary VLM_TARGET_DEVICE=GPU                                 # OVMS GPU; preconverted models keep their precision
+make deploy-summary LLM_TARGET_DEVICE=GPU OVMS_LLM_MODEL_NAME=OpenVINO/Qwen3-4B-int8-ov
+make deploy-summary ENABLE_VLLM=true VLM_MODEL_NAME=Qwen/Qwen3-VL-4B-Instruct
+make deploy-summary ENABLE_VLLM_GPU=true VLM_MODEL_NAME=Qwen/Qwen3-VL-4B-Instruct
+make deploy-search ENABLE_EMBEDDING_GPU=true                              # GPU for search embeddings
 ```
 
-For vLLM, `setup.sh` adds `docker/compose.vllm.yaml`, starts `vllm-cpu-service`
+For vLLM, `scripts/deploy.sh` adds `docker/compose.vllm.yaml`, starts `vllm-cpu-service`
 (profile `vllm`) on host port `8200`, and uses `VLM_MODEL_NAME` for both
 captioning and final summary. Experimental `ENABLE_VLLM_GPU=true` instead adds
 `docker/compose.vllm.xpu.yaml`, selects profile `vllm-xpu`, and disables OVMS.
-For OVMS (no vLLM toggle), `setup.sh` adds `docker/compose.ovms.yaml`, which
+For OVMS (no vLLM toggle), `scripts/deploy.sh` adds `docker/compose.ovms.yaml`, which
 makes a healthy `ovms-service` a required dependency of `pipeline-manager`, so
 startup fails instead of continuing without a model server.
-For OVMS GPU, `setup.sh` also adds
+For OVMS GPU, `scripts/deploy.sh` also adds
 `docker/compose.gpu_ovms.yaml`, which mounts the GPU and NPU devices into
 `ovms-service` (`openvino/model_server:2026.5.1`, one image for CPU, GPU and NPU).
 
-The skill's fresh `bash -c` deployment flow prevents derived OVMS storage names
-from leaking between runs. If switching from OVMS to vLLM manually in the same
-interactive shell, first run
-`unset VLM_STORAGE_MODEL_NAME LLM_STORAGE_MODEL_NAME`; otherwise Compose can
-reuse an OVMS storage alias that vLLM does not serve.
+Each Make target runs in a subprocess. Derived storage names do not persist
+in the calling shell. Repeat overrides such as `APP_HOST_PORT=18080` on
+subsequent targets or export them before running Make.
 
 ## Refresh cached images
 
-Docker reuses a cached image for moving tags such as `latest`. Add
-`--pull-always` (alias `--force-pull`) to a deployment mode, or set
-`PULL_ALWAYS=true` (`make deploy MODE=<mode> PULL_ALWAYS=true`), to run Compose
+Docker reuses a cached image for moving tags such as `latest`. Set
+`PULL_ALWAYS=true` on the deployment target to run Compose
 `up -d --pull always` and start the model-download container with
 `--pull always`:
 
 ```bash
-source setup.sh --summary --pull-always
+make deploy-summary PULL_ALWAYS=true
 ```
 
-The flag may appear anywhere in the arguments. Images that exist only locally
-are kept when the registry has no match, but a registry image with the same
-name and tag replaces a locally built one. It is ignored for `config`,
-`--stop`, `--clean-data` and `--setenv`, and `PULL_ALWAYS` must be `true` or
-`false`.
+`PULL_ALWAYS` must be `true` or `false` and only applies to deployment.
 
 ## Lifecycle: bring down or reset
 
-Run these yourself via `bash -c 'source setup.sh …'`. `--stop`, `--down`,
-`--clean-data`, and config-only inspection (`<mode> config`) **skip the required
-environment validation** entirely, so they are mode-agnostic and need no config
-or credentials sourced first.
+Stop and cleanup do not require models or credentials. Use the same `ENV_FILE`
+and `COMPOSE_PROJECT_NAME` as deployment for lifecycle commands.
 
 ```bash
-source setup.sh --stop       # stop/remove containers across all VSS overlays/profiles
-source setup.sh --down       # alias for --stop
-source setup.sh --clean-data # also removes the VSS application data volumes
-source setup.sh --help       # full help
+make stop       # stop/remove containers across VSS overlays/profiles
+make clean-data # also remove VSS application data volumes
+make help
 ```
 
-`--clean-data` removes the **user-data** volumes only: `docker_minio_data`,
-`docker_pg_data`, `docker_vdms-db`, `docker_milvus-db`, `docker_milvus-etcd`,
-`docker_audio_analyzer_data`, and `docker_data-prep` (volumes absent in the
-current mode are skipped). The **model-cache** volumes -
-`docker_dataprep-detection-models`, `docker_ov-models`, `docker_vllm_model_cache` -
-and the host-backed `ov_models/` directory are deliberately **preserved**, so a
-`--clean-data` never forces a costly model re-download.
+`make clean-data` stops the stack and removes the selected project's
+`minio_data`, `pg_data`, `vdms-db`, `milvus-db`, `milvus-etcd`, and `data-prep`
+volumes when present. The default prefix is `vss_`; a custom project uses
+`<project>_`. Model-cache volumes and the host-backed `ov_models/` are preserved.
 
 ## Default ports & URLs
 
-`HOST_IP` is auto-detected by `setup.sh`; `APP_HOST_PORT` defaults to `12345`.
+`HOST_IP` is auto-detected by `scripts/deploy.sh`; `APP_HOST_PORT` defaults to `12345`.
 
 | Surface | URL |
 |---|---|
 | UI (summary / search / unified) | `http://<HOST_IP>:<APP_HOST_PORT>/` |
 | UI (dual mode) | `…/summary/` and `…/search/` |
 | Pipeline Manager API + docs | `…/manager/docs`, health `…/manager/health` |
-| Data Prep docs (search modes) | `http://<HOST_IP>:7890/docs` |
+| Video Search docs (search modes) | `http://<HOST_IP>:7890/docs` |
+| Data Prep docs (search modes) | `http://<HOST_IP>:6016/docs` |
 | Embedding server docs (search modes) | `http://<HOST_IP>:9777/docs` |
-| MCP server (all modes) | `http://<HOST_IP>:12345/mcp` (via the nginx gateway) |
+| MCP server (all modes) | `http://<HOST_IP>:<APP_HOST_PORT>/mcp` (via the nginx gateway) |
 
 ## Troubleshooting ("why won't vss come up")
 
@@ -332,10 +256,9 @@ and the host-backed `ov_models/` directory are deliberately **preserved**, so a
    plus `$VSS_CREDENTIALS_FILE` (step 2).
 2. `Invalid VECTORDB_BACKEND` → set `VECTORDB_BACKEND` to `vdms`
    or `milvus`.
-3. Health never goes green → `docker compose ps` for crashed containers, then
-   `docker compose logs <service>`. The heavy ones are model servers (`ovms`,
-   `vlm-ov`/`vllm`, embedding).
-4. Wrong/partial stack already running → `source setup.sh --stop` then redeploy.
+3. Health never goes green → `make status`, then `make logs SERVICE=pipeline-manager`
+   or select the relevant service, such as `ovms-service` or `vllm-cpu-service`.
+4. Wrong/partial stack already running → `make stop` then redeploy.
 5. Setup fails before Compose starts → inspect the reported
    `ov_models/model-download-*.log`; if loopback port `8640` is occupied, set
    `MODEL_DOWNLOAD_HOST_PORT` to a free port and rerun.
@@ -353,10 +276,9 @@ that directory, and whether an existing checkout was reused without cloning.
 Also state that a total bootstrap miss falls back to a shallow (`--depth 1`),
 single-branch, sparse checkout of only the VSS app from `main`.
 
-Name every requested `setup.sh` operation exactly, including overrides and mode
-flags, and distinguish commands that completed from commands blocked by the
-host. For a blocked deployment, still provide the exact sourced deploy command,
-health endpoint, and resulting URL. For `--clean-data`, say that it performs the
+Name every requested Make target and override, and distinguish commands that
+completed from commands blocked by the host. For a blocked deployment, provide
+the exact Make command, health endpoint, and resulting URL. For `make clean-data`, say that it performs the
 stop/removal itself, list the affected user-data volumes, and explicitly state
 that model-cache volumes and the host-backed `ov_models/` directory are
 preserved.

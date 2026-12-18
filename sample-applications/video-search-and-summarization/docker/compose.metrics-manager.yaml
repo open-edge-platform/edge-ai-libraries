@@ -3,8 +3,7 @@
 
 services:
   metrics-manager:
-    image: intel/metrics-manager:2026.2.0
-    container_name: metrics-manager
+    image: intel/metrics-manager:2026.3.0
     ports:
       - "${METRICS_MANAGER_HOST_PORT:-9090}:9090"
       - "${METRICS_MANAGER_PROMETHEUS_HOST_PORT:-9273}:9273"
@@ -16,7 +15,7 @@ services:
       - /dev:/dev
       - /sys:/sys:ro
       - /run:/run:ro
-    restart: on-failure:5
+    restart: unless-stopped
     environment:
       no_proxy: localhost,127.0.0.1,metrics-manager,multimodal-dataprep,nginx,${no_proxy}
       NO_PROXY: localhost,127.0.0.1,metrics-manager,multimodal-dataprep,nginx,${NO_PROXY:-}

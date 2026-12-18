@@ -9,12 +9,12 @@ Use the Video Search and Summarization (VSS) sample application to search throug
 
 This foundational sample application provides four deployment modes:
 
-| Mode | Setup Command | Usage | Capability |
+| Mode | Make command | Usage | Capability |
 |---|---|---|---|
-| 📝 Summary | `source setup.sh --summary` | Create concise summaries of long-form videos or live streams, automatically. | Combine insights from different data types using Generative AI Vision Language Models (VLMs), computer vision, and audio analysis. |
-| 🔍 Search | `source setup.sh --search` | Find specific content within large video datasets, or across live RTSP cameras, through natural language. | Extract and index visual, audio, and textual features from video frames using multimodal embedding models. Continuously index live RTSP camera streams. Query using natural language. |
-| 🔀 Dual UI | `source setup.sh --summary --search` | Run summarization and search side-by-side with separate UIs. | Both summary and search capabilities with independent UI instances. |
-| 🔗 Unified UI | `source setup.sh --summary-and-search` | Create summaries of videos and search for specific content in a single unified UI. | Search over video summary's text embeddings for more relevant results. |
+| 📝 `Summary` | `make deploy-summary` | Summarize uploaded videos. | Combine video frames, object detection, and audio transcripts to generate a summary. |
+| 🔍 `Search` | `make deploy-search` | Find specific content within large video datasets, or across live RTSP cameras, through natural language. | Extract and index visual, audio, and textual features from video frames using multimodal embedding models. Continuously index live RTSP camera streams. Query using natural language. |
+| 🔀 `Dual UI` | `make deploy-dual` | Run summarization and search side-by-side with separate UIs. | Both summary and search capabilities with independent UI instances. |
+| 🔗 `Unified UI` | `make deploy-unified` | Summarize videos and search in one UI. | Search the text of generated summaries rather than video frames. |
 
 ## See It in Action
 

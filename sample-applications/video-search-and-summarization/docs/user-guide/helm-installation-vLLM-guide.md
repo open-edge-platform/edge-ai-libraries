@@ -74,8 +74,8 @@ nano user_values_override.yaml
 | `global.env.MINIO_ROOT_PASSWORD` | MinIO password (min 8 chars) | `<secure-password>` |
 | `global.env.RABBITMQ_DEFAULT_USER` | RabbitMQ username | `guest` |
 | `global.env.RABBITMQ_DEFAULT_PASS` | RabbitMQ password | `<secure-password>` |
-| `global.embeddingModelName` | Multimodal embedding model | `CLIP/clip-vit-b-32` (search) or `QwenText/qwen3-embedding-0.6b` (unified) |
-| `multimodaldataprep.frameProcessing.detectionModelName` | Hugging Face OpenVINO model for DataPrep object detection (search mode; unified mode disables detection). No default | `OpenVINO/yolox_s-int8-ov` (any `OpenVINO/<repo>` detection model) |
+| `global.embeddingModelName` | Multimodal embedding model | `CLIP/clip-vit-b-32` (`Search`) or `QwenText/qwen3-embedding-0.6b` (`Unified UI`) |
+| `multimodaldataprep.frameProcessing.detectionModelName` | Hugging Face OpenVINO model for DataPrep object detection (`Search` mode; `Unified UI` mode disables detection). No default | `OpenVINO/yolox_s-int8-ov` (any `OpenVINO/<repo>` detection model) |
 | `multimodaldataprep.frameProcessing.detectionClasses` | _(Optional)_ Comma-separated class filter for DataPrep object detection ([COCO classes](https://github.com/ultralytics/ultralytics/blob/main/ultralytics/cfg/datasets/coco.yaml)); empty keeps all classes | `person,car` |
 
 For the full parameter catalog across all deployment modes, see [Deploy with Helm](./deploy-with-helm.md).
@@ -138,7 +138,7 @@ Choose the deployment mode that fits your use case. In both cases, `xeon_vllm_va
 > helm uninstall vss -n ${NAMESPACE}
 > ```
 
-### Option A: Video Summarization Only
+### Option A: `Summary` (Video Summarization Only)
 
 Deploys the summarization pipeline with vLLM for text generation.
 
@@ -150,7 +150,7 @@ helm install vss . \
   -n ${NAMESPACE}
 ```
 
-### Option B: Unified Video Search and Summarization
+### Option B: `Unified UI` (Video Search and Summarization)
 
 Deploys both the search and summarization pipelines with vLLM. Before installing, ensure `global.embeddingModelName` is set to a text embedding model (e.g., `QwenText/qwen3-embedding-0.6b`) in `user_values_override.yaml`.
 
@@ -264,7 +264,7 @@ helm upgrade vss . \
   -n ${NAMESPACE}
 ```
 
-Replace `summary_override.yaml` with `unified_summary_search.yaml` for the unified mode.
+Replace `summary_override.yaml` with `unified_summary_search.yaml` for the `Unified UI` mode.
 
 ---
 

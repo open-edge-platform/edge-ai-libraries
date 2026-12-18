@@ -11,7 +11,7 @@
   {"query": "How do I send a search request directly to the VSS search microservice at port 7890 with a query_id, tags, and a start/end time_filter?", "should_trigger": true},
 
   {"query": "How do I configure nginx routing so that /manager requests are proxied to the Pipeline Manager container?", "should_trigger": false},
-  {"query": "What source setup.sh command do I run to start VSS in dual-UI mode with both summarization and search?", "should_trigger": false},
+  {"query": "What Make command do I run to start VSS in dual-UI mode with both summarization and search?", "should_trigger": false},
   {"query": "How do I check whether all the VSS Docker containers are healthy and running after deployment?", "should_trigger": false},
   {"query": "How do I build and push the VSS Docker images from source using build.sh?", "should_trigger": false},
   {"query": "How do I use the VSS MCP server to let an AI agent query VSS search results?", "should_trigger": false},

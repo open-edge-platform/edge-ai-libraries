@@ -11,7 +11,7 @@
         "Recommends increasing sampling.chunkDuration above the saved-settings default of 18 seconds (Balanced preset) to reduce the number of chunks, and identifies the New summary dialog field id=chunkDuration with a 2-600 second range.",
         "Recommends reducing sampling.samplingFrame from the default 6 (UI label Frames per chunk, field id=sampleFrame, minimum 2) because EVAM receives it as parameters.frame and more frames increase VLM work and payload size.",
         "Recommends keeping sampling.frameOverlap at the default 0 unless boundary misses matter, and notes it is set in the dialog's Frame overlap field id=overrideMultiFrame and duplicates frames across adjacent captioning windows when increased.",
-        "Explains that sampling.multiFrame, when sent, must equal sampling.samplingFrame + sampling.frameOverlap (it is derived when omitted) and the sum must stay within the server maximum MULTI_FRAME_COUNT, which defaults to 12 in setup.sh/chart values (with some OVMS paths using 6).",
+        "Explains that sampling.multiFrame, when sent, must equal sampling.samplingFrame + sampling.frameOverlap (it is derived when omitted) and the sum must stay within the server maximum MULTI_FRAME_COUNT, which defaults to 12 in scripts/deploy.sh/chart values (with some OVMS paths using 6).",
         "Mentions optional audio cost controls: omit audio.audioModel to skip transcription when audio is irrelevant, and/or disable audio.useFullTranscriptSummary or PRODUCE_FINAL_SUMMARY because AUDIO_USE_FULL_TRANSCRIPT_SUMMARY and PRODUCE_FINAL_SUMMARY both default to true and add extra downstream work."
       ]
     },

@@ -154,7 +154,7 @@ Pass `imageUrl` (or `imagePath`/`imageId`) as `image` to `vss_search_video`.
 `is_image_reference()` in `clients/vss.py` recognises it and sends
 `{"imageUrl": ...}`. Pipeline Manager ignores the host and only accepts paths in
 its own bucket under `search-images/`. The host in `imageUrl` comes from
-`PM_PUBLIC_BASE_URL` (set by `setup.sh`) or the request's forwarded host.
+`PM_PUBLIC_BASE_URL` (set by `scripts/deploy.sh`) or the request's forwarded host.
 
 | Status | Cause |
 |---|---|
@@ -173,12 +173,12 @@ its own bucket under `search-images/`. The host in `imageUrl` comes from
 | Inspector returns 403 on connect | Browser origin not in `ALLOWED_ORIGINS`. Browse at `http://localhost:6274` or `http://127.0.0.1:6274` on `INSPECTOR_PORT` |
 | "Add Server" fails with `crypto.randomUUID is not a function` | Inspector was opened from `http://<HOST_IP>:6274` (plain HTTP, non-localhost host) -- not a secure context, so the browser hides `crypto.randomUUID()`. Browse to `http://localhost:6274` instead; from a different machine, `ssh -L 6274:localhost:6274 <user>@<host-ip>` and browse to `localhost` there. The target MCP server is not at fault |
 | Search tools missing | Search feature off, or the server started before the mode changed. Restart it |
-| `--remove-orphans` took VSS down | Never use it with the MCP-only compose file set. `setup.sh` sets `COMPOSE_IGNORE_ORPHANS=true` instead |
+| `--remove-orphans` took VSS down | Never use it with the MCP-only compose file set. `scripts/deploy.sh` sets `COMPOSE_IGNORE_ORPHANS=true` instead |
 
 ## Inspector settings (`mcp/compose.yaml`)
 
-Standalone and name/port-isolated from the VSS stack's own `vss-mcp-server`
-container, so it runs alongside a live deployment without stopping it.
+Use a separate Compose project and host ports so the standalone services
+can run alongside the VSS stack's `mcp-server` service.
 `mcp-inspector` alone is enough to debug that deployment's MCP server at
 `http://<HOST_IP>:<APP_HOST_PORT>/mcp`; the optional `mcp-server` service here
 is only for exercising an uncommitted code change.

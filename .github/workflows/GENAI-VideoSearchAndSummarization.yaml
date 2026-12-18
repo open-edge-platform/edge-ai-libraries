@@ -51,23 +51,32 @@ jobs:
             echo "POSTGRES_USER=postgres"
             echo "POSTGRES_PASSWORD=$(openssl rand -base64 24)"
             echo "RABBITMQ_USER=rabbitmq"
-            echo "RABBITMQ_PASSWORD=$(openssl rand -base64 24)"
+            echo "RABBITMQ_PASSWORD=$(openssl rand -hex 16)"
           } >> "$GITHUB_ENV"
 
       - name: Set Hugging Face token
         run: echo "HUGGINGFACE_TOKEN=${{ secrets.GENAI_HUGGINGFACE_TOKEN }}" >> "$GITHUB_ENV"
 
+      - name: Run offline Makefile & env-precedence tests
+        run: |
+          cd sample-applications/video-search-and-summarization/
+          make test-setup
+
       - name: Deploy VSS in dual mode
+        env:
+          VLM_MODEL_NAME: OpenVINO/Qwen3.5-4B-int8-ov
+          OD_MODEL_NAME: OpenVINO/yolox_s-int8-ov
+          ASR_MODEL: whisper-base
+          MULTIMODAL_EMBEDDING_MODEL: CLIP/clip-vit-b-32
+          DATAPREP_DETECTION_MODEL: OpenVINO/yolox_s-int8-ov
         run: |
           cd sample-applications/video-search-and-summarization/
           make deploy-dual
 
       - name: Functional test
         run: |
-          cd sample-applications/video-search-and-summarization/tests/
-          mkdir -p reports
-          poetry install --no-root
-          poetry run pytest
+          cd sample-applications/video-search-and-summarization/
+          make test-functional
 
       - name: Upload test reports
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
@@ -81,7 +90,7 @@ jobs:
         if: always()
         run: |
           cd sample-applications/video-search-and-summarization/
-          bash -c 'source setup.sh --stop'
+          make stop
   
 
   trivy-scan:

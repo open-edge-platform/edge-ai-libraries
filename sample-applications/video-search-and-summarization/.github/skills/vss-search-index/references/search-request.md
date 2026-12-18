@@ -33,7 +33,7 @@ setting (`/manager/app/settings`) applies, falling back to
 `POST /manager/search/{id}/refetch` accepts `{"minPeakScore": n}` to replace
 it.
 
-To search by image instead of text (`--search`/`--dual` only), replace
+To search by image instead of text (`make deploy-search`/`make deploy-dual` only), replace
 `query` with exactly one of:
 
 - `"image": "data:image/jpeg;base64,..."` - inline base64 or data URL.

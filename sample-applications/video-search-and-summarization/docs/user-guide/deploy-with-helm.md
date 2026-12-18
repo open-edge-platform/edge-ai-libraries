@@ -98,8 +98,8 @@ Update or edit the values in YAML file as follows:
 | `global.env.OTLP_ENDPOINT` | OTLP endpoint | Leave empty if not using telemetry |
 | `global.env.OTLP_ENDPOINT_TRACE` | OTLP trace endpoint | Leave empty if not using telemetry |
 | `global.env.MM_DATAPREP_ALLOW_DUPLICATE_UPLOADS` | Duplicate-upload policy for `multimodal-dataprep`. `true` keeps historical behavior (accept content-identical re-uploads). `false` rejects duplicate-content uploads with HTTP `409`. | `true` (default) or `false` |
-| `global.embeddingModelName` | Embedding model used by Multimodal Embedding MS, DataPrep, and Video Search. Use a multimodal model for search-only and dual mode (e.g., `CLIP/clip-vit-b-32`) or a text embedding model for unified mode (e.g., `QwenText/qwen3-embedding-0.6b`). | `CLIP/clip-vit-b-32` or `QwenText/qwen3-embedding-0.6b` |
-| `multimodaldataprep.frameProcessing.detectionModelName` | Hugging Face OpenVINO object detection model (`OpenVINO/<repo>`, see [huggingface.co/OpenVINO](https://huggingface.co/OpenVINO)) used by DataPrep in search and dual modes; `OpenVINO/yolox_tiny-fp16-ov`, `OpenVINO/yolox_l-int8-ov` and `OpenVINO/YOLO11n-fp16-ov` are also verified on CPU, GPU and NPU. Only this model is downloaded, into `detectionModelDir` (default `/app/models/object-detection`). Required unless `multimodaldataprep.frameProcessing.enableObjectDetection` is `false` (`unified_summary_search.yaml` sets it to `false`, since unified mode embeds summary text only); the chart raises an error if it is empty. Review the model card license. | `OpenVINO/yolox_s-int8-ov` |
+| `global.embeddingModelName` | Embedding model used by Multimodal Embedding MS, DataPrep, and Video Search. Use a multimodal model for `Search` and `Dual UI` modes (e.g., `CLIP/clip-vit-b-32`) or a text embedding model for `Unified UI` mode (e.g., `QwenText/qwen3-embedding-0.6b`). | `CLIP/clip-vit-b-32` or `QwenText/qwen3-embedding-0.6b` |
+| `multimodaldataprep.frameProcessing.detectionModelName` | Hugging Face OpenVINO object detection model (`OpenVINO/<repo>`, see [huggingface.co/OpenVINO](https://huggingface.co/OpenVINO)) used by DataPrep in `Search` and `Dual UI` modes; `OpenVINO/yolox_tiny-fp16-ov`, `OpenVINO/yolox_l-int8-ov` and `OpenVINO/YOLO11n-fp16-ov` are also verified on CPU, GPU and NPU. Only this model is downloaded, into `detectionModelDir` (default `/app/models/object-detection`). Required unless `multimodaldataprep.frameProcessing.enableObjectDetection` is `false` (`unified_summary_search.yaml` sets it to `false`, since `Unified UI` mode embeds summary text only); the chart raises an error if it is empty. Review the model card license. | `OpenVINO/yolox_s-int8-ov` |
 | `multimodaldataprep.frameProcessing.detectionClasses` | _(Optional)_ Comma-separated class filter for DataPrep object detection (case-insensitive; must match the model's labels, e.g. `traffic_light`; see the [COCO classes](https://github.com/ultralytics/ultralytics/blob/main/ultralytics/cfg/datasets/coco.yaml)). Empty keeps all classes. | `person,car` |
 | `global.vectordbBackend` | Active vector database backend used by `multimodal-dataprep` and `vector-retriever`. | `vdms` (default) or `milvus` |
 | `global.devices.multimodalEmbedding.device` | Device for multimodal-embedding service | `CPU`, `GPU`, or `NPU` |
@@ -121,7 +121,7 @@ Update or edit the values in YAML file as follows:
 | `ovms.env.OVMS_NPU_MIN_RESPONSE_LEN` | Response tokens reserved beyond the prompt for an LLM on NPU; output past the prompt and response limits is cut without an error. When the OVMS LLM device is `NPU` and `pipelinemanager.env.SUMMARIZATION_MAX_COMPLETION_TOKENS` is empty, it is used as the completion cap. | `1024` (default when empty) |
 | `pipelinemanager.env.MAX_CONTEXT_LENGTH` | Character budget for each summarization prompt. | Empty (default): `90000`, or derived from `OVMS_NPU_MAX_PROMPT_LEN` for an NPU LLM |
 | `pipelinemanager.env.SUMMARIZATION_MAX_COMPLETION_TOKENS` | Final-summary completion token cap. | Empty (default): `4000`, or `OVMS_NPU_MIN_RESPONSE_LEN` for an NPU LLM |
-| `ovms.enabled` | Enable OVMS as the inference backend (default: true in summary mode) | `true` or `false` |
+| `ovms.enabled` | Enable OVMS as the inference backend (default: true in `Summary` mode) | `true` or `false` |
 | `vllm.enabled` | Enable vLLM as the inference backend (alternative to OVMS) | `true` or `false` |
 | `pipelinemanager.env.USE_VLLM` | Set to `CONFIG_ON` when using vLLM backend | `CONFIG_OFF` (default) or `CONFIG_ON` |
 | `pipelinemanager.env.AUDIO_DEVICE` | Device used for audio transcription (Whisper) | `cpu` (default) |
@@ -143,7 +143,7 @@ Update or edit the values in YAML file as follows:
 > ```
 
 > [!TIP]
-> Set `global.embeddingModelName` to pick the embedding model for all services. For search-only and dual UI mode, use a multimodal model (e.g., `CLIP/clip-vit-b-32`). For unified mode, use a text embedding model (e.g., `QwenText/qwen3-embedding-0.6b`). Review the supported model list in [supported-models](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/supported-models.html) before choosing model IDs.
+> Set `global.embeddingModelName` to pick the embedding model for all services. For `Search` and `Dual UI` modes, use a multimodal model (e.g., `CLIP/clip-vit-b-32`). For `Unified UI` mode, use a text embedding model (e.g., `QwenText/qwen3-embedding-0.6b`). Review the supported model list in [supported-models](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/supported-models.html) before choosing model IDs.
 
 > **DataPrep device override precedence:** `global.devices.multimodalDataprep.embedding.device` and `global.devices.multimodalDataprep.detection.device` are set independently in `user_values_override.yaml`. Each defaults to `CPU`; set `GPU`/`NPU` (with the matching resource `key`) to offload that component.
 
@@ -156,8 +156,8 @@ Update or edit the values in YAML file as follows:
 
 > **OpenVINO™ model cache:** On GPU/NPU, `multimodal-embedding-ms` and `multimodal-dataprep` write the first-time OpenVINO™ model compilation to `ovCacheDir` (default `/app/ov_models/ov_cache`, on the persistent models mount), so the compile is reused across pod restarts instead of recompiling on every start. The DataPrep `startupProbe` budget is sized to allow this first cold compile to finish before the pod is restarted.
 
-> **Metrics Manager:** Set `global.metricsManager.enabled=true` for search,
-> dual, or unified deployments. The chart mounts host `/dev`, `/sys`, and
+> **Metrics Manager:** Set `global.metricsManager.enabled=true` for `Search`,
+> `Dual UI`, or `Unified UI` deployments. The chart mounts host `/dev`, `/sys`, and
 > `/run`, uses host PID visibility, and runs the service privileged so it can
 > collect CPU, RAM, Intel GPU, and Intel NPU metrics. DataPrep publishes
 > embeddings/sec directly to `http://metrics-manager:9090`; nginx exposes only
@@ -222,7 +222,7 @@ At present, there are multiple deployment modes for **Video Search and Summariza
 > [!NOTE]
 > Before switching to a different use-case always stop the current running use-case's application stack (if any) by uninstalling the chart : `helm uninstall vss -n $my_namespace`. This is not required if you are installing the Helm chart for the first time.
 
-#### **Use Case 1: Video Summarization with OVMS (Default - CPU)**
+#### **Use Case 1: `Summary` with OVMS (Default - CPU)**
 
 Deploy the Video Summarization application using OVMS (OpenVINO™ Model Server) for both VLM captioning and LLM summarization:
 
@@ -337,7 +337,7 @@ ovms:
 > 
 > **Storage Model Names:** Models are stored with the device in the name (e.g., `OpenVINO_Qwen3.5-4B-int8-ov_GPU`); models converted from other namespaces also carry the weight format (e.g., `<org>_<model>_GPU_int4`). Changing the device or weight format creates a new copy, preserving existing models.
 
-#### **Use Case 2: Video Summarization with vLLM (CPU-based)**
+#### **Use Case 2: `Summary` with vLLM (CPU-based)**
 
 If you want to use vLLM as the inference backend for CPU-based deployment, deploy with the vLLM override values:
 
@@ -389,7 +389,7 @@ helm install vss . -f summary_override.yaml -f arc_vllm_values.yaml -f user_valu
 > [!IMPORTANT]
 > **GPUs with less than 16 GB (for example Intel Arc B580, 12 GB):** the defaults above fail to start with `No available memory for the cache blocks`. Use the FP8 checkpoint together with the reduced settings commented at the bottom of `arc_vllm_values.yaml`; all of them are required together. See [Troubleshooting](./troubleshooting.md#vllm-xpu-fails-to-start-with-no-available-memory-for-the-cache-blocks) for the sizing formula and how to derive values for other cards.
 
-#### **Use Case 3: Video Search Only**
+#### **Use Case 3: `Search` (Video Search Only)**
 
 To deploy only the Video Search functionality, first set `global.embeddingModelName` to a multimodal embedding model (e.g., "CLIP/clip-vit-b-32"). Then run the following command:
 
@@ -414,7 +414,7 @@ helm install vss . -f search_override.yaml -f search_milvus_override.yaml -f use
 > 
 > `kubectl delete pvc --all` also removes the model-cache PVCs, so the first start after this re-downloads and re-converts the models. To keep those, delete only the data PVCs (MinIO, PostgreSQL, dataprep and the vector database) instead — list them with `kubectl get pvc -n $my_namespace`. Alternatively, re-ingest every video after the switch instead of clearing the PVCs.
 
-#### **Use Case 4: Unified Video Search and Summarization**
+#### **Use Case 4: `Unified UI` (Video Search and Summarization)**
 
 To deploy the combined video search and summarization functionality with a single unified UI:
 
@@ -422,11 +422,11 @@ To deploy the combined video search and summarization functionality with a singl
 helm install vss . -f unified_summary_search.yaml -f user_values_override.yaml -n $my_namespace
 ```
 
-> **Requirement:** Before installing the unified stack, set `global.embeddingModelName` to a text embedding model (e.g., `QwenText/qwen3-embedding-0.6b`) in `user_values_override.yaml`. The chart will raise an error if the embedding model is not set. Review the supported model list in [supported-models](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/supported-models.html) before choosing model IDs.
+> **Requirement:** Before installing the `Unified UI` stack, set `global.embeddingModelName` to a text embedding model (e.g., `QwenText/qwen3-embedding-0.6b`) in `user_values_override.yaml`. The chart will raise an error if the embedding model is not set. Review the supported model list in [supported-models](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/supported-models.html) before choosing model IDs.
 >
-> **Device Tip:** In unified mode, `multimodal-embedding-ms` and `multimodal-dataprep` run with independent PVC-backed model/cache storage, so you can choose different devices per service.
+> **Device Tip:** In `Unified UI` mode, `multimodal-embedding-ms` and `multimodal-dataprep` run with independent PVC-backed model/cache storage, so you can choose different devices per service.
 
-#### **Use Case 5: Dual UI (Separate Summary and Search UIs)**
+#### **Use Case 5: `Dual UI` (Separate Summary and Search UIs)**
 
 Deploy both Summary and Search functionality with separate UIs accessible via path-based routing by combining both override files:
 
@@ -443,9 +443,9 @@ The root URL (`/`) redirects to `/summary/` by default.
 
 > **How it works:** Combining `summary_override.yaml` and `search_override.yaml` enables both VSS UI subchart aliases (`summaryui` and `searchui`). Nginx is automatically configured with path-based routing when both aliases are enabled; using either override file alone routes `/` to the single enabled UI.
 >
-> **Requirements:** Same as Use Case 4 (unified mode) — both summary and search backends are enabled. Set `global.embeddingModelName` to a text embedding model in `user_values_override.yaml`.
+> **Requirements:** `Dual UI` mode enables both backends and indexes video frames. Set `global.embeddingModelName` to a multimodal embedding model such as `CLIP/clip-vit-b-32` in `user_values_override.yaml`.
 >
-> **When to use Dual UI vs Unified:** Use Dual UI when you want physically separate interfaces for summary and search workflows (e.g., different teams or use cases). Use Unified when you prefer a single combined interface.
+> **When to use `Dual UI` vs `Unified UI`:** Use `Dual UI` when you want physically separate interfaces for summary and search workflows (e.g., different teams or use cases). Use `Unified UI` when you prefer a single combined interface.
 
 ### Step 6: Verify the Deployment
 
@@ -505,7 +505,7 @@ If any of the microservice requires more or less storage than the default allott
 Multimodal DataPrep and the MultiModal Embedding Service use independent model
 PVCs. Override either or both PVC sizes while installing the Helm chart.
 
-For example, when installing the chart in search-only mode:
+For example, when installing the chart in `Search` mode:
 
 ```bash
 helm install vss . -f search_override.yaml -f user_values_override.yaml \
@@ -514,7 +514,7 @@ helm install vss . -f search_override.yaml -f user_values_override.yaml \
   -n $my_namespace
 ```
 
-The same settings apply in combined Video Search and Summarization mode:
+The same settings apply in `Unified UI` mode:
 
 ```bash
 helm install vss . -f unified_summary_search.yaml -f user_values_override.yaml \
@@ -527,25 +527,25 @@ helm install vss . -f unified_summary_search.yaml -f user_values_override.yaml \
 
 To update storage for other microservices we can, override the corresponding `claimSize` value in the main chart values file, while installing the chart.
 
-For example, for updating storage for VLM-Inference Microservice in Video Summarization mode:
+For example, for updating storage for VLM-Inference Microservice in `Summary` mode:
 
 ```bash
 helm install vss . -f summary_override.yaml -f user_values_override.yaml --set vlminference.claimSize=50Gi -n $my_namespace
 ```
 
-Similarly, for updating storage for OVMS in Video Summarization mode, we can install the chart in the following ways:
+Similarly, for updating storage for OVMS in `Summary` mode, we can install the chart in the following ways:
 
 ```bash
 helm install vss . -f summary_override.yaml -f user_values_override.yaml -f ovms_override.yaml --set ovms.claimSize=10Gi -n $my_namespace
 ```
 
-For updating storage for vLLM in Video Summarization mode with vLLM backend:
+For updating storage for vLLM in `Summary` mode with vLLM backend:
 
 ```bash
 helm install vss . -f summary_override.yaml -f xeon_vllm_values.yaml -f user_values_override.yaml --set vllm.pvc.size=100Gi -n $my_namespace
 ```
 
-For updating storage for Minio Server in the combined Video Search and Summarization mode:
+For updating storage for Minio Server in the `Unified UI` mode:
 
 ```bash
 helm install vss . -f unified_summary_search.yaml -f user_values_override.yaml --set minioserver.claimSize=10Gi -n $my_namespace

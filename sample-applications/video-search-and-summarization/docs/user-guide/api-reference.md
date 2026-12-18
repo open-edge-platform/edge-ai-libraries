@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # API Reference
 
 <!--hide_directive```{eval-rst}
@@ -10,13 +15,14 @@ The Video Search and Summarization application exposes REST APIs through several
 
 Each service listed below auto-generates an interactive API explorer (powered by [Swagger UI](https://swagger.io/tools/swagger-ui/) via FastAPI / NestJS) where you can browse endpoints, inspect request/response schemas, and execute live requests directly from the browser using **Try it out**.
 
-> **Prerequisite:** The application must be running (via `source setup.sh --summary`, `--search`, `--dual`, or `--unified`).
+> **Prerequisite:** The application must be running (via `make deploy-summary`, `make deploy-search`, `make deploy-dual`, or `make deploy-unified`).
 
 | Service | URL | Availability |
 | ------- | --- | ------------ |
 | **Pipeline Manager** | `http://<HOST_IP>:<APP_HOST_PORT>/manager/docs` | All modes |
-| **Data Prep** | `http://<HOST_IP>:<VS_HOST_PORT>/docs` | `--search`, `--dual`, `--unified` |
-| **Multimodal Embedding Serving** | `http://<HOST_IP>:<EMBEDDING_SERVER_PORT>/docs` | `--search`, `--dual`, `--unified` |
+| **Video Search** | `http://<HOST_IP>:<VS_HOST_PORT>/docs` | `Search`, `Dual UI`, `Unified UI` |
+| **Data Prep** | `http://<HOST_IP>:<MM_DATAPREP_HOST_PORT>/docs` | `Search`, `Dual UI`, `Unified UI` |
+| **Multimodal Embedding Serving** | `http://<HOST_IP>:<EMBEDDING_SERVER_PORT>/docs` | `Search`, `Dual UI`, `Unified UI` |
 
 With default ports, the URLs are:
 
@@ -24,8 +30,11 @@ With default ports, the URLs are:
 # Pipeline Manager — video upload, search, summarization, health, config
 http://<HOST_IP>:12345/manager/docs
 
-# Data Prep — data ingestion and frame processing
+# Video Search — query the video index
 http://<HOST_IP>:7890/docs
+
+# Data Prep — data ingestion and frame processing
+http://<HOST_IP>:6016/docs
 
 # Multimodal Embedding Serving — embedding generation
 http://<HOST_IP>:9777/docs
@@ -54,7 +63,7 @@ The Pipeline Manager is the primary API for interacting with the application. It
 > The **Live Streams** and **Frames** endpoints are a thin pass-through to the
 > Multimodal DataPrep service. They are available only when
 > `SEARCH_DATAPREP_ENDPOINT` (or `STREAMS_DATAPREP_ENDPOINT`) is configured,
-> which is the case in `--search` and `--dual` deployments. In summary-only
+> which is the case in `Search` and `Dual UI` deployments. In `Summary`
 > deployments these routes return an error explaining that the feature is
 > not configured.
 
@@ -134,8 +143,8 @@ reported by `GET /streams`. `stats.embeddings_created` is the lifetime total;
 
 | Field | Set by | Meaning |
 | ----- | ------ | ------- |
-| `searchEmbeddings` | `POST /videos/search-embeddings/{videoId}` and `POST /videos/search-embeddings-batch` | `true` once frame embeddings were created (`--search`, `--dual`); `false` if DataPrep rejected the request or the batch item failed |
-| `textEmbeddings` | Summary pipeline, when search is enabled (`--unified`, `--dual`) | `true` once at least one chunk caption was embedded |
+| `searchEmbeddings` | `POST /videos/search-embeddings/{videoId}` and `POST /videos/search-embeddings-batch` | `true` once frame embeddings were created (`Search`, `Dual UI`); `false` if DataPrep rejected the request or the batch item failed |
+| `textEmbeddings` | Summary pipeline, when search is enabled (`Unified UI`, `Dual UI`) | `true` once at least one chunk caption was embedded |
 
 `null` means no outcome has been recorded, either because embedding was never
 requested or because the video was embedded before this status was tracked. A
@@ -249,7 +258,7 @@ curl -s -X PATCH "$BASE/search/<queryId>/watch" -H 'Content-Type: application/js
 >   VDMS and Milvus).
 > - With the filter on, segment scores are computed only from frames that pass
 >   it, so the ranking can also change, not only the number of results.
-> - A high threshold can return no results. In unified mode (`--unified`), the
+> - A high threshold can return no results. In `Unified UI` mode, the
 >   score is a text-to-text similarity over summaries and is distributed
 >   differently from frame similarity, so choose the threshold separately.
 >   Unified search does not show detection highlights on video tiles.
@@ -297,7 +306,7 @@ curl -s -X POST "$BASE/search/query" -H 'Content-Type: application/json' \
 
 ## Search by an Uploaded Image
 
-In `--search` and `--dual` modes, search-by-image can use an image stored in the
+In `Search` and `Dual UI` modes, search-by-image can use an image stored in the
 object store instead of inline base64 data (claim-check pattern). This keeps
 large image payloads out of search requests and out of agent/MCP tool calls.
 
@@ -307,7 +316,7 @@ large image payloads out of search requests and out of agent/MCP tool calls.
    extension. The response carries `imageId`, `imageUrl`, and `imagePath`.
    `imageUrl` is the image's externally reachable gateway URL, for example
    `http://<HOST_IP>:12345/datastore/<bucket>/search-images/<imageId>`. It is
-   built from `PM_PUBLIC_BASE_URL` (`setup.sh` defaults it to
+   built from `PM_PUBLIC_BASE_URL` (`make deploy-*` defaults it to
    `http://$HOST_IP:$APP_HOST_PORT`; set it for a DNS name or TLS proxy). If
    that is unset, it is built from the request's `Host`/`X-Forwarded-*`
    headers. `imagePath` is the same URL without the host.

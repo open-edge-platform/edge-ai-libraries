@@ -35,14 +35,14 @@ from a fork/branch or reuse a specific checkout dir, override `VSS_REPO_URL`,
 
 ## Which smoke test to run
 
-- **Summary mode (`source setup.sh --summary`)**: run `scripts/e2e_summary.sh`. It uploads a video through Pipeline Manager, starts the summary pipeline, polls state, verifies chunking, and requires `videoSummaryStatus: complete` with a non-empty final summary. It fails immediately when `chunkingStatus` or `videoSummaryStatus` is `error`, printing the state's `lastError`.
-- **Search mode (`source setup.sh --search`)**: run `scripts/e2e_search.sh`. It uploads a video through Pipeline Manager, creates search embeddings, queries the search service, and requires non-empty hits.
-- **Dual mode (`source setup.sh --summary --search` or `--dual`)**: run both scripts. Summary and frame-search are independent capabilities.
-- **Unified mode (`source setup.sh --summary-and-search`, `--search-and-summary`, `--all`, or `--unified`)**: run `scripts/e2e_summary.sh` first, then `scripts/e2e_search.sh`. Unified mode uses both summary and search services; if search is configured over summary text, the summary pass confirms the source content exists.
+- **Summary mode (`make deploy-summary`)**: run `scripts/e2e_summary.sh`. It uploads a video through Pipeline Manager, starts the summary pipeline, polls state, verifies chunking, and requires `videoSummaryStatus: complete` with a non-empty final summary. It fails immediately when `chunkingStatus` or `videoSummaryStatus` is `error`, printing the state's `lastError`.
+- **Search mode (`make deploy-search`)**: run `scripts/e2e_search.sh`. It uploads a video through Pipeline Manager, creates search embeddings, queries the search service, and requires non-empty hits.
+- **Dual mode (`make deploy-dual`)**: run both scripts. Summary and frame-search are independent capabilities.
+- **Unified mode (`make deploy-unified`)**: run `scripts/e2e_summary.sh` first, then `scripts/e2e_search.sh`. Unified mode uses both summary and search services; if search is configured over summary text, the summary pass confirms the source content exists.
 
 ## Prerequisites
 
-- Start VSS first with `source setup.sh --summary`, `--search`, `--dual`, or `--unified`.
+- Start VSS first with `make deploy-summary`, `make deploy-search`, `make deploy-dual`, or `make deploy-unified`.
 - Default external API base is `http://localhost:12345/manager` through nginx (`APP_HOST_PORT=12345`). The scripts also accept a host root such as `http://localhost:12345` and will detect `/manager`.
 - `curl`, `bash`, and `python3` must be available.
 - Provide a streamable MP4 if the repository sample fallback is not suitable. The checked `APP_ROOT/data` directory currently contains no sample videos; see `references/sample-assets.md`.

@@ -63,13 +63,17 @@ returns `completed=false` without `failed`.
 
 **The MCP server runs with every VSS deployment.** It is a part of the VSS
 deployment rather than a stack of its own — same Compose project, same
-`vs_network`, same `.env` — and `setup.sh` starts it along with everything
+`vs_network`, same `.env` — and `make deploy-*` starts it along with everything
 else. At startup it probes `GET /app/features` and registers only the tools
 that deployment can serve.
 
+[Configure the required credentials and models](../docs/user-guide/get-started.md#set-required-environment-variables)
+for your mode before starting VSS.
+
 ```bash
 cd sample-applications/video-search-and-summarization
-source setup.sh --search   # or --summary, --dual, --unified
+make deploy-search   # or deploy-summary, deploy-dual, deploy-unified
+make health-check
 ```
 
 | Service | URL |
@@ -81,7 +85,7 @@ URL, or use MCP Inspector as described next.
 
 ## Debugging with MCP Inspector
 
-`setup.sh` does not start MCP Inspector, but it can connect to the running
+`make deploy-*` does not start MCP Inspector, but it can connect to the running
 deployment's MCP server without stopping anything. From `mcp/`:
 
 ```bash
@@ -110,7 +114,7 @@ a trusted, isolated network.
 | Variable | Default | Purpose |
 |---|---|---|
 | `VSS_IP` | `HOST_IP` | Host of the VSS gateway, reachable by your agent; a bare IP or hostname |
-| `HOST_IP` | auto-detected by `setup.sh` | This host's address; the fallback for `VSS_IP` and the host shown in the MCP URL |
+| `HOST_IP` | auto-detected by `make deploy-*` | This host's address; the fallback for `VSS_IP` and the host shown in the MCP URL |
 | `APP_HOST_PORT` | `12345` | VSS gateway port |
 | `MCP_HOST` / `MCP_PORT` / `MCP_PATH` | `0.0.0.0` / `8000` / `/mcp` | Listener (the VSS stack pins `8000` and `/mcp` to match the nginx route) |
 | `REQUEST_TIMEOUT` | `60` | Per-HTTP-call timeout, seconds |

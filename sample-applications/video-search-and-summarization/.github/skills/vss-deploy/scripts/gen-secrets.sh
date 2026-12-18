@@ -6,7 +6,7 @@
 #
 # Per repo policy, credentials must not live in any committed file. This script
 # writes strong random dev credentials outside the checkout, under the user's
-# config directory by default, which you then `source` before setup.sh.
+# config directory by default, which you then `source` before running Make.
 #
 # Properties:
 #   - Idempotent: if the credentials file already exists it is left untouched,
@@ -24,7 +24,7 @@
 # Then:
 #   source .github/skills/vss-deploy/vss.config
 #   source "${VSS_CREDENTIALS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/vss/vss.credentials}"
-#   source setup.sh --summary
+#   make deploy-summary
 
 set -euo pipefail
 
@@ -114,4 +114,4 @@ TEMP_FILE=""
 trap - EXIT
 
 echo "Generated $CREDENTIALS_FILE (mode 600)."
-echo "Next: source vss.config, source the generated credentials file, then setup.sh <mode>."
+echo "Next: source vss.config, source the generated credentials file, then make deploy-<mode>."
