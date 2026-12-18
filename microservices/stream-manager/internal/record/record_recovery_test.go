@@ -4,11 +4,14 @@
 package record
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,7 +115,6 @@ func TestDeleteOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	t.Cleanup(func() { _ = metadata.Close() })
 	media, err := storage.OpenMediaStore(dir, 0)
 	if err != nil {
@@ -165,6 +167,9 @@ func TestDeleteOrder(t *testing.T) {
 	if _, err := os.Stat(filename); err != nil {
 		t.Fatalf("media removed before metadata: %v", err)
 	}
+	if _, err := metadata.GetMetadataByRecordingID(ctx, rec.RecordingID); err != nil {
+		t.Fatalf("metadata must remain for retry: %v", err)
+	}
 	svc.metadata = metadata
 	if err := svc.DeleteRecording(ctx, rec.RecordingID); err != nil {
 		t.Fatalf("retry after metadata failure: %v", err)
@@ -179,5 +184,59 @@ func TestDeleteOrder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(filename)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("media kept: %v", err)
+	}
+
+	rec, filename = seed(t, metadata, media, "ready")
+	if err := metadata.DeleteMetadata(ctx, rec.RecordingID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteRecording(ctx, rec.RecordingID); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("missing metadata should report not found: %v", err)
+	}
+	if _, err := os.Stat(filename); err != nil {
+		t.Fatalf("media without metadata should remain for cleanup: %v", err)
+	}
+}
+
+func TestRecoverInterruptedMediaDeleteFailure(t *testing.T) {
+	ctx := context.Background()
+	metadata, media := openStores(t)
+	rec1, file1 := seed(t, metadata, media, "recording")
+	rec2, file2 := seed(t, metadata, media, "finalizing")
+
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	defer slog.SetDefault(previous)
+
+	svc, err := NewService(nil, metadata, failingMedia{media}, 1, 0)
+	if err != nil {
+		t.Fatalf("NewService failed on media delete error during recovery: %v", err)
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := output.String()
+	for _, item := range []struct {
+		id   string
+		file string
+	}{
+		{rec1.RecordingID, file1},
+		{rec2.RecordingID, file2},
+	} {
+		got, err := metadata.GetMetadataByRecordingID(ctx, item.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != "failed" || got.ExpiryTS == nil || time.Until(*got.ExpiryTS) < FailedRecordingRetention-time.Minute {
+			t.Fatalf("recording %s not marked failed with 7-day expiry: state=%s expiry=%v", item.id, got.State, got.ExpiryTS)
+		}
+		if _, err := os.Stat(item.file); err != nil {
+			t.Fatalf("leftover media %s missing: %v", item.file, err)
+		}
+		if !strings.Contains(logs, item.id) {
+			t.Fatalf("recovery error log missing recording_id %s: %s", item.id, logs)
+		}
 	}
 }

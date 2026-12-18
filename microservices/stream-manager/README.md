@@ -7,6 +7,8 @@ Stream Manager is a video stream management microservice for the Open Edge Platf
 attaches RTSP video streams, keeps a rolling buffer of each stream, and records video on
 request. The service also returns clips and frames from a recording for a given time range.
 
+Stream Manager can also expire recordings and delete them on a schedule. See [Recording Cleanup](./docs/user-guide/cleanup.md).
+
 ## Quick Start
 
 **Prerequisites**:
@@ -44,6 +46,7 @@ docker stop stream-manager
 
 - [Get Started](./docs/user-guide/get-started.md): Run the application as a container.
 - [Configuration](./docs/user-guide/get-started/configuration.md): All `config.json` settings and their defaults.
+- [Recording Cleanup](./docs/user-guide/cleanup.md): Set recording expiry and cleanup schedules.
 - [API Reference](./docs/user-guide/api-reference.md): All REST API endpoints.
 - [Build From Source](./docs/user-guide/get-started/build-from-source.md): Build and run on a host or as a container image.
 

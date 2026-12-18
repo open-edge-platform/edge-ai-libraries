@@ -1,0 +1,319 @@
+// SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+
+// Package cleanup removes expired and orphaned recording media.
+package cleanup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/model"
+	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/storage"
+)
+
+const batchSize = 100
+
+// MediaRemover lists and removes recording media directories.
+type MediaRemover interface {
+	ListMedia(ctx context.Context) (map[string]string, error)
+	DeleteMediaFreed(ctx context.Context, uri string) (freed int64, err error)
+	DeleteMediaIfEligibleFreed(ctx context.Context, uri string, eligible func() (bool, error)) (freed int64, deleted bool, err error)
+}
+
+// Status reports the scheduled cleanup state and the most recent completed run.
+type Status struct {
+	Enabled        bool       `json:"enabled"`
+	NextRun        *time.Time `json:"next_run"`
+	LastRun        *time.Time `json:"last_run"`
+	LastBytesFreed *int64     `json:"last_bytes_freed"`
+}
+
+type Service struct {
+	metadata  storage.MetadataHandler
+	media     MediaRemover
+	schedule  Schedule
+	cancel    context.CancelFunc
+	done      chan struct{}
+	closeOnce sync.Once
+
+	mu             sync.Mutex
+	nextRun        *time.Time
+	lastRun        *time.Time
+	lastBytesFreed *int64
+}
+
+type sweepStats struct {
+	deleted int
+	freed   int64
+	busy    int
+	failed  int
+}
+
+// NewService starts scheduled cleanup using a 5-field UTC CRON expression.
+// An empty schedule disables scheduled cleanup.
+func NewService(metadata storage.MetadataHandler, media MediaRemover, schedule string) (*Service, error) {
+	if schedule == "" {
+		done := make(chan struct{})
+		close(done)
+		return &Service{
+			metadata: metadata,
+			media:    media,
+			cancel:   func() {},
+			done:     done,
+		}, nil
+	}
+	sched, err := ParseSchedule(schedule)
+	if err != nil {
+		return nil, fmt.Errorf("invalid cleanup schedule: %w", err)
+	}
+	next, err := sched.Next(time.Now().UTC())
+	if err != nil {
+		return nil, fmt.Errorf("find first cleanup run: %w", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	nextCopy := next
+	s := &Service{
+		metadata: metadata,
+		media:    media,
+		schedule: sched,
+		cancel:   cancel,
+		done:     make(chan struct{}),
+		nextRun:  &nextCopy,
+	}
+	go s.run(ctx, next)
+	return s, nil
+}
+
+// Status returns the current cleanup schedule status and last run summary.
+func (s *Service) Status() Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Status{
+		Enabled:        s.schedule.expr != "",
+		NextRun:        copyTimePtr(s.nextRun),
+		LastRun:        copyTimePtr(s.lastRun),
+		LastBytesFreed: copyInt64Ptr(s.lastBytesFreed),
+	}
+}
+
+func copyTimePtr(v *time.Time) *time.Time {
+	if v == nil {
+		return nil
+	}
+	c := v.UTC()
+	return &c
+}
+
+func copyInt64Ptr(v *int64) *int64 {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func (s *Service) run(ctx context.Context, next time.Time) {
+	defer close(s.done)
+	timer := time.NewTimer(time.Until(next))
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		started := time.Now().UTC()
+		freed, _ := s.sweep(ctx, started)
+		if ctx.Err() != nil {
+			return
+		}
+		var missed time.Time
+		var err error
+		next, missed, err = s.nextAfter(next, time.Now().UTC())
+		if err != nil {
+			slog.ErrorContext(ctx, "stopping scheduled cleanup: cannot find next run time", "error", err)
+			s.updateStatus(nil, started, freed)
+			return
+		}
+		switch {
+		case missed.IsZero():
+		case started.Before(missed):
+			slog.WarnContext(ctx, "cleanup run overlapped scheduled time; skipping missed schedule",
+				"missed_run", missed, "next_run", next)
+		default:
+			slog.WarnContext(ctx, "cleanup run started late; skipping missed schedule",
+				"started", started, "missed_run", missed, "next_run", next)
+		}
+		s.updateStatus(&next, started, freed)
+		timer.Reset(time.Until(next))
+	}
+}
+
+// nextAfter returns the scheduled time that follows previous, or the first one
+// after now when that time has already passed. missed is the passed time, or zero.
+func (s *Service) nextAfter(previous, now time.Time) (next, missed time.Time, err error) {
+	next, err = s.schedule.Next(previous)
+	if err != nil || now.Before(next) {
+		return next, time.Time{}, err
+	}
+	missed = next
+	next, err = s.schedule.Next(now)
+	return next, missed, err
+}
+
+// updateStatus stores the completed run summary and the next run time (nil when
+// scheduling stopped) in one update.
+func (s *Service) updateStatus(next *time.Time, lastRun time.Time, lastBytesFreed int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextRun = copyTimePtr(next)
+	s.lastRun, s.lastBytesFreed = &lastRun, &lastBytesFreed
+}
+
+func (s *Service) sweep(ctx context.Context, now time.Time) (freed int64, result error) {
+	started := time.Now()
+	stats := &sweepStats{}
+	defer func() {
+		freed = stats.freed
+		level, status := slog.LevelInfo, "completed"
+		if ctx.Err() != nil {
+			status = "cancelled"
+		} else if result != nil {
+			level, status = slog.LevelError, "failed"
+		}
+		if stats.failed > 0 {
+			level = slog.LevelError
+		}
+		attrs := []any{
+			"status", status, "duration", time.Since(started),
+			"deleted_recordings", stats.deleted,
+			"bytes_freed", stats.freed,
+			"busy_skips", stats.busy, "failed_operations", stats.failed,
+		}
+		slog.Log(ctx, level, "media cleanup summary", attrs...)
+	}()
+	handled := make(map[string]struct{})
+	result = s.expireRecordings(ctx, now, stats, handled)
+	if ctx.Err() != nil {
+		return stats.freed, result
+	}
+	directories, err := s.media.ListMedia(ctx)
+	if err != nil {
+		result = errors.Join(result, stats.fail(ctx, fmt.Errorf("list orphan candidates: %w", err)))
+	}
+	if ctx.Err() == nil {
+		for id, uri := range directories {
+			if err := ctx.Err(); err != nil {
+				return stats.freed, errors.Join(result, err)
+			}
+			if _, ok := handled[id]; ok {
+				continue
+			}
+			if _, err := s.metadata.GetMetadataByRecordingID(ctx, id); err == nil {
+				continue
+			} else if !errors.Is(err, storage.ErrNotFound) {
+				result = errors.Join(result, stats.fail(ctx,
+					fmt.Errorf("read recording %s for cleanup: %w", id, err), "recording_id", id, "reason", "orphan"))
+				continue
+			}
+			result = errors.Join(result, s.cleanupOrphan(ctx, id, uri, stats))
+		}
+	}
+	return stats.freed, result
+}
+
+func (s *Service) expireRecordings(ctx context.Context, now time.Time, stats *sweepStats, handled map[string]struct{}) error {
+	var result error
+	cursor := ""
+	for {
+		records, next, err := s.metadata.ListMetadata(ctx,
+			model.RecordingFilter{ExpiryTS: now, Limit: batchSize, Cursor: cursor})
+		if err != nil {
+			return errors.Join(result, stats.fail(ctx, fmt.Errorf("list expired recordings: %w", err)))
+		}
+		for _, rec := range records {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(result, err)
+			}
+			handled[rec.RecordingID] = struct{}{}
+			result = errors.Join(result, s.cleanupExpired(ctx, rec, now, stats))
+		}
+		if next == "" {
+			return result
+		}
+		cursor = next
+	}
+}
+
+func (s *Service) cleanupExpired(ctx context.Context, rec model.Recording, now time.Time, stats *sweepStats) error {
+	deleted, err := s.metadata.DeleteExpiredMetadata(ctx, rec.RecordingID, now)
+	if err != nil {
+		return stats.fail(ctx, fmt.Errorf("delete expired recording metadata %s: %w", rec.RecordingID, err),
+			"recording_id", rec.RecordingID, "reason", "expired")
+	}
+	if !deleted {
+		return nil
+	}
+	freed, err := s.media.DeleteMediaFreed(ctx, rec.RecordingPath)
+	if errors.Is(err, storage.ErrMediaBusy) {
+		stats.busy++
+		return nil
+	}
+	if err != nil {
+		return stats.fail(ctx, fmt.Errorf("delete expired recording media %s: %w", rec.RecordingID, err),
+			"recording_id", rec.RecordingID, "reason", "expired")
+	}
+	stats.deleted++
+	stats.freed += freed
+	slog.InfoContext(ctx, "recording media deleted", "recording_id", rec.RecordingID, "reason", "expired", "bytes_freed", freed)
+	return nil
+}
+
+func (s *Service) cleanupOrphan(ctx context.Context, id, uri string, stats *sweepStats) error {
+	freed, deleted, err := s.media.DeleteMediaIfEligibleFreed(ctx, uri, func() (bool, error) {
+		_, err := s.metadata.GetMetadataByRecordingID(ctx, id)
+		if errors.Is(err, storage.ErrNotFound) {
+			return true, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("read recording %s for cleanup: %w", id, err)
+		}
+		return false, nil
+	})
+	if errors.Is(err, storage.ErrMediaBusy) {
+		stats.busy++
+		return nil
+	}
+	if err != nil {
+		return stats.fail(ctx, fmt.Errorf("clean orphan media %s: %w", id, err), "recording_id", id, "reason", "orphan")
+	}
+	if deleted {
+		stats.deleted++
+		stats.freed += freed
+		slog.InfoContext(ctx, "recording media deleted", "recording_id", id, "reason", "orphan", "bytes_freed", freed)
+	}
+	return nil
+}
+
+// fail counts and logs a failed cleanup operation and returns err. Failures caused
+// by cancellation are neither counted nor logged.
+func (st *sweepStats) fail(ctx context.Context, err error, attrs ...any) error {
+	if ctx.Err() == nil {
+		st.failed++
+		slog.ErrorContext(ctx, "cleanup operation failed", append(attrs, "error", err)...)
+	}
+	return err
+}
+
+func (s *Service) Close() error {
+	s.closeOnce.Do(func() {
+		s.cancel()
+		<-s.done
+	})
+	return nil
+}

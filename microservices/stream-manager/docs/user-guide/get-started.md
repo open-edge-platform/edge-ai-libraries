@@ -31,7 +31,7 @@ curl http://localhost:<port>/v1/status
 A healthy response looks like this:
 
 ```json
-{"status":"ok","version":"<version>","build_number":"<build>","build_date":"2026-01-01T00:00:00+0000"}
+{"status":"ok","version":"<version>","build_number":"<build>","build_date":"2026-01-01T00:00:00+0000","cleanup":{"enabled":false,"next_run":null,"last_run":null,"last_bytes_freed":null}}
 ```
 
 > [!TIP]

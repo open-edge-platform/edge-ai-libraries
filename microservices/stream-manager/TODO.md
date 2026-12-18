@@ -23,6 +23,7 @@ Items are listed roughly in order of priority.
 - [ ] Add pagination to the `GET /streams` endpoint
 - [ ] Decide whether `make deploy` should add stream-manager (with its config and data mounts) to an existing docker compose file, which is passed as an argument.
 - [ ] Analyse if ranger headers needed in media access APIs and implement accordingly
+- [ ] When the recording storage quota is full, delete the oldest finished recordings first to make space (separate from scheduled cleanup, which deletes only expired recordings)
 
 ## Optimization or Improvements
 

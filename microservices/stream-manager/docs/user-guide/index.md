@@ -53,8 +53,10 @@ docker stop stream-manager
 
 ## Documentation
 
-- [Get Started](./get-started.md): Run the application as a container.
+- [Get Started](./get-started.md
+./cleanup.md): Run the application as a container.
 - [Configuration](./get-started/configuration.md): All `config.json` settings and their defaults.
+- [Recording Cleanup](./cleanup.md): Set recording expiry and cleanup schedules.
 - [API Reference](./api-reference.md): All REST API endpoints.
 - [Build From Source](./get-started/build-from-source.md): Build and run on a host or as a container image.
 
@@ -70,6 +72,7 @@ to learn how to access this source image and the bundled source code files.
 :hidden:
 
 ./get-started.md
+./cleanup.md
 ./api-reference.md
 ./third-party-sources.md
 Release Notes <./release-notes.md>

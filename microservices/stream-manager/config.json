@@ -3,5 +3,7 @@
   "BufferLength": 30,
   "StorageDir": "~/.local/share/stream-manager",
   "ConcurrentRecorders": 15,
-  "RecordingStorageSize": 10
+  "RecordingStorageSize": 10,
+  "RetentionDays": 0,
+  "CleanupSchedule": ""
 }

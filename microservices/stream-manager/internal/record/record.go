@@ -38,6 +38,8 @@ var (
 
 const (
 	recoveryBatchSize = 100
+	// FailedRecordingRetention is used for failed recordings when RetentionDays is 0.
+	FailedRecordingRetention = 7 * 24 * time.Hour
 )
 
 // StartOptions describes one recording of a single attached stream.
@@ -77,10 +79,11 @@ type job struct {
 	fixed    bool
 	stopped  bool
 	// truncated is set when the storage quota ends the recording early.
-	truncated bool
-	ctx       context.Context
-	cancel    context.CancelFunc
-	err       error
+	truncated    bool
+	releaseMedia func()
+	ctx          context.Context
+	cancel       context.CancelFunc
+	err          error
 }
 
 var _ Recorder = (*Service)(nil)
@@ -112,12 +115,22 @@ func NewService(buffers stream.Bufferer, metadata storage.MetadataHandler, media
 	return s, nil
 }
 
-// expiryTS returns when a recording that finishes now expires, or nil to keep it.
-func (s *Service) expiryTS() *time.Time {
-	if s.retention == 0 {
-		return nil
+// expiryTS returns when a recording expires, counted from the later of endTS and
+// s.now() so a wrong camera or host clock never shortens retention. It returns
+// nil when ready recordings have zero retention.
+func (s *Service) expiryTS(endTS *time.Time, failed bool) *time.Time {
+	retention := s.retention
+	if retention == 0 {
+		if !failed {
+			return nil
+		}
+		retention = FailedRecordingRetention
 	}
-	expiry := s.now().Add(s.retention).UTC()
+	base := s.now()
+	if endTS != nil && endTS.After(base) {
+		base = *endTS
+	}
+	expiry := base.Add(retention).UTC()
 	return &expiry
 }
 
@@ -134,12 +147,12 @@ func (s *Service) recoverInterrupted(ctx context.Context) error {
 				break
 			}
 			for _, rec := range records {
-				rec.State, rec.ErrorDetail, rec.ExpiryTS = "failed", &detail, s.expiryTS()
+				rec.State, rec.ErrorDetail, rec.ExpiryTS = "failed", &detail, s.expiryTS(rec.EndTS, true)
 				if _, err := s.metadata.UpdateMetadata(ctx, rec.RecordingID, rec); err != nil {
 					return err
 				}
 				if err := s.media.DeleteMedia(ctx, rec.RecordingPath); err != nil {
-					return fmt.Errorf("clean interrupted recording %s: %w", rec.RecordingID, err)
+					slog.ErrorContext(ctx, "could not delete interrupted recording media", "recording_id", rec.RecordingID, "error", err)
 				}
 			}
 		}
@@ -208,6 +221,9 @@ func (s *Service) Start(ctx context.Context, options StartOptions) (model.Record
 	rollback := func(cause error) error {
 		cancel()
 		cause = errors.Join(cause, lease.Close())
+		if j.releaseMedia != nil {
+			j.releaseMedia()
+		}
 		if j.uri != "" {
 			cause = errors.Join(cause, s.media.DeleteMedia(context.Background(), j.uri))
 		}
@@ -221,11 +237,12 @@ func (s *Service) Start(ctx context.Context, options StartOptions) (model.Record
 		return model.Recording{}, rollback(err)
 	}
 	shortID := base64.RawURLEncoding.EncodeToString(recordID[:])
-	filename, uri, err := s.media.PrepareMedia(ctx, shortID)
+	filename, uri, releaseMedia, err := s.media.PrepareMediaWithLease(ctx, shortID)
 	if err != nil {
 		return model.Recording{}, rollback(err)
 	}
 	j.id, j.uri, j.filename = shortID, uri, filename
+	j.releaseMedia = releaseMedia
 	if err := s.media.ReserveMedia(ctx, uri, 0); err != nil {
 		return model.Recording{}, rollback(err)
 	}
@@ -330,6 +347,7 @@ func (s *Service) DeleteRecording(ctx context.Context, id string) error {
 
 func (s *Service) run(j *job) {
 	defer j.cancel()
+	defer j.releaseMedia()
 	start, end, size, codec, err := s.writeMedia(j)
 	err = errors.Join(err, j.lease.Close())
 	s.mu.Lock()
@@ -337,9 +355,9 @@ func (s *Service) run(j *job) {
 	defer delete(s.jobs, j.record.RecordingID)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	j.record.ExpiryTS = s.expiryTS()
 	if err == nil {
 		j.record.StartTS, j.record.EndTS = start, &end
+		j.record.ExpiryTS = s.expiryTS(j.record.EndTS, false)
 		j.record.State, j.record.SizeBytes, j.record.Codec = "ready", &size, &codec
 		if j.truncated {
 			detail := "truncated: recording storage quota reached"
@@ -359,7 +377,9 @@ func (s *Service) run(j *job) {
 			detail = "recording interrupted before completion"
 		}
 		j.record.State, j.record.SizeBytes, j.record.ErrorDetail = "failed", nil, &detail
+		j.record.ExpiryTS = s.expiryTS(j.record.EndTS, true)
 		_, saveErr := s.metadata.UpdateMetadata(ctx, j.record.RecordingID, j.record)
+		j.releaseMedia()
 		cleanupErr := s.media.DeleteMedia(ctx, j.record.RecordingPath)
 		j.err = errors.Join(saveErr, cleanupErr)
 		s.closeErr = errors.Join(s.closeErr, j.err)
