@@ -1,0 +1,273 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: Vision WL Medium
+definition: >
+  Medium workload: object detection, tracking and two classifiers on 1080p video.
+tags:
+  - Vision WL
+  - Benchmark
+thumbnail: images/goods-detection-and-classification.png
+type: vision_wl
+variants:
+  - name: GPU
+    pipeline_description: >-
+      filesrc location=/videos/input/apple_h265.mp4 !
+      decodebin3 !
+      queue !
+      gvadetect
+        model=/models/output/pipeline-zoo-models/yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8.xml
+        model-proc=/models/output/pipeline-zoo-models/yolov5m-640_INT8/yolo-v5.json
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=1
+        inference-interval=3
+        threshold=0.5
+        model-instance-id=yolov5m-gpu !
+      queue !
+      gvatrack tracking-type=short-term-imageless config=tracking_per_class=false !
+      queue !
+      gvaclassify
+        model=/models/output/pipeline-zoo-models/resnet-50-tf_INT8/resnet-50-tf_i8.xml
+        model-proc=/home/dlstreamer/dlstreamer/samples/gstreamer/model_proc/public/classification-optimized.json
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=resnet50-gpu !
+      queue !
+      gvaclassify
+        model=/models/output/custom_uploaded_models/geti/openvino/mobilenet-v2-1-0-224-tf-INT8/FP16/model.xml
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=mobilenetv2-gpu !
+      queue !
+      gvafpscounter starting-frame=2000 !
+      fakesink name=default_output_sink sync=false async=false
+  - name: GPU_BS8
+    pipeline_description: >-
+      filesrc location=/videos/input/apple_h265.mp4 !
+      decodebin3 !
+      queue !
+      gvadetect
+        model=/models/output/pipeline-zoo-models/yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8.xml
+        model-proc=/models/output/pipeline-zoo-models/yolov5m-640_INT8/yolo-v5.json
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=8
+        inference-interval=3
+        threshold=0.5
+        model-instance-id=yolov5m-gpu-bs8 !
+      queue !
+      gvatrack tracking-type=short-term-imageless config=tracking_per_class=false !
+      queue !
+      gvaclassify
+        model=/models/output/pipeline-zoo-models/resnet-50-tf_INT8/resnet-50-tf_i8.xml
+        model-proc=/home/dlstreamer/dlstreamer/samples/gstreamer/model_proc/public/classification-optimized.json
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=8
+        inference-interval=3
+        inference-region=1
+        model-instance-id=resnet50-gpu-bs8 !
+      queue !
+      gvaclassify
+        model=/models/output/custom_uploaded_models/geti/openvino/mobilenet-v2-1-0-224-tf-INT8/FP16/model.xml
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=8
+        inference-interval=3
+        inference-region=1
+        model-instance-id=mobilenetv2-gpu-bs8 !
+      queue !
+      gvafpscounter starting-frame=2000 !
+      fakesink name=default_output_sink sync=false async=false
+  - name: NPU
+    pipeline_description: >-
+      filesrc location=/videos/input/apple_h265.mp4 !
+      decodebin3 !
+      queue !
+      gvadetect
+        model=/models/output/pipeline-zoo-models/yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8.xml
+        model-proc=/models/output/pipeline-zoo-models/yolov5m-640_INT8/yolo-v5.json
+        device=NPU
+        pre-process-backend=va
+        nireq=4
+        batch-size=1
+        inference-interval=3
+        threshold=0.5
+        model-instance-id=yolov5m-npu !
+      queue !
+      gvatrack tracking-type=short-term-imageless config=tracking_per_class=false !
+      queue !
+      gvaclassify
+        model=/models/output/pipeline-zoo-models/resnet-50-tf_INT8/resnet-50-tf_i8.xml
+        model-proc=/home/dlstreamer/dlstreamer/samples/gstreamer/model_proc/public/classification-optimized.json
+        device=NPU
+        pre-process-backend=va
+        nireq=4
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=resnet50-npu !
+      queue !
+      gvaclassify
+        model=/models/output/custom_uploaded_models/geti/openvino/mobilenet-v2-1-0-224-tf-INT8/FP16/model.xml
+        device=NPU
+        pre-process-backend=va
+        nireq=4
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=mobilenetv2-npu !
+      queue !
+      gvafpscounter starting-frame=2000 !
+      fakesink name=default_output_sink sync=false async=false
+  - name: GPU_NPU
+    pipeline_description: >-
+      filesrc location=/videos/input/apple_h265.mp4 !
+      decodebin3 !
+      queue !
+      gvadetect
+        model=/models/output/pipeline-zoo-models/yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8.xml
+        model-proc=/models/output/pipeline-zoo-models/yolov5m-640_INT8/yolo-v5.json
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=1
+        inference-interval=3
+        threshold=0.5
+        model-instance-id=yolov5m-gpu-npu !
+      queue !
+      gvatrack tracking-type=short-term-imageless config=tracking_per_class=false !
+      queue !
+      gvaclassify
+        model=/models/output/pipeline-zoo-models/resnet-50-tf_INT8/resnet-50-tf_i8.xml
+        model-proc=/home/dlstreamer/dlstreamer/samples/gstreamer/model_proc/public/classification-optimized.json
+        device=NPU
+        pre-process-backend=va
+        nireq=4
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=resnet50-gpu-npu !
+      queue !
+      gvaclassify
+        model=/models/output/custom_uploaded_models/geti/openvino/mobilenet-v2-1-0-224-tf-INT8/FP16/model.xml
+        device=NPU
+        pre-process-backend=va
+        nireq=4
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=mobilenetv2-gpu-npu !
+      queue !
+      gvafpscounter starting-frame=2000 !
+      fakesink name=default_output_sink sync=false async=false
+  - name: GPU_NPU_BS8
+    pipeline_description: >-
+      filesrc location=/videos/input/apple_h265.mp4 !
+      decodebin3 !
+      queue !
+      gvadetect
+        model=/models/output/pipeline-zoo-models/yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8.xml
+        model-proc=/models/output/pipeline-zoo-models/yolov5m-640_INT8/yolo-v5.json
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=8
+        inference-interval=3
+        threshold=0.5
+        model-instance-id=yolov5m-gpu-npu-bs8 !
+      queue !
+      gvatrack tracking-type=short-term-imageless config=tracking_per_class=false !
+      queue !
+      gvaclassify
+        model=/models/output/pipeline-zoo-models/resnet-50-tf_INT8/resnet-50-tf_i8.xml
+        model-proc=/home/dlstreamer/dlstreamer/samples/gstreamer/model_proc/public/classification-optimized.json
+        device=NPU
+        pre-process-backend=va
+        nireq=4
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=resnet50-gpu-npu-bs8 !
+      queue !
+      gvaclassify
+        model=/models/output/custom_uploaded_models/geti/openvino/mobilenet-v2-1-0-224-tf-INT8/FP16/model.xml
+        device=NPU
+        pre-process-backend=va
+        nireq=4
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=mobilenetv2-gpu-npu-bs8 !
+      queue !
+      gvafpscounter starting-frame=2000 !
+      fakesink name=default_output_sink sync=false async=false
+  - name: GPU_DEMO
+    pipeline_description: >-
+      filesrc location=/videos/input/apple_h265.mp4 !
+      decodebin3 !
+      queue !
+      gvadetect
+        model=/models/output/pipeline-zoo-models/yolov5m-640_INT8/FP16-INT8/yolov5m-640_INT8.xml
+        model-proc=/models/output/pipeline-zoo-models/yolov5m-640_INT8/yolo-v5.json
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=1
+        inference-interval=3
+        threshold=0.5
+        model-instance-id=yolov5m-gpu-demo !
+      queue !
+      gvatrack tracking-type=short-term-imageless config=tracking_per_class=false !
+      queue !
+      gvaclassify
+        model=/models/output/pipeline-zoo-models/resnet-50-tf_INT8/resnet-50-tf_i8.xml
+        model-proc=/home/dlstreamer/dlstreamer/samples/gstreamer/model_proc/public/classification-optimized.json
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=resnet50-gpu-demo !
+      queue !
+      gvaclassify
+        model=/models/output/custom_uploaded_models/geti/openvino/mobilenet-v2-1-0-224-tf-INT8/FP16/model.xml
+        device=GPU
+        pre-process-backend=va-surface-sharing
+        nireq=2
+        ie-config=NUM_STREAMS=2
+        batch-size=1
+        inference-interval=3
+        inference-region=1
+        model-instance-id=mobilenetv2-gpu-demo !
+      queue !
+      gvafpscounter starting-frame=2000 !
+      gvawatermark !
+      gvametaconvert add-empty-results=true !
+      queue !
+      gvametapublish file-format=json-lines file-path=/dev/null !
+      fakesink name=default_output_sink sync=false async=false

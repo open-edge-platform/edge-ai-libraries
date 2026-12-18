@@ -9,7 +9,7 @@ type: vision
 variants:
   - name: CPU
     pipeline_description: >-
-      filesrc location=/videos/input/obj_classification.mp4 !
+      filesrc location=/videos/input/apple.mp4 !
       decodebin3 !
       gvadetect
         batch-size=1
@@ -45,7 +45,7 @@ variants:
       fakesink name=default_output_sink sync=false async=false
   - name: GPU
     pipeline_description: >-
-      filesrc location=/videos/input/obj_classification.mp4 !
+      filesrc location=/videos/input/apple.mp4 !
       decodebin3 !
       gvadetect
         batch-size=1
@@ -81,7 +81,7 @@ variants:
       fakesink name=default_output_sink sync=false async=false
   - name: GPU (WSL)
     pipeline_description: >-
-      filesrc location=/videos/input/obj_classification.mp4 !
+      filesrc location=/videos/input/apple.mp4 !
       parsebin !
       avdec_h264 !
       video/x-raw !
@@ -119,7 +119,7 @@ variants:
       fakesink name=default_output_sink sync=false async=false
   - name: NPU
     pipeline_description: >-
-      filesrc location=/videos/input/obj_classification.mp4 !
+      filesrc location=/videos/input/apple.mp4 !
       decodebin3 !
       gvadetect
         batch-size=1
@@ -153,7 +153,7 @@ variants:
       fakesink name=default_output_sink sync=false async=false
   - name: GPU_NPU
     pipeline_description: >-
-      filesrc location=/videos/input/obj_classification.mp4 !
+      filesrc location=/videos/input/apple.mp4 !
       decodebin3 !
       gvadetect
         batch-size=1

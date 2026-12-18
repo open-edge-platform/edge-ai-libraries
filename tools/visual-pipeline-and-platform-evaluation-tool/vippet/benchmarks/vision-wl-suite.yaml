@@ -1,0 +1,40 @@
+name: Vision WL Suite
+description: >-
+  Benchmark suite of Vision WL pipelines (Light, Medium and Heavy) covering GPU and NPU configurations.
+workloads:
+  - pipeline_id: vision-wl-light
+    variants:
+      - name: gpu
+        number_of_streams: [8]
+      - name: gpu-bs8
+        number_of_streams: [8]
+      - name: npu
+        number_of_streams: [8]
+      - name: gpu-npu
+        number_of_streams: [8]
+      - name: gpu-npu-bs8
+        number_of_streams: [8]
+  - pipeline_id: vision-wl-medium
+    variants:
+      - name: gpu
+        number_of_streams: [8]
+      - name: gpu-bs8
+        number_of_streams: [8]
+      - name: npu
+        number_of_streams: [8]
+      - name: gpu-npu
+        number_of_streams: [8]
+      - name: gpu-npu-bs8
+        number_of_streams: [8]
+  - pipeline_id: vision-wl-heavy
+    variants:
+      - name: gpu
+        number_of_streams: [8]
+      - name: gpu-bs8
+        number_of_streams: [8]
+      - name: npu
+        number_of_streams: [8]
+      - name: gpu-npu
+        number_of_streams: [8]
+      - name: gpu-npu-bs8
+        number_of_streams: [8]
