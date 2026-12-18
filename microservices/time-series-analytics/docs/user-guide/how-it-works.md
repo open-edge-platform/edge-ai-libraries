@@ -7,8 +7,8 @@ The input data that this microservice takes can be broadly divided into two:
 - **Input payload and configuration management via REST APIs**
   a. REST clients sending the data in JSON format
   b. Telegraf services sending the data in line protocol format
-- **UDF deployment package** (comprises the UDF, TICKScripts, models)
-  a. Through Volume mounts OR docker cp command
+- **Plugin deployment package** (comprises `plugin/__init__.py`, optional requirements, and models)
+  a. Upload through the management API or mount into the service container
 
 ![Time Series Analytics Microservice High Level Architecture](./_assets/Time-Series-Analytics-Microservice-Architecture.png)
 
@@ -17,9 +17,8 @@ have pre-packaged simple process based User Defined Function (UDF) in `Time Seri
 microservice to flag the temperature points if they do not fall under a range as anomalies.
 The output is seen in the logs of the microservice now.
 
-For understanding the other ways of ingesting data, UDF deployment package configuration,
-publishing alerts and writing data back to InfluxDB via TICKScripts, refer to the
-following documentation for Time Series sample apps:
+For deployment, configuration, and alert setup, refer to the following
+documentation for Time Series sample apps:
 
 - [Overview](https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-time-series/index.html)
 - [Get Started](https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-time-series/get-started.html)

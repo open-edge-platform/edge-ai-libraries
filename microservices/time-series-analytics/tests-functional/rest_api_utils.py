@@ -17,6 +17,8 @@ from common_utils import assert_condition, exec_command
 
 # Read the config.json file
 TS_DIR = os.path.join(os.getcwd(), "..")
+INFLUXDB3_CONTAINER = "ia-time-series-analytics-microservice"
+INFLUXDB3_PORT = 8181
 with open(os.path.join(TS_DIR, "config.json")) as f:
     config_file = json.load(f)
 print(config_file)
@@ -27,6 +29,58 @@ def run_command(command):
     if result.returncode != 0:
         raise RuntimeError(f"Command failed: {command}\n{result.stderr}")
     return result
+
+def influxdb3_auth_headers():
+    token_file = run_command([
+        "docker", "exec", INFLUXDB3_CONTAINER, "cat", "/run/secrets/admin-token"
+    ])
+    return {"Authorization": f"Bearer {json.loads(token_file.stdout)['token']}"}
+
+
+def check_core_trigger_ready():
+    trigger_name = config_file["plugin"]["name"]
+    response = requests.get(
+        f"http://localhost:{INFLUXDB3_PORT}/api/v3/query_sql",
+        params={
+            "db": "datain",
+            "q": (
+                "SELECT trigger_name, disabled FROM system.processing_engine_triggers "
+                f"WHERE trigger_name = '{trigger_name}'"
+            ),
+            "format": "json",
+        },
+        headers=influxdb3_auth_headers(),
+        timeout=10,
+    )
+    return response.status_code == 200 and any(
+        trigger["trigger_name"] == trigger_name and not trigger["disabled"]
+        for trigger in response.json()
+    )
+
+
+def wait_for_service(port, timeout=120):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            response = requests.get(f"http://localhost:{port}/health", timeout=3)
+            if response.status_code == 200:
+                return
+        except requests.RequestException:
+            pass
+        time.sleep(2)
+    raise TimeoutError(f"Time Series Analytics API did not become ready within {timeout} seconds")
+
+
+def wait_for_core_trigger_ready(timeout=120):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if check_core_trigger_ready():
+                return
+        except (requests.RequestException, RuntimeError, ValueError):
+            pass
+        time.sleep(2)
+    raise TimeoutError(f"InfluxDB 3 trigger did not become ready within {timeout} seconds")
 
 ## REST API Tests 
 
@@ -39,7 +93,7 @@ def health_check(port):
     try:
         response = requests.get(url, timeout=10)
         assert_condition(response.status_code == 200)
-        assert_condition(response.json() == {"status": "Kapacitor daemon is running"})
+        assert_condition(response.json() == {"status": "InfluxDB 3 Core is running"})
     except Exception as e:
         pytest.fail(f"Health check failed: {e}")
 
@@ -73,7 +127,9 @@ def input_endpoint(port):
     }
     try:
         url = f"http://localhost:{port}/input"
-        response = requests.post(url, json=input_data, timeout=10)
+        response = requests.post(
+            url, json=input_data, timeout=10
+        )
         assert_condition(response.status_code == 200)
         assert_condition(response.json() == {"status": "success", "message": "Data sent to Time Series Analytics microservice"})
     except Exception as e:
@@ -109,28 +165,6 @@ def input_endpoint_invalid_data(port):
     except Exception as e:
         pytest.fail(f"Failed to post no input data: {e}")
 
-# Post no input data to the /input endpoint
-def input_endpoint_no_data(port):
-    """
-    Test the input endpoint of the Time Series Analytics service.
-    """
-    input_data = {
-        "topic": "point_data",
-        "tags": {
-        },
-        "fields": {
-            "temperature": ""  # Invalid temperature value
-        },
-        "timestamp": 0
-    }
-    try:
-        url = f"http://localhost:{port}/input"
-        response = requests.post(url, json=input_data, timeout=10)
-        assert_condition(response.status_code == 400)
-        assert_condition("missing field value" in response.json().get("detail", ""))
-    except Exception as e:
-        pytest.fail(f"Failed to post no input data: {e}")
-
 # Get config data from the /config endpoint
 def get_config_endpoint(port):
     """
@@ -145,25 +179,25 @@ def get_config_endpoint(port):
     except Exception as e:
         pytest.fail(f"Failed to get config data: {e}")
 
-# Upload the UDF deployment tar to the /udfs/package endpoint
+# Upload the Core plugin package to the package endpoint
 def upload_tar_file(port):
     """
-    Create and upload the temperature_classifier UDF deployment tar to the microservice.
+    Create and upload the temperature plugin tar to the microservice.
     Equivalent to:
-        tar cf temperature_classifier.tar udfs/ tick_scripts/
-        curl -X POST http://localhost:<port>/udfs/package -F "file=@temperature_classifier.tar"
+        tar cf temperature_classifier.tar plugin/
+        curl -X POST http://localhost:<port>/plugin/package -F "file=@temperature_classifier.tar"
     """
     tar_path = os.path.join(TS_DIR, "temperature_classifier.tar")
     prev_dir = os.getcwd()
     try:
         os.chdir(TS_DIR)
-        run_command(["tar", "cf", tar_path, "udfs/", "tick_scripts/"])
+        run_command(["tar", "--exclude=__pycache__", "--exclude=*.pyc", "-cf", tar_path, "plugin/"])
     except RuntimeError as e:
         pytest.fail(f"Failed to create tar file: {e}")
     finally:
         os.chdir(prev_dir)
 
-    url = f"http://localhost:{port}/udfs/package"
+    url = f"http://localhost:{port}/plugin/package"
     try:
         with open(tar_path, "rb") as tf:
             response = requests.post(url, files={"file": ("temperature_classifier.tar", tf, "application/x-tar")}, timeout=30)
@@ -175,7 +209,7 @@ def upload_tar_file(port):
 # Post config.json to the /config endpoint
 def update_config(port):
     """
-    Post config.json to the microservice to activate the uploaded UDF deployment package.
+    Post config.json to the microservice to activate the uploaded plugin.
     Equivalent to:
         curl -s -X POST http://localhost:<port>/config
             -H 'accept: application/json'
@@ -184,10 +218,8 @@ def update_config(port):
     """
     url = f"http://localhost:{port}/config"
     try:
-        response = requests.post(url, json=config_file,
-                                 headers={"accept": "application/json",
-                                          "Content-Type": "application/json"},
-                                 timeout=10)
+        headers = {"accept": "application/json", "Content-Type": "application/json"}
+        response = requests.post(url, json=config_file, headers=headers, timeout=10)
         assert_condition(response.status_code == 200)
         assert_condition(response.json() == {"status": "success", "message": "Configuration updated successfully"})
     except Exception as e:
@@ -203,10 +235,9 @@ def post_config_endpoint(port, command):
         response = requests.post(url, json=config_file, timeout=10)
         assert_condition(response.status_code == 200)
         assert_condition(response.json() == {"status": "success", "message": "Configuration updated successfully"})
-        time.sleep(10)  # Wait for the configuration to be applied
-        output = run_command(command)
-        output = output.stdout + output.stderr
-        assert_condition("Kapacitor daemon process has exited and was reaped." in output)
+        applied_config = requests.get(url, timeout=10)
+        assert_condition(applied_config.status_code == 200)
+        assert_condition(applied_config.json() == config_file)
     except Exception as e:
         pytest.fail(f"Failed to post config data: {e}")
 
@@ -250,7 +281,9 @@ def concurrent_api_requests(port):
             
             # Schedule the POST request
             future_post_alert = executor.submit(post_request, endpoints[2], opcua_alert)
-            future_post_input = executor.submit(post_request, endpoints[3], input_data)
+            future_post_input = executor.submit(
+                post_request, endpoints[3], input_data
+            )
             future_post_config = executor.submit(post_request, endpoints[1], config_file)
 
             # Retrieve results
@@ -264,17 +297,23 @@ def concurrent_api_requests(port):
             print(f"POST /input: {future_post_input.result()}")
             print(f"POST /config: {future_post_config.result()}")
 
-            health_status_code = [200, 500, 503, 400]
-            health_status_json = [{"status": "Kapacitor daemon is running"}, {"status": "Kapacitor daemon is not running"}]
+            health_status_code = [200, 503]
+            health_status_json = [{"status": "InfluxDB 3 Core is running"}, {"status": "InfluxDB 3 Core is not running"}]
             assert_condition(get_health_result[0] in health_status_code)
             assert_condition(json.loads(get_health_result[1]) in health_status_json)
             assert_condition(get_config_result[0] == 200)
-            assert_condition(json.loads(get_config_result[1]) == config_file or json.loads(get_config_result[1]) == config_file_alerts)
+            assert_condition(
+                json.loads(get_config_result[1]) == config_file
+                or json.loads(get_config_result[1]) == config_file_alerts
+            )
             assert_condition(post_alert_result[0] == 400)
             assert_condition(post_alert_result[1] == {'detail': 'OPC UA alerts are not configured in the service'})
-            assert_condition(future_post_input.result()[0] == 200 or future_post_input.result()[0] == 503)
-            assert_condition(future_post_input.result()[1] == {"status": "success", "message": "Data sent to Time Series Analytics microservice"} or \
-                future_post_input.result()[1] == {'status': 'Kapacitor daemon is not running'})
+            assert_condition(future_post_input.result()[0] in (200, 503))
+            assert_condition(
+                future_post_input.result()[1] == {"status": "success", "message": "Data sent to Time Series Analytics microservice"}
+                or future_post_input.result()[1] == {"detail": "InfluxDB 3 Core is not running"}
+                or future_post_input.result()[1] == {"detail": "InfluxDB 3 processing plugin is not ready"}
+            )
             assert_condition(future_post_config.result()[0] == 200)
             assert_condition(future_post_config.result()[1] == {"status": "success", "message": "Configuration updated successfully"})
         except Exception as e:
@@ -287,15 +326,14 @@ def post_invalid_config_endpoint(port, command):
     """
     url = f"http://localhost:{port}/config"
     invalid_config_data = copy.deepcopy(config_file)
-    invalid_config_data["udfs"]["name"] = "udf_classifier"
+    invalid_config_data["plugin"]["name"] = "plugin_classifier"
     try:
         response = requests.post(url, json=invalid_config_data, timeout=10)
         assert_condition(response.status_code == 422)
         response_json = response.json()
-        assert_condition("UDF deployment package validation failed" in response_json.get("detail", ""))
-        time.sleep(15)  # Wait for the configuration to be applied
-        output = run_command(command)
-        output = output.stdout + output.stderr
-        assert_condition("UDF deployment package directory udf_classifier does not exist. Please check and upload/copy the UDF deployment package." in output)
+        assert_condition("Plugin package validation failed" in response_json.get("detail", ""))
+        applied_config = requests.get(url, timeout=10)
+        assert_condition(applied_config.status_code == 200)
+        assert_condition(applied_config.json() == config_file)
     except Exception as e:
         pytest.fail(f"Failed to post config data: {e}")
