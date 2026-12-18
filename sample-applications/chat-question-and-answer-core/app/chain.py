@@ -1,6 +1,8 @@
 from .config import config
 from .document import load_file_document
 from .logger import logger
+from . import metrics, service_metrics
+from .metrics import count_steps as _count_steps
 from .openvino_xpu import PromptTooLongError
 from langchain_classic.retrievers.contextual_compression import ContextualCompressionRetriever
 from langchain_community.vectorstores import FAISS
@@ -16,6 +18,7 @@ import os
 import json
 import importlib
 import threading
+import time
 import pandas as pd
 
 vectorstore = None
@@ -118,7 +121,7 @@ def build_chain(retriever=None):
 
     if retriever:
         def context(query):
-            docs = fit_documents(retriever.invoke(query), query, plain_context)
+            docs = fit_documents(_timed_retrieve(retriever, query), query, plain_context)
             return plain_context(docs)
     else:
         context = default_context
@@ -136,6 +139,47 @@ def build_chain(retriever=None):
     return chain
 
 
+def invoke_chain(chain, query: str) -> str:
+    with _generation_lock:
+        return _invoke_buffered(chain, query)
+
+
+def _invoke_buffered(chain, inputs):
+    callback = metrics.GenerationCallback(request_kpis=False)
+    if callback.generation_stats.native is None:
+        return chain.invoke(inputs)
+    return chain.invoke(inputs, config={"callbacks": [callback]})
+
+
+def _timed_retrieve(retriever, query: str):
+    """
+    Runs `retriever` for the default `/chat` context, timing retrieval and reranking
+    separately. A reranking retriever is run in its two steps, as
+    ContextualCompressionRetriever does.
+    """
+
+    if not isinstance(retriever, ContextualCompressionRetriever):
+        with service_metrics.stage("retrieval") as attempt:
+            docs = retriever.invoke(query)
+        metrics.observe(metrics.RETRIEVAL_SECONDS, attempt.elapsed)
+        return docs
+
+    with service_metrics.stage("retrieval") as attempt:
+        docs = retriever.base_retriever.invoke(query)
+    metrics.observe(metrics.RETRIEVAL_SECONDS, attempt.elapsed)
+    if not docs:
+        return []
+    with service_metrics.stage("rerank") as attempt:
+        docs = list(retriever.base_compressor.compress_documents(docs, query))
+    metrics.observe(metrics.RERANK_SECONDS, attempt.elapsed)
+    return docs
+
+
+def _tokenizer():
+    # Hugging Face tokenizer of the OpenVINO LLM on CPU/GPU; None for Ollama and NPU.
+    return getattr(getattr(llm, "pipeline", None), "tokenizer", None)
+
+
 async def process_query(chain=None, query: str = ""):
     """
     Processes a query using the provided chain and yields the results asynchronously.
@@ -146,8 +190,13 @@ async def process_query(chain=None, query: str = ""):
         str: The processed data chunks in the format "data: {chunk}\n\n".
     """
 
-    async for chunk in chain.astream(query):
-        yield f"data: {chunk}\n\n"
+    callback = metrics.GenerationCallback(_tokenizer())
+    async with contextlib.aclosing(chain.astream(query, config={"callbacks": [callback]})) as chunks:
+        async for chunk in chunks:
+            yield f"data: {chunk}\n\n"
+    # Only completed answers are recorded (not failures or client disconnects). The token
+    # recount runs on the metrics thread, off the event loop and the response.
+    metrics.record_later(callback.record)
 
 
 def retrieve_documents(query: str):
@@ -176,13 +225,17 @@ def retrieve_documents(query: str):
         },
         search_type=config._SEARCH_METHOD,
     )
-    candidates = base_retriever.invoke(query)
+    with service_metrics.stage("retrieval") as attempt:
+        candidates = base_retriever.invoke(query)
+    metrics.observe(metrics.RETRIEVAL_SECONDS, attempt.elapsed)
 
     if not config._ENABLE_RERANK or not candidates:
         return list(candidates)
 
     reranker.top_n = config.RERANK_TOP_N
-    reranked = reranker.compress_documents(candidates, query)
+    with service_metrics.stage("rerank") as attempt:
+        reranked = reranker.compress_documents(candidates, query)
+    metrics.observe(metrics.RERANK_SECONDS, attempt.elapsed)
     results = []
     for doc in reranked:
         idx = doc.metadata.get("id")
@@ -352,10 +405,13 @@ def retrieval_query(query: str) -> str:
 
     with _generation_lock:
         try:
+            native = service_metrics.native_generation("retrieval_rewrite")
             if _is_genai():
-                generated = llm.generate_text(template.replace("{question}", query), max_new_tokens=64)
+                kwargs = {"stats": metrics.GenerationStats(native, request_kpis=False)} if native else {}
+                generated = llm.generate_text(template.replace("{question}", query), max_new_tokens=64, **kwargs)
             else:
-                out = llm.pipeline(
+                pipeline = service_metrics.measure_hf_forward(llm.pipeline, native)
+                out = pipeline(
                     template.replace("{question}", query),
                     max_new_tokens=64,
                     do_sample=False,
@@ -382,25 +438,37 @@ def answer_with_sources(query: str):
     """
 
     docs = fit_documents(retrieve_documents(retrieval_query(query)), query)
+    # Buffered answers do not observe chatqna_queue_wait_seconds (streamed only).
     with _generation_lock:
-        answer = build_answer_chain().invoke(
-            {"context": format_labelled_context(docs), "question": query}
+        answer = _invoke_buffered(
+            build_answer_chain(), {"context": format_labelled_context(docs), "question": query}
         )
 
     return answer, build_sources(docs)
 
 
-def _generate(prompt_text: str, streamer, cancel: threading.Event, errors: list) -> None:
+def _generate(prompt_text: str, streamer, cancel: threading.Event, errors: list, stats=None) -> None:
+    stats = stats if stats is not None else metrics.GenerationStats()
+    # generate() must not terminate the consumer before postprocessing can fail.
+    end = streamer.end
+    streamer.end = lambda: None
     try:
+        wait = time.perf_counter()
         while not _generation_lock.acquire(timeout=0.1):
             if cancel.is_set():
                 return
         try:
             if cancel.is_set():
                 return
-            elif _is_genai():
+            if _is_genai():
+                # GenAILLM observes the wait once it also holds its own (NPU) lock.
+                stats.queue_started = wait
+            else:
+                metrics.observe_since(metrics.QUEUE_WAIT_SECONDS, wait)
+            if _is_genai():
                 llm.stream_text(
-                    prompt_text, on_text=streamer.put, cancel=cancel, max_new_tokens=config.MAX_TOKENS
+                    prompt_text, on_text=streamer.put, cancel=cancel, max_new_tokens=config.MAX_TOKENS,
+                    stats=stats,
                 )
             else:
                 from transformers import StoppingCriteria, StoppingCriteriaList
@@ -409,7 +477,11 @@ def _generate(prompt_text: str, streamer, cancel: threading.Event, errors: list)
                     def __call__(self, input_ids, scores, **kwargs):
                         return cancel.is_set()
 
-                llm.pipeline(
+                stats.start(engine=True)
+                pipeline = service_metrics.measure_hf_forward(
+                    llm.pipeline, stats.native, stream_stats=stats, cancel=cancel,
+                )
+                pipeline(
                     prompt_text,
                     streamer=streamer,
                     stopping_criteria=StoppingCriteriaList([Cancelled()]),
@@ -422,7 +494,7 @@ def _generate(prompt_text: str, streamer, cancel: threading.Event, errors: list)
         errors.append(exc)
     finally:
         # Unblocks the consumer also when generation failed or never started.
-        streamer.end()
+        end()
 
 
 async def stream_answer(prompt_text: str):
@@ -442,10 +514,13 @@ async def stream_answer(prompt_text: str):
         streamer = TextIteratorStreamer(
             llm.pipeline.tokenizer, timeout=None, skip_prompt=True, skip_special_tokens=True
         )
+    stats = metrics.GenerationStats(service_metrics.native_generation())
+    if not _is_genai():
+        _count_steps(streamer, stats)
     cancel = threading.Event()
     errors: list = []
     threading.Thread(
-        target=_generate, args=(prompt_text, streamer, cancel, errors), daemon=True
+        target=_generate, args=(prompt_text, streamer, cancel, errors, stats), daemon=True
     ).start()
     try:
         while True:
@@ -459,6 +534,7 @@ async def stream_answer(prompt_text: str):
 
     if errors:
         raise errors[0]
+    stats.record()
 
 
 async def process_query_with_sources(query: str = ""):
@@ -476,11 +552,13 @@ async def process_query_with_sources(query: str = ""):
     yield f"event: sources\ndata: {json.dumps({'sources': build_sources(docs)})}\n\n"
 
     inputs = {"context": format_labelled_context(docs), "question": query}
+    callback = None
     if hasattr(llm, "pipeline") or _is_genai():
         # Same text as `prompt | llm` sends (ChatPromptValue.to_string()).
         chunks = stream_answer(prompt.invoke(inputs).to_string())
     else:
-        chunks = build_answer_chain().astream(inputs)
+        callback = metrics.GenerationCallback(_tokenizer())
+        chunks = build_answer_chain().astream(inputs, config={"callbacks": [callback]})
 
     # Closes the inner generator (and cancels generation) as soon as the client goes away.
     async with contextlib.aclosing(chunks):
@@ -488,6 +566,8 @@ async def process_query_with_sources(query: str = ""):
             frame = sse_data(chunk)
             if frame:
                 yield frame
+    if callback is not None:
+        metrics.record_later(callback.record)
 
 
 def index_fingerprint() -> dict:
@@ -530,18 +610,19 @@ def save_index() -> None:
     if not config.INDEX_DIR or vectorstore is None:
         return
 
-    os.makedirs(config.INDEX_DIR, exist_ok=True)
-    if not vectorstore.docstore._dict:
-        # Restart with no index, as without INDEX_DIR, rather than an empty one.
-        _remove(os.path.join(config.INDEX_DIR, FINGERPRINT_FILE))
-        _remove(os.path.join(config.INDEX_DIR, INDEX_FILE))
-        return
-    # Index first: a crash before the fingerprint is written leaves an index that is dropped at load.
-    _write_atomic(os.path.join(config.INDEX_DIR, INDEX_FILE), vectorstore.serialize_to_bytes())
-    _write_atomic(
-        os.path.join(config.INDEX_DIR, FINGERPRINT_FILE),
-        json.dumps(index_fingerprint(), sort_keys=True).encode(),
-    )
+    with service_metrics.stage("index_save"):
+        os.makedirs(config.INDEX_DIR, exist_ok=True)
+        if not vectorstore.docstore._dict:
+            # Restart with no index, as without INDEX_DIR, rather than an empty one.
+            _remove(os.path.join(config.INDEX_DIR, FINGERPRINT_FILE))
+            _remove(os.path.join(config.INDEX_DIR, INDEX_FILE))
+            return
+        # Index first: a crash before the fingerprint is written leaves an index that is dropped at load.
+        _write_atomic(os.path.join(config.INDEX_DIR, INDEX_FILE), vectorstore.serialize_to_bytes())
+        _write_atomic(
+            os.path.join(config.INDEX_DIR, FINGERPRINT_FILE),
+            json.dumps(index_fingerprint(), sort_keys=True).encode(),
+        )
 
 
 def load_index() -> None:
@@ -607,19 +688,23 @@ def create_faiss_vectordb(file_path: str = "", chunk_size=CHUNK_SIZE, chunk_over
     )
 
     # Load the document from the /tmp path and create embedding
-    docs = load_file_document(file_path)
+    with service_metrics.stage("extract"):
+        docs = load_file_document(file_path)
     splits = text_splitter.split_documents(docs)
 
     if not splits:
         logger.error("No text data from the document.")
         return False
 
-    doc_embedding = FAISS.from_documents(documents=splits, embedding=embedding)
+    with service_metrics.stage("embed_index_build"):
+        doc_embedding = FAISS.from_documents(documents=splits, embedding=embedding)
     if vectorstore == None:
         vectorstore = doc_embedding
     else:
         vectorstore.merge_from(doc_embedding)
 
+    # The in-memory index has changed even if optional persistence now fails.
+    service_metrics.indexed(len(splits))
     save_index()
 
     return True

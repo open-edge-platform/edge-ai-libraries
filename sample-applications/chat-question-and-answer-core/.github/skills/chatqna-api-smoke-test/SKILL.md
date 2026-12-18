@@ -89,7 +89,8 @@ http://<HOST_IP>:8102/v1/chatqna
 
 ## Decision Logic
 
-- If scope is omitted, run `core` checks first (`/health`, `/model`, docs/openapi).
+- If scope is omitted, run `core` checks first (`/health`, `/model`, docs/openapi
+  and optional `/metrics`).
 - If runtime is `openvino`, include `/devices` checks.
 - If runtime is `ollama`, include `/ollama-models` and optional `/ollama-model` checks.
 - If user asks for full validation, run `all` checks.
@@ -135,6 +136,39 @@ curl -sS -w "\nHTTP_STATUS:%{http_code}\n" "${BASE_URL}/model"
 curl -sS -w "\nHTTP_STATUS:%{http_code}\n" "http://${HOST_IP}:8102/v1/chatqna/docs"
 curl -sS -w "\nHTTP_STATUS:%{http_code}\n" "http://${HOST_IP}:8102/v1/chatqna/openapi.json"
 ```
+
+Check optional metrics independently of health and chat inference:
+
+```bash
+curl --noproxy '*' -sS -w "\nHTTP_STATUS:%{http_code}\n" "${BASE_URL}/metrics"
+```
+
+For direct backend access, use `http://127.0.0.1:8888/metrics` if exposed on
+loopback, or use the backend's service address from within its network.
+No Metrics Manager is required. A missing endpoint on an older image is
+unavailable, not a core smoke-test failure; on an image expected to serve
+metrics, report a scrape failure separately. Run `/chat` with both `stream`
+values and with sources off/on when the deployment under test supports both
+configurations. Compare sample counts before and after the probes:
+
+```bash
+curl --noproxy '*' -fsS "${BASE_URL}/metrics" |
+  grep -E '^chatqna_(operation_seconds_count|first_stream_text_seconds_count|stage_seconds_count|native_tokens_total|ollama_evaluation_tokens_per_second_count)\{'
+```
+
+Use `operation="chat"` with the expected `mode`, `sources`, and `runtime`;
+document requests produce separate operation series, and `/metrics` does not
+count itself. Durations are in seconds. First stream text is from validated
+acceptance to the first nonempty answer send
+(not the sources event), not model TTFT. Check retrieval/rerank only when
+they run, plus extraction, splitting, combined embedding/index build, merge,
+and configured load/save for document probes. Buffered OpenVINO CPU/GPU has
+native generation time and token counts but no TTFT/decode rate. NPU GenAI
+can report both when native timing fields are present. Ollama may report
+terminal token counts and an aggregate evaluation rate, not native TTFT or
+decode rate. Missing runtime data is unsupported, not a zero observation.
+See the metric matrix in `docs/user-guide/api-reference.md#get-metrics`
+for exact populations and boundaries.
 
 ### 4. Chat API Check
 
@@ -193,11 +227,15 @@ curl -sS -X DELETE "${BASE_URL}/documents?delete_all=true" \
   - note runtime-specific availability from API reference
 - docs/openapi unavailable:
   - verify gateway URL and service readiness via `/health`
+- `/metrics` unavailable:
+  - report `unavailable` for older images; for metrics-enabled images, check
+    direct backend access before investigating the gateway or collector
 
 ## Completion Criteria
 
 1. Requested scope is executed against the correct base URL.
 2. Runtime-specific checks match selected runtime.
 3. Response includes raw command evidence with HTTP statuses.
-4. Final summary clearly marks pass/fail by endpoint.
+4. Final summary marks pass/fail by endpoint and notes if optional metrics
+   are unavailable.
 5. For failures, provide one actionable next debugging step.

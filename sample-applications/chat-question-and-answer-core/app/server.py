@@ -1,3 +1,4 @@
+import asyncio
 import os
 import time
 import uvicorn
@@ -5,7 +6,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import StreamingResponse, JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from http import HTTPStatus
 from pydantic import BaseModel
 from typing import Annotated
@@ -17,12 +19,14 @@ from .chain import (
     delete_embedding_from_vectordb,
     get_retriever,
     build_chain,
+    invoke_chain,
     process_query,
     answer_with_sources,
     process_query_with_sources,
     check_prompt_fits,
 )
 from .document import validate_document, save_document
+from . import metrics, service_metrics
 from .openvino_xpu import PromptTooLongError
 
 app = FastAPI(title="Chat Question and Answer Core", root_path="/v1/chatqna")
@@ -90,6 +94,29 @@ async def get_llm_model():
     llm_model = config.LLM_MODEL_ID
 
     return {"status": "Success", "llm_model": llm_model}
+
+
+@app.get("/metrics", tags=["Metrics API"], summary="Get Prometheus metrics")
+async def get_metrics():
+    """
+    Returns the service metrics in the Prometheus text format: time to first token,
+    queue wait, decode tokens per second, request duration, requests by outcome and
+    requests in flight (see the API reference).
+
+    Returns:
+        Response: Prometheus text exposition.
+    """
+
+    if not metrics.AVAILABLE:
+        raise HTTPException(status_code=503, detail="Prometheus metrics are unavailable.")
+    try:
+        # Not on Starlette's worker pool: buffered chat requests waiting for the
+        # generation lock can fill it, and scrapes must still be answered.
+        payload = await asyncio.to_thread(generate_latest)
+    except Exception as exc:
+        logger.warning("Prometheus metrics could not be collected: %s", exc)
+        raise HTTPException(status_code=503, detail="Prometheus metrics are unavailable.") from None
+    return Response(content=payload, media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get(
@@ -273,6 +300,7 @@ async def query_chat(request: ChatRequest):
         HHTTPException: If the input question text is empty or not provided, a HTTPStatus.UNPROCESSABLE_ENTITY is returned.
     """
 
+    service_metrics.set_chat_mode(request.stream)
     if not request.input or request.input == "":
         raise HTTPException(
             status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail="Question is required."
@@ -282,6 +310,7 @@ async def query_chat(request: ChatRequest):
 
     # Streams start with HTTP 200, so a question that cannot fit must be rejected up front.
     await run_in_threadpool(check_prompt_fits, request.input)
+    service_metrics.accept_chat()
 
     if config.RETURN_SOURCES:
         if not request.stream:
@@ -300,7 +329,7 @@ async def query_chat(request: ChatRequest):
     rag_chain = build_chain(retriever)
 
     if request.stream == False:
-        response = rag_chain.invoke(request.input)
+        response = await run_in_threadpool(invoke_chain, rag_chain, request.input)
         et = time.perf_counter()
         logger.info(f"Time taken {et - st}")
 
@@ -311,6 +340,15 @@ async def query_chat(request: ChatRequest):
         return StreamingResponse(
             process_query(rag_chain, request.input), media_type="text/event-stream"
         )
+
+
+metrics.instrument_route(app, "/chat", operation="chat")
+for method, path, operation in (
+    ("GET", "/documents", "documents_list"),
+    ("POST", "/documents", "documents_ingest"),
+    ("DELETE", "/documents", "documents_delete"),
+):
+    metrics.instrument_route(app, path, method, operation=operation, request_kpis=False)
 
 
 if __name__ == "__main__":

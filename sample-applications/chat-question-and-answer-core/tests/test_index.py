@@ -5,6 +5,7 @@ import json
 
 import pytest
 from langchain_core.embeddings import DeterministicFakeEmbedding
+from prometheus_client import REGISTRY
 
 
 @pytest.fixture
@@ -112,3 +113,37 @@ def test_no_index_dir_keeps_index_in_memory(chain, mocker, tmp_path):
 
     assert not (tmp_path / "index").exists()
     assert chain.get_document_from_vectordb() == ["a.txt"]
+
+
+def test_document_operations_record_operations_stages_and_indexed_items(chain, test_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(chain.config, "_TMP_FILE_PATH", str(tmp_path / "uploads"))
+    runtime = chain.config.MODEL_RUNTIME
+    op = {"runtime": runtime, "mode": "na", "sources": "na"}
+    series = {
+        **{f"{name} {outcome}": ("operation_seconds_count", {**op, "operation": f"documents_{name}", "outcome": outcome})
+           for name, outcome in (("ingest", "ok"), ("ingest", "error"), ("list", "ok"), ("delete", "ok"))},
+        **{f"{stage} {outcome}": ("stage_seconds_count", {**op, "operation": "documents_ingest", "stage": stage, "outcome": outcome})
+           for stage, outcome in (("extract", "ok"), ("embed_index_build", "ok"), ("index_save", "ok"), ("index_save", "error"))},
+        **{unit: ("indexed_items_total", {"runtime": runtime, "unit": unit}) for unit in ("document", "chunk")},
+    }
+
+    def read():
+        return {key: REGISTRY.get_sample_value(f"chatqna_{name}", labels) or 0 for key, (name, labels) in series.items()}
+
+    before = read()
+    assert test_client.post("/documents", files={"files": ("a.txt", "alpha")}).status_code == 200
+    def fail_save(*args):
+        raise OSError("save failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chain, "_write_atomic", fail_save)
+        assert test_client.post("/documents", files={"files": ("b.txt", "beta")}).status_code == 500
+    # The failed save still leaves b.txt in the in-memory index.
+    assert sorted(test_client.get("/documents").json()["metadata"]["documents"]) == ["a.txt", "b.txt"]
+    assert test_client.delete("/documents", params={"delete_all": True}).status_code == 204
+
+    after = read()
+    assert {key: after[key] - before[key] for key in series} == {
+        "ingest ok": 1, "ingest error": 1, "list ok": 1, "delete ok": 1, "extract ok": 2, "embed_index_build ok": 2,
+        "index_save ok": 1, "index_save error": 1, "document": 2, "chunk": 2,
+    }
