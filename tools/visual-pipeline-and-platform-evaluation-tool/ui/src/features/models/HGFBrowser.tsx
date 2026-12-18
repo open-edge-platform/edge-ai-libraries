@@ -105,6 +105,7 @@ export const HGFBrowser = ({ onInstalled }: HGFBrowserProps) => {
     name: string;
     task: string | null;
     gated: ModelGated | undefined;
+    license: string | undefined;
   } | null>(null);
   const { execute: runInstall, jobStatus } = useAsyncJob({
     asyncJobHook: useStartModelDownloadMutation,
@@ -118,6 +119,7 @@ export const HGFBrowser = ({ onInstalled }: HGFBrowserProps) => {
     name: string,
     task: string | null,
     gated: ModelGated | undefined,
+    license: string | undefined,
   ) => {
     const category = matchCategory(task);
     if (!category) {
@@ -137,6 +139,7 @@ export const HGFBrowser = ({ onInstalled }: HGFBrowserProps) => {
           hub: "huggingface",
           category,
           gated,
+          license,
         },
       });
       dispatch(api.util.invalidateTags(["models"]));
@@ -268,6 +271,7 @@ export const HGFBrowser = ({ onInstalled }: HGFBrowserProps) => {
               const name = asString(model.name);
               const task = asString(model.model_type);
               const gated = toGated(model.gated);
+              const license = asString(model.license) ?? undefined;
               return (
                 <TableRow key={name ?? idx} className="odd:bg-muted/30">
                   <TableCell className="whitespace-normal break-words font-medium">
@@ -321,8 +325,8 @@ export const HGFBrowser = ({ onInstalled }: HGFBrowserProps) => {
                         disabled={installingName !== null}
                         onClick={() =>
                           model.gated !== false
-                            ? setGatedPrompt({ name, task, gated })
-                            : handleInstall(name, task, gated)
+                            ? setGatedPrompt({ name, task, gated, license })
+                            : handleInstall(name, task, gated, license)
                         }
                       >
                         <Download className="mr-2 h-4 w-4" />
@@ -396,9 +400,9 @@ export const HGFBrowser = ({ onInstalled }: HGFBrowserProps) => {
         hubName="Hugging Face"
         onConfirm={() => {
           if (!gatedPrompt) return;
-          const { name, task, gated } = gatedPrompt;
+          const { name, task, gated, license } = gatedPrompt;
           setGatedPrompt(null);
-          handleInstall(name, task, gated);
+          handleInstall(name, task, gated, license);
         }}
       />
     </div>
