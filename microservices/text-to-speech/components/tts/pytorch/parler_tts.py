@@ -5,8 +5,9 @@ from contextlib import contextmanager
 import torch
 
 from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_matches, normalize_model_name
-from components.tts.pytorch import normalize_device, resolve_dtype
+from components.tts.pytorch import normalize_device, precision_label, resolve_dtype
 from utils.ensure_model import resolve_tts_model_source
+from utils.metrics import NativeSynthesis
 from utils.parler_tts_compat import patch_parler_tts_compat
 
 
@@ -147,17 +148,20 @@ class PyTorchParlerTTSService(BaseTTSService):
         prompt_input_ids = prompt_inputs.input_ids.to(self.device)
         prompt_attention_mask = prompt_inputs.attention_mask.to(self.device)
 
-        with self._inference_lock:
-            with torch.inference_mode(), _suppress_prompt_attention_mask_warning():
-                generation = self.model.generate(
-                    input_ids=input_ids,
-                    attention_mask=attention_mask,
-                    prompt_input_ids=prompt_input_ids,
-                    prompt_attention_mask=prompt_attention_mask,
-                )
-
-        audio = generation.detach().cpu().numpy().reshape(-1)
-        return self._build_result(audio, self.sample_rate, chosen_speaker, chosen_language, instructions)
+        precision = precision_label(resolve_dtype(self.config.dtype, cpu_fallback=self.device == "cpu"))
+        with NativeSynthesis(self.config, precision=precision) as native:
+            with self._timed_inference_lock(self._inference_lock) as queue_wait_s:
+                with torch.inference_mode(), _suppress_prompt_attention_mask_warning():
+                    generation = native.call(
+                        self.model.generate,
+                        input_ids=input_ids,
+                        attention_mask=attention_mask,
+                        prompt_input_ids=prompt_input_ids,
+                        prompt_attention_mask=prompt_attention_mask,
+                    )
+            audio = generation.detach().cpu().numpy().reshape(-1)
+            native.audio_ready(audio, self.sample_rate)
+        return self._build_result(audio, self.sample_rate, chosen_speaker, chosen_language, instructions, queue_wait_s=queue_wait_s)
 
     def get_model_info(self) -> dict:
         info = self._build_model_info(IMPLEMENTATION_NAME, self.model)

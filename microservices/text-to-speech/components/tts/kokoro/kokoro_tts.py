@@ -12,8 +12,10 @@ import threading
 import numpy as np
 
 from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_matches
+from components.tts.errors import SpeechInputError
 from components.tts.text_normalizer import normalize_for_speech
 from utils.ensure_kokoro import ensure_kokoro, model_paths
+from utils.metrics import NativeSynthesis
 
 
 logger = logging.getLogger(__name__)
@@ -103,19 +105,17 @@ class KokoroTTSService(BaseTTSService):
         normalized_text = self._validate_text(text)
         spoken_text = normalize_for_speech(normalized_text)
         if not spoken_text:
-            raise ValueError("Input text contains no pronounceable characters")
+            raise SpeechInputError("Input text contains no pronounceable characters")
         if spoken_text != normalized_text:
             logger.debug("[KOKORO] Normalised text for synthesis: %r -> %r", normalized_text, spoken_text)
 
         chosen_language, chosen_speaker = self._resolve_voice_request(language, speaker)
         if instructions:
-            raise ValueError("Kokoro does not support free-form voice instructions.")
+            raise SpeechInputError("Kokoro does not support free-form voice instructions.")
 
         voice = self._resolve_kokoro_voice(chosen_speaker)
-        with self._inference_lock:
-            audio, sample_rate = self.k.create(spoken_text, voice=voice, speed=1.0, lang=_LANG)
-        audio = np.asarray(audio, dtype=np.float32).reshape(-1)
-        return self._build_result(audio, sample_rate, voice, chosen_language, instructions)
+        audio, sample_rate, queue_wait_s = self._synthesize_audio(spoken_text, voice)
+        return self._build_result(audio, sample_rate, voice, chosen_language, instructions, queue_wait_s=queue_wait_s)
 
     def synthesize_stream(
         self,
@@ -126,10 +126,10 @@ class KokoroTTSService(BaseTTSService):
     ):
         normalized_text = self._validate_text(text)
         if not normalize_for_speech(normalized_text):
-            raise ValueError("Input text contains no pronounceable characters")
+            raise SpeechInputError("Input text contains no pronounceable characters")
         chosen_language, chosen_speaker = self._resolve_voice_request(language, speaker)
         if instructions:
-            raise ValueError("Kokoro does not support free-form voice instructions.")
+            raise SpeechInputError("Kokoro does not support free-form voice instructions.")
         voice = self._resolve_kokoro_voice(chosen_speaker)
 
         phrases = [p.strip() for p in _PHRASE_SPLIT.split(normalized_text) if p.strip()]
@@ -137,10 +137,16 @@ class KokoroTTSService(BaseTTSService):
             spoken = normalize_for_speech(phrase)
             if not spoken:
                 continue
-            with self._inference_lock:
-                audio, sample_rate = self.k.create(spoken, voice=voice, speed=1.0, lang=_LANG)
+            audio, sample_rate, queue_wait_s = self._synthesize_audio(spoken, voice)
+            yield self._build_result(audio, sample_rate, voice, chosen_language, instructions, queue_wait_s=queue_wait_s)
+
+    def _synthesize_audio(self, spoken_text, voice):
+        with NativeSynthesis(self.config, runtime="onnxruntime", precision="default") as native:
+            with self._timed_inference_lock(self._inference_lock) as queue_wait_s:
+                audio, sample_rate = native.call(self.k.create, spoken_text, voice=voice, speed=1.0, lang=_LANG)
             audio = np.asarray(audio, dtype=np.float32).reshape(-1)
-            yield self._build_result(audio, sample_rate, voice, chosen_language, instructions)
+            native.audio_ready(audio, sample_rate)
+        return audio, sample_rate, queue_wait_s
 
     def get_model_info(self) -> dict:
         info = self._build_model_info(IMPLEMENTATION_NAME, self.k)

@@ -2,7 +2,8 @@ import threading
 
 from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_matches, normalize_model_name
 from components.tts.openvino import normalize_device
-from utils.ensure_model import ensure_model, resolve_tts_model_source
+from utils.ensure_model import ensure_model, openvino_precision, resolve_tts_model_source
+from utils.metrics import NativeSynthesis
 
 
 IMPLEMENTATION_NAME = "parler_tts"
@@ -100,9 +101,11 @@ class OpenVinoParlerTTSService(BaseTTSService):
         normalized_text = self._validate_text(text)
         chosen_language, chosen_speaker = self._resolve_voice_request(language, speaker)
         description = _build_voice_description(chosen_speaker, chosen_language, instructions)
-        with self._inference_lock:
-            audio, sample_rate = self.model.generate(normalized_text, description)
-        return self._build_result(audio, sample_rate, chosen_speaker, chosen_language, instructions)
+        with NativeSynthesis(self.config, precision=openvino_precision(self.config.dtype, quantization_only=True)) as native:
+            with self._timed_inference_lock(self._inference_lock) as queue_wait_s:
+                audio, sample_rate = native.call(self.model.generate, normalized_text, description)
+            native.audio_ready(audio, sample_rate)
+        return self._build_result(audio, sample_rate, chosen_speaker, chosen_language, instructions, queue_wait_s=queue_wait_s)
 
     def get_model_info(self) -> dict:
         info = self._build_model_info(IMPLEMENTATION_NAME, self.model)

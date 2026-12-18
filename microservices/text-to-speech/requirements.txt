@@ -4,6 +4,7 @@ fastapi==0.141.1
 pydantic==2.11.7
 PyYAML==6.0.3
 uvicorn==0.35.0
+prometheus_client==0.26.0
 httpx
 numpy==2.2.6
 requests==2.33.1

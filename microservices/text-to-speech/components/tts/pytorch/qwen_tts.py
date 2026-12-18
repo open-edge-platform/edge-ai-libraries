@@ -3,8 +3,9 @@ import threading
 import torch
 
 from components.tts.base import BaseTTSService, TTSServiceConfig, model_name_matches, normalize_model_name
-from components.tts.pytorch import normalize_device, resolve_dtype
+from components.tts.pytorch import normalize_device, precision_label, resolve_dtype
 from utils.ensure_model import resolve_tts_model_source
+from utils.metrics import NativeSynthesis
 
 
 IMPLEMENTATION_NAME = "qwen_tts"
@@ -51,26 +52,30 @@ class PyTorchQwenTTSService(BaseTTSService):
         normalized_text = self._validate_text(text)
         chosen_language, chosen_speaker = self._resolve_voice_request(language, speaker)
 
-        with self._inference_lock:
-            if self.config.model_variant == "custom_voice":
-                wavs, sample_rate = self.model.generate_custom_voice(
-                    text=normalized_text,
-                    language=chosen_language,
-                    speaker=chosen_speaker,
-                    instruct=instructions or "",
-                )
-            elif self.config.model_variant == "voice_design":
-                wavs, sample_rate = self.model.generate_voice_design(
-                    text=normalized_text,
-                    language=chosen_language,
-                    instruct=instructions or "",
-                )
-            else:
-                raise ValueError(
-                    f"Unsupported configured model_variant: {self.config.model_variant}. Use custom_voice or voice_design."
-                )
-
-        return self._build_result(wavs[0], sample_rate, chosen_speaker, chosen_language, instructions)
+        with NativeSynthesis(self.config, precision=precision_label(resolve_dtype(self.config.dtype))) as native:
+            with self._timed_inference_lock(self._inference_lock) as queue_wait_s:
+                if self.config.model_variant == "custom_voice":
+                    wavs, sample_rate = native.call(
+                        self.model.generate_custom_voice,
+                        text=normalized_text,
+                        language=chosen_language,
+                        speaker=chosen_speaker,
+                        instruct=instructions or "",
+                    )
+                elif self.config.model_variant == "voice_design":
+                    wavs, sample_rate = native.call(
+                        self.model.generate_voice_design,
+                        text=normalized_text,
+                        language=chosen_language,
+                        instruct=instructions or "",
+                    )
+                else:
+                    raise ValueError(
+                        f"Unsupported configured model_variant: {self.config.model_variant}. Use custom_voice or voice_design."
+                    )
+            audio = wavs[0]
+            native.audio_ready(audio, sample_rate)
+        return self._build_result(audio, sample_rate, chosen_speaker, chosen_language, instructions, queue_wait_s=queue_wait_s)
 
     def get_model_info(self) -> dict:
         return self._build_model_info(IMPLEMENTATION_NAME, self.model)
