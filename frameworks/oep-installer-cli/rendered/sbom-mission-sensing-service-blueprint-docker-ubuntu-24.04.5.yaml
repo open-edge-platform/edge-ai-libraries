@@ -1,7 +1,7 @@
 "schema-version": "1"
-"cli-version": "9481b8fe3c1268e30456350b1c288215b177cccf"
-"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/9481b8fe3c1268e30456350b1c288215b177cccf/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
-"cli-sha256": "ad35e1de49558e8014dc0416f4066201a1195d79fff57877f6aef06f1bdb8d98"
+"cli-version": "50a10ee72831e9084ce8621018eaf501d12f365a"
+"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/50a10ee72831e9084ce8621018eaf501d12f365a/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
+"cli-sha256": "61159197449dd9925f730302ef4d7bce227363200bdd83431216f941db65d5f3"
 "install-cmdline": ["openedge-cli","install","mission_sensing_service_blueprint","--edgepack","--docker"]
 "module-list": ["mission_sensing_service_blueprint"]
 ---
@@ -22,6 +22,8 @@
 ---
 "pkg-list": ["linux-image-7.0.0-42-generic","linux-headers-7.0.0-42-generic"]
 "kernel-cmdline": ["xe.max_vfs=7","xe.force_probe=*","modprobe.blacklist=i915","udmabuf.list_limit=8192"]
+---
+"pkg-list": ["mokutil","shim-signed"]
 ---
 "pkg-list": ["ubuntu-server","-ubuntu-desktop","-ubuntu-desktop-minimal","-gdm3"]
 ---
