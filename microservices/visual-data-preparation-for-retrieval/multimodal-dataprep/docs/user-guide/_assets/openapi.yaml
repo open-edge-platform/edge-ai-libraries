@@ -2005,7 +2005,7 @@ paths:
       description: '### Replace the tags stored on every embedding of an ingested media item.
 
 
-        Lets a caller edit a video''s tags after ingestion without re-running the
+        Lets a caller edit a video's tags after ingestion without re-running the
 
         embedding pipeline. Vectors and all other metadata are left untouched, so
 
