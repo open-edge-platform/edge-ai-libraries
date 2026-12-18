@@ -144,7 +144,7 @@ One record is one recording of one sensor.
 | `recording_id` | string | Recording identity. |
 | `sensor_id` | string | Recorded sensor. |
 | `stream_id` | string, nullable | The stream it was recorded from; `null` for an imported recording. |
-| `state` | string | One of `recording`, `finalizing`, `ready`, `failed`. Media can only be retrieved once `ready`. |
+| `state` | string | One of `recording`, `finalizing`, `ready`, `failed`. You can retrieve frames and clips in `recording` and `ready`. |
 | `start_ts` | string (date-time) | The timestamp of the first moment covered in the recording, itself included. The recording starts at the keyframe at or before the requested start (`start_ts` minus `pre_event_duration`). Thus, this value can be earlier than the requested start. |
 | `end_ts` | string (date-time), nullable | For a fixed-length recording, the service sets the planned end at creation: the request's `start_ts` plus `duration`. This is not calculated from the response's keyframe-aligned `start_ts`. For an open recording, `end_ts` stays `null` until the state is `ready`. When either type becomes `ready`, `end_ts` is the end of the last stored video slice. It can be later than the planned end or stop target. If the storage quota stops the recording early, it can be earlier, and `error_detail` shows the cause. |
 | `size_bytes` | integer, nullable | Size of the finished media; `null` until `ready`. |
@@ -805,7 +805,12 @@ Content-Type: application/json
 
 ## Retrieval APIs
 
-Extracts media from a `ready` record. Use the `Accept` header to select the response.
+You can extract frames and clips from open and fixed-length recordings while they run (`recording`) or after they finish (`ready`).
+
+**Live retrieval:** If the requested frame or full clip is not yet available, the service
+returns `404` with `frame_not_found` or `clip_not_found`. Retry the request later.
+
+Use the `Accept` header to select the response.
 
 | `Accept` | Response |
 | --- | --- |
@@ -827,7 +832,7 @@ The `/media` endpoint serves the file referenced by a JSON response.
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
 | `recording-id` | path | string | yes | The recording, e.g. `rec-2`. |
-| `timestamp` | query | date-time | yes | Time wanted; must fall inside `[start_ts, end_ts)`. |
+| `timestamp` | query | date-time | yes | Frame time. Use a time at or after `start_ts` and before `end_ts` if set. |
 | `format` | query | string | no | Optional image format: `jpeg` or `png`. JSON links default to JPEG. For binary responses, `Accept` selects the format when this parameter is absent. A conflict with an explicit format returns `406`. |
 | `match` | query | string | no | `nearest` (default, ties go to the earlier frame) or `exact` (404 if the nearest frame differs from the requested time by more than 1 ms). |
 
@@ -881,7 +886,7 @@ X-Exact-Match: false
 | 400 | `invalid_request` | Unsupported `format` or `match`. |
 | 404 | `recording_not_found` / `frame_not_found` | Recording not found, timestamp outside coverage, exact frame missing, or no decodable frame available for the requested time. |
 | 406 | `not_acceptable` | Incompatible `Accept` header. |
-| 409 | `record_not_ready` | Record not ready. |
+| 409 | `record_not_ready` | Record not ready. The recording is still finalizing or has failed. |
 | 429 | `capacity_exhausted` | Extraction capacity reached. |
 | 507 | `storage_full` | The recording storage quota is reached. Delete recordings to free space. |
 | 503 | `storage_unavailable` | Extraction or storage failure. |
@@ -942,7 +947,7 @@ curl "http://localhost:8080/v1/retrieve/rec-2/clip?start_ts=2026-09-16T09:12:00.
 | 400 | `invalid_request` | Missing or invalid `duration`, or unsupported `format`. |
 | 404 | `recording_not_found` / `clip_not_found` | Recording not found, the requested interval is not fully covered, or no clip is available for the requested interval. |
 | 406 | `not_acceptable` | Incompatible `Accept` header. |
-| 409 | `record_not_ready` | Record not ready. |
+| 409 | `record_not_ready` | Record not ready. The recording is still finalizing or has failed. |
 | 429 | `capacity_exhausted` | Extraction capacity reached. |
 | 507 | `storage_full` | The recording storage quota is reached. Delete recordings to free space. |
 | 503 | `storage_unavailable` | Extraction or storage failure. |

@@ -281,6 +281,18 @@ func TestRecordingEndToEnd(t *testing.T) {
 	if len(page.Items) != 2 {
 		t.Fatalf("rejected requests left records: %s", data)
 	}
+	liveFrame := "/retrieve/" + open.ID + "/frame?timestamp=" +
+		url.QueryEscape(open.Start.Add(100*time.Millisecond).Format(time.RFC3339Nano))
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		if _, status := request("GET", liveFrame, nil, 200, 404); status == 200 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("open recording served no frame while recording")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	data, _ = request("POST", "/records/stop", map[string]string{"recording_id": open.ID}, 202)
 	var stopped recordingWire
 	decode(data, &stopped)

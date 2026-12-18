@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-// Package retrieve cuts frames and clips out of ready recordings.
+// Package retrieve cuts frames and clips out of ready or live recordings.
 package retrieve
 
 import (
@@ -100,11 +100,11 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 	if !ok || format == "mp4" || (match != "nearest" && match != "exact") {
 		return Media{}, ErrInvalidRequest
 	}
-	rec, err := s.readyRecording(ctx, id)
+	rec, err := s.retrievableRecording(ctx, id)
 	if err != nil {
 		return Media{}, err
 	}
-	if ts.Before(rec.StartTS) || !ts.Before(*rec.EndTS) {
+	if ts.Before(rec.StartTS) || (rec.EndTS != nil && !ts.Before(*rec.EndTS)) {
 		return Media{}, ErrNotCovered
 	}
 	release, err := s.acquire()
@@ -117,11 +117,17 @@ func (s *Service) Frame(ctx context.Context, id string, ts time.Time, format, ma
 		return Media{}, err
 	}
 	defer releaseMedia()
-	frame, keyframe, err := tl.nearestFrame(ctx, ts)
+	frame, keyframe, windowPackets, err := tl.nearestFrame(ctx, ts, rec.State == "recording")
 	if err != nil {
 		return Media{}, err
 	}
 	frameTS := tl.wall(frame.PTS)
+	farthestCandidate := ts.Add(absDuration(frameTS.Sub(ts)))
+	if !frameTS.Equal(ts) && !tl.decodedAfter(windowPackets, farthestCandidate) {
+		if err := requireLaterFrame(ctx, tl, rec, farthestCandidate); err != nil {
+			return Media{}, err
+		}
+	}
 	exact := absDuration(frameTS.Sub(ts)) <= exactTolerance
 	if match == "exact" && !exact {
 		return Media{}, ErrFrameNotFound
@@ -154,12 +160,12 @@ func (s *Service) Clip(ctx context.Context, id string, start time.Time, duration
 	if format != "mp4" || duration <= 0 {
 		return Media{}, ErrInvalidRequest
 	}
-	rec, err := s.readyRecording(ctx, id)
+	rec, err := s.retrievableRecording(ctx, id)
 	if err != nil {
 		return Media{}, err
 	}
 	end := start.Add(duration)
-	if start.Before(rec.StartTS) || end.After(*rec.EndTS) || !end.After(start) {
+	if start.Before(rec.StartTS) || (rec.EndTS != nil && end.After(*rec.EndTS)) || !end.After(start) {
 		return Media{}, ErrNotCovered
 	}
 	release, err := s.acquire()
@@ -172,6 +178,9 @@ func (s *Service) Clip(ctx context.Context, id string, start time.Time, duration
 		return Media{}, err
 	}
 	defer releaseMedia()
+	if err := requireLaterFrame(ctx, tl, rec, end); err != nil {
+		return Media{}, err
+	}
 	keyframe, err := tl.keyframeAtOrBefore(ctx, start, nil)
 	if err != nil {
 		return Media{}, err
@@ -233,15 +242,33 @@ func (s *Service) recording(ctx context.Context, id string) (model.Recording, er
 	return rec, nil
 }
 
-func (s *Service) readyRecording(ctx context.Context, id string) (model.Recording, error) {
+func (s *Service) retrievableRecording(ctx context.Context, id string) (model.Recording, error) {
 	rec, err := s.recording(ctx, id)
 	if err != nil {
 		return model.Recording{}, err
 	}
-	if rec.State != "ready" || rec.EndTS == nil {
+	ready := rec.State == "ready" && rec.EndTS != nil
+	live := rec.State == "recording"
+	if !ready && !live {
 		return model.Recording{}, ErrNotReady
 	}
 	return rec, nil
+}
+
+// requireLaterFrame rejects a live recording that has no packet decoded after
+// ts, because frames up to ts may be missing or partly written.
+func requireLaterFrame(ctx context.Context, tl *timeline, rec model.Recording, ts time.Time) error {
+	if rec.State != "recording" {
+		return nil
+	}
+	hasLaterFrame, err := tl.hasFrameAfter(ctx, ts)
+	if err != nil {
+		return err
+	}
+	if !hasLaterFrame {
+		return ErrNotCovered
+	}
+	return nil
 }
 
 func (s *Service) acquire() (func(), error) {
@@ -262,11 +289,16 @@ func (s *Service) openTimeline(ctx context.Context, rec model.Recording) (*timel
 		return nil, nil, err
 	}
 	path, err := s.media.OpenMedia(ctx, rec.RecordingPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		err = ErrNotFound
-	}
 	if err != nil {
 		release()
+		switch {
+		case rec.State == "recording" && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, storage.ErrEmptyMedia)):
+			return nil, nil, ErrNotCovered
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, nil, ErrNotFound
+		case errors.Is(err, storage.ErrEmptyMedia):
+			return nil, nil, fmt.Errorf("%w: %w", ErrExtraction, err)
+		}
 		return nil, nil, err
 	}
 	tl, err := newTimeline(ctx, s.ffprobe, path, rec.StartTS)

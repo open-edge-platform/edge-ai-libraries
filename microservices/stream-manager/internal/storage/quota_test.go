@@ -77,11 +77,22 @@ func TestMediaQuota(t *testing.T) {
 	}
 
 	other, otherURI := prepareTestMedia(t, media)
+	if err := media.ReserveMedia(ctx, otherURI, 1); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(other, []byte("12"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := media.PutMedia(ctx, otherURI); err != nil {
+	if _, _, err := media.PutDerived(ctx, otherURI, "clip-0-1.mp4", writeDerived("1")); err != nil {
 		t.Fatal(err)
+	}
+	for range 2 {
+		if _, _, err := media.PutMedia(ctx, otherURI); err != nil {
+			t.Fatal(err)
+		}
+		if got := media.UsedBytes(); got != 10 {
+			t.Fatalf("usage after finalization = %d, want 7 existing + 2 source + 1 live clip", got)
+		}
 	}
 	if err := media.Close(); err != nil {
 		t.Fatal(err)
@@ -92,14 +103,14 @@ func TestMediaQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = media.Close() })
-	if got := media.UsedBytes(); got != 9 {
-		t.Fatalf("used after reopen = %d, want 9", got)
+	if got := media.UsedBytes(); got != 10 {
+		t.Fatalf("used after reopen = %d, want 10", got)
 	}
 	if err := media.DeleteMedia(ctx, uri); err != nil {
 		t.Fatal(err)
 	}
-	if got := media.UsedBytes(); got != 2 {
-		t.Fatalf("used after delete = %d, want 2", got)
+	if got := media.UsedBytes(); got != 3 {
+		t.Fatalf("used after delete = %d, want 3", got)
 	}
 }
 

@@ -50,6 +50,7 @@ type MediaStore struct {
 	used     int64
 	usage    map[string]int64 // bytes charged to each recording directory
 	readers  map[string]int   // active leases on each recording directory
+	reserved map[string]int64
 	deleting map[string]bool
 }
 
@@ -68,6 +69,7 @@ func OpenMediaStore(directory string, limitBytes int64) (*MediaStore, error) {
 	s := &MediaStore{
 		root: root, lock: lock, limit: limitBytes,
 		usage: make(map[string]int64), readers: make(map[string]int), deleting: make(map[string]bool),
+		reserved: make(map[string]int64),
 	}
 	if err := s.loadUsage(); err != nil {
 		return nil, errors.Join(err, s.Close())
@@ -168,7 +170,12 @@ func (s *MediaStore) ReserveMedia(ctx context.Context, uri string, size int64) e
 	if size == 0 && s.limit > 0 && s.used >= s.limit {
 		return ErrStorageFull
 	}
-	return s.chargeLocked(filepath.Dir(relative), size)
+	dir := filepath.Dir(relative)
+	if err := s.chargeLocked(dir, size); err != nil {
+		return err
+	}
+	s.reserved[dir] += size
+	return nil
 }
 
 // AcquireMedia keeps a recording's media from deletion until release is
@@ -259,6 +266,9 @@ func (s *MediaStore) PrepareMedia(ctx context.Context, id string) (filename, uri
 	if err := s.root.Mkdir(id, 0o700); err != nil {
 		return "", "", err
 	}
+	s.mu.Lock()
+	s.reserved[id] = 0
+	s.mu.Unlock()
 	filename = filepath.Join(s.root.Name(), id, "media.ts")
 	uri = (&url.URL{Scheme: "file", Path: filename}).String()
 	return filename, uri, nil
@@ -303,8 +313,12 @@ func (s *MediaStore) PutMedia(ctx context.Context, uri string) (string, int64, e
 	}
 	s.mu.Lock()
 	dir := filepath.Dir(relative)
-	s.used += info.Size() - s.usage[dir]
-	s.usage[dir] = info.Size()
+	if reserved, pending := s.reserved[dir]; pending {
+		delta := info.Size() - reserved
+		s.used += delta
+		s.usage[dir] += delta
+		delete(s.reserved, dir)
+	}
 	s.mu.Unlock()
 	for _, name := range []string{filepath.Dir(relative), "."} {
 		directory, err := s.root.Open(name)
@@ -332,6 +346,9 @@ func (s *MediaStore) OpenMedia(ctx context.Context, uri string) (string, error) 
 	}
 	if !info.Mode().IsRegular() {
 		return "", errors.New("recording media is not a regular file")
+	}
+	if info.Size() == 0 {
+		return "", ErrEmptyMedia
 	}
 	return filepath.Join(s.root.Name(), relative), nil
 }
@@ -363,6 +380,7 @@ func (s *MediaStore) DeleteMedia(ctx context.Context, uri string) error {
 	if sizeErr != nil {
 		return errors.Join(removeErr, sizeErr)
 	}
+	delete(s.reserved, dir)
 	s.used += remaining - s.usage[dir]
 	if remaining == 0 {
 		delete(s.usage, dir)
@@ -421,6 +439,7 @@ func (s *MediaStore) DeleteSourceMedia(ctx context.Context, uri string) error {
 	if sizeErr != nil {
 		return errors.Join(removeErr, sizeErr)
 	}
+	delete(s.reserved, dir)
 	s.used += remaining - s.usage[dir]
 	if remaining == 0 {
 		delete(s.usage, dir)
