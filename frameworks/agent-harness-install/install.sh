@@ -63,9 +63,8 @@ clone_installer_ref() {
 }
 
 # resolve_payload_dir clone_dir — locates scripts/install.sh within the
-# clone. HARNESS_INSTALL_REPO may point at a monorepo where this installer
-# lives under a subdirectory rather than at the repo root; set
-# HARNESS_INSTALL_SUBDIR to skip searching and go straight there.
+# clone: HARNESS_INSTALL_SUBDIR if set, else the clone root (standalone repo),
+# else this installer's directory in the edge-ai-libraries monorepo.
 resolve_payload_dir() {
   local clone_dir="$1" candidate
   if [[ -n "$HARNESS_INSTALL_SUBDIR" ]]; then
@@ -80,31 +79,11 @@ resolve_payload_dir() {
   elif [[ -f "${clone_dir}/scripts/install.sh" ]]; then
     candidate="$clone_dir"
   else
-    local -a matches=()
-    local match
-    while IFS= read -r match; do
-      matches+=("$(dirname "$(dirname "$match")")")
-    done < <(find "$clone_dir" -maxdepth 5 \
-      \( -name node_modules -o -name .git \) -prune -o \
-      -type f -path '*/scripts/install.sh' -print 2>/dev/null)
-    case "${#matches[@]}" in
-      1) candidate="${matches[0]}" ;;
-      0)
-        echo "Could not find scripts/install.sh anywhere in the cloned repo. If" >&2
-        echo "HARNESS_INSTALL_REPO is a monorepo, set HARNESS_INSTALL_SUBDIR to this" >&2
-        echo "installer's subdirectory within it." >&2
-        return 1
-        ;;
-      *)
-        echo "Found multiple scripts/install.sh candidates in the cloned repo; set" >&2
-        echo "HARNESS_INSTALL_SUBDIR explicitly to disambiguate:" >&2
-        printf '  %s\n' "${matches[@]}" >&2
-        return 1
-        ;;
-    esac
+    candidate="${clone_dir}/frameworks/agent-harness-install"
   fi
   [[ -f "${candidate}/scripts/install.sh" ]] || {
-    echo "scripts/install.sh not found under '${candidate}' (HARNESS_INSTALL_SUBDIR)." >&2
+    echo "scripts/install.sh not found under '${candidate}'. If this installer lives in a" >&2
+    echo "different subdirectory of HARNESS_INSTALL_REPO, set HARNESS_INSTALL_SUBDIR." >&2
     return 1
   }
   printf '%s' "$candidate"

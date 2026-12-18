@@ -8,8 +8,7 @@
 # Known-good SHA-256 for Docker's apt-repo signing key (identical bytes on
 # both the ubuntu and debian download.docker.com endpoints as pinned here).
 # Every docker-ce package apt installs afterwards is signature-verified
-# against this key by apt itself — stronger than the one-shot convenience
-# script below, which has no ongoing verification once it's run.
+# against this key by apt itself.
 _DOCKER_APT_GPG_KEY_SHA256="1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
 
 # install_docker_via_apt_repo distro_id — sets up Docker's official signed
@@ -49,30 +48,6 @@ EOF
     || error "Docker install via the signed apt repository failed."
 }
 
-# install_docker_via_convenience_script — fallback for distros without a
-# signed-repo path above (non-apt). No vendor-published static checksum
-# exists for this rolling script; refuses to run it unverified by default
-# (this runs as root via sudo) -- set DOCKER_INSTALL_SHA256 once you've
-# reviewed a known-good copy, or DOCKER_ALLOW_UNVERIFIED_INSTALL=1 to accept
-# the risk and proceed without pinning.
-install_docker_via_convenience_script() {
-  info "No signed apt repository available for this distro; falling back to
-the official convenience script (sudo required)."
-  if [[ -z "${DOCKER_INSTALL_SHA256:-}" && "${DOCKER_ALLOW_UNVERIFIED_INSTALL:-}" != "1" ]]; then
-    error "DOCKER_INSTALL_SHA256 is not set, so refusing to run get.docker.com's
-installer unverified as root. Download and review https://get.docker.com yourself,
-then set DOCKER_INSTALL_SHA256=<sha256> to pin it (or DOCKER_ALLOW_UNVERIFIED_INSTALL=1
-to accept the risk and proceed without pinning)."
-  fi
-  local docker_tmp
-  docker_tmp="$(mktemp)"
-  fetch_and_verify "https://get.docker.com" "$docker_tmp" "Docker install script" \
-    "${DOCKER_INSTALL_SHA256:-}"
-  assert_shell_script "$docker_tmp" "Docker install script"
-  sudo sh "$docker_tmp" || { rm -f "$docker_tmp"; error "Docker install failed."; }
-  rm -f "$docker_tmp"
-}
-
 # assert_proxy_env_well_formed -- a stray quote or whitespace in a proxy URL
 # (e.g. ALL_PROXY='http://host:1080"') is copied into the Docker daemon config
 # and every container, and makes agent HTTP clients refuse to start. Reports
@@ -91,19 +66,11 @@ Fix it (for example export ${var}=\"http://host:port\" with matching quotes, or 
   done
 }
 
-# ensure_docker_daemon_proxy -- docker_proxy_env_args_into (openvino.sh,
-# inference-router.sh) forwards HTTP_PROXY/
-# HTTPS_PROXY/NO_PROXY into *containers* at runtime, but the Docker
-# *daemon itself* needs the exact same proxy, as a separate systemd-level
-# config, just to pull an image from Docker Hub in the first place -- no
-# `docker run -e` flag can ever reach that. Without this, every pull of an
-# image not already cached locally times out dialing registry-1.docker.io
-# directly on any proxied corporate network, regardless of how correctly
-# containers themselves end up configured. Keeps the daemon's config in
-# sync either direction: a no-op if nothing changed, and removes a stale
-# drop-in (not just skips adding one) if the proxy was unset since an
-# earlier run -- otherwise the daemon would keep using an old proxy that
-# may no longer exist/be reachable on a later, non-proxied network.
+# ensure_docker_daemon_proxy -- docker_proxy_env_args_into forwards the proxy
+# into containers, but the Docker daemon itself needs it as a systemd drop-in
+# to pull images; without it every uncached pull times out on a proxied
+# network. Keeps the drop-in in sync both ways: no-op if unchanged, and removes
+# a stale one if the proxy was unset since an earlier run.
 ensure_docker_daemon_proxy() {
   command_exists systemctl || return 0
   # systemctl exists on hosts without a running systemd (WSL1, containers);
@@ -152,9 +119,9 @@ ensure_docker_daemon_proxy() {
     [[ -z "$no_proxy_val" ]] || printf 'Environment="NO_PROXY=%s"\n' "$no_proxy_val"
   } >"$tmp"
 
-  # The drop-in is root-only (0600, may embed proxy credentials), so even
-  # the unchanged-check needs sudo to read it. Without sudo this is a
-  # best-effort step: Docker may already be fine, so don't abort the install.
+  # The drop-in is root-only (0600, may embed proxy credentials), so even the
+  # unchanged-check needs sudo. Without sudo this is best-effort: Docker may
+  # already be fine, so don't abort the install.
   if ! authorize_sudo; then
     rm -f "$tmp"
     warn "No sudo available; not configuring the Docker daemon's proxy. If image
@@ -198,6 +165,20 @@ will be restarted (those with a --restart policy come back automatically)."
   sudo systemctl restart docker 2>/dev/null || true
 }
 
+# docker_apt_distro — prints the distro whose Docker apt repo applies (ubuntu
+# or debian), or nothing. Ubuntu derivatives (Mint, Pop!_OS) qualify through
+# the UBUNTU_CODENAME the repo setup reads.
+docker_apt_distro() {
+  local os_release="${HARNESS_OS_RELEASE_FILE:-/etc/os-release}"
+  if [[ ! -r "$os_release" ]]; then return 0; fi
+  # shellcheck disable=SC1090
+  ( . "$os_release"
+    case "${ID:-}" in
+      ubuntu | debian) printf '%s' "$ID" ;;
+      *) if [[ " ${ID_LIKE:-} " == *" ubuntu "* && -n "${UBUNTU_CODENAME:-}" ]]; then printf ubuntu; fi ;;
+    esac )
+}
+
 ensure_docker() {
   ensure_docker_daemon_proxy
 
@@ -208,14 +189,11 @@ ensure_docker() {
   if ! command_exists docker; then
     info "Docker is not installed."
     local distro_id=""
-    if command_exists apt-get && [[ -r /etc/os-release ]]; then
-      # Read the target host's distro metadata, not the runner's.
-      # shellcheck disable=SC1091
-      distro_id="$(. /etc/os-release && printf '%s' "$ID")"
-    fi
+    if command_exists apt-get; then distro_id="$(docker_apt_distro)"; fi
     case "$distro_id" in
       ubuntu | debian) install_docker_via_apt_repo "$distro_id" ;;
-      *) install_docker_via_convenience_script ;;
+      *) error "Docker is not installed, and this installer can install it only on Ubuntu, Debian or an Ubuntu-based distribution.
+Install Docker yourself, then re-run." ;;
     esac
   fi
 
@@ -239,26 +217,20 @@ grant it only on trusted single-user machines."
   fi
 
   docker info >/dev/null 2>&1 && return 0
-  # Not reachable yet -- could be stale group credentials in *this* process
-  # (just added above, or added by something else before this run started)
-  # or a genuine problem. ensure_docker_group_active() (called right after
-  # this by every top-level entry point) tells those apart and self-heals
-  # the former by re-exec'ing under the new group; a real problem still
-  # surfaces as this same error on that retry.
+  # Not reachable yet: either stale group credentials in this process, or a
+  # real problem. ensure_docker_group_active (called next by every entry point)
+  # tells them apart and re-execs under the new group for the former; a real
+  # problem surfaces as this same error on the retry.
   return 2
 }
 
 # ensure_docker_group_active script_path [args...] -- call right after
-# ensure_docker from every top-level entry point (startup.sh, scripts/
-# install.sh), passing that *script's own* $0 and original "$@". If Docker
-# still isn't reachable specifically because this process's group
-# credentials predate a docker-group membership the system already granted
-# (just now, or earlier), restarts script_path under the new group so it's
-# active immediately -- no new terminal/login session needed. A genuine
-# Docker problem (daemon down, not installed, etc.) is left alone; the
-# caller's own post-call `docker info` check still reports it. Guarded by
-# HARNESS_DOCKER_GROUP_REEXEC_DONE against re-exec looping if that turns
-# out to be the real cause instead.
+# ensure_docker from every entry point (startup.sh, scripts/install.sh) with
+# that script's own $0 and original "$@". If Docker is unreachable only because
+# this process's group credentials predate a docker-group membership already
+# granted, restarts script_path under the new group, with no new login needed.
+# A genuine Docker problem is left to the caller's own `docker info` check.
+# HARNESS_DOCKER_GROUP_REEXEC_DONE prevents a re-exec loop.
 ensure_docker_group_active() {
   [[ -z "${SKIP_DOCKER:-}" ]] || return 0
   local script_path="$1"
@@ -276,14 +248,10 @@ instead of requiring a new terminal…"
   if command_exists sg; then
     HARNESS_DOCKER_GROUP_REEXEC_DONE=1 exec sg docker -c "$(printf '%q ' bash "$script_path" "$@")"
   fi
-  # sg isn't guaranteed to be installed (confirmed missing on a real Ubuntu
-  # test host, despite usermod/sudo -- same shadow-utils family -- being
-  # present) -- sudo -u <self> re-initializes this user's full
-  # supplementary-group list from /etc/group (via PAM/initgroups), the
-  # same refresh a brand new login session would do, without sg/newgrp. -E
-  # is needed since sudo resets the environment by default; this installer
-  # already requires unrestricted sudo throughout (apt-get, usermod), so a
-  # policy blocking -E specifically would be unusual.
+  # sg may be missing (even where usermod/sudo are present). `sudo -u <self>`
+  # re-initializes the supplementary groups from /etc/group like a new login.
+  # -E is needed because sudo resets the environment; a policy blocking -E
+  # would be unusual, since this installer already needs unrestricted sudo.
   if command_exists sudo; then
     # sudo's secure_path would otherwise replace PATH, losing nvm/~/.local/bin
     # entries; re-pass it explicitly through env.
@@ -296,59 +264,58 @@ and neither 'sg' nor 'sudo' are available here to refresh it automatically."
   exit 2
 }
 
-# Prints the --device args for Intel-vendor render nodes only (never card
-# nodes -- containers only need render access, and passing card nodes would
-# grant more than the documented workload requires). Cross-references
-# /sys/class/drm's PCI vendor to avoid handing a container another GPU
-# vendor's render node.
-intel_gpu_docker_device_args() {
-  local drm_dir vendor render_num node
+# Prints the Intel-vendor render nodes, one per line (never card nodes:
+# containers need only render access). Cross-references /sys/class/drm's PCI
+# vendor so another vendor's render node is never passed to a container.
+intel_render_nodes() {
+  local drm_dir vendor node
   for drm_dir in /sys/class/drm/renderD*; do
     [[ -e "${drm_dir}/device/vendor" ]] || continue
     vendor="$(cat "${drm_dir}/device/vendor" 2>/dev/null || true)"
     [[ "$vendor" == "0x${INTEL_PCI_VENDOR_ID}" ]] || continue
-    render_num="${drm_dir##*/renderD}"
-    node="/dev/dri/renderD${render_num}"
+    node="/dev/dri/renderD${drm_dir##*/renderD}"
     [[ -e "$node" ]] || continue
-    printf ' --device=%s' "$node"
+    printf '%s\n' "$node"
   done
 }
 
+# Prints the --device args for the Intel render nodes.
+intel_gpu_docker_device_args() {
+  local node
+  while IFS= read -r node; do
+    printf ' --device=%s' "$node"
+  done < <(intel_render_nodes)
+}
+
 # Prints --group-add=<gid> for each Intel render node's owning group
-# (deduplicated), to pair with intel_gpu_docker_device_args's --device args.
-# --device alone only grants the container the device *node*; the kernel
-# still enforces that node's own owner/group permission bits (typically
-# root:render, mode 660) against whatever uid/gid the container process
-# actually runs as. OVMS's own docs (accelerators.md, "Using AI
-# Accelerators") document --group-add=$(stat -c '%g' /dev/dri/render* | head
-# -n 1) as a required *additional* flag alongside --device for GPU-targeted
-# containers -- without it, a container running as the image's own fixed
-# user (e.g. the published openvino/model_server image's uid 5000 'ovms'
-# user, which has no reason to share the host's render GID) gets a
-# permission-denied opening the render node even though --device correctly
-# attached it.
+# (deduplicated), to pair with intel_gpu_docker_device_args. --device grants
+# only the node; the kernel still checks its group bits (typically root:render,
+# 660) against the container's uid/gid. OVMS's docs require --group-add too:
+# the image's fixed uid 5000 does not share the host's render GID.
 intel_gpu_docker_group_add_args() {
-  local drm_dir vendor render_num node gid seen=" "
-  for drm_dir in /sys/class/drm/renderD*; do
-    [[ -e "${drm_dir}/device/vendor" ]] || continue
-    vendor="$(cat "${drm_dir}/device/vendor" 2>/dev/null || true)"
-    [[ "$vendor" == "0x${INTEL_PCI_VENDOR_ID}" ]] || continue
-    render_num="${drm_dir##*/renderD}"
-    node="/dev/dri/renderD${render_num}"
-    [[ -e "$node" ]] || continue
+  local node gid seen=" "
+  while IFS= read -r node; do
     gid="$(stat -c '%g' "$node" 2>/dev/null || true)"
     [[ -n "$gid" ]] || continue
     case "$seen" in *" ${gid} "*) continue ;; esac
     seen="${seen}${gid} "
     printf ' --group-add=%s' "$gid"
-  done
+  done < <(intel_render_nodes)
 }
 
-# docker_proxy_env_args_into arr_name — appends -e KEY=VALUE docker args for
+# docker_container_exists NAME -- exits the installer, rather than reporting
+# the container as absent, when Docker cannot be queried (denied, daemon down).
+docker_container_exists() {
+  local names
+  names="$(docker container ls -a --format '{{.Names}}')" \
+    || error "Cannot inspect Docker containers (is the daemon running, and are you in the docker group?)."
+  grep -Fxq -- "$1" <<<"$names"
+}
+
+# docker_proxy_env_args_into arr_name -- appends -e KEY=VALUE docker args for
 # any set proxy env var to the named array (nameref). Docker does not forward
-# the host's proxy environment into containers automatically, so without this
-# an OVMS/Inference Router container behind a corporate proxy can't reach the
-# network even though the host process that started it can.
+# the host's proxy environment into containers, so without this an OVMS/Router
+# container behind a proxy can't reach the network.
 docker_proxy_env_args_into() {
   local -n _docker_proxy_target="$1"
   local var

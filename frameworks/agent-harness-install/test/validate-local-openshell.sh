@@ -60,6 +60,9 @@ validate_local() {
   bash -n install.sh
   bash -n uninstall.sh
   bash test/openshell-test.sh | tee "$report_dir/offline.tap"
+  bash test/managed-inference-test.sh | tee "$report_dir/managed-inference.tap"
+  bash test/model-lifecycle-test.sh | tee "$report_dir/model-lifecycle.tap"
+  node --test --test-reporter=tap test/model-defaults-test.mjs | tee "$report_dir/model-defaults.tap"
   node --test --test-reporter=tap test/tap-summary-test.mjs | tee "$report_dir/reporting.tap"
 
   printf '\nStage 2: inspect shared environment\n'

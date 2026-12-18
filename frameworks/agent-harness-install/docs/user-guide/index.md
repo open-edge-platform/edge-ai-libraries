@@ -102,7 +102,7 @@ for prerequisites and limitations.
 `./install.sh observability enable|disable|show` manages telemetry for the
 Inference Router and Hermes harness. `enable` takes the collection and storage
 options (`--backend`, `--endpoint`, `--content`); `disable` can delete collected
-data (`--clean`) or keep the managed Jaeger (`--keep-jaeger`); `show` prints a
+data (`--clean`); `show` prints a
 CLI summary, with Jaeger providing the full trace view. The Router persists
 request counters and latencies to a JSONL file and serves them on `/v1/metrics`.
 Hermes records per-turn traces through the `hermes-otel` plugin in a local

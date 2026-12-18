@@ -149,7 +149,7 @@ jobs:
         working-directory: frameworks/agent-harness-install
         run: |
           set -euo pipefail
-          HARNESS_TEST_SKIP_NESTED=1 bash test/openshell-test.sh | tee "$RUNNER_TEMP/openshell-offline/core.tap"
+          bash test/openshell-test.sh | tee "$RUNNER_TEMP/openshell-offline/core.tap"
       - name: Managed inference regression
         id: inference
         if: ${{ !cancelled() && steps.syntax.outcome == 'success' }}

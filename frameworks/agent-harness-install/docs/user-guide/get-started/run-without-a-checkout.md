@@ -19,17 +19,15 @@ curl -fsSL https://raw.githubusercontent.com/<you>/<your-fork>/main/install.sh |
 `HARNESS_INSTALL_REPO` has no default — this installer refuses to guess
 which repo to clone. `HARNESS_INSTALL_REF` is also required in this mode —
 this installer refuses to silently run whatever `main` currently contains.
-If `HARNESS_INSTALL_REPO` is a monorepo where this installer lives under a
-subdirectory (rather than at the repo root), set `HARNESS_INSTALL_SUBDIR` to
-that path.
+If `HARNESS_INSTALL_REPO` holds this installer in a directory other than the
+repo root or `frameworks/agent-harness-install` (for example, a fork that
+moved it), set `HARNESS_INSTALL_SUBDIR` to that path.
 
-For this repo specifically (a monorepo, so `HARNESS_INSTALL_SUBDIR` is set),
-with no local clone:
+For this repo specifically, with no local clone:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/main/frameworks/agent-harness-install/install.sh \
   | HARNESS_INSTALL_REPO=https://github.com/open-edge-platform/edge-ai-libraries.git \
-    HARNESS_INSTALL_SUBDIR=frameworks/agent-harness-install \
     HARNESS_INSTALL_REF=v1.0.0 bash
 ```
 
@@ -39,7 +37,6 @@ already consumed by the pipe:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/main/frameworks/agent-harness-install/install.sh \
   | HARNESS_INSTALL_REPO=https://github.com/open-edge-platform/edge-ai-libraries.git \
-    HARNESS_INSTALL_SUBDIR=frameworks/agent-harness-install \
     HARNESS_INSTALL_REF=v1.0.0 \
     bash -s -- --harness openclaw --non-interactive
 ```

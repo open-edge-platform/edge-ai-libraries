@@ -58,7 +58,7 @@ sandbox defaults do not change host-mode model selection. See the
 [sandbox setup and policy boundaries](./docs/user-guide/agentic-ai-security/agent-sandboxing.md#getting-started)
 for prerequisites and limitations.
 
-For fresh and reused `hf-snapshot` models, the installer adds the tokenizer's
+For fresh and reused OpenVINO snapshot models, the installer adds the tokenizer's
 EOS token to `generation_config.json` when missing, preserving existing stop
 IDs. For Qwen3.5 this prevents generation from continuing past `<|im_end|>` into
 invented conversation turns. If repairing an already running deployment, restart
@@ -70,7 +70,7 @@ configuration; reconnecting the TUI alone does not reload model settings.
 `./install.sh observability enable|disable|show` manages telemetry for the
 Inference Router and the installed harness (Hermes or OpenClaw). `enable` takes the collection and storage
 options (`--backend`, `--endpoint`, `--content`); `disable` can delete collected
-data (`--clean`) or keep the managed Jaeger (`--keep-jaeger`); `show` prints a
+data (`--clean`); `show` prints a
 CLI summary, with Jaeger providing the full trace view. The Router persists
 request counters and latencies to a JSONL file and serves them on `/v1/metrics`.
 Each agent records per-turn traces through its own OpenTelemetry exporter (the
@@ -138,11 +138,9 @@ Intel Core Ultra iGPU / Arc (CRI) hardware (CPU fallback otherwise). No
 fixed appliance concept, no CDI (Intel render nodes pass through directly
 via `--device`). Downloaded third-party scripts are fetched over HTTPS only and
 verified against a SHA-256 (`scripts/lib/verify.sh`). The Hermes and dcode
-installers are fetched from pinned upstream commits with built-in digests;
-where the vendor publishes none (Docker's convenience script) the installer
-refuses to run the download unless you pin a digest or explicitly opt out.
-Source builds (the Inference Router, opt-in) and the Model Download script are pinned
-to full commit SHAs. The standalone-fetch
+installers are fetched from pinned upstream commits with built-in digests.
+The Model Download script is pinned
+to a full commit SHA. The standalone-fetch
 bootstrap requires an explicit `HARNESS_INSTALL_REF` (a tag or commit) —
 see [Running Without a Checkout](./docs/user-guide/get-started/run-without-a-checkout.md).
 Uninstall is a plain bash script.

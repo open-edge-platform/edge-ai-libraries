@@ -4,7 +4,7 @@
 # agent-harness-install -- prerequisite setup. Installs/verifies the host
 # tooling ./install.sh depends on but does not bootstrap itself: Docker,
 # Node.js/npm (via nvm, needed by the openclaw agent), and Python 3 (venv +
-# PyYAML, needed by the hf-snapshot/export-model-py OVMS exporters and
+# PyYAML, needed by the Model Download script and
 # test/full-flow-test.sh). Run this once per host before ./install.sh; safe
 # to re-run -- every check is idempotent and skips what's already present.
 set -euo pipefail
@@ -73,8 +73,6 @@ usage() {
 
   Environment:
     NON_INTERACTIVE=1, SKIP_BASE=1, SKIP_DOCKER=1, SKIP_NODEJS=1, SKIP_PYTHON=1
-    DOCKER_INSTALL_SHA256            Pin get.docker.com's expected SHA-256 (non-apt hosts only; required unless DOCKER_ALLOW_UNVERIFIED_INSTALL=1)
-    DOCKER_ALLOW_UNVERIFIED_INSTALL  Run the Docker convenience script without a pinned checksum (not recommended)
     HTTP_PROXY, HTTPS_PROXY, NO_PROXY  (either case) Also configures the
                                    Docker daemon's own proxy so it can pull
                                    images through it

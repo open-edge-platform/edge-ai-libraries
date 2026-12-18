@@ -48,6 +48,23 @@ ensure_nvm_loaded() {
   return 0
 }
 
+# ensure_node_on_path -- puts a supported Node on PATH for the Node-based JSON
+# helpers. nvm's PATH change from startup.sh's subprocess is not inherited, so
+# load nvm and select the pinned version when the Node on PATH is missing or
+# unsupported. nvm.sh is not `set -u` safe.
+ensure_node_on_path() {
+  local nounset_was_on=0
+  [[ $- == *u* ]] && nounset_was_on=1
+  set +u
+  ensure_nvm_loaded
+  if ! node_meets_requirements && command -v nvm >/dev/null 2>&1; then
+    nvm use "$HARNESS_NODE_VERSION" --silent 2>/dev/null \
+      || nvm use default --silent 2>/dev/null || true
+  fi
+  [[ "$nounset_was_on" == 0 ]] || set -u
+  return 0
+}
+
 # A system-package Node (e.g. apt) commonly puts npm's global prefix under
 # /usr, which a non-root user can't write to — `npm install -g` then fails
 # with EACCES even though the Node version itself is fine. Checking the

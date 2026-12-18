@@ -57,3 +57,7 @@ spin() {
 }
 
 command_exists() { command -v "$1" &>/dev/null; }
+
+# escape_dq_string TEXT -- backslash-escapes \ and " so TEXT can sit inside a
+# double-quoted JSON, TOML or YAML string literal.
+escape_dq_string() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }

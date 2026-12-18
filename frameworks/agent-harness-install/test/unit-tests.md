@@ -28,22 +28,24 @@ and clean them up; no sudo or real deployment is needed.
 ```bash
 set -o pipefail
 bash test/openshell-test.sh | tee openshell-offline.tap
+bash test/managed-inference-test.sh | tee managed-inference.tap
+bash test/model-lifecycle-test.sh | tee model-lifecycle.tap
+node --test --test-reporter=tap test/model-defaults-test.mjs | tee model-defaults.tap
 bash test/installer-runtime-test.sh | tee installer-runtime.tap
 ```
 
-The outer suite currently reports 80 cases. Three are wrapper cases that run
-the managed-inference, lifecycle and model-default suites below. Their case
-counts must not be added to the outer count as independent top-level results.
+The core suite reports 77 cases. Each suite is a separate run with its own
+TAP report; no suite runs another.
 
 ### Run a focused suite
 
 | Scope | Command | Current cases |
 |---|---|---|
-| Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 80, including three nested-suite wrappers |
-| Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
-| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
-| Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
+| Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 43; see [runtime behavior coverage](README.md#installer-runtime-regression) |
+| Startup, runtime, profiles, boundaries and removal | `bash test/openshell-test.sh` | 77 |
+| Model selection and managed inference | `bash test/managed-inference-test.sh` | 34 |
+| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 41 |
+| Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 62 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
 The Bash runners execute their registered cases in order; they do not currently
@@ -63,11 +65,10 @@ this catalogue as a permanent pass report.
 
 Both relevant PRs and relevant pushes to `main` run the same offline coverage in
 the [quality-gates workflow](../../../.github/workflows/agent-harness-openshell.yml).
-CI separates the suites into named steps and TAP artifacts rather than invoking
-the nested wrappers: `HARNESS_TEST_SKIP_NESTED=1 bash test/openshell-test.sh`
-runs the 77 direct cases; the other five suites run once in their own steps.
-The all-in-one local command still runs 80 outer registrations as documented
-above. CI additionally runs the reporting-helper tests described below.
+CI runs each suite in its own named step with its own TAP artifact:
+`bash test/openshell-test.sh` runs the 77 core cases and the other five suites
+run once in their own steps. CI additionally runs the reporting-helper tests
+described below.
 CI triggers, syntax checks and prepared-runner instructions are described in
 the [test README](README.md).
 
@@ -135,7 +136,6 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `startup_blocked_temp` | Temp-directory creation failure | Fail before Node starts rather than continue without usable temporary storage. |
 | `startup_permissions_failure` | Temp-directory permission failure | Fail before Node starts when private permissions cannot be established. |
 | `dcode_startup` | Deep Agents Code startup | Configure and persist its provider model; verify Qwen request overrides are scoped to that model. |
-| `legacy_model_readiness` | Existing sandbox without model marker | Verify each agent can use its native persisted config as a readiness signal when upgrading an image created before `.harness-model.json`. |
 | Hermes config changes are staged and atomically published | Hermes startup | Keep the installed dependency home stable, publish staged YAML before defaults/readiness metadata, and preserve owner-only config permissions. |
 | `runtime_default` | Non-interactive runtime omitted | Keep host as the default. |
 | `runtime_supported host openclaw` | Explicit host runtime | Continue accepting the existing host deployment mode. |
@@ -201,14 +201,6 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `policy_paths` | Agent policy selection | Select the base policy for OpenClaw and the interactive policy for Hermes and Deep Agents Code. |
 | sandbox policy docs cover static and live updates | Policy customization documentation | Check static installation, live network updates, full-policy replacement, startup-only filesystem semantics and upstream references. |
 
-The remaining three outer registrations invoke entire suites:
-
-| Registration | Objective |
-|---|---|
-| managed Qwen inference regression suite | Propagate the result of the managed-inference suite into the offline gate. |
-| model switch and complete uninstall regression suite | Propagate the result of the lifecycle/CLI suite into the offline gate. |
-| Qwen local-model defaults regression suite | Propagate the result of the Node model-default suite into the offline gate, including reported skips. |
-
 ## Model selection and managed inference
 
 Source and execution: [managed-inference-test.sh](managed-inference-test.sh),
@@ -217,10 +209,9 @@ are fixture-driven, not live OVMS or GPU tests.
 
 | Case reference | Test case | Objective / expected result |
 |---|---|---|
-| `default_model` | Fresh OpenShell defaults | Select Qwen and the snapshot exporter without creating state during selection. |
+| `default_model` | Fresh OpenShell defaults | Select Qwen and the OpenVINO hub without creating state during selection. |
 | `host_model` | Host model selection | Preserve the requirement for an explicit/reusable model rather than add a host fallback. |
 | `explicit_model` | Explicit model | Leave the requested model unchanged. |
-| `explicit_exporter` | Explicit exporter | Leave the requested exporter unchanged. |
 | `explicit_hub` | Non-default hub | Do not assign an incompatible Qwen fallback. |
 | `external_model` | External endpoint | Do not assign the fresh managed Qwen fallback. |
 | `registered_model` | Existing OVMS registry | Do not silently replace an existing model. |
@@ -235,21 +226,23 @@ are fixture-driven, not live OVMS or GPU tests.
 | `docker_unavailable` | Docker discovery failure | Do not mistake a command failure for a fresh host. |
 | `invalid_route` | Route mismatch | Fail without provisioning or persisting an incorrect model. |
 | `lan_provisioning` | LAN publication | Fail before provisioning against an exposed endpoint. |
-| `skip_lan_prompt` | OpenShell setup interaction | Skip the host-only LAN-publication prompt. |
+| `bind_host_resolution` | Bind host | Default to loopback, derive the URL host from `HARNESS_BIND_HOST` (`0.0.0.0` and `[::]` become loopback, a bracketed IPv6 address is kept) and ignore the removed `HARNESS_ADVERTISED_HOST`. |
 | `backend_response ready` | Valid managed backend | Accept the exact ready model with private networking and loopback publication. |
 | `backend_response lan` | Exposed OVMS | Reject managed OVMS LAN publication. |
 | `backend_response network` | Backend-network mismatch | Reject incompatible IR/OVMS networking. |
 | `backend_response unready` | Model not ready | Reject an unready managed model. |
 | `router_proxy` | Proxy bypass lists | Preserve both bypass lists and add the managed backend hostname. |
 | `cached_snapshot` | Cached snapshot registration | Repair missing tokenizer EOS while preserving existing stop IDs and unrelated configuration; remain idempotent and write the managed IR route. |
-| `snapshot_download cpu` | CPU graph-generation path | Invoke native OVMS graph generation and repair tokenizer EOS before registration. |
-| `snapshot_download gpu` | GPU graph-generation path | Invoke the GPU graph-generation path and repair tokenizer EOS before registration. |
+| `snapshot_download cpu` | CPU graph-generation path | Download the Qwen snapshot through Model Download, invoke native OVMS graph generation for CPU and repair tokenizer EOS before registration. |
+| `snapshot_download gpu` | GPU graph-generation path | Same flow with the GPU device and render-node flags. |
 | `snapshot_download failure` | Graph generation fails | Retain downloaded weights and report failure. |
 | `snapshot_download no-graph` | Success without graph output | Reject incomplete graph generation despite a successful command exit. |
+| `cached_source` | Cached model checks | Reject a different model id under the same directory name, regenerate the graph when the target device changes, and ignore tokenizer-only leftovers as weights. |
+| `ir_source_build_removed` | Removed Router build switch | Reject `HARNESS_IR_BUILD_FROM_SOURCE=1` before any install step, and explain a missing locally built `:local` image instead of trying to pull it. |
 | `cli_install` | Full installation CLI | Provision inference before the sandbox and reuse it on rerun. |
 | `cli_inference` | Inference-only CLI | Apply the Qwen default without installing an agent. |
 | `cli_mismatch` | Selected-model readiness failure | Retain pending-transition information when validation fails. |
-| `cli_host` | Host CLI compatibility | Preserve the original host installation flow and exporter. |
+| `cli_host` | Host CLI compatibility | Preserve the original host installation flow. |
 
 ## Model lifecycle, cleanup and CLI locking
 
@@ -261,9 +254,10 @@ real sandbox operations.
 | Case reference | Test case | Objective / expected result |
 |---|---|---|
 | `switch_both` | Coordinated model switch | Update/restart the agent fixtures and preserve token/history data; not a live cross-agent switch. |
-| `source_roundtrip` | Source selection persistence | Preserve hub, exporter, revisions and conversion configuration across reruns. |
+| `source_roundtrip` | Source selection persistence | Preserve hub, revision and conversion configuration across reruns. |
 | `delayed_startup` | Sandbox Ready before agent startup | Wait for model readback instead of treating sandbox readiness as application readiness. |
 | `select_served_model` | Managed serving selection | Register only the new serving model while retaining previous cached weights. |
+| `remove_model_rejects_empty_base_path` | Hand-edited `base_path` of `.` | Refuse removal so the models directory is not deleted. |
 | `qwen_alias` | Bare Qwen name | Resolve the alias to the preconfigured OpenVINO source. |
 | `external_model_id_is_preserved` | External model ID | Preserve the identifier verbatim. |
 | `ir_port_change_is_rejected_before_backend_update` | Port change with active sandbox | Reject before modifying shared inference. |
@@ -286,9 +280,8 @@ real sandbox operations.
 | `runtime_global_resource_check provider` (paginated) | Incomplete global list | Block removal when another page exists. |
 | `runtime_global_resource_check sandbox` (malformed) | Invalid global JSON | Block removal on malformed discovery output. |
 | `runtime_global_resource_check provider` (invalid schema) | Invalid global list shape | Block removal instead of treating an invalid list as empty. |
-| `runtime_purge_failure` (receipt registration) | Package purge fails | Retain the ownership receipt needed for retry. |
+| `runtime_purge_failure` | Package purge fails after gateway stop | Retain the ownership receipt needed for retry and restore the gateway. |
 | `runtime_sudo_authorization_failure` | Missing sudo authorization | Fail before stopping the owned gateway. |
-| `runtime_purge_failure` (restoration registration) | Package purge fails after gateway stop | Attempt to restore the gateway. This registration runs the same fixture as the receipt case. |
 | `runtime_purge_and_restore_failure` | Gateway restoration also fails | Report the manual recovery required. |
 | `owned_service_retry` | Owned gateway startup interrupted | Retry service startup during installer reruns. |
 | `register_owned_gateway` | Fresh gateway registration | Register local package TLS with the CLI. |
@@ -297,6 +290,7 @@ real sandbox operations.
 | `no_profiles_without_node` | Host-only cleanup | Do not require Node to inspect absent sandbox profiles. |
 | `deployment_lock_serializes_mutations` | Concurrent deployment changes | Serialize mutations with a lock outside the removable state root. |
 | `status_and_connect_skip_deployment_lock` | Read/connect dispatch | Bypass deployment locking and prerequisite setup. |
+| `misplaced_flags_fail_before_lock` | Removed flag after a subcommand, stray argument, `--bind-host` misuse (missing value, a following flag as value, hostname, unbracketed IPv6) | Fail with "Unknown option"/"Unexpected argument"/"Invalid bind host" before the deployment lock or prerequisite setup, instead of silently ignoring the flag. |
 | `missing_option_values_fail_promptly` | Missing CLI values | Fail within the timeout with intended diagnostics rather than hang. |
 | `connect_works_while_deployment_is_locked` | Connections during mutation | Connect to different agent fixtures while another process holds the deployment lock. |
 | `group_refresh_precedes_deployment_lock` | Docker-group reexecution | Preserve arguments and refresh permissions before lock acquisition; verify the replacement mutation holds the lock. |
@@ -312,7 +306,7 @@ exports spans, or that Jaeger displays them; those need a live deployment.
 [metrics-cli-test.sh](metrics-cli-test.sh) (`bash test/metrics-cli-test.sh`, 9
 cases; its own CI step) additionally runs the real `./install.sh observability ...` entry point as a
 subprocess against stateful fake `docker`, `hermes`, `flock` and `curl`
-executables: the enable/disable round trip, `--keep-jaeger`, a foreign Jaeger
+executables: the enable/disable round trip, rejection of `--keep-jaeger`, a foreign Jaeger
 container, an unreachable Docker daemon, an already-disabled plugin, the
 combined disable ordering, rejection of unsafe input, and `--help` running
 no command. It checks exit
@@ -328,6 +322,7 @@ codes and resulting state, not real containers.
 | `router_rewrite_keeps_blocks_after_telemetry` | Blocks after `telemetry:` | Preserve configuration that follows the telemetry block. |
 | `harness_enable_disable` | Hermes plugin lifecycle | Install and enable the plugin, write the managed config and state, then disable and remove the config. |
 | `harness_managed_jaeger` | Managed Jaeger | Start, reuse and remove the loopback-only container when no `--endpoint` is given. |
+| `legacy_kept_jaeger_is_removed_on_disable` | Upgrade from `--keep-jaeger` | Remove a Jaeger recorded as kept by the removed flag on the next disable and clear the record. |
 | `harness_refuses_foreign_config` | Unmanaged `hermes_otel.yaml` | Refuse to overwrite a file this installer did not write. |
 | `jaeger_port_mismatch_is_rejected` | Existing Jaeger with other ports | Fail instead of reusing a container that is not published on exactly the two configured loopback ports (wildcard, IPv6-any, wrong or extra ports). |
 | `openclaw_enable_disable` | OpenClaw lifecycle (stub CLI) | Install the plugin once, merge the `diagnostics` config pointing at the receiver with content capture on, start the receiver; disable turns the exporter and plugin off and stops the receiver; a later enable re-enables the installed plugin without a second install. |
@@ -362,11 +357,9 @@ codes and resulting state, not real containers.
 | `enable_keeps_saved_harness_settings` | Re-running `enable` | Keep saved backend, endpoint and content unless named again. |
 | `foreign_config_fails_before_side_effects` | Foreign config ordering | Fail before starting Jaeger or touching the plugin. |
 | `managed_config_removal_is_marker_gated` | Config removal | Remove only a file that carries the installer's marker. |
-| `parse_disable_options` | `disable` options | Accept `--clean` and `--keep-jaeger`; reject misuse and conflicts. |
+| `parse_disable_options` | `disable` options | Accept `--clean`; reject misuse and unknown options such as the removed `--keep-jaeger`. |
 | `router_disable_clean_is_opt_in` | Disable keeps data | Keep the JSONL unless `--clean`, restrict a kept file to mode 600, reopen it on enable and never follow a symlink. |
 | `harness_disable_clean_empties_store` | Hermes local store | Empty the SQLite store in place and summarise it, with control characters removed. Skipped without `python3`. |
-| `harness_keep_jaeger_on_disable` | `--keep-jaeger` | Leave the container running (recorded as kept, not active) until a later disable. |
-| `kept_jaeger_survives_a_later_enable` | Kept Jaeger and a later enable | Not remove it unless the user switches away from Jaeger after reusing it. |
 | `clean_failures_are_reported` | Failed `--clean` | Report the failure instead of claiming the data was cleaned. |
 | `content_capture_warns_for_remote_endpoints` | Content capture and endpoint | Warn only when prompt text would leave this machine. |
 | `router_summary_lists_providers` | `show` output | Print totals and a per provider/model breakdown with control characters removed. |

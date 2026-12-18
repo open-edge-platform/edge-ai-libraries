@@ -46,7 +46,7 @@ usage() {
   ${C_BOLD}agent-harness-install — Uninstall${C_RESET}
 
   Usage:
-    ./uninstall.sh [--yes] [--delete-models] [--keep-agent-data] [--harness <name>]
+    ./uninstall.sh [--yes] [--keep-models] [--keep-agent-data] [--harness <name>]
 
   Removes the Inference Router and OpenVINO Model
   Server containers, the installed agent (its package, e.g. "npm uninstall
@@ -62,8 +62,7 @@ usage() {
 
   Options:
     --yes               Skip the confirmation prompt
-    --delete-models     Delete exported models (default; retained for compatibility)
-    --keep-models       Explicitly retain downloaded/exported models
+    --keep-models       Retain downloaded/exported models (deleted by default)
     --keep-agent-data   Keep Hermes's ~/.hermes or dcode's ~/.deepagents data directory (sets KEEP_AGENT_DATA=1)
     --harness <name>     Agent to remove (default: HARNESS_AGENT, else the agent recorded at install time, else openclaw)
     --runtime <host|openshell>  Remove the complete installer-owned deployment and data
@@ -78,16 +77,8 @@ confirm_uninstall() {
   [[ -n "$ASSUME_YES" ]] && return 0
   local prompt answer=""
   prompt="  This removes all owned sandboxes/chat/workspace data, inference, models, owned OpenShell CLI/gateway, ${target}, and $(harness_state_root). Continue? [y/N]: "
-  if [[ -t 0 ]]; then
-    printf '%s' "$prompt"
-    IFS= read -r answer || answer=""
-  elif { exec 3</dev/tty; } 2>/dev/null; then
-    printf '%s' "$prompt"
-    IFS= read -r answer <&3 || answer=""
-    exec 3<&-
-  else
-    error "Uninstall confirmation requires a TTY. Re-run in a terminal, or pass --yes."
-  fi
+  prompt_tty "$prompt" answer \
+    || error "Uninstall confirmation requires a TTY. Re-run in a terminal, or pass --yes."
   case "$(printf '%s' "$answer" | tr '[:upper:]' '[:lower:]')" in
     y | yes) return 0 ;;
     *) error "Uninstall cancelled." ;;
@@ -111,7 +102,7 @@ assert_models_dir_safe() {
 }
 
 # Clears the state directory's own files/locks, but keeps the models dir (and
-# any entry that contains it) unless --delete-models already removed it.
+# any entry that contains it) when --keep-models is given.
 remove_state_dir() {
   local state_root models_dir entry
   state_root="$(harness_state_root)"
@@ -140,7 +131,6 @@ main() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --yes) ASSUME_YES=1 ;;
-      --delete-models) DELETE_MODELS=1 ;;
       --keep-models) DELETE_MODELS="" ;;
       --sandbox-only) SANDBOX_ONLY=1 ;;
       --keep-agent-data) KEEP_AGENT_DATA=1 ;;
@@ -150,7 +140,6 @@ main() {
       --runtime)
         [[ -n "${2:-}" ]] || error "--runtime requires host or openshell."
         HARNESS_RUNTIME="$2"; shift ;;
-      --agent) usage; error "--agent was renamed to --harness." ;;
       --help | -h) usage; exit 0 ;;
       *) usage; error "Unknown option: $1" ;;
     esac
@@ -171,9 +160,7 @@ main() {
     fi
     validate_runtime
     [[ -z "$KEEP_AGENT_DATA" ]] || error "--keep-agent-data cannot preserve sandbox home/workspace; back up before uninstall."
-    set +u
-    ensure_nvm_loaded
-    set -u
+    ensure_node_on_path
     command_exists node || error "Node.js is required to validate sandbox ownership."
     if [[ -z "$ASSUME_YES" ]]; then
       error "Sandbox removal deletes its native home/workspace. Back up needed data, then pass --yes."
@@ -220,8 +207,11 @@ main() {
     remove_deployment_network
     ok "OpenVINO Model Server removed"
   else
-    info "Skipping OpenVINO Model Server removal (this install routed to an external
-endpoint; this installer never started one)."
+    info "Skipping OpenVINO Model Server removal (this installer did not start one:
+the install routed to an external endpoint, or never reached the backend)."
+    if command_exists docker && docker inspect "$HARNESS_OVMS_CONTAINER" >/dev/null 2>&1; then
+      warn "Container ${HARNESS_OVMS_CONTAINER} exists but is not recorded as installer-managed; if it is yours, remove it with: docker rm -f ${HARNESS_OVMS_CONTAINER}"
+    fi
   fi
 
   # Only OpenClaw gets an installer-made shim; dcode and Hermes ship their own links.
@@ -264,10 +254,7 @@ remove_all_openshell_agents() {
 }
 
 remove_deployment_container() {
-  local names
-  names="$(docker container ls -a --format '{{.Names}}')" \
-    || error "Cannot inspect Docker containers; refusing to discard deployment state."
-  if grep -Fxq "$1" <<<"$names"; then
+  if docker_container_exists "$1"; then
     docker rm -f "$1" || error "Could not remove container $1; state retained for retry."
   fi
 }

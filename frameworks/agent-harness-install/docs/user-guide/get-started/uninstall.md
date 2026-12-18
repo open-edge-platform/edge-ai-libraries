@@ -34,8 +34,7 @@ instead.
 
 Model deletion is the default in both runtime modes. To retain model downloads
 during full uninstall, add `--keep-models`. Other installer state is removed;
-the models and their parent state directory remain. `--delete-models` is still
-accepted for compatibility and explicitly selects the default deletion behavior.
+the models and their parent state directory remain.
 
 For deliberately scoped removal without removing shared inference/OpenShell:
 
@@ -57,7 +56,7 @@ port-forwarding commands. Stop those processes separately after uninstall.
 
 ```bash
 ./uninstall.sh                  # prompts, deletes downloaded models by default
-./uninstall.sh --yes --delete-models --harness openclaw
+./uninstall.sh --yes --harness openclaw
 ./uninstall.sh --yes --keep-models   # explicitly retain downloaded models
 ./uninstall.sh --yes --keep-agent-data --harness hermes   # keep ~/.hermes (sessions, memories, skills)
 ./uninstall.sh --harness hermes --keep-models             # remove Hermes but keep the downloaded models
@@ -78,7 +77,7 @@ installed agent (its actual package — e.g., `npm uninstall -g openclaw`,
 `uv tool uninstall deepagents-code`, or Hermes's own data directory `~/.hermes`
 — not just its CLI shim), and the `~/.agent-harness-install` state directory.
 Owned OpenShell sandboxes and an installer-owned OpenShell runtime are removed too.
-Model deletion is the default; `--delete-models` remains a compatibility alias.
+Model deletion is the default.
 Pass `--keep-agent-data` to preserve Hermes's or dcode's config/sessions/memories/skills
 instead of deleting them. An agent data directory is only deleted if it is an absolute,
 non-symlink path that is not `$HOME` or one of its parents (guarding a

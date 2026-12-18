@@ -16,6 +16,9 @@ function fixture(t) {
   const write = (name, text) => fs.writeFileSync(path.join(root, name), text, {mode: 0o755});
   write("test/openshell-test.sh", 'echo offline >>"$TRACE"; exit "${OFFLINE_RC:-0}"\n');
   write("test/tap-summary-test.mjs", "");
+  write("test/managed-inference-test.sh", "");
+  write("test/model-lifecycle-test.sh", "");
+  write("test/model-defaults-test.mjs", "");
   write("test/openshell-integration-test.sh", 'echo live >>"$TRACE"; exit "${LIVE_RC:-0}"\n');
   write("scripts/install.sh", `
 HARNESS_IR_CONTAINER=ir

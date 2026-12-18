@@ -20,7 +20,6 @@ export HARNESS_STATE_DIRNAME="${HARNESS_ACCEPTANCE_STATE_DIRNAME-.agent-harness-
 [[ ! -e "$HOME/$HARNESS_STATE_DIRNAME" && ! -L "$HOME/$HARNESS_STATE_DIRNAME" ]] \
   || { printf 'Acceptance ownership root must be fresh.\n' >&2; exit 2; }
 export HARNESS_BIND_HOST=127.0.0.1
-export HARNESS_ADVERTISED_HOST=127.0.0.1
 export NO_COLOR=1
 for lib in colors verify state sudo shim gpu-intel docker-setup nodejs openvino inference-router agents openshell; do
   # shellcheck disable=SC1090
