@@ -24,6 +24,7 @@ test("upgrade workflow separates upstream and fork credentials", () => {
   assert.match(publisher, /permissions:\s*\n\s*contents: read\s*\n\s*pull-requests: write\s*\n\s*actions: write/);
   assert.match(publisher, /UPSTREAM_GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(publisher, /FORK_GH_TOKEN: \$\{\{ secrets\.OPENSHELL_UPGRADE_FORK_TOKEN \}\}/);
+  assert.match(publisher, /OPENSHELL_UPGRADE_FORK_REPO: \$\{\{ vars\.OPENSHELL_UPGRADE_FORK_REPO \|\| 'edge-ai-libraries' \}\}/);
   assert.doesNotMatch(publisher, /create-github-app-token|OPENSHELL_UPGRADE_APP_/);
 });
 

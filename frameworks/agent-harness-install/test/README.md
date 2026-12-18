@@ -455,6 +455,7 @@ reconciled against open PRs before reporting failure.
 Upgrade publication uses a dedicated fork. Configure the repository variable
 `OPENSHELL_UPGRADE_FORK_OWNER` and the Actions secret
 `OPENSHELL_UPGRADE_FORK_TOKEN`, a token with contents write access to that fork.
+Set repository variable `OPENSHELL_UPGRADE_FORK_REPO` to the fork repository name. It defaults to `edge-ai-libraries`; a differently named fork must set this value to its repository name without the owner prefix.
 The publisher uses the job's `GITHUB_TOKEN` for upstream PR creation and
 stale-validation dispatch. Upstream repository settings must allow GitHub
 Actions to create pull requests; PR workflows created by `GITHUB_TOKEN` may

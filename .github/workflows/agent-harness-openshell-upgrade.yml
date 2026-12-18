@@ -93,11 +93,16 @@ jobs:
       - name: Validate OpenShell publisher configuration
         env:
           FORK_OWNER: ${{ vars.OPENSHELL_UPGRADE_FORK_OWNER }}
+          FORK_REPO: ${{ vars.OPENSHELL_UPGRADE_FORK_REPO || 'edge-ai-libraries' }}
           FORK_TOKEN: ${{ secrets.OPENSHELL_UPGRADE_FORK_TOKEN }}
         run: |
           set -euo pipefail
           if [[ ! "$FORK_OWNER" =~ ^[A-Za-z0-9_.-]+$ ]]; then
             echo "OPENSHELL_UPGRADE_FORK_OWNER must be configured"
+            exit 1
+          fi
+          if [[ ! "$FORK_REPO" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+            echo "OPENSHELL_UPGRADE_FORK_REPO must be a repository name"
             exit 1
           fi
           if [[ -z "$FORK_TOKEN" ]]; then
@@ -109,6 +114,7 @@ jobs:
           UPSTREAM_GH_TOKEN: ${{ github.token }}
           FORK_GH_TOKEN: ${{ secrets.OPENSHELL_UPGRADE_FORK_TOKEN }}
           OPENSHELL_UPGRADE_FORK_OWNER: ${{ vars.OPENSHELL_UPGRADE_FORK_OWNER }}
+          OPENSHELL_UPGRADE_FORK_REPO: ${{ vars.OPENSHELL_UPGRADE_FORK_REPO || 'edge-ai-libraries' }}
           STALE_RETRY_COUNT: ${{ github.event.inputs.stale_retry_count || '0' }}
           CANDIDATE_VERSION: ${{ needs.discovery.outputs.version }}
           CANDIDATE_CHECKSUM: ${{ needs.discovery.outputs.checksum }}

@@ -417,15 +417,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const upstreamToken = process.env.UPSTREAM_GH_TOKEN ?? process.env.GH_TOKEN;
     const forkToken = process.env.FORK_GH_TOKEN ?? upstreamToken;
     const forkOwner = process.env.OPENSHELL_UPGRADE_FORK_OWNER;
+    const forkRepo = process.env.OPENSHELL_UPGRADE_FORK_REPO ?? "edge-ai-libraries";
     if (!/^[A-Za-z0-9_.-]+$/.test(forkOwner ?? ""))
       throw Error("OPENSHELL_UPGRADE_FORK_OWNER must be configured");
+    if (!/^[A-Za-z0-9_.-]+$/.test(forkRepo))
+      throw Error("OPENSHELL_UPGRADE_FORK_REPO must be a repository name");
     const upstreamRequest = (method, resource, body, allowMissing) =>
       githubRequest(method, resource, body, allowMissing, upstreamToken);
     const forkRequest = (method, resource, body, allowMissing) =>
       githubRequest(method, resource, body, allowMissing, forkToken);
     const result = await publishOpenShellUpgrade({
       repository: process.env.GITHUB_REPOSITORY, baseCommit: process.env.GITHUB_SHA,
-      forkRepository: `${forkOwner}/edge-ai-libraries`,
+      forkRepository: `${forkOwner}/${forkRepo}`,
       source: fs.readFileSync(args[0], "utf8"), version: process.env.CANDIDATE_VERSION,
       checksum: process.env.CANDIDATE_CHECKSUM, releaseCommit: process.env.CANDIDATE_RELEASE_COMMIT,
       runId: process.env.GITHUB_RUN_ID, retryCount: Number(process.env.STALE_RETRY_COUNT ?? "0")
