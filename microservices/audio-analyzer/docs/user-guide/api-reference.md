@@ -102,8 +102,9 @@ HTTP uploads initially use `unresolved` when their mode cannot yet be
 determined (e.g. validation fails before form binding). HTTP errors include
 late stream errors after HTTP 200; incomplete streams are not successes.
 Successful Realtime reuse is `reused` (`cached_preview` or `joined_preview`);
-an empty result without reuse is `empty`, and `silence` identifies a
-hinted no-decode path. Skipped, superseded, cancelled and failed work has no
+a commit whose own utterance has no text is `empty` (even though its
+completed event repeats the earlier session transcript), and `silence`
+identifies a hinted no-decode path. Skipped, superseded, cancelled and failed work has no
 Realtime text latency observation. Text and completion latency measure
 server-side sends, not client receipt or model time-to-first-token.
 
@@ -177,8 +178,9 @@ lets Whisper detect the language; the OpenVINO GenAI backend then reports the
 detected code in `language`. The default is still `en`.
 
 FunASR Paraformer models use the language of the configured model.
-`paraformer-en` returns transcript text without sentence timestamps; use
-`json` or `text` for this model rather than relying on subtitle timings.
+`paraformer-en` predicts no sentence timestamps: each audio chunk's text
+becomes one segment spanning that chunk, so subtitles (SRT/VTT, VSS
+`include_timestamps`) and diarization get coarse chunk-level timings.
 
 Example:
 

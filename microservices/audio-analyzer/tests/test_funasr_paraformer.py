@@ -74,6 +74,39 @@ class ParaformerProviderTests(unittest.TestCase):
         )
         self.assertEqual(result["text"], "Hello.")
 
+    def test_english_text_without_segments_gets_one_segment_per_chunk(self):
+        # paraformer-en predicts no timestamps; its text must still reach the
+        # segments that subtitles, timestamped transcripts and diarization use.
+        import tempfile
+
+        import components.asr_component as module
+
+        asr = MagicMock()
+        asr.transcribe.return_value = {"text": "Hello there.", "segments": [], "language": "en"}
+        comp = module.ASRComponent.__new__(module.ASRComponent)
+        comp.session_id = comp.speaker_scope_id = "s1"
+        comp.provider = "funasr"
+        comp.temperature = 0.0
+        comp.enable_diarization = False
+        comp.pyannote_diarizer = None
+        comp.asr = asr
+        comp.all_segments = []
+        comp.hallucination_phrase_filter = False
+        comp._hallucination_phrases = set()
+        comp.repetition_penalty = 1.0
+        comp.speaker_options = None
+        comp._file_diarization = None
+        comp._file_speakers = None
+        comp._file_matches = {}
+        chunk = {"chunk_path": "c1.wav", "start_time": 10.0, "end_time": 14.5, "chunk_index": 1}
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(module, "get_session_dir", return_value=tmp):
+            (result,) = list(comp.process(iter([chunk])))
+
+        self.assertEqual(result["segments"], [{"text": "Hello there.", "start": 10.0, "end": 14.5}])
+        self.assertEqual(result["text"].strip(), "Hello there.")
+        self.assertEqual(comp.all_segments, result["segments"])
+
     def test_silent_input_is_an_empty_ok_decode_not_an_error(self):
         import components.asr.funasr.paraformer as pf
         from prometheus_client import REGISTRY

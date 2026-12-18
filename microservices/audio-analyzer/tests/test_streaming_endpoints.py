@@ -745,6 +745,49 @@ class RealtimeLowLatencyTests(unittest.TestCase):
         self.assertEqual(cleared["type"], "input_audio_buffer.cleared")
         self.assertEqual(self.decodes, [])
 
+    def test_silent_low_latency_commit_after_speech_is_empty(self):
+        # The completed event repeats the session text; the outcome must follow
+        # the silent utterance itself.
+        labels = {"operation": "realtime_commit", "mode": "manual_low_latency"}
+        before = (_sample("operations_total", **labels, outcome="ok", reason="decode"),
+                  _sample("operations_total", **labels, outcome="empty", reason="silence"))
+        with patch("api.realtime_endpoints._transcribe_pcm", side_effect=self._fake_transcribe):
+            with TestClient(main.app) as client:
+                with client.websocket_connect("/v1/realtime?intent=transcription") as ws:
+                    self._connect(ws)
+                    ws.send_json({"type": "input_audio_buffer.append", "audio": _b64(_pcm16_tone(1.0))})
+                    ws.send_json({"type": "input_audio_buffer.commit"})
+                    self._receive_until(ws, "conversation.item.input_audio_transcription.completed")
+                    ws.send_json({"type": "input_audio_buffer.append", "audio": _b64(_pcm16_silence(1.0))})
+                    ws.send_json({"type": "input_audio_buffer.commit", "trailing_silence_ms": 1000})
+                    completed, _ = self._receive_until(ws, "conversation.item.input_audio_transcription.completed")
+
+        self.assertEqual(completed["transcript"], "decode 1")
+        self.assertEqual(
+            (_sample("operations_total", **labels, outcome="ok", reason="decode"),
+             _sample("operations_total", **labels, outcome="empty", reason="silence")),
+            (before[0] + 1, before[1] + 1),
+        )
+
+    def test_silent_commit_after_speech_is_empty(self):
+        labels = {"operation": "realtime_commit", "mode": "manual", "reason": "decode"}
+        before = _sample("operations_total", **labels, outcome="ok"), _sample("operations_total", **labels, outcome="empty")
+        cumulative = {"text": "hello", "language": "en", "segments": []}
+        with patch("api.realtime_endpoints._transcribe_pcm", side_effect=[cumulative, cumulative]), \
+                patch.object(Pipeline, "persisted_text", side_effect=["", "hello"]):
+            with TestClient(main.app) as client:
+                with client.websocket_connect("/v1/realtime?intent=transcription") as ws:
+                    self._connect(ws, enable=False)
+                    for audio in (_pcm16_tone(1.0), _pcm16_silence(1.0)):
+                        ws.send_json({"type": "input_audio_buffer.append", "audio": _b64(audio)})
+                        ws.send_json({"type": "input_audio_buffer.commit"})
+                        self._receive_until(ws, "conversation.item.input_audio_transcription.completed")
+
+        self.assertEqual(
+            (_sample("operations_total", **labels, outcome="ok"), _sample("operations_total", **labels, outcome="empty")),
+            (before[0] + 1, before[1] + 1),
+        )
+
     def test_full_preview_without_the_mode_is_a_normal_preview(self):
         with patch("api.realtime_endpoints._transcribe_pcm", side_effect=self._fake_transcribe):
             with TestClient(main.app) as client:

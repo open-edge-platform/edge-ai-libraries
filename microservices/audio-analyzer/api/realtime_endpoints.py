@@ -602,7 +602,10 @@ async def _commit_low_latency(ws: WebSocket, session: RealtimeSession, reason: s
         session.session_id, source, clip_end / (BYTES_PER_SAMPLE * session.sample_rate), duration,
         (asyncio.get_running_loop().time() - t0) * 1000,
     )
-    _finish_text(operation, await _emit_completed(ws, session, item_id, result), source)
+    # The completed event carries the cumulative session text: outcome and
+    # latency follow this utterance's own text, so a silent commit is "empty".
+    emitted = await _emit_completed(ws, session, item_id, result)
+    _finish_text(operation, emitted and bool((utterance.get("text") or "").strip()), source)
 
 
 async def _commit_utterance(ws: WebSocket, session: RealtimeSession, reason: str,
@@ -643,6 +646,9 @@ async def _commit_normal(ws: WebSocket, session: RealtimeSession, reason: str, o
         }, send_lock=session.send_lock)
 
         try:
+            # The result is cumulative; compared with this to tell whether
+            # this utterance added text (see _finish_text below).
+            previous_text = await run_in_threadpool(Pipeline.persisted_text, session.session_id)
             result = await run_in_threadpool(
                 _transcribe_pcm,
                 session.session_id,
@@ -665,7 +671,9 @@ async def _commit_normal(ws: WebSocket, session: RealtimeSession, reason: str, o
             await _send_error(ws, "Transcription failed for the committed audio buffer", "server_error", send_lock=session.send_lock)
             return
 
-        _finish_text(operation, await _emit_completed(ws, session, item_id, result), "decode")
+        emitted = await _emit_completed(ws, session, item_id, result)
+        added_text = (result.get("text") or "").strip() != previous_text
+        _finish_text(operation, emitted and added_text, "decode")
 
 
 async def _preview_utterance(ws: WebSocket, session: RealtimeSession, operation=None) -> None:

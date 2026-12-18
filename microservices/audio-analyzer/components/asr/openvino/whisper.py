@@ -26,7 +26,8 @@ class Whisper(BaseASR):
         logger.info(f"Loading Model: model name={model_name}, device={device}")
         
         self.model_name = model_name
-        self.model_path = get_asr_model_path()
+        # The requested model: the preview pool may run a different one.
+        self.model_path = get_asr_model_path(model_name)
         self.device = device
 
         # --- Tokenizer ---

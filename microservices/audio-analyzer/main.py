@@ -20,6 +20,7 @@ import asyncio
 import logging
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from fastapi.middleware.cors import CORSMiddleware
 
 
@@ -93,13 +94,17 @@ async def startup_event():
         raise
 
 
+_METRICS_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="metrics-scrape")
+
+
 @app.get("/metrics", include_in_schema=False)
 async def prometheus_metrics():
     """Expose upload and whole-service metrics without counting the scrape."""
     try:
-        # Not on Starlette's worker pool: uploads waiting for the ASR lock can
-        # fill it, and scrapes must still be answered under load.
-        payload = await asyncio.to_thread(generate_latest, REGISTRY)
+        # On a dedicated thread: Starlette's worker pool (uploads waiting for
+        # the ASR lock) and the default executor (MinIO downloads) can both be
+        # saturated by the workload the scrape monitors.
+        payload = await asyncio.get_running_loop().run_in_executor(_METRICS_EXECUTOR, generate_latest, REGISTRY)
     except Exception as exc:  # noqa: BLE001 - a broken collector must not affect service operations
         logger.warning("Prometheus exposition unavailable: %s", exc)
         return Response(status_code=503)

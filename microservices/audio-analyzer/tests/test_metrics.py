@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """GET /metrics and the per-path transcription KPIs."""
+import threading
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -93,6 +94,29 @@ def _delta(before, mode):
 class MetricsTests(unittest.TestCase):
     def setUp(self):
         FakePipeline.fail_after_first_text = False
+
+    def test_scrape_runs_on_its_own_executor(self):
+        # Neither Starlette's worker pool nor the default executor (MinIO
+        # downloads) may hold up a scrape.
+        threads = []
+
+        def exposition(registry):
+            threads.append(threading.current_thread().name)
+            return b""
+
+        with _service() as client, patch("main.generate_latest", side_effect=exposition):
+            self.assertEqual(client.get("/metrics").status_code, 200)
+        self.assertEqual(len(threads), 1)
+        self.assertTrue(threads[0].startswith("metrics-scrape"), threads)
+
+    def test_legacy_openvino_whisper_loads_the_requested_model(self):
+        # Native metric labels name the pool's model; the backend must load it.
+        from components.asr.openvino import whisper as ov_whisper
+
+        with patch.object(ov_whisper, "get_asr_model_path", side_effect=RuntimeError("stop")) as model_path, \
+                self.assertRaises(RuntimeError):
+            ov_whisper.Whisper("whisper-tiny", "CPU")
+        model_path.assert_called_once_with("whisper-tiny")
 
     def test_scrape_failure_returns_503_and_logs_cause(self):
         with _service() as client, patch("main.generate_latest", side_effect=RuntimeError("collector broken")), \

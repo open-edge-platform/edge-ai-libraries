@@ -340,6 +340,14 @@ class Pipeline:
         yield final_event
 
     @classmethod
+    def persisted_text(cls, session_id: str) -> str:
+        """The session transcript persisted so far ("" for a new session)."""
+        self = cls.__new__(cls)
+        self.session_id = session_id
+        self.append_to_session = True
+        return (self._load_session_state().get("text") or "").strip()
+
+    @classmethod
     def append_precomputed(cls, session_id: str, utterance: dict, audio_duration: float) -> dict:
         """Persist an utterance that was already transcribed, as transcribe() would.
 

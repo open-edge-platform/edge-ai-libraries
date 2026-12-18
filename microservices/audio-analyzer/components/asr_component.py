@@ -131,6 +131,11 @@ class ASRComponent(PipelineComponent):
     # key space stops being enumerable from config.
     _models: dict[tuple, object] = {}
     _models_lock = threading.Lock()
+    # Optional telemetry; None means untracked. Class-level defaults keep
+    # components built without __init__ (e.g. test fixtures) working.
+    request_stats = None
+    metrics_operation = None
+    decode_labels = None
     # Shared across all ASRComponent instances/sessions — keyed by session_id
     # internally — so primary-speaker identity persists across chunk calls
     # for the same session regardless of which ASRComponent instance handles
@@ -495,6 +500,20 @@ class ASRComponent(PipelineComponent):
                 ui_segments = []
                 transcribed_text = ""
 
+                if (
+                    not transcription.get("segments")
+                    and (transcription.get("text") or "").strip()
+                    and self.provider.lower() == "funasr"
+                ):
+                    # The English BPE model (paraformer-en) predicts no
+                    # timestamps: give its text one segment spanning the chunk,
+                    # so subtitles, the timestamped transcript and diarization
+                    # get the text instead of silently dropping it.
+                    chunk_s = float(chunk_data.get("end_time", 0.0)) - float(chunk_data.get("start_time", 0.0))
+                    transcription["segments"] = [
+                        {"start": 0.0, "end": max(0.0, chunk_s), "text": transcription["text"].strip()}
+                    ]
+
                 if self.enable_diarization and transcription.get("segments"):
                     file_mode = self._file_diarization is not None
                     # Prefer per-whisper-segment enrollment labeling when
@@ -712,11 +731,6 @@ class ASRComponent(PipelineComponent):
                             transcribed_lines.append(text)
 
                         transcribed_text = "\n".join(transcribed_lines) + "\n"
-                    elif self.provider.lower() == "funasr":
-                        # The English BPE model returns text without timestamped segments.
-                        text = self._clean_segment_text((transcription.get("text") or "").strip())
-                        if text and not self._is_hallucination_phrase(text):
-                            transcribed_text = text
 
                 yield {
                     **chunk_data,
