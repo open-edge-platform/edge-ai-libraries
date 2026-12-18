@@ -1,7 +1,7 @@
 "schema-version": "1"
-"cli-version": "2ecd7cf94cab6c5f1dc02b66aba8848d87cdabb3"
-"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/2ecd7cf94cab6c5f1dc02b66aba8848d87cdabb3/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
-"cli-sha256": "fe71b42846015edda885351f62e446565a9c059595f27c81fa4b5133e452b79e"
+"cli-version": "50a10ee72831e9084ce8621018eaf501d12f365a"
+"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/50a10ee72831e9084ce8621018eaf501d12f365a/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
+"cli-sha256": "61159197449dd9925f730302ef4d7bce227363200bdd83431216f941db65d5f3"
 "install-cmdline": ["openedge-cli","install","handheld_blueprint","--edgepack","--k3s"]
 "module-list": ["handheld_blueprint"]
 ---
@@ -22,6 +22,8 @@
 ---
 "pkg-list": ["linux-image-7.0.0-42-generic","linux-headers-7.0.0-42-generic"]
 "kernel-cmdline": ["xe.max_vfs=7","xe.force_probe=*","modprobe.blacklist=i915","udmabuf.list_limit=8192"]
+---
+"pkg-list": ["mokutil","shim-signed"]
 ---
 "pkg-list": ["autoconf"]
 ---
