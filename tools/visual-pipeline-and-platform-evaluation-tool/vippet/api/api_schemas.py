@@ -2941,6 +2941,10 @@ class Model(BaseModel):
             "applicable (non-Hugging Face models)."
         ),
     )
+    license: Optional[str] = Field(
+        default=None,
+        description=("License of the model (e.g. 'AGPL-3.0'), or null when unknown."),
+    )
 
 
 class ModelUploadResponse(BaseModel):
@@ -3001,6 +3005,7 @@ class ModelDownloadRequest(BaseModel):
     - `hub` - Optional upstream hub for names not in the catalog.
     - `category` - Required when `hub` is `huggingface` or `geti`; ignored otherwise.
     - `gated` - Optional Hugging Face gating mode reported by the hub listing; stored on the registered model. Ignored for names already in the catalog.
+    - `license` - Optional license reported by the hub listing; stored on the registered model.. Ignored for names already in the catalog.
 
     ### Example
     ```json
@@ -3034,6 +3039,14 @@ class ModelDownloadRequest(BaseModel):
         default=None,
         description=(
             "Gating mode of the hub model, stored on the registered model "
+            "(null when unknown)."
+        ),
+    )
+    license: str | None = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "License of the hub model, stored on the registered model "
             "(null when unknown)."
         ),
     )
