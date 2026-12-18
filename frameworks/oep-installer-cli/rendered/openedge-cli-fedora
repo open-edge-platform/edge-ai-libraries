@@ -694,6 +694,7 @@ act_panelled_logs ()
     FAIL_TITLE="";
     declare -a FAILROWS=();
     declare -a AT_LINES=();
+    declare -A AT_CENTER=();
     declare -A AT_SEG=();
     AT_UNTIL=0;
     AT_CD=-1;
@@ -1426,6 +1427,7 @@ act_panelled_logs ()
     function _attention_close () 
     { 
         AT_LINES=();
+        AT_CENTER=();
         AT_UNTIL=0;
         AT_CD=-1;
         AT_FMT="";
@@ -2016,7 +2018,11 @@ act_panelled_logs ()
                 line=$FITTED;
                 w=$(( bw - 4 ));
             fi;
-            pl=$(( (bw - 2 - w) / 2 ));
+            if [[ ${AT_CENTER[$i]:-0} == 1 ]]; then
+                pl=$(( (bw - 2 - w) / 2 ));
+            else
+                pl=1;
+            fi;
             pr=$(( bw - 2 - w - pl ));
             printf -v "AT_SEG[$(( top + i + 1 ))]" '\033[%d;%dH%s%s%s%*s%s%s%s%*s%s%s%s' $(( top + i + 1 )) $lc "$C_RED" "$BC_V" "$C_RESET" $pl '' "$C_BOLD$C_YELLOW" "$line" "$C_RESET" $pr '' "$C_RED" "$BC_V" "$C_RESET";
         done;
@@ -2104,6 +2110,12 @@ act_panelled_logs ()
                 return
             ;;
             @@ATTENTION)
+                local centered=0 center_index;
+                if [[ $rest == '@@CENTER '* ]]; then
+                    centered=1;
+                    rest=${rest#@@CENTER };
+                    rest=${rest#"${rest%%[![:space:]]*}"};
+                fi;
                 case $rest in 
                     '')
                         return
@@ -2127,10 +2139,17 @@ act_panelled_logs ()
                         fi;
                         AT_FMT=$fmt;
                         AT_CD=${#AT_LINES[@]};
-                        AT_LINES+=("")
+                        AT_LINES+=("");
+                        if (( centered )); then
+                            AT_CENTER[$AT_CD]=1;
+                        fi
                     ;;
                     *)
-                        AT_LINES+=("$rest")
+                        center_index=${#AT_LINES[@]};
+                        AT_LINES+=("$rest");
+                        if (( centered )); then
+                            AT_CENTER[$center_index]=1;
+                        fi
                     ;;
                 esac;
                 _draw 1;
@@ -2561,7 +2580,11 @@ configure_podman_docker ()
 }
 configure_reboot () 
 { 
-    ensure_prop set reboot_requested true
+    ensure_prop set installed/reboot/requested true --create;
+    local messages=();
+    mapfile -t messages < <(ensure_prop get installed/reboot/messages);
+    messages+=("$@");
+    ensure_prop set installed/reboot/messages "$(printf "%s\n" "${messages[@]}")"
 }
 configure_uv () 
 { 
@@ -3993,9 +4016,9 @@ install_geti ()
 }
 install_reboot () 
 { 
-    [ "$(ensure_prop get reboot_requested)" = "true" ] || return 0;
-    ensure_prop remove reboot_requested;
-    subcommand_setup;
+    [ "$(ensure_prop get installed/reboot/requested)" = "true" ] || return 0;
+    ensure_prop remove installed/reboot/requested;
+    subcommand_setup > /dev/null;
     [ -x "$installer_bin" ] || { 
         echo "Failed to find $installer_cli" 1>&2;
         return 3
@@ -4006,12 +4029,15 @@ install_reboot ()
     };
     local delay=2;
     echo "@@ATTENTION @@BR";
-    echo "@@ATTENTION SYSTEM REBOOT REQUIRED";
+    echo "@@ATTENTION @@CENTER SYSTEM REBOOT REQUIRED";
     echo "@@ATTENTION @@BR";
-    (( ${#@} == 0 )) || printf "@@ATTENTION %s\n" "$@";
+    local messages=();
+    mapfile -t messages < <(ensure_prop get installed/reboot/messages);
+    ensure_prop remove installed/reboot/messages;
+    (( ${#messages[@]} == 0 )) || printf "@@ATTENTION %s\n" "${messages[@]}";
     echo "@@ATTENTION RERUN '$installer_name resume' AFTER SYSTEM IS BACK.";
     echo "@@ATTENTION @@BR";
-    echo "@@ATTENTION @@UNTIL +$(( delay * 60 )) Rebooting in %s (cancel: sudo shutdown -c)";
+    echo "@@ATTENTION @@CENTER @@UNTIL +$(( delay * 60 )) Rebooting in %s (cancel: sudo shutdown -c)";
     echo "@@ATTENTION @@BR";
     echo "@@HIGHLIGHT RERUN $installer_name resume";
     ensure_sudo shutdown -r +$delay && sleep infinity
