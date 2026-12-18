@@ -286,6 +286,27 @@ class TestVideosManager(unittest.TestCase):
                     VideosManager()
         self.assertIn("Failed to create video subdirectory", str(context.exception))
 
+    def test_videos_manager_makes_existing_subdirs_group_writable(self):
+        """Subdirs left at 0o755 by an older version gain group write access."""
+        os.chmod(self.auto_dir, 0o755)
+        os.chmod(self.uploaded_dir, 0o755)
+        with self._patch_dirs():
+            with patch.object(VideosManager, "_ensure_all_ts_conversions"):
+                VideosManager()
+        for subdir in (self.auto_dir, self.uploaded_dir):
+            self.assertEqual(os.stat(subdir).st_mode & 0o777, 0o775)
+
+    def test_videos_manager_logs_when_subdir_cannot_be_made_group_writable(self):
+        """A failed chmod is logged, not raised: only TS conversion needs it."""
+        os.chmod(self.auto_dir, 0o755)
+        with self._patch_dirs():
+            with patch.object(VideosManager, "_ensure_all_ts_conversions"):
+                with patch("videos.os.chmod", side_effect=PermissionError("denied")):
+                    with self.assertLogs("videos", level="WARNING") as logs:
+                        VideosManager()
+        self.assertIn("group-writable", logs.output[0])
+        self.assertIn(self.auto_dir, logs.output[0])
+
     @patch("cv2.VideoCapture")
     @patch.object(VideosManager, "_ensure_all_ts_conversions")
     def test_videos_manager_scan_with_video_files(self, mock_ensure_ts, mock_videocap):

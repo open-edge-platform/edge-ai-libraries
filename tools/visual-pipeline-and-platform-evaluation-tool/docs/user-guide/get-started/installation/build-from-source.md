@@ -181,24 +181,23 @@ container, the `dlstreamer-pipeline-server` service. The server runs:
   its slowest stream reaches the FPS floor;
 - the conversion of videos to `.ts` for looping.
 
-`make build` builds the server image from `microservices/dlstreamer-pipeline-server/dlsps2` in the same
-repository, on the same DL Streamer base image as `vippet` unless `DLSPS2_BASE_IMAGE` is set. The server gets
-the same devices as `vippet`. The
+The server runs from the published `intel/dlstreamer-pipeline-server` image set in `compose.yml`: `make run`
+pulls it, and `make build` does not build it. The server gets the same devices as `vippet`. The
 one-shot `vippet-plugins` service copies the custom elements in `vippet/gst_plugins/` from the `vippet` image
 into the `vippet-gst-plugins` Docker volume, from where the server loads them. `vippet` reads the list of available GStreamer
 elements from the server, so the decoders and encoders it picks are those of the server.
 
-To use a published server image instead of building one, set `DLSPS2_IMAGE` to one of the
-`-2.0` tags on [Docker Hub](https://hub.docker.com/r/intel/dlstreamer-pipeline-server/tags).
-`make build` then skips the server, and `make run` pulls the image:
+To run another published server image, set `DLSPS2_IMAGE` to one of the `-2.0` tags on
+[Docker Hub](https://hub.docker.com/r/intel/dlstreamer-pipeline-server/tags):
 
 ```bash
-export DLSPS2_IMAGE=intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc3
-make build run
+export DLSPS2_IMAGE=intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0
+make run
 ```
 
-`make run-prebuilt` also pulls the server image: `DLSPS2_IMAGE` if it is set, otherwise
-`PREBUILT_DLSPS2_IMAGE` from the `Makefile`.
+To build the server from `microservices/dlstreamer-pipeline-server/dlsps2` in the same repository instead, use
+`make build-dev run-dev`. It is built on the same DL Streamer base image as `vippet` unless `DLSPS2_BASE_IMAGE` is
+set.
 
 The server's REST API is not published on the host: `vippet` reaches it over the compose network. To query it,
 run e.g. `docker exec vippet curl -s http://dlstreamer-pipeline-server:8080/pipelines/status`. Use

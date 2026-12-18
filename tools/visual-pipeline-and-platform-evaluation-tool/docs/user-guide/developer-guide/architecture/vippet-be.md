@@ -231,8 +231,9 @@ paged snapshots and as live Server-Sent Events streams. Key methods: `register_j
 
 The backend does not run alone. It cooperates with a small set of sibling containers managed by Docker Compose:
 
-- **`dlstreamer-pipeline-server`** (DL Streamer Pipeline Server 2.0, built locally from
-  `microservices/dlstreamer-pipeline-server/dlsps2` unless `DLSPS2_IMAGE` names a published image) - runs
+- **`dlstreamer-pipeline-server`** (DL Streamer Pipeline Server 2.0, the published
+  `intel/dlstreamer-pipeline-server` image; `make build-dev` builds it from
+  `microservices/dlstreamer-pipeline-server/dlsps2`) - runs
   every pipeline the backend builds, reached at `DLSPS2_BASE_URL` (default
   `http://dlstreamer-pipeline-server:8080`). It gets the same devices as the backend and loads the custom
   elements of `vippet/gst_plugins/`, which the one-shot **`vippet-plugins`** service copies from the backend

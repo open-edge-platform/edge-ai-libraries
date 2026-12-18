@@ -38,14 +38,6 @@ define experimental-compose
 	$(call base-compose,$(1),-f $(EXPERIMENTAL_COMPOSE_FILE))
 endef
 
-# Pipelines run on DLSPS 2.0 (dlstreamer-pipeline-server in compose.yml), built from
-# microservices/dlstreamer-pipeline-server/dlsps2 by default. With DLSPS2_IMAGE set (e.g. a
-# published intel/dlstreamer-pipeline-server:<tag>), that image is used as is: `build`
-# skips the server, so it never overwrites the tag; `run` pulls it.
-BUILD_SERVICES := $(if $(DLSPS2_IMAGE),vippet vippet-ui sensor-manager)
-# DLSPS 2.0 image used by `run-prebuilt` unless DLSPS2_IMAGE is set.
-PREBUILT_DLSPS2_IMAGE ?= intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc3
-
 # Set MQTT=1 to run a Mosquitto broker for gvametapublish method=mqtt (see compose.mqtt.yml).
 MQTT ?= 0
 MQTT_COMPOSE := $(if $(filter 1,$(MQTT)),-f compose.mqtt.yml)
@@ -173,10 +165,10 @@ $(ENV_DIRS_SENTINEL): Makefile
 env-setup: $(ENV_DIRS_SENTINEL) ## Create shared/ dirs and (always) re-run setup_env.sh
 	./setup_env.sh
 
-build: env-setup ## Build core images (vippet-app, vippet-ui, sensor-manager, DLSPS 2.0 unless DLSPS2_IMAGE is set)
-	$(call standard-compose,build $(BUILD_SERVICES))
+build: env-setup ## Build core images (vippet-app, vippet-ui, sensor-manager); DLSPS 2.0 runs from its published image
+	$(call standard-compose,build)
 
-build-dev: env-setup ## Build core, Voice, and sensor-manager development images
+build-dev: env-setup ## Build core, Voice, sensor-manager, and DLSPS 2.0 (from source) development images
 	. .env && docker compose -f $(COMPOSE_FILE) -f compose.$$COMPOSE_PROFILES.yml -f $(DEV_COMPOSE_FILE) build
 
 build-videogenerator: env-setup ## Build videogenerator image
@@ -192,9 +184,9 @@ docker-build: build build-videogenerator ## Build all images
 run: env-setup ## Run ViPPET core, Voice, sensor-manager, and DLSPS 2.0; GIGE=1 enables GigE camera streaming
 	$(call standard-compose,up -d)
 
-run-prebuilt: env-setup ## Pull and run the published images tagged PREBUILT_TAG (latest on main) and PREBUILT_DLSPS2_IMAGE; never builds from source; GIGE=1 enables GigE camera streaming
-	. .env && export DOCKER_TAG="$$PREBUILT_TAG" && export DLSPS2_IMAGE="$${DLSPS2_IMAGE:-$(PREBUILT_DLSPS2_IMAGE)}" && \
-		echo "Running published images tagged $$DOCKER_TAG with $$DLSPS2_IMAGE" && \
+run-prebuilt: env-setup ## Pull and run the published images tagged PREBUILT_TAG (latest on main) and DLSPS 2.0; never builds from source; GIGE=1 enables GigE camera streaming
+	. .env && export DOCKER_TAG="$$PREBUILT_TAG" && \
+		echo "Running published images tagged $$DOCKER_TAG" && \
 		docker compose -f $(COMPOSE_FILE) -f compose.$$COMPOSE_PROFILES.yml $(GIGE_COMPOSE) pull vippet vippet-ui sensor-manager dlstreamer-pipeline-server && \
 		docker compose -f $(COMPOSE_FILE) -f compose.$$COMPOSE_PROFILES.yml $(GIGE_COMPOSE) up -d --no-build
 
