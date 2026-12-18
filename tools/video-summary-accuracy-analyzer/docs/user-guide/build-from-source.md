@@ -35,6 +35,7 @@ export TAG=latest
 The `scripts/setup_env.sh` script also sets these defaults when they are not already defined.
 
 ## Building the Backend Image
+
 To build the Docker image for the evaluation service, follow these steps:
 
 1. Build the docker image using command:
@@ -52,6 +53,7 @@ To build the Docker image for the evaluation service, follow these steps:
    You should see an entry for `video-accuracy-eval` with the `latest` tag.
 
 ## Building the UI image
+
 To build the Docker image for the `video-accuracy-eval-ui` service, follow these steps:
 
 1. Build the Docker image using the provided `Dockerfile`:
@@ -66,8 +68,8 @@ To build the Docker image for the `video-accuracy-eval-ui` service, follow these
    docker images | grep video-accuracy-eval-ui
    ```
 
-
 ## Build the Images via Docker Compose
+
 This guide explains how to build the images using the compose.yaml file via the `docker compose` command.
 
 1. Set Up Environment Variables:
@@ -92,6 +94,7 @@ This guide explains how to build the images using the compose.yaml file via the 
    You should see entries for both `video-accuracy-eval` and `video-accuracy-eval-ui`.
 
 ## Running the Application Container
+
 After building the images for the `Video Accuracy Evaluation` application, you can run the application container using `docker compose` by following these steps:
 
 1. Set Up Environment Variables:
@@ -119,7 +122,7 @@ After building the images for the `Video Accuracy Evaluation` application, you c
   docker ps
   ```
 
--  Access the application dashboard and verify that it is functioning as expected.
+- Access the application dashboard and verify that it is functioning as expected.
 
 ## Troubleshooting
 

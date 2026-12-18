@@ -509,6 +509,149 @@ TEST_F(PlannerTest, Test_Negative)
 #endif
 }
 
+// PLCopen Part 1 Version 2.0, Section 2.2 / 2.4: a failed command must be
+// reported through Error/ErrorID or keep the setpoint continuous. Ruckig
+// returns ErrorExecutionTimeCalculation (-110) for this in-limit start state
+// (customer field state, mm units); the planner must not emit a stale
+// waypoint.
+TEST_F(PlannerTest, RuckigFailedUpdateStaysContinuous)
+{
+  constexpr double dt       = 0.001;
+  constexpr double max_step = 1.5 * 1400 * dt;
+  constexpr double q0       = 64.047372916666674;
+
+  planner_.setCondition(q0, 1015.0, -76.261250000000089, 0.0,
+                        -2346.5000000000014, 0.0, NAN, 1400, 3610, 36100,
+                        RTmotion::mcRuckig);
+  planner_.setFrequency(1000);
+  ASSERT_EQ(planner_.onReplan(), RTmotion::mcErrorCodeGood);
+
+  double prev = q0;
+  double p = 0, v = 0, a = 0;
+#ifdef PLOT
+  test_plot::TestPlot plot("planner_test", 280);
+  plot.add("Position (mm)", "command", 0, q0);
+  plot.add("Velocity (mm/s)", "command", 0, -76.261250000000089);
+  plot.add("Acceleration (mm/s^2)", "command", 0, -2346.5000000000014);
+#endif
+  bool continuous = true;
+  for (int i = 1; i <= 3000; ++i)
+  {
+    ASSERT_EQ(planner_.onExecution(i * dt, &p, &v, &a),
+              RTmotion::mcErrorCodeGood)
+        << "cycle " << i;
+#ifdef PLOT
+    plot.add("Position (mm)", "command", i * dt, p);
+    plot.add("Velocity (mm/s)", "command", i * dt, v);
+    plot.add("Acceleration (mm/s^2)", "command", i * dt, a);
+#endif
+    if (fabs(p - prev) > max_step)
+    {
+      ADD_FAILURE() << "position stepped " << fabs(p - prev) << " mm at cycle "
+                    << i;
+      continuous = false;
+      break;
+    }
+    prev = p;
+  }
+#ifdef PLOT
+  plot.save("", "Ruckig failed update, customer field state");
+#endif
+  ASSERT_TRUE(continuous);
+  EXPECT_NEAR(p, 1015.0, 1e-6);
+  EXPECT_NEAR(v, 0.0, 1e-6);
+}
+
+TEST_F(PlannerTest, FailedNormalizedRetryLeavesCommandUnchanged)
+{
+  // Both representations fail to calculate this long trajectory.
+  planner_.setCondition(64.047372916666674, 1e15, -76.261250000000089, 0.0,
+                        -2346.5000000000014, 0.0, NAN, 1400, 3610, 36100,
+                        RTmotion::mcRuckig);
+  planner_.setFrequency(1000);
+  ASSERT_EQ(planner_.onReplan(), RTmotion::mcErrorCodeGood);
+  double p = 12, v = 13, a = 14;
+  EXPECT_EQ(planner_.onExecution(0.001, &p, &v, &a),
+            RTmotion::mcErrorCodeScurveNotFeasible);
+  EXPECT_DOUBLE_EQ(p, 12);
+  EXPECT_DOUBLE_EQ(v, 13);
+  EXPECT_DOUBLE_EQ(a, 14);
+#ifdef PLOT
+  test_plot::TestPlot plot("planner_test");
+  plot.add("Position output", "Before failure", 0, 12);
+  plot.add("Position output", "After failure", 1, p);
+  plot.add("Velocity output", "Before failure", 0, 13);
+  plot.add("Velocity output", "After failure", 1, v);
+  plot.add("Acceleration output", "Before failure", 0, 14);
+  plot.add("Acceleration output", "After failure", 1, a);
+  plot.save("", "Output remains unchanged on planning error", "Observation");
+#endif
+}
+
+TEST_F(PlannerTest, RuckigFailedUpdateRecoversInNegativeDirection)
+{
+  planner_.setCondition(-64.047372916666674, -1015.0, 76.261250000000089, 0,
+                        2346.5000000000014, 0, NAN, 1400, 3610, 36100,
+                        RTmotion::mcRuckig);
+  planner_.setFrequency(1000);
+  ASSERT_EQ(planner_.onReplan(), RTmotion::mcErrorCodeGood);
+  double p = -64.047372916666674, v = 76.261250000000089,
+         a = 2346.5000000000014;
+#ifdef PLOT
+  test_plot::TestPlot plot("planner_test");
+#endif
+  for (int i = 1; i <= 3000; ++i)
+  {
+    const double previous_p = p, previous_a = a;
+    ASSERT_EQ(planner_.onExecution(i * 0.001, &p, &v, &a),
+              RTmotion::mcErrorCodeGood);
+    EXPECT_LE(fabs(p - previous_p), 2.1);
+    EXPECT_LE(fabs(a - previous_a), 36.101);
+#ifdef PLOT
+    plot.add("Position", "Command", i * 0.001, p);
+    plot.add("Velocity", "Command", i * 0.001, v);
+    plot.add("Acceleration", "Command", i * 0.001, a);
+#endif
+  }
+#ifdef PLOT
+  plot.save();
+#endif
+  EXPECT_NEAR(p, -1015.0, 1e-6);
+  EXPECT_NEAR(v, 0.0, 1e-6);
+}
+
+TEST_F(PlannerTest, NativeReplanAfterNormalizedTrajectoryUsesCallerUnits)
+{
+  planner_.setCondition(64.047372916666674, 1015, -76.261250000000089, 0,
+                        -2346.5000000000014, 0, NAN, 1400, 3610, 36100,
+                        RTmotion::mcRuckig);
+  planner_.setFrequency(1000);
+  ASSERT_EQ(planner_.onReplan(), RTmotion::mcErrorCodeGood);
+  double p, v, a;
+  ASSERT_EQ(planner_.onExecution(0.001, &p, &v, &a), RTmotion::mcErrorCodeGood);
+  planner_.setCondition(p, 20, v, 0, a, 0, NAN, 1400, 3610, 36100,
+                        RTmotion::mcRuckig);
+  ASSERT_EQ(planner_.onReplan(), RTmotion::mcErrorCodeGood);
+#ifdef PLOT
+  test_plot::TestPlot plot("planner_test");
+#endif
+  for (int i = 1; i <= 2000; ++i)
+  {
+    const double previous_p = p;
+    ASSERT_EQ(planner_.onExecution(i * .001, &p, &v, &a),
+              RTmotion::mcErrorCodeGood);
+    EXPECT_LE(fabs(p - previous_p), 1.401);
+#ifdef PLOT
+    plot.add("Position", "Command", i * .001, p);
+#endif
+  }
+  EXPECT_NEAR(p, 20, 1e-6);
+  EXPECT_NEAR(v, 0, 1e-6);
+#ifdef PLOT
+  plot.save();
+#endif
+}
+
 int main(int argc, char** argv)
 {
   ::testing::InitGoogleTest(&argc, argv);

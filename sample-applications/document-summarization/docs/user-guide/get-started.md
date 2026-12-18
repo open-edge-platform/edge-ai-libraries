@@ -12,7 +12,7 @@ This section shows you how to:
 - Verify that your system meets the [minimum requirements](./get-started/system-requirements.md).
 - Install Docker platform: [Installation Guide](https://docs.docker.com/get-docker/).
 - Install Docker Compose tool: [Installation Guide](https://docs.docker.com/compose/install/).
-- Install `Python 3.11` programming language.
+- Install `Python 3.12` programming language.
 - Access to required model files and API key, if applicable.
 
 ## Supported Models

@@ -356,7 +356,6 @@ architectures.
   Framework for Intel® platform enablement and streamlining
   edge AI application deployment across heterogeneous device platforms.
 
-
 ## AI Agent Skills
 
 This repository ships a set of *agent skills** that automate
