@@ -263,6 +263,7 @@ export class VideoSummaryPage extends BasePage {
     return this.page
       .locator('svg[aria-labelledby]')
       .filter({ has: this.page.locator('path[d^="M25,16V15A9,9"]') });
+      
   }
 
   /**
