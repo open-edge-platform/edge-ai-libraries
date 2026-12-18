@@ -66,14 +66,12 @@ All external traffic should target nginx at `http://<HOST_IP>:8102`.
 | `drivers/` | Runtime/backend adapter layer |
 | `tests/` | API and component tests |
 | `docs/user-guide/` | User/developer documentation and API reference |
-| `chart/` | Helm deployment chart |
 
 ## Tech Stack
 
 - Python backend (FastAPI/Uvicorn execution model)
 - Frontend web UI
 - Docker Compose for local deployment
-- Helm chart for Kubernetes deployment
 - OpenVINO and Ollama runtime options
 
 ## Conventions
@@ -103,8 +101,6 @@ Shared skill files for this sample live under `.github/skills/`.
 	workflows.
 - Use `chatqna-docker-deploy` for Docker Compose runtime deployment,
 	verification, and teardown workflows.
-- Use `chatqna-helm-deploy` for Kubernetes Helm deployment, values override,
-	verification, and uninstall workflows.
 - Use `chatqna-run-unit-tests` to run backend and UI unit tests after code
 	changes, unless the user explicitly asks to skip tests.
 - Use `chatqna-api-smoke-test` to validate REST APIs with runtime-aware
@@ -118,7 +114,6 @@ Shared skill files for this sample live under `.github/skills/`.
 |---|---|
 | Build images, run build validation, prepare packaging | `chatqna-build` |
 | Deploy with Docker Compose, verify health, stop/reset services | `chatqna-docker-deploy` |
-| Deploy to Kubernetes with Helm, configure overrides, verify, uninstall | `chatqna-helm-deploy` |
 | Run backend/UI unit tests and validate code changes | `chatqna-run-unit-tests` |
 | Smoke test REST APIs, runtime endpoints, and docs/openapi availability | `chatqna-api-smoke-test` |
 

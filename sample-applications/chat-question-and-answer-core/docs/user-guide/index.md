@@ -91,7 +91,6 @@ Detailed metrics and analysis can be found in [the benchmark report](./benchmark
 
 get-started
 build-from-source
-deploy-with-helm
 benchmarks
 api-reference
 Release Notes <./release-notes.md>

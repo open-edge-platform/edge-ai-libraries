@@ -32,14 +32,6 @@
         "should_trigger": false
     },
     {
-        "query": "Deploy chatqna core to kubernetes using helm in namespace ai.",
-        "should_trigger": false
-    },
-    {
-        "query": "Uninstall chatqna-core helm release from namespace rag.",
-        "should_trigger": false
-    },
-    {
         "query": "Fix a failing Python unit test in tests/test_server.py.",
         "should_trigger": false
     },
