@@ -16,7 +16,7 @@
 
 canonical_agent_name() {
   local lowered
-  lowered="$(printf '%s' "${1:-openclaw}" | tr '[:upper:]' '[:lower:]')"
+  lowered="$(printf '%s' "${1:-hermes}" | tr '[:upper:]' '[:lower:]')"
   case "$lowered" in
     openclaw | open-claw) printf 'openclaw' ;;
     deepagents | deep-agents | deepagents-code | dcode | langgraph | langchain-deepagents) printf 'deepagents-code' ;;
@@ -372,11 +372,11 @@ transient-looking network/TLS blip…"
 
 # resolve_recorded_agent — the agent install_selected_agent last recorded as
 # actually installed (~/.agent-harness-install/installed-agent), falling back
-# to openclaw only if nothing was ever recorded.
+# to hermes only if nothing was ever recorded.
 resolve_recorded_agent() {
   local installed_agent
   installed_agent="$(cat "$(harness_state_root)/installed-agent" 2>/dev/null || true)"
-  canonical_agent_name "${installed_agent:-openclaw}"
+  canonical_agent_name "${installed_agent:-hermes}"
 }
 
 # resolve_installed_agent — the agent to operate on when the caller didn't
@@ -396,7 +396,7 @@ resolve_installed_agent() {
 
 install_selected_agent() {
   local agent
-  agent="$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
+  agent="$(canonical_agent_name "${HARNESS_AGENT:-hermes}")"
   export HARNESS_AGENT="$agent"
   case "$agent" in
     openclaw) install_openclaw ;;

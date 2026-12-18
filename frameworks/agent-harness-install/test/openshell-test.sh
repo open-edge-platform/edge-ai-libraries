@@ -357,6 +357,26 @@ runtime_supported() {
   HARNESS_AGENT="$2"
   validate_runtime
 }
+host_openclaw_refused() {
+  HARNESS_RUNTIME=host
+  HARNESS_AGENT=openclaw
+  require_openshell_for_openclaw
+}
+openshell_openclaw_allowed() {
+  HARNESS_RUNTIME=openshell
+  HARNESS_AGENT=openclaw
+  require_openshell_for_openclaw
+}
+host_recorded_openclaw_refused() {
+  HARNESS_RUNTIME=host
+  HARNESS_AGENT=hermes
+  require_openshell_for_openclaw OpenClaw
+}
+host_other_agent_allowed() {
+  HARNESS_RUNTIME=host
+  HARNESS_AGENT=openclaw
+  require_openshell_for_openclaw hermes
+}
 profile_paths() {
   HARNESS_AGENT=openclaw
   local first
@@ -693,7 +713,11 @@ run_case 'OpenClaw startup fails before Node when SQLite temp permissions cannot
 run_case 'Deep Agents Code startup configures and persists its provider model' dcode_startup
 run_case 'legacy sandboxes use native config readiness without a model marker' legacy_model_readiness
 run_case 'runtime defaults to host noninteractively' runtime_default
-run_case 'host runtime remains supported' runtime_supported host openclaw
+run_case 'host runtime remains supported' runtime_supported host deepagents-code
+run_case 'OpenClaw install is refused on the host runtime' expect_failure 'OpenClaw must run inside an OpenShell sandbox' host_openclaw_refused
+run_case 'OpenClaw install is allowed in OpenShell' openshell_openclaw_allowed
+run_case 'host OpenClaw is refused by explicit agent name regardless of case' expect_failure 'OpenClaw must run inside an OpenShell sandbox' host_recorded_openclaw_refused
+run_case 'other agents are allowed on the host' host_other_agent_allowed
 run_case 'OpenClaw supports OpenShell' runtime_supported openshell openclaw
 run_case 'Deep Agents Code supports OpenShell' runtime_supported openshell deepagents-code
 run_case 'Deep Agents Code connect supplies placeholder key without storing it' dcode_connect_args

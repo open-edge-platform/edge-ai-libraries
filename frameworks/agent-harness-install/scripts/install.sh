@@ -71,7 +71,7 @@ usage() {
     --non-interactive                Skip prompts (uses env vars / defaults)
     --skip-gpu-check                  Skip Intel GPU detection/driver checks
     --harness <openclaw|deepagents-code|hermes>  Agent harness to install (sets HARNESS_AGENT)
-    --runtime <host|openshell>         Execution runtime (default: host; OpenShell supports OpenClaw/Deep Agents Code/Hermes)
+    --runtime <host|openshell>         Execution runtime (default: host; OpenShell supports OpenClaw/Deep Agents Code/Hermes; OpenClaw requires openshell)
     --model <model-name>              Model to serve (OpenShell default: OpenVINO/Qwen3.5-9B-int8-ov; host mode requires selection), named as its hub
                                        names it (default hub: Hugging Face id such as org/name, exported to OpenVINO IR).
                                        Sets HARNESS_HF_MODEL.
@@ -102,7 +102,7 @@ usage() {
     not loopback; https unless it is host.openshell.internal). Sandbox egress is limited to POST on the traces path.
 
   Environment:
-    HARNESS_AGENT               openclaw | deepagents-code | hermes (default: openclaw)
+    HARNESS_AGENT               openclaw | deepagents-code | hermes (default: hermes)
     HARNESS_RUNTIME             host (default) | openshell
     HARNESS_OPENSHELL_GATEWAY   OpenShell gateway name (default: openshell); profile records it
     HERMES_INSTALL_URL            Custom Hermes installer URL (default: scripts/install.sh at a pinned hermes-agent commit, checksum built in)
@@ -509,6 +509,17 @@ main() {
   done
   export NON_INTERACTIVE
   validate_runtime
+  # Refuse before startup.sh changes the host.
+  if [[ -z "${positional[0]:-}" ]]; then
+    if [[ -z "$HARNESS_RUNTIME" && -z "${NON_INTERACTIVE:-}" && -t 0 \
+      && "$(canonical_agent_name "${HARNESS_AGENT:-hermes}")" == openclaw ]]; then
+      select_runtime
+      export HARNESS_RUNTIME
+    fi
+    if [[ -n "$HARNESS_RUNTIME" || -n "${NON_INTERACTIVE:-}" || ! -t 0 ]]; then
+      require_openshell_for_openclaw
+    fi
+  fi
   export HARNESS_AGENT HARNESS_HF_MODEL HARNESS_MODEL_HUB HARNESS_MODEL_HUB_WAS_SET HARNESS_MODEL_CONFIG_JSON HARNESS_MODEL_TYPE
   export HARNESS_MODEL_PRECISION HARNESS_MODEL_DEVICE HARNESS_MODEL_DOWNLOAD_REVISION HARNESS_HF_MODEL_REVISION
   apply_model_source_defaults
@@ -573,6 +584,7 @@ run_installer_command() {
     exit 0
   fi
   if [[ "${positional[0]:-}" == "onboard" ]]; then
+    require_openshell_for_openclaw "$(resolve_installed_agent)"
     ensure_node_on_path
     run_agent_onboard
     exit 0
@@ -584,6 +596,7 @@ run_installer_command() {
 
   if [[ "${positional[0]:-}" != inference ]]; then
     select_runtime
+    require_openshell_for_openclaw
   fi
   if [[ "${HARNESS_RUNTIME:-host}" == openshell ]]; then
     openshell_apply_model_defaults
@@ -640,7 +653,7 @@ run_installer_command() {
   # installs Node.js unconditionally (regardless of agent) unless
   # SKIP_NODEJS=1 -- this is a stronger, openclaw-specific check (version +
   # a writable npm global prefix, not just "node exists on PATH").
-  if [[ "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" == "openclaw" ]] \
+  if [[ "$(canonical_agent_name "${HARNESS_AGENT:-hermes}")" == "openclaw" ]] \
     && { ! node_meets_requirements || ! npm_global_prefix_writable; }; then
     error "Node.js >=${MIN_NODE_VERSION} (with a writable npm global prefix) is
 required to install openclaw -- was it skipped via SKIP_NODEJS=1? Run

@@ -432,7 +432,7 @@ metrics_harness_check() {
   if metrics_openshell; then
     # Whether the sandbox exists is checked by the verbs: disable and show must
     # still work when it is gone.
-    M_AGENT="$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
+    M_AGENT="$(canonical_agent_name "${HARNESS_AGENT:-hermes}")"
     HARNESS_AGENT="$M_AGENT"
     case "$M_AGENT" in
       openclaw | hermes) return 0 ;;

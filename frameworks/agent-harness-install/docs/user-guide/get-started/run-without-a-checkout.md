@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-librarie
   | HARNESS_INSTALL_REPO=https://github.com/open-edge-platform/edge-ai-libraries.git \
     HARNESS_INSTALL_SUBDIR=frameworks/agent-harness-install \
     HARNESS_INSTALL_REF=v1.0.0 \
-    bash -s -- --harness openclaw --non-interactive
+    bash -s -- --runtime openshell --harness openclaw --non-interactive
 ```
 
 If the repo is private, anonymous `curl`/`git fetch` will fail here (401/404)
