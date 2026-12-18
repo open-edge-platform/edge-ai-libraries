@@ -8,17 +8,16 @@ ensure_apt () {
     done
   fi
 
-  local lock_option="-o DPkg::Lock::Timeout=600"
+  local options=(-o DPkg::Lock::Timeout=600)
   case "$1" in
   update)
     # apt-get update got executed only once unless -y is specified
-    [[ "$(ensure_prop get apt_update)" = "true" && " $* " != *" -y "* ]] || ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $lock_option "$@"
+    [[ "$(ensure_prop get apt_update)" = "true" && " $* " != *" -y "* ]] || ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get "${options[@]}" "$@"
     ensure_prop set apt_update true
     ;;
   autoremove|remove|purge)
     # make sure the package list exists
     local package_list=()
-    local options=()
     for v in ${*:2}; do
       if [[ "$v" = -* ]]; then
         options+=($v)
@@ -29,14 +28,18 @@ ensure_apt () {
     if [ ${#package_list[*]} -gt 0 ]; then
       local valid_packages=($(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${package_list[@]}" 2>/dev/null | awk '$1!="not-installed"{print $2}'))
       if [ ${#valid_packages[*]} -gt 0 ]; then
-        ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $lock_option $1 -y ${options[*]} ${valid_packages[*]}
+        options+=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+        ensure_sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l UCF_FORCE_CONFFOLD=1 apt-get "${options[@]}" $1 -y ${valid_packages[*]}
       fi
     fi
     ;;
   *)
     # apt-get update runs at least once on the system before apt-get install
-    [ "$1" != "install" ] || [ "$(ensure_prop get apt_update)" = "true" ] || ensure_apt update -y
-    ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $lock_option -y "$@"
+    [ "$1" != "install" ] || {
+      [ "$(ensure_prop get apt_update)" = "true" ] || ensure_apt update -y
+      options+=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+    }
+    ensure_sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l UCF_FORCE_CONFFOLD=1 apt-get "${options[@]}" -y "$@"
     ;;
   esac
 }

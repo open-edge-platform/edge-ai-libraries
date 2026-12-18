@@ -1,0 +1,111 @@
+
+verify_secure_boot_signing_key_required () {
+  if [ "$(cat /sys/module/module/parameters/sig_enforce || true)" = Y ]; then
+    return 0
+  elif grep -qE '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown 2> /dev/null; then
+    return 0
+  else
+    # Firmware Secure Boot is on, so the next boot (Debian/Ubuntu kernels) will enforce
+    local f
+    for f in /sys/firmware/efi/efivars/SecureBoot-*; do
+      [ -e "$f" ] || break
+      [ "$(od -An -t u1 -j4 -N1 "$f" 2>/dev/null | tr -d ' ')" = 0 ] || return 0
+    done
+  fi
+  return 1
+}
+
+verify_secure_boot_signing_key_matched () {
+  local key=$1 cert=$2
+  ensure_sudo test -r "$key" && ensure_sudo test -r "$cert" || return 1
+  diff -q <(ensure_sudo openssl pkey -in "$key" -pubout 2>/dev/null) \
+          <(ensure_sudo openssl x509 -inform DER -in "$cert" -noout -pubkey 2>/dev/null || \
+          ensure_sudo openssl x509 -inform PEM -in "$cert" -noout -pubkey 2>/dev/null) >/dev/null
+}
+
+debian_25_profile_secure_boot_signing_key () {
+  echo "reboot openssl"
+}
+
+debian_25_install_secure_boot_signing_key () {
+  verify_secure_boot_signing_key_required || return 0
+
+  ensure_apt update
+  ensure_apt install -y mokutil shim-signed
+
+  local pair
+  if pair=$(configure_secure_boot_signing_key); then
+    echo "Found usable key: $pair" >&2
+    return 0
+  fi
+
+  local SIGN_KEY=/var/lib/shim-signed/mok/MOK.priv
+  local SIGN_CERT=${SIGN_KEY%.priv}.der
+  if ! verify_secure_boot_signing_key_matched "$SIGN_KEY" "$SIGN_CERT"; then
+    echo "Generating new signing key and certificate..." >&2
+    ensure_sudo mkdir -p "${SIGN_KEY%/*}"
+    ensure_sudo openssl req -new -x509 -newkey rsa:2048 -nodes -days 36500 \
+        -subj "/CN=Kernel module signing key/" \
+        -addext "extendedKeyUsage=codeSigning,1.3.6.1.4.1.2312.16.1.2" \
+        -keyout "$SIGN_KEY" -outform DER -out "$SIGN_CERT"
+    ensure_sudo chmod 600 "$SIGN_KEY"
+  fi
+
+  echo -e "${red}Signing key not yet enrolled. Enrolling to MOK...${reset}" >&2
+  echo "CTRL-C to stop" >&2
+
+  ensure_prop set installed/secure_boot_signing_key/one-time-password "" --prompt "MOK One-time Password:"
+  local mok_password="$(ensure_prop get installed/secure_boot_signing_key/one-time-password)"
+  ensure_prop remove installed/secure_boot_signing_key/one-time-password
+
+  ensure_sudo mokutil --revoke-import
+  printf '%s\n%s\n' "$mok_password" "$mok_password" | ensure_sudo mokutil --import "$SIGN_CERT" || {
+    echo "Failed to import signing key." >&2
+    return 1
+  }
+
+  ensure_sudo mkdir -p /etc/dkms/framework.conf.d
+  printf 'mok_signing_key="%s"\nmok_certificate="%s"\n' "$SIGN_KEY" "$SIGN_CERT" |
+    ensure_sudo tee /etc/dkms/framework.conf.d/99-$installer_name-mok.conf >/dev/null
+
+  echo "Reboot the system to enter the MokManager..." >&2
+  local messages=(
+    "Signing key enrollment required at reboot."
+    "Reboot to \"MokManager\" and choose \"Enroll MOK\"."
+  )
+  configure_reboot "${messages[@]}"
+}
+
+debian_25_sbom_secure_boot_signing_key  () {
+  ensure_sbom_format pkg-list mokutil shim-signed
+}
+
+configure_secure_boot_signing_key () {
+  local pair key cert
+  while IFS= read -r pair; do
+    key="${pair%%:*}" cert="${pair#*:}"
+    verify_secure_boot_signing_key_matched "$key" "$cert" || continue
+    if mokutil --test-key "$cert" 2>&1 | grep -q 'already enrolled'; then
+      echo "$key:$cert"
+      return 0
+    fi
+  done < <(
+    (
+      # by framework.conf
+      local f k c
+      for f in /etc/dkms/framework.conf /etc/dkms/framework.conf.d/*.conf; do
+        [[ -r $f ]] || continue
+        k="$(sed -nE 's/^[[:space:]]*mok_signing_key=["'\'']?([^"'\'' ]+).*/\1/p' "$f" | tail -1)"
+        c="$(sed -nE 's/^[[:space:]]*mok_certificate=["'\'']?([^"'\'' ]+).*/\1/p' "$f" | tail -1)"
+        [[ -z "$k" || -z "$c" ]] || echo "$k:$c"
+      done
+
+      # Well-known locations
+      echo "/var/lib/shim-signed/mok/MOK.priv:/var/lib/shim-signed/mok/MOK.der"             # Ubuntu
+      echo "/var/lib/dkms/mok.key:/var/lib/dkms/mok.pub"                                    # DKMS 3.x
+      echo "/etc/pki/akmods/private/private_key.priv:/etc/pki/akmods/certs/public_key.der"  # Fedora/RHEL
+    ) | awk '!seen[$0]++'
+  )
+  return 1
+}
+
