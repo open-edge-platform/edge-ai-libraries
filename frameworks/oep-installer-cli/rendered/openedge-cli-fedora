@@ -2580,7 +2580,11 @@ configure_podman_docker ()
 }
 configure_reboot () 
 { 
-    ensure_prop set reboot_requested true
+    ensure_prop set installed/reboot/requested true --create;
+    local messages=();
+    mapfile -t messages < <(ensure_prop get installed/reboot/messages);
+    messages+=("$@");
+    ensure_prop set installed/reboot/messages "$(printf "%s\n" "${messages[@]}")"
 }
 configure_uv () 
 { 
@@ -4012,8 +4016,8 @@ install_geti ()
 }
 install_reboot () 
 { 
-    [ "$(ensure_prop get reboot_requested)" = "true" ] || return 0;
-    ensure_prop remove reboot_requested;
+    [ "$(ensure_prop get installed/reboot/requested)" = "true" ] || return 0;
+    ensure_prop remove installed/reboot/requested;
     subcommand_setup > /dev/null;
     [ -x "$installer_bin" ] || { 
         echo "Failed to find $installer_cli" 1>&2;
@@ -4027,7 +4031,10 @@ install_reboot ()
     echo "@@ATTENTION @@BR";
     echo "@@ATTENTION @@CENTER SYSTEM REBOOT REQUIRED";
     echo "@@ATTENTION @@BR";
-    (( ${#@} == 0 )) || printf "@@ATTENTION %s\n" "$@";
+    local messages=();
+    mapfile -t messages < <(ensure_prop get installed/reboot/messages);
+    ensure_prop remove installed/reboot/messages;
+    (( ${#messages[@]} == 0 )) || printf "@@ATTENTION %s\n" "${messages[@]}";
     echo "@@ATTENTION RERUN '$installer_name resume' AFTER SYSTEM IS BACK.";
     echo "@@ATTENTION @@BR";
     echo "@@ATTENTION @@CENTER @@UNTIL +$(( delay * 60 )) Rebooting in %s (cancel: sudo shutdown -c)";
