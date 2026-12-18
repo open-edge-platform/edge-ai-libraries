@@ -39,8 +39,8 @@ export const PipelineList = () => {
         className="p-4"
       >
         <TabsList>
-          <TabsTrigger value="vision">Vision</TabsTrigger>
-          <TabsTrigger value="audio">Audio</TabsTrigger>
+          <TabsTrigger value="vision">Vision AI</TabsTrigger>
+          <TabsTrigger value="audio">Conversational AI</TabsTrigger>
         </TabsList>
 
         <TabsContent value="vision">
@@ -53,10 +53,10 @@ export const PipelineList = () => {
 
         <TabsContent value="audio">
           {isLoadingAudio ? (
-            <PipelineCardsLoader count={2} />
+            <PipelineCardsLoader count={3} />
           ) : hasAudioError ? (
             <p role="alert" className="text-sm text-destructive">
-              Unable to load Audio pipelines.
+              Unable to load Conversational AI pipelines.
             </p>
           ) : (
             <PipelineCards

@@ -147,6 +147,7 @@ make generate_openapi
 | `model-download`             | Model download microservice                                                  | 8000                             |
 | `metrics-manager`            | Metrics collector                                                            | 9090                             |
 | `dlstreamer-pipeline-server` | DL Streamer Pipeline Server 2.0; runs every pipeline                         | 8080, compose network only       |
+| `ovms`                       | OpenVINO Model Server; serves the Chatbot pipeline LLM                       | 8012 (`OVMS_REST_PORT`)          |
 | `vippet-plugins`             | One-shot; copies `vippet/gst_plugins` to the `vippet-gst-plugins` volume     | -                                |
 
 Hardware profiles (`COMPOSE_PROFILES`): `cpu`, `gpu`, `npu` — set automatically by `setup_env.sh`.
@@ -230,6 +231,10 @@ The REST API is not published on the host otherwise.
   adding/editing a model requires an image rebuild (`make build`), not just a restart
 - Video input sources: files from `shared/videos/input/`, USB cameras (`/dev/video*`), RTSP/ONVIF cameras,
   custom RTSP URLs (validated by `vippet/rtsp_utils.py`, codec probed with `gst-discoverer-1.0`)
+- The Chatbot pipeline (`vippet/pipelines/chatbot.yaml`, Conversational AI tab) is served by `ovms`.
+  `vippet/ovms_chat.py` lists OpenVINO LLMs under `MODELS_PATH` (including models downloaded by
+  model-download), writes `graph.pbtxt` and `config.json` to `shared/ovms` (`/ovms-config`), which OVMS
+  polls; `/api/v1/chat/*` routes proxy chat completions to OVMS
 
 ## Documentation Standards
 
