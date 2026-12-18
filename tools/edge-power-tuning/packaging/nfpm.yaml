@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# nfpm config (https://github.com/goreleaser/nfpm)
+# ${PKG_VERSION}, ${LPMD_VERSION} and ${SHLIBS} are set by the Makefile.
+name: intel-edge-power-tuning
+arch: amd64
+platform: linux
+version: ${PKG_VERSION}
+release: "1"
+section: utils
+priority: optional
+umask: 0o022
+maintainer: Karol Puczynski <karol.puczynski@intel.com>
+vendor: Intel Corporation
+homepage: https://github.com/open-edge-platform/edge-ai-libraries/tree/main/tools/edge-power-tuning
+license: Apache-2.0 AND GPL-2.0-only
+changelog: build/changelog.yaml
+description: |
+  Power and thermal tuning toolset for Intel edge platforms
+  Scripts and agent skills to set power/thermal profiles, monitor and
+  stress the platform. Bundles intel-lpmd.
+depends:
+  - thermald
+  - dbus
+  - msr-tools
+  - "${SHLIBS}"
+recommends:
+  - stress-ng
+  - linux-tools-generic | linux-cpupower
+suggests:
+  - curl
+  - python3-venv
+provides:
+  - intel-lpmd (= ${LPMD_VERSION})
+conflicts:
+  - intel-lpmd
+replaces:
+  - intel-lpmd
+scripts:
+  postinstall: packaging/postinst
+  preremove: packaging/prerm
+  postremove: packaging/postrm
+contents:
+  # --- Power tuning scripts and agent skills --------------------------------
+  - src: scripts/*.sh
+    dst: /opt/intel/edge/power-tuning/scripts/
+    file_info: { mode: 0755 }
+
+  - src: .agents
+    dst: /opt/intel/edge/power-tuning/.agents
+    type: tree
+
+  # --- Bundled intel-lpmd ---------------------------------------------------
+  - src: build/stage/usr/sbin/*
+    dst: /usr/sbin/
+    file_info: { mode: 0755 }
+
+  - src: build/stage/usr/bin/*
+    dst: /usr/bin/
+    file_info: { mode: 0755 }
+
+  - src: build/stage/etc/intel_lpmd/*.xml
+    dst: /etc/intel_lpmd/
+    type: config|noreplace
+    file_info: { mode: 0644 }
+
+  # --- System integration ---------------------------------------------------
+  - src: build/stage/usr/lib/systemd/system/*.service
+    dst: /usr/lib/systemd/system/
+    file_info: { mode: 0644 }
+
+  - src: packaging/intel_lpmd-override.conf
+    dst: /usr/lib/systemd/system/intel_lpmd.service.d/intel-edge-power-tuning.conf
+    file_info: { mode: 0644 }
+
+  - src: build/stage/usr/share/dbus-1/system-services/*.service
+    dst: /usr/share/dbus-1/system-services/
+    file_info: { mode: 0644 }
+
+  - src: build/stage/etc/dbus-1/system.d/*.conf
+    dst: /usr/share/dbus-1/system.d/
+    file_info: { mode: 0644 }
+
+  # --- Documentation --------------------------------------------------------
+  - src: build/stage/usr/share/man/man5/*.5.gz
+    dst: /usr/share/man/man5/
+    file_info: { mode: 0644 }
+
+  - src: build/stage/usr/share/man/man8/*.8.gz
+    dst: /usr/share/man/man8/
+    file_info: { mode: 0644 }
+
+  - src: build/copyright
+    dst: /usr/share/doc/intel-edge-power-tuning/copyright
+    file_info: { mode: 0644 }

@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload
+	# Fresh install: keep lpmd off. Upgrade: restart it if a profile is active.
+	if [ "$1" = configure ] && [ -z "$2" ]; then
+		systemctl disable --now intel_lpmd.service
+	elif systemctl is-active --quiet intel_lpmd.service; then
+		systemctl restart intel_lpmd.service || echo "Warning: could not restart intel_lpmd" >&2
+		intel_lpmd_control AUTO >/dev/null 2>&1 || true
+	fi
+fi
+
+exit 0
