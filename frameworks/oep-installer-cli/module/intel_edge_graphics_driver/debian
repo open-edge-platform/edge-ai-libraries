@@ -7,7 +7,6 @@ configure_intel_edge_graphics_driver () {
   signing_conf=.iegd_install/signing
 
   packages=(
-    mokutil
     ninja-build
     glslang-dev glslang-tools
     libllvmspirvlib-18-dev llvm-18-dev
@@ -30,85 +29,14 @@ verify_intel_edge_graphics_driver_build () {
     echo "Missing $driver_name build" >&2
     return 1
   }
-  [ -e "$workspace"/test/iegd_hmi ] || {
-    echo "Missing iegd_hmi" >&2
+  [[ -e "$workspace"/test/iegd_hmi || -e "$workspace"/test/display-test/iegd_flight_sim ]] || {
+    echo "Missing iegd_hmi or iegd_flight_sim" >&2
     return 1
   }
-  [ -e "$workspace"/test/display-test/iegd_flight_sim ] || {
-    echo "Missing iegd_flight_sim" >&2
-    return 1
-  }
-}
-
-verify_intel_edge_graphics_driver_secure_boot () {
-  [ "$(cat /sys/module/module/parameters/sig_enforce || true)" = Y ] || 
-  grep -qE '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown
-}
-
-configure_intel_edge_graphics_driver_signing_conf () {
-  local sign_key="$(ensure_parse_value_option sign-key "$@")"
-  local sign_cert="$(ensure_parse_value_option sign-cert "$@")"
-
-  cd "$workspace"
-  mkdir -p "${signing_conf%/*}"
-
-  if [ -f "$sign_key" ] && [ -f "$sign_cert" ]; then
-    :
-  elif [ -r "$signing_conf" ]; then
-    sign_key=""; sign_cert=""
-    local line
-    while IFS= read -r line; do
-      case "$line" in
-      SIGN_KEY=*) sign_key="${line#SIGN_KEY=}" ;;
-      SIGN_CERT=*) sign_cert="${line#SIGN_CERT=}" ;;
-      esac
-    done < "$signing_conf"
-    ensure_rm "$signing_conf" # regenerate later
-  fi
-
-  if [ ! -f "$sign_key" ] || [ ! -f "$sign_cert" ]; then
-    if [ ! -f MOK.priv ] || [ ! -f MOK.der ]; then
-      echo "Missing signing key or certificate, regenerating..." >&2
-      openssl req -new -x509 -newkey rsa:2048 -nodes -days 3650 \
-          -subj "/CN=My Module Signing Key/" \
-          -addext "extendedKeyUsage=codeSigning" \
-          -keyout MOK.priv -outform DER -out MOK.der
-    fi
-    sign_key="MOK.priv"
-    sign_cert="MOK.der"
-  fi
-
-  if ensure_sudo mokutil --test-key "$sign_cert" | grep -qF "already enrolled"; then
-    echo "Signing key already enrolled." >&2
-    printf "SIGN_KEY=%s\nSIGN_CERT=%s\n" "$sign_key" "$sign_cert" > "$signing_conf"
-    return 0
-  fi
-
-  echo -e "${red}Signing key not yet enrolled. Enrolling to MOK...${reset}" >&2
-  echo "CTRL-C to stop" >&2
-
-  ensure_prop set installed/intel_edge_graphics_driver/one-time-password "" --prompt "MOK One-time Password:"
-  local mok_password="$(ensure_prop get installed/intel_edge_graphics_driver/one-time-password)"
-  ensure_prop remove installed/intel_edge_graphics_driver/one-time-password
-
-  ensure_sudo mokutil --revoke-import
-  printf '%s\n%s\n' "$mok_password" "$mok_password" | ensure_sudo mokutil --import "$sign_cert" || {
-    echo "Failed to import signing key." >&2
-    return 1
-  }
-
-  echo "Reboot the system to enter the MokManager..." >&2
-  configure_reboot "$@"
-  local messages=(
-    "Signing key enrollment required at reboot. Reboot to"
-    "\"MokManager\". Choose \"Enroll MOK\" to enroll the key."
-  )
-  install_reboot "${messages[@]}"
 }
 
 debian_90_profile_intel_edge_graphics_driver () {
-  [ "$1" != "bootstrap" ] || echo "reboot"
-  echo "git make kmod kernel_module_essential build_essential pciutils cmake python3_pip python3_venv pkg_config"
+  echo "git make kmod kernel_module_essential build_essential pciutils cmake python3_pip python3_venv pkg_config secure_boot_signing_key"
 }
 
 debian_90_install_intel_edge_graphics_driver () {
@@ -118,7 +46,6 @@ debian_90_install_intel_edge_graphics_driver () {
   if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
     echo "Intel edge graphics driver is installed" >&2
   else
-    ensure_prop set installed/intel_edge_graphics_driver/owned true
     debian_90_remove_intel_edge_graphics_driver "$@" 2> /dev/null || true
 
     echo "@@STEP Cloning repository"
@@ -131,38 +58,35 @@ debian_90_install_intel_edge_graphics_driver () {
       make -j CC=$CC
     )
 
-    echo "@@STEP Rebuilding Mesa"
-    ensure_apt update
-    apt-mark showmanual | sort > .package-before
-    ensure_apt install --no-install-recommends --allow-downgrades -y "${packages[@]}" \
-      $(ensure_apt_policy_version libwayland-dev)
-    apt-mark showmanual | sort > .package-after
-    python3 -m venv .venv
-    (
-      . .venv/bin/activate
-      pip install "${packages_python3[@]}"
-      make -C test/opengles/mesa -j$(nproc)
-    )
-
     echo "@@STEP Building tests"
     make -C test -j$(nproc)
 
-    echo "@@STEP Building HMI"
-    make -C test/iegd_hmi MESA_INSTALL="$workspace/test/opengles/mesa/mesa-install" -j$(nproc)
+    if [ -d test/iegd_hmi ]; then
+      echo "@@STEP Rebuilding Mesa"
+      ensure_apt update
+      apt-mark showmanual | sort > .package-before
+      ensure_apt install --no-install-recommends --allow-downgrades -y "${packages[@]}" \
+        $(ensure_apt_policy_version libwayland-dev)
+      apt-mark showmanual | sort > .package-after
+      python3 -m venv .venv
+      (
+        . .venv/bin/activate
+        pip install "${packages_python3[@]}"
+        make -C test/opengles/mesa -j$(nproc)
+      )
+
+      echo "@@STEP Building HMI"
+      make -C test/iegd_hmi MESA_INSTALL="$workspace/test/opengles/mesa/mesa-install" -j$(nproc)
+    fi
 
     verify_intel_edge_graphics_driver_build
-  fi
-
-  if verify_intel_edge_graphics_driver_secure_boot 2> /dev/null; then
-    echo "@@STEP Configuring Signing Keys"
-    configure_intel_edge_graphics_driver_signing_conf "$@"
   fi
 
   local workspace1="${workspace/"$HOME"/"~"}"
   echo "workspace: $workspace1"
   echo "@@HIGHLIGHT workspace: $workspace1"
-  echo "@@HIGHLIGHT $installer_name install [--sign-key= --sign-cert=]"
-  echo "@@HIGHLIGHT $installer_name start [--flight-sim]"
+  echo "@@HIGHLIGHT $installer_name install"
+  echo "@@HIGHLIGHT $installer_name start"
   echo "@@HIGHLIGHT $installer_name remove"
 }
 
@@ -174,22 +98,18 @@ debian_90_start_intel_edge_graphics_driver () {
   debian_90_stop_intel_edge_graphics_driver "$@" || true
   cd "$workspace"
  
-  echo "@@STEP Starting HMI"
-  echo "@@HIGHLIGHT $installer_name start [--flight-sim]"
+  echo "@@STEP Starting Demo"
+  echo "@@HIGHLIGHT $installer_name start"
   echo "@@HIGHLIGHT $installer_name stop|remove"
 
   local options=()
-  if ensure_parse_option --flight-sim "$@"; then
-    options+=(--flight-sim)
-  fi
-  if [ -r "$signing_conf" ]; then
-    local line
-    while IFS= read -r line; do
-      case "$line" in
-      SIGN_KEY=*) options+=(--sign-key "${line#SIGN_KEY=}") ;;
-      SIGN_CERT=*) options+=(--sign-cert "${line#SIGN_CERT=}") ;;
-      esac
-    done < "$signing_conf"
+  [ -d test/iegd_hmi ] || options+=(--flight-sim)
+  if verify_secure_boot_signing_key_required 2> /dev/null; then
+    local pair
+    pair=$(configure_secure_boot_signing_key)
+    if [ -n "$pair" ]; then
+      options+=(--sign-key "${pair%%:*}" --sign-cert "${pair#*:}")
+    fi
   fi
 
   local delay=30
@@ -200,7 +120,7 @@ debian_90_start_intel_edge_graphics_driver () {
   echo "@@ATTENTION Your console screen may be black or flick a few times.   "
   echo "@@ATTENTION After demo, login back and continue with $installer_name:"
   echo "@@ATTENTION @@BR"
-  echo "@@ATTENTION $installer_name start [--flight-sim]"
+  echo "@@ATTENTION $installer_name start"
   echo "@@ATTENTION $installer_name stop"
   echo "@@ATTENTION $installer_name remove"
   echo "@@ATTENTION @@BR"
@@ -209,10 +129,10 @@ debian_90_start_intel_edge_graphics_driver () {
   sleep $delay
 
   ensure_sudo ./install.sh --skip-build -y "${options[@]}" || {
-    echo -e "${red}Failed to start HMI.${reset}" >&2
-    echo "Did you connect the display before starting the HMI?" >&2
+    echo -e "${red}Failed to start demo.${reset}" >&2
+    echo "Did you connect the display before starting the demo?" >&2
     echo "Connect the display and then use $installer_name start to" >&2
-    echo "restart the HMI." >&2
+    echo "restart the demo." >&2
     return 3
   }
 }
@@ -223,7 +143,6 @@ debian_90_stop_intel_edge_graphics_driver () {
 }
 
 debian_90_remove_intel_edge_graphics_driver () {
-  [ "$(ensure_prop get installed/intel_edge_graphics_driver/owned)" = "true" ] || return 0
   debian_90_stop_intel_edge_graphics_driver "$@"
   cd "$workspace" && {
     if [ -e .package-before ] && [ -e .package-after ]; then
