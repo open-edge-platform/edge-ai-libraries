@@ -1,5 +1,5 @@
 # -------- Stage 1: Ubuntu 22.04 Sources --------
-FROM intel/dlstreamer-pipeline-server:2026.2.0-extended-ubuntu22 AS ubuntu22-builder
+FROM intel/dlstreamer-pipeline-server:2026.3.0-ubuntu22 AS ubuntu22-builder
 LABEL stage="ubuntu22"
 
 USER root
@@ -9,22 +9,19 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git wget ca-certificates gnupg2 software-properties-common
 
-COPY ./thirdparty/third_party_deb_apk_deps_ubuntu22.txt /thirdparty/
-
+# Package list is queried live from the installed image instead of a committed
+# snapshot, so it can never drift from what the runtime image actually ships.
 RUN sed -Ei 's/^# deb-src /deb-src /' /etc/apt/sources.list && \
     apt-get update && \
-    apt-get install -y --no-install-recommends --no-act build-essential >/dev/null 2>&1 || true && \
     mkdir -p /sources/ubuntu22 && cd /sources/ubuntu22 && \
-    for package in $(cat /thirdparty/third_party_deb_apk_deps_ubuntu22.txt | xargs -n1); do \
-        grep -l GPL /usr/share/doc/${package}/copyright; \
-        exit_status=$?; \
-        if [ $exit_status -eq 0 ]; then \
-            apt-get source -q --download-only $package;  \
+    for package in $(dpkg-query -W -f='${Package}\n'); do \
+        if grep -lq GPL /usr/share/doc/${package}/copyright 2>/dev/null; then \
+            apt-get source -q --download-only "$package" || true; \
         fi \
     done
 
 # -------- Stage 2: Ubuntu 24.04 Sources --------
-FROM intel/dlstreamer-pipeline-server:2026.1.0-extended-ubuntu24 AS ubuntu24-builder
+FROM intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24 AS ubuntu24-builder
 LABEL stage="ubuntu24"
 
 USER root
@@ -34,23 +31,40 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git wget ca-certificates gnupg2 software-properties-common
 
-COPY ./thirdparty/third_party_deb_apk_deps_ubuntu24.txt /thirdparty/
-
 RUN echo "deb-src http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse" >> /etc/apt/sources.list && \
     echo "deb-src http://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse" >> /etc/apt/sources.list && \
     echo "deb-src http://archive.ubuntu.com/ubuntu noble-security main restricted universe multiverse" >> /etc/apt/sources.list && \
     apt-get update && \
-    apt-get install -y --no-install-recommends --no-act build-essential >/dev/null 2>&1 || true && \
     mkdir -p /sources/ubuntu24 && cd /sources/ubuntu24 && \
-    for package in $(cat /thirdparty/third_party_deb_apk_deps_ubuntu24.txt  | xargs -n1); do \
-        grep -l GPL /usr/share/doc/${package}/copyright; \
-        exit_status=$?; \
-        if [ $exit_status -eq 0 ]; then \
-            apt-get source -q --download-only $package;  \
+    for package in $(dpkg-query -W -f='${Package}\n'); do \
+        if grep -lq GPL /usr/share/doc/${package}/copyright 2>/dev/null; then \
+            apt-get source -q --download-only "$package" || true; \
         fi \
     done
 
-# -------- Stage 3: GitHub Source Cloning --------
+# -------- Stage 3: Ubuntu 26.04 Sources --------
+FROM intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26 AS ubuntu26-builder
+LABEL stage="ubuntu26"
+
+USER root
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git wget ca-certificates gnupg2 software-properties-common
+
+RUN echo "deb-src http://archive.ubuntu.com/ubuntu resolute main restricted universe multiverse" >> /etc/apt/sources.list && \
+    echo "deb-src http://archive.ubuntu.com/ubuntu resolute-updates main restricted universe multiverse" >> /etc/apt/sources.list && \
+    echo "deb-src http://archive.ubuntu.com/ubuntu resolute-security main restricted universe multiverse" >> /etc/apt/sources.list && \
+    apt-get update && \
+    mkdir -p /sources/ubuntu26 && cd /sources/ubuntu26 && \
+    for package in $(dpkg-query -W -f='${Package}\n'); do \
+        if grep -lq GPL /usr/share/doc/${package}/copyright 2>/dev/null; then \
+            apt-get source -q --download-only "$package" || true; \
+        fi \
+    done
+
+# -------- Stage 4: GitHub Source Cloning --------
 FROM ubuntu:22.04 AS github-cloner
 
 USER root
@@ -106,6 +120,7 @@ RUN apt-get update && apt-get install --no-install-recommends -y tree && \
 # Copy sources
 COPY --from=ubuntu22-builder /sources/ubuntu22 /opt/sources/ubuntu22
 COPY --from=ubuntu24-builder /sources/ubuntu24 /opt/sources/ubuntu24
+COPY --from=ubuntu26-builder /sources/ubuntu26 /opt/sources/ubuntu26
 COPY --from=github-cloner /github-sources /opt/github-sources
 
 # Fix ownership post-copy
