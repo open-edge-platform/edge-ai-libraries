@@ -18,7 +18,7 @@ fails when the ORM models and the migrations disagree.
 vippet/
 ├── orm_models.py          # SQLAlchemy ORM models (the target schema)
 ├── database.py            # Engine, sessions, naming convention, init_db()
-├── db_migrations.py       # Startup logic: upgrade, adopt, or back up and recreate
+├── db_migrations.py       # Startup logic: upgrade, adopt, back up and recreate, or refuse
 ├── db_seed.py             # Insert-only seeding from YAML, runs after migrations
 ├── alembic.ini            # Alembic configuration
 └── migrations/
@@ -55,23 +55,36 @@ inspects the database before anything else uses it:
 | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | No tables (fresh database)                                                                              | Create the schema: upgrade to head.                                           |
 | At the head revision                                                                                    | Nothing.                                                                      |
-| At an older revision known to the code                                                                  | Copy the file (see below), upgrade to head, delete the copy.                  |
-| No `alembic_version` table, `metadata.db_schema_version` is 3, and the schema matches `2026_3_baseline` | Copy the file, record it as `2026_3_baseline`, upgrade to head, delete copy.  |
+| At an older revision known to the code                                                                  | Copy the file (see below), upgrade to head; the copy is kept.                 |
+| No `alembic_version` table, `metadata.db_schema_version` is 3, and the schema matches `2026_3_baseline` | Copy the file, record it as `2026_3_baseline`, upgrade; the copy is kept.     |
 | No `alembic_version` table and anything else (older ViPPET, schema edited by hand)                      | Back up and recreate, reason `legacy`, logged at WARNING.                     |
-| At a revision unknown to the code (created by a newer ViPPET)                                           | Back up and recreate, reason `newer`, logged at WARNING.                      |
+| At a revision unknown to the code (created by a newer ViPPET)                                           | Refuse to start, logged at ERROR. The file is not changed.                    |
+| At several revisions at once (created by a development build)                                           | Refuse to start, logged at ERROR. The file is not changed.                    |
 | The upgrade raises                                                                                      | Back up and recreate, reason `failed`, logged at ERROR with the traceback.    |
 
 **Back up and recreate** atomically renames `app.db` (and any `-journal`,
 `-wal`, `-shm` files next to it) to `app.db.bak-<UTC timestamp>-<reason>`,
 then creates a new database at head. The log line gives the backup path and
-how to restore it. Backups are never deleted automatically. In-memory
-databases are never backed up.
+how to restore it. In-memory databases are never backed up.
+
+**Refuse to start** logs one ERROR line and raises `RuntimeError`, so the
+backend exits with `Application startup failed` and `make run` reports that
+`vippet` failed to start. The database is valid, just not for this version,
+so it is left as it is. See
+[Database from a newer or development build](#database-from-a-newer-or-development-build).
 
 **Pre-migration copy:** before upgrading a database that holds data, ViPPET
-copies it to `app.db.pre-<head>-<UTC timestamp>`. The copy is deleted once
-the upgrade succeeds. If the upgrade fails, the copy is kept and the ERROR
-log names it as the file to restore, because the `failed` backup may be
-half-migrated.
+copies it to `app.db.pre-<head>-<UTC timestamp>`. The copy is kept after the
+upgrade. Restoring it on the same ViPPET version only runs the same
+migration again, so it is useful with the previous ViPPET version, or with
+a later release that fixes a broken migration. If the upgrade fails, the
+ERROR log names it as the file to restore, because the `failed` backup may
+be half-migrated.
+
+**Cleaning up:** ViPPET never deletes `app.db.pre-*` copies or
+`app.db.bak-*` backups. Once you have checked that the migrated database
+holds your data, delete them by hand from the database folder, together
+with any `-journal`, `-wal` and `-shm` files that share their name.
 
 Seeding (`db_seed.py`) runs after the migrations.
 
@@ -93,15 +106,43 @@ database folder is `shared/db` on the host (`/db` in the container).
    mkdir -p replaced
    mv app.db replaced/
    # Also move app.db-journal, app.db-wal and app.db-shm, if they exist.
-   cp app.db.bak-20270115T101500Z-newer app.db
+   cp app.db.bak-20270115T101500Z-legacy app.db
    # Only if it exists:
-   cp app.db.bak-20270115T101500Z-newer-journal app.db-journal
+   cp app.db.bak-20270115T101500Z-legacy-journal app.db-journal
    ```
 
-1. Start a ViPPET version that supports it: `make run`. For a `newer`
-   backup, that is the version that created it. For a `failed` migration,
-   restore the `app.db.pre-*` copy named in the log instead: it is the
-   database as it was before the migration.
+1. Start a ViPPET version that supports it: `make run`. For a `failed`
+   migration, restore the `app.db.pre-*` copy named in the log instead: it
+   is the database as it was before the migration.
+
+### Database from a newer or development build
+
+If you go back to an older ViPPET image (2027.0 or later) after a newer one
+has migrated the database, the older version does not know the database's
+revision. The backend stops with an ERROR like this in `docker logs vippet`:
+
+```text
+Database /db/app.db is at revision 1a2b3c4d5e6f, which this ViPPET version does not know; a newer ViPPET version created it. The database was not changed. Run that newer version again, or, to start with an empty database, ...
+```
+
+Either:
+
+- run the newer version again (`make build run` on its branch, or its
+  image), which opens the database as it is; or
+- start the older version with an empty database: stop ViPPET and move
+  `app.db` and any `app.db-journal`, `app.db-wal` and `app.db-shm` files out
+  of `shared/db`. Keep them, so you can put them back when you upgrade
+  again.
+
+A database at several revisions at once comes from a development build
+with branched migration history. It stops startup the same way; run that
+build again or start with an empty database.
+
+ViPPET 2026.3 predates this check: it opens a migrated database without
+looking at its revision. To go back to 2026.3, restore the `app.db.pre-*`
+copy made when the newer version first migrated the database, as described
+in [Restoring a backup](#restoring-a-backup). It does not hold anything
+written since that upgrade.
 
 ## Changing the schema
 
@@ -132,9 +173,9 @@ database folder is `shared/db` on the host (`/db` in the container).
      (`pk_<table>`, `fk_<table>_<column>_<referred table>`,
      `uq_<table>_<column>`, `ix_<column label>`). Refer to them by these
      names when you drop or change them.
-   - Write a `downgrade()`. Users cannot downgrade (going back to an older
-     image backs the database up), but the unit tests run every
-     migration down and up again.
+   - Write a `downgrade()`. Users cannot downgrade (from 2027.0 on, an
+     older image refuses to start on a database a newer one migrated), but
+     the unit tests run every migration down and up again.
    - Keep the migration self-contained: do not import application code
      such as `orm_models` or `database`. Later changes to that code would
      change what an old migration does.

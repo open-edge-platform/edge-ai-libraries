@@ -39,6 +39,11 @@ _BASELINE_SCHEMA_VERSION = 3
 # SQLite files that belong to a database and must move or be copied with it.
 _SQLITE_SIDECARS = ("-journal", "-wal", "-shm")
 
+_LEGACY_REASON = (
+    "it was created by a ViPPET version older than 2026.3 or its schema was"
+    " changed by hand"
+)
+
 
 def alembic_config(connection: Connection | None = None) -> Config:
     """Alembic config for the ViPPET migrations, optionally on a connection."""
@@ -169,25 +174,6 @@ def _copy_before_migration(db_file: Path, target: str) -> Path:
     return copy
 
 
-def _remove_copy(copy: Path) -> bool:
-    """Delete a pre-migration copy (and its SQLite sidecars) after an upgrade.
-
-    A file that cannot be deleted is left in place with a warning: the
-    database itself is already migrated, so startup carries on.
-
-    Returns:
-        True when every file was deleted.
-    """
-    removed = True
-    for path in [copy, *(_with_suffix(copy, s) for s in _sidecars(copy))]:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError as e:
-            logger.warning("Could not delete %s after the migration: %s", path, e)
-            removed = False
-    return removed
-
-
 def _move_aside(db_file: Path, reason: str) -> Path:
     """Atomically rename the database (and its SQLite sidecars) to a backup."""
     backup = _unused_path(
@@ -200,6 +186,12 @@ def _move_aside(db_file: Path, reason: str) -> Path:
     return backup
 
 
+def _database_files(db_file: Path) -> str:
+    """``db_file`` and its SQLite sidecars, as a phrase for log messages."""
+    *others, last = [db_file.name + s for s in _SQLITE_SIDECARS]
+    return f"{db_file.name} and any {', '.join(others)} and {last} files"
+
+
 def _restore_hint(backup: Path, db_file: Path) -> str:
     """Steps to put ``backup`` (and its sidecars) back in place of ``db_file``.
 
@@ -209,14 +201,41 @@ def _restore_hint(backup: Path, db_file: Path) -> str:
     renames = [f"{backup.name} to {db_file.name}"] + [
         f"{backup.name}{s} to {db_file.name}{s}" for s in _sidecars(backup)
     ]
-    *others, last = [db_file.name + s for s in _SQLITE_SIDECARS]
     return (
         "To restore it: stop ViPPET; in the database folder (shared/db on the"
-        f" host with the default compose setup), move {db_file.name} and any"
-        f" {', '.join(others)} and {last} files aside; rename"
-        f" {' and '.join(renames)}; start a ViPPET version that supports it."
-        " See docs/user-guide/developer-guide/contributing/database-migrations.md,"
+        f" host with the default compose setup), move {_database_files(db_file)}"
+        f" aside; rename {' and '.join(renames)}; start a ViPPET version that"
+        " supports it. See"
+        " docs/user-guide/developer-guide/contributing/database-migrations.md,"
         ' "Restoring a backup".'
+    )
+
+
+@dataclass(frozen=True)
+class _Refusal:
+    """Why startup stops for a database this code cannot upgrade from."""
+
+    # Completes "Database <path> ...", e.g. "is at revision X, which ...".
+    problem: str
+    # First way forward, e.g. "Run that newer version again".
+    fix: str
+
+
+def _refusal_message(db_file: Path | None, refusal: _Refusal) -> str:
+    """The ERROR line, and RuntimeError text, for a refused database."""
+    where = db_file if db_file is not None else "(in memory)"
+    message = (
+        f"Database {where} {refusal.problem}. The database was not changed."
+        f" {refusal.fix}"
+    )
+    if db_file is None:
+        return message + "."
+    return (
+        f"{message}, or, to start with an empty database, stop ViPPET and move"
+        f" {_database_files(db_file)} out of the database folder (shared/db on"
+        " the host with the default compose setup). See"
+        " docs/user-guide/developer-guide/contributing/database-migrations.md,"
+        ' "Database from a newer or development build".'
     )
 
 
@@ -228,10 +247,12 @@ class _DbState:
     current: str | None = None
     # A release 2026.3 database to record as BASELINE_REVISION.
     adopt: bool = False
-    # Why the database cannot be migrated: "legacy" or "newer".
-    incompatible: str | None = None
-    # Human-readable details for the log.
-    details: str = ""
+    # No Alembic version and not a release 2026.3 database: back it up and
+    # create a new one.
+    legacy: bool = False
+    # A valid database this code cannot upgrade from (created by a newer or a
+    # development build): startup stops without changing it.
+    refusal: _Refusal | None = None
 
 
 def _read_state(connection: Connection, known: frozenset[str]) -> _DbState:
@@ -240,15 +261,21 @@ def _read_state(connection: Connection, known: frozenset[str]) -> _DbState:
         unknown = [rev for rev in found if rev not in known]
         if unknown:
             return _DbState(
-                incompatible="newer",
-                details=f"it is at revision {', '.join(unknown)}, which this"
-                " ViPPET version does not know; a newer version probably created it",
+                refusal=_Refusal(
+                    problem=f"is at revision {', '.join(unknown)}, which this"
+                    " ViPPET version does not know; a newer ViPPET version"
+                    " created it",
+                    fix="Run that newer version again",
+                )
             )
         if len(found) == 1:
             return _DbState(current=found[0])
         return _DbState(
-            incompatible="legacy",
-            details=f"it is at several revisions at once ({', '.join(found)})",
+            refusal=_Refusal(
+                problem=f"is at several revisions at once ({', '.join(found)});"
+                " a development build probably created it",
+                fix="Run the ViPPET build that created it again",
+            )
         )
 
     tables = set(inspect(connection).get_table_names()) - {"alembic_version"}
@@ -256,11 +283,7 @@ def _read_state(connection: Connection, known: frozenset[str]) -> _DbState:
         return _DbState()
     if _is_release_2026_3_database(connection):
         return _DbState(adopt=True)
-    return _DbState(
-        incompatible="legacy",
-        details="it was created by a ViPPET version older than 2026.3 or its"
-        " schema was changed by hand",
-    )
+    return _DbState(legacy=True)
 
 
 def _known_revisions() -> frozenset[str]:
@@ -280,9 +303,11 @@ async def migrate_to_head(engine: AsyncEngine, db_file: Path | None) -> None:
     * Known revision: copy the file, then upgrade.
     * Release 2026.3 database (no Alembic version yet): copy the file,
       record it as BASELINE_REVISION, then upgrade.
-    * The copy is deleted once the upgrade succeeds, and kept if it fails.
-    * Anything else, or a failed upgrade: rename the file to a backup and
-      create a new database. Backups are never deleted.
+    * Unknown revision (newer ViPPET) or several revisions at once: stop
+      startup and leave the file unchanged.
+    * Any other database without an Alembic version (legacy), or a failed
+      upgrade: rename the file to a backup and create a new database.
+    * Pre-migration copies and backups are never deleted.
 
     Args:
         engine: The application's engine. For file databases it must not pool
@@ -291,23 +316,28 @@ async def migrate_to_head(engine: AsyncEngine, db_file: Path | None) -> None:
             back up (in-memory database).
 
     Raises:
-        RuntimeError: The database cannot be migrated and there is no file
-            to back up.
+        RuntimeError: The database is at a revision this code cannot upgrade
+            from, or it cannot be migrated and there is no file to back up.
     """
     head = _head_revision()
 
     async with engine.connect() as connection:
         state = await connection.run_sync(_read_state, _known_revisions())
 
-    if state.incompatible is not None:
+    if state.refusal is not None:
+        message = _refusal_message(db_file, state.refusal)
+        logger.error(message)
+        raise RuntimeError(message)
+
+    if state.legacy:
         if db_file is None:
-            raise RuntimeError(f"Database cannot be migrated: {state.details}")
-        backup = _move_aside(db_file, state.incompatible)
+            raise RuntimeError(f"Database cannot be migrated: {_LEGACY_REASON}")
+        backup = _move_aside(db_file, "legacy")
         logger.warning(
             "Database %s cannot be migrated: %s. Moved it to %s and created a new"
             " database. %s",
             db_file,
-            state.details,
+            _LEGACY_REASON,
             backup,
             _restore_hint(backup, db_file),
         )
@@ -354,7 +384,11 @@ async def migrate_to_head(engine: AsyncEngine, db_file: Path | None) -> None:
         )
         await _upgrade(engine)
     else:
-        if copy is not None and _remove_copy(copy):
-            logger.info("Migration succeeded; deleted the copy %s", copy)
+        if copy is not None:
+            logger.info(
+                "Migration succeeded. The copy from before the migration is kept"
+                " at %s; delete it once you have checked your data.",
+                copy,
+            )
 
     logger.info("Database at head revision %s", head)

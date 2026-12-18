@@ -6,8 +6,8 @@ Two seams are covered:
 
 * Alembic's public API (merge guard): the migration history has one head,
   migrations round-trip, and the schema they build matches the ORM models.
-* ``database.init_db()``: how startup migrates, adopts or backs up and
-  recreates existing databases.
+* ``database.init_db()``: how startup migrates, adopts, backs up and
+  recreates, or refuses existing databases.
 """
 
 import logging
@@ -371,58 +371,26 @@ class TestInitDbExistingDatabase(_InitDbTestCase):
                 self.assertEqual(self._revision(db_path), _head())
                 self.assertRowsKept(before, _read_rows(db_path))
 
-    async def test_pending_migrations_copy_the_database_while_upgrading(
-        self,
-    ) -> None:
+    async def test_successful_migration_keeps_its_copy(self) -> None:
+        # The copy is at the old revision with the old rows, so it was taken
+        # before the upgrade.
         _upgrade(self._sync_engine(), "2026_3_baseline")
         _insert_rows(self.db_path, _read_rows(self._dump_copy()))
         before = _read_rows(self.db_path)
-        real_upgrade = command.upgrade
-        seen: list[tuple[str | None, Rows]] = []
 
-        def upgrade_and_check_copy(config: Config, revision: str, **kw: Any) -> None:
-            copies = self._files("app.db.pre-*")
-            self.assertEqual(len(copies), 1, copies)
-            seen.append((self._revision(copies[0]), _read_rows(copies[0])))
-            real_upgrade(config, revision, **kw)
-
-        with mock.patch.object(command, "upgrade", upgrade_and_check_copy):
-            await database.init_db()
-
-        self.assertEqual(seen, [("2026_3_baseline", before)])
-        self.assertEqual(self._revision(), _head())
-
-    async def test_successful_migration_deletes_its_copy(self) -> None:
-        _load_dump(self.db_path)
-
-        await database.init_db()
-
-        self.assertEqual(self._revision(), _head())
-        self.assertEqual(self._files("app.db.pre-*"), [])
-
-    async def test_copy_that_cannot_be_deleted_is_kept_with_a_warning(self) -> None:
-        _load_dump(self.db_path)
-        real_unlink = Path.unlink
-
-        def unlink_except_copies(path: Path, missing_ok: bool = False) -> None:
-            if ".pre-" in path.name:
-                raise PermissionError("simulated: cannot delete")
-            real_unlink(path, missing_ok=missing_ok)
-
-        with (
-            mock.patch.object(Path, "unlink", unlink_except_copies),
-            self.assertLogs(level=logging.INFO) as logs,
-        ):
+        with self.assertLogs(level=logging.INFO) as logs:
             await database.init_db()
 
         self.assertEqual(self._revision(), _head())
-        self.assertEqual(len(self._files("app.db.pre-*")), 1)
-        messages = [r.getMessage() for r in logs.records]
-        warnings = [
-            r.getMessage() for r in logs.records if r.levelno == logging.WARNING
-        ]
-        self.assertTrue(any("Could not delete" in m for m in warnings), warnings)
-        self.assertFalse(any("deleted the copy" in m for m in messages), messages)
+        copies = self._files("app.db.pre-*")
+        self.assertEqual(len(copies), 1, copies)
+        self.assertEqual(self._revision(copies[0]), "2026_3_baseline")
+        self.assertEqual(_read_rows(copies[0]), before)
+        infos = [r.getMessage() for r in logs.records if r.levelno == logging.INFO]
+        self.assertTrue(
+            any("Migration succeeded" in m and str(copies[0]) in m for m in infos),
+            infos,
+        )
 
     def _dump_copy(self) -> Path:
         """A 2026.3 database outside self.tmpdir's app.db* names."""
@@ -516,18 +484,6 @@ class TestInitDbIncompatibleDatabase(_InitDbTestCase):
 
         self.assertBackedUpAndRecreated("legacy", logs, logging.WARNING)
 
-    async def test_database_from_newer_version_is_backed_up(self) -> None:
-        await database.init_db()
-        await database.close_db()
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("UPDATE alembic_version SET version_num = 'f00dcafe0000'")
-        conn.close()
-
-        logs = await self._init_db_logs()
-
-        backup = self.assertBackedUpAndRecreated("newer", logs, logging.WARNING)
-        self.assertEqual(self._revision(backup), "f00dcafe0000")
-
     async def test_failed_migration_is_backed_up(self) -> None:
         _upgrade(self._sync_engine(), "2026_3_baseline")
         real_upgrade = command.upgrade
@@ -547,6 +503,62 @@ class TestInitDbIncompatibleDatabase(_InitDbTestCase):
         copies = self._files("app.db.pre-*")
         self.assertEqual(len(copies), 1, copies)
         self.assertEqual(self._revision(copies[0]), "2026_3_baseline")
+
+
+class TestInitDbUnknownRevision(_InitDbTestCase):
+    """Databases at revisions this code cannot place stop startup untouched."""
+
+    async def _database_at_head_with_a_suite(self) -> None:
+        await database.init_db()
+        assert database.async_session_maker is not None
+        async with database.async_session_maker() as session:
+            session.add(_suite("kept"))
+            await session.commit()
+        await database.close_db()
+
+    def _alembic_versions(self) -> list[str]:
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute("SELECT version_num FROM alembic_version").fetchall()
+        conn.close()
+        return sorted(r[0] for r in rows)
+
+    async def assertStartupStopsUnchanged(self, fix: str) -> None:
+        before = (self._alembic_versions(), _read_rows(self.db_path))
+
+        with (
+            self.assertLogs(level=logging.INFO) as logs,
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            await database.init_db()
+
+        self.assertEqual((self._alembic_versions(), _read_rows(self.db_path)), before)
+        self.assertEqual(self._files("app.db.*"), [], "no backups or copies")
+        errors = [r.getMessage() for r in logs.records if r.levelno == logging.ERROR]
+        self.assertEqual(errors, [str(ctx.exception)])
+        message = errors[0]
+        self.assertIn(str(self.db_path), message)
+        self.assertIn("The database was not changed", message)
+        self.assertIn(fix, message)
+        self.assertIn("to start with an empty database", message)
+        self.assertIn("app.db-wal", message)
+
+    async def test_database_from_newer_version_stops_startup(self) -> None:
+        await self._database_at_head_with_a_suite()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE alembic_version SET version_num = 'f00dcafe0000'")
+        conn.close()
+
+        await self.assertStartupStopsUnchanged("Run that newer version again")
+
+    async def test_database_at_several_revisions_stops_startup(self) -> None:
+        await self._database_at_head_with_a_suite()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("INSERT INTO alembic_version VALUES ('2026_3_baseline')")
+        conn.close()
+
+        await self.assertStartupStopsUnchanged(
+            "Run the ViPPET build that created it again"
+        )
 
 
 if __name__ == "__main__":

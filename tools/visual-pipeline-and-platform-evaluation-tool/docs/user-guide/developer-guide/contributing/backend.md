@@ -67,7 +67,7 @@ vippet/
 ├── models.py             # In-memory read cache of the models/model_variants DB tables
 ├── orm_models.py         # SQLAlchemy ORM models (pipelines, benchmarks, models)
 ├── database.py           # Async SQLAlchemy engine/session setup, init_db()
-├── db_migrations.py      # Startup migration: upgrade, adopt 2026.3 DBs, or back up and recreate
+├── db_migrations.py      # Startup migration: upgrade, adopt 2026.3 DBs, back up and recreate, or refuse
 ├── alembic.ini           # Alembic configuration
 ├── migrations/           # Alembic env.py, script template and versions/ (one file per migration)
 ├── db_seed.py            # Startup DB seeding from pipelines/*.yaml, benchmarks/*.yaml, models/*.yaml

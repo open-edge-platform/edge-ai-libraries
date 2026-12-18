@@ -445,3 +445,8 @@ Optional[str]
 - **Database backed up at startup** (`shared/db/app.db.bak-*` and a WARNING/ERROR in `docker logs vippet`): the
   database could not be migrated, so a new one was created. Do not delete `shared/db` to fix schema errors;
   add a migration instead
+- **`vippet` fails to start: database created by a newer ViPPET** (ERROR "…which this ViPPET version does not
+  know" in `docker logs vippet`): the database was migrated by a newer image and was left unchanged. Run the newer
+  version again, or move `shared/db/app.db` (and any `-journal`/`-wal`/`-shm` files) aside to start empty
+- **`shared/db/app.db.pre-*` files**: copies taken before each migration. They are never deleted automatically;
+  remove them by hand once the migrated data has been checked

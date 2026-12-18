@@ -135,7 +135,7 @@ async def init_db() -> None:
 
     Brings the schema to the latest Alembic revision first: see
     db_migrations.migrate_to_head() for how existing databases are upgraded,
-    adopted, or backed up and recreated.
+    adopted, backed up and recreated, or refused.
 
     Call this during FastAPI startup to set up the database connection.
     """
