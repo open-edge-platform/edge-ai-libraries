@@ -47,7 +47,7 @@ import {
   parsePipelineVariantReference,
   type PipelineVariantReference,
 } from "@/features/pipeline-tests/pipelineVariantReference";
-import type { Pipeline } from "@/api/api.generated";
+import { containsCameraInputInPipeline } from "@/features/pipeline-tests/cameraInput.ts";
 import { NavigationGuard } from "@/components/shared/NavigationGuard";
 
 interface PipelineSelection {
@@ -57,30 +57,6 @@ interface PipelineSelection {
   isRemoving?: boolean;
   isNew?: boolean;
 }
-
-// Helper function to detect if a pipeline variant contains camera input
-const containsCameraInputInPipeline = (
-  pipeline: Pipeline,
-  variantId: string,
-): boolean => {
-  const variant = pipeline.variants.find((v) => v.id === variantId);
-  if (!variant) return false;
-
-  const nodes =
-    variant.pipeline_graph?.nodes || variant.pipeline_graph_simple?.nodes || [];
-  return nodes.some((node) => {
-    if (node.type === "source") {
-      const sourceType = node.data?.source || "";
-      // Check if it's a camera: /dev/video*, rtsp:// or gige://
-      return (
-        sourceType.startsWith("/dev/") ||
-        sourceType.startsWith("rtsp://") ||
-        sourceType.startsWith("gige://")
-      );
-    }
-    return false;
-  });
-};
 
 export const PerformanceTests = () => {
   const DEFAULT_LOOPING_RUNTIME_SECONDS = 60;

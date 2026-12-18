@@ -25,6 +25,7 @@ import {
   type DensityMode,
   type MixedPipelineSelection,
 } from "@/features/pipeline-tests/densitySelection.ts";
+import { containsCameraInputInPipeline } from "@/features/pipeline-tests/cameraInput.ts";
 import { useAppSelector } from "@/store/hooks";
 import { selectPipelines } from "@/store/reducers/pipelines";
 import { useAsyncJob } from "@/hooks/useAsyncJob";
@@ -48,7 +49,7 @@ import { CONTENT_CONTAINER_CLASS, formatErrorMessage } from "@/lib/utils.ts";
 import { NavigationGuard } from "@/components/shared/NavigationGuard";
 
 export const DensityTests = () => {
-  const DEFAULT_LOOPING_RUNTIME_SECONDS = 10;
+  const DEFAULT_LOOPING_RUNTIME_SECONDS = 60;
   const pipelines = useAppSelector(selectPipelines);
   const [stopDensityTest, { isLoading: isStopping }] =
     useStopDensityTestJobMutation();
@@ -68,7 +69,7 @@ export const DensityTests = () => {
     streams_per_pipeline: PipelineStreamSpec[] | null;
     video_output_paths: { [key: string]: string[] } | null;
   } | null>(null);
-  const [loopingEnabled, setLoopingEnabled] = useState(false);
+  const [loopingEnabled, setLoopingEnabled] = useState(true);
   const [loopingRuntimeSeconds, setLoopingRuntimeSeconds] = useState(
     DEFAULT_LOOPING_RUNTIME_SECONDS,
   );
@@ -107,6 +108,16 @@ export const DensityTests = () => {
 
   const isMixedMode = mode === "mixed";
 
+  const hasCameraInput = (
+    isMixedMode ? mixedSelections : classicSelections
+  ).some((selection) => {
+    const pipeline = pipelines.find((p) => p.id === selection.pipelineId);
+    return pipeline
+      ? containsCameraInputInPipeline(pipeline, selection.variantId)
+      : false;
+  });
+  const iterationDurationEnabled = loopingEnabled && !hasCameraInput;
+
   const canRunTest = isMixedMode
     ? isMixedSelectionValid(mixedSelections, mixedStreams)
     : isClassicSelectionValid(classicSelections);
@@ -122,7 +133,7 @@ export const DensityTests = () => {
         densityTestSpec: {
           execution_config: {
             output_mode: "disabled",
-            max_runtime: loopingEnabled ? loopingRuntimeSeconds : 0,
+            max_runtime: iterationDurationEnabled ? loopingRuntimeSeconds : 0,
             enable_latency_metrics: latencyMetricsEnabled,
           },
           fps_floor: fpsFloor,
@@ -280,8 +291,8 @@ export const DensityTests = () => {
               <TooltipTrigger asChild>
                 <label className="flex items-center gap-2 cursor-pointer h-[42px]">
                   <Checkbox
-                    checked={loopingEnabled}
-                    disabled={isRunning}
+                    checked={iterationDurationEnabled}
+                    disabled={isRunning || hasCameraInput}
                     onCheckedChange={(checked) => {
                       const isChecked = checked === true;
                       setLoopingEnabled(isChecked);
@@ -293,12 +304,24 @@ export const DensityTests = () => {
                 </label>
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                <p>Run test iteration for a selected duration</p>
+                {hasCameraInput ? (
+                  <p>
+                    Not available for pipelines with a camera input: live
+                    streams cannot be looped.
+                  </p>
+                ) : (
+                  <p>
+                    Loop the input video and run every iteration for the
+                    selected duration. Without it, an iteration ends with the
+                    video, and streams that finish at different times can pass
+                    the FPS floor on FPS measured after the others stopped.
+                  </p>
+                )}
               </TooltipContent>
             </Tooltip>
           </div>
 
-          {loopingEnabled && (
+          {iterationDurationEnabled && (
             <div className="flex items-center gap-2 h-[2.625rem]">
               <span className="text-xs text-muted-foreground">Duration</span>
               <Input
