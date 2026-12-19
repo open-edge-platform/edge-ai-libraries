@@ -45,6 +45,7 @@ class ParaformerProviderTests(unittest.TestCase):
         import components.asr.funasr.paraformer as pf
 
         provider = object.__new__(pf.Paraformer)
+        provider.model_key = "paraformer-zh"
         provider.language = "zh"
         provider.model = MagicMock()
         provider.model.generate.return_value = [{
@@ -58,10 +59,83 @@ class ParaformerProviderTests(unittest.TestCase):
         )
         self.assertEqual(result["segments"], [{"start": 0.1, "end": 0.9, "text": "test"}])
 
+    def test_english_model_without_timestamps_returns_text(self):
+        import components.asr.funasr.paraformer as pf
+
+        provider = object.__new__(pf.Paraformer)
+        provider.model_key = "paraformer-en"
+        provider.language = "en"
+        provider.model = MagicMock()
+        provider.model.generate.return_value = [{"text": "Hello."}]
+        result = provider.transcribe("recording.wav")
+
+        provider.model.generate.assert_called_once_with(
+            input="recording.wav", pred_timestamp=False, sentence_timestamp=False, batch_size_s=300,
+        )
+        self.assertEqual(result["text"], "Hello.")
+
+    def test_english_text_without_segments_gets_one_segment_per_chunk(self):
+        # paraformer-en predicts no timestamps; its text must still reach the
+        # segments that subtitles, timestamped transcripts and diarization use.
+        import tempfile
+
+        import components.asr_component as module
+
+        asr = MagicMock()
+        asr.transcribe.return_value = {"text": "Hello there.", "segments": [], "language": "en"}
+        comp = module.ASRComponent.__new__(module.ASRComponent)
+        comp.session_id = comp.speaker_scope_id = "s1"
+        comp.provider = "funasr"
+        comp.temperature = 0.0
+        comp.enable_diarization = False
+        comp.pyannote_diarizer = None
+        comp.asr = asr
+        comp.all_segments = []
+        comp.hallucination_phrase_filter = False
+        comp._hallucination_phrases = set()
+        comp.repetition_penalty = 1.0
+        comp.speaker_options = None
+        comp._file_diarization = None
+        comp._file_speakers = None
+        comp._file_matches = {}
+        chunk = {"chunk_path": "c1.wav", "start_time": 10.0, "end_time": 14.5, "chunk_index": 1}
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(module, "get_session_dir", return_value=tmp):
+            (result,) = list(comp.process(iter([chunk])))
+
+        self.assertEqual(result["segments"], [{"text": "Hello there.", "start": 10.0, "end": 14.5}])
+        self.assertEqual(result["text"].strip(), "Hello there.")
+        self.assertEqual(comp.all_segments, result["segments"])
+
+    def test_silent_input_is_an_empty_ok_decode_not_an_error(self):
+        import components.asr.funasr.paraformer as pf
+        from prometheus_client import REGISTRY
+        from utils.service_metrics import decode_context
+
+        labels = {"operation": "upload", "mode": "buffered", "pool": "final", "provider": "funasr",
+                  "runtime": "funasr", "model": "paraformer-en", "device": "CPU", "precision": "default"}
+
+        def attempts(outcome):
+            return REGISTRY.get_sample_value("audio_analyzer_native_decode_attempts_total",
+                                             {**labels, "outcome": outcome}) or 0
+
+        provider = object.__new__(pf.Paraformer)
+        provider.model_key = "paraformer-en"
+        provider.language = "en"
+        provider.model = MagicMock()
+        provider.model.generate.side_effect = RuntimeError("mat1 and mat2 shapes cannot be multiplied (2x0 and 8x16)")
+        before = attempts("ok"), attempts("error")
+        with decode_context(labels, "recording.wav"):
+            result = provider.transcribe("recording.wav")
+
+        self.assertEqual(result["text"], "")
+        self.assertEqual((attempts("ok"), attempts("error")), (before[0] + 1, before[1]))
+
     def test_transcription_errors_are_not_returned_as_empty_success(self):
         import components.asr.funasr.paraformer as pf
 
         provider = object.__new__(pf.Paraformer)
+        provider.model_key = "paraformer-zh"
         provider.language = "zh"
         provider.model = MagicMock()
         provider.model.generate.side_effect = KeyError("timestamp")
@@ -142,36 +216,29 @@ class ParaformerProviderTests(unittest.TestCase):
 class ResolveBackendRoutingTests(unittest.TestCase):
     """Verify _resolve_backend routes funasr correctly without breaking others."""
 
-    @staticmethod
-    def _import_asr_component():
-        # Stub the heavy Whisper provider modules imported at asr_component top.
-        def _stub(modname, clsname="Whisper"):
-            module = types.ModuleType(modname)
-            setattr(module, clsname, type(clsname, (), {}))
-            sys.modules[modname] = module
-
-        _stub("components.asr.openai.whisper")
-        _stub("components.asr.openvino.whisper")
-        _stub("components.asr.openvino_genai.whisper")
-        _stub("components.asr.whispercpp.whisper", "WhisperCpp")
-
+    def test_funasr_routes_to_paraformer_on_cpu(self):
         from components.asr_component import ASRComponent
 
-        return ASRComponent
-
-    def test_funasr_routes_to_paraformer_on_cpu(self):
-        ASRComponent = self._import_asr_component()
         cls, _key, device = ASRComponent._resolve_backend("funasr", "paraformer-zh", "CPU")
         self.assertEqual(cls.__name__, "Paraformer")
         self.assertEqual(device, "cpu")
 
     def test_existing_whisper_routing_unchanged(self):
-        ASRComponent = self._import_asr_component()
-        _cls, _key, device = ASRComponent._resolve_backend("openvino", "whisper-base", "GPU")
+        from components.asr_component import ASRComponent, config
+
+        module = types.ModuleType("components.asr.openvino.whisper")
+        module.Whisper = type("Whisper", (), {})
+        with (
+            patch.dict(sys.modules, {module.__name__: module}),
+            patch.object(config.app, "use_ov_genai", False),
+        ):
+            cls, _key, device = ASRComponent._resolve_backend("openvino", "whisper-base", "GPU")
+        self.assertIs(cls, module.Whisper)
         self.assertEqual(device, "GPU")
 
     def test_unsupported_combination_raises(self):
-        ASRComponent = self._import_asr_component()
+        from components.asr_component import ASRComponent
+
         with self.assertRaises(ValueError):
             ASRComponent._resolve_backend("funasr", "whisper-base", "CPU")
 

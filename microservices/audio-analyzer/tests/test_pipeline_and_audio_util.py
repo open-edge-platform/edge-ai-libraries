@@ -201,6 +201,7 @@ class PipelineLanguageTests(unittest.TestCase):
 
             pipeline.asr_component = FakeASRComponent()
             pipeline.sentiment_component = FakeSentimentComponent()
+            pipeline.metrics_operation = None
 
             with patch("pipeline.SENTIMENT_ENABLED", True), patch("pipeline.DELETE_CHUNK_AFTER_USE", True):
                 items = list(pipeline._iter_chunk_transcriptions(object(), language=None))

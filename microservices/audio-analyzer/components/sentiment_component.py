@@ -3,6 +3,7 @@ from typing import List, Dict, Any
 
 from utils.config_loader import config
 from utils.ensure_model import get_sentiment_model_path
+from utils.service_metrics import measure_stage
 
 logger = logging.getLogger(__name__)
 
@@ -38,10 +39,11 @@ class SentimentComponent:
 
     # ── per-chunk inference ───────────────────────────────────────────────────
 
-    def analyze(self, audio_path: str) -> Dict[str, Any]:
+    def analyze(self, audio_path: str, *, metrics_operation=None) -> Dict[str, Any]:
         """Run sentiment on a single audio chunk."""
         try:
-            return self._classifier.predict(audio_path)
+            with measure_stage(metrics_operation, "sentiment"):
+                return self._classifier.predict(audio_path)
         except Exception as exc:
             logger.warning(f"Sentiment analysis failed for {audio_path}: {exc}")
             return {"label": "neutral", "score": 0.0, "scores": {}}

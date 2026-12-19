@@ -1,9 +1,11 @@
 from components.asr.base_asr import BaseASR
 import threading
+import time
 import whisper
 import logging
 from utils.config_loader import config
 from utils.ensure_model import get_asr_model_path
+from utils.service_metrics import NativeDecode
 from typing import Dict, Any, List
 
 # openai-whisper's PyTorch model is NOT thread-safe: concurrent calls to
@@ -156,30 +158,32 @@ class Whisper(BaseASR):
         # Both layers read from the same config values so the behaviour is
         # consistent; the double-pass only affects segments whisper would have
         # kept but our stricter multi-signal check rejects.
+        wait_start = time.perf_counter()
         with _TRANSCRIBE_LOCK:
-            result = self.model.transcribe(
-                audio_path,
-                temperature=temperature,
-                language=language,
-                condition_on_previous_text=False,
-                no_speech_threshold=self.NO_SPEECH_THRESHOLD,
-                logprob_threshold=self.LOGPROB_THRESHOLD,
+            with NativeDecode(wait_start=wait_start) as decode:
+                result = self.model.transcribe(
+                    audio_path,
+                    temperature=temperature,
+                    language=language,
+                    condition_on_previous_text=False,
+                    no_speech_threshold=self.NO_SPEECH_THRESHOLD,
+                    logprob_threshold=self.LOGPROB_THRESHOLD,
 
-                # Repetition control (decoder level)
-                beam_size=self.BEAM_SIZE,
-                best_of=self.BEST_OF,
+                    # Repetition control (decoder level)
+                    beam_size=self.BEAM_SIZE,
+                    best_of=self.BEST_OF,
 
-                # Hallucination guard
-                compression_ratio_threshold=2.4,
+                    # Hallucination guard
+                    compression_ratio_threshold=2.4,
 
-                # Skip generation over silent regions (mic noise fix)
-                hallucination_silence_threshold=self.HALLUCINATION_SILENCE_THRESHOLD,
+                    # Skip generation over silent regions (mic noise fix)
+                    hallucination_silence_threshold=self.HALLUCINATION_SILENCE_THRESHOLD,
 
-                # Per-word timings (used by diarization to split mixed-speaker segments)
-                word_timestamps=self.WORD_TIMESTAMPS,
+                    # Per-word timings (used by diarization to split mixed-speaker segments)
+                    word_timestamps=self.WORD_TIMESTAMPS,
 
-                verbose=False,
-            )
+                    verbose=False,
+                )
 
         kept_segments: List[Dict[str, Any]] = []
         dropped = 0
@@ -224,5 +228,14 @@ class Whisper(BaseASR):
                 "segments_total": len(result.get("segments", [])),
                 "segments_kept": len(kept_segments),
                 "segments_dropped": dropped,
+            },
+            # Per-call timings for the request metrics (utils/metrics.py).
+            # model.transcribe() decodes the file itself, so its time includes
+            # audio decoding; the audio duration is not reported here and
+            # ASRComponent falls back to the chunk's start/end times.
+            "timings": {
+                "inference_s": decode.inference_s,
+                "queue_wait_s": decode.queue_wait_s,
+                "audio_duration_s": None,
             },
         }

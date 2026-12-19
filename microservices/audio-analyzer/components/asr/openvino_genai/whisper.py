@@ -5,6 +5,7 @@ import threading
 import openvino_genai as ov_genai
 import logging
 from utils.ensure_model import get_asr_model_path
+from utils.service_metrics import NativeDecode
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +39,11 @@ class Whisper(BaseASR):
         gen_kwargs = {"return_timestamps": self.return_timestamps}
         if language:
             gen_kwargs["language"] = language if language.startswith("<|") else f"<|{language}|>"
+        audio_duration_s = len(audio) / sr if sr else None
+        wait_start = time.perf_counter()
         with _TRANSCRIBE_LOCK:
-            result = self.model.generate(audio, **gen_kwargs)
+            with NativeDecode(audio=audio_duration_s, wait_start=wait_start) as decode:
+                result = self.model.generate(audio, **gen_kwargs)
         text = result.texts[0] if getattr(result, "texts", None) else ""
         segments = []
         if hasattr(result, "chunks") and result.chunks is not None:
@@ -56,12 +60,18 @@ class Whisper(BaseASR):
         # re-appends it on every chunk (transcript written twice). Guarantee a
         # segment whenever there is text so that dedup always applies.
         if not segments and text.strip():
-            duration = (len(audio) / float(sr)) if sr else 0.0
-            segments.append({"start": 0.0, "end": duration, "text": text})
+            segments.append({"start": 0.0, "end": audio_duration_s or 0.0, "text": text})
 
         output = {
             "text": text,
-            "segments": segments
+            "segments": segments,
+            # Per-call timings for the request metrics (utils/metrics.py).
+            # ASRComponent removes this key before building its own output.
+            "timings": {
+                "inference_s": decode.inference_s,
+                "queue_wait_s": decode.queue_wait_s,
+                "audio_duration_s": audio_duration_s,
+            },
         }
         # The language Whisper detected when none was requested ("<|ms|>" -> "ms").
         detected = getattr(result, "language", None)

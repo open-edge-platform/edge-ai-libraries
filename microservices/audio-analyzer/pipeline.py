@@ -31,7 +31,7 @@ class Pipeline:
 
     def __init__(self, session_id=None, temperature=None, append_to_session: bool = False, speaker_scope_id=None,
                  diarization: bool | None = None, device: str | None = None, pool: str = POOL_FINAL,
-                 persist: bool = True, speaker_options=None):
+                 persist: bool = True, speaker_options=None, request_stats=None, metrics_operation=None):
         """Build a transcription pipeline.
 
         Args:
@@ -52,12 +52,18 @@ class Pipeline:
                 caller then persists it with :meth:`append_precomputed`.
             speaker_options: Opt-in ``SpeakerOptions`` (whole-file diarization,
                 speaker profiles); None keeps per-chunk diarization.
+            request_stats: Per-request timing accumulator
+                (``utils.metrics.RequestStats``) for a counted request; passed
+                on to the ASR component. ``None`` disables upload metrics.
+            metrics_operation: Fixed operation and mode for native and stage
+                metrics. ``None`` leaves warm-ups and internal calls untracked.
         """
         logger.info("pipeline initialized")
         self.session_id = session_id or generate_session_id()
         self.append_to_session = append_to_session
         self.pool = pool
         self.persist = persist
+        self.metrics_operation = metrics_operation
         self.temperature = config.models.asr.temperature if temperature is None else temperature
         # The preview pool may use a different model/device than the final
         # pool; every key falls back to the main asr config when unset, so
@@ -76,6 +82,9 @@ class Pipeline:
             diarization=diarization,
             pool=pool,
             speaker_options=speaker_options,
+            request_stats=request_stats,
+            metrics_operation=metrics_operation,
+            weight_format=pool_cfg.weight_format,
         )
         self.sentiment_component = None
         if SENTIMENT_ENABLED:
@@ -88,6 +97,8 @@ class Pipeline:
     def _run_sentiment(self, chunk_path: str) -> dict:
         """Run sentiment on a chunk path; returns empty dict if disabled."""
         if self.sentiment_component and chunk_path:
+            if self.metrics_operation is not None:
+                return self.sentiment_component.analyze(chunk_path, metrics_operation=self.metrics_operation)
             return self.sentiment_component.analyze(chunk_path)
         return {}
 
@@ -327,6 +338,14 @@ class Pipeline:
         if self.pool != self.POOL_PREVIEW and self.persist:
             self._persist_session_outputs(detected_language, duration, final_text, all_segments, chunk_sentiments)
         yield final_event
+
+    @classmethod
+    def persisted_text(cls, session_id: str) -> str:
+        """The session transcript persisted so far ("" for a new session)."""
+        self = cls.__new__(cls)
+        self.session_id = session_id
+        self.append_to_session = True
+        return (self._load_session_state().get("text") or "").strip()
 
     @classmethod
     def append_precomputed(cls, session_id: str, utterance: dict, audio_duration: float) -> dict:

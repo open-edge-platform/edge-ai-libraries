@@ -52,6 +52,7 @@ mode for their use case.
 | Incremental, OpenAI SDK-compatible | `POST /v1/audio/transcriptions` with `stream=true` | SSE: `transcript.text.delta` → `transcript.text.done` → `[DONE]` |
 | Incremental, custom client | `POST /v1/audio/transcriptions/stream` | NDJSON: `transcription.chunk` → `transcription.completed` |
 | Live, open-ended audio feed | `WS /v1/realtime?intent=transcription` | Bidirectional PCM16 JSON events, server-side VAD |
+| Inspect transcription performance | `GET /metrics` | Prometheus metrics for upload, VSS and Realtime; see [endpoint reference](./references/endpoint-reference.md#get-metrics) |
 
 Default base URL: `http://127.0.0.1:8010` (container/standalone default).
 
@@ -73,7 +74,7 @@ Read a reference file only when you need the detail it contains:
 
 | Reference | When to read |
 |-----------|-------------|
-| [endpoint-reference.md](./references/endpoint-reference.md) | Full request/response fields for all four ingestion modes |
+| [endpoint-reference.md](./references/endpoint-reference.md) | Request/response fields for all four ingestion modes and direct metrics scraping |
 | [realtime-streaming-guide.md](./references/realtime-streaming-guide.md) | WebSocket event protocol, VAD/turn-detection tuning, client code pattern |
 | [integration-troubleshooting.md](./references/integration-troubleshooting.md) | Client-side mistakes: format/stream conflicts, session handling, device rejection |
 
