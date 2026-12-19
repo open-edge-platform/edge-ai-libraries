@@ -377,6 +377,55 @@ service:
       exporters: [otlphttp]
 ```
 
+## Grafana Dashboards
+
+Two importable Grafana dashboard JSON files are provided (matching
+[tui-charts.json](./native/packaging/etc/tui-charts.json)):
+
+- **Basic dashboard** ([metrics-manager-dashboard.json](./dashboards/metrics-manager-dashboard.json)):
+  11 Time series panels matching `charts` (CPU, memory, CPU temperature, GPU
+  utilization and temperature, NPU utilization, network RX/TX transfer, and
+  storage space/read/write).
+- **Extended Details dashboard (optional)** ([metrics-manager-details-dashboard.json](./dashboards/metrics-manager-details-dashboard.json)):
+  32 additional Time series panels covering the remaining entries in
+  `details.metrics`, grouped into six collapsed sections (CPU details, Memory &
+  RAPL, GPU details, NPU details, Network details, and Storage details).
+
+Either file can be imported independently, or both can be imported together.
+
+### Enabling Optional Metric Collection
+
+Some dashboard panels depend on optional Metrics Manager collectors that are
+disabled by default (for example, network and storage telemetry in both
+dashboards, and RAPL power in the extended Details dashboard). To collect all
+metrics displayed by these dashboards, enable the required collectors in Metrics
+Manager:
+
+- **Docker / Compose:** enable `ENABLE_NETWORK=true`, `ENABLE_STORAGE=true`, and
+  (for Details) `ENABLE_RAPL=true` as described in
+  [Additional Collectors in the Native-Enabled Docker Image](./docs/user-guide/get-started/native-docker-collectors.md#default-and-optional-inputs).
+- **Bare-metal Debian package:** enable the optional telemetry plugins as
+  described in
+  [Optional telemetry: enable individual plugins](./docs/user-guide/get-started/bare-metal-package.md#optional-telemetry-enable-individual-plugins).
+
+### Importing Dashboards
+
+1. In Grafana, open **Dashboards > New > Import > Upload JSON** and select
+   [metrics-manager-dashboard.json](./dashboards/metrics-manager-dashboard.json)
+   (and optionally repeat for
+   [metrics-manager-details-dashboard.json](./dashboards/metrics-manager-details-dashboard.json)).
+2. Choose a destination folder and select **Import**.
+3. At the top of the dashboard, select your existing **Data source** and the
+   **Job** scraping Metrics Manager (default: `metrics-manager`). **Host**,
+   **Instance**, and device selectors default to **All** and can be narrowed as
+   needed.
+4. Select the desired time range (default: **Last 5 minutes**). In the extended
+   Details dashboard, expand any section to view its panels.
+
+When both dashboards are imported, the **Metrics Manager** dashboard menu
+switches between them while keeping the selected time range and filters.
+Unsupported or disabled collectors display **No data**.
+
 ## Project Structure
 
 ```
@@ -393,6 +442,7 @@ metrics-manager/
 │   ├── logging_config.py    # Structured logging setup
 │   └── responses.py         # API response models
 ├── tests/                   # Pytest test suite
+├── dashboards/              # Basic and optional Details Grafana dashboard JSON files
 ├── native/                  # Go telemetry plugins
 │   ├── cmd/                 # Collector command-line entry points
 │   │   ├── mm-plugin-cpu/   # CPU frequency and per-core-class utilisation

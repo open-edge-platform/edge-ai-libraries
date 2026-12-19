@@ -1,0 +1,320 @@
+{
+  "id": null,
+  "uid": "metrics-manager-details",
+  "title": "Metrics Manager - Details",
+  "tags": ["metrics-manager", "metrics-manager-details"],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "timezone": "browser",
+  "time": {"from": "now-5m", "to": "now"},
+  "refresh": "5s",
+  "timepicker": {"refresh_intervals": ["1s", "2s", "5s", "10s", "30s", "1m"]},
+  "links": [{"type": "dashboards", "title": "Metrics Manager", "tags": ["metrics-manager"], "asDropdown": true, "keepTime": true, "includeVars": true}],
+  "templating": {
+    "list": [
+      {"name": "datasource", "label": "Data source", "type": "datasource", "query": "prometheus", "current": {}, "refresh": 1},
+      {"name": "job", "label": "Job", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": "label_values(cpu_usage_idle, job)", "current": {"text": "metrics-manager", "value": "metrics-manager"}, "refresh": 1, "sort": 1},
+      {"name": "host", "label": "Host", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": "label_values(cpu_usage_idle{job=~\"$job\"}, host)", "current": {"text": "All", "value": "$__all"}, "refresh": 2, "sort": 1, "multi": false, "includeAll": true, "allValue": ".*"},
+      {"name": "instance", "label": "Instance", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": "label_values(cpu_usage_idle{job=~\"$job\",host=~\"$host\"}, instance)", "current": {"text": "All", "value": "$__all"}, "refresh": 1, "sort": 1, "multi": true, "includeAll": true, "allValue": ".*"},
+      {"name": "gpu", "label": "GPU", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": "label_values(gpu_engine_usage_usage{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}, gpu_id)", "current": {"text": "All", "value": "$__all"}, "refresh": 1, "sort": 1, "multi": true, "includeAll": true, "allValue": ".*"},
+      {"name": "interface", "label": "Interface", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": "label_values(net_bytes_recv{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}, interface)", "current": {"text": "All", "value": "$__all"}, "refresh": 1, "sort": 1, "multi": true, "includeAll": true, "allValue": ".*"},
+      {"name": "mountpoint", "label": "Mountpoint", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": "label_values(disk_used_percent{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}, path)", "current": {"text": "All", "value": "$__all"}, "refresh": 1, "sort": 1, "multi": true, "includeAll": true, "allValue": ".*"},
+      {"name": "disk", "label": "Disk", "type": "query", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "query": "label_values(diskio_read_bytes{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name!~\"loop.*|ram.*\"}, name)", "current": {"text": "All", "value": "$__all"}, "refresh": 1, "sort": 1, "multi": true, "includeAll": true, "allValue": ".*"}
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "type": "row", "title": "CPU details", "collapsed": true,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0},
+      "panels": [
+        {
+          "id": 2, "type": "timeseries", "title": "Core class utilization", "description": "TUI: cpu.classPercent",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 1},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "clamp(100 - last_over_time(cpu_core_class_usage_idle{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s]), 0, 100)", "legendFormat": "{{instance}} {{host}} {{class}} {{source}} {{exported_source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 3, "type": "timeseries", "title": "CPU frequency", "description": "TUI: cpu.frequencyMHz",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 1},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:MHz", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(cpu_frequency_avg_frequency_hz{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s]) / 1e6", "legendFormat": "{{instance}} {{host}} CPU freq {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 4, "type": "timeseries", "title": "CPU package power", "description": "TUI: cpu.powerW",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 9},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:W", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(powerstat_package_current_power_consumption_watts{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s])", "legendFormat": "{{instance}} {{host}} pkg {{package_id}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        }
+      ]
+    },
+    {
+      "id": 5, "type": "row", "title": "Memory & RAPL", "collapsed": true,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 1},
+      "panels": [
+        {
+          "id": 6, "type": "timeseries", "title": "Memory bandwidth", "description": "TUI: memory.bandwidthGBps",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 2},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:GB/s", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(memory_bandwidth_total_bytes_per_second{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s]) / 1e9", "legendFormat": "{{instance}} {{host}} DRAM total {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 7, "type": "timeseries", "title": "DRAM read", "description": "TUI: memory.readGBps",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 2},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:GB/s", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(memory_bandwidth_read_bytes_per_second{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s]) / 1e9", "legendFormat": "{{instance}} {{host}} DRAM read {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 8, "type": "timeseries", "title": "DRAM write", "description": "TUI: memory.writeGBps",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 10},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:GB/s", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(memory_bandwidth_write_bytes_per_second{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s]) / 1e9", "legendFormat": "{{instance}} {{host}} DRAM write {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 9, "type": "timeseries", "title": "RAPL power", "description": "TUI: rapl.powerW",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 10},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:W", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(rapl_power_power_w{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s])", "legendFormat": "{{instance}} {{host}} {{domain}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        }
+      ]
+    },
+    {
+      "id": 10, "type": "row", "title": "GPU details", "collapsed": true,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 2},
+      "panels": [
+        {
+          "id": 11, "type": "timeseries", "title": "GPU engine utilization", "description": "TUI: gpu.enginePercent",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 3},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(gpu_engine_usage_usage{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",gpu_id=~\"$gpu\"}[10s])", "legendFormat": "{{instance}} {{host}} GPU {{gpu_id}} / {{engine}} {{type}} {{tile}} {{driver}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 12, "type": "timeseries", "title": "GPU tile frequency", "description": "TUI: gpu.frequencyMHz",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 3},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:MHz", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(gpu_frequency_act_freq_hz{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",gpu_id=~\"$gpu\"}[10s]) / 1e6", "legendFormat": "{{instance}} {{host}} GPU {{gpu_id}} / {{tile}} {{driver}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 13, "type": "timeseries", "title": "GPU graphics power", "description": "TUI: gpu.powerW",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 11},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:W", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(gpu_power_power_w{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",gpu_id=~\"$gpu\",type=\"gpu_cur_power\"}[10s])", "legendFormat": "{{instance}} {{host}} GPU {{gpu_id}} {{tile}} {{driver}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 14, "type": "timeseries", "title": "GPU VRAM used", "description": "TUI: gpu.vramPercent",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 11},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "100 * (last_over_time(gpu_memory_vram_used_bytes{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",gpu_id=~\"$gpu\"}[10s]) >= 0) / (last_over_time(gpu_memory_vram_total_bytes{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",gpu_id=~\"$gpu\"}[10s]) > 0)", "legendFormat": "{{instance}} {{host}} GPU {{gpu_id}} VRAM {{tile}} {{driver}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        }
+      ]
+    },
+    {
+      "id": 15, "type": "row", "title": "NPU details", "collapsed": true,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 3},
+      "panels": [
+        {
+          "id": 16, "type": "timeseries", "title": "NPU temperature", "description": "TUI: npu.temperatureC",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "celsius", "min": 0, "max": 110, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(npu_temperature_c{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s])", "legendFormat": "{{instance}} {{host}} NPU {{device}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 17, "type": "timeseries", "title": "NPU frequency", "description": "TUI: npu.frequencyMHz",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:MHz", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(npu_frequency_hz{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s]) / 1e6", "legendFormat": "{{instance}} {{host}} NPU {{device}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 18, "type": "timeseries", "title": "NPU power", "description": "TUI: npu.powerW",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:W", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(npu_power_w{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s])", "legendFormat": "{{instance}} {{host}} NPU {{device}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 19, "type": "timeseries", "title": "NPU memory", "description": "TUI: npu.memoryMiB",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:MiB", "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "(last_over_time(npu_memory_bytes{job=~\"$job\",host=~\"$host\",instance=~\"$instance\"}[10s]) >= 0) / 2^20", "legendFormat": "{{instance}} {{host}} NPU {{device}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        }
+      ]
+    },
+    {
+      "id": 20, "type": "row", "title": "Network details", "collapsed": true,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 4},
+      "panels": [
+        {
+          "id": 21, "type": "timeseries", "title": "RX link utilization", "description": "TUI: network.rxPercent",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 5},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "clamp(rate(net_bytes_recv{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[$__rate_interval]) * 8 / ((last_over_time(net_speed{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[10s]) > 0) * 1e6) * 100, 0, 100) and (time() - timestamp(net_bytes_recv{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{interface}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 22, "type": "timeseries", "title": "TX link utilization", "description": "TUI: network.txPercent",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 5},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "clamp(rate(net_bytes_sent{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[$__rate_interval]) * 8 / ((last_over_time(net_speed{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[10s]) > 0) * 1e6) * 100, 0, 100) and (time() - timestamp(net_bytes_sent{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{interface}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 23, "type": "timeseries", "title": "RX packets", "description": "TUI: network.rxPacketsPerSecond",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 13},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:/s", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(net_packets_recv{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[$__rate_interval]) and (time() - timestamp(net_packets_recv{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{interface}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 24, "type": "timeseries", "title": "TX packets", "description": "TUI: network.txPacketsPerSecond",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 13},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:/s", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(net_packets_sent{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[$__rate_interval]) and (time() - timestamp(net_packets_sent{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{interface}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 25, "type": "timeseries", "title": "RX errors", "description": "TUI: network.rxErrorsPerSecond",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 21},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:/s", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(net_err_in{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[$__rate_interval]) and (time() - timestamp(net_err_in{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{interface}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 26, "type": "timeseries", "title": "TX errors", "description": "TUI: network.txErrorsPerSecond",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 21},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:/s", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(net_err_out{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[$__rate_interval]) and (time() - timestamp(net_err_out{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{interface}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 27, "type": "timeseries", "title": "RX drops", "description": "TUI: network.rxDropsPerSecond",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 29},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:/s", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(net_drop_in{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[$__rate_interval]) and (time() - timestamp(net_drop_in{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{interface}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 28, "type": "timeseries", "title": "TX drops", "description": "TUI: network.txDropsPerSecond",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 29},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:/s", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(net_drop_out{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}[$__rate_interval]) and (time() - timestamp(net_drop_out{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",interface=~\"$interface\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{interface}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        }
+      ]
+    },
+    {
+      "id": 29, "type": "row", "title": "Storage details", "collapsed": true,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 5},
+      "panels": [
+        {
+          "id": 30, "type": "timeseries", "title": "Inodes used", "description": "TUI: storage.inodesPercent",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 6},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(disk_inodes_used_percent{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",path=~\"$mountpoint\"}[10s]) and (last_over_time(disk_inodes_total{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",path=~\"$mountpoint\"}[10s]) > 0)", "legendFormat": "{{instance}} {{host}} {{path}} ({{device}}, {{fstype}}) {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 31, "type": "timeseries", "title": "Free space", "description": "TUI: storage.freeGiB",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 6},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:GiB", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(disk_free{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",path=~\"$mountpoint\"}[10s]) / 2^30", "legendFormat": "{{instance}} {{host}} {{path}} ({{device}}, {{fstype}}) {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 32, "type": "timeseries", "title": "Read IOPS", "description": "TUI: storage.readIOPS",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 14},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:IOPS", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(diskio_reads{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}[$__rate_interval]) and (time() - timestamp(diskio_reads{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{name}} {{wwid}} {{serial}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 33, "type": "timeseries", "title": "Write IOPS", "description": "TUI: storage.writeIOPS",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 14},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:IOPS", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(diskio_writes{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}[$__rate_interval]) and (time() - timestamp(diskio_writes{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{name}} {{wwid}} {{serial}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 34, "type": "timeseries", "title": "Read await", "description": "TUI: storage.readAwaitMs",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 22},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:ms", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(diskio_read_time{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}[$__rate_interval]) / (rate(diskio_reads{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}[$__rate_interval]) > 0) and (time() - timestamp(diskio_read_time{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}) < 10) and (time() - timestamp(diskio_reads{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{name}} {{wwid}} {{serial}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 35, "type": "timeseries", "title": "Write await", "description": "TUI: storage.writeAwaitMs",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 22},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:ms", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(diskio_write_time{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}[$__rate_interval]) / (rate(diskio_writes{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}[$__rate_interval]) > 0) and (time() - timestamp(diskio_write_time{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}) < 10) and (time() - timestamp(diskio_writes{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{name}} {{wwid}} {{serial}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 36, "type": "timeseries", "title": "I/O busy time", "description": "TUI: storage.busyPercent",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 30},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "clamp(rate(diskio_io_time{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}[$__rate_interval]) / 10, 0, 100) and (time() - timestamp(diskio_io_time{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{name}} {{wwid}} {{serial}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 37, "type": "timeseries", "title": "Average queue depth", "description": "TUI: storage.queueDepth",
+          "gridPos": {"h": 8, "w": 12, "x": 12, "y": 30},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:requests", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "rate(diskio_weighted_io_time{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}[$__rate_interval]) / 1000 and (time() - timestamp(diskio_weighted_io_time{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}) < 10)", "legendFormat": "{{instance}} {{host}} {{name}} {{wwid}} {{serial}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        },
+        {
+          "id": 38, "type": "timeseries", "title": "I/O in progress", "description": "TUI: storage.inProgress",
+          "gridPos": {"h": 8, "w": 12, "x": 0, "y": 38},
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "fieldConfig": {"defaults": {"unit": "suffix:requests", "min": 0, "noValue": "No data", "custom": {"spanNulls": false}}, "overrides": []},
+          "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "expr": "last_over_time(diskio_iops_in_progress{job=~\"$job\",host=~\"$host\",instance=~\"$instance\",name=~\"$disk\",name!~\"loop.*|ram.*\"}[10s])", "legendFormat": "{{instance}} {{host}} {{name}} {{wwid}} {{serial}} {{source}}", "range": true}],
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+        }
+      ]
+    }
+  ]
+}
