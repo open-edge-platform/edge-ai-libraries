@@ -94,7 +94,7 @@ jobs:
         env:
           FORK_OWNER: ${{ vars.OPENSHELL_UPGRADE_FORK_OWNER }}
           FORK_REPO: ${{ vars.OPENSHELL_UPGRADE_FORK_REPO || 'edge-ai-libraries' }}
-          FORK_TOKEN: ${{ secrets.OPENSHELL_UPGRADE_FORK_TOKEN }}
+          FORK_TOKEN: ${{ secrets.OPENSHELL_UPGRADE_FORK_TOKEN || secrets.SIV_USER_TOKEN_GH }}
         run: |
           set -euo pipefail
           if [[ ! "$FORK_OWNER" =~ ^[A-Za-z0-9_.-]+$ ]]; then
@@ -106,13 +106,13 @@ jobs:
             exit 1
           fi
           if [[ -z "$FORK_TOKEN" ]]; then
-            echo "OPENSHELL_UPGRADE_FORK_TOKEN must be configured"
+            echo "OPENSHELL_UPGRADE_FORK_TOKEN or SIV_USER_TOKEN_GH must be configured"
             exit 1
           fi
       - name: Commit verified pins and open upgrade PR
         env:
           UPSTREAM_GH_TOKEN: ${{ github.token }}
-          FORK_GH_TOKEN: ${{ secrets.OPENSHELL_UPGRADE_FORK_TOKEN }}
+          FORK_GH_TOKEN: ${{ secrets.OPENSHELL_UPGRADE_FORK_TOKEN || secrets.SIV_USER_TOKEN_GH }}
           OPENSHELL_UPGRADE_FORK_OWNER: ${{ vars.OPENSHELL_UPGRADE_FORK_OWNER }}
           OPENSHELL_UPGRADE_FORK_REPO: ${{ vars.OPENSHELL_UPGRADE_FORK_REPO || 'edge-ai-libraries' }}
           STALE_RETRY_COUNT: ${{ github.event.inputs.stale_retry_count || '0' }}
