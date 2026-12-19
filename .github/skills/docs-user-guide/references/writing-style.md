@@ -47,7 +47,7 @@ The Open Edge Platform Editor's Guide has no full style guide yet. For a case th
 
 The docs use Markdown in the MyST flavor. The Sphinx build reads it.
 
-- **Title Case.** Start every word with a capital letter, except articles, short prepositions, and conjunctions. Write "Before You Start", not "Before you start". This applies to titles in the menu and to headings.
+- **Title Case.** Start every word with a capital letter, except articles, short prepositions, and conjunctions. Write "Before You Start", not "Before you start". This applies to titles in the menu and to headings. Keep product names, acronyms, and code terms as they are written ("OPC-UA", "`config.json`"). A hyphen in a heading is fine.
 - **One H1 per file** (markdownlint MD025). A second H1 breaks the `toctree` without a build error: the page builds, but the child pages are missing from the HTML.
 - **Go down one level at a time** (markdownlint MD001). Write H2, then H3. Do not jump from H2 to H4.
 - **Keep headings plain.** Do not put a whole heading in bold. Do not add other styling. Code format is allowed when the heading names a command or a file.

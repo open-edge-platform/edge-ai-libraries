@@ -24,7 +24,7 @@ Follow `writing-style.md` for the text. The docs-folder rules in `SKILL.md` appl
 ## Page shape
 
 ````markdown
-<header as in the neighbouring pages. Omit it if they have none.>
+<SPDX comment. Add the meta block only if the neighbouring pages have one.>
 
 # Troubleshooting
 

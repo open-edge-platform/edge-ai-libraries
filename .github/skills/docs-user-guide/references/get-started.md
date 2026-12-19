@@ -32,7 +32,7 @@ About 150 lines or fewer, with code blocks and output samples included. If the p
 ## Page shape
 
 ````markdown
-<header as in the neighbouring pages. Omit it if they have none.>
+<SPDX comment. Add the meta block only if the neighbouring pages have one.>
 
 # Get Started
 

@@ -39,6 +39,8 @@ An AI agent usually cannot run the desktop app. Do this instead:
 
 Do not use Mermaid as a substitute. Do not use the online version.
 
+If a page already has a Mermaid diagram, keep it. If it is wrong, correct it in Mermaid. Do not delete it or replace it with text before the `.drawio.svg` file exists. Report it as a gap, and list the draw.io replacement under "To add" in your reply.
+
 ## Visual style
 
 This is the Intel palette from the Docs Team diagram guidelines.
