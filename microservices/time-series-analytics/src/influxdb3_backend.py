@@ -24,7 +24,12 @@ class InfluxDB3Backend:
         self.base_url = (base_url or os.getenv("INFLUXDB3_URL", "http://localhost:8181")).rstrip("/")
         self.token = token or self._read_token()
         self.database = database or os.getenv("INFLUXDB_DBNAME", "datain")
-        self.retention_period = os.getenv("INFLUXDB3_RETENTION_PERIOD", "none")
+        retention_period = os.getenv("INFLUXDB3_RETENTION_PERIOD")
+        self.retention_period = (
+            retention_period.strip()
+            if retention_period and retention_period.strip().lower() != "none"
+            else None
+        )
 
     @staticmethod
     def _read_token():
@@ -94,10 +99,13 @@ class InfluxDB3Backend:
 
     def ensure_database(self, database=None):
         name = database or self.database
+        database_config = {"db": name}
+        if self.retention_period is not None:
+            database_config["retention_period"] = self.retention_period
         response = self.request(
             "POST",
             "/api/v3/configure/database",
-            json_body={"db": name, "retention_period": self.retention_period},
+            json_body=database_config,
         )
         if response.status_code not in (200, 409):
             raise InfluxDB3Error(f"InfluxDB 3 database setup failed: HTTP {response.status_code}: {response.text}")

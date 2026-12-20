@@ -15,6 +15,7 @@ class InfluxDB3BackendTests(unittest.TestCase):
             token="test-token",
             database="datain",
         )
+        self.backend.retention_period = None
 
     @patch("influxdb3_backend.requests.request")
     def test_write_line_protocol_uses_v3_endpoint_and_token(self, request):
@@ -59,7 +60,7 @@ class InfluxDB3BackendTests(unittest.TestCase):
             item for item in calls
             if item.args[0] == "POST" and item.args[1].endswith("/api/v3/configure/database")
         )
-        self.assertEqual(database_call.kwargs["json"], {"db": "datain", "retention_period": "none"})
+        self.assertEqual(database_call.kwargs["json"], {"db": "datain"})
         self.assertIn(
             call(
                 "POST",
