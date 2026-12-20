@@ -18,7 +18,7 @@ Before running the test, configure the following settings:
 | **Pipeline**               | Select a pipeline variant to test                                                                                                             |
 | **Streams**                | Number of parallel streams (copies of the pipeline) to run simultaneously                                                                     |
 | **Output mode**            | `disabled` — no output saved; `file` — save output videos to disk; `live_stream` — stream via RTSP                                            |
-| **Max runtime**            | Maximum execution time in seconds (0 = run until end of video source)                                                                         |
+| **Max runtime**            | Seconds to measure for, once every stream has started and warmed up (0 = run until end of video source)                                       |
 | **Metadata mode**          | `disabled` — no metadata; `file` — save inference metadata to disk                                                                            |
 | **Enable latency metrics** | When enabled, measures end-to-end pipeline latency (avg/min/max) per reporting interval. See [Latency metrics](#latency-metrics) for details. |
 

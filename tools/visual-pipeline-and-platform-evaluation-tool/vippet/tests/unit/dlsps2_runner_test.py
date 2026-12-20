@@ -496,7 +496,7 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
                 {"pipeline": "pipeline b", "validate_pipeline": False},
             ],
         )
-        # All streams play from t=2; samples count after the 5 s warm-up.
+        # All streams play from t=2; the 10 s window opens after the 5 s warm-up.
         self.assertEqual(result.stream_fps, {"a": 30.0, "b": 20.0})
         self.assertEqual(result.min_stream_fps, 20.0)
         self.assertEqual(result.total_fps, 50.0)
@@ -504,8 +504,9 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
         self.assertEqual(result.num_streams, 2)
         self.assertFalse(result.cancelled)
         self.assertIsNone(result.latency_tracer_metrics)
+        self.assertIn("10.0 s common window after a 5 s warm-up", result.details or "")
         self.assertNotIn("avg_fps", result.details or "")
-        self.assertEqual(self.clock.now, 12.0)
+        self.assertEqual(self.clock.now, 17.0)
         self.assertEqual(
             sorted(r.url.path for r in fake.calls("DELETE")),
             ["/pipelines/inst-1", "/pipelines/inst-2"],
@@ -525,7 +526,7 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
 
         result = self._run_streams(self._runner(max_runtime=10), fake)
 
-        self.assertEqual(self.clock.now, 10.0)
+        self.assertEqual(self.clock.now, 15.0)
         self.assertEqual(result.stream_fps, {"a": 30.0, "b": 20.0})
 
     @staticmethod
@@ -536,11 +537,34 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
             for i, count in enumerate(counts)
         ]
 
+    def test_window_lasts_max_runtime_after_the_warm_up(self):
+        # 10 fps during the warm-up (t<5), 20 fps in the window (t=5..9),
+        # 100 fps afterwards, which must not be read any more.
+        fake = _FakeStreamSet(
+            self._counted([0, 10, 20, 30, 40, 50, 70, 90, 110, 130, 230, 330])
+        )
+
+        result = self._run(self._runner(max_runtime=4), fake)
+
+        self.assertEqual(result.stream_fps, {"stream": 20.0})
+        self.assertIn("4.0 s common window", result.details or "")
+        self.assertEqual(self.clock.now, 9.0)
+
+    def test_short_max_runtime_still_measures_after_the_full_warm_up(self):
+        fake = _FakeStreamSet(self._counted([0, 30, 60, 90, 120, 150, 180, 210, 240]))
+
+        result = self._run(self._runner(max_runtime=2), fake)
+
+        self.assertEqual(result.stream_fps, {"stream": 30.0})
+        self.assertNotIn("avg_fps", result.details or "")
+        self.assertEqual(self.clock.now, 7.0)
+
     def test_fps_of_a_bursty_stream_comes_from_the_frame_count(self):
         # Frames arrive in every other second; frame_fps reports only those seconds.
         fake = _FakeStreamSet(self._counted([0, 30, 30, 60, 60, 90, 90, 120, 120, 150]))
 
-        # Warm-up is 5 s: readings from t=5 (90) to t=9 (150) count.
+        # Warm-up is 5 s: readings from t=5 (90) to t=9 (150) count; the
+        # exhausted fake then repeats the t=9 reading, which adds nothing.
         result = self._run(self._runner(max_runtime=10), fake)
 
         self.assertEqual(result.stream_fps, {"stream": 15.0})

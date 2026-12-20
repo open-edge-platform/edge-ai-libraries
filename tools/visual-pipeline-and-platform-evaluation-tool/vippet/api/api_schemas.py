@@ -1661,9 +1661,9 @@ class ExecutionConfig(BaseModel):
       - `disabled` - No output (fakesink remains, default)
       - `file` - Save video to file (only allowed with max_runtime=0)
       - `live_stream` - Stream output live to media server
-    - `max_runtime` - Maximum runtime in seconds for the pipeline:
+    - `max_runtime` - Seconds the pipeline is measured for:
       - 0: Run until natural completion (EOS), no time limit (default)
-      - >0: Stop pipeline after this duration, with looping if EOS comes early (only allowed with output_mode=disabled or output_mode=live_stream)
+      - >0: Measure for this long once every stream has started and warmed up, then stop; sources loop if EOS comes early (only allowed with output_mode=disabled or output_mode=live_stream). The job runs longer than this by the start-up and warm-up time.
       - <0: Not allowed (will be rejected)
     - `metadata_mode` - Mode for metadata publishing via `gvametapublish` elements present in the pipeline:
       - `disabled` - No metadata file paths are injected; gvametapublish elements remain unchanged (default)
@@ -1723,7 +1723,7 @@ class ExecutionConfig(BaseModel):
     max_runtime: float = Field(
         default=0.0,
         ge=0.0,
-        description="Maximum runtime in seconds (0 = run until EOS, >0 = time limit with looping for live_stream/disabled).",
+        description="Seconds to measure for (0 = run until EOS, >0 = measurement window opened once every stream has started and warmed up, with looping for live_stream/disabled; start-up and warm-up come on top).",
     )
     metadata_mode: MetadataMode = Field(
         default=MetadataMode.DISABLED,

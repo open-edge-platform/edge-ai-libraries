@@ -508,7 +508,10 @@ export const PerformanceTests = () => {
                 </label>
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                <p>Run test in loop mode for a selected duration</p>
+                <p>
+                  Loop the sources and measure for the selected duration, after
+                  all streams have started and warmed up
+                </p>
               </TooltipContent>
             </Tooltip>
             <Tooltip>

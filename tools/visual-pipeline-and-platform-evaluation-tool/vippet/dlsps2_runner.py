@@ -21,10 +21,13 @@ modes:
   all in the unpinned worker, naming the element its FPS is counted at in
   ``fps_element``, see :func:`with_fps_element`),
   so the instances start together. ``GET /pipelines/{id}/status`` is polled
-  for each stream's ``frame_count`` and ``frame_count_time``; every instance is
-  stopped with
-  ``DELETE /pipelines/{id}`` once ``max_runtime`` elapses, all instances end,
-  or the caller cancels. The run returns only once DLSPS has torn the
+  for each stream's ``frame_count`` and ``frame_count_time``. A run has
+  four phases: every instance starts and reports its first frame, a warm-up
+  of ``DLSPS2_WARMUP_S`` seconds, a measurement window of ``max_runtime``
+  seconds (``0``: until every instance ends on its own), and the stop of
+  every instance with ``DELETE /pipelines/{id}``, also when the caller
+  cancels. Only the window counts towards the FPS. The run returns only once
+  DLSPS has torn the
   instances down and ended every validation the run started (or after
   ``DLSPS2_TEARDOWN_TIMEOUT_S``), so the next run finds the devices free.
   The result carries the FPS of each stream, so callers can judge the
@@ -118,7 +121,8 @@ DLSPS2_HTTP_TIMEOUT_S: float = float(os.environ.get("DLSPS2_HTTP_TIMEOUT_S", "30
 # Default interval used to poll GET /pipelines/{id}/status, seconds.
 DLSPS2_POLL_INTERVAL_S: float = float(os.environ.get("DLSPS2_POLL_INTERVAL_S", "1"))
 
-# Seconds after every stream's first frame before FPS samples count.
+# Seconds after every stream's first frame before the measurement window opens.
+# Start-up and warm-up come on top of max_runtime, they never shorten the window.
 DLSPS2_WARMUP_S: float = float(os.environ.get("DLSPS2_WARMUP_S", "5"))
 
 # How long to retry DELETE on instances still in validation (capped at 30 s by DLSPS).
@@ -513,10 +517,11 @@ class Dlsps2PipelineRunner:
         Args:
             mode: ``"normal"`` (performance and density runs, TS conversion)
                 or ``"validation"``.
-            max_runtime: Seconds to run. In normal mode the time counts from
-                every stream's first frame, and ``0`` runs until every
-                instance ends on its own. In validation mode, how long the
-                pipeline must stay ``RUNNING`` to be valid.
+            max_runtime: Seconds to measure. In normal mode the window opens
+                ``DLSPS2_WARMUP_S`` seconds after every stream's first frame
+                and lasts this long, so the run itself takes longer; ``0``
+                measures until every instance ends on its own. In validation
+                mode, how long the pipeline must stay ``RUNNING`` to be valid.
             poll_interval: Seconds between status polls (default
                 ``DLSPS2_POLL_INTERVAL_S``).
             inactivity_timeout: Seconds without frames from a stream, or
@@ -1413,12 +1418,6 @@ class Dlsps2PipelineRunner:
             entry["tags"] = tags
         self._post_batch([entry], "vlm")
 
-    def _warmup(self) -> float:
-        """Warm-up before FPS samples count, never more than half the run."""
-        if self.max_runtime > 0:
-            return min(DLSPS2_WARMUP_S, self.max_runtime / 2)
-        return DLSPS2_WARMUP_S
-
     def _run_streams(
         self,
         stream_commands: dict[str, str],
@@ -1433,25 +1432,36 @@ class Dlsps2PipelineRunner:
         first, with their writing elements swapped out (see
         :func:`validation_launch_string` and :meth:`_validate_new`), so
         validation writes no files and publishes nothing. The instances then
-        skip DLSPS's own per-instance validation and start together. All instances go to the unpinned worker. The run lasts
-        ``max_runtime`` seconds from the moment every stream reports a
-        ``first_frame_time`` (``0``: until every instance ends on its own),
-        or until :meth:`cancel`. Every instance is stopped, and its teardown
-        waited for (see :meth:`_wait_stopped`), before returning, so the
-        caller's execution lease outlives the instances; a cancel before or
-        while the instances start starts no further one.
+        skip DLSPS's own per-instance validation and start together. All
+        instances go to the unpinned worker. The run then has four phases:
+
+        1. Start: wait until every stream is ``RUNNING`` and reports a
+           ``first_frame_time``. Takes longer the more streams there are.
+        2. Warm-up: ``DLSPS2_WARMUP_S`` seconds for the queues and devices to
+           settle.
+        3. Measure: ``max_runtime`` seconds (``0``: until every instance ends
+           on its own). Only readings taken in this window count. Sources
+           must loop for the window to be met; the pipeline builder enables
+           looping whenever ``max_runtime > 0``.
+        4. Stop: every instance is stopped and its teardown waited for (see
+           :meth:`_wait_stopped`) before returning, so the caller's execution
+           lease outlives the instances.
+
+        Phases 1, 2 and 4 are not part of the window, so ``max_runtime`` is
+        the measured time, not the wall time. :meth:`cancel` ends any phase;
+        a cancel before or while the instances start starts no further one.
 
         DLSPS reports each stream's ``frame_count``, the frames counted since
         its first frame, read about every second also when no frames arrive,
         with ``frame_count_time``, the time of that reading. A stream's FPS is
-        the growth of its count over the time between the readings seen while
-        all streams are running, after the warm-up, so the seconds in which a
+        the growth of its count over the time between the readings seen in
+        the window, while all streams are running, so the seconds in which a
         bursty stream (a VLM branch) or one below 1 fps passes no frames
         count too. A count that drops (the server restarted the instance)
         starts again from the new reading. The live FPS is the same rate
         between the last two readings. A stream whose count stops growing
-        has stalled. A stream without two such readings (a run too short, or
-        one that ended early) falls back to its final ``avg_fps``.
+        has stalled. A stream without two readings in the window (one that
+        ended early) falls back to its final ``avg_fps``.
 
         Latency and VLM samples are read from metrics-manager every
         ``DLSPS2_METRICS_POLL_S`` seconds, with a client of its own and a
@@ -1544,16 +1554,20 @@ class Dlsps2PipelineRunner:
 
                     while not self.cancelled:
                         now = time.monotonic()
-                        if (
+                        # The window closes with the reading taken at its end,
+                        # so a 10 s window holds 10 s of readings.
+                        window_closed = (
                             playing_since is not None
                             and self.max_runtime > 0
-                            and now - playing_since >= self.max_runtime
-                        ):
-                            break
+                            and now - playing_since
+                            >= DLSPS2_WARMUP_S + self.max_runtime
+                        )
 
                         try:
                             statuses = self._statuses(client, instances)
                         except httpx.HTTPError as exc:
+                            if window_closed:
+                                break
                             if now - last_contact > self.inactivity_timeout:
                                 raise RuntimeError(
                                     "Lost contact with DLSPS 2.0 for over "
@@ -1607,7 +1621,7 @@ class Dlsps2PipelineRunner:
                         measuring = (
                             all_playing
                             and playing_since is not None
-                            and now - playing_since >= self._warmup()
+                            and now - playing_since >= DLSPS2_WARMUP_S
                         )
 
                         for sid in instances:
@@ -1642,6 +1656,8 @@ class Dlsps2PipelineRunner:
                                 f"No frames from stream(s) {', '.join(stalled)} on "
                                 f"DLSPS 2.0 for over {self.inactivity_timeout}s"
                             )
+                        if window_closed:
+                            break
 
                         # Mean per stream for the live chart.
                         self._push_fps_metric(
@@ -1694,9 +1710,11 @@ class Dlsps2PipelineRunner:
                 fallback += 1
 
         total_fps = sum(stream_fps.values())
+        window = max(seconds.values(), default=0.0)
         details = (
             f"DLSPS 2.0: {len(instances)} instance(s) in the unpinned worker, "
-            "fps over the common window"
+            f"fps over a {window:.1f} s common window after a "
+            f"{DLSPS2_WARMUP_S:.0f} s warm-up"
         )
         if fallback:
             details += f"; final avg_fps used for {fallback} stream(s)"

@@ -15,14 +15,17 @@ the end of the launch string: the branch with `gvafpscounter` if exactly one bra
 otherwise the branch that ends in the stream's main sink. In a VLM pipeline whose `gvafpscounter` sits after
 `gvagenai`, the FPS is therefore the rate of the VLM branch, not of the decode branch beside it.
 `Dlsps2PipelineRunner` (`vippet/dlsps2_runner.py`) polls the status of each instance every
-`DLSPS2_POLL_INTERVAL_S` seconds (default `1`). After a warm-up of `DLSPS2_WARMUP_S` seconds (default `5`, at
-most half the run), counted from the moment every stream has reported its first frame, a stream's FPS is the
-growth of its `frame_count` divided by the time between the readings, for as long as every stream runs. The
-seconds in which a bursty stream, such as a VLM branch, or a stream below 1 fps passes no frames count too. The
-slowest stream judges the run. While the run lasts, the runner pushes the mean FPS per stream between the last two
-readings to metrics-manager as the live **FPS** metric, tagged with the `job_id`. A stream whose `frame_count` stops
-growing for `inactivity_timeout` seconds fails the run, and a stream without two readings, such as in a run shorter
-than the warm-up, reports its final `avg_fps`.
+`DLSPS2_POLL_INTERVAL_S` seconds (default `1`). A run has four phases: every instance starts and reports its
+first frame (longer with more streams), a warm-up of `DLSPS2_WARMUP_S` seconds (default `5`), a measurement
+window of `max_runtime` seconds (`0`: until every instance ends), and the stop and teardown of every instance.
+Only the window counts: a stream's FPS is the growth of its `frame_count` divided by the time between the
+readings taken in the window, for as long as every stream runs, so `max_runtime` is the measured time, not
+the wall time. The seconds in which a bursty stream, such as a VLM branch, or a stream below 1 fps passes no
+frames count too. The slowest stream judges the run. While the run lasts, the runner pushes the mean FPS per
+stream between the last two readings to metrics-manager as the live **FPS** metric, tagged with the `job_id`.
+A stream whose `frame_count` stops growing for `inactivity_timeout` seconds fails the run, and a stream without
+two readings in the window, such as one that ended early, reports its final `avg_fps`. The job's `details`
+name the window and warm-up length actually used.
 
 ## Latency
 
