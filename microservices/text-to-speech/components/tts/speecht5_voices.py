@@ -26,6 +26,8 @@ from pathlib import Path
 
 import numpy as np
 
+from components.tts.errors import SpeechInputError
+
 
 EMBEDDING_DIM = 512
 
@@ -100,10 +102,10 @@ def resolve_voice(speaker: str | None) -> SpeechT5Voice:
     """
     key = (speaker or "").strip().lower()
     if not key:
-        raise ValueError("SpeechT5 requires a speaker name.")
+        raise SpeechInputError("SpeechT5 requires a speaker name.")
     voice = _BY_KEY.get(key)
     if voice is None:
-        raise ValueError(
+        raise SpeechInputError(
             f"Unsupported voice '{speaker}'. Supported voices: {', '.join(supported_speakers())}."
         )
     return voice

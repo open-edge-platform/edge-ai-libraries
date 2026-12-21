@@ -1,11 +1,14 @@
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from dataclasses import dataclass
 import os
 import threading
+import time
 
 import numpy as np
 
 from components.base_component import PipelineComponent
+from components.tts.errors import SpeechInputError
 from utils.ensure_model import get_tts_model_path, resolve_tts_model_source
 
 
@@ -85,6 +88,7 @@ class BaseTTSService(PipelineComponent, ABC):
         speaker: str | None,
         language: str | None,
         instructions: str | None,
+        queue_wait_s: float | None = None,
     ) -> dict:
         return {
             "audio": np.asarray(audio, dtype=np.float32),
@@ -95,12 +99,15 @@ class BaseTTSService(PipelineComponent, ABC):
             "speaker": speaker,
             "language": language,
             "instructions": instructions,
+            # Seconds spent waiting for the inference lock (None if the
+            # backend has no lock); read by the endpoint metrics only.
+            "queue_wait_s": queue_wait_s,
         }
 
     def _validate_text(self, text: str) -> str:
         text = text.strip() if text else ""
         if not text:
-            raise ValueError("Input text is required")
+            raise SpeechInputError("Input text is required")
         return text
 
     def _resolve_voice_request(
@@ -110,7 +117,7 @@ class BaseTTSService(PipelineComponent, ABC):
     ) -> tuple[str, str]:
         chosen_language = language or self.config.default_language
         if chosen_language.strip().lower() != self.config.default_language.strip().lower():
-            raise ValueError(
+            raise SpeechInputError(
                 f"Only {self.config.default_language} is currently supported for speech synthesis."
             )
         return self.config.default_language, speaker or self.config.default_speaker
@@ -130,6 +137,14 @@ class BaseTTSService(PipelineComponent, ABC):
             if model_key not in BaseTTSService._inference_locks:
                 BaseTTSService._inference_locks[model_key] = threading.Lock()
             return BaseTTSService._inference_locks[model_key]
+
+    @staticmethod
+    @contextmanager
+    def _timed_inference_lock(lock: threading.Lock):
+        """Hold ``lock`` and yield the seconds spent waiting to acquire it."""
+        start = time.perf_counter()
+        with lock:
+            yield time.perf_counter() - start
 
     def _build_model_info(self, implementation: str, model) -> dict:
         def _get(attr):

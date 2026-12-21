@@ -36,7 +36,8 @@ TEXT_TO_SPEECH__MODELS__TTS__DEVICE=GPU python main.py
 
 ## Common Values
 
-- `models.tts.runtime`: `openvino` or `pytorch`
+- `models.tts.runtime`: `openvino` or `pytorch`; `kokoro` is also accepted
+  for Kokoro. Kokoro uses ONNX Runtime on CPU with any of the three values.
 - `models.tts.device`: `CPU` or `GPU` depending on model/runtime support. `NPU` is not currently supported by any model in this service — see [NPU](#npu) below for what actually happens if it is configured.
 - `models.tts.dtype`: `int8`, `int4`, `fp16`, `fp32`
 - `models.tts.model_variant`: `custom_voice` or `voice_design` for Qwen variants
@@ -146,10 +147,10 @@ loaded:
   configured with `models.tts.device: NPU` loads normally at startup on
   CPU (Kokoro ignores the device setting), and the mismatch only
   surfaces as a logged GPU-warmup warning, not a startup failure.
-- **`models.tts.runtime: pytorch`** (non-Kokoro models — SpeechT5,
-  Qwen3-TTS, Parler-TTS pytorch implementations): per-request `NPU` is
+- **`models.tts.runtime: pytorch`** (non-Kokoro models): per-request `NPU` is
   rejected with `"The PyTorch TTS runtime does not support NPU
-  inference."`. PyTorch has no Intel NPU execution backend.
+  inference."`. SpeechT5 is implemented only for OpenVINO; the Qwen3-TTS
+  and Parler-TTS adapters have the dependency limitations below.
 - **`models.tts.runtime: openvino` + SpeechT5**: device validation only
   checks that an NPU device is visible to OpenVINO
   (`ov.Core().available_devices`); it does not know that this specific
