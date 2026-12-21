@@ -132,6 +132,7 @@ describe('RightRail', () => {
   });
 
   it('shows stream freshness in the history dialog and flags a stale stream', async () => {
+    await import('../components/RightRail/ResourceHistoryModal');
     metrics.current = live({ lastUpdated: now - 60_000 });
     renderRail();
     await act(async () => {

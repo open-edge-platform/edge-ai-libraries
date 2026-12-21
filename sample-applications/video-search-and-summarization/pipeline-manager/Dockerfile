@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Build stage
-FROM node:25-alpine AS builder
-
-RUN apk update && apk upgrade --no-cache
+FROM node:26-alpine AS builder
 
 WORKDIR /usr/src/app
 
@@ -17,9 +15,7 @@ COPY . .
 RUN npm run build
 
 # Production stage
-FROM node:25-alpine
-
-RUN apk update && apk upgrade --no-cache
+FROM node:26-alpine
 
 RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
