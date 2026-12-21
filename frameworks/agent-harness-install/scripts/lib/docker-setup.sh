@@ -344,6 +344,37 @@ intel_gpu_docker_group_add_args() {
   done
 }
 
+# Intel NPU (intel_vpu driver) counterparts of the two GPU helpers above: the
+# NPU shows up as /dev/accel/accelN and is owned by the same kind of group
+# (usually "render"), which the container user needs added for the same reason.
+intel_npu_docker_device_args() {
+  local accel_dir vendor node
+  for accel_dir in /sys/class/accel/accel*; do
+    [[ -e "${accel_dir}/device/vendor" ]] || continue
+    vendor="$(cat "${accel_dir}/device/vendor" 2>/dev/null || true)"
+    [[ "$vendor" == "0x${INTEL_PCI_VENDOR_ID}" ]] || continue
+    node="/dev/accel/${accel_dir##*/}"
+    [[ -e "$node" ]] || continue
+    printf ' --device=%s' "$node"
+  done
+}
+
+intel_npu_docker_group_add_args() {
+  local accel_dir vendor node gid seen=" "
+  for accel_dir in /sys/class/accel/accel*; do
+    [[ -e "${accel_dir}/device/vendor" ]] || continue
+    vendor="$(cat "${accel_dir}/device/vendor" 2>/dev/null || true)"
+    [[ "$vendor" == "0x${INTEL_PCI_VENDOR_ID}" ]] || continue
+    node="/dev/accel/${accel_dir##*/}"
+    [[ -e "$node" ]] || continue
+    gid="$(stat -c '%g' "$node" 2>/dev/null || true)"
+    [[ -n "$gid" ]] || continue
+    case "$seen" in *" ${gid} "*) continue ;; esac
+    seen="${seen}${gid} "
+    printf ' --group-add=%s' "$gid"
+  done
+}
+
 # docker_proxy_env_args_into arr_name — appends -e KEY=VALUE docker args for
 # any set proxy env var to the named array (nameref). Docker does not forward
 # the host's proxy environment into containers automatically, so without this

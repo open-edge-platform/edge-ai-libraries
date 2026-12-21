@@ -42,7 +42,7 @@ counts must not be added to the outer count as independent top-level results.
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
 | Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 80, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
-| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
+| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 41 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
@@ -264,6 +264,7 @@ real sandbox operations.
 |---|---|---|
 | `switch_both` | Coordinated model switch | Update/restart the agent fixtures and preserve token/history data; not a live cross-agent switch. |
 | `source_roundtrip` | Source selection persistence | Preserve hub, exporter, revisions and conversion configuration across reruns. |
+| `source_roundtrip_keeps_device_choice` | Device persistence | Keep an explicit model device and NPU prompt cap across reruns, keep the implicit default implicit, and still restore files saved without these fields. |
 | `delayed_startup` | Sandbox Ready before agent startup | Wait for model readback instead of treating sandbox readiness as application readiness. |
 | `select_served_model` | Managed serving selection | Register only the new serving model while retaining previous cached weights. |
 | `qwen_alias` | Bare Qwen name | Resolve the alias to the preconfigured OpenVINO source. |

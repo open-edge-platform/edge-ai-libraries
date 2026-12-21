@@ -388,9 +388,15 @@ phase_02_selfcheck() {
   check "docker-setup.sh defines intel_gpu_docker_group_add_args" \
     bash -c "grep -q 'intel_gpu_docker_group_add_args()' '$REPO_ROOT/scripts/lib/docker-setup.sh'"
   check "ensure_openvino_model_server passes --group-add alongside --device" \
-    bash -c "awk '/^ensure_openvino_model_server\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'group_add_args=\"\$(intel_gpu_docker_group_add_args)\"'"
-  check "export_model_via_docker_pull passes --device/--group-add when targeting GPU (was missing --device entirely)" \
-    bash -c "awk '/^export_model_via_docker_pull\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'gpu_args=\"\$(intel_gpu_docker_device_args)\"'"
+    bash -c "awk '/^ensure_openvino_model_server\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'device_args=\"\$(model_device_docker_args'"
+  check "model_device_docker_args adds the GPU group alongside --device" \
+    bash -c "awk '/^model_device_docker_args\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'intel_gpu_docker_group_add_args'"
+  check "model_device_docker_args adds the NPU group alongside --device" \
+    bash -c "awk '/^model_device_docker_args\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'intel_npu_docker_group_add_args'"
+  check "docker-setup.sh defines intel_npu_docker_device_args" \
+    bash -c "grep -q 'intel_npu_docker_device_args()' '$REPO_ROOT/scripts/lib/docker-setup.sh'"
+  check "export_model_via_docker_pull passes --device/--group-add for the resolved device (was missing --device entirely)" \
+    bash -c "awk '/^export_model_via_docker_pull\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q 'device_args=\"\$(model_device_docker_args'"
   check "startup.sh rejects a malformed proxy variable before installing anything" \
     bash -c "grep -q '^  assert_proxy_env_well_formed\$' '$REPO_ROOT/startup.sh'"
   check "install.sh announces the served model name after the endpoint is resolved" \
@@ -513,7 +519,83 @@ phase_03_libunit() {
   check "apply_model_source_defaults: --model is not validated when routing to an external endpoint" \
     lib_eval 'HARNESS_LLM_ROUTER_ENDPOINT=http://x/v1 HARNESS_HF_MODEL="any name"; apply_model_source_defaults'
   check_output_contains "apply_model_source_defaults: warns about a model option the exporter ignores" "is ignored by" \
-    lib_eval 'HARNESS_HF_MODEL=org/m HARNESS_MODEL_OPTS_GIVEN=" device"; apply_model_source_defaults 2>&1'
+    lib_eval 'HARNESS_HF_MODEL=org/m HARNESS_OVMS_EXPORTER=export-model-py HARNESS_OVMS_EXPORTER_WAS_SET=1 HARNESS_MODEL_OPTS_GIVEN=" device"; apply_model_source_defaults 2>&1'
+  check "apply_model_source_defaults: --model-device is honoured by the docker-pull exporter (no ignored warning)" \
+    lib_eval 'HARNESS_HF_MODEL=org/m HARNESS_MODEL_OPTS_GIVEN=" device"; [[ "$(apply_model_source_defaults 2>&1)" != *"is ignored by"* ]]'
+  check_fail "apply_model_source_defaults: an invalid --model-device is rejected" \
+    lib_eval 'HARNESS_MODEL_DEVICE=TPU; apply_model_source_defaults'
+
+  # Model device: validation, hardware resolution, container device args.
+  check_output_contains "normalize_model_device: upper-cases a single device" "NPU" lib_eval 'normalize_model_device npu'
+  check_output_contains "normalize_model_device: accepts HETERO over all three devices" "HETERO:NPU,GPU,CPU" \
+    lib_eval 'normalize_model_device hetero:npu,gpu,cpu'
+  check_output_contains "normalize_model_device: accepts a two-device HETERO" "HETERO:GPU,CPU" lib_eval 'normalize_model_device HETERO:GPU,CPU'
+  check_fail "normalize_model_device: rejects a one-device HETERO" lib_eval 'normalize_model_device HETERO:GPU'
+  check_fail "normalize_model_device: rejects a repeated device" lib_eval 'normalize_model_device HETERO:GPU,GPU'
+  check_fail "normalize_model_device: rejects an unknown device" lib_eval 'normalize_model_device HETERO:GPU,TPU'
+  check "model_device_has: matches a whole device word" lib_eval 'model_device_has "HETERO:NPU,CPU" NPU'
+  check_fail "model_device_has: does not match an absent device" lib_eval 'model_device_has "HETERO:GPU,CPU" NPU'
+  check_output_contains "resolve_model_device: the implicit GPU default falls back to CPU without a GPU" "CPU" \
+    lib_eval 'intel_gpu_docker_device_args() { :; }; resolve_model_device >/dev/null 2>&1; printf "%s" "$HARNESS_MODEL_DEVICE_RESOLVED"'
+  check_fail_output_contains "resolve_model_device: an explicit GPU without a GPU is an error" "no Intel render node" \
+    lib_eval 'intel_gpu_docker_device_args() { :; }; HARNESS_MODEL_DEVICE=GPU HARNESS_MODEL_DEVICE_WAS_SET=1; resolve_model_device'
+  check_fail_output_contains "resolve_model_device: NPU without an NPU node names the driver" "intel_vpu" \
+    lib_eval 'intel_npu_docker_device_args() { :; }; HARNESS_MODEL_DEVICE=NPU HARNESS_MODEL_DEVICE_WAS_SET=1; resolve_model_device'
+  check_fail_output_contains "resolve_model_device: HETERO lists every missing device" "no Intel NPU node" \
+    lib_eval 'intel_gpu_docker_device_args() { :; }; intel_npu_docker_device_args() { :; }; HARNESS_MODEL_DEVICE=HETERO:NPU,GPU,CPU HARNESS_MODEL_DEVICE_WAS_SET=1; resolve_model_device'
+  check_output_contains "resolve_model_device: HETERO over all three resolves when each device exists" "HETERO:NPU,GPU,CPU" \
+    lib_eval 'intel_gpu_docker_device_args() { printf " --device /dev/dri"; }; intel_npu_docker_device_args() { printf " --device /dev/accel/accel0"; }; HARNESS_MODEL_DEVICE=HETERO:NPU,GPU,CPU HARNESS_MODEL_DEVICE_WAS_SET=1; resolve_model_device; printf "%s" "$HARNESS_MODEL_DEVICE_RESOLVED"'
+  check_fail "resolve_model_device: an invalid device is rejected" lib_eval 'HARNESS_MODEL_DEVICE=TPU; resolve_model_device'
+  check_fail_output_contains "resolve_model_device: AUTO is rejected with the reason" "cannot load a text-generation" \
+    lib_eval 'HARNESS_MODEL_DEVICE=AUTO:GPU,CPU; resolve_model_device'
+  check_fail_output_contains "apply_model_source_defaults: AUTO is rejected before anything runs" "is not supported" \
+    lib_eval 'HARNESS_MODEL_DEVICE=AUTO; apply_model_source_defaults'
+  check_output_contains "model_device_docker_args: NPU adds the accel node and its group" "--group-add=990" \
+    lib_eval 'intel_npu_docker_device_args() { printf " --device=/dev/accel/accel0"; }; intel_npu_docker_group_add_args() { printf " --group-add=990"; }; model_device_docker_args NPU'
+  check "model_device_docker_args: CPU adds nothing" \
+    lib_eval 'intel_gpu_docker_device_args() { printf " --device=/dev/dri/renderD128"; }; [[ -z "$(model_device_docker_args CPU)" ]]'
+  check "model_device_docker_args: a shared group is passed once" \
+    lib_eval 'intel_gpu_docker_device_args() { printf " --device=/dev/dri/renderD128"; }; intel_gpu_docker_group_add_args() { printf " --group-add=990"; }; intel_npu_docker_device_args() { printf " --device=/dev/accel/accel0"; }; intel_npu_docker_group_add_args() { printf " --group-add=990"; }; out="$(model_device_docker_args "HETERO:NPU,GPU")"; [[ "$(grep -o -- "--group-add=990" <<<"$out" | wc -l)" -eq 1 && "$out" == *accel0* && "$out" == *renderD128* ]]'
+  check_output_contains "diagnose_ovms_failure: HETERO starting with NPU explains the continuous-batching limit" "PagedAttention" \
+    lib_eval 'docker() { :; }; ovms_serving_devices() { printf "GPU HETERO:NPU,CPU"; }; diagnose_ovms_failure 2>&1'
+  check "diagnose_ovms_failure: HETERO with NPU last gets no PagedAttention hint" \
+    lib_eval 'docker() { :; }; ovms_serving_devices() { printf "HETERO:GPU,NPU"; }; [[ "$(diagnose_ovms_failure 2>&1)" != *PagedAttention* ]]'
+  check_output_contains "diagnose_ovms_failure: NPU names the cw-INT4 and prompt-cap requirements" "HARNESS_NPU_MAX_PROMPT_LEN" \
+    lib_eval 'docker() { :; }; ovms_serving_devices() { printf "GPU NPU"; }; diagnose_ovms_failure 2>&1'
+  check "wait_for_ovms_model_ready: a container that restarted once and then loads the model is not an error" \
+    lib_eval 'sleep() { :; }; d="$(mktemp -d)"; HARNESS_MODELS_DIR="$d"; n=0; docker() { printf "running 1"; }; curl() { n=$((n+1)); [[ $n -ge 3 ]]; }; wait_for_ovms_model_ready m; rc=$?; rm -rf "$d"; exit $rc'
+  check_fail_output_contains "wait_for_ovms_model_ready: a crash loop (3 restarts) stops the install" "stopped while loading" \
+    lib_eval 'sleep() { :; }; d="$(mktemp -d)"; HARNESS_MODELS_DIR="$d"; docker() { case "$1" in inspect) printf "running 3" ;; esac; }; curl() { return 1; }; wait_for_ovms_model_ready m'
+  check_fail_output_contains "wait_for_ovms_model_ready: an exited container stops the install" "stopped while loading" \
+    lib_eval 'sleep() { :; }; d="$(mktemp -d)"; HARNESS_MODELS_DIR="$d"; docker() { case "$1" in inspect) printf "exited 1" ;; esac; }; curl() { return 1; }; wait_for_ovms_model_ready m'
+  check "ovms_model_load_failed: true when the last state change is LOADING_PRECONDITION_FAILED" \
+    lib_eval 'docker() { case "$1" in inspect) printf "2026-01-01T00:00:00Z" ;; logs) printf "%s\n" "Mediapipe: m state changed to: LOADING_PRECONDITION_FAILED after handling: x" ;; esac; }; ovms_model_load_failed m'
+  check_fail "ovms_model_load_failed: false once the model is AVAILABLE after an earlier failure" \
+    lib_eval 'docker() { case "$1" in inspect) printf "2026-01-01T00:00:00Z" ;; logs) printf "%s\n" "Mediapipe: m state changed to: LOADING_PRECONDITION_FAILED after x" "Mediapipe: m state changed to: AVAILABLE after y" ;; esac; }; ovms_model_load_failed m'
+  check_fail "ovms_model_load_failed: ignores another model's failure" \
+    lib_eval 'docker() { case "$1" in inspect) printf "2026-01-01T00:00:00Z" ;; logs) printf "%s\n" "Mediapipe: other state changed to: LOADING_PRECONDITION_FAILED after x" ;; esac; }; ovms_model_load_failed m'
+  check "ovms_serving_devices: a named model ignores other models' devices" \
+    lib_eval 'd="$(mktemp -d)"; mkdir -p "$d/a" "$d/b"; printf "device: \"NPU\",\n" >"$d/a/graph.pbtxt"; printf "device: \"GPU\",\n" >"$d/b/graph.pbtxt"; HARNESS_MODELS_DIR="$d"; out="$(ovms_serving_devices b)"; rm -rf "$d"; [[ "$out" != *NPU* ]]'
+  check_fail "apply_model_source_defaults: a non-numeric HARNESS_NPU_MAX_PROMPT_LEN is rejected" \
+    lib_eval 'HARNESS_NPU_MAX_PROMPT_LEN="8192;x"; apply_model_source_defaults'
+  check "configure_ovms_text_generation_graph: NPU passes --max_prompt_len to --configure" \
+    bash -c "awk '/^configure_ovms_text_generation_graph\\(\\)/,/^}/' '$REPO_ROOT/scripts/lib/openvino.sh' | grep -q -- '--max_prompt_len'"
+  check "apply_npu_prompt_cap: adds the cap to an NPU graph without plugin_config" \
+    lib_eval 'f="$(mktemp)"; printf "            device: \"NPU\",\n            models_path: \".\",\n" >"$f"; HARNESS_MODEL_DEVICE_RESOLVED=NPU; apply_npu_prompt_cap "$f"; grep -q "plugin_config: .{\"MAX_PROMPT_LEN\":8192}.," "$f"; rc=$?; rm -f "$f"; exit $rc'
+  check "apply_npu_prompt_cap: adds the cap to an existing plugin_config" \
+    lib_eval 'f="$(mktemp)"; printf "device: \"NPU\",\nplugin_config: '"'"'{\"X\":1}'"'"',\n" >"$f"; HARNESS_MODEL_DEVICE_RESOLVED=NPU; apply_npu_prompt_cap "$f"; grep -q "{\"MAX_PROMPT_LEN\":8192,\"X\":1}" "$f"; rc=$?; rm -f "$f"; exit $rc'
+  check "apply_npu_prompt_cap: leaves a graph that already has the cap unchanged" \
+    lib_eval 'f="$(mktemp)"; printf "plugin_config: '"'"'{\"MAX_PROMPT_LEN\":4096}'"'"',\n" >"$f"; HARNESS_MODEL_DEVICE_RESOLVED=NPU; apply_npu_prompt_cap "$f"; [[ "$(cat "$f")" == *4096* && "$(cat "$f")" != *8192* ]]; rc=$?; rm -f "$f"; exit $rc'
+  check "apply_npu_prompt_cap: does nothing off NPU" \
+    lib_eval 'f="$(mktemp)"; printf "device: \"GPU\",\n" >"$f"; HARNESS_MODEL_DEVICE_RESOLVED=GPU; apply_npu_prompt_cap "$f"; [[ "$(cat "$f")" != *MAX_PROMPT_LEN* ]]; rc=$?; rm -f "$f"; exit $rc'
+  check_output_contains "warn_if_graph_device_differs: warns when an explicit device differs from the export" "was exported for GPU, not NPU" \
+    lib_eval 'f="$(mktemp)"; printf "device: \"GPU\",\n" >"$f"; HARNESS_MODEL_DEVICE=NPU HARNESS_MODEL_DEVICE_WAS_SET=1; intel_npu_docker_device_args() { printf " --device=/dev/accel/accel0"; }; warn_if_graph_device_differs "$f" m 2>&1; rm -f "$f"'
+  check "warn_if_graph_device_differs: silent when no device was requested" \
+    lib_eval 'f="$(mktemp)"; printf "device: \"GPU\",\n" >"$f"; out="$(warn_if_graph_device_differs "$f" m 2>&1)"; rm -f "$f"; [[ -z "$out" ]]'
+  check "warn_if_graph_device_differs: silent when the device matches" \
+    lib_eval 'f="$(mktemp)"; printf "device: \"CPU\",\n" >"$f"; HARNESS_MODEL_DEVICE=CPU HARNESS_MODEL_DEVICE_WAS_SET=1; out="$(warn_if_graph_device_differs "$f" m 2>&1)"; rm -f "$f"; [[ -z "$out" ]]'
+  check_output_contains "resolve_model_device: NPU warns about the prompt cap and single-request serving" "rejected (HTTP 400)" \
+    lib_eval 'intel_npu_docker_device_args() { printf " --device=/dev/accel/accel0"; }; HARNESS_MODEL_DEVICE=NPU HARNESS_MODEL_DEVICE_WAS_SET=1; resolve_model_device 2>&1'
 
   # Model Download's docker client config: proxy settings are injected into
   # a private DOCKER_CONFIG copy so get_model.sh's container can reach the

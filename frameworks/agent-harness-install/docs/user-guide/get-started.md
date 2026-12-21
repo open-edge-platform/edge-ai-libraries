@@ -498,8 +498,54 @@ on whatever OVMS already serves, so one model is served at a time.
   --model-config '{"url":"https://github.com/open-edge-platform/edge-ai-resources/raw/main/{name}.tar"}'
 ```
 
-Options that an exporter does not use (for example `--model-device` with the
+Options that an exporter does not use (for example `--model-revision` with the
 default exporter) are reported as ignored.
+
+### Inference device
+
+`--model-device` (or `HARNESS_MODEL_DEVICE`) selects where OVMS runs the model:
+`CPU`, `GPU`, `NPU`, or `HETERO:` followed by two or three of them, for example
+`HETERO:GPU,CPU` or `HETERO:GPU,CPU,NPU`. The default is `GPU`; without an Intel
+GPU the installer falls back to CPU. A device you ask for that is missing on the
+host stops the install with the reason (driver, firmware or device node).
+`AUTO` is not supported: OVMS cannot load a text-generation model on it,
+so the installer rejects it up front.
+
+```bash
+./install.sh --harness hermes --model OpenVINO/Qwen3-8B-int4-cw-ov --model-device NPU
+```
+
+NPU notes:
+
+Before you choose `NPU` (or a `HETERO` list that includes it), check that the model
+and its configuration suit the NPU. The NPU runs LLMs through a different path than
+the GPU and CPU (static prompt length, channel-wise INT4 weights), and a model that
+does not fit fails to load. See [Inference with OpenVINO GenAI on NPU](https://docs.openvino.ai/2025/openvino-workflow-generative/inference-with-genai/inference-with-genai-on-npu.html)
+for the requirements, and pick a model from the
+[LLMs optimized for NPU](https://huggingface.co/collections/OpenVINO/llms-optimized-for-npu)
+collection.
+
+- Use a channel-wise INT4 model such as `OpenVINO/Qwen3-8B-int4-cw-ov`.
+- The NPU serves one request at a time.
+- The prompt length is capped when the model is exported (default 8192 tokens;
+  change it with `HARNESS_NPU_MAX_PROMPT_LEN`). A longer prompt gets HTTP 400 from
+  a non-streaming request, and a streaming request (what agents send) gets an
+  `[ERROR] Internal server error` reply, so long agent sessions can fail.
+- An exported model keeps its device. To switch an exported model to another
+  device, run `./install.sh models remove <name>` and install again.
+- First load takes about 35 seconds at the default cap; the installer waits up to
+  5 minutes. A much larger cap loads more slowly (32768 took longer than 5 minutes).
+- Hermes is not a good fit for the NPU. Its prompt is longer than the default cap, so
+  requests fail, and with the cap raised to 32768 a first prompt got no answer in
+  15 minutes on a Core Ultra X7 358H. Use `GPU` or `CPU` with Hermes.
+- `HETERO` is an ordered list: OpenVINO tries the first device first. A list that
+  starts with `NPU` (for example `HETERO:NPU,GPU`) fails to load,
+  because `HETERO` makes OVMS use continuous batching and the NPU compiler rejects
+  its PagedAttention ops. The installer stops within seconds, prints the OVMS error
+  and suggests `NPU` alone or a list with `NPU` last. With `NPU` later in the list
+  the model loads, but the whole model can run on the first device: on a Core Ultra
+  X7 358H with `OpenVINO/Qwen3-8B-int4-cw-ov`, `HETERO:GPU,NPU` left the NPU idle.
+  Use plain `NPU` to run on the NPU.
 
 Other commands:
 
