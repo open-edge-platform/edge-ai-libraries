@@ -10,7 +10,7 @@ This section shows how to build the Video Search and Summary sample application 
 > [!NOTE]
 >
 > - The dependent microservices can be built separately from their respective microservice folders which is recommended. There is an option provided to build dependencies along with sample application if required.
-> - The build instruction is applicable only on an Ubuntu system. Build from source is not supported either for the sample application or the dependent microservices on [Edge Microvisor Toolkit](https://github.com/open-edge-platform/edge-microvisor-toolkit). It is recommended to use prebuilt images on Edge Microvisor Toolkit.
+> - The build instruction is applicable only on an Ubuntu system.
 
 ## Prerequisites
 
@@ -100,6 +100,13 @@ This section shows how to build the Video Search and Summary sample application 
    Building from source only produces the images. To run and access the
    application, follow the deployment steps in the
    [Get Started](./get-started.md) guide.
+
+## Scanning Built Images
+
+Run `make trivy-scan-image SCAN_BUILD_DEPS=true` to build and scan the
+application and dependency images, including both vector-retriever backends.
+Without `SCAN_BUILD_DEPS=true`, the scan includes dependency images only if
+they are already available locally.
 
 ## Building with Copyleft Sources
 

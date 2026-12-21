@@ -407,53 +407,42 @@ trivy-scan-fs:
 	done; \
 	echo "Filesystem scan complete: security-results/trivy-fs-$(SERVICE_NAME)*.{json,spdx.json,html}"
 
-trivy-scan-image: build
+SCAN_BUILD_DEPS ?= false
+
+trivy-scan-image: build $(if $(filter true,$(SCAN_BUILD_DEPS)),build-deps)
 	@echo "Running Trivy Image Scans..."
 	@mkdir -p security-results
 	@bash scripts/env.sh env-exec bash -eu -o pipefail -c ' \
 	  $(ENSURE_TRIVY_HTML_TPL); \
-	  for component in $(COMPONENTS) $(DEP_COMPONENTS); do \
+	  for component in $(COMPONENTS) $(DEP_COMPONENTS) $(addprefix vector-retriever-,$(VECTOR_RETRIEVER_BACKENDS)); do \
 	    image_name="$$component"; \
 	    [ "$$component" = mcp ] && image_name="vss-mcp-server"; \
+	    image="$${REGISTRY}$${image_name}:$${TAG}"; \
 	    echo "  → Scanning $$component image..."; \
-	    if [ -z "$$(docker images -q "$${REGISTRY}$${image_name}:$${TAG}" 2>/dev/null)" ]; then \
-	      echo "Image '\''$${REGISTRY}$${image_name}:$${TAG}'\'' not found, skipping."; \
+	    if ! docker image inspect "$$image" >/dev/null 2>&1; then \
+	      case " $(COMPONENTS) " in *" $$component "*) required=true ;; *) required=$(SCAN_BUILD_DEPS) ;; esac; \
+	      if [ "$$required" = true ]; then echo "Required image $$image not found." >&2; exit 1; fi; \
+	      echo "Optional image $$image not found, skipping."; \
 	    else \
 	      trivy image --severity HIGH,CRITICAL --ignore-unfixed --format json \
 	        --output "security-results/trivy-image-$(SERVICE_NAME)-$$component.json" \
-	        "$${REGISTRY}$${image_name}:$${TAG}"; \
+	        "$$image"; \
 	      trivy image --format spdx-json \
 	        --output "security-results/trivy-image-$(SERVICE_NAME)-$$component.spdx.json" \
-	        "$${REGISTRY}$${image_name}:$${TAG}"; \
+	        "$$image"; \
 	      if [ -n "$$TRIVY_HTML_TPL" ] && [ -f "$$TRIVY_HTML_TPL" ]; then \
 	        trivy image --severity HIGH,CRITICAL --ignore-unfixed --format template \
 	          --template "@$$TRIVY_HTML_TPL" \
 	          --output "security-results/trivy-image-$(SERVICE_NAME)-$$component.html" \
-	          "$${REGISTRY}$${image_name}:$${TAG}"; \
-	      fi; \
-	    fi; \
-	  done; \
-	  for backend in $(VECTOR_RETRIEVER_BACKENDS); do \
-	    component="vector-retriever-$$backend"; \
-	    echo "  → Scanning $$component image..."; \
-	    if [ -z "$$(docker images -q "$${REGISTRY}$${component}:$${TAG}" 2>/dev/null)" ]; then \
-	      echo "Image '\''$${REGISTRY}$${component}:$${TAG}'\'' not found, skipping."; \
-	    else \
-	      trivy image --severity HIGH,CRITICAL --ignore-unfixed --format json \
-	        --output "security-results/trivy-image-$(SERVICE_NAME)-$$component.json" \
-	        "$${REGISTRY}$${component}:$${TAG}"; \
-	      trivy image --format spdx-json \
-	        --output "security-results/trivy-image-$(SERVICE_NAME)-$$component.spdx.json" \
-	        "$${REGISTRY}$${component}:$${TAG}"; \
-	      if [ -n "$$TRIVY_HTML_TPL" ] && [ -f "$$TRIVY_HTML_TPL" ]; then \
-	        trivy image --severity HIGH,CRITICAL --ignore-unfixed --format template \
-	          --template "@$$TRIVY_HTML_TPL" \
-	          --output "security-results/trivy-image-$(SERVICE_NAME)-$$component.html" \
-	          "$${REGISTRY}$${component}:$${TAG}"; \
+	          "$$image"; \
 	      fi; \
 	    fi; \
 	  done'
 	@echo "Image scans complete: security-results/trivy-image-*.{json,spdx.json,html}"
+
+# A component may keep reviewed, path-scoped suppressions in
+# <context-dir>/.trivyignore.yaml; each entry documents why it is safe.
+TRIVY_CONFIG_IGNORE = $(if $(wildcard $($(1)_CONTEXT_DIR)/.trivyignore.yaml),--ignorefile $($(1)_CONTEXT_DIR)/.trivyignore.yaml)
 
 trivy-scan-config:
 	@echo "Running Trivy Config Scans..."
@@ -461,11 +450,11 @@ trivy-scan-config:
 	@$(ENSURE_TRIVY_HTML_TPL); \
 	$(foreach component,$(COMPONENTS), \
 		echo "  → Scanning $(component) Dockerfile..."; \
-		trivy config --severity HIGH,CRITICAL --format json \
+		trivy config --severity HIGH,CRITICAL --format json $(call TRIVY_CONFIG_IGNORE,$(component)) \
 			--output security-results/trivy-config-$(SERVICE_NAME)-$(component).json \
 			--file-patterns "dockerfile:Dockerfile" $($(component)_CONTEXT_DIR); \
 		if [ -n "$$TRIVY_HTML_TPL" ] && [ -f "$$TRIVY_HTML_TPL" ]; then \
-			trivy config --severity HIGH,CRITICAL --format template \
+			trivy config --severity HIGH,CRITICAL --format template $(call TRIVY_CONFIG_IGNORE,$(component)) \
 				--template "@$$TRIVY_HTML_TPL" \
 				--output security-results/trivy-config-$(SERVICE_NAME)-$(component).html \
 				--file-patterns "dockerfile:Dockerfile" $($(component)_CONTEXT_DIR); \
@@ -480,7 +469,6 @@ clamav-scan:
 		--exclude-dir=.git \
 		--exclude-dir=node_modules \
 		--exclude-dir=venv \
-		--exclude-dir=chart \
 		--exclude-dir=cli \
 		> security-results/clamav-$(SERVICE_NAME)-$$(date +%Y%m%d-%H%M%S).txt 2>&1 || true
 	@echo "ClamAV scan complete: security-results/clamav-*"

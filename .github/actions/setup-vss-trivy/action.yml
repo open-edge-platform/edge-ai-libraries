@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+name: Set up Trivy for VSS
+description: Install the pinned Linux x64 Trivy release and verify its checksum
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TRIVY_VERSION: "0.72.0"
+        TRIVY_SHA256: bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea
+      run: |
+        install_dir="$(mktemp -d "$RUNNER_TEMP/vss-trivy.XXXXXX")"
+        archive="$install_dir/trivy.tar.gz"
+        curl --fail --silent --show-error --location --retry 3 \
+          "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+          --output "$archive"
+        printf '%s  %s\n' "$TRIVY_SHA256" "$archive" | sha256sum --check
+        tar -xzf "$archive" -C "$install_dir" trivy
+        "$install_dir/trivy" --version
+        echo "$install_dir" >> "$GITHUB_PATH"

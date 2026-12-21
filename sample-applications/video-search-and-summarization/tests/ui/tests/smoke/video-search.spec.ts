@@ -38,17 +38,16 @@ import { Logger } from '../../utils/logs';
 const TEST_VIDEO_PATH = path.join(__dirname, '../../fixtures/files/parking-60s.mp4');
 
 // Search query for natural language semantic search against embedded video frames
-const SEARCH_QUERY = process.env.SEARCH_QUERY || 'person walking';
+const SEARCH_QUERY = process.env.SEARCH_QUERY || 'car';
 
 // Custom tag added to the video during embedding creation
 // The same tag is passed as a filter when searching
-const EMBEDDING_TAG = process.env.EMBEDDING_TAG || 'car';
+const EMBEDDING_TAG = process.env.EMBEDDING_TAG || `vss-smoke-${Date.now()}`;
 
 // Time window filter (minutes) passed to the search panel
 const SEARCH_TIME_MINUTES = parseInt(process.env.SEARCH_TIME_MINUTES || '4', 10);
 
 // Timeouts – increase these on slower hardware or larger videos
-const UPLOAD_TIMEOUT    = parseInt(process.env.UPLOAD_TIMEOUT    || '30000',  10);
 const EMBEDDING_TIMEOUT = parseInt(process.env.EMBEDDING_TIMEOUT || '180000', 10);
 const SEARCH_TIMEOUT    = parseInt(process.env.SEARCH_TIMEOUT    || '30000',  10);
 
@@ -138,20 +137,11 @@ test.describe('Video Search Application – UI Smoke Tests', () => {
       // ── Step 8: Click "Create New Video Embedding" (Step 3 of dialog) ─
       logger.info('Step 8: Click Create New Video Embedding');
       await searchPage.submitEmbeddingForm();
-      await searchPage.waitForEmbeddingAcknowledged(UPLOAD_TIMEOUT);
-
-      // Expected Result 3: Upload/embedding acknowledged with no error
-      let hasError = await searchPage.hasError();
-      let errorMsg  = await searchPage.getErrorMessage();
-      expect(hasError, `Expected no error after Create Embedding but got: "${errorMsg}"`).toBe(false);
-      logger.info('✓ Expected Result 3: Embedding creation acknowledged – modal closed, no error');
       // ── Step 9: Wait for embedding pipeline to finish ─────────────────
       logger.info('Step 9: Wait for video frame embedding to complete');
       await searchPage.waitForEmbeddingComplete(EMBEDDING_TIMEOUT);
 
-      hasError = await searchPage.hasError();
-      errorMsg  = await searchPage.getErrorMessage();
-      expect(hasError, `Expected no error during embedding but got: "${errorMsg}"`).toBe(false);
+      expect(await searchPage.hasError(), 'Expected no error during indexing').toBe(false);
       logger.info('✓ Video embedding completed');
 
       // ── Step 9: Click "Search Videos" ────────────────────────────────
@@ -192,7 +182,7 @@ test.describe('Video Search Application – UI Smoke Tests', () => {
       // ── Step 14: Verify search results ───────────────────────────────
       logger.info('Step 14: Wait for and verify search results');
 
-      await searchPage.waitForSearchResults(SEARCH_TIMEOUT);
+      await searchPage.waitForSearchResults(path.basename(TEST_VIDEO_PATH, '.mp4'), SEARCH_TIMEOUT);
 
       const resultsVisible = await searchPage.areSearchResultsVisible();
       // Expected Result 4: Search results returned for provided query
@@ -279,35 +269,13 @@ test.describe('Video Search Application – UI Smoke Tests', () => {
   // ──────────────────────────────────────────────────────────────────────────
   test(
     'Empty search query is prevented or returns no results @search @negative',
-    async ({ page }) => {
+    async () => {
       logger.info('Negative test: Submit empty search query');
 
       await searchPage.openSearchPanel();
-
-      try {
-        await searchPage.enterSearchQuery('');
-        await searchPage.submitSearch();
-      } catch {
-        // Submit may be disabled for empty queries
-      }
-
-      // Either submit button is disabled OR page shows validation / no results
-      const submitBtn = page
-        .getByRole('button', { name: /search|go|find/i })
-        .or(page.locator('[data-testid="search-submit"]'))
-        .first();
-
-      const isDisabled  = await submitBtn.isDisabled().catch(() => false);
-      const bodyText    = await page.innerText('body');
-      // App shows an inline alert (e.g. "Enter a search query to continue.")
-      // and/or marks the query textbox invalid – accept either wording.
-      const noResults   = /no result|empty|required|enter query|enter a search query/i.test(bodyText);
-      const isInvalid   = await searchPage.isSearchQueryInvalid().catch(() => false);
-
-      expect(
-        isDisabled || noResults || isInvalid,
-        'Application should prevent empty search queries or show an appropriate message'
-      ).toBe(true);
+      await searchPage.enterSearchQuery('');
+      await searchPage.submitSearch();
+      await searchPage.expectSearchQueryInvalid();
 
       logger.info('✓ Empty search query handled correctly');
     }
@@ -326,20 +294,10 @@ test.describe('Video Search Application – UI Smoke Tests', () => {
       const txtFilePath = path.join(__dirname, '../../fixtures/files/invalid-file.txt');
       await searchPage.setVideoFile(txtFilePath);
 
-      // Step 1 is gated by "Next"; a lookup failure must fail the test.
-      const isDisabled = await searchPage.isNextButtonDisabled();
-      if (!isDisabled) {
-        await searchPage.clickNext();
-      }
-
-      const hasError    = await searchPage.hasError();
-      const bodyText    = await page.innerText('body');
-      const hasErrText  = /invalid|unsupported|not allowed|error/i.test(bodyText);
-
-      expect(
-        isDisabled || hasError || hasErrText,
-        'Application should prevent or flag upload of unsupported file formats'
-      ).toBe(true);
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+      await expect(dialog.getByRole('alert').getByText('Invalid video format. Please upload a .mp4 file.', { exact: true }))
+        .toBeVisible();
 
       logger.info('✓ Application correctly handles unsupported file format');
     }

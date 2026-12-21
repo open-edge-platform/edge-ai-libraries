@@ -19,6 +19,9 @@ on:
     - 'sample-applications/video-search-and-summarization/**'
     - 'microservices/visual-data-preparation-for-retrieval/**'
     - 'microservices/multimodal-embedding-serving/**'
+    - 'microservices/vector-retriever/vector-retriever/**'
+    - '.github/workflows/GENAI-VideoSearchAndSummarization.yaml'
+    - '.github/actions/setup-vss-trivy/**'
 
 jobs:
   # Deploy VSS in dual mode using make deploy-dual
@@ -125,14 +128,7 @@ jobs:
       run: pip install poetry
 
     - name: Install Trivy
-      env:
-        TRIVY_VERSION: "0.72.0"
-      run: |
-        if ! command -v trivy >/dev/null 2>&1; then
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sh -s -- -b /usr/local/bin "v${TRIVY_VERSION}"
-        fi
-        trivy --version
+      uses: ./.github/actions/setup-vss-trivy
 
     - name: Run Trivy filesystem scan
       run: |
@@ -144,15 +140,10 @@ jobs:
         cd sample-applications/video-search-and-summarization/
         make trivy-scan-config
 
-    - name: Build Docker images
-      run: |
-        cd sample-applications/video-search-and-summarization/
-        make build
-
     - name: Run Trivy image scan
       run: |
         cd sample-applications/video-search-and-summarization/
-        make trivy-scan-image
+        make trivy-scan-image SCAN_BUILD_DEPS=true
 
     - name: Upload Trivy scan results
       uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f

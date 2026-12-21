@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 name: "[Vector retriever Milvus] SDLe Scans"
 run-name: "[Vector retriever Milvus] SDLe Scans"
 
@@ -10,6 +13,13 @@ concurrency:
 on:
   workflow_call:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'microservices/vector-retriever/vector-retriever/**'
+      - '.github/workflows/vector-retriever-milvus-scans.yaml'
+      - '.github/actions/setup-vss-trivy/**'
+      - '.github/actions/vss-service-trivy/**'
   schedule:
     - cron: "0 2 * * 0"  # 2 a.m. on Sunday
 
@@ -23,65 +33,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build Docker image
-        run: |
-          ls
-          cd microservices
-          docker build -t retriever-milvus:latest -f vector-retriever/milvus/src/Dockerfile .
-          
-      - name: Verify Docker image
-        run: |
-          echo "=== Built Docker Image ==="
-          docker images
-          echo "=== Image Build Verification Complete ==="
-      - name: Run Trivy Filesystem Scan
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: trivy-fs
-        with:
-          scan_type: "fs"  
-          scan-scope: "all"  
-          severity: "HIGH,CRITICAL" 
-          format: "json"
-          scan_target: "microservices/vector-retriever/milvus/"
-          report_suffix: "-fs-dataprep-visualdata-milvus-CT7"
+      - name: Build Docker images
+        working-directory: microservices/vector-retriever/vector-retriever
+        run: bash ./build.sh --backend milvus --backend vdms
 
-
-      - name: Run trivy Scan - retriever-milvus (HTML Report)
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: retriever-milvus-html
+      - name: Scan service with Trivy
+        uses: ./.github/actions/vss-service-trivy
         with:
-          scan_type: "image"  
-          scan-scope: "all"
-          scan_target: "retriever-milvus:latest"  
-          severity: "HIGH,CRITICAL"  
-          format: "table"
-          report_suffix: "-image-retriever-milvus-html-CT248"
-          generate_sbom: "false"
-
-      - name: Run trivy Scan - retriever-milvus (SPDX SBOM)
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: retriever-milvus-spdx
-        with:
-          scan_type: "image"  
-          scan-scope: "all"
-          scan_target: "retriever-milvus:latest"  
-          severity: "HIGH,CRITICAL"  
-          format: "spdx-json"
-          scanners: "vuln"
-          report_suffix: "-image-retriever-milvus-spdx-CT248"
-          generate_sbom: "false"
-
-      - name: Scan Dockerfile with Trivy
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        with:
-          scan_type: "config"
-          scan_target: "microservices/vector-retriever/milvus/src/"
-          severity: "HIGH,CRITICAL"
-          format: "json"
-          misconfig_scanners: "dockerfile"
-          report_suffix: "-config-retriever-milvus-CT222"
+          source: microservices/vector-retriever/vector-retriever
+          images: "vector-retriever-milvus:latest vector-retriever-vdms:latest"
 
       - name: Upload Report
+        if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: trivy-report-retriever-milvus
@@ -102,7 +65,7 @@ jobs:
           output-format: "txt" 
           fail-on-findings: "true"
           severity-level: "HIGH"
-          paths: "microservices/vector-retriever/milvus"
+          paths: "microservices/vector-retriever/vector-retriever"
           report_suffix: "-bandit-retriever-milvus-CT161"
 
       - name: Upload Report
@@ -126,7 +89,7 @@ jobs:
           scan-scope: "all"  
           output-format: "txt" 
           fail-on-findings: "true"
-          paths: "microservices/vector-retriever/milvus"
+          paths: "microservices/vector-retriever/vector-retriever"
           exclude_dirs: ".git,tests,.pytest_cache,__pycache__,.venv"
 
       - name: Upload Report

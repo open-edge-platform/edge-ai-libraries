@@ -33,7 +33,6 @@ const SAMPLE_FRAMES    = parseInt(process.env.SAMPLE_FRAMES_PER_CHUNK  || '4',  
 const UPLOAD_TIMEOUT   = parseInt(process.env.UPLOAD_TIMEOUT           || '30000',  10);
 const CHUNK_TIMEOUT    = parseInt(process.env.CHUNK_TIMEOUT            || '180000', 10);
 const SUMMARY_TIMEOUT  = parseInt(process.env.SUMMARY_TIMEOUT          || '120000', 10);
-const PROCESSING_TIMEOUT = parseInt(process.env.PROCESSING_TIMEOUT     || '300000', 10);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared helper: full 3-step summary creation flow
@@ -54,18 +53,7 @@ async function createSummaryWithNewUpload(
     logger.info('Audio transcript checkbox enabled');
   }
   await vssPage.clickNext();                          // Step 2 → Step 3
-  const modal = vssPage['page'].locator('.cds--modal.is-visible');
-  const createBtn = modal.getByRole('button', { name: /create new summary/i })
-    .or(modal.getByRole('button', { name: /create summary/i })).first();
-  try {
-    await createBtn.waitFor({ state: 'visible', timeout: 8000 });
-    await createBtn.click();
-  } catch {
-    await modal.getByRole('button').last().click();
-  }
-  await vssPage['page'].locator('.cds--modal.is-visible')
-    .waitFor({ state: 'hidden', timeout: UPLOAD_TIMEOUT }).catch(() => {});
-  logger.info('✓ Create New Summary submitted – modal closed');
+  await vssPage.startSummary(UPLOAD_TIMEOUT);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -89,15 +77,14 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
   // ──────────────────────────────────────────────────────────────────────────
   test(
     'Validate reuse of uploaded video for summarization @summary',
-    async ({ page }) => {
+    async () => {
       logger.info('Step 1: Verify app loaded');
       expect(await vssPage.isAppLoaded(), 'App should be accessible').toBe(true);
       logger.info('✓ App loaded');
 
       // ── Step 2: Open dialog and switch to Recent Uploads ──────────────
-      logger.info('Step 2: Open Create New Summary → switch to Recent Uploads tab');
-      await vssPage.openRecentUploadsTab();
-      logger.info('✓ Recent Uploads tab activated');
+      logger.info('Step 2: Open New summary and find recent uploads');
+      await vssPage.openRecentUploads();
 
       // ── Step 3: Select a previously uploaded video ─────────────────────
       logger.info('Step 3: Select first video from recent uploads list');
@@ -111,17 +98,7 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
       await vssPage.setSampleFramesPerChunk(SAMPLE_FRAMES);
       await vssPage.clickNext();
 
-      const modal = page.locator('.cds--modal.is-visible');
-      const createBtn = modal.getByRole('button', { name: /create new summary/i })
-        .or(modal.getByRole('button', { name: /create summary/i })).first();
-      try {
-        await createBtn.waitFor({ state: 'visible', timeout: 8000 });
-        await createBtn.click();
-      } catch {
-        await modal.getByRole('button').last().click();
-      }
-      await page.locator('.cds--modal.is-visible')
-        .waitFor({ state: 'hidden', timeout: UPLOAD_TIMEOUT }).catch(() => {});
+      await vssPage.startSummary(UPLOAD_TIMEOUT);
 
       expect(await vssPage.hasError(), 'No error expected after summary creation').toBe(false);
       logger.info('✓ Summary creation started from recent upload');
@@ -129,7 +106,6 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
       // ── Step 5: Wait for summary ──────────────────────────────────────
       logger.info('Step 5: Wait for summary generation');
       await vssPage.waitForChunksToAppear(CHUNK_TIMEOUT);
-      await vssPage.waitForProcessingComplete(PROCESSING_TIMEOUT);
       await vssPage.waitForSummary(SUMMARY_TIMEOUT);
 
       expect(await vssPage.isSummaryGenerated(), 'Summary should be generated').toBe(true);
@@ -141,8 +117,8 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
   // Audio transcript checkbox is checked when flag enabled
   // ──────────────────────────────────────────────────────────────────────────
   test(
-    'Audio transcript checkbox is checked when deployment flag is enabled @summary',
-    async ({ page }) => {
+    'Full audio transcript summary is enabled by default @summary',
+    async () => {
       logger.info('Step 1: Verify app loaded');
       expect(await vssPage.isAppLoaded()).toBe(true);
 
@@ -159,10 +135,10 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
       const isChecked = await vssPage.isAudioTranscriptChecked();
       logger.info(`Audio transcript checkbox state: ${isChecked ? 'CHECKED' : 'UNCHECKED'}`);
 
-      // When AUDIO_USE_FULL_TRANSCRIPT_SUMMARY=true at deployment, checkbox must be checked
+      // The default deployment enables PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY.
       expect(
         isChecked,
-        'Audio transcript checkbox should be CHECKED when AUDIO_USE_FULL_TRANSCRIPT_SUMMARY=true'
+        'Full transcript switch should be on when PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY=true'
       ).toBe(true);
 
       logger.info('✓ Expected Result: Audio transcript checkbox is checked as expected');
@@ -173,7 +149,7 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
   // Headphone icon next to each chunk
   // ──────────────────────────────────────────────────────────────────────────
   test(
-    'Headphone icon is present next to each chunk @summary',
+    'A chunk with speech can display its transcript @summary',
     async ({ page }) => {
       logger.info('Step 1: Verify app loaded');
       expect(await vssPage.isAppLoaded()).toBe(true);
@@ -185,7 +161,6 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
       // ── Step 3: Wait for chunks ───────────────────────────────────────
       logger.info('Step 3: Wait for chunk processing to complete');
       await vssPage.waitForChunksToAppear(CHUNK_TIMEOUT);
-      await vssPage.waitForProcessingComplete(PROCESSING_TIMEOUT);
       await vssPage.waitForSummary(SUMMARY_TIMEOUT);
 
       // ── Step 4: Verify headphone icons next to chunks ─────────────────
@@ -198,25 +173,12 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
         'At least one headphone icon should be visible next to chunk cards'
       ).toBeGreaterThan(0);
 
-      // ── Step 5: Click headphone icon and verify popup + download button
+      // ── Step 5: Open and verify the chunk transcript ───────────────────
       logger.info('Step 5: Click headphone icon to open audio transcript popup');
       await vssPage.clickChunkHeadphoneIcon(0);
 
-      const popupVisible = await vssPage.isAudioTranscriptPopupVisible();
-      expect(popupVisible, 'Audio transcript popup should open').toBe(true);
-
-      // NOTE: As of the current UI build, the Audio Transcript popup only shows
-      // a Close button and the raw SRT transcript text — no download button is
-      // rendered yet. Logged as a known gap rather than a hard failure so the
-      // suite doesn't block on a not-yet-implemented feature (test is Draft status).
-      const downloadVisible = await vssPage.isDownloadButtonVisible();
-      if (!downloadVisible) {
-        logger.info('⚠ KNOWN GAP: Download button not present in Audio Transcript popup (feature pending)');
-      } else {
-        logger.info('✓ Download button is visible in Audio Transcript popup');
-      }
-
-      logger.info('✓ Expected Result: Headphone icon present next to chunks; popup opens (download button pending)');
+      const transcript = page.getByRole('dialog', { name: /^Audio Transcript - Chunk / });
+      await expect(transcript.locator('pre')).toHaveText(/\S/);
     }
   );
 
@@ -236,7 +198,6 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
       // ── Step 3: Wait for full summary ────────────────────────────────
       logger.info('Step 3: Wait for summary generation to complete');
       await vssPage.waitForChunksToAppear(CHUNK_TIMEOUT);
-      await vssPage.waitForProcessingComplete(PROCESSING_TIMEOUT);
       await vssPage.waitForSummary(SUMMARY_TIMEOUT);
 
       // ── Step 4: Verify headphone icon next to final summary ────────────
@@ -253,21 +214,13 @@ test.describe('Video Summary – Audio & Recent Uploads', () => {
       logger.info('Step 5: Click final summary headphone icon');
       await vssPage.clickFinalSummaryHeadphoneIcon();
 
-      const popupVisible = await vssPage.isAudioTranscriptPopupVisible();
-      expect(popupVisible, 'Audio transcript popup should open').toBe(true);
-
-      // NOTE: As of the current UI build, the Audio Transcript popup only shows
-      // a Close button and the raw SRT transcript text — no download button is
-      // rendered yet. Logged as a known gap rather than a hard failure so the
-      // suite doesn't block on a not-yet-implemented feature (test is Draft status).
-      const downloadVisible = await vssPage.isDownloadButtonVisible();
-      if (!downloadVisible) {
-        logger.info('⚠ KNOWN GAP: Download button not present in Audio Transcript popup (feature pending)');
-      } else {
-        logger.info('✓ Download button is visible in Audio Transcript popup');
-      }
-
-      logger.info('✓ Expected Result: Headphone icon present next to final summary; popup opens (download button pending)');
+      const transcript = page.getByRole('dialog', { name: 'Audio Transcript Summary', exact: true });
+      await expect(transcript.getByRole('paragraph').first()).toHaveText(/\S/);
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        transcript.locator('button[data-tooltip="Download Audio Summary"]').click(),
+      ]);
+      expect(download.suggestedFilename()).toMatch(/^audio_summary_.+\.md$/);
     }
   );
 });
