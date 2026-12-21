@@ -85,6 +85,20 @@ class OvmsChatTests(unittest.TestCase):
             [entry["name"] for entry in config["mediapipe_config_list"]], [other]
         )
 
+    def test_configure_servable_resolves_npu_export(self) -> None:
+        cpu_id = "openvino_models/cpu/int4/Qwen/Qwen3-0.6B"
+        npu_id = "openvino_models/npu/int4/Qwen/Qwen3-0.6B-cw"
+        _make_llm(self.models, cpu_id)
+        _make_llm(self.models, npu_id)
+
+        name = ovms_chat.configure_servable(
+            "openvino_models/cpu/int4/Qwen/Qwen3-0.6B", "NPU"
+        )
+
+        graph = (self.config_dir / name / "graph.pbtxt").read_text(encoding="utf-8")
+        self.assertIn(f'models_path: "/models/output/{npu_id}"', graph)
+        self.assertIn('device: "NPU"', graph)
+
     def test_configure_servable_rejects_unknown_model(self) -> None:
         with self.assertRaises(ovms_chat.ChatModelNotFoundError):
             ovms_chat.configure_servable("../../etc", "CPU")

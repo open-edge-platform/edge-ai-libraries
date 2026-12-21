@@ -175,10 +175,39 @@ def list_chat_models() -> list[ChatModel]:
     return sorted(models, key=lambda m: (m.name.lower(), m.precision or ""))
 
 
-def _resolve_model(model_id: str) -> ChatModel:
+def _resolve_model(model_id: str, device: ChatDevice | None = None) -> ChatModel:
     model = next((m for m in list_chat_models() if m.id == model_id), None)
     if model is None:
         raise ChatModelNotFoundError(f"Chat model '{model_id}' not found.")
+    if device != "NPU" or model.source != "model-download":
+        return model
+
+    # Model Download keeps separate exports for CPU/GPU and NPU. NPU exports
+    # are identified by an "npu" layout segment or a "cw" name and must replace
+    # a generic name/precision export when that device is selected.
+    root = MODELS_PATH
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        rel_path = os.path.relpath(dirpath, root)
+        depth = 0 if rel_path == "." else rel_path.count(os.sep) + 1
+        if depth >= _MAX_SCAN_DEPTH:
+            dirnames[:] = []
+        if depth == 0 or not _is_llm_dir(set(filenames)):
+            continue
+        dirnames[:] = []
+        candidate = _describe_model(rel_path)
+        parts = rel_path.lower().split(os.sep)
+        is_npu_export = (
+            len(parts) >= 2 and parts[0] == "openvino_models" and parts[1] == "npu"
+        ) or "cw" in rel_path.lower()
+        candidate_name = re.sub(r"(?i)(?:[-_]cw(?:[-_].*)?)$", "", candidate.name)
+        model_name = re.sub(r"(?i)(?:[-_]cw(?:[-_].*)?)$", "", model.name)
+        if (
+            is_npu_export
+            and candidate_name == model_name
+            and candidate.precision == model.precision
+        ):
+            return candidate
     return model
 
 
@@ -239,8 +268,8 @@ def configure_servable(model_id: str, device: ChatDevice) -> str:
     Only one chat model is served at a time to keep device memory free for
     the other ViPPET workloads.
     """
-    model = _resolve_model(model_id)
-    name = servable_name(model.id, device)
+    model = _resolve_model(model_id, device)
+    name = servable_name(model_id, device)
     graph = GRAPH_TEMPLATE % {
         "models_path": json.dumps(os.path.join(OVMS_MODELS_PATH, model.id)),
         "device": device,
@@ -301,7 +330,7 @@ async def open_chat_stream(
 
     The caller must close the returned response and client.
     """
-    _resolve_model(model_id)
+    _resolve_model(model_id, device)
     name = servable_name(model_id, device)
     if name not in _configured_servables():
         raise ChatServableNotLoadedError(

@@ -66,6 +66,7 @@ export async function streamChatCompletion(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let completed = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -78,9 +79,17 @@ export async function streamChatCompletion(
           .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5).trim())
           .join("\n");
-        if (data && handleEvent(data, callbacks)) return;
+        if (data && handleEvent(data, callbacks)) {
+          completed = true;
+          return;
+        }
       }
-      if (done) return;
+      if (done) {
+        if (!completed) {
+          throw new Error("The chat stream ended before completion.");
+        }
+        return;
+      }
     }
   } finally {
     void reader.cancel().catch(() => undefined);

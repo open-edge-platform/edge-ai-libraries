@@ -84,7 +84,7 @@ const PREPARED_PROMPTS: Array<{ title: string; prompt: string }> = [
   {
     title: "Translate",
     prompt:
-      "Translate into German, French and Polish: 'The device is running the model on the GPU and responds in real time.'",
+      "Translate into German, French and Polish: 'The device is running the model on the GPU and responds with low latency.'",
   },
 ];
 const THINK_PATTERN = /<think>([\s\S]*?)(?:<\/think>|$)/g;
@@ -272,7 +272,7 @@ export function ChatbotPipeline({
     servable.device === device;
 
   useEffect(() => {
-    setPollingInterval(servableReady ? 0 : 2000);
+    setPollingInterval(servableReady ? 5000 : 2000);
   }, [servableReady]);
 
   useEffect(() => {
@@ -345,10 +345,18 @@ export function ChatbotPipeline({
     standalone = false,
   ): Promise<boolean> {
     const text = message.trim();
-    if (!text || !modelId || !servableReady) return false;
+    if (
+      !text ||
+      !modelId ||
+      !servableReady ||
+      controller.current ||
+      (!standalone && stressActive.current)
+    )
+      return false;
     const history: ChatMessage[] = standalone
       ? []
       : conversation
+          .slice(-198)
           .filter((entry) => !entry.error && entry.content)
           .map((entry) => ({
             role: entry.role,
