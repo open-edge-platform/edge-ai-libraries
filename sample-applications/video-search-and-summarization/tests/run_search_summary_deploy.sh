@@ -92,7 +92,8 @@ collect_failure_logs() {
   failure_log="${CONTAINER_LOG_DIR}/container_failure.log"
   tar_file="${CONTAINER_LOG_DIR}/container_failure_${ts}.tar"
   echo ">>> Deployment step '$1' failed; collecting container logs (make logs)" >&2
-  make logs > "${failure_log}" 2>&1 || true
+  # Snapshot only: following logs would block until the job timeout.
+  FOLLOW=false timeout 300 make logs > "${failure_log}" 2>&1 || true
   tar -cf "${tar_file}" -C "${CONTAINER_LOG_DIR}" container_failure.log && rm -f "${failure_log}"
   echo "Container failure logs saved to ${tar_file}" >&2
 }

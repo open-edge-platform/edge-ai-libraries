@@ -15,7 +15,8 @@
 #   make deploy-summary    - Deploy summarization pipeline + summary UI
 #   make config-search     - Render resolved Compose config for search mode
 #   make status            - Show running VSS containers
-#   make logs              - Follow VSS container logs (SERVICE=<name> optional)
+#   make logs              - Follow VSS container logs (SERVICE=<name> optional;
+#                            FOLLOW=false prints a snapshot and exits)
 #   make stop              - Stop and remove all VSS containers
 #   make build             - Build all application Docker images
 #   make test              - Run all component unit tests
@@ -214,7 +215,7 @@ status:
 	@bash scripts/deploy.sh status
 
 logs:
-	@bash scripts/deploy.sh logs "$(SERVICE)"
+	@FOLLOW="$(FOLLOW)" bash scripts/deploy.sh logs "$(SERVICE)"
 
 # ==============================================================================
 # Test Targets

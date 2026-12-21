@@ -183,12 +183,12 @@ show_status() {
 
 show_logs() {
     local service="${1:-}" project
+    local -a args=(logs)
     project=$(compose_project_name)
-    if [ -n "$service" ]; then
-        docker compose --env-file /dev/null -p "$project" logs -f "$service"
-    else
-        docker compose --env-file /dev/null -p "$project" logs -f
-    fi
+    # FOLLOW=false prints a snapshot and exits (for scripts/CI); default follows.
+    [ "${FOLLOW:-true}" = false ] || args+=(-f)
+    [ -n "$service" ] && args+=("$service")
+    docker compose --env-file /dev/null -p "$project" "${args[@]}"
 }
 
 # ==============================================================================

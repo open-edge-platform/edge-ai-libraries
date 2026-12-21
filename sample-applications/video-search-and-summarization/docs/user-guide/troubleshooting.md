@@ -17,7 +17,8 @@ make health-check HEALTH_TIMEOUT=300
 make logs SERVICE=pipeline-manager
 ```
 
-`make logs` follows logs until you press Ctrl+C. Use `make stop` to remove
+`make logs` follows logs until you press Ctrl+C; add `FOLLOW=false` to print
+the current logs and exit. Use `make stop` to remove
 containers without deleting data. Only if you intend to discard persisted data,
 back it up and run `make clean-data`. This stops the stack and deletes the
 selected project's MinIO, PostgreSQL, DataPrep, VDMS and Milvus data volumes.
