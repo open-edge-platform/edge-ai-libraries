@@ -2436,7 +2436,9 @@ struct OpenCLDoGExtrema::Impl {
     check_opencl(
         clSetKernelArg(fused_find_refine_kernel, 10, sizeof(edge_limit), &edge_limit),
         "fused edge");
-    const size_t local_size = candidate_block_size;
+    // Larger WG than classic compact path — Arc prefers 256 for this dense scan.
+    constexpr size_t kFusedLocal = 256;
+    const size_t local_size = kFusedLocal;
     const size_t global_size =
         (static_cast<size_t>(mask_count) + local_size - 1) / local_size * local_size;
     if (scratch->refine_event) {
