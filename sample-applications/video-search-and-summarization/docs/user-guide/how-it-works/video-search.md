@@ -23,15 +23,20 @@ The following are the Video Search pipeline's components:
 
 > [!NOTE]
 > Although the reranker is shown in the figure, support for the reranker depends
-> on the vector database used. The default Video Search pipeline uses the VDMS
-> vector database, where there is no support for the reranker.
+> on the vector database used. The default Video Search pipeline uses the Milvus
+> vector database and does not use the reranker.
 > See details on the system architecture below.
 
 ## Automatic Refresh of Watched Queries
 
-Selecting the checkbox next to a query in the sidebar marks it as *watched*. A
-watched query is re-run in the background so its results keep up with newly
-indexed video.
+Turning on **Watch** in the results header of an open query marks it as
+*watched*; a bell icon next to the query in the sidebar shows that it is
+watched. A watched query is re-run in the background so its results keep up
+with newly indexed video.
+
+The checkboxes next to the queries in the sidebar select queries for deletion.
+Once at least one is selected, a delete button appears at the top of the query
+panel and removes the selected queries after you confirm.
 
 Watched queries are **not** re-run once per embedding. Doing so ties refresh
 load to the ingestion rate, which does not scale when video is ingested
@@ -126,7 +131,7 @@ immediately.
 
 | Environment variable | Purpose | Default |
 | --- | --- | --- |
-| `SEARCH_WATCH_REFRESH_ENABLED` | Default for automatic refresh of watched queries. **Auto-refresh watched queries** on the UI **Settings** page (the saved `searchAutoRefresh` setting) overrides it in either direction. When refresh is off, the watch checkbox is greyed out in the UI. | `true` |
+| `SEARCH_WATCH_REFRESH_ENABLED` | Default for automatic refresh of watched queries. **Auto-refresh watched queries** on the UI **Settings** page (the saved `searchAutoRefresh` setting) overrides it in either direction. When refresh is off, the **Watch** toggle is greyed out in the UI. | `true` |
 | `SEARCH_WATCH_REFRESH_INTERVAL_MS` | Scheduler tick interval. Lower values shorten the delay before new video appears in watched results; higher values reduce load. Clamped to at least `1000`. | `10000` |
 | `SEARCH_WATCH_REFRESH_QUIET_PERIOD_MS` | Time ingestion must be quiet before a refresh cycle runs. | `2000` |
 | `SEARCH_WATCH_REFRESH_BATCH_SIZE` | Watched queries per batched search request. | `10` |

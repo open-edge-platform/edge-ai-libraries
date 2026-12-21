@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { shallowEqual } from 'react-redux';
 import { useAppDispatch, useAppSelector } from '../../redux/store.ts';
 import { selectCaptioningStateIds } from '../../redux/summary/videoFrameSlice.ts';
-import { isSummaryActive } from '../Videos/videoLibrary.ts';
+import { isSummaryFailed, isSummaryRunning } from '../Videos/videoLibrary.ts';
 import { SummaryLoad, SummarySelector } from '../../redux/summary/summarySlice.ts';
 import { openSummary } from '../../redux/navigation.ts';
 import SummarySideBarItem from './SummarySideBarItem.tsx';
@@ -59,19 +59,23 @@ export const SummarySidebar: FC<SummarySidebarProps> = ({ active = true }) => {
     dispatch(SummaryLoad());
   }, []);
 
-  const sidebarList = sidebarSummaries.map((curr) => (
-    <SummarySideBarItem
-      item={{
-        ...curr,
-        selected: active && curr.selected,
-        running: isSummaryActive(curr) || captioningStateIds.includes(curr.stateId),
-      }}
-      key={curr.stateId}
-      onClick={() => {
-        dispatch(openSummary(curr.stateId));
-      }}
-    />
-  ));
+  const sidebarList = sidebarSummaries.map((curr) => {
+    const running = isSummaryRunning(curr, captioningStateIds.includes(curr.stateId));
+    return (
+      <SummarySideBarItem
+        item={{
+          ...curr,
+          selected: active && curr.selected,
+          running,
+          failed: !running && isSummaryFailed(curr),
+        }}
+        key={curr.stateId}
+        onClick={() => {
+          dispatch(openSummary(curr.stateId));
+        }}
+      />
+    );
+  });
 
   return (
     <>

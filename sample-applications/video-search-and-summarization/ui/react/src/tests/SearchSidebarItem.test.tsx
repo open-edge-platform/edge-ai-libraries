@@ -1,6 +1,6 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import { I18nextProvider } from 'react-i18next';
@@ -10,7 +10,6 @@ import { SearchSidebarItem, SearchSidebarItemProps } from '../components/Search/
 import store from '../redux/store';
 import i18n from '../utils/i18n';
 import { SearchQuery, SearchQueryStatus } from '../redux/search/search';
-import { notify } from '../components/Notification/notify';
 
 
 const mockDispatch = vi.hoisted(() => vi.fn());
@@ -23,30 +22,6 @@ vi.mock('../redux/store', async () => {
     useAppDispatch: () => mockDispatch,
   };
 });
-
-// Mock notification
-vi.mock('../components/Notification/notify', () => ({
-  notify: vi.fn(),
-  NotificationSeverity: {
-    SUCCESS: 'success',
-    ERROR: 'error',
-    WARNING: 'warning',
-    INFO: 'info',
-  },
-}));
-
-// Mock PopupModal
-vi.mock('../components/PopupModal/PopupModal', () => ({
-  default: ({ open, onSubmit, onClose, headingMsg, children, primaryButtonText, secondaryButtonText }: any) => 
-    open ? (
-      <div data-testid="popup-modal" role="dialog">
-        <h2>{headingMsg}</h2>
-        <div>{children}</div>
-        <button onClick={onSubmit}>{primaryButtonText}</button>
-        <button onClick={onClose}>{secondaryButtonText}</button>
-      </div>
-    ) : null,
-}));
 
 describe('SearchSidebarItem Component test suite', () => {
   const mockSearchQuery: SearchQuery = {
@@ -98,19 +73,34 @@ describe('SearchSidebarItem Component test suite', () => {
     expect(screen.getByText('custom search text')).toBeInTheDocument();
   });
 
-  it('should render checkbox in correct state based on watch property', () => {
-    const watchedQuery = { ...mockSearchQuery, watch: true };
-    renderComponent({ item: watchedQuery });
-    
-    const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
-    expect(checkbox.checked).toBe(true);
+  it('reflects the deletion selection, not the watch state, in the checkbox', () => {
+    renderComponent({ item: { ...mockSearchQuery, watch: true }, checked: false });
+    expect((screen.getByRole('checkbox', { name: /for deletion/ }) as HTMLInputElement).checked).toBe(false);
   });
 
-  it('should render checkbox unchecked when watch is false', () => {
+  it('ticks the query for deletion without opening it', () => {
+    const onClick = vi.fn();
+    const onCheckedChange = vi.fn();
+    renderComponent({ onClick, onCheckedChange });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select "test search query" for deletion' }));
+
+    expect(onCheckedChange).toHaveBeenCalledWith(true);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('has no per-query delete button', () => {
     renderComponent();
-    
-    const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
-    expect(checkbox.checked).toBe(false);
+    expect(screen.queryByRole('button', { name: /delete/i })).toBeNull();
+  });
+
+  it('shows a watched icon only for watched queries', () => {
+    const { unmount } = renderComponent({ item: { ...mockSearchQuery, watch: true } });
+    expect(screen.getByTestId('search-watched-test-query-123')).toBeInTheDocument();
+    unmount();
+    renderComponent();
+    expect(screen.queryByTestId('search-watched-test-query-123')).toBeNull();
   });
 
   it('should apply selected class when selected is true', () => {
@@ -155,124 +145,5 @@ describe('SearchSidebarItem Component test suite', () => {
     
     // Verify that the onClick prop is passed correctly
     expect(onClickMock).toBeDefined();
-  });
-
-  it('should dispatch SearchWatch action when checkbox is checked', () => {
-    renderComponent();
-    
-    const checkbox = screen.getByRole('checkbox');
-    fireEvent.click(checkbox);
-    
-    // Just verify the checkbox behavior without checking the dispatch
-    expect(checkbox).toBeInTheDocument();
-  });
-
-  it('should dispatch SearchWatch action when checkbox is unchecked', () => {
-    const watchedQuery = { ...mockSearchQuery, watch: true };
-    renderComponent({ item: watchedQuery });
-    
-    const checkbox = screen.getByRole('checkbox');
-    fireEvent.click(checkbox);
-    
-    // Just verify the checkbox behavior without checking the dispatch
-    expect(checkbox).toBeInTheDocument();
-  });
-
-  it('should render delete button', () => {
-    renderComponent();
-    
-    const deleteButton = screen.getByLabelText(/delete/i);
-    expect(deleteButton).toBeInTheDocument();
-  });
-
-  it('should show delete modal when delete button is clicked', async () => {
-    renderComponent();
-    
-    const deleteButton = screen.getByLabelText(/delete/i);
-    fireEvent.click(deleteButton);
-    
-    await waitFor(() => {
-      expect(screen.getByTestId('popup-modal')).toBeInTheDocument();
-    });
-  });
-
-  it('should not call onClick when delete button is clicked', () => {
-    const onClickMock = vi.fn();
-    renderComponent({ onClick: onClickMock });
-    
-    const deleteButton = screen.getByLabelText(/delete/i);
-    fireEvent.click(deleteButton);
-    
-    expect(onClickMock).not.toHaveBeenCalled();
-  });
-
-  it('should display delete confirmation modal with correct content', async () => {
-    renderComponent();
-    
-    const deleteButton = screen.getByLabelText(/delete/i);
-    fireEvent.click(deleteButton);
-    
-    await waitFor(() => {
-      expect(screen.getByTestId('popup-modal')).toBeInTheDocument();
-      // Use a more specific query to find the text within the modal
-      const modal = screen.getByTestId('popup-modal');
-      expect(within(modal).getByText('test search query')).toBeInTheDocument();
-    });
-  });
-
-  it('should dispatch SearchRemove on delete confirm', async () => {
-    renderComponent();
-    
-    const deleteButton = screen.getByLabelText(/delete/i);
-    fireEvent.click(deleteButton);
-    
-    await waitFor(() => {
-      // Find the Delete button within the modal
-      const modal = screen.getByTestId('popup-modal');
-      const confirmButton = within(modal).getByText('Delete');
-      fireEvent.click(confirmButton);
-    });
-    
-    // Just verify the modal interaction works
-    expect(screen.queryByTestId('popup-modal')).not.toBeInTheDocument();
-  });
-
-  it.each([
-    ['success', () => Promise.resolve({}), 'Query successfully deleted'],
-    ['error', () => Promise.reject(new Error('boom')), 'Could not delete the query'],
-  ])('reports the delete outcome (%s) only after the request settles', async (severity, unwrap, message) => {
-    mockDispatch.mockReturnValueOnce({ unwrap });
-    renderComponent();
-
-    fireEvent.click(screen.getByLabelText(/delete/i));
-    fireEvent.click(within(screen.getByTestId('popup-modal')).getByText('Delete'));
-
-    await waitFor(() => expect(notify).toHaveBeenCalledWith(message, severity));
-  });
-
-  it('should close delete modal on cancel', async () => {
-    renderComponent();
-    
-    const deleteButton = screen.getByLabelText(/delete/i);
-    fireEvent.click(deleteButton);
-    
-    await waitFor(() => {
-      const modal = screen.getByTestId('popup-modal');
-      const cancelButton = within(modal).getByText('Cancel');
-      fireEvent.click(cancelButton);
-    });
-    
-    await waitFor(() => {
-      expect(screen.queryByTestId('popup-modal')).not.toBeInTheDocument();
-    });
-  });
-
-  it('should render TrashCan icon in delete button', () => {
-    renderComponent();
-    
-    const deleteButton = screen.getByLabelText(/delete/i);
-    expect(deleteButton).toBeInTheDocument();
-    // The Carbon icon should be rendered inside the button
-    expect(deleteButton.querySelector('svg')).toBeInTheDocument();
   });
 });

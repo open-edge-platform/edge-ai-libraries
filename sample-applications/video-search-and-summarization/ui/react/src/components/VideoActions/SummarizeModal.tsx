@@ -18,8 +18,14 @@ export interface SummarizeModalProps {
 export const FlowModal = styled(Modal)`
   z-index: 8000 !important;
 
+  /*
+   * One height for every step keeps the footer buttons under the cursor;
+   * longer steps scroll inside the body instead of resizing the dialog.
+   */
   & .cds--modal-container {
     z-index: 8000 !important;
+    block-size: min(60rem, calc(100vh - 4rem));
+    max-block-size: none;
   }
 
   & .cds--modal .cds--modal-content {
@@ -56,6 +62,7 @@ export const FlowModal = styled(Modal)`
    * ModalBody is the only scroll area and the footer stays pinned.
    */
   & .cds--modal-container > .cds--modal-content {
+    flex: 1 1 auto;
     display: flex;
     flex-direction: column;
     min-block-size: 0;

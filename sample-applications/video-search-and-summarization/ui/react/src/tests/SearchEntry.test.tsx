@@ -319,4 +319,52 @@ describe('Results header', () => {
     });
     expect(screen.queryByTestId('detections-toggle')).toBeNull();
   });
+
+  it('watches the open search from the header and reverts if the server refuses', async () => {
+    const store = renderWith(<SearchResultsHeader />, {
+      search: { searchQueries: [query({ watch: false })], selectedQuery: 'q1' },
+    });
+    const toggle = screen.getByTestId('search-watch-toggle');
+    expect(toggle).toHaveAccessibleName('Watch Off');
+
+    vi.mocked(axios.patch).mockResolvedValueOnce({ data: query({ watch: true }) });
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    expect(axios.patch).toHaveBeenCalledWith('http://localhost:3000/search/q1/watch', { watch: true });
+    expect(store.getState().search.searchQueries[0].watch).toBe(true);
+    expect(toggle).toHaveAccessibleName('Watch On');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    vi.mocked(axios.patch).mockRejectedValueOnce(new Error('boom'));
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    expect(store.getState().search.searchQueries[0].watch).toBe(true);
+    expect(toggle).toHaveAccessibleName('Watch On');
+  });
+
+  it('does not change watch when automatic refresh is off on the deployment', () => {
+    const store = renderWith(<SearchResultsHeader />, {
+      search: {
+        searchQueries: [query({ watch: false })],
+        selectedQuery: 'q1',
+        refreshConfig: {
+          enabled: false,
+          intervalMs: 10000,
+          quietPeriodMs: 0,
+          batchSize: 10,
+          minQueryIntervalMs: 0,
+          maxQueriesPerTick: 50,
+        },
+      },
+    });
+    const toggle = screen.getByTestId('search-watch-toggle');
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(toggle).toHaveAttribute('title', 'Automatic refresh is disabled on this deployment');
+
+    fireEvent.click(toggle);
+    expect(axios.patch).not.toHaveBeenCalled();
+    expect(store.getState().search.searchQueries[0].watch).toBe(false);
+  });
 });

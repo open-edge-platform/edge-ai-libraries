@@ -343,6 +343,14 @@ export const SearchSlice = createSlice({
           state.searchQueries[index].watch = watch;
         }
       })
+      // The toggle is applied optimistically; put it back if the server refused it.
+      .addCase(SearchWatch.rejected, (state, action) => {
+        const { queryId, watch } = action.meta.arg;
+        const index = state.searchQueries.findIndex((query) => query.queryId === queryId);
+        if (index !== -1) {
+          state.searchQueries[index].watch = !watch;
+        }
+      })
       .addCase(SearchRemove.fulfilled, (state) => {
         state.triggerLoad = true;
       })

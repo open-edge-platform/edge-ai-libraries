@@ -382,6 +382,15 @@
       transform: rotate(180deg);
     }
 
+    &[aria-disabled='true'] {
+      cursor: not-allowed;
+      opacity: 0.6;
+
+      &:hover {
+        border-color: var(--oep-border);
+      }
+    }
+
     &:focus-visible {
       outline: 2px solid var(--oep-focus);
       outline-offset: 1px;
@@ -854,16 +863,30 @@
   position: absolute;
   top: 0.5rem;
   left: 0.5rem;
-  z-index: 1;
-  padding: 0.125rem 0.5rem;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.5rem;
   border-radius: 999px;
   background: var(--oep-primary);
   color: var(--oep-primary-foreground);
   font-size: 0.6875rem;
   font-weight: 600;
+  line-height: 1;
   letter-spacing: 0.02em;
   box-shadow: var(--oep-shadow-sm);
   pointer-events: none;
+
+  /* The player's fullscreen button owns the top-left corner; sit beside it, centred on it. */
+  &:has(~ .vss-det-fullscreen) {
+    top: 0.75rem;
+    left: 2.75rem;
+  }
+
+  ~ .vss-det-chip {
+    max-width: calc(100% - 9rem);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

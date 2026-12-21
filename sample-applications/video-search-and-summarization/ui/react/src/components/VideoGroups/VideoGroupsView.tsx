@@ -227,8 +227,8 @@ const ClipCard: FC<ClipCardProps> = ({ clip, resolvedUrl }) => {
 
   return (
     <VideoCard>
-      <NewResultBadge resultKey={searchResultKey(clip.result, 0)} />
       <VideoCardWrapper>
+        <NewResultBadge resultKey={searchResultKey(clip.result, 0)} />
         {resolvedUrl ? (
           <VideoPlayer ref={videoRef} controls preload='metadata'>
             <source src={resolvedUrl} type='video/mp4' />

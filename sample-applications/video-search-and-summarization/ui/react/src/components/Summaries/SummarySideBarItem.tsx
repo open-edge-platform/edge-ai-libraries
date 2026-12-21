@@ -5,7 +5,7 @@ import styled from 'styled-components';
 
 import { UISummaryState } from '../../redux/summary/summary.ts';
 import { IconButton, InlineLoading } from '@carbon/react';
-import { TrashCan } from '@carbon/icons-react';
+import { TrashCan, WarningFilled } from '@carbon/icons-react';
 import { useTranslation } from 'react-i18next';
 import PopupModal from '../PopupModal/PopupModal.tsx';
 import { NotificationSeverity, notify } from '../Notification/notify.ts';
@@ -83,6 +83,13 @@ const SidebarWrapper = styled.div`
     color: var(--oep-primary);
   }
 
+  .failed-indicator {
+    display: inline-flex;
+    flex: 0 0 auto;
+    margin-left: 0.5rem;
+    color: var(--oep-error);
+  }
+
   .running-indicator {
     display: inline-flex;
     flex: 0 0 auto;
@@ -98,6 +105,8 @@ interface SidebarItemWithSelect extends UISummaryState {
   selected: boolean;
   /** Chunking, captioning or the final summary is still running. */
   running?: boolean;
+  /** Ingestion or the final summary failed; `lastError` says why. */
+  failed?: boolean;
 }
 
 export interface SummarySideBarItemProps {
@@ -153,6 +162,15 @@ export const SummarySideBarItem: FC<SummarySideBarItemProps> = ({ item, onClick 
         {item.running && (
           <span className='running-indicator' data-testid={`summary-running-${item.stateId}`}>
             <InlineLoading status='active' description='' aria-label={t('summaryRunning')} />
+          </span>
+        )}
+        {item.failed && (
+          <span
+            className='failed-indicator'
+            title={item.lastError || t('pipelineErrorTitle')}
+            data-testid={`summary-failed-${item.stateId}`}
+          >
+            <WarningFilled size={16} aria-label={t('pipelineErrorTitle')} />
           </span>
         )}
         <IconButton align='left' kind='ghost' onClick={handleDeleteClick} label={t('deleteSummaryLabel')}>

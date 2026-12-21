@@ -19,7 +19,7 @@ import { mergeTagInputs } from '../../utils/tags';
 import '../Videos/Videos.scss';
 import './SummarizeFlow.scss';
 
-const RECENT_VIDEO_COUNT = 6;
+const RECENT_VIDEO_COUNT = 12;
 
 const formatBytes = (bytes: number) =>
   bytes >= 1024 * 1024 * 1024

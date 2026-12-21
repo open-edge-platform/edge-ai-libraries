@@ -48,6 +48,8 @@ export const DEFAULT_FILTERS: LibraryFilters = {
 
 /** Mirrors the backend's isSummaryActive, which blocks a delete or tag edit. */
 export const isSummaryActive = (summary: UISummaryState): boolean => {
+  // A failed request runs nothing further, whatever its parts still say.
+  if (summary.chunkingStatus === StateActionStatus.ERROR) return false;
   const running = StateActionStatus.IN_PROGRESS;
   // `videoSummaryStatus` stays NA after chunking until the last chunk caption is done.
   const captions = summary.frameSummaryStatus;
@@ -62,6 +64,14 @@ export const isSummaryActive = (summary: UISummaryState): boolean => {
     summary.audioTranscriptSummaryStatus === running
   );
 };
+
+/** Active per the backend, or with chunk captions still running in this client's view. */
+export const isSummaryRunning = (summary: UISummaryState, captioning: boolean): boolean =>
+  isSummaryActive(summary) || (captioning && summary.chunkingStatus !== StateActionStatus.ERROR);
+
+/** Ingestion or the final summary failed. */
+export const isSummaryFailed = (summary: UISummaryState): boolean =>
+  summary.chunkingStatus === StateActionStatus.ERROR || summary.videoSummaryStatus === StateActionStatus.ERROR;
 
 export const videoFileName = (video: Video): string => video.dataStore?.fileName || video.name || video.videoId;
 
@@ -99,7 +109,7 @@ export const buildLibraryRows = (
   return videos.map((video) => {
     const own = byVideo.get(video.videoId) ?? [];
     const activeSummaryIds = own
-      .filter((summary) => captioning.has(summary.stateId) || isSummaryActive(summary))
+      .filter((summary) => isSummaryRunning(summary, captioning.has(summary.stateId)))
       .map((summary) => summary.stateId);
     let busy: BusyReason = null;
     if (activeSummaryIds.length > 0) busy = 'summarizing';
@@ -140,11 +150,7 @@ export const nextCopyName = (
     .map(
       (text) =>
         new RegExp(
-          '^' +
-            escapeRegExp(text)
-              .replace(escapeRegExp(MARK), '(.+)')
-              .replace(String(SAMPLE_N), '\\d+') +
-            '$',
+          '^' + escapeRegExp(text).replace(escapeRegExp(MARK), '(.+)').replace(String(SAMPLE_N), '\\d+') + '$',
         ),
     );
   const base = patterns.reduce((current, pattern) => current.match(pattern)?.[1] ?? current, name);
@@ -156,7 +162,11 @@ export const nextCopyName = (
 };
 
 export const notProcessedKey = (hasSearch: boolean, hasSummary: boolean): string =>
-  hasSearch && !hasSummary ? 'libStatusNotSearchable' : hasSummary && !hasSearch ? 'libStatusNotSummarized' : 'libStatusNotProcessed';
+  hasSearch && !hasSummary
+    ? 'libStatusNotSearchable'
+    : hasSummary && !hasSearch
+      ? 'libStatusNotSummarized'
+      : 'libStatusNotProcessed';
 
 /** Summaries that are no longer running. */
 export const completedSummaries = (row: LibraryRow): number => row.summaries.length - row.activeSummaryIds.length;

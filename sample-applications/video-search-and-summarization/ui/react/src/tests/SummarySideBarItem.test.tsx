@@ -29,6 +29,7 @@ vi.mock('@carbon/react', () => ({
 // Mock Carbon icons
 vi.mock('@carbon/icons-react', () => ({
   TrashCan: vi.fn().mockImplementation(() => <span data-testid="trash-can-icon">TrashCan</span>),
+  WarningFilled: vi.fn().mockImplementation(() => <span data-testid="warning-icon">WarningFilled</span>),
 }));
 
 // Mock PopupModal to match the actual component structure
@@ -232,6 +233,17 @@ describe('SummarySideBarItem', () => {
       <Provider store={store}>
         <SummarySideBarItem item={{ ...mockSummaryItem, running: false }} onClick={() => {}} />
       </Provider>,
+    );
+    expect(screen.queryByTestId(`summary-running-${mockSummaryItem.stateId}`)).not.toBeInTheDocument();
+  });
+
+  it('shows a failed icon with the error, and no spinner, for a failed summary', () => {
+    renderComponent({
+      item: { ...mockSummaryItem, failed: true, running: false, lastError: 'VLM video inference failed (HTTP 400)' },
+    });
+    expect(screen.getByTestId(`summary-failed-${mockSummaryItem.stateId}`)).toHaveAttribute(
+      'title',
+      'VLM video inference failed (HTTP 400)',
     );
     expect(screen.queryByTestId(`summary-running-${mockSummaryItem.stateId}`)).not.toBeInTheDocument();
   });

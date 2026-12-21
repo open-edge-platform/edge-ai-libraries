@@ -62,8 +62,8 @@ export const VideoTile: FC<VideoTileProps> = ({ resultIndex }) => {
 
   return (
     <div className='video-tile'>
-      <NewResultBadge resultKey={searchResultKey(searchResult, resultIndex)} />
       <div ref={playerRef} className='video-tile__player'>
+        <NewResultBadge resultKey={searchResultKey(searchResult, resultIndex)} />
         {inView && (
           <video ref={videoRef} controls preload='metadata'>
             <source src={videoUrl ?? ''} type='video/mp4' />

@@ -1,6 +1,16 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { Download, Maximize, Renew, Search, Upload, View, ViewOff } from '@carbon/icons-react';
+import {
+  Download,
+  Maximize,
+  Notification,
+  NotificationOff,
+  Renew,
+  Search,
+  Upload,
+  View,
+  ViewOff,
+} from '@carbon/icons-react';
 import { Button, Modal, ModalBody } from '@carbon/react';
 import { DragEvent, FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,6 +24,7 @@ import {
   SearchActions,
   SearchAdd,
   SearchSelector,
+  SearchWatch,
 } from '../../redux/search/searchSlice';
 import { useAppDispatch, useAppSelector } from '../../redux/store';
 import { MuxFeatures, SettingsTab } from '../../redux/ui/ui.model';
@@ -26,6 +37,7 @@ import SearchBar, { RecentSearch, useSearchDraft } from './SearchBar';
 import SearchFilters, { changedFilters, FilterChip, SearchFilterValues } from './SearchFilters';
 import { SearchRefreshStatus } from './SearchRefresh';
 import { resultDetection } from './detection';
+import { NotificationSeverity, notify } from '../Notification/notify';
 import './SearchEntry.scss';
 
 const HOME_RECENT_COUNT = 3;
@@ -328,8 +340,14 @@ type ViewMenu = 'sort' | 'group' | null;
 export const SearchResultsHeader: FC = () => {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const { selectedQuery, selectedResults, isSelectedRefreshing, isSelectedInitialLoading, isSelectedInProgress } =
-    useAppSelector(SearchSelector);
+  const {
+    selectedQuery,
+    selectedResults,
+    isSelectedRefreshing,
+    isSelectedInitialLoading,
+    isSelectedInProgress,
+    refreshConfig,
+  } = useAppSelector(SearchSelector);
   const { hasIntersections, mapDrawerOpen } = useAppSelector(geoSelector);
   const { showDetections } = useAppSelector(uiSelector);
   const [menu, setMenu] = useState<ViewMenu>(null);
@@ -356,6 +374,24 @@ export const SearchResultsHeader: FC = () => {
     { id: 'tag', label: t('groupTag') },
     { id: 'camera', label: t('groupCamera') },
   ];
+  // Watched queries are re-run by the backend when new video is indexed.
+  const watching = Boolean(selectedQuery.watch);
+  const autoRefreshEnabled = refreshConfig?.enabled !== false;
+  const refreshSeconds = Math.round((refreshConfig?.intervalMs ?? 0) / 1000);
+  const watchHint = !autoRefreshEnabled
+    ? t('autoRefreshUnavailable')
+    : watching
+      ? refreshSeconds > 0
+        ? t('autoRefreshEnabledHint', { seconds: refreshSeconds })
+        : t('autoRefreshLabel')
+      : t('autoRefreshDisabledHint');
+  const toggleWatch = () => {
+    if (!autoRefreshEnabled) return;
+    dispatch(SearchWatch({ queryId, watch: !watching }))
+      .unwrap()
+      .catch(() => notify(t('watchToggleFailure'), NotificationSeverity.ERROR));
+  };
+
   const videoCount = new Set(selectedResults.map((result) => result?.metadata?.video_id).filter(Boolean)).size;
 
   const viewMenu = <T extends string>(
@@ -419,6 +455,24 @@ export const SearchResultsHeader: FC = () => {
           {t('MapView')}
         </Button>
       )}
+      <button
+        type='button'
+        className={`vss-fchip__btn${watching && autoRefreshEnabled ? ' is-set' : ''}`}
+        aria-pressed={watching}
+        // aria-disabled rather than disabled, so the hint stays reachable by keyboard.
+        aria-disabled={!autoRefreshEnabled}
+        title={watchHint}
+        data-testid='search-watch-toggle'
+        onClick={toggleWatch}
+      >
+        {watching && autoRefreshEnabled ? (
+          <Notification size={14} aria-hidden='true' className='vss-fchip__icon' />
+        ) : (
+          <NotificationOff size={14} aria-hidden='true' className='vss-fchip__icon' />
+        )}
+        <span className='vss-fchip__label'>{t('watchToggle')}</span>
+        <b className='vss-fchip__value'>{t(watching && autoRefreshEnabled ? 'stateOn' : 'stateOff')}</b>
+      </button>
       {hasDetections && (
         <button
           type='button'

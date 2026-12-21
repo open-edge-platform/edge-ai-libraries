@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildLibraryRows,
   isSummaryActive,
+  isSummaryFailed,
+  isSummaryRunning,
   completedSummaries,
   DEFAULT_FILTERS,
   filterAndSortRows,
@@ -74,6 +76,19 @@ describe('isSummaryActive', () => {
         frameSummaryStatus: { na: 0, ready: 0, inProgress: 0, complete: 0, error: 1 },
       }),
     ).toBe(false);
+  });
+
+  it('ignores captions and audio a failed request left running', () => {
+    const failed = {
+      ...summary('s', 'v', StateActionStatus.ERROR),
+      chunkingStatus: StateActionStatus.ERROR,
+      frameSummaryStatus: { na: 0, queued: 0, ready: 0, inProgress: 4, complete: 0, error: 1 },
+      audioTranscriptSummaryStatus: StateActionStatus.IN_PROGRESS,
+    } as UISummaryState;
+    expect(isSummaryActive(failed)).toBe(false);
+    expect(isSummaryRunning(failed, true)).toBe(false);
+    expect(isSummaryFailed(failed)).toBe(true);
+    expect(isSummaryRunning(summary('s', 'v', StateActionStatus.NA), true)).toBe(true);
   });
 });
 

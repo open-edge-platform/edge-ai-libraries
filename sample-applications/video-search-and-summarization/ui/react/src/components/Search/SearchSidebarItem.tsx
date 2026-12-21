@@ -1,14 +1,11 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { FC, SyntheticEvent, useState } from 'react';
+import { FC } from 'react';
 import styled from 'styled-components';
-import { Checkbox, IconButton, InlineLoading } from '@carbon/react';
-import { TrashCan } from '@carbon/icons-react';
+import { Checkbox, InlineLoading } from '@carbon/react';
+import { Notification } from '@carbon/icons-react';
 import { useTranslation } from 'react-i18next';
-import { useAppDispatch } from '../../redux/store';
-import { NotificationSeverity, notify } from '../Notification/notify';
-import PopupModal from '../PopupModal/PopupModal';
-import { SearchRemove, SearchSelector, SearchWatch } from '../../redux/search/searchSlice';
+import { SearchSelector } from '../../redux/search/searchSlice';
 import { useAppSelector } from '../../redux/store';
 import { SearchQuery, SearchQueryStatus } from '../../redux/search/search';
 
@@ -33,7 +30,7 @@ const SidebarItemWrapper = styled.div`
   border-radius: var(--oep-radius-sm);
   border-right: 4px solid transparent;
 
-  /* Checkbox, spinner and delete button keep their intrinsic size; only the
+  /* Checkbox, spinner and watch icon keep their intrinsic size; only the
      query body absorbs the shrinking. */
   > *:not(.query-body) {
     flex: 0 0 auto;
@@ -130,6 +127,13 @@ const SidebarItemWrapper = styled.div`
     }
   }
 
+  .watch-indicator {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 0.5rem;
+    color: var(--oep-primary);
+  }
+
   .running-indicator {
     display: inline-flex;
     align-items: center;
@@ -169,15 +173,23 @@ export interface SearchSidebarItemProps {
   item: SearchQuery;
   isUnread: boolean;
   onClick?: () => void;
+  /** Whether the query is ticked for deletion. */
+  checked?: boolean;
+  onCheckedChange?: (checked: boolean) => void;
 }
 
-export const SearchSidebarItem: FC<SearchSidebarItemProps> = ({ item, selected, isUnread, onClick }) => {
+export const SearchSidebarItem: FC<SearchSidebarItemProps> = ({
+  item,
+  selected,
+  isUnread,
+  onClick,
+  checked = false,
+  onCheckedChange,
+}) => {
   const { t } = useTranslation();
 
-  const dispatch = useAppDispatch();
   const { refreshConfig } = useAppSelector(SearchSelector);
 
-  const [showDeleteModal, setShowDeleteModal] = useState(false);
   const hasError = item.queryStatus === SearchQueryStatus.ERROR;
   // Image searches have no text query; show a descriptive label instead.
   const displayLabel = item.query || (item.image ? t('searchByImage') : '');
@@ -202,113 +214,69 @@ export const SearchSidebarItem: FC<SearchSidebarItemProps> = ({ item, selected, 
       })
     : t('autoRefreshNeverUpdated');
 
-  const handleCheckboxChange = (checked: boolean) => {
-    if (checked) {
-      dispatch(SearchWatch({ queryId: item.queryId, watch: true }));
-    } else {
-      dispatch(SearchWatch({ queryId: item.queryId, watch: false }));
-    }
-  };
-
-  const handleDeleteClick = (e: SyntheticEvent) => {
-    e.stopPropagation();
-    setShowDeleteModal(true);
-  };
-
-  const handleDeleteConfirm = async () => {
-    setShowDeleteModal(false);
-    try {
-      await dispatch(SearchRemove(item.queryId)).unwrap();
-      notify(t('queryDeleteSuccess'), NotificationSeverity.SUCCESS);
-    } catch {
-      notify(t('queryDeleteFailure'), NotificationSeverity.ERROR);
-    }
-  };
-
-  const handleDeleteCancel = () => {
-    setShowDeleteModal(false);
-  };
-
   return (
-    <>
-      <SidebarItemWrapper
-        className={
-          (selected ? 'selected ' : '') +
-          (isUnread ? 'unread ' : '') +
-          (isRunning ? 'running ' : '') +
-          (hasError ? 'error' : '')
-        }
-        onClick={onClick}
-      >
+    <SidebarItemWrapper
+      className={
+        (selected ? 'selected ' : '') +
+        (isUnread ? 'unread ' : '') +
+        (isRunning ? 'running ' : '') +
+        (hasError ? 'error' : '')
+      }
+      onClick={onClick}
+    >
+      {/* Ticking a query selects it for deletion; it must not open the query. */}
+      <span onClick={(e) => e.stopPropagation()}>
         <Checkbox
-          checked={item.watch}
-          disabled={!autoRefreshEnabled}
-          onChange={(_, { checked }) => {
-            handleCheckboxChange(checked);
-          }}
+          checked={checked}
+          onChange={(_, { checked: next }) => onCheckedChange?.(next)}
           labelText=''
-          aria-label={t('autoRefreshLabel')}
-          title={watchHint}
-          id={`${item.queryId}-sync`}
+          aria-label={t('querySelectLabel', { query: displayLabel })}
+          title={t('querySelectHint')}
+          id={`${item.queryId}-select`}
         />
+      </span>
 
-        {item.image && <img className='query-thumb' src={item.image} alt='' data-testid='query-thumb' />}
+      {item.image && <img className='query-thumb' src={item.image} alt='' data-testid='query-thumb' />}
 
-        <span className='query-body'>
-          <button
-            type='button'
-            className='text-container'
-            title={hasError && item.errorMessage ? item.errorMessage : displayLabel}
-            aria-current={selected ? 'page' : undefined}
-            aria-describedby={isUnread ? `${item.queryId}-unread` : undefined}
-          >
-            {displayLabel}
-          </button>
+      <span className='query-body'>
+        <button
+          type='button'
+          className='text-container'
+          title={hasError && item.errorMessage ? item.errorMessage : displayLabel}
+          aria-current={selected ? 'page' : undefined}
+          aria-describedby={isUnread ? `${item.queryId}-unread` : undefined}
+        >
+          {displayLabel}
+        </button>
 
-          {hasError && item.errorMessage && (
-            <span className='refresh-meta error-meta' title={item.errorMessage}>
-              {item.errorMessage}
-            </span>
-          )}
-
-          {!hasError && item.watch && autoRefreshEnabled && !isRunning && (
-            <span className='refresh-meta' title={watchHint}>
-              {lastRefreshedLabel}
-            </span>
-          )}
-        </span>
-
-        {isUnread && !isRunning && (
-          <span className='unread-dot' id={`${item.queryId}-unread`} role='img' aria-label={t('searchNewResults')} />
-        )}
-
-        {isRunning && (
-          <span className='running-indicator' data-testid={`search-running-${item.queryId}`}>
-            <InlineLoading status='active' description='' aria-label={t('searchRunning')} />
+        {hasError && item.errorMessage && (
+          <span className='refresh-meta error-meta' title={item.errorMessage}>
+            {item.errorMessage}
           </span>
         )}
 
-        <IconButton kind='ghost' label={t('queryDeleteLabel')} autoAlign onClick={handleDeleteClick}>
-          <TrashCan />
-        </IconButton>
-      </SidebarItemWrapper>
+        {!hasError && item.watch && autoRefreshEnabled && !isRunning && (
+          <span className='refresh-meta' title={watchHint}>
+            {lastRefreshedLabel}
+          </span>
+        )}
+      </span>
 
-      {showDeleteModal && (
-        <PopupModal
-          open={showDeleteModal}
-          onOpen={setShowDeleteModal}
-          headingMsg={t('queryDelete')}
-          primaryButtonText={t('delete')}
-          secondaryButtonText={t('cancel')}
-          onSubmit={handleDeleteConfirm}
-          onClose={handleDeleteCancel}
-        >
-          <p>
-            {t('thisWillDelete')}
-            <strong>{`${displayLabel}`}</strong>.
-          </p>
-        </PopupModal>
+      {item.watch && autoRefreshEnabled && (
+        <span className='watch-indicator' title={watchHint} data-testid={`search-watched-${item.queryId}`}>
+          <Notification size={14} aria-label={t('queryWatched')} />
+        </span>
       )}
-    </>
+
+      {isUnread && !isRunning && (
+        <span className='unread-dot' id={`${item.queryId}-unread`} role='img' aria-label={t('searchNewResults')} />
+      )}
+
+      {isRunning && (
+        <span className='running-indicator' data-testid={`search-running-${item.queryId}`}>
+          <InlineLoading status='active' description='' aria-label={t('searchRunning')} />
+        </span>
+      )}
+    </SidebarItemWrapper>
   );
 };

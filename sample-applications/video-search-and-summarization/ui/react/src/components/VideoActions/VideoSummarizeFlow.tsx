@@ -112,7 +112,7 @@ const fallbackLimits = (multiFrame: number | undefined): SettingsLimits => ({
   promptMaxLength: 20000,
 });
 
-const RECENT_VIDEO_COUNT = 6;
+const RECENT_VIDEO_COUNT = 12;
 
 const formatBytes = (bytes: number) =>
   bytes >= 1024 * 1024 * 1024
