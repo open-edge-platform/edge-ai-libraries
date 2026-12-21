@@ -452,15 +452,17 @@ If PR creation fails, a later run can reuse an orphan branch only when its base
 and single pin-only commit match the newly validated candidate exactly; other
 orphan branches require manual review. An ambiguous PR creation response is
 reconciled against open PRs before reporting failure.
-Upgrade publication uses a dedicated fork. Configure the repository variable
-`OPENSHELL_UPGRADE_FORK_OWNER` and the Actions secret
-`OPENSHELL_UPGRADE_FORK_TOKEN`, a token with contents write access to that fork.
-Set repository variable `OPENSHELL_UPGRADE_FORK_REPO` to the fork repository name. It defaults to `edge-ai-libraries`; a differently named fork must set this value to its repository name without the owner prefix.
+Upgrade publication creates an `automation/openshell-<version>` branch in the
+upstream repository using the existing `SIV_USER_TOKEN_GH` Actions secret.
+The SIV credential can bypass protected upstream branch rules, so compromise
+of the publication step could affect more than the upgrade branch. Restrict
+changes to the workflow and publisher with required review, and limit access to
+the secret and workflow dispatch. Repository rules must allow this credential
+to create the upgrade branch; the workflow never automatically merges its PR.
 The publisher uses the job's `GITHUB_TOKEN` for upstream PR creation and
 stale-validation dispatch. Upstream repository settings must allow GitHub
 Actions to create pull requests; PR workflows created by `GITHUB_TOKEN` may
-require maintainer approval. Fork writes are rejected unless GitHub reports the
-configured repository as a fork of this upstream.
+require maintainer approval.
 
 The schedule then runs without manual intervention. GitHub scheduling can be
 delayed; public-repository schedules can also be disabled after prolonged

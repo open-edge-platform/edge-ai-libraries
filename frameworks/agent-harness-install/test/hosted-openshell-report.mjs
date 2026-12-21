@@ -109,7 +109,8 @@ export function deleteUpgradeBranch(forkRepository, branch, expectedSha, token, 
 }
 
 export async function publishOpenShellUpgrade(input, request, requestFork = request, deleteBranch = deleteUpgradeBranch) {
-  const {repository, baseCommit, source, version, checksum, releaseCommit, runId, retryCount = 0} = input;
+  const {repository, baseCommit, source, version, checksum, releaseCommit, runId,
+    retryCount = 0, branchToken = process.env.BRANCH_GH_TOKEN} = input;
   const forkRepository = input.forkRepository ?? repository;
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[a-f0-9]{40}$/.test(baseCommit) ||
       !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(forkRepository) ||
@@ -167,7 +168,7 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
       });
     } catch (error) {
       try {
-        deleteBranch(forkRepository, branch, branchBase, process.env.FORK_GH_TOKEN);
+        deleteBranch(forkRepository, branch, branchBase, branchToken);
       } catch (cleanupError) {
         throw Error(`${error.message}; ${cleanupError.message}`);
       }
@@ -182,7 +183,7 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
   } catch (error) {
     if (existingRef)
       throw Error(`${error.message}; existing upgrade branch requires manual review`);
-    deleteBranch(forkRepository, branch, pinCommit, process.env.FORK_GH_TOKEN);
+    deleteBranch(forkRepository, branch, pinCommit, branchToken);
     if (error.code === "STALE_ACCEPTANCE") await dispatchFreshAcceptance(repository, retryCount, request);
     throw error;
   }
@@ -415,24 +416,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(release.available ? `New stable OpenShell release: ${release.version}` : `No newer stable OpenShell release: ${release.version}`);
   } else if (operation === "open-pr" && args.length === 1) {
     const upstreamToken = process.env.UPSTREAM_GH_TOKEN ?? process.env.GH_TOKEN;
-    const forkToken = process.env.FORK_GH_TOKEN ?? upstreamToken;
-    const forkOwner = process.env.OPENSHELL_UPGRADE_FORK_OWNER;
-    const forkRepo = process.env.OPENSHELL_UPGRADE_FORK_REPO ?? "edge-ai-libraries";
-    if (!/^[A-Za-z0-9_.-]+$/.test(forkOwner ?? ""))
-      throw Error("OPENSHELL_UPGRADE_FORK_OWNER must be configured");
-    if (!/^[A-Za-z0-9_.-]+$/.test(forkRepo))
-      throw Error("OPENSHELL_UPGRADE_FORK_REPO must be a repository name");
+    const branchToken = process.env.BRANCH_GH_TOKEN;
+    if (!branchToken)
+      throw Error("BRANCH_GH_TOKEN must be configured");
     const upstreamRequest = (method, resource, body, allowMissing) =>
       githubRequest(method, resource, body, allowMissing, upstreamToken);
-    const forkRequest = (method, resource, body, allowMissing) =>
-      githubRequest(method, resource, body, allowMissing, forkToken);
+    const branchRequest = (method, resource, body, allowMissing) =>
+      githubRequest(method, resource, body, allowMissing, branchToken);
     const result = await publishOpenShellUpgrade({
-      repository: process.env.GITHUB_REPOSITORY, baseCommit: process.env.GITHUB_SHA,
-      forkRepository: `${forkOwner}/${forkRepo}`,
+      repository: process.env.GITHUB_REPOSITORY, baseCommit: process.env.GITHUB_SHA, branchToken,
       source: fs.readFileSync(args[0], "utf8"), version: process.env.CANDIDATE_VERSION,
       checksum: process.env.CANDIDATE_CHECKSUM, releaseCommit: process.env.CANDIDATE_RELEASE_COMMIT,
       runId: process.env.GITHUB_RUN_ID, retryCount: Number(process.env.STALE_RETRY_COUNT ?? "0")
-    }, upstreamRequest, forkRequest);
+    }, upstreamRequest, branchRequest);
     console.log(`${result.existing ? "Existing" : "Created"} upgrade PR: ${result.url}`);
   }
   else if (operation === "candidate" && args.length === 3)

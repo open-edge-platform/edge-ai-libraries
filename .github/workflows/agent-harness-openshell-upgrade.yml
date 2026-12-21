@@ -90,36 +90,19 @@ jobs:
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: 24.21.0
-      - name: Validate OpenShell publisher configuration
-        env:
-          FORK_OWNER: ${{ vars.OPENSHELL_UPGRADE_FORK_OWNER }}
-          FORK_REPO: ${{ vars.OPENSHELL_UPGRADE_FORK_REPO || 'edge-ai-libraries' }}
-          FORK_TOKEN: ${{ secrets.OPENSHELL_UPGRADE_FORK_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$FORK_OWNER" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-            echo "OPENSHELL_UPGRADE_FORK_OWNER must be configured"
-            exit 1
-          fi
-          if [[ ! "$FORK_REPO" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-            echo "OPENSHELL_UPGRADE_FORK_REPO must be a repository name"
-            exit 1
-          fi
-          if [[ -z "$FORK_TOKEN" ]]; then
-            echo "OPENSHELL_UPGRADE_FORK_TOKEN must be configured"
-            exit 1
-          fi
       - name: Commit verified pins and open upgrade PR
         env:
           UPSTREAM_GH_TOKEN: ${{ github.token }}
-          FORK_GH_TOKEN: ${{ secrets.OPENSHELL_UPGRADE_FORK_TOKEN }}
-          OPENSHELL_UPGRADE_FORK_OWNER: ${{ vars.OPENSHELL_UPGRADE_FORK_OWNER }}
-          OPENSHELL_UPGRADE_FORK_REPO: ${{ vars.OPENSHELL_UPGRADE_FORK_REPO || 'edge-ai-libraries' }}
+          BRANCH_GH_TOKEN: ${{ secrets.SIV_USER_TOKEN_GH }}
           STALE_RETRY_COUNT: ${{ github.event.inputs.stale_retry_count || '0' }}
           CANDIDATE_VERSION: ${{ needs.discovery.outputs.version }}
           CANDIDATE_CHECKSUM: ${{ needs.discovery.outputs.checksum }}
           CANDIDATE_RELEASE_COMMIT: ${{ needs.discovery.outputs.releaseCommit }}
         run: |
           set -euo pipefail
+          if [[ -z "$BRANCH_GH_TOKEN" ]]; then
+            echo "SIV_USER_TOKEN_GH must be configured"
+            exit 1
+          fi
           node frameworks/agent-harness-install/test/hosted-openshell-report.mjs open-pr \
             frameworks/agent-harness-install/scripts/lib/openshell.sh
