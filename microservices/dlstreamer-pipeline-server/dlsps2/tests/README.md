@@ -30,12 +30,12 @@ against one stack with Metrics Manager.
 
 ## Statistics
 
-Measured on 2026-12-17 with the `dlsps2.0` image.
+Measured on 2026-12-21 with the `dlsps2.0` image.
 
 | Suite | Test files | Tests | Result |
 |-------|-----------:|------:|--------|
-| Unit | 23 | 469 | 469 passed |
-| Functional | 10 | 76 | 76 passed |
+| Unit | 24 | 540 | 540 passed |
+| Functional | 10 | 78 | 78 passed |
 
 Coverage of `src/` by the unit tests (`make coverage`). The functional tests run against a server in a
 container, so their coverage is not measured.
@@ -45,8 +45,8 @@ container, so their coverage is not measured.
 | `src/api` | 173 | 9 | 95% |
 | `src/api/routers` | 215 | 4 | 98% |
 | `src/config` | 294 | 16 | 95% |
-| `src/core` | 1982 | 393 | 80% |
-| **Total** | **2664** | **422** | **84%** |
+| `src/core` | 1985 | 393 | 80% |
+| **Total** | **2667** | **422** | **84%** |
 
 To refresh the numbers:
 
