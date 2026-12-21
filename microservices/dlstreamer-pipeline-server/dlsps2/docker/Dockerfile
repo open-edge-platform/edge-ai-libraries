@@ -40,6 +40,10 @@ COPY --chown=${USER}:${USER} ./src/ ${WORKDIR}/src/
 COPY --chown=${USER}:${USER} ./docker/run.sh ${WORKDIR}/run.sh
 RUN chmod +x ${WORKDIR}/run.sh
 
+# Python GStreamer elements; the gst-python loader scans <path>/python/*.py
+COPY --chown=${USER}:${USER} ./user_plugins/ ${WORKDIR}/user_plugins/
+ENV GST_PLUGIN_PATH=${GST_PLUGIN_PATH}:${WORKDIR}/user_plugins
+
 USER root
 
 # Install Python dependencies

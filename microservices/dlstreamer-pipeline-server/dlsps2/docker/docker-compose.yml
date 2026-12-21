@@ -12,7 +12,8 @@
 #   docker compose down
 #
 # The optional MQTT broker is provided for local testing of the mqttsinkpy
-# publisher. Remove the `broker` service if you use an external broker.
+# and mqttpublisherpy publishers. Remove the `broker` service if you use an
+# external broker.
 #
 # Metrics Manager (profile `metrics`) receives the OpenTelemetry metrics of the
 # pipeline server and exposes them over REST, Prometheus and SSE. Layer the
@@ -81,6 +82,7 @@ services:
       # Publisher sink connection settings
       - MQTT_HOST=${MQTT_HOST}
       - MQTT_PORT=${MQTT_PORT}
+      - ADD_UTCTIME_TO_METADATA=${ADD_UTCTIME_TO_METADATA:-false}
       - OPCUA_SERVER_IP=${OPCUA_SERVER_IP}
       - OPCUA_SERVER_PORT=${OPCUA_SERVER_PORT}
       - OPCUA_SERVER_USERNAME=${OPCUA_SERVER_USERNAME}
@@ -112,6 +114,9 @@ services:
       - "/dev:/dev"
       # Additional GStreamer plugin path(s) (e.g. for custom plugins) can be mounted eg. as follows:
       # - "./extra_plugins:${ADDITIONAL_GST_PLUGIN_PATH}:ro"
+      # Python elements must be in a python/ subfolder of that path (e.g. ./extra_plugins/python/my_element.py).
+      # To try changes to the shipped user_plugins without rebuilding the image:
+      # - "../user_plugins:/home/pipeline-server/user_plugins:ro"
     # Writable scratch space (root filesystem stays clean; add read_only: true
     # above once all writable paths are covered by tmpfs mounts).
     tmpfs:
