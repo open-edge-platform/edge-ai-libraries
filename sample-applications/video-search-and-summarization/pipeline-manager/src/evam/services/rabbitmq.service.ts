@@ -34,10 +34,8 @@ export class RabbitmqService {
     const rmqPass: string = this.$config.get('rmq.password')!;
     const rmqPort: number = this.$config.get('rmq.amqpPort')!;
 
-    console.log(rmqHost, rmqUser, rmqPass);
-
     this.rabbitConnection = new Connection(
-      `amqp://${rmqUser}:${rmqPass}@${rmqHost}:${rmqPort}`,
+      `amqp://${encodeURIComponent(rmqUser)}:${encodeURIComponent(rmqPass)}@${rmqHost}:${rmqPort}`,
     );
 
     this.rabbitConnection.on('error', (error) => {

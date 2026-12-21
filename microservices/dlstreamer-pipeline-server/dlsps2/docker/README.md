@@ -250,8 +250,11 @@ GST_DEBUG=1                    # GStreamer debug level
 ```
 
 **Worker recycling:**
+
+`DLSPS_WORKER_IDLE_SECONDS` in `.env` (default `60`) sets both container variables below:
 ```bash
 DLSPS_WORKER_RECYCLE_IDLE_SECONDS=60  # Restart the gst worker after this many idle seconds (no pipelines); 0 disables
+DLSPS_PINNED_WORKER_IDLE_SECONDS=60   # Stop a CPU-pinned worker after this many idle seconds; 0 keeps every pinned worker alive; one process per distinct core set.
 ```
 
 **Metrics:**

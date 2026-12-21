@@ -309,6 +309,9 @@ md_start_service() {
     [ "$vss_pull_always" = true ] && pull_args=(--pull always)
 
     mkdir -p "${OV_MODELS_ROOT}"
+    # Repair ownership left by an earlier (possibly failed) container run so the
+    # container's group-add access can create destination directories.
+    fix_model_dir_ownership "${OV_MODELS_ROOT}"
     echo -e "[model-download] ${BLUE}Starting model-download container (plugins: ${YELLOW}${plugins}${BLUE})${NC}"
     local name
     name="$(compose_project_name)-${MODEL_DOWNLOAD_CTR_NAME:-vss-model-download}"
@@ -466,13 +469,17 @@ md_teardown() {
         echo -e "${YELLOW}Full log persisted at: ${log_file}${NC}" >&2
     fi
     docker rm -f "$MD_CONTAINER_ID" >/dev/null || return 1
+    # Failed runs skip the post-download ownership fix; do it here.
+    fix_model_dir_ownership "${OV_MODELS_ROOT}"
     return "$rc"
 }
 
 fix_model_dir_ownership() {
     local host_dir="$1"
     [ -d "$host_dir" ] || return 0
-    if [[ "$(realpath -- "$host_dir")" != "$OV_MODELS_ROOT/"* ]]; then
+    local real_dir
+    real_dir=$(realpath -- "$host_dir") || return 1
+    if [ "$real_dir" != "$OV_MODELS_ROOT" ] && [[ "$real_dir" != "$OV_MODELS_ROOT/"* ]]; then
         echo "ERROR: Refusing to change ownership outside the model cache." >&2
         return 1
     fi

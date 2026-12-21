@@ -333,11 +333,12 @@ case "$*" in
 esac
 EOF
 cp "$TMP_DIR/bin/docker" "$TMP_DIR/bin/curl"
-cat > "$TMP_DIR/bin/poetry" <<'EOF'
+mkdir -p "$TMP_DIR/venv/bin"
+cat > "$TMP_DIR/venv/bin/python" <<'EOF'
 #!/bin/bash
-echo "poetry $* project=$COMPOSE_PROJECT_NAME port=$APP_HOST_PORT" >> "$CALL_LOG"
+echo "python $* project=$COMPOSE_PROJECT_NAME port=$APP_HOST_PORT" >> "$CALL_LOG"
 EOF
-chmod +x "$TMP_DIR/bin/"{docker,curl,poetry}
+chmod +x "$TMP_DIR/bin/"{docker,curl} "$TMP_DIR/venv/bin/python"
 printf 'COMPOSE_PROJECT_NAME=qa_vss\nAPP_HOST_PORT=18080\n' > "$TMP_DIR/project.env"
 mock_make() {
     clean_env PATH="$TMP_DIR/bin:$PATH" CALL_LOG="$TMP_DIR/calls" \
@@ -397,8 +398,8 @@ clean_env PATH="$TMP_DIR/bin:$PATH" CALL_LOG="$TMP_DIR/calls" ADD_COPYLEFT_SOURC
 calls=$(cat "$TMP_DIR/calls")
 assert_not_contains "$calls" "--no-cache" "CLI overrides build cache setting"
 assert_not_contains "$calls" "COPYLEFT_SOURCES=true" "Environment overrides copyleft setting"
-mock_make test-functional PYTEST_ARGS=--collect-only >/dev/null
-assert_contains "$(cat "$TMP_DIR/calls")" "poetry run pytest --collect-only project=qa_vss port=18080" \
+mock_make test-functional TEST_VENV="$TMP_DIR/venv" PYTEST_ARGS=--collect-only >/dev/null
+assert_contains "$(cat "$TMP_DIR/calls")" "python -m pytest --collect-only project=qa_vss port=18080" \
     "Functional tests inherit project and port from ENV_FILE"
 
 echo "=== 11. Active Deployment Instructions ==="

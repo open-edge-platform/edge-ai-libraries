@@ -223,9 +223,14 @@ logs:
 test: $(TEST_TARGETS)
 	@echo "All component unit tests completed."
 
+TEST_VENV ?= $(CURDIR)/tests/.venv
+
 test-functional:
 	@echo "Running VSS functional tests (pytest)..."
-	@bash scripts/env.sh env-exec bash -eu -c 'cd tests && mkdir -p reports && poetry install --no-root && poetry run pytest "$$@"' _ $(PYTEST_ARGS)
+	@bash scripts/env.sh env-exec bash -eu -c 'venv="$$1"; shift; cd tests && mkdir -p reports && \
+	  { [ -x "$$venv/bin/python" ] || python3 -m venv "$$venv"; } && \
+	  "$$venv/bin/python" -m pip install --quiet -r requirements.txt && \
+	  "$$venv/bin/python" -m pytest "$$@"' _ "$(TEST_VENV)" $(PYTEST_ARGS)
 
 test-setup:
 	@bash scripts/test_vss.sh
