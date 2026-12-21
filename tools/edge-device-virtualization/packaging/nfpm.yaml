@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# nfpm config (https://github.com/goreleaser/nfpm)
+# ${PKG_VERSION} is set by the Makefile.
+name: intel-edge-device-virtualization
+arch: amd64
+platform: linux
+version: ${PKG_VERSION}
+release: "1"
+section: utils
+priority: optional
+umask: 0o022
+maintainer: Karol Puczynski <karol.puczynski@intel.com>
+vendor: Intel Corporation
+homepage: https://github.com/open-edge-platform/edge-ai-libraries/tree/main/tools/edge-device-virtualization
+license: Apache-2.0
+changelog: build/changelog.yaml
+description: |
+  Device virtualization toolset for Intel edge platforms
+  Scripts and agent skills for Intel iGPU SR-IOV virtual function setup
+  and Container Device Interface (CDI) spec generation for Intel GPU and NPU.
+depends:
+  - udev
+  - pciutils
+recommends:
+  - docker.io | docker-ce
+scripts:
+  postinstall: packaging/postinst
+  preremove: packaging/prerm
+  postremove: packaging/postrm
+contents:
+  # --- SR-IOV and CDI scripts and agent skills ------------------------------
+  - src: scripts/*.sh
+    dst: /opt/intel/edge/device-virtualization/scripts/
+    file_info: { mode: 0755 }
+
+  - src: scripts/provision-sriov/*.sh
+    dst: /opt/intel/edge/device-virtualization/scripts/provision-sriov/
+    file_info: { mode: 0755 }
+
+  - src: scripts/cdi/intel-cdi-npu-generator.sh
+    dst: /opt/intel/edge/device-virtualization/scripts/cdi/intel-cdi-npu-generator.sh
+    file_info: { mode: 0755 }
+
+  - src: scripts/cdi/configure-docker-cdi.sh
+    dst: /opt/intel/edge/device-virtualization/scripts/cdi/configure-docker-cdi.sh
+    file_info: { mode: 0755 }
+
+  - src: .agents
+    dst: /opt/intel/edge/device-virtualization/.agents
+    type: tree
+
+  # --- Bundled intel-cdi-specs-generator (GPU) ------------------------------
+  - src: scripts/cdi/intel-cdi-specs-generator-gpu
+    dst: /opt/intel/edge/device-virtualization/scripts/cdi/intel-cdi-specs-generator-gpu
+    file_info: { mode: 0755 }
+
+  # --- System integration ---------------------------------------------------
+  - src: scripts/systemd/intel-sriov-vf.service
+    dst: /usr/lib/systemd/system/intel-sriov-vf.service
+    file_info: { mode: 0644 }
+
+  - src: scripts/cdi/systemd/intel-cdi-regenerate.service
+    dst: /usr/lib/systemd/system/intel-cdi-regenerate.service
+    file_info: { mode: 0644 }
+
+  - src: scripts/cdi/systemd/intel-cdi-regenerate.timer
+    dst: /usr/lib/systemd/system/intel-cdi-regenerate.timer
+    file_info: { mode: 0644 }
+
+  - src: scripts/cdi/systemd/99-intel-cdi.rules
+    dst: /usr/lib/udev/rules.d/99-intel-cdi.rules
+    file_info: { mode: 0644 }
+
+  # --- Documentation --------------------------------------------------------
+  - src: build/copyright
+    dst: /usr/share/doc/intel-edge-device-virtualization/copyright
+    file_info: { mode: 0644 }
