@@ -100,7 +100,7 @@ down                   Stop the services
 | `--rebuild`              | This flag instructs to ignore any existing cached images, and rebuild them from scratch using the Dockerfile definitions                      |
 | `--model-path <path>`    | Sets the custom model path (default: `$HOME/models/`)                                                                                         |
 | `--plugins <list>`       | Comma-separated list of plugins to enable (e.g., `huggingface,modelscope,ollama,openvino,ultralytics,pipeline-zoo-models,remote-url,omz,geti,hls`) or `all` to enable all available plugins |
-| `--ovms-release-tag <tag>` | Set OVMS release tag (e.g., `v2025.4.1`) (default: `v2025.4.1`)                                                                             |
+| `--ovms-release-tag <tag>` | Set OVMS release tag (e.g., `v2026.5.2`) (default: `v2026.5.2`). Only the latest and previous (n-1) OpenVINO™ releases are supported. |
 | `--help`                 | Shows this help message                                                                                                                       |
 
 **Examples**:
@@ -170,7 +170,7 @@ curl -X POST "http://<host-ip>:8200/api/v1/models/list" \
   }'
 ```
 
-For Geti™ software, listing discovers the models registered under each project on the configured Geti server. Each item's `model_type` is the Geti task type (for example, `detection` or `classification`) resolved from the model or project. The `metadata` includes `project_id`, `project_name`, `model_id`, `training_status`, the available `variants` (with each variant's ID, format, and precision), and `architecture`. The status is reported as provided by Geti (for example, `successful`, `failed`, or `in_progress`), or null if unavailable. Models without variants remain visible unless a variant filter is used. Requires `GETI_HOST` to be set; the Geti 3.0 Model API is unauthenticated.
+For Geti™ software, listing discovers the models registered under each project on the configured Geti server. Each item's `model_type` is the Geti task type (for example, `detection` or `classification`) resolved from the model or project. The `metadata` includes `project_id`, `project_name`, `model_id`, `training_status`, `training_device`, `task_labels`, the available `variants` (with each variant's ID, format, precision, weights size, optimal confidence threshold, evaluation metrics, and primary metric), and `architecture`. The status is reported as provided by Geti (for example, `successful`, `failed`, or `in_progress`), or null if unavailable. Models without variants remain visible unless a variant filter is used. Requires `GETI_HOST` to be set; the Geti 3.0 Model API is unauthenticated.
 
 ```bash
 curl -X POST "http://<host-ip>:8200/api/v1/models/list" \
@@ -198,26 +198,26 @@ An item in the listing response looks like this:
     "project_name": "Pallet Defect Detection",
     "model_id": "<model-id>",
     "training_status": "successful",
+    "training_device": "cpu",
+    "task_labels": ["defect", "box", "shipping label"],
     "variants": [
       {
         "variant_id": "<pytorch-variant-id>",
         "model_format": "pytorch",
-        "precision": "fp32"
+        "precision": "fp32",
+        "weights_size": 143711486,
+        "optimal_confidence_threshold": null,
+        "metrics": {"mAP": 0.44, "mAP@0.5": 0.89},
+        "primary_metric": {"name": "mAP@0.5", "value": 0.89}
       },
       {
         "variant_id": "<openvino-fp16-variant-id>",
         "model_format": "openvino",
-        "precision": "fp16"
-      },
-      {
-        "variant_id": "<onnx-variant-id>",
-        "model_format": "onnx",
-        "precision": "fp16"
-      },
-      {
-        "variant_id": "<openvino-int8-variant-id>",
-        "model_format": "openvino",
-        "precision": "int8"
+        "precision": "fp16",
+        "weights_size": 71855743,
+        "optimal_confidence_threshold": 0.725,
+        "metrics": {"mAP": 0.44, "mAP@0.5": 0.89},
+        "primary_metric": {"name": "mAP@0.5", "value": 0.89}
       }
     ],
     "architecture": "object-detection-yolox-s"
@@ -225,11 +225,13 @@ An item in the listing response looks like this:
 }
 ```
 
+The example is abbreviated to two variants. Geti listings can also be narrowed by `training_device` (`cpu`, `xpu` for Intel XPU such as Intel GPUs, or `cuda` for NVIDIA GPUs) and by `weights_size`, `optimal_confidence_threshold`, and `primary_metric`, each given as a number or a `{"min": ..., "max": ...}` range, for example `"filters": {"training_device": "cuda", "primary_metric": {"min": 0.8}}`.
+
 Use the returned model `name` and `metadata` IDs/variants in the Geti download examples below.
 
 Each listing response includes pagination fields alongside `items`: `count` (items in this page), `total` (overall match count, when the hub reports it), `has_more` (whether another page is available), and `next_offset` (the `offset` to use for the next page, present only when `has_more` is `true`).
 
-Call `GET /api/v1/plugins` to see which plugins support listing and which `listing_filter_fields` each plugin accepts. Hugging Face supports `author`, `search`, and `tags`. The `author` filter is the repository namespace and accepts a user, owner, or organization name (for example, `microsoft` or `meta-llama`); `tags` filters by Hugging Face tags (library, language, task, license, and so on). Each returned Hugging Face item also includes `license`, `gated` (`false`, `"auto"`, or `"manual"`), and `requires_token` (true when the model is gated and needs an HF token to download). Ultralytics and Pipeline Zoo Models support `search`. Geti™ supports `project_id`, `project_name`, `model_name`, `precision`, `model_format`, `architecture`, and `variant_id`.
+Call `GET /api/v1/plugins` to see which plugins support listing and which `listing_filter_fields` each plugin accepts. Hugging Face supports `author`, `search`, and `tags`. The `author` filter is the repository namespace and accepts a user, owner, or organization name (for example, `microsoft` or `meta-llama`); `tags` filters by Hugging Face tags (library, language, task, license, and so on). Each returned Hugging Face item also includes `license`, `gated` (`false`, `"auto"`, or `"manual"`), and `requires_token` (true when the model is gated and needs an HF token to download). Ultralytics and Pipeline Zoo Models support `search`. Geti™ supports `project_id`, `project_name`, `model_name`, `precision`, `model_format`, `architecture`, `variant_id`, `training_status`, `training_device`, `weights_size`, `primary_metric`, and `optimal_confidence_threshold`.
 
 > **Name format by hub (`models[].name`):**
 > `huggingface`, `modelscope`, `ollama`, `openvino`, `geti`, `hls`, `remote-url`: single model name.

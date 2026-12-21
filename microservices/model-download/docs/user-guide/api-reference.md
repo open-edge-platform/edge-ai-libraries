@@ -77,9 +77,20 @@ curl -X POST http://localhost:8200/api/v1/models/list \
 | `huggingface`        | `author`, `search`, `tags`                                                                       |
 | `ultralytics`        | `search`                                                                                         |
 | `pipeline-zoo-models`| `search`                                                                                         |
-| `geti`               | `project_id`, `project_name`, `model_name`, `precision`, `model_format`, `architecture`, `variant_id`, `training_status` |
+| `geti`               | `project_id`, `project_name`, `model_name`, `precision`, `model_format`, `architecture`, `variant_id`, `training_status`, `training_device`, `weights_size`, `primary_metric`, `optimal_confidence_threshold` |
 
 For Geti, `filters.training_status` takes a single non-empty string and matches the full status case-insensitively (for example, `successful`, `failed`, or `in_progress`). Omit it to include all statuses, including models whose status is unavailable.
+
+The other Geti-specific filters:
+
+| Filter                         | Value                                           | Matches                                                                  |
+| ------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------ |
+| `training_device`              | `cpu`, `xpu`, or `cuda` (case-insensitive)      | Models trained on that device type (`xpu` is Intel XPU, for example Intel GPUs such as Arc; `cuda` is NVIDIA GPU). `gpu` and `npu` are not Geti device types. Models with no recorded device never match |
+| `weights_size`                 | number or range, whole number of bytes (minimum 0) | Variants whose `weights_size` is in range (Geti reports 0 when unknown)                  |
+| `optimal_confidence_threshold` | number or range, 0 to 1                         | Variants whose threshold is in range; variants with a null threshold never match |
+| `primary_metric`               | number or range, 0 to 1                         | Variants whose primary metric value is in range (the metric is named in the response's `primary_metric.name`) |
+
+A range is an object with an inclusive `min` and/or `max`, for example `{"min": 0.7, "max": 0.9}`; a single number is an exact match. The three variant filters remove non-matching variants and omit models left with none. Invalid values (wrong type, out-of-range, `min` greater than `max`, or unknown keys) return HTTP 400.
 
 **Response:**
 
@@ -119,6 +130,8 @@ For Geti, `filters.training_status` takes a single non-empty string and matches 
 | `next_offset` | int \| null | Offset to use for the next page; only present when `has_more` is `true`                             |
 
 For Geti, each item's `metadata.training_status` contains the status returned by Geti (such as `successful`, `failed`, or `in_progress`), or null when unavailable. Models without variants remain in the listing unless a variant filter is applied.
+
+Geti items also include `metadata.training_device` (`cpu`, `xpu`, or `cuda`; null for older models) and `metadata.task_labels` (the project's label names). Each entry in `metadata.variants` has `variant_id`, `model_format`, `precision`, `weights_size` (bytes), `optimal_confidence_threshold` (null when Geti provides none, such as for `pytorch` variants), `metrics` (testing-subset values keyed by metric name, for example `mAP@0.5`), and `primary_metric` (`{"name", "value"}`, or null).
 
 ---
 
