@@ -289,6 +289,115 @@ __kernel void refine_compacted_candidates(__global const float *dog,
   }
 }
 
+// Fused extrema+refine with atomic append (CudaSift/SYCL FindPoints-style).
+// Skips mask/count/scan/compact for the resident extract path.
+inline int refine_dog_candidate_private(__global const float *dog,
+                                        ExtremaCandidateData candidate,
+                                        float *out, const int width,
+                                        const int height, const int scale_count,
+                                        const float contrast_threshold,
+                                        const float edge_limit) {
+  int x = candidate.x;
+  int y = candidate.y;
+  int scale = candidate.scale;
+  const int plane_size = width * height;
+  for (int iteration = 0; iteration < 5; ++iteration) {
+    if (x < 1 || x >= width - 1 || y < 1 || y >= height - 1 ||
+        scale < 1 || scale >= scale_count - 1)
+      return 0;
+    const int center = scale * plane_size + y * width + x;
+    const float value = dog[center];
+    const float gx = 0.5f * (dog[center + 1] - dog[center - 1]);
+    const float gy = 0.5f * (dog[center + width] - dog[center - width]);
+    const float gs = 0.5f * (dog[center + plane_size] - dog[center - plane_size]);
+    const float dxx = dog[center + 1] + dog[center - 1] - 2.0f * value;
+    const float dyy = dog[center + width] + dog[center - width] - 2.0f * value;
+    const float dss = dog[center + plane_size] + dog[center - plane_size] - 2.0f * value;
+    const float dxy = 0.25f * (dog[center + width + 1] - dog[center + width - 1] -
+                               dog[center - width + 1] + dog[center - width - 1]);
+    const float dxs = 0.25f * (dog[center + plane_size + 1] -
+                               dog[center + plane_size - 1] -
+                               dog[center - plane_size + 1] +
+                               dog[center - plane_size - 1]);
+    const float dys = 0.25f * (dog[center + plane_size + width] -
+                               dog[center + plane_size - width] -
+                               dog[center - plane_size + width] +
+                               dog[center - plane_size - width]);
+    const float a11 = dyy * dss - dys * dys;
+    const float a12 = dxs * dys - dxy * dss;
+    const float a13 = dxy * dys - dyy * dxs;
+    const float a22 = dxx * dss - dxs * dxs;
+    const float a23 = dxy * dxs - dxx * dys;
+    const float a33 = dxx * dyy - dxy * dxy;
+    const float determinant = dxx * a11 + dxy * a12 + dxs * a13;
+    if (!isfinite(determinant) || fabs(determinant) < 1e-10f)
+      return 0;
+    const float offset_x = -(a11 * gx + a12 * gy + a13 * gs) / determinant;
+    const float offset_y = -(a12 * gx + a22 * gy + a23 * gs) / determinant;
+    const float offset_s = -(a13 * gx + a23 * gy + a33 * gs) / determinant;
+    if (!isfinite(offset_x) || !isfinite(offset_y) || !isfinite(offset_s))
+      return 0;
+    if (fabs(offset_x) > 0.5f || fabs(offset_y) > 0.5f || fabs(offset_s) > 0.5f) {
+      x += (offset_x > 0.5f) - (offset_x < -0.5f);
+      y += (offset_y > 0.5f) - (offset_y < -0.5f);
+      scale += (offset_s > 0.5f) - (offset_s < -0.5f);
+      continue;
+    }
+    const float interpolated_response =
+        value + 0.5f * (gx * offset_x + gy * offset_y + gs * offset_s);
+    const float spatial_determinant = dxx * dyy - dxy * dxy;
+    const float trace = dxx + dyy;
+    if (!isfinite(interpolated_response) ||
+        fabs(interpolated_response) < contrast_threshold ||
+        spatial_determinant <= 0.0f ||
+        trace * trace / spatial_determinant >= edge_limit)
+      return 0;
+    out[0] = (float)x + offset_x;
+    out[1] = (float)y + offset_y;
+    out[2] = (float)scale + offset_s;
+    out[3] = interpolated_response;
+    out[4] = trace * trace / spatial_determinant;
+    out[5] = 1.0f;
+    return 1;
+  }
+  return 0;
+}
+
+__kernel void find_and_refine_dog_extrema(__global const float *dog,
+                                          __global float *refined,
+                                          __global uint *counter,
+                                          const int width, const int height,
+                                          const int scale_count,
+                                          const int mask_count,
+                                          const int capacity,
+                                          const float threshold,
+                                          const float contrast_threshold,
+                                          const float edge_limit) {
+  const int index = (int)get_global_id(0);
+  if (index >= mask_count) return;
+  const int x = index % (width - 2) + 1;
+  const int row = index / (width - 2);
+  const int y = row % (height - 2) + 1;
+  const int scale = row / (height - 2) + 1;
+  if (!dog_extremum(dog, x, y, scale, width, height, threshold)) return;
+  ExtremaCandidateData candidate = {x, y, scale,
+      dog[(scale * height + y) * width + x]};
+  float refined_pt[6];
+  if (!refine_dog_candidate_private(dog, candidate, refined_pt, width, height,
+                                    scale_count, contrast_threshold, edge_limit))
+    return;
+  const uint slot = atomic_inc(counter);
+  if (slot < (uint)capacity) {
+    const int out = (int)slot * 6;
+    refined[out + 0] = refined_pt[0];
+    refined[out + 1] = refined_pt[1];
+    refined[out + 2] = refined_pt[2];
+    refined[out + 3] = refined_pt[3];
+    refined[out + 4] = refined_pt[4];
+    refined[out + 5] = refined_pt[5];
+  }
+}
+
 __kernel void sift_gradients(__global const float *image,
                              __global float *magnitude,
                              __global float *orientation,
@@ -935,6 +1044,7 @@ struct OpenCLDoGExtrema::Impl {
   std::vector<std::unique_ptr<FeatureScratch>> feature_scratch;
   struct DetectionScratch {
     Buffer volume, mask, offsets, refined, owners, keep, keep_offsets, records, groups;
+    Buffer fused_counter;
     // View of a packed multi-octave DoG parent starting at this octave's plane 0.
     Buffer octave_view;
     size_t octave_view_offset = static_cast<size_t>(-1);
@@ -951,7 +1061,7 @@ struct OpenCLDoGExtrema::Impl {
     size_t candidate_capacity = 8;
     ~DetectionScratch() {
       for (auto *buffer : {&volume, &mask, &offsets, &refined, &owners, &keep, &keep_offsets,
-               &records, &groups, &octave_view})
+               &records, &groups, &octave_view, &fused_counter})
         if (buffer->memory) clReleaseMemObject(buffer->memory);
       for (auto event : events)
         if (event) clReleaseEvent(event);
@@ -988,6 +1098,7 @@ struct OpenCLDoGExtrema::Impl {
   cl_kernel compact_kernel = nullptr;
   cl_kernel scan_kernel = nullptr;
   cl_kernel bounded_refine_kernel = nullptr;
+  cl_kernel fused_find_refine_kernel = nullptr;
   cl_kernel claim_kernel = nullptr;
   cl_kernel mark_unique_kernel = nullptr;
   cl_kernel scatter_feature_kernel = nullptr;
@@ -2053,6 +2164,168 @@ struct OpenCLDoGExtrema::Impl {
     }
   }
 
+  // Resolve a resident DoG octave volume (same packing rules as detect_refine).
+  cl_mem resolve_dog_volume(const DoGLevel *levels, int scale_count,
+                            const cl_mem *device_levels, DetectionScratch *scratch) {
+    const int width = levels[0].width;
+    const int height = levels[0].height;
+    const size_t plane_size = static_cast<size_t>(width) * height;
+    cl_mem shared_volume = nullptr;
+    size_t base_offset = 0;
+    if (device_levels) {
+      bool contiguous = true;
+      for (int scale = 0; scale < scale_count; ++scale) {
+        cl_mem parent = nullptr;
+        size_t offset = 0;
+        check_opencl(clGetMemObjectInfo(device_levels[scale], CL_MEM_ASSOCIATED_MEMOBJECT,
+          sizeof(parent), &parent, nullptr), "DoG parent buffer");
+        check_opencl(clGetMemObjectInfo(device_levels[scale], CL_MEM_OFFSET,
+          sizeof(offset), &offset, nullptr), "DoG level offset");
+        if (scale == 0) {
+          shared_volume = parent;
+          base_offset = offset;
+        }
+        if (!parent || parent != shared_volume ||
+            offset != base_offset +
+                          static_cast<size_t>(scale) * plane_size * sizeof(float))
+          contiguous = false;
+      }
+      if (!contiguous) shared_volume = nullptr;
+    }
+    if (shared_volume && base_offset == 0) return shared_volume;
+    if (shared_volume && scratch) {
+      const size_t bytes =
+          plane_size * static_cast<size_t>(scale_count) * sizeof(float);
+      if (scratch->octave_view.memory &&
+          (scratch->octave_view.capacity != bytes ||
+           scratch->octave_view_offset != base_offset)) {
+        clReleaseMemObject(scratch->octave_view.memory);
+        scratch->octave_view = {};
+        scratch->octave_view_offset = static_cast<size_t>(-1);
+      }
+      if (!scratch->octave_view.memory) {
+        cl_buffer_region region{base_offset, bytes};
+        cl_int status = CL_SUCCESS;
+        scratch->octave_view.memory = clCreateSubBuffer(
+            shared_volume, CL_MEM_READ_ONLY, CL_BUFFER_CREATE_TYPE_REGION,
+            &region, &status);
+        check_opencl(status, "clCreateSubBuffer(DoG octave view)");
+        scratch->octave_view.capacity = bytes;
+        scratch->octave_view_offset = base_offset;
+      }
+      return scratch->octave_view.memory;
+    }
+    cl_mem volume = ensure_buffer(scratch ? scratch->volume : dog_volume,
+                                  CL_MEM_READ_ONLY,
+                                  plane_size * scale_count * sizeof(float));
+    for (int scale = 0; scale < scale_count; ++scale) {
+      const size_t bytes = plane_size * sizeof(float);
+      if (device_levels) {
+        check_opencl(clEnqueueCopyBuffer(queue, device_levels[scale], volume, 0,
+            static_cast<size_t>(scale) * bytes, bytes, 0, nullptr, nullptr),
+            "clEnqueueCopyBuffer(fused DoG)");
+      } else {
+        check_opencl(clEnqueueWriteBuffer(queue, volume, CL_FALSE,
+            static_cast<size_t>(scale) * bytes, bytes, levels[scale].pixels.data(),
+            0, nullptr, nullptr), "clEnqueueWriteBuffer(fused DoG)");
+      }
+    }
+    return volume;
+  }
+
+  void detect_refine_fused(const DoGLevel *levels, int scale_count,
+                           float threshold, float edge_limit,
+                           const cl_mem *device_levels, DetectionScratch *scratch,
+                           bool grow_phase) {
+    if (!scratch)
+      throw std::logic_error("Fused detect requires detection scratch");
+    if (!grow_phase) {
+      scratch->host_offsets.clear();
+      scratch->output.clear();
+      scratch->candidate_count = 0;
+      for (auto &event : scratch->events) {
+        if (event) clReleaseEvent(event);
+        event = nullptr;
+      }
+    }
+    const int width = levels[0].width;
+    const int height = levels[0].height;
+    if (width < 3 || height < 3 || scale_count < 3) return;
+    const int mask_count = (scale_count - 2) * (height - 2) * (width - 2);
+    if (mask_count <= 0) return;
+    if (!fused_find_refine_kernel) {
+      cl_int status = CL_SUCCESS;
+      fused_find_refine_kernel =
+          clCreateKernel(program, "find_and_refine_dog_extrema", &status);
+      check_opencl(status, "clCreateKernel(find_and_refine_dog_extrema)");
+    }
+    cl_mem volume = resolve_dog_volume(levels, scale_count, device_levels, scratch);
+    if (grow_phase) {
+      if (scratch->candidate_count <= scratch->candidate_capacity) return;
+      if (scratch->candidate_count >
+          static_cast<cl_uint>(std::numeric_limits<int>::max()) / 6)
+        throw std::overflow_error("Too many fused candidates");
+      scratch->candidate_capacity = scratch->candidate_count;
+    }
+    const int capacity = static_cast<int>(scratch->candidate_capacity);
+    cl_mem refined = ensure_buffer(scratch->refined, CL_MEM_READ_WRITE,
+                                   scratch->candidate_capacity * 6 * sizeof(float));
+    cl_mem counter = ensure_buffer(scratch->fused_counter, CL_MEM_READ_WRITE,
+                                   sizeof(cl_uint));
+    const cl_uint zero = 0;
+    check_opencl(clEnqueueFillBuffer(queue, counter, &zero, sizeof(zero), 0,
+                                     sizeof(cl_uint), 0, nullptr, nullptr),
+                 "fused counter clear");
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 0, sizeof(volume), &volume),
+                 "fused dog");
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 1, sizeof(refined), &refined),
+                 "fused refined");
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 2, sizeof(counter), &counter),
+                 "fused counter");
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 3, sizeof(width), &width),
+                 "fused width");
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 4, sizeof(height), &height),
+                 "fused height");
+    check_opencl(
+        clSetKernelArg(fused_find_refine_kernel, 5, sizeof(scale_count), &scale_count),
+        "fused scales");
+    check_opencl(
+        clSetKernelArg(fused_find_refine_kernel, 6, sizeof(mask_count), &mask_count),
+        "fused mask count");
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 7, sizeof(capacity), &capacity),
+                 "fused capacity");
+    check_opencl(
+        clSetKernelArg(fused_find_refine_kernel, 8, sizeof(threshold), &threshold),
+        "fused threshold");
+    check_opencl(
+        clSetKernelArg(fused_find_refine_kernel, 9, sizeof(threshold), &threshold),
+        "fused contrast");
+    check_opencl(
+        clSetKernelArg(fused_find_refine_kernel, 10, sizeof(edge_limit), &edge_limit),
+        "fused edge");
+    const size_t local_size = candidate_block_size;
+    const size_t global_size =
+        (static_cast<size_t>(mask_count) + local_size - 1) / local_size * local_size;
+    if (scratch->refine_event) {
+      clReleaseEvent(scratch->refine_event);
+      scratch->refine_event = nullptr;
+    }
+    check_opencl(clEnqueueNDRangeKernel(queue, fused_find_refine_kernel, 1, nullptr,
+                                        &global_size, &local_size, 0, nullptr,
+                                        &scratch->refine_event),
+                 "fused find+refine launch");
+    if (scratch->count_event) {
+      clReleaseEvent(scratch->count_event);
+      scratch->count_event = nullptr;
+    }
+    // Grow-phase count is needed before unique; block so candidate_count is final.
+    check_opencl(clEnqueueReadBuffer(queue, counter, grow_phase ? CL_TRUE : CL_FALSE, 0,
+                                     sizeof(cl_uint), &scratch->candidate_count, 1,
+                                     &scratch->refine_event,
+                                     grow_phase ? nullptr : &scratch->count_event),
+                 "fused candidate count readback");
+  }
+
   explicit Impl(bool serial_descriptors) {
     descriptor_lanes = serial_descriptors ? 1 : 32;
     orientation_lanes = serial_descriptors ? 1 : 64;
@@ -2158,6 +2431,7 @@ struct OpenCLDoGExtrema::Impl {
                          &match_descriptors, &match_xy, &match_index, &match_score,
                          &match_ambiguity, &match_x, &match_y})
       if (buffer->memory) clReleaseMemObject(buffer->memory);
+    if (fused_find_refine_kernel) clReleaseKernel(fused_find_refine_kernel);
     if (count_kernel) clReleaseKernel(count_kernel);
     if (compact_kernel) clReleaseKernel(compact_kernel);
     if (gradient_orientation.memory)
@@ -2782,9 +3056,17 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
           scratch->candidate_capacity = scratch->candidate_count;
         }
         const size_t offset = static_cast<size_t>(octave) * levels_per_octave;
-        impl_->detect_refine(differences.data() + offset,
-          static_cast<int>(levels_per_octave), contrast_threshold, edge_limit,
-          levels.device_differences.data() + offset, scratch.get(), phase == 1, false);
+        if (cudasift_scale_space) {
+          impl_->detect_refine_fused(
+              differences.data() + offset, static_cast<int>(levels_per_octave),
+              contrast_threshold, edge_limit,
+              levels.device_differences.data() + offset, scratch.get(),
+              /*grow_phase=*/phase == 1);
+        } else {
+          impl_->detect_refine(differences.data() + offset,
+            static_cast<int>(levels_per_octave), contrast_threshold, edge_limit,
+            levels.device_differences.data() + offset, scratch.get(), phase == 1, false);
+        }
         if (phase == 0) {
           if (scratch->count_event) waits.push_back(scratch->count_event);
         } else {
