@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+THERMAL_CONF=/etc/thermald/thermal-conf.xml
+THERMAL_OVERRIDE_DIR=/etc/systemd/system/thermald.service.d
+THERMAL_OVERRIDE=$THERMAL_OVERRIDE_DIR/override.conf
+
+generated() {
+	[ -f "$1" ] && grep -qE 'Managed by set_thermal_profile|<Name>Strict ' "$1"
+}
+
+revert_thermal() {
+	for f in "$THERMAL_CONF" "$THERMAL_OVERRIDE"; do
+		generated "$f" || continue
+		if [ -f "$f.bak" ] && ! generated "$f.bak"; then
+			mv -f "$f.bak" "$f"
+		else
+			rm -f "$f" "$f.bak"
+		fi
+	done
+	rmdir "$THERMAL_OVERRIDE_DIR" 2>/dev/null || true
+}
+
+case "$1" in
+	remove)
+		revert_thermal
+		rm -rf /run/intel-edge-power-tuning
+		;;
+	purge)
+		revert_thermal
+		rm -rf /run/intel-edge-power-tuning
+		rm -f /etc/intel_lpmd/*.xml.orig
+		;;
+esac
+
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || true
+	if [ "$1" = remove ] || [ "$1" = purge ]; then
+		systemctl try-restart thermald.service || true
+	fi
+fi
+
+exit 0
