@@ -300,4 +300,14 @@ npm run lint
 
 If changing only docs or templates, no app build is required. If adding entities, verify migrations/sync behavior is acceptable for this sample (`synchronize: true`, `migrationsRun: true` are already set).
 
-See [references/nest-conventions.md](references/nest-conventions.md) for a catalog of actual repo conventions and file references. Use [assets/module-template/](assets/module-template/) as a starting scaffold, then rename `example` to the real feature.
+See [references/nest-conventions.md](references/nest-conventions.md) for a catalog of actual repo conventions and file references. Use the scaffold files below as a starting point, copy each one to its target path under `pipeline-manager/src/<feature>/` (their relative imports assume that layout), then rename `example` to the real feature.
+
+| Template | Target path |
+|---|---|
+| [assets/example.module.ts](assets/example.module.ts) | `<feature>.module.ts` |
+| [assets/example.controller.ts](assets/example.controller.ts) | `controllers/<feature>.controller.ts` |
+| [assets/example.service.ts](assets/example.service.ts) | `services/<feature>.service.ts` |
+| [assets/example-db.service.ts](assets/example-db.service.ts) | `services/<feature>-db.service.ts` |
+| [assets/example.model.ts](assets/example.model.ts) | `models/<feature>.model.ts` |
+| [assets/example.entity.ts](assets/example.entity.ts) | `models/<feature>.entity.ts` |
+| [assets/example-queue.service.ts](assets/example-queue.service.ts) | `queues/<feature>-queue.service.ts` |

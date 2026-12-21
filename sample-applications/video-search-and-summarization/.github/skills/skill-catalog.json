@@ -150,7 +150,7 @@
       ],
       "requires": [
         ".github/skills/vss-add-nest-module/scripts/vss-bootstrap.sh",
-        ".github/skills/vss-add-nest-module/assets/module-template/",
+        ".github/skills/vss-add-nest-module/assets/",
         "pipeline-manager/"
       ]
     },

@@ -57,7 +57,7 @@ A comprehensive reference of all VSS skills and their use cases:
 | [`vss-mcp-integration`](./vss-mcp-integration/SKILL.md) | Integrator | Run, debug (MCP Inspector) and extend the MCP tool server that exposes VSS search and summary to AI agents. |
 | [`vss-pipeline-config`](./vss-pipeline-config/SKILL.md) | Contributor | Tune chunk duration, frames per chunk, multi-frame factor, sampling, audio transcript - with latency/quality trade-offs. |
 | [`vss-dlstreamer-pipeline`](./vss-dlstreamer-pipeline/SKILL.md) | Contributor | Understand/modify the EVAM (DLStreamer Pipeline Server) ingestion pipelines and frame/chunk extraction. |
-| [`vss-add-nest-module`](./vss-add-nest-module/SKILL.md) | Contributor | Scaffold a new pipeline-manager NestJS module the idiomatic way. Ships `assets/module-template/`. |
+| [`vss-add-nest-module`](./vss-add-nest-module/SKILL.md) | Contributor | Scaffold a new pipeline-manager NestJS module the idiomatic way. Ships scaffold templates in `assets/`. |
 | [`vss-search-internals`](./vss-search-internals/SKILL.md) | Contributor | Work on embeddings & VDMS retrieval; understand frame-embedding (Search) vs summary-text-embedding (Unified). |
 | [`vss-observability`](./vss-observability/SKILL.md) | Contributor | Enable OpenTelemetry, trace a video end-to-end, find latency bottlenecks. |
 
