@@ -363,8 +363,10 @@ inline int refine_dog_candidate_private(__global const float *dog,
   return 0;
 }
 
+// Fused find+refine appends feature records directly (skips refined→scatter).
 __kernel void find_and_refine_dog_extrema(__global const float *dog,
-                                          __global float *refined,
+                                          __global float *records,
+                                          __global int *groups,
                                           __global uint *counter,
                                           const int width, const int height,
                                           const int scale_count,
@@ -372,7 +374,10 @@ __kernel void find_and_refine_dog_extrema(__global const float *dog,
                                           const int capacity,
                                           const float threshold,
                                           const float contrast_threshold,
-                                          const float edge_limit) {
+                                          const float edge_limit,
+                                          const int intervals,
+                                          const int octave,
+                                          const float base_sigma) {
   const int index = (int)get_global_id(0);
   if (index >= mask_count) return;
   const int x = index % (width - 2) + 1;
@@ -388,13 +393,20 @@ __kernel void find_and_refine_dog_extrema(__global const float *dog,
     return;
   const uint slot = atomic_inc(counter);
   if (slot < (uint)capacity) {
-    const int out = (int)slot * 6;
-    refined[out + 0] = refined_pt[0];
-    refined[out + 1] = refined_pt[1];
-    refined[out + 2] = refined_pt[2];
-    refined[out + 3] = refined_pt[3];
-    refined[out + 4] = refined_pt[4];
-    refined[out + 5] = refined_pt[5];
+    const float image_factor = ldexp(1.0f, octave);
+    const float octave_sigma =
+        base_sigma * exp2((refined_pt[2] + 0.5f) / (float)intervals);
+    const int level = clamp((int)round(refined_pt[2]), 0, intervals + 2);
+    const int out = (int)slot * 8;
+    records[out + 0] = refined_pt[0];
+    records[out + 1] = refined_pt[1];
+    records[out + 2] = refined_pt[2];
+    records[out + 3] = refined_pt[3];
+    records[out + 4] = refined_pt[4];
+    records[out + 5] = octave_sigma;
+    records[out + 6] = refined_pt[0] * image_factor;
+    records[out + 7] = refined_pt[1] * image_factor;
+    groups[slot] = octave * (intervals + 3) + level;
   }
 }
 
@@ -1329,53 +1341,16 @@ struct OpenCLDoGExtrema::Impl {
     return dispatch;
   }
 
-  // Dense refined prefix from tiled FindPoints — no spatial unique hash.
-  void emit_direct_feature_records(DetectionScratch &scratch, int intervals, int octave,
-                                   float base_sigma) {
-    scratch.unique_count = 0;
+  // Fused detect already wrote records/groups; just publish the count.
+  void emit_direct_feature_records(DetectionScratch &scratch, int /*intervals*/,
+                                   int /*octave*/, float /*base_sigma*/) {
     scratch.unique_records.clear();
     scratch.unique_groups.clear();
-    if (scratch.candidate_count == 0) return;
-    if (!scatter_refined_feature_kernel) {
-      cl_int status = CL_SUCCESS;
-      scatter_refined_feature_kernel =
-          clCreateKernel(program, "scatter_refined_feature_records", &status);
-      check_opencl(status, "clCreateKernel(scatter_refined_feature_records)");
-    }
-    const size_t candidate_count = scratch.candidate_count;
-    if (candidate_count > static_cast<size_t>(std::numeric_limits<int>::max()) / 8)
-      throw std::overflow_error("Too many direct feature records");
-    const cl_uint candidate_count_u = static_cast<cl_uint>(candidate_count);
-    cl_mem refined = ensure_buffer(scratch.refined, CL_MEM_READ_WRITE,
-                                   scratch.candidate_capacity * 6 * sizeof(float));
-    cl_mem records = ensure_buffer(scratch.records, CL_MEM_READ_WRITE,
-                                   candidate_count * 8 * sizeof(float));
-    cl_mem groups = ensure_buffer(scratch.groups, CL_MEM_READ_WRITE,
-                                  candidate_count * sizeof(cl_int));
-    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 0, sizeof(refined), &refined),
-                 "direct scatter refined");
-    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 1, sizeof(records), &records),
-                 "direct scatter records");
-    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 2, sizeof(groups), &groups),
-                 "direct scatter groups");
-    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 3, sizeof(candidate_count_u),
-                                &candidate_count_u),
-                 "direct scatter count");
-    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 4, sizeof(intervals), &intervals),
-                 "direct scatter intervals");
-    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 5, sizeof(octave), &octave),
-                 "direct scatter octave");
-    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 6, sizeof(base_sigma), &base_sigma),
-                 "direct scatter sigma");
+    scratch.unique_count = scratch.candidate_count;
     if (scratch.scatter_event) {
       clReleaseEvent(scratch.scatter_event);
       scratch.scatter_event = nullptr;
     }
-    check_opencl(clEnqueueNDRangeKernel(queue, scatter_refined_feature_kernel, 1, nullptr,
-                                        &candidate_count, nullptr, 0, nullptr,
-                                        &scratch.scatter_event),
-                 "direct scatter launch");
-    scratch.unique_count = candidate_count_u;
   }
 
   void emit_unique_feature_records(DetectionScratch &scratch, int intervals, int octave,
@@ -2365,7 +2340,8 @@ struct OpenCLDoGExtrema::Impl {
   void detect_refine_fused(const DoGLevel *levels, int scale_count,
                            float threshold, float edge_limit,
                            const cl_mem *device_levels, DetectionScratch *scratch,
-                           bool grow_phase) {
+                           bool grow_phase, int intervals, int octave,
+                           float base_sigma) {
     if (!scratch)
       throw std::logic_error("Fused detect requires detection scratch");
     if (!grow_phase) {
@@ -2396,12 +2372,14 @@ struct OpenCLDoGExtrema::Impl {
       if (scratch->candidate_capacity < estimate)
         scratch->candidate_capacity = estimate;
     } else if (scratch->candidate_count >
-               static_cast<cl_uint>(std::numeric_limits<int>::max()) / 6) {
+               static_cast<cl_uint>(std::numeric_limits<int>::max()) / 8) {
       throw std::overflow_error("Too many fused candidates");
     }
     const int capacity = static_cast<int>(scratch->candidate_capacity);
-    cl_mem refined = ensure_buffer(scratch->refined, CL_MEM_READ_WRITE,
-                                   scratch->candidate_capacity * 6 * sizeof(float));
+    cl_mem records = ensure_buffer(scratch->records, CL_MEM_READ_WRITE,
+                                   scratch->candidate_capacity * 8 * sizeof(float));
+    cl_mem groups = ensure_buffer(scratch->groups, CL_MEM_READ_WRITE,
+                                  scratch->candidate_capacity * sizeof(cl_int));
     cl_mem counter = ensure_buffer(scratch->fused_counter, CL_MEM_READ_WRITE,
                                    sizeof(cl_uint));
     const cl_uint zero = 0;
@@ -2410,31 +2388,41 @@ struct OpenCLDoGExtrema::Impl {
                  "fused counter clear");
     check_opencl(clSetKernelArg(fused_find_refine_kernel, 0, sizeof(volume), &volume),
                  "fused dog");
-    check_opencl(clSetKernelArg(fused_find_refine_kernel, 1, sizeof(refined), &refined),
-                 "fused refined");
-    check_opencl(clSetKernelArg(fused_find_refine_kernel, 2, sizeof(counter), &counter),
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 1, sizeof(records), &records),
+                 "fused records");
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 2, sizeof(groups), &groups),
+                 "fused groups");
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 3, sizeof(counter), &counter),
                  "fused counter");
-    check_opencl(clSetKernelArg(fused_find_refine_kernel, 3, sizeof(width), &width),
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 4, sizeof(width), &width),
                  "fused width");
-    check_opencl(clSetKernelArg(fused_find_refine_kernel, 4, sizeof(height), &height),
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 5, sizeof(height), &height),
                  "fused height");
     check_opencl(
-        clSetKernelArg(fused_find_refine_kernel, 5, sizeof(scale_count), &scale_count),
+        clSetKernelArg(fused_find_refine_kernel, 6, sizeof(scale_count), &scale_count),
         "fused scales");
     check_opencl(
-        clSetKernelArg(fused_find_refine_kernel, 6, sizeof(mask_count), &mask_count),
+        clSetKernelArg(fused_find_refine_kernel, 7, sizeof(mask_count), &mask_count),
         "fused mask count");
-    check_opencl(clSetKernelArg(fused_find_refine_kernel, 7, sizeof(capacity), &capacity),
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 8, sizeof(capacity), &capacity),
                  "fused capacity");
     check_opencl(
-        clSetKernelArg(fused_find_refine_kernel, 8, sizeof(threshold), &threshold),
+        clSetKernelArg(fused_find_refine_kernel, 9, sizeof(threshold), &threshold),
         "fused threshold");
     check_opencl(
-        clSetKernelArg(fused_find_refine_kernel, 9, sizeof(threshold), &threshold),
+        clSetKernelArg(fused_find_refine_kernel, 10, sizeof(threshold), &threshold),
         "fused contrast");
     check_opencl(
-        clSetKernelArg(fused_find_refine_kernel, 10, sizeof(edge_limit), &edge_limit),
+        clSetKernelArg(fused_find_refine_kernel, 11, sizeof(edge_limit), &edge_limit),
         "fused edge");
+    check_opencl(
+        clSetKernelArg(fused_find_refine_kernel, 12, sizeof(intervals), &intervals),
+        "fused intervals");
+    check_opencl(clSetKernelArg(fused_find_refine_kernel, 13, sizeof(octave), &octave),
+                 "fused octave");
+    check_opencl(
+        clSetKernelArg(fused_find_refine_kernel, 14, sizeof(base_sigma), &base_sigma),
+        "fused sigma");
     // Larger WG than classic compact path — Arc prefers 256 for this dense scan.
     constexpr size_t kFusedLocal = 256;
     const size_t local_size = kFusedLocal;
@@ -3196,7 +3184,7 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
               differences.data() + offset, static_cast<int>(levels_per_octave),
               contrast_threshold, edge_limit,
               levels.device_differences.data() + offset, scratch.get(),
-              /*grow_phase=*/phase == 1);
+              /*grow_phase=*/phase == 1, intervals, octave, base_sigma);
         } else {
           impl_->detect_refine(differences.data() + offset,
             static_cast<int>(levels_per_octave), contrast_threshold, edge_limit,
