@@ -5,12 +5,14 @@
 Uses the dlsps 1.0 sample model and video mounted at /home/pipeline-server/resources.
 """
 
+import base64
 import importlib
 import json
 import logging
 import os
 import pathlib
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -29,6 +31,8 @@ VIDEO_RESOLUTION = {"width": 640, "height": 480}
 MODEL = f"{RESOURCES}/models/geti/pallet_defect_detection/deployment/Detection/model/model.xml"
 MODEL_LABELS = {"box", "shipping_label", "defect"}
 MAX_FRAMES = 300
+# Frames of the mqttpublisherpy tests, which publish for every frame.
+PUBLISHER_FRAMES = 50
 COMPLETION_TIMEOUT = 120.0
 
 GT_PATH = pathlib.Path(__file__).parent / "groundtruth" / "pallet_defect_detection_warehouse_cpu.jsonl"
@@ -54,15 +58,15 @@ def detection_pipeline(publish, max_frames=MAX_FRAMES):
     )
 
 
-def run_to_completion(start_pipeline, pipeline_status, pipeline):
-    instance_id = start_pipeline(pipeline)
+def run_to_completion(start_pipeline, pipeline_status, pipeline, max_frames=MAX_FRAMES, **options):
+    instance_id = start_pipeline(pipeline, **options)
     status = wait_for(
         lambda: pipeline_status(instance_id),
         lambda s: s["state"] in ("COMPLETED", "ERROR"),
         timeout=COMPLETION_TIMEOUT,
     )
     assert status["state"] == "COMPLETED", status["message"]
-    assert MAX_FRAMES <= status["frame_count"] < VIDEO_FRAMES
+    assert max_frames <= status["frame_count"] < VIDEO_FRAMES
     return status
 
 
@@ -135,6 +139,46 @@ def wait_until_stable(read, interval=1.0, timeout=10.0):
     return last
 
 
+def publisher_pipeline(topic, publish_frame):
+    # Unlike gvametapublish, mqttpublisherpy publishes a message for every frame, also without detections.
+    return (
+        f"filesrc location={VIDEO} ! decodebin3 ! identity eos-after={PUBLISHER_FRAMES} ! videoconvert ! "
+        f"gvadetect model={MODEL} device=CPU ! gvametaconvert ! "
+        f"mqttpublisherpy topic={topic} publish-frame={str(publish_frame).lower()} ! fakesink"
+    )
+
+
+def jpeg_size(data):
+    """(width, height) from the first start-of-frame marker of a JPEG."""
+    assert data[:2] == b"\xff\xd8", "not a JPEG"
+    pos = 2
+    while pos + 4 <= len(data):
+        marker = data[pos + 1]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            height, width = struct.unpack(">HH", data[pos + 5:pos + 9])
+            return width, height
+        pos += 2 + struct.unpack(">H", data[pos + 2:pos + 4])[0]
+    raise AssertionError("no start-of-frame marker in JPEG")
+
+
+def run_publisher_pipeline(start_pipeline, pipeline_status, pipeline):
+    # Validation prerolls the pipeline and would publish the first frames a second time.
+    return run_to_completion(start_pipeline, pipeline_status, pipeline, PUBLISHER_FRAMES,
+                             validate_pipeline=False)
+
+
+def check_publisher_messages(messages, frame_count):
+    """Envelope and fields added by mqttpublisherpy, and the metadata of the frames with detections."""
+    assert PUBLISHER_FRAMES <= len(messages) <= frame_count
+    for message in messages:
+        assert set(message) == {"metadata", "blob"}
+    metadata = [message["metadata"] for message in messages]
+    assert [m["frame_id"] for m in metadata] == list(range(len(messages)))
+    assert {m["img_format"] for m in metadata} == {metadata[0]["img_format"]}
+    assert metadata[0]["img_format"]
+    check_metadata([m for m in metadata if "objects" in m], frame_count)
+
+
 def test_detection_pipeline_completes(start_pipeline, pipeline_status):
     status = run_to_completion(start_pipeline, pipeline_status, detection_pipeline("method=file file-path=/dev/null"))
     assert status["avg_fps"] > 0
@@ -155,6 +199,26 @@ def test_detection_metadata_published_to_mqtt(start_pipeline, pipeline_status, m
     status = run_to_completion(start_pipeline, pipeline_status, pipeline)
     wait_until_stable(lambda: len(received))
     check_metadata([json.loads(payload) for payload in received], status["frame_count"])
+
+
+def test_mqtt_publisher_element_publishes_metadata(start_pipeline, pipeline_status, mqtt_topic):
+    topic, received = mqtt_topic
+    status = run_publisher_pipeline(start_pipeline, pipeline_status, publisher_pipeline(topic, False))
+    wait_until_stable(lambda: len(received))
+    messages = [json.loads(payload) for payload in received]
+    check_publisher_messages(messages, status["frame_count"])
+    assert all(message["blob"] == "" for message in messages)
+
+
+def test_mqtt_publisher_element_publishes_frames(start_pipeline, pipeline_status, mqtt_topic):
+    topic, received = mqtt_topic
+    status = run_publisher_pipeline(start_pipeline, pipeline_status, publisher_pipeline(topic, True))
+    wait_until_stable(lambda: len(received))
+    messages = [json.loads(payload) for payload in received]
+    check_publisher_messages(messages, status["frame_count"])
+    for message in messages:
+        assert (jpeg_size(base64.b64decode(message["blob"], validate=True))
+                == (VIDEO_RESOLUTION["width"], VIDEO_RESOLUTION["height"]))
 
 
 def test_stopping_detection_pipeline_keeps_metadata_valid(client, start_pipeline, pipeline_status, server_file):

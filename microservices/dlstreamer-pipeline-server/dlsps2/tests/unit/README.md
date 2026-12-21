@@ -5,8 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # DLSPS 2.0 unit tests
 
-Fast tests of the dlsps2 source in `src/`. They need no running server, no GPU and no
-real pipelines: GStreamer workers, OpenVINO, the DL Streamer optimizer and the pipeline
+Fast tests of the dlsps2 source in `src/`. They need no running server and no GPU. Apart
+from the publisher element tests, which run small CPU pipelines, they use no real pipelines: GStreamer workers, OpenVINO, the DL Streamer optimizer and the pipeline
 and optimizer managers are replaced by fakes or mocks. REST routers are exercised with the
 FastAPI `TestClient`.
 
@@ -58,6 +58,16 @@ are mounted read-only, so no rebuild is needed after a code change.
 | `test_core_gst_validator.py` | The pipeline validator: logging setup, parsing, draining bus messages and the verdict for valid and invalid pipelines. |
 | `test_audit.py` | The audit logger: name, no propagation to the root logger, no duplicate handlers. |
 
+### User plugins (`user_plugins/python`)
+
+| File | Checks |
+|------|--------|
+| `test_mqtt_publisher.py` | `mqttpublisherpy` on real GStreamer with a mocked MQTT client: broker host and port validation, frame conversion and JPEG encoding for each supported format and for padded rows, merging of GVA messages (including real `gvametaconvert` output), `frame_id`, `img_format` and `time`, pass-through of buffers, the disconnected broker, publish errors, TLS and protocol settings, and start failures on bad settings. |
+
+`conftest.py` loads the plugin file and registers its `__gstelementfactory__` with the real
+`gi`, before the other test modules replace `gi` with mocks. Its `real_gi` fixture restores
+the real modules while these tests run.
+
 ### Optimizer (`src/core`)
 
 | Test File Name | Checks |
@@ -74,6 +84,7 @@ are mounted read-only, so no rebuild is needed after a code change.
 
 ## Not covered here
 
-- `api/main.py` (startup and shutdown) and the publishers in `core/publishers/`.
+- `api/main.py` (startup and shutdown) and the publisher sinks in `core/publishers/`
+  (`mqttsinkpy`, `opcuasinkpy`, `influxsinkpy`, `s3sinkpy`).
 - Real GStreamer pipelines, inference, GPU and NPU. See the [functional tests](../functional/README.md)
   for tests against a deployed server.

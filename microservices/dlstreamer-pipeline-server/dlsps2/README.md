@@ -54,6 +54,16 @@ container path.
 
 See the [DLSPS 2.0 REST API Reference](docs/api-reference.md).
 
+## User plugins
+
+Python GStreamer elements in [`user_plugins/python/`](user_plugins/python/) are
+loaded by the gst-python plugin loader from `GST_PLUGIN_PATH` and can be used in
+any pipeline:
+
+- `mqttpublisherpy`: replacement for the DLSPS 1.0 `gvapython` MQTT publisher
+  script. See its [README](user_plugins/python/README.md) for properties and
+  migration steps.
+
 ## OpenTelemetry metrics
 
 Set `ENABLE_OPEN_TELEMETRY=true` to push per-pipeline metrics to an OTLP/HTTP
