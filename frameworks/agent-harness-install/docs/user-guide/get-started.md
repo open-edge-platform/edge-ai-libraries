@@ -109,13 +109,19 @@ you opt in with `HARNESS_ADVERTISED_HOST` (or the prompt that sets it) or
 ## Usage
 
 ```bash
-./install.sh --harness openclaw --model <org/name>
+./install.sh --model <org/name>
 ```
+
+Hermes is the default agent. Select another with `--harness
+<openclaw|deepagents-code|hermes>` or `HARNESS_AGENT`. OpenClaw is only installed
+in an OpenShell sandbox: `./install.sh --harness openclaw` with the host runtime
+fails with an error; pass `--runtime openshell`.
 
 For example, with a small Hugging Face model (any supported model works):
 
 ```bash
-./install.sh --harness openclaw --model Qwen/Qwen2.5-0.5B-Instruct
+./install.sh --model Qwen/Qwen2.5-0.5B-Instruct
+./install.sh --runtime openshell --harness openclaw --model Qwen/Qwen2.5-0.5B-Instruct
 ```
 
 The model is served under its name without the organization prefix, so the
@@ -131,7 +137,7 @@ model names exactly: a client that requests `Qwen/Qwen2.5-0.5B-Instruct` gets
 Or configure via environment variables:
 
 ```bash
-export HARNESS_AGENT=openclaw
+export HARNESS_AGENT=hermes
 export HARNESS_HF_MODEL=<org/name>
 ./install.sh --non-interactive
 ```
@@ -139,12 +145,12 @@ export HARNESS_HF_MODEL=<org/name>
 For example:
 
 ```bash
-export HARNESS_AGENT=openclaw
+export HARNESS_AGENT=hermes
 export HARNESS_HF_MODEL=Qwen/Qwen2.5-0.5B-Instruct
 ./install.sh --non-interactive
 ```
 
-Options: `--non-interactive`, `--skip-gpu-check`, `--harness <name>`,
+Options: `--non-interactive`, `--skip-gpu-check`, `--harness <name>` (default: `hermes`),
 `--model <model-name>`, `--model-hub <hub>`, `--model-config <json>`,
 `--model-revision <rev>`, `--model-type <type>`,
 `--model-precision <int4|int8|fp16|fp32>`, `--model-device <device>`; run
@@ -488,13 +494,13 @@ on whatever OVMS already serves, so one model is served at a time.
 
 ```bash
 # default: Hugging Face id, converted to OpenVINO IR
-./install.sh --harness openclaw --model <org/name>
+./install.sh --model <org/name>
 
 # Ollama: downloaded and tracked, not served by OVMS yet
-./install.sh --harness openclaw --model-hub ollama --model <name:tag>
+./install.sh --model-hub ollama --model <name:tag>
 
 # a model tarball from an allowed URL
-./install.sh --harness openclaw --model-hub remote-url --model <name> \
+./install.sh --model-hub remote-url --model <name> \
   --model-config '{"url":"https://github.com/open-edge-platform/edge-ai-resources/raw/main/{name}.tar"}'
 ```
 

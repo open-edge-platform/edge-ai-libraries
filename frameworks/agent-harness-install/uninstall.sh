@@ -65,7 +65,7 @@ usage() {
     --delete-models     Delete exported models (default; retained for compatibility)
     --keep-models       Explicitly retain downloaded/exported models
     --keep-agent-data   Keep Hermes's ~/.hermes or dcode's ~/.deepagents data directory (sets KEEP_AGENT_DATA=1)
-    --harness <name>     Agent to remove (default: HARNESS_AGENT, else the agent recorded at install time, else openclaw)
+    --harness <name>     Agent to remove (default: HARNESS_AGENT, else the agent recorded at install time; with neither, no host agent is removed)
     --runtime <host|openshell>  Remove the complete installer-owned deployment and data
     --sandbox-only      Remove only --harness sandbox; preserve inference/models/OpenShell (requires --runtime openshell)
     --help, -h           Show this help message and exit
@@ -156,6 +156,11 @@ main() {
     esac
     shift
   done
+  # Without a recorded or selected agent, the hermes fallback must not delete an unrelated ~/.hermes.
+  local agent_known=1
+  if [[ -z "$agent" && -z "${HARNESS_AGENT:-}" && ! -f "$(harness_state_root)/installed-agent" ]]; then
+    agent_known=""
+  fi
   if [[ "${HARNESS_RUNTIME:-host}" == openshell && -z "$SANDBOX_ONLY" ]]; then
     agent="$(resolve_recorded_agent)"
   elif [[ -z "$agent" ]]; then
@@ -190,7 +195,9 @@ main() {
 
   local agent_desc
   agent_desc="the installed agent ('$(canonical_agent_name "$agent")')"
-  if [[ -z "$KEEP_AGENT_DATA" ]]; then
+  if [[ -z "$agent_known" ]]; then
+    agent_desc="no host agent (none was recorded or selected; pass --harness <name> to remove one)"
+  elif [[ -z "$KEEP_AGENT_DATA" ]]; then
     case "$(canonical_agent_name "$agent")" in
       hermes) agent_desc="${agent_desc}, including its ~/.hermes data (sessions/memories/skills)" ;;
       deepagents-code) agent_desc="${agent_desc}, including its ~/.deepagents data (sessions/config)" ;;
@@ -225,7 +232,9 @@ endpoint; this installer never started one)."
   fi
 
   # Only OpenClaw gets an installer-made shim; dcode and Hermes ship their own links.
-  if [[ "${HARNESS_RUNTIME:-host}" == host || -f "$(harness_state_root)/installed-agent" ]]; then
+  if [[ -z "$agent_known" ]]; then
+    info "Leaving host agent packages and data untouched (no agent was recorded or selected)."
+  elif [[ "${HARNESS_RUNTIME:-host}" == host || -f "$(harness_state_root)/installed-agent" ]]; then
     if [[ "$(canonical_agent_name "$agent")" == "openclaw" ]]; then
       remove_cli_shim "$(agent_cli_bin openclaw)"
     fi
