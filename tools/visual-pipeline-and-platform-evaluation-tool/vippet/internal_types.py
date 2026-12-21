@@ -1347,6 +1347,8 @@ class InternalSupportedModel:
             Hugging Face). ``None`` when not provided in the YAML.
         gated: Hugging Face gating mode (``"false"``, ``"auto"`` or
             ``"manual"``). ``None`` when unknown or not applicable.
+        license: SPDX-style license identifier of the model (e.g.
+            ``"AGPL-3.0"``). ``None`` when unknown.
     """
 
     name: str
@@ -1363,6 +1365,7 @@ class InternalSupportedModel:
     description: str | None = None
     link: str | None = None
     gated: str | None = None
+    license: str | None = None
 
 
 @dataclass
@@ -1385,6 +1388,8 @@ class InternalModelUploadSpec:
             kept only for logging.
         description: Optional human-readable explanation of what the
             model detects/classifies. ``None`` when not provided.
+        license: Optional license identifier of the uploaded model.
+            ``None`` when not provided.
     """
 
     model_name: str
@@ -1392,6 +1397,7 @@ class InternalModelUploadSpec:
     file_path: str
     original_filename: str
     description: str | None = None
+    license: str | None = None
 
 
 @dataclass
