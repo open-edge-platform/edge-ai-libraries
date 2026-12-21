@@ -27,29 +27,36 @@ This page lists each setting, its purpose, and its default value.
 | `StorageDir` | string | — | `~/.local/share/stream-manager` | Directory for the database and recordings. The service user must own the directory. Use mode `0700` to prevent group and other users from accessing it. |
 | `ConcurrentRecorders` | integer | count | `15` | Maximum number of recordings that can run at the same time. Must be between 1 and 1024. |
 | `RecordingStorageSize` | integer | GiB | `10` | Storage quota for recorded media and the frames and clips extracted from it. Must be between 5 and 102400 (5 GiB to 100 TiB). |
-| `RetentionDays` | integer | days | `0` | Days to keep a recording after it ends (0 to 30). `0` keeps finished recordings until manual deletion. Failed recordings expire after 7 days. |
-| `CleanupSchedule` | string | — | `""` | UTC schedule with 5 values (minute, hour, day of month, month, day of week). Leave empty to turn cleanup off. |
+| `RetentionDays` | integer | days | `0` | Days to keep a recording after it ends (0 to 30). `0` keeps finished recordings until manual deletion. See [Recording expiry](#recording-expiry). |
+
+### Recording expiry
+
+A recording expires `RetentionDays` days after it ends. Its frames and clips expire at the same time. Stream Manager deletes expired recordings, frames, and clips from the local file system. It does not delete recordings in cloud storage.
+
+After a recording expires, requests to `/retrieve` and `/media` return `404`. The `expiry_ts` field of the record shows the expiry time. It is `null` when the recording does not expire.
+
+A failed recording expires after `RetentionDays` days. If `RetentionDays` is `0`, a failed recording expires after 7 days.
+
+A change to `RetentionDays` applies only to new recordings after you restart Stream Manager.
+
+> [!CAUTION]
+> Keep the system clock accurate. A clock set ahead of the real time can delete recordings early.
 
 ### Storage quota
 
 Stream Manager counts the bytes of each recording and of its frames and clips.
 
-When the quota is full:
+When the storage quota is exhausted:
 
-- New recording, frame, and clip requests return `507` (`storage_full`). See [When storage is full](../cleanup.md#when-storage-is-full).
+- New recording, frame, and clip requests return `507` (`storage_full`). Delete old recordings with `DELETE /records/{id}` to free space.
 - A running recording with saved video stops early as `ready` and notes the quota limit in `error_detail`.
 - A running recording with no saved video stops as `failed`, and Stream Manager deletes its files.
 
-Stream Manager never deletes unexpired recordings to free space. Delete recordings
-manually or turn on automatic cleanup.
+Stream Manager does not delete unexpired recordings to free space.
 
 > [!NOTE]
 > The quota does not include the database file. A recording can go above the quota by
 > a small amount when FFmpeg finishes the file.
-
-### Recording cleanup
-
-See [Recording Cleanup](../cleanup.md) to set up automatic deletion.
 
 ## Example
 
@@ -60,8 +67,7 @@ See [Recording Cleanup](../cleanup.md) to set up automatic deletion.
   "StorageDir": "~/.local/share/stream-manager",
   "ConcurrentRecorders": 15,
   "RecordingStorageSize": 10,
-  "RetentionDays": 0,
-  "CleanupSchedule": ""
+  "RetentionDays": 0
 }
 ```
 

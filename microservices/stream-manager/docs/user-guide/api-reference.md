@@ -150,7 +150,7 @@ One record is one recording of one sensor.
 | `size_bytes` | integer, nullable | Size of the finished media; `null` until `ready`. |
 | `metadata` | object | Whatever metadata the caller supplied, or `{}` if none was. |
 | `creation_ts` | string (date-time) | Record creation time. |
-| `expiry_ts` | string (date-time), nullable | Time when the recording expires. Set when the recording ends, or `null` if it does not expire. See [Recording Cleanup](./cleanup.md). |
+| `expiry_ts` | string (date-time), nullable | Time when the recording expires. Set when the recording ends, or `null` if it does not expire. See [Recording expiry](./get-started/configuration.md#recording-expiry). |
 | `error_detail` | string, nullable | A short reason. It is present when `state` is `failed`. It is also present when `state` is `ready` and the storage quota stopped the recording early. |
 
 ```json
@@ -573,7 +573,7 @@ Content-Type: application/json
 | 404 | `stream_not_found` | Unknown stream. |
 | 409 | `history_unavailable` | Requested history unavailable, or the stream is not buffering with NTP-synced timestamps. |
 | 429 | `capacity_exhausted` | The number of active recordings is at the `ConcurrentRecorders` limit. The service does not create a record and does not queue the request. Send the request again when an active recording ends. |
-| 507 | `storage_full` | The recording storage quota is reached. See [When storage is full](cleanup.md#when-storage-is-full). |
+| 507 | `storage_full` | The recording storage quota is reached. Delete old recordings to free space. |
 
 ### Stop an open recording
 
@@ -883,7 +883,7 @@ X-Exact-Match: false
 | 406 | `not_acceptable` | Incompatible `Accept` header. |
 | 409 | `record_not_ready` | Record not ready. |
 | 429 | `capacity_exhausted` | Extraction capacity reached. |
-| 507 | `storage_full` | The recording storage quota is reached. See [When storage is full](cleanup.md#when-storage-is-full). |
+| 507 | `storage_full` | The recording storage quota is reached. Delete old recordings to free space. |
 | 503 | `storage_unavailable` | Extraction or storage failure. |
 
 ### Extract a clip
@@ -944,7 +944,7 @@ curl "http://localhost:8080/v1/retrieve/rec-2/clip?start_ts=2026-09-16T09:12:00.
 | 406 | `not_acceptable` | Incompatible `Accept` header. |
 | 409 | `record_not_ready` | Record not ready. |
 | 429 | `capacity_exhausted` | Extraction capacity reached. |
-| 507 | `storage_full` | The recording storage quota is reached. See [When storage is full](cleanup.md#when-storage-is-full). |
+| 507 | `storage_full` | The recording storage quota is reached. Delete old recordings to free space. |
 | 503 | `storage_unavailable` | Extraction or storage failure. |
 
 ### Get produced media
@@ -954,7 +954,7 @@ curl "http://localhost:8080/v1/retrieve/rec-2/clip?start_ts=2026-09-16T09:12:00.
 Serves the bytes of a frame or clip named by a `MediaResult`'s `url`. The file stays
 available until its recording expires or is deleted. Recording expiry and deletion
 remove its frames and clips. `expiry_ts` is `null` when the recording has no expiry.
-See [Recording Cleanup](./cleanup.md).
+See [Recording expiry](./get-started/configuration.md#recording-expiry).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -999,7 +999,7 @@ X-Content-Type-Options: nosniff
 | `not_ntp_synced` | 422 | The stream failed. The source did not give NTP-synced timestamps in the startup time, or the source sent no keyframe in that time. |
 | `capacity_exhausted` | 429 | Capacity limit reached for a stream, recording, or extraction. |
 | `internal_error` | 500 | An unexpected server-side failure. |
-| `storage_full` | 507 | The recording storage quota (`RecordingStorageSize`) is reached. See [When storage is full](cleanup.md#when-storage-is-full). |
+| `storage_full` | 507 | The recording storage quota (`RecordingStorageSize`) is reached. Delete old recordings to free space. |
 | `storage_unavailable` | 503 | Storage or media processing failed. |
 
 ## Open API
