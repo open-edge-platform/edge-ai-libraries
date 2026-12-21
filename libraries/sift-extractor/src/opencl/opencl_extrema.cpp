@@ -1341,8 +1341,10 @@ struct OpenCLDoGExtrema::Impl {
     Buffer counts, descriptor_points, descriptor_layout, descriptors, orientation_sources;
     Buffer unique_records, unique_groups, unique_records_alt, unique_groups_alt;
     Buffer group_counts, group_cursors, source_indices, host_sigmas, level_meta;
+    Buffer append_counter;
     size_t descriptor_capacity = 0;
     size_t unique_record_count = 0;
+    size_t append_capacity = 0;
     bool resident_orientation_points = false;
     bool identity_sources = false;
     cl_event event = nullptr;
@@ -1352,7 +1354,8 @@ struct OpenCLDoGExtrema::Impl {
       for (auto *buffer : {&magnitude, &orientation, &points, &output, &layout, &gradient_layout,
                &counts, &descriptor_points, &descriptor_layout, &descriptors, &orientation_sources,
                &unique_records, &unique_groups, &unique_records_alt, &unique_groups_alt,
-               &group_counts, &group_cursors, &source_indices, &host_sigmas, &level_meta})
+               &group_counts, &group_cursors, &source_indices, &host_sigmas, &level_meta,
+               &append_counter})
         if (buffer->memory) clReleaseMemObject(buffer->memory);
       if (event) clReleaseEvent(event);
       if (descriptor_event) clReleaseEvent(descriptor_event);
@@ -1489,9 +1492,11 @@ struct OpenCLDoGExtrema::Impl {
   // keypoint rebuild; identity gather reads x/y/sigma from device records.
   // level_meta[2] is float offset into the packed LowPass parent (filled by
   // bind_cudasift_lowpass_offsets); gradient planes are not allocated.
+  // All octave bases are marked occupied so shared-append detect (no per-octave
+  // counts) still resolves layout for every group id.
   FeatureDispatch build_cudasift_octave_dispatch(
       const std::vector<GaussianLevel> &gaussian, int intervals, int octave_count,
-      const std::vector<cl_uint> &octave_unique_counts, size_t total_unique) {
+      size_t total_unique) {
     FeatureDispatch dispatch;
     dispatch.identity_sources = true;
     dispatch.ordered_points.resize(total_unique);
@@ -1505,9 +1510,6 @@ struct OpenCLDoGExtrema::Impl {
     dispatch.gradient_count = 0;
     const int levels_per_octave = intervals + 3;
     for (int octave = 0; octave < octave_count; ++octave) {
-      if (octave >= static_cast<int>(octave_unique_counts.size()) ||
-          octave_unique_counts[static_cast<size_t>(octave)] == 0)
-        continue;
       const size_t group = static_cast<size_t>(octave) * static_cast<size_t>(levels_per_octave);
       if (group >= gaussian.size()) continue;
       dispatch.occupied[group] = 1;
@@ -1525,6 +1527,7 @@ struct OpenCLDoGExtrema::Impl {
         dispatch.level_meta[scale_group * 3 + 2] = 0;
       }
     }
+    if (total_unique == 0) dispatch.feature_groups = 0;
     return dispatch;
   }
 
@@ -1943,9 +1946,15 @@ struct OpenCLDoGExtrema::Impl {
                                   dispatch.host_sigmas.size() * sizeof(float));
     cl_mem level_meta = ensure_buffer(scratch.level_meta, CL_MEM_READ_ONLY,
                                       dispatch.level_meta.size() * sizeof(int));
-    check_opencl(clEnqueueWriteBuffer(queue, sigmas, CL_FALSE, 0,
-      dispatch.host_sigmas.size() * sizeof(float), dispatch.host_sigmas.data(), 0, nullptr, nullptr),
-      "resident host sigma upload");
+    // Identity/CudaSift path stores octave_sigma in records[5]; skip zero sigma upload.
+    const bool skip_sigma_upload =
+        dispatch.identity_sources &&
+        std::all_of(dispatch.host_sigmas.begin(), dispatch.host_sigmas.end(),
+                    [](float value) { return value == 0.0f; });
+    if (!skip_sigma_upload)
+      check_opencl(clEnqueueWriteBuffer(queue, sigmas, CL_FALSE, 0,
+        dispatch.host_sigmas.size() * sizeof(float), dispatch.host_sigmas.data(), 0, nullptr, nullptr),
+        "resident host sigma upload");
     check_opencl(clEnqueueWriteBuffer(queue, level_meta, CL_FALSE, 0,
       dispatch.level_meta.size() * sizeof(int), dispatch.level_meta.data(), 0, nullptr, nullptr),
       "resident level meta upload");
@@ -2724,7 +2733,8 @@ struct OpenCLDoGExtrema::Impl {
                            float threshold, float edge_limit,
                            const cl_mem *device_levels, DetectionScratch *scratch,
                            bool grow_phase, int intervals, int octave,
-                           float base_sigma) {
+                           float base_sigma, FeatureScratch *shared = nullptr,
+                           bool clear_counter = true) {
     if (!scratch)
       throw std::logic_error("Fused detect requires detection scratch");
     if (!grow_phase) {
@@ -2763,26 +2773,40 @@ struct OpenCLDoGExtrema::Impl {
     }
     cl_mem volume = resolve_dog_volume(levels, scale_count, device_levels, scratch);
     // Caller bumps capacity before grow_phase=true; always re-run that phase.
-    if (!grow_phase) {
-      const size_t estimate = std::max<size_t>(
-          1024, static_cast<size_t>(width) * static_cast<size_t>(height) / 50u);
-      if (scratch->candidate_capacity < estimate)
-        scratch->candidate_capacity = estimate;
-    } else if (scratch->candidate_count >
-               static_cast<cl_uint>(std::numeric_limits<int>::max()) / 8) {
-      throw std::overflow_error("Too many fused candidates");
+    if (!shared) {
+      if (!grow_phase) {
+        const size_t estimate = std::max<size_t>(
+            1024, static_cast<size_t>(width) * static_cast<size_t>(height) / 50u);
+        if (scratch->candidate_capacity < estimate)
+          scratch->candidate_capacity = estimate;
+      } else if (scratch->candidate_count >
+                 static_cast<cl_uint>(std::numeric_limits<int>::max()) / 8) {
+        throw std::overflow_error("Too many fused candidates");
+      }
+    } else if (shared->append_capacity == 0) {
+      throw std::logic_error("Shared fused detect requires append capacity");
     }
-    const int capacity = static_cast<int>(scratch->candidate_capacity);
-    cl_mem records = ensure_buffer(scratch->records, CL_MEM_READ_WRITE,
-                                   scratch->candidate_capacity * 8 * sizeof(float));
-    cl_mem groups = ensure_buffer(scratch->groups, CL_MEM_READ_WRITE,
-                                  scratch->candidate_capacity * sizeof(cl_int));
-    cl_mem counter = ensure_buffer(scratch->fused_counter, CL_MEM_READ_WRITE,
-                                   sizeof(cl_uint));
-    const cl_uint zero = 0;
-    check_opencl(clEnqueueFillBuffer(queue, counter, &zero, sizeof(zero), 0,
-                                     sizeof(cl_uint), 0, nullptr, nullptr),
-                 "fused counter clear");
+    const int capacity = static_cast<int>(
+        shared ? shared->append_capacity : scratch->candidate_capacity);
+    cl_mem records =
+        shared ? ensure_buffer(shared->unique_records, CL_MEM_READ_WRITE,
+                               shared->append_capacity * 8 * sizeof(float))
+               : ensure_buffer(scratch->records, CL_MEM_READ_WRITE,
+                               scratch->candidate_capacity * 8 * sizeof(float));
+    cl_mem groups =
+        shared ? ensure_buffer(shared->unique_groups, CL_MEM_READ_WRITE,
+                               shared->append_capacity * sizeof(cl_int))
+               : ensure_buffer(scratch->groups, CL_MEM_READ_WRITE,
+                               scratch->candidate_capacity * sizeof(cl_int));
+    cl_mem counter =
+        shared ? ensure_buffer(shared->append_counter, CL_MEM_READ_WRITE, sizeof(cl_uint))
+               : ensure_buffer(scratch->fused_counter, CL_MEM_READ_WRITE, sizeof(cl_uint));
+    if (clear_counter) {
+      const cl_uint zero = 0;
+      check_opencl(clEnqueueFillBuffer(queue, counter, &zero, sizeof(zero), 0,
+                                       sizeof(cl_uint), 0, nullptr, nullptr),
+                   "fused counter clear");
+    }
     check_opencl(clSetKernelArg(fused_find_refine_kernel, 0, sizeof(volume), &volume),
                  "fused dog");
     check_opencl(clSetKernelArg(fused_find_refine_kernel, 1, sizeof(records), &records),
@@ -2851,6 +2875,10 @@ struct OpenCLDoGExtrema::Impl {
     if (scratch->count_event) {
       clReleaseEvent(scratch->count_event);
       scratch->count_event = nullptr;
+    }
+    if (shared) {
+      // Shared append: caller waits on refine_event and reads append_counter once.
+      return;
     }
     // Grow-phase count is needed before unique; block so candidate_count is final.
     check_opencl(clEnqueueReadBuffer(queue, counter, grow_phase ? CL_TRUE : CL_FALSE, 0,
@@ -3621,94 +3649,130 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     throw std::invalid_argument("DoG pyramid does not match extractor configuration");
   if (impl_->detection_scratch.size() < static_cast<size_t>(octave_count))
     impl_->detection_scratch.resize(octave_count);
+  if (impl_->feature_scratch.empty())
+    impl_->feature_scratch.push_back(std::make_unique<Impl::FeatureScratch>());
+  auto *feature_scratch = impl_->feature_scratch.front().get();
   try {
-    for (int phase = 0; phase < 2; ++phase) {
-      std::vector<cl_event> waits;
-      waits.reserve(static_cast<size_t>(octave_count));
+    if (cudasift_scale_space) {
+      // Shared atomic append across octaves: one counter clear, no concat copies.
+      size_t append_capacity = 0;
       for (int octave = 0; octave < octave_count; ++octave) {
-        auto &scratch = impl_->detection_scratch[octave];
-        if (!scratch) scratch = std::make_unique<Impl::DetectionScratch>();
-        if (phase == 1) {
-          if (scratch->candidate_count <= scratch->candidate_capacity) continue;
-          if (scratch->candidate_count > static_cast<size_t>(std::numeric_limits<int>::max()) / 6)
-            throw std::overflow_error("Too many refined candidates");
-          scratch->candidate_capacity = scratch->candidate_count;
-        }
         const size_t offset = static_cast<size_t>(octave) * levels_per_octave;
-        if (cudasift_scale_space) {
+        const int w = differences[offset].width;
+        const int h = differences[offset].height;
+        append_capacity += std::max<size_t>(
+            1024, static_cast<size_t>(w) * static_cast<size_t>(h) / 50u);
+      }
+      for (int attempt = 0; attempt < 2; ++attempt) {
+        feature_scratch->append_capacity = append_capacity;
+        feature_scratch->unique_record_count = 0;
+        feature_scratch->identity_sources = true;
+        for (int octave = 0; octave < octave_count; ++octave) {
+          auto &scratch = impl_->detection_scratch[octave];
+          if (!scratch) scratch = std::make_unique<Impl::DetectionScratch>();
+          const size_t offset = static_cast<size_t>(octave) * levels_per_octave;
           impl_->detect_refine_fused(
               differences.data() + offset, static_cast<int>(levels_per_octave),
               contrast_threshold, edge_limit,
               levels.device_differences.data() + offset, scratch.get(),
-              /*grow_phase=*/phase == 1, intervals, octave, base_sigma);
-        } else {
+              /*grow_phase=*/false, intervals, octave, base_sigma, feature_scratch,
+              /*clear_counter=*/octave == 0);
+        }
+        std::vector<cl_event> refine_waits;
+        refine_waits.reserve(static_cast<size_t>(octave_count));
+        for (int octave = 0; octave < octave_count; ++octave) {
+          auto *scratch = impl_->detection_scratch[octave].get();
+          if (scratch && scratch->refine_event)
+            refine_waits.push_back(scratch->refine_event);
+        }
+        cl_uint total = 0;
+        if (!refine_waits.empty()) {
+          check_opencl(
+              clEnqueueReadBuffer(impl_->queue, feature_scratch->append_counter.memory,
+                                  CL_TRUE, 0, sizeof(total), &total,
+                                  static_cast<cl_uint>(refine_waits.size()),
+                                  refine_waits.data(), nullptr),
+              "shared fused count readback");
+        }
+        if (total > append_capacity) {
+          if (attempt == 1)
+            throw std::overflow_error("Shared fused detect exceeded capacity");
+          append_capacity = total;
+          continue;
+        }
+        feature_scratch->unique_record_count = total;
+        break;
+      }
+    } else {
+      for (int phase = 0; phase < 2; ++phase) {
+        std::vector<cl_event> waits;
+        waits.reserve(static_cast<size_t>(octave_count));
+        for (int octave = 0; octave < octave_count; ++octave) {
+          auto &scratch = impl_->detection_scratch[octave];
+          if (!scratch) scratch = std::make_unique<Impl::DetectionScratch>();
+          if (phase == 1) {
+            if (scratch->candidate_count <= scratch->candidate_capacity) continue;
+            if (scratch->candidate_count >
+                static_cast<size_t>(std::numeric_limits<int>::max()) / 6)
+              throw std::overflow_error("Too many refined candidates");
+            scratch->candidate_capacity = scratch->candidate_count;
+          }
+          const size_t offset = static_cast<size_t>(octave) * levels_per_octave;
           impl_->detect_refine(differences.data() + offset,
             static_cast<int>(levels_per_octave), contrast_threshold, edge_limit,
             levels.device_differences.data() + offset, scratch.get(), phase == 1, false);
+          if (phase == 0) {
+            if (scratch->count_event) waits.push_back(scratch->count_event);
+          } else {
+            if (scratch->refine_event) waits.push_back(scratch->refine_event);
+            else if (scratch->events[3]) waits.push_back(scratch->events[3]);
+          }
         }
-        if (phase == 0) {
-          if (scratch->count_event) waits.push_back(scratch->count_event);
-        } else {
-          if (scratch->refine_event) waits.push_back(scratch->refine_event);
-          else if (scratch->events[3]) waits.push_back(scratch->events[3]);
-        }
+        if (!waits.empty())
+          check_opencl(clWaitForEvents(static_cast<cl_uint>(waits.size()), waits.data()),
+                       "extract detection phase completion");
       }
-      // Wait only on count/refine events instead of flushing the whole queue.
-      if (!waits.empty())
-        check_opencl(clWaitForEvents(static_cast<cl_uint>(waits.size()), waits.data()),
-                     "extract detection phase completion");
-    }
-    // Always wait for the last refine launch (phase 0 always refines; phase 1 may skip).
-    {
-      std::vector<cl_event> refine_waits;
-      refine_waits.reserve(static_cast<size_t>(octave_count));
+      {
+        std::vector<cl_event> refine_waits;
+        refine_waits.reserve(static_cast<size_t>(octave_count));
+        for (int octave = 0; octave < octave_count; ++octave) {
+          auto *scratch = impl_->detection_scratch[octave].get();
+          if (!scratch) continue;
+          if (scratch->refine_event) refine_waits.push_back(scratch->refine_event);
+          else if (scratch->events[3]) refine_waits.push_back(scratch->events[3]);
+        }
+        if (!refine_waits.empty())
+          check_opencl(clWaitForEvents(static_cast<cl_uint>(refine_waits.size()),
+                                       refine_waits.data()),
+                       "extract detection refine completion");
+      }
+      for (int octave = 0; octave < octave_count; ++octave)
+        impl_->emit_unique_feature_records(*impl_->detection_scratch[octave], intervals,
+                                           octave, base_sigma);
+      std::vector<cl_event> scatter_waits;
+      scatter_waits.reserve(static_cast<size_t>(octave_count));
       for (int octave = 0; octave < octave_count; ++octave) {
         auto *scratch = impl_->detection_scratch[octave].get();
-        if (!scratch) continue;
-        if (scratch->refine_event) refine_waits.push_back(scratch->refine_event);
-        else if (scratch->events[3]) refine_waits.push_back(scratch->events[3]);
+        if (scratch && scratch->scatter_event) scatter_waits.push_back(scratch->scatter_event);
       }
-      if (!refine_waits.empty())
-        check_opencl(clWaitForEvents(static_cast<cl_uint>(refine_waits.size()), refine_waits.data()),
-                     "extract detection refine completion");
+      if (!scatter_waits.empty())
+        check_opencl(clWaitForEvents(static_cast<cl_uint>(scatter_waits.size()),
+                                     scatter_waits.data()),
+                     "extract unique scatter completion");
     }
-    for (int octave = 0; octave < octave_count; ++octave) {
-      if (cudasift_scale_space)
-        impl_->emit_direct_feature_records(*impl_->detection_scratch[octave], intervals, octave,
-                                           base_sigma);
-      else
-        impl_->emit_unique_feature_records(*impl_->detection_scratch[octave], intervals, octave,
-                                           base_sigma);
-    }
-    std::vector<cl_event> scatter_waits;
-    scatter_waits.reserve(static_cast<size_t>(octave_count));
-    for (int octave = 0; octave < octave_count; ++octave) {
-      auto *scratch = impl_->detection_scratch[octave].get();
-      if (scratch && scratch->scatter_event) scatter_waits.push_back(scratch->scatter_event);
-    }
-    if (!scatter_waits.empty())
-      check_opencl(clWaitForEvents(static_cast<cl_uint>(scatter_waits.size()), scatter_waits.data()),
-                   "extract unique scatter completion");
     impl_->report_fused_detection_profile(octave_count);
   } catch (...) {
     clFinish(impl_->queue);
     throw;
   }
+  const auto detect_done = std::chrono::steady_clock::now();
   std::vector<Impl::DetectionScratch*> octave_scratch(static_cast<size_t>(octave_count));
-  std::vector<cl_uint> octave_unique_counts(static_cast<size_t>(octave_count));
-  for (int octave = 0; octave < octave_count; ++octave) {
+  for (int octave = 0; octave < octave_count; ++octave)
     octave_scratch[octave] = impl_->detection_scratch[octave].get();
-    octave_unique_counts[octave] = octave_scratch[octave]->unique_count;
-  }
-  if (impl_->feature_scratch.empty())
-    impl_->feature_scratch.push_back(std::make_unique<Impl::FeatureScratch>());
-  auto *feature_scratch = impl_->feature_scratch.front().get();
-  // Device-side concat, then one host materialization. Response cap + stable
-  // group reorder stay on-device only when max_features > 0 (identity gather).
-  // Uncapped ladder path skips the single-WI reorder — it was a net loss vs
-  // host bucket + source-index upload.
-  impl_->concatenate_unique_records(*feature_scratch, octave_scratch);
   const bool device_ordered = max_features > 0;
+  if (!cudasift_scale_space)
+    impl_->concatenate_unique_records(*feature_scratch, octave_scratch);
+  const auto concat_done = std::chrono::steady_clock::now();
   if (device_ordered) {
     const int level_count = static_cast<int>(gaussian.size());
     impl_->device_cap_and_group_order(*feature_scratch, level_count, max_features);
@@ -3716,14 +3780,16 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
   Impl::FeatureDispatch dispatch;
   cl_mem cudasift_lowpass = nullptr;
   if (cudasift_scale_space && !device_ordered) {
-    size_t total_unique = 0;
-    for (cl_uint count : octave_unique_counts) total_unique += count;
+    const size_t total_unique = feature_scratch->unique_record_count;
     dispatch = impl_->build_cudasift_octave_dispatch(
-        gaussian, intervals, octave_count, octave_unique_counts, total_unique);
+        gaussian, intervals, octave_count, total_unique);
     if (total_unique > 0)
       cudasift_lowpass = impl_->bind_cudasift_lowpass_offsets(
           dispatch, levels.device_gaussian, intervals);
   } else {
+    if (cudasift_scale_space) {
+      // Cap path still needs host materialization from shared records.
+    }
     std::vector<float> concatenated_records;
     std::vector<int> concatenated_groups;
     impl_->materialize_concatenated_unique_host(*feature_scratch, concatenated_records,
@@ -3737,6 +3803,16 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
         /*share_octave_gradients=*/cudasift_scale_space);
   }
   const auto detector_end = std::chrono::steady_clock::now();
+  if (impl_->profile_features) {
+    const auto ms = [](auto a, auto b) {
+      return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    std::fprintf(stderr,
+                 "OPENCL_DETECTION_HOST_PROFILE detect_wait_ms=%.3f concat_ms=%.3f "
+                 "dispatch_ms=%.3f\n",
+                 ms(difference_end, detect_done), ms(detect_done, concat_done),
+                 ms(concat_done, detector_end));
+  }
   std::vector<SiftFeature> result;
   double orientation_ms = 0.0;
   double descriptor_ms = 0.0;
