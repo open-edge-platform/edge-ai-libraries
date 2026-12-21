@@ -151,7 +151,7 @@ policy authoring is required, but the prerequisites above still apply.
 - **Model and configuration:** Fresh managed OpenShell deployments default to
   `OpenVINO/Qwen3.5-9B-int8-ov` with the default `openvino` model hub only when
   no explicit or reusable selection exists. Saved selections and explicit model,
-  hub, and exporter choices take precedence. OpenClaw and Hermes receive the supported
+  hub choices take precedence. OpenClaw and Hermes receive the supported
   [Qwen tuning defaults](#qwen-local-model-defaults); Deep Agents Code receives
   provider/model configuration, not those same tuning settings.
 
@@ -274,11 +274,11 @@ For Deep Agents Code, use:
 
 Run one command to install one agent, or multiple commands to create separate sandboxes
 against the same shared model. The default is the **9B** model in the Qwen3.5
-family, not a 3.5B model. Explicit `--model`, exporter, and hub choices remain
+family, not a 3.5B model. Explicit `--model` and hub choices remain
 supported; host-mode model selection is unchanged.
 
-The default model's preconverted OpenVINO weights are downloaded using the
-existing `hf-snapshot` exporter. Its repository has no OVMS graph, so the pinned
+The default model's preconverted OpenVINO weights are downloaded by the
+Model Download service (`huggingface` hub). Its repository has no OVMS graph, so the pinned
 serving image generates `graph.pbtxt` using `--configure --task text_generation`
 before registration. Once the serving image is available, this metadata-only
 container step needs no network/GPU access and does not reconvert weights.
@@ -402,12 +402,12 @@ sandboxes must be recreated with the new policy after backing up needed data.
 ## Model Lifecycle and Repeated Installs
 
 Repeated installs without `--model` reuse the saved shared model and preserve
-sandbox data. The full source ID, hub, exporter, revision, and conversion options
+sandbox data. The full source ID, hub, revision, and conversion options
 are saved in `~/.agent-harness-install/openshell-model-source.json`; the served ID
 is also recorded in `openshell-model`. Older installations fall back to their
 shared selection, agent profile, or OVMS registry before the fresh-install default.
 
-An explicit new `--model` checks the normal exporter cache, downloads/converts
+An explicit new `--model` checks the local model cache, downloads/converts
 when needed, reconfigures OVMS/IR, and synchronizes all installed sandbox agents.
 Changing shared inference can interrupt active turns: finish those turns first.
 The installer preserves sandbox identities, gateway tokens, history, and workspace.
@@ -476,7 +476,9 @@ The 0.5B quickstart model is not a validated multi-step tool-use baseline.
 | OpenClaw SQLite temporary-storage errors | Current startup exports a private mode-700 `SQLITE_TMPDIR` before any Node process; older images need the updated startup |
 | Installation reports a pending model transition | Rerun without `--model` to resume before selecting a different model |
 
-Offline regression tests: `bash test/openshell-test.sh`. Agent-image build and
+Offline regression tests: `bash test/openshell-test.sh`, plus the
+`managed-inference-test.sh`, `model-lifecycle-test.sh` and
+`model-defaults-test.mjs` suites in the same directory. Agent-image build and
 real sandbox tests require Docker, the pinned gateway, and a running shared IR.
 See [OpenShell quality gates](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/test/README.md)
 for automated test cases, Test Anything Protocol (TAP) reports, opt-in lifecycle

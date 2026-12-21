@@ -130,7 +130,7 @@ lifecycle acceptance. Its result is reported separately from the required static
 
 ### Installer runtime regression
 
-The offline job runs `bash test/installer-runtime-test.sh`. Its 38 cases
+The offline job runs `bash test/installer-runtime-test.sh`. Its 43 cases
 execute production functions with disposable HOME/TMPDIR directories, a local
 Git fixture and command doubles. It never invokes real Docker, sudo, OpenShell,
 downloads or agent installation.
@@ -140,6 +140,9 @@ downloads or agent installation.
 | Bootstrap cleanup | Real standalone bootstrap with a local repository; temporary clone removed on payload success and failure; failure status retained |
 | Deferred shell expansion | Generated Bash profile expands the new shell's PATH, not the writer's; repeated setup is idempotent |
 | Runtime sourcing | Real Bash sources a disposable nvm fixture; absent nvm is tolerated |
+| Docker distro detection | Fixture os-release files select Docker's apt repo for Ubuntu, Debian and Ubuntu derivatives only |
+| Removed settings and unsupported shells | Removed variables and a login shell other than bash/zsh/sh/dash produce a warning |
+| Bootstrap default payload | A monorepo-style local repository is found without `HARNESS_INSTALL_SUBDIR`; an escaping subdirectory is rejected |
 | Fail-closed guards | Both IR/OVMS launch functions reject failed and empty address resolution before Docker launch and forward a valid loopback binding; both OpenShell guards reject nonnumeric, leading-zero and out-of-range ports without arithmetic diagnostics and accept canonical decimal ports 1–65535 |
 | Configuration publication | Real Node config generation plus injected generation and rename failures for add/remove; errors propagate, original config survives, temporary files are removed |
 | Optional npm query | Missing/failed version queries use the fallback; a valid version enables the required install flag; installation is a command double |
@@ -149,12 +152,11 @@ downloads or agent installation.
 These complement existing startup/lifecycle tests: Hermes staging cases here
 check parent-environment isolation and injected failure, whereas the startup
 suite checks publication order, permissions and native configuration preservation.
-No duplicate suite invocation is added to the all-in-one OpenShell command.
 CI records this suite in `runtime.tap` and includes its outcome and counts in
 the offline summary and uploaded reports.
 
 These are fixture-based behavior tests, not live deployment acceptance.
-Fish/csh profile output, real distro metadata, the upstream nvm
+Real distro metadata, the upstream nvm
 implementation, Hermes's real bundled Python/YAML runtime, network access and
 Docker/OpenShell lifecycle require their matching environment/integration checks.
 Do not treat fixture-based success as live deployment acceptance.
@@ -175,9 +177,9 @@ set -o pipefail
 bash test/openshell-test.sh | tee openshell-offline.tap
 ```
 
-The command above retains the all-in-one local behavior. In CI, named steps
-run each suite once: the core suite uses `HARNESS_TEST_SKIP_NESTED=1` (77 direct
-cases), followed by managed inference (33), lifecycle/CLI (40), telemetry (63
+The command above runs only the core suite. In CI, named steps run each suite
+once: the core suite (77 cases), followed by managed inference (34),
+lifecycle/CLI (41), telemetry (62
 unit cases plus 9 CLI entry-point cases in a separate step), and model
 defaults (7 executed offline cases; two explicit Hermes image-required skips). A separate
 TAP-reporting regression step validates the reporting helper itself.
@@ -201,7 +203,7 @@ reported separately and are not counted as test cases.
 | Model discovery | Exact served model accepted; unserved model, HTTP error and malformed JSON rejected |
 | Deep Agents Code inference diagnostics | A failed native inference command retains its captured output and original exit status while onboarding still fails |
 | Deep Agents Code transport compatibility | New dcode sandboxes select LangGraph's Python in-memory fallback and native IPv6 loopback; other agents do not receive these settings |
-| Managed inference | OpenShell Qwen3.5 default and snapshot exporter, native OVMS graph generation, host compatibility, explicit overrides, persisted selection, fresh-only provisioning, partial deployment refusal, managed OVMS readiness/network/publication, both proxy bypass variables |
+| Managed inference | OpenShell Qwen3.5 default, Model Download of the Qwen snapshot, native OVMS graph generation, host compatibility, explicit overrides, persisted selection, fresh-only provisioning, partial deployment refusal, managed OVMS readiness/network/publication, both proxy bypass variables |
 | Model lifecycle | Source/export option roundtrip, coordinated two-agent switch, original environment overridden after restart, token/history preservation, pending-switch retry and conflict rejection, legacy-image preflight, full/scoped uninstall and OpenShell package ownership safeguards |
 | Local-model defaults | Exact Qwen context/output/thinking/sampling/prompt settings, idempotence, explicit overrides and later edits, selection-only isolation, removal on model switch, non-Qwen preservation |
 | Telemetry (`observability`) | Argument validation, Router `memory`/`file` switching that rewrites only the telemetry block and survives config regeneration, group-writable (not world-writable) telemetry file with rootless-Docker fallback, rotation and `--clean` without following symlinks, Hermes plugin install/enable/disable with marker-gated config, OpenClaw plugin install/re-enable/disable and foreign-exporter refusal, OTLP receiver span decoding/filtering/content modes, managed Jaeger lifecycle (ownership label, loopback-only reuse) and kept-Jaeger handling, disable failure when the plugin cannot be disabled, combined-target preflight and rollback, content-capture warnings, deployment-lock dispatch |
@@ -353,7 +355,7 @@ permissions. Checkout credentials are not persisted. It does not create PRs,
 change the integrated OpenShell pin or modify branch protection.
 
 The offline job runs shell syntax checks, installer/runtime regressions, the
-all-in-one OpenShell regressions and hosted-report/TAP parser tests. The live
+OpenShell regressions and hosted-report/TAP parser tests. The live
 job only starts after those checks pass. On a fresh disposable VM it:
 
 1. Verifies Docker, passwordless sudo and at least 12 GiB free disk, starts the

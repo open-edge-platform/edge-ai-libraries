@@ -134,6 +134,9 @@ execute live integration.
    ```bash
    set -o pipefail
    bash test/openshell-test.sh | tee openshell-offline.tap
+   bash test/managed-inference-test.sh | tee managed-inference.tap
+   bash test/model-lifecycle-test.sh | tee model-lifecycle.tap
+   node --test --test-reporter=tap test/model-defaults-test.mjs | tee model-defaults.tap
    ```
 
 3. Confirm that the prepared inference deployment serves the required exact

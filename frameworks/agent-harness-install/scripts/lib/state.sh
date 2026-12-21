@@ -12,14 +12,6 @@ case "$HARNESS_STATE_DIRNAME" in
   . | .. | */* | *[[:cntrl:]]*)
     error "HARNESS_STATE_DIRNAME must be a single directory name, not '.', '..' or a path: '${HARNESS_STATE_DIRNAME}'" ;;
 esac
-# Host/IP advertised in printed endpoint URLs (OVMS, the Inference Router), and the default address Docker binds published ports to (see
-# resolve_bind_host). Defaults to loopback, so nothing is exposed beyond this
-# host unless the operator opts in. Captured before
-# defaulting so resolve_advertised_host can tell "caller set it explicitly
-# (even to 127.0.0.1)" apart from "never set" and let the former win over a
-# persisted choice from a previous interactive prompt.
-HARNESS_ADVERTISED_HOST_WAS_SET="${HARNESS_ADVERTISED_HOST+1}"
-HARNESS_ADVERTISED_HOST="${HARNESS_ADVERTISED_HOST:-127.0.0.1}"
 
 harness_state_root() {
   printf '%s/%s' "$HOME" "$HARNESS_STATE_DIRNAME"
@@ -62,7 +54,7 @@ ensure_state_dir() {
 assert_owned_by_current_user() {
   local target="$1" owner
   [[ -e "$target" || -L "$target" ]] || return 0
-  owner="$(stat -c '%u' "$target" 2>/dev/null || stat -f '%u' "$target" 2>/dev/null || true)"
+  owner="$(stat -c '%u' "$target" 2>/dev/null || true)"
   [[ -n "$owner" && "$owner" == "$(id -u)" ]] \
     || error "Refusing to trust ${target}: not owned by the current user."
 }
@@ -133,56 +125,79 @@ atomic_write_file() {
   assert_owned_by_current_user "$path"
 }
 
-harness_advertised_host_file() {
-  printf '%s/advertised-host' "$(ensure_state_dir)"
+# tty_available -- true when stdin is a terminal or /dev/tty can be opened
+# (installer piped from curl).
+tty_available() {
+  [[ -t 0 ]] && return 0
+  local fd
+  { exec {fd}</dev/tty; } 2>/dev/null || return 1
+  exec {fd}<&-
 }
 
-# resolve_advertised_host — an explicit HARNESS_ADVERTISED_HOST env var
-# always wins (even if explicitly set to 127.0.0.1); otherwise falls back to
-# a host previously chosen at the install prompt (persist_advertised_host),
-# then loopback. Deliberately does not create the state dir on a pure read —
-# callers like print_status are documented read-only and must not create
-# ~/.agent-harness-install as a side effect of just checking status.
-resolve_advertised_host() {
-  local file
-  if [[ -n "$HARNESS_ADVERTISED_HOST_WAS_SET" || "$HARNESS_ADVERTISED_HOST" != "127.0.0.1" ]]; then
-    printf '%s' "$HARNESS_ADVERTISED_HOST"
-    return 0
-  fi
-  file="$(harness_state_root)/advertised-host"
-  if [[ -f "$file" ]]; then
-    assert_state_path_safe "$file"
-    assert_owned_by_current_user "$file"
-    tr -d '[:space:]' <"$file"
-    return 0
-  fi
-  printf '127.0.0.1'
-}
-
-# resolve_bind_host — the address docker -p binds to. Defaults to whatever
-# resolve_advertised_host resolves to (so the common "advertise my LAN IP"
-# prompt flow keeps working end-to-end), but HARNESS_BIND_HOST overrides it
-# independently for operators who want a display-only advertised host (a
-# hostname, or a NAT/public IP) that Docker itself can't bind to directly.
-resolve_bind_host() {
-  if [[ -n "${HARNESS_BIND_HOST:-}" ]]; then
-    printf '%s' "$HARNESS_BIND_HOST"
+# prompt_tty PROMPT VAR -- prints PROMPT and reads one line into VAR from stdin
+# or /dev/tty (empty on EOF). Returns 1, leaving VAR alone, when neither is a terminal.
+prompt_tty() {
+  local _prompt_text="$1" _prompt_reply="" _prompt_fd
+  local -n _prompt_out="$2"
+  if [[ -t 0 ]]; then
+    printf '%s' "$_prompt_text"
+    IFS= read -r _prompt_reply || _prompt_reply=""
+  elif { exec {_prompt_fd}</dev/tty; } 2>/dev/null; then
+    printf '%s' "$_prompt_text"
+    IFS= read -r _prompt_reply <&"$_prompt_fd" || _prompt_reply=""
+    exec {_prompt_fd}<&-
   else
-    resolve_advertised_host
+    return 1
   fi
+  _prompt_out="$_prompt_reply"
 }
 
-# resolve_probe_host — address for host-side health checks of published ports.
-# A port published on a specific IP is not reachable via 127.0.0.1.
+# valid_port VALUE -- a canonical decimal port from 1 to 65535 (no sign, no leading zeros).
+valid_port() {
+  [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 ))
+}
+
+# wait_for_http_ok URL FAILURE STILL -- polls URL every 2s for up to 60s and
+# returns 0 once it answers (or at once without curl). Otherwise warns
+# "<FAILURE> within 60s ... it may still be <STILL>" and returns 1; callers
+# treat that as non-fatal.
+wait_for_http_ok() {
+  local url="$1" failure="$2" still="$3" _
+  command_exists curl || return 0
+  for _ in $(seq 1 30); do
+    curl -sf "$url" >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  warn "${failure} within 60s (checked
+${url}); it may still be ${still}. Retry if the next step fails."
+  return 1
+}
+
+# resolve_bind_host — the address docker -p binds to (loopback unless
+# HARNESS_BIND_HOST / --bind-host says otherwise; neither service authenticates).
+resolve_bind_host() {
+  printf '%s' "${HARNESS_BIND_HOST:-127.0.0.1}"
+}
+
+# resolve_probe_host — address for host-side health checks and printed endpoint
+# URLs. A port published on a specific IP is not reachable via 127.0.0.1.
 resolve_probe_host() {
   local host
   host="$(resolve_bind_host)" || return 1
   case "$host" in
-    "" | 0.0.0.0 | "::" | "[::]") printf '127.0.0.1' ;;
+    "" | 0.0.0.0 | "[::]") printf '127.0.0.1' ;;
     *) printf '%s' "$host" ;;
   esac
 }
 
-persist_advertised_host() {
-  atomic_write_file "$(harness_advertised_host_file)" "$1"
+# is_valid_bind_host <address> — IPv4 (octets 0-255, no leading zeros) or bracketed IPv6.
+is_valid_bind_host() {
+  local octet
+  if [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+    for octet in "${BASH_REMATCH[@]:1}"; do
+      if [[ ${#octet} -gt 1 && "$octet" == 0* ]] || ((octet > 255)); then return 1; fi
+    done
+    return 0
+  fi
+  [[ "$1" =~ ^\[[0-9A-Fa-f:.]+\]$ ]]
 }

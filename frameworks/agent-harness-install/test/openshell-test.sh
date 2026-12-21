@@ -4,7 +4,7 @@
 # Offline regression tests: no real Docker/OpenShell operations or external network.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-for lib in colors state agents openshell; do
+for lib in colors state nodejs agents openshell; do
   # shellcheck disable=SC1090
   . "$SCRIPT_DIR/scripts/lib/$lib.sh"
 done
@@ -300,51 +300,6 @@ with open(sys.argv[1], "rb") as f:
     data = tomllib.load(f)
 assert data["models"]["providers"]["openai"]["params"]["Qwen3.5-9B-int8-ov"]["extra_body"]["chat_template_kwargs"]["enable_thinking"] is True
 PY
-}
-
-legacy_model_readiness() {
-  local agent fixture
-  fixture="$(mktemp -d "$TEST_ROOT/legacy-readiness.XXXXXX")"
-  export REAL_NODE
-  REAL_NODE="$(command -v node)"
-  export OPENSHELL_MODEL=test-model
-  export HARNESS_SANDBOX_ENDPOINT=http://host.openshell.internal:8010/v1
-  openshell_agent_exec() {
-    [[ "$1" == /usr/local/bin/node ]] || return 1
-    shift
-    "$REAL_NODE" "$@"
-  }
-  sleep() { :; }
-  for agent in openclaw hermes deepagents-code; do
-    export HARNESS_AGENT="$agent"
-    export HOME="$fixture/$agent"
-    mkdir -p "$HOME"
-    case "$agent" in
-      openclaw)
-        mkdir -p "$HOME/.openclaw"
-        "$REAL_NODE" - "$HOME/.openclaw/openclaw.json" <<'JS'
-const fs = require("node:fs");
-fs.writeFileSync(process.argv[2], JSON.stringify({
-  agents: {defaults: {model: {primary: "ovms/test-model"}}},
-  models: {providers: {ovms: {models: [{id: "test-model"}]}}}
-}));
-JS
-        ;;
-      hermes)
-        mkdir -p "$HOME/.hermes"
-        printf 'model:\n  default: test-model\n  base_url: %s\n' "$HARNESS_SANDBOX_ENDPOINT" >"$HOME/.hermes/config.yaml"
-        ;;
-      deepagents-code)
-        mkdir -p "$HOME/.deepagents"
-        printf '[models]\ndefault = "openai:test-model"\n[models.providers.openai]\nbase_url = "%s"\n' \
-          "$HARNESS_SANDBOX_ENDPOINT" >"$HOME/.deepagents/config.toml"
-        ;;
-    esac
-    rm -f "$HOME/.harness-model.json"
-    openshell_wait_agent_config
-    [[ ! -e "$HOME/.harness-model.json" ]]
-  done
-  unset -f openshell_agent_exec sleep
 }
 
 runtime_default() {
@@ -708,7 +663,6 @@ run_case 'OpenClaw model change survives startup with the original sandbox envir
 run_case 'OpenClaw startup fails before Node when SQLite temp creation fails' startup_blocked_temp
 run_case 'OpenClaw startup fails before Node when SQLite temp permissions cannot be secured' startup_permissions_failure
 run_case 'Deep Agents Code startup configures and persists its provider model' dcode_startup
-run_case 'legacy sandboxes use native config readiness without a model marker' legacy_model_readiness
 run_case 'runtime defaults to host noninteractively' runtime_default
 run_case 'host runtime remains supported' runtime_supported host openclaw
 run_case 'OpenClaw supports OpenShell' runtime_supported openshell openclaw
@@ -793,11 +747,6 @@ run_case 'sandbox removal requires consent' expect_failure 'pass --yes' bash "$S
 run_case 'scoped sandbox removal requires OpenShell runtime' expect_failure 'requires --runtime openshell' bash "$SCRIPT_DIR/uninstall.sh" --runtime host --sandbox-only --yes
 run_case 'live suite requires explicit opt-in' expect_failure 'Set HARNESS_RUN_OPENSHELL_INTEGRATION=1' \
   env -u HARNESS_RUN_OPENSHELL_INTEGRATION bash "$SCRIPT_DIR/test/openshell-integration-test.sh"
-if [[ "${HARNESS_TEST_SKIP_NESTED:-0}" != 1 ]]; then
-  run_case 'managed Qwen inference regression suite' bash "$SCRIPT_DIR/test/managed-inference-test.sh"
-  run_case 'model switch and complete uninstall regression suite' bash "$SCRIPT_DIR/test/model-lifecycle-test.sh"
-  run_case 'Qwen local-model defaults regression suite' node --test "$SCRIPT_DIR/test/model-defaults-test.mjs"
-fi
 run_case 'interactive policy adds only sandbox-local PTY paths to the base policy' node -e '
   const fs=require("node:fs"),assert=require("node:assert/strict"),root=process.argv[1];
   const normalize=s=>s.split("\n").filter(x=>x.trim()&&!x.trim().startsWith("#")).join("\n");

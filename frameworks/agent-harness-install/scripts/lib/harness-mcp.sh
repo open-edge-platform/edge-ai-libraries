@@ -84,8 +84,7 @@ PY
 openclaw_register_mcp_endpoint() {
   local name="$1" url="$2" url_esc json
   command_exists openclaw || error "openclaw CLI not found on PATH -- install it first."
-  # Escape backslashes/quotes before embedding in the JSON string literal.
-  url_esc="$(printf '%s' "$url" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  url_esc="$(escape_dq_string "$url")"
   json="{\"url\": \"${url_esc}\"}"
   openclaw mcp set "$name" "$json" || error "'openclaw mcp set ${name}' failed."
   ok "Registered '${name}' with OpenClaw (openclaw mcp set)"

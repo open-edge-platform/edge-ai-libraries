@@ -397,7 +397,7 @@ function writeMetadata(directory) {
     imageVersion: process.env.ImageVersion,
     kernel: os.release(),
     model: process.env.HOSTED_MODEL_REPO,
-    modelRevision: process.env.HARNESS_HF_MODEL_REVISION,
+    modelRevision: process.env.HARNESS_MODEL_DOWNLOAD_REVISION,
     candidateVersion: process.env.HOSTED_CANDIDATE_VERSION,
     candidateInstallerSha256: process.env.HOSTED_CANDIDATE_INSTALLER_SHA256,
     openshellVersion

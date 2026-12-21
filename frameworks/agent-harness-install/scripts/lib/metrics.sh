@@ -5,17 +5,15 @@
 # collection across the blocks of a deployment:
 #
 #   harness  The installed agent. Hermes uses the hermes-otel plugin (spans and
-#            metrics per turn go to the plugin's local SQLite store and,
-#            optionally, over OTLP to a Jaeger). OpenClaw (diagnostics-otel
-#            plugin) exports OTLP itself; for `--backend sqlite` a small
-#            loopback OTLP receiver (metrics-otlp-receiver.py) stores those
-#            spans in the same SQLite layout Hermes uses, for `--backend jaeger`
-#            they go straight to Jaeger. With --runtime openshell the exporter
-#            is configured inside the sandbox (the sandbox image carries the
-#            exporter, since the default sandbox policy allows no egress to a
-#            collector; for Hermes the hermes-otel plugin is baked in and
-#            switched through its hermes_otel.yaml) and a hot-loaded policy
-#            rule lets it reach the host receiver or Jaeger through
+#            metrics per turn go to its local SQLite store and, optionally,
+#            over OTLP to a Jaeger). OpenClaw (diagnostics-otel plugin) exports
+#            OTLP itself: `--backend sqlite` uses a loopback OTLP receiver
+#            (metrics-otlp-receiver.py) that stores spans in the same SQLite
+#            layout; `--backend jaeger` sends straight to Jaeger. With
+#            --runtime openshell the exporter is configured inside the sandbox
+#            (the image carries it, as the default policy allows no collector
+#            egress; Hermes's plugin is switched via hermes_otel.yaml) and a
+#            hot-loaded policy rule reaches the host receiver or Jaeger via
 #            host.openshell.internal.
 #   router   Inference Router. It cannot export OTLP; its telemetry backend is
 #            either "memory" (default, lost on restart) or "file" (JSONL in its
@@ -131,25 +129,29 @@ JS
 # Argument parsing
 # ---------------------------------------------------------------------------
 
-# Sets M_TARGET/M_BACKEND/M_ENDPOINT/M_CONTENT (enable) and M_CLEAN/
-# M_KEEP_JAEGER (disable). Flags are parsed here (not in main) because main
+# Sets M_TARGET/M_BACKEND/M_ENDPOINT/M_CONTENT (enable) and M_CLEAN (disable).
+# Flags are parsed here (not in main) because main
 # passes unknown tokens through as positionals.
 metrics_parse_args() {
   local verb="$1" flag value seen=" "
   shift
   M_TARGET=all M_BACKEND="" M_ENDPOINT="" M_CONTENT="" M_BACKEND_GIVEN="" M_CONTENT_GIVEN=""
-  M_CLEAN="" M_KEEP_JAEGER=""
+  M_CLEAN=""
   while [[ $# -gt 0 ]]; do
     flag="$1"
     case "$flag" in
-      --clean | --keep-jaeger)
+      --clean)
         [[ "$verb" == disable ]] || error "${flag} is only valid with 'observability disable'."
-        if [[ "$flag" == --clean ]]; then M_CLEAN=1; else M_KEEP_JAEGER=1; fi
+        M_CLEAN=1
         shift
         continue ;;
       --*=*)
         value="${flag#*=}"; flag="${flag%%=*}"; shift ;;
       --*)
+        case "$flag" in
+          --target | --backend | --endpoint | --content) ;;
+          *) error "Unknown option for 'metrics ${verb}': ${flag}" ;;
+        esac
         [[ $# -ge 2 && "$2" != --* ]] || error "${flag} requires a value."
         value="$2"; shift 2 ;;
       *) error "Unexpected argument for 'metrics ${verb}': ${flag}" ;;
@@ -172,12 +174,6 @@ metrics_parse_args() {
     harness | router | all) ;;
     *) error "--target must be harness, router or all (got '${M_TARGET}')." ;;
   esac
-  if [[ -n "$M_CLEAN" && -n "$M_KEEP_JAEGER" ]]; then
-    error "--clean and --keep-jaeger conflict: cleaning removes the managed Jaeger and its traces."
-  fi
-  if [[ -n "$M_KEEP_JAEGER" && "$M_TARGET" == router ]]; then
-    error "--keep-jaeger applies to the harness; use --target harness or --target all."
-  fi
   [[ "$verb" == enable ]] || return 0
   if [[ "$M_TARGET" == router && ( -n "$M_BACKEND" || -n "$M_ENDPOINT" || -n "$M_CONTENT" ) ]]; then
     error "--backend/--endpoint/--content apply to the harness; use --target harness or --target all."
@@ -269,19 +265,10 @@ metrics_resolve_harness_settings() {
 metrics_validate_jaeger_ports() {
   local port
   for port in "$HARNESS_JAEGER_UI_PORT" "$HARNESS_JAEGER_OTLP_PORT"; do
-    if [[ ! "$port" =~ ^[0-9]+$ ]] || (( port < 1 || port > 65535 )); then
+    if ! valid_port "$port"; then
       error "Jaeger ports must be between 1 and 65535 (got '${port}')."
     fi
   done
-}
-
-# metrics_container_exists <name> -- fails the command, rather than reporting
-# the container as absent, when Docker cannot be queried (denied, daemon down).
-metrics_container_exists() {
-  local names
-  names="$(docker container ls -a --format '{{.Names}}')" \
-    || error "Cannot inspect Docker containers (is the daemon running, and are you in the docker group?)."
-  grep -Fxq -- "$1" <<<"$names"
 }
 
 # metrics_jaeger_ownership -- sets M_JAEGER_OWNER to absent, owned (carries this
@@ -290,7 +277,7 @@ metrics_container_exists() {
 metrics_jaeger_ownership() {
   local label
   M_JAEGER_OWNER=absent
-  metrics_container_exists "$HARNESS_JAEGER_CONTAINER" || return 0
+  docker_container_exists "$HARNESS_JAEGER_CONTAINER" || return 0
   label="$(docker inspect -f "{{index .Config.Labels \"${METRICS_JAEGER_LABEL_KEY}\"}}" "$HARNESS_JAEGER_CONTAINER")" \
     || error "Cannot inspect the container ${HARNESS_JAEGER_CONTAINER}."
   if [[ "$label" == "$METRICS_JAEGER_LABEL_VALUE" ]]; then M_JAEGER_OWNER=owned; else M_JAEGER_OWNER=foreign; fi
@@ -569,7 +556,7 @@ Install it, or use --backend jaeger."
   python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' \
     || error "python3 >= 3.8 is required for the local OTLP receiver behind --backend sqlite."
   [[ -f "$METRICS_RECEIVER_SCRIPT" ]] || error "Missing ${METRICS_RECEIVER_SCRIPT}."
-  if [[ ! "$HARNESS_OTLP_RECEIVER_PORT" =~ ^[0-9]+$ ]] || (( HARNESS_OTLP_RECEIVER_PORT < 1 || HARNESS_OTLP_RECEIVER_PORT > 65535 )); then
+  if ! valid_port "$HARNESS_OTLP_RECEIVER_PORT"; then
     error "HARNESS_OTLP_RECEIVER_PORT must be between 1 and 65535 (got '${HARNESS_OTLP_RECEIVER_PORT}')."
   fi
   if [[ ! "$HARNESS_OTLP_RECEIVER_MAX_ROWS" =~ ^[0-9]+$ ]]; then
@@ -836,12 +823,11 @@ metrics_enable_harness_preflight() {
 }
 
 metrics_enable_harness() {
-  local backend endpoint content managed prev_managed prev_kept kept runtime=host
+  local backend endpoint content managed prev_managed runtime=host
   if metrics_openshell; then runtime=openshell; fi
   metrics_enable_harness_preflight
   backend="$H_BACKEND" endpoint="$H_ENDPOINT" content="$H_CONTENT" managed="$H_MANAGED"
   prev_managed="$(metrics_state_get harness.managed_jaeger)"
-  prev_kept="$(metrics_state_get harness.kept_jaeger)"
   if [[ "$backend" == sqlite && "$M_AGENT" == hermes ]] && ! metrics_openshell; then
     local stray
     stray="$(compgen -e | grep -E '^(HERMES_OTEL_|OTEL_[A-Z]+_ENDPOINT$|OTEL_EXPORTER_)' | tr '\n' ' ' || true)"
@@ -854,7 +840,7 @@ metrics_enable_harness() {
   if [[ "$managed" == true ]]; then
     metrics_ensure_jaeger
     # Recorded at once so 'observability disable' can clean up if a later step fails.
-    metrics_state_set harness.managed_jaeger true harness.kept_jaeger false
+    metrics_state_set harness.managed_jaeger true
   fi
   if [[ "$content" != off && "$backend" != sqlite ]]; then
     local export_host="${endpoint#*://}"
@@ -884,20 +870,12 @@ metrics_enable_harness() {
         if [[ "$backend" != sqlite ]]; then metrics_receiver_stop; fi
       fi ;;
   esac
-  kept=false
-  if [[ "$managed" != true ]]; then
-    if [[ "$prev_managed" == true ]]; then
-      # Switching away from a Jaeger that was in use.
-      metrics_remove_jaeger
-    elif [[ "$prev_kept" == true ]]; then
-      # Left running on purpose by 'observability disable --keep-jaeger'; only an
-      # explicit disable (or uninstall) may remove it and its traces.
-      kept=true
-      info "Kept the managed Jaeger (${HARNESS_JAEGER_CONTAINER}) left by 'observability disable --keep-jaeger'; remove it with './install.sh observability disable --target harness'."
-    fi
+  if [[ "$managed" != true && "$prev_managed" == true ]]; then
+    # Switching away from a Jaeger that was in use.
+    metrics_remove_jaeger
   fi
   metrics_state_set harness.enabled true harness.agent "$M_AGENT" harness.backend "$backend" \
-    harness.endpoint "$endpoint" harness.content "$content" harness.managed_jaeger "$managed" harness.kept_jaeger "$kept" \
+    harness.endpoint "$endpoint" harness.content "$content" harness.managed_jaeger "$managed" \
     harness.runtime "$runtime"
   ok "Harness telemetry enabled for $(agent_display_name "$M_AGENT") (backend: ${backend}, content: ${content})"
   case "$M_AGENT" in
@@ -1032,7 +1010,7 @@ Run 'hermes plugins disable hermes_otel' yourself or fix PATH, then retry."
 }
 
 metrics_disable_harness() {
-  local keep_jaeger=false endpoint store recorded
+  local endpoint store recorded kept_legacy
   export PATH="$HOME/.local/bin:$PATH"
   if recorded="$(metrics_runtime_mismatch)"; then
     error "Harness telemetry is enabled for the ${recorded} runtime; disable it with './install.sh observability disable --target harness --runtime ${recorded}'."
@@ -1040,6 +1018,8 @@ metrics_disable_harness() {
   metrics_adopt_harness_owner
   store="$(metrics_harness_store "$M_AGENT")"
   endpoint="$(metrics_state_get harness.endpoint)"
+  # Set by the removed --keep-jaeger; its Jaeger is removed on the next disable.
+  kept_legacy="$(metrics_state_get harness.kept_jaeger)"
   # Nothing is removed or recorded until the exporter is really off: a failure
   # here must leave the state as it was so the command can be retried.
   if metrics_openshell; then
@@ -1051,18 +1031,13 @@ metrics_disable_harness() {
     esac
   fi
   if [[ "$M_AGENT" != hermes ]] || metrics_openshell; then metrics_receiver_stop; fi
-  if [[ "$(metrics_state_get harness.managed_jaeger)" == true || "$(metrics_state_get harness.kept_jaeger)" == true ]]; then
-    if [[ -n "${M_KEEP_JAEGER:-}" ]]; then
-      keep_jaeger=true
-      info "Kept managed Jaeger (${HARNESS_JAEGER_CONTAINER}) and its traces: http://127.0.0.1:${HARNESS_JAEGER_UI_PORT}"
-      info "Remove it later with './install.sh observability disable --target harness' or uninstall."
-    else
-      metrics_remove_jaeger
-    fi
+  if [[ "$(metrics_state_get harness.managed_jaeger)" == true || "$kept_legacy" == true ]]; then
+    metrics_remove_jaeger
   elif [[ -n "${M_CLEAN:-}" && -n "$endpoint" ]]; then
     info "Traces already exported to ${endpoint} are not removed; clear them in that backend."
   fi
-  metrics_state_set harness.enabled false harness.managed_jaeger false harness.kept_jaeger "$keep_jaeger"
+  metrics_state_set harness.enabled false harness.managed_jaeger false
+  [[ "$kept_legacy" != true ]] || metrics_state_set harness.kept_jaeger false
   if [[ -n "${M_CLEAN:-}" ]]; then
     if metrics_clean_harness_store "$store"; then
       ok "Harness telemetry disabled and collected data cleaned"
@@ -1354,7 +1329,7 @@ metrics_show_harness() {
   if [[ "$enabled" == true && "$backend" != sqlite && "$(metrics_state_get harness.managed_jaeger)" != true && -n "$endpoint" ]]; then
     info "Full trace view: open the UI of the backend receiving ${endpoint}"
   fi
-  if [[ "$(metrics_state_get harness.managed_jaeger)" == true || "$(metrics_state_get harness.kept_jaeger)" == true ]]; then
+  if [[ "$(metrics_state_get harness.managed_jaeger)" == true ]]; then
     if command_exists curl \
       && curl --noproxy '*' -sf --max-time 5 "http://127.0.0.1:${HARNESS_JAEGER_UI_PORT}/" >/dev/null 2>&1; then
       ok "Jaeger UI reachable: http://127.0.0.1:${HARNESS_JAEGER_UI_PORT}"
@@ -1433,7 +1408,7 @@ metrics_router_check_container_group() {
   local group groups
   group="$(metrics_router_file_group)"
   [[ -n "$group" ]] || return 0
-  metrics_container_exists "$HARNESS_IR_CONTAINER" || return 0
+  docker_container_exists "$HARNESS_IR_CONTAINER" || return 0
   groups="$(docker inspect -f '{{json .HostConfig.GroupAdd}}' "$HARNESS_IR_CONTAINER")" \
     || error "Cannot inspect the Inference Router container ${HARNESS_IR_CONTAINER}."
   [[ "$groups" == *"\"${group}\""* ]] \
@@ -1502,8 +1477,7 @@ metrics_router_prepare_file() {
 metrics_router_require_environment() {
   command_exists docker || error "Docker is required to apply Inference Router telemetry settings."
   if [[ "${HARNESS_RUNTIME:-host}" == openshell ]]; then
-    [[ "$(resolve_bind_host)" == 127.0.0.1 ]] \
-      || error "OpenShell mode requires HARNESS_BIND_HOST=127.0.0.1; inference must not be LAN-published."
+    openshell_assert_loopback_inference
   fi
 }
 
@@ -1533,7 +1507,7 @@ metrics_router_apply() {
   fi
   with_state_lock inference-router-config _metrics_router_rewrite_config_locked \
     || { metrics_state_set router.enabled "${prev:-false}"; error "Could not update the Inference Router config."; }
-  if metrics_container_exists "$HARNESS_IR_CONTAINER"; then
+  if docker_container_exists "$HARNESS_IR_CONTAINER"; then
     docker restart "$HARNESS_IR_CONTAINER" >/dev/null \
       || error "Could not restart the Inference Router (${HARNESS_IR_CONTAINER}); config was updated."
     wait_for_inference_router_ready || true
@@ -1678,9 +1652,7 @@ run_metrics_command() {
     *) usage; error "Unknown observability verb: ${verb}" ;;
   esac
   metrics_parse_args "$verb" "$@"
-  set +u
-  ensure_nvm_loaded
-  set -u
+  ensure_node_on_path
   command_exists node || error "Node.js is required (used for the installer's JSON state handling)."
 
   if [[ "$verb" == show ]]; then

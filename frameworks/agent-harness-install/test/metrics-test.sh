@@ -27,7 +27,7 @@ fixture() {
   printf 'log_level: "INFO"\nrouting:\n  policy: "Balanced"\ntelemetry:\n  backend: "memory"\n  enabled: true\n' \
     >"$HARNESS_IR_WORKSPACE_DIR/config.yaml"
   ensure_nvm_loaded() { :; }
-  M_BACKEND_GIVEN=1 M_CONTENT_GIVEN=1 M_CLEAN="" M_KEEP_JAEGER=""
+  M_BACKEND_GIVEN=1 M_CONTENT_GIVEN=1 M_CLEAN=""
   wait_for_inference_router_ready() { :; }
   docker() {
     case "$1" in
@@ -192,6 +192,16 @@ harness_managed_jaeger() {
   metrics_disable_harness
   grep -Fxq "docker rm $HARNESS_JAEGER_CONTAINER" "$ACTIONS"
   [[ "$(metrics_state_get harness.managed_jaeger)" == false ]]
+}
+
+legacy_kept_jaeger_is_removed_on_disable() {
+  fixture
+  M_TARGET=harness M_BACKEND=sqlite M_ENDPOINT="" M_CONTENT=off
+  metrics_enable_harness
+  metrics_state_set harness.kept_jaeger true
+  metrics_disable_harness
+  grep -Fxq "docker rm $HARNESS_JAEGER_CONTAINER" "$ACTIONS"
+  [[ "$(metrics_state_get harness.kept_jaeger)" == false ]]
 }
 
 jaeger_port_mismatch_is_rejected() {
@@ -489,15 +499,11 @@ managed_config_removal_is_marker_gated() {
 parse_disable_options() {
   fixture
   metrics_parse_args disable
-  [[ -z "$M_CLEAN" && -z "$M_KEEP_JAEGER" ]]
+  [[ -z "$M_CLEAN" ]]
   metrics_parse_args disable --clean --target router
   [[ -n "$M_CLEAN" && "$M_TARGET" == router ]]
-  metrics_parse_args disable --keep-jaeger
-  [[ -n "$M_KEEP_JAEGER" && -z "$M_CLEAN" ]]
   expect_failure 'only valid with .observability disable' metrics_parse_args enable --clean
-  expect_failure 'only valid with .observability disable' metrics_parse_args show --keep-jaeger
-  expect_failure 'conflict' metrics_parse_args disable --clean --keep-jaeger
-  expect_failure 'applies to the harness' metrics_parse_args disable --keep-jaeger --target router
+  expect_failure 'Unknown option' metrics_parse_args disable --keep-jaeger
   expect_failure 'Unknown option' metrics_parse_args disable --clean=1
 }
 
@@ -571,43 +577,6 @@ harness_disable_clean_empties_store() {
 
 sqlite_event_count() {
   python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT COUNT(*) FROM events").fetchone()[0])' "$1"
-}
-
-harness_keep_jaeger_on_disable() {
-  fixture
-  M_TARGET=harness M_BACKEND=jaeger M_ENDPOINT="" M_CONTENT=off
-  metrics_enable_harness
-  M_KEEP_JAEGER=1
-  metrics_disable_harness
-  refute grep -Fxq "docker rm $HARNESS_JAEGER_CONTAINER" "$ACTIONS"
-  # The container is kept, but it is no longer the active backend.
-  [[ "$(metrics_state_get harness.kept_jaeger)" == true && "$(metrics_state_get harness.managed_jaeger)" == false ]]
-  [[ "$(metrics_state_get harness.enabled)" == false ]]
-  M_KEEP_JAEGER=""
-  metrics_disable_harness
-  grep -Fxq "docker rm $HARNESS_JAEGER_CONTAINER" "$ACTIONS"
-  [[ "$(metrics_state_get harness.kept_jaeger)" == false && "$(metrics_state_get harness.managed_jaeger)" == false ]]
-}
-
-kept_jaeger_survives_a_later_enable() {
-  fixture
-  M_TARGET=harness M_BACKEND=jaeger M_ENDPOINT="" M_CONTENT=off
-  metrics_enable_harness
-  M_KEEP_JAEGER=1
-  metrics_disable_harness
-  # e.g. 'observability enable --target all' later, defaulting the harness to sqlite
-  M_BACKEND=sqlite M_ENDPOINT="" M_BACKEND_GIVEN="" M_CONTENT_GIVEN=""
-  metrics_enable_harness
-  refute grep -Fxq "docker rm $HARNESS_JAEGER_CONTAINER" "$ACTIONS"
-  [[ "$(metrics_state_get harness.kept_jaeger)" == true && "$(metrics_state_get harness.managed_jaeger)" == false ]]
-  # Actively switching to Jaeger uses the kept container again; switching away removes it.
-  M_BACKEND=jaeger M_BACKEND_GIVEN=1
-  metrics_enable_harness
-  [[ "$(metrics_state_get harness.managed_jaeger)" == true && "$(metrics_state_get harness.kept_jaeger)" == false ]]
-  M_BACKEND=sqlite
-  metrics_enable_harness
-  grep -Fxq "docker rm $HARNESS_JAEGER_CONTAINER" "$ACTIONS"
-  [[ "$(metrics_state_get harness.managed_jaeger)" == false && "$(metrics_state_get harness.kept_jaeger)" == false ]]
 }
 
 disable_fails_when_the_plugin_cannot_be_disabled() {
@@ -1359,6 +1328,7 @@ run_case 'router change is deferred when IR has no generated config' router_with
 run_case 'router rewrite keeps blocks that follow telemetry' router_rewrite_keeps_blocks_after_telemetry
 run_case 'harness enable/disable manages plugin, config and state' harness_enable_disable
 run_case 'harness jaeger without endpoint uses and cleans up the managed container' harness_managed_jaeger
+run_case 'a Jaeger kept by the removed --keep-jaeger is removed by the next disable' legacy_kept_jaeger_is_removed_on_disable
 run_case 'harness refuses to overwrite an unmanaged hermes_otel.yaml' harness_refuses_foreign_config
 run_case 'existing Jaeger container that is not loopback-only on exactly the two ports is rejected' jaeger_port_mismatch_is_rejected
 run_case 'plugin source reference is validated' plugin_source_is_validated
@@ -1378,11 +1348,9 @@ run_case 'show does not summarise a stale local store under the jaeger backend' 
 run_case 'enable without harness flags keeps the saved harness settings' enable_keeps_saved_harness_settings
 run_case 'a foreign hermes_otel.yaml fails before Jaeger or the plugin is touched' foreign_config_fails_before_side_effects
 run_case 'managed-config removal only touches files this installer wrote' managed_config_removal_is_marker_gated
-run_case 'disable takes --clean and --keep-jaeger; misuse is rejected' parse_disable_options
+run_case 'disable takes --clean; other options are rejected' parse_disable_options
 run_case 'router disable keeps the JSONL unless --clean, and never follows a symlink' router_disable_clean_is_opt_in
 run_case 'harness disable --clean empties the store in place; show summarises it' harness_disable_clean_empties_store
-run_case 'disable --keep-jaeger keeps the managed container until a later disable' harness_keep_jaeger_on_disable
-run_case 'a kept Jaeger survives a later enable that does not use it' kept_jaeger_survives_a_later_enable
 run_case 'a failed --clean is reported, not claimed as done' clean_failures_are_reported
 run_case 'content capture warns when the endpoint is not local' content_capture_warns_for_remote_endpoints
 run_case 'router summary lists providers and sanitises names' router_summary_lists_providers

@@ -19,10 +19,7 @@ fixture() {
   HARNESS_LLM_MODEL=""
   HARNESS_LLM_ROUTER_ENDPOINT=""
   HARNESS_LLM_ENDPOINT=""
-  HARNESS_OVMS_EXPORTER=docker-pull
-  HARNESS_OVMS_EXPORTER_WAS_SET=""
   HARNESS_MODEL_HUB=openvino
-  HARNESS_MODEL_HUB_WAS_SET=""
   HARNESS_MODEL_OPTS_GIVEN=""
   HARNESS_MODEL_CONFIG_JSON=""
   OPENSHELL_MODEL_REQUESTED=""
@@ -41,7 +38,6 @@ default_model() {
   fixture
   openshell_apply_model_defaults
   [[ "$HARNESS_HF_MODEL" == OpenVINO/Qwen3.5-9B-int8-ov ]]
-  [[ "$HARNESS_OVMS_EXPORTER" == hf-snapshot ]]
   apply_model_source_defaults
   NON_INTERACTIVE=1 require_model_selection
   [[ ! -d "$(harness_state_root)" ]]
@@ -51,7 +47,6 @@ host_model() {
   HARNESS_RUNTIME=host
   openshell_apply_model_defaults
   [[ -z "$HARNESS_HF_MODEL" ]]
-  [[ "$HARNESS_OVMS_EXPORTER" == docker-pull ]]
   NON_INTERACTIVE=1
   expect_failure 'No model selected' require_model_selection
 }
@@ -59,22 +54,14 @@ explicit_model() {
   fixture
   HARNESS_HF_MODEL=org/custom-model
   openshell_apply_model_defaults
-  [[ "$HARNESS_HF_MODEL" == org/custom-model && "$HARNESS_OVMS_EXPORTER" == docker-pull ]]
-}
-explicit_exporter() {
-  fixture
-  HARNESS_OVMS_EXPORTER_WAS_SET=1
-  HARNESS_OVMS_EXPORTER=export-model-py
-  openshell_apply_model_defaults
-  [[ "$HARNESS_OVMS_EXPORTER" == export-model-py ]]
+  [[ "$HARNESS_HF_MODEL" == org/custom-model ]]
 }
 explicit_hub() {
   fixture
   HARNESS_MODEL_HUB=ollama
-  HARNESS_MODEL_HUB_WAS_SET=1
   openshell_apply_model_defaults
   apply_model_source_defaults
-  [[ -z "$HARNESS_HF_MODEL" && "$HARNESS_OVMS_EXPORTER" == model-download ]]
+  [[ -z "$HARNESS_HF_MODEL" ]]
 }
 external_model() {
   fixture
@@ -130,7 +117,7 @@ profile_model() {
 mock_provisioning() {
   docker() { printf '%s\n' "$CONTAINERS"; }
   ensure_inference_backend() {
-    printf 'provision %s %s\n' "$HARNESS_HF_MODEL" "$HARNESS_OVMS_EXPORTER" >>"$ACTIONS"
+    printf 'provision %s %s\n' "$HARNESS_HF_MODEL" "$HARNESS_MODEL_HUB" >>"$ACTIONS"
     mkdir -p "$HARNESS_MODELS_DIR"
     printf '{"model_config_list":[{"config":{"name":"%s","base_path":"%s"}}]}' \
       "$HARNESS_LLM_MODEL" "$HARNESS_LLM_MODEL" >"$HARNESS_MODELS_DIR/config.json"
@@ -150,7 +137,7 @@ cli_install() {
   fixture
   mock_cli
   (main --runtime openshell --harness openclaw --non-interactive)
-  cmp "$ACTIONS" <(printf 'prepare\nprovision OpenVINO/Qwen3.5-9B-int8-ov hf-snapshot\nvalidate IR\nvalidate OVMS\nsandbox openclaw\nonboard\ndone\n')
+  cmp "$ACTIONS" <(printf 'prepare\nprovision OpenVINO/Qwen3.5-9B-int8-ov openvino\nvalidate IR\nvalidate OVMS\nsandbox openclaw\nonboard\ndone\n')
   HARNESS_HF_MODEL=""; HARNESS_LLM_MODEL=""
   CONTAINERS="$HARNESS_IR_CONTAINER"$'\n'"$HARNESS_OVMS_CONTAINER"
   (main --runtime openshell --harness openclaw --non-interactive)
@@ -183,7 +170,7 @@ cli_host() {
   install_selected_agent() { printf 'host install\n' >>"$ACTIONS"; }
   run_agent_onboard() { printf 'host onboard\n' >>"$ACTIONS"; }
   (main --runtime host --harness hermes --model org/host-model --non-interactive)
-  grep -Fxq 'provision org/host-model docker-pull' "$ACTIONS"
+  grep -Fxq 'provision org/host-model openvino' "$ACTIONS"
   grep -Fxq 'host install' "$ACTIONS"
   assert_no_action '^sandbox '
 }
@@ -192,7 +179,7 @@ fresh_provisioning() {
   mock_provisioning
   openshell_apply_model_defaults
   openshell_ensure_shared_inference
-  grep -Fxq 'provision OpenVINO/Qwen3.5-9B-int8-ov hf-snapshot' "$ACTIONS"
+  grep -Fxq 'provision OpenVINO/Qwen3.5-9B-int8-ov openvino' "$ACTIONS"
   [[ "$(cat "$(harness_state_root)/openshell-model")" == Qwen3.5-9B-int8-ov ]]
   [[ "$(stat -c %a "$(harness_state_root)/openshell-model")" == 600 ]]
   CONTAINERS="$HARNESS_IR_CONTAINER"$'\n'"$HARNESS_OVMS_CONTAINER"
@@ -280,12 +267,19 @@ JS
     expect_failure "$expected" openshell_validate_managed_backend
   fi
 }
-skip_lan_prompt() {
+bind_host_resolution() {
   fixture
-  HARNESS_ADVERTISED_HOST_WAS_SET=1
   HARNESS_ADVERTISED_HOST=192.0.2.1
-  persist_advertised_host() { error "OpenShell must not offer or save a LAN publication"; }
-  maybe_prompt_advertised_host
+  unset HARNESS_BIND_HOST
+  [[ "$(resolve_bind_host)" == 127.0.0.1 && "$(resolve_probe_host)" == 127.0.0.1 ]]
+  HARNESS_BIND_HOST=0.0.0.0
+  [[ "$(resolve_bind_host)" == 0.0.0.0 && "$(resolve_probe_host)" == 127.0.0.1 ]]
+  HARNESS_BIND_HOST=192.0.2.7
+  [[ "$(resolve_probe_host)" == 192.0.2.7 ]]
+  HARNESS_BIND_HOST='[::]'
+  [[ "$(resolve_probe_host)" == 127.0.0.1 ]]
+  HARNESS_BIND_HOST='[::1]'
+  [[ "$(resolve_probe_host)" == '[::1]' ]]
 }
 router_proxy() {
   fixture
@@ -352,23 +346,32 @@ cached_snapshot() {
 }
 snapshot_download() {
   fixture
-  local kind="$1" out_dir="$HARNESS_MODELS_DIR/Qwen3.5-9B-int8-ov"
+  local kind="$1" out_dir="$HARNESS_MODELS_DIR/Qwen3.5-9B-int8-ov/huggingface/OpenVINO_Qwen3.5-9B-int8-ov"
   openshell_apply_model_defaults
-  mkdir -p "$HARNESS_MODELS_DIR/.hf-snapshot-venv/bin"
-  printf 'deactivate() { :; }\n' >"$HARNESS_MODELS_DIR/.hf-snapshot-venv/bin/activate"
-  python_venv_usable() { :; }
   spin() { shift; "$@"; }
-  pip() { :; }
-  python3() {
-    if [[ "$1" == -c ]]; then
-      command python3 "$@"
-      return
-    fi
-    [[ "$1" == - && "$2" == OpenVINO/Qwen3.5-9B-int8-ov ]]
-    mkdir -p "$3"
-    printf '{"model_type":"qwen3_5"}' >"$3/config.json"
-    printf 'downloaded weights\n' >"$3/openvino_language_model.bin"
-    snapshot_stop_fixture "$3"
+  assert_shell_script() { :; }
+  model_download_docker_config() { :; }
+  fetch_and_verify() {
+    cat >"$2" <<SCRIPT
+#!/usr/bin/env bash
+printf '%s\n' "\$@" >>"$ACTIONS"
+while [[ \$# -gt 0 ]]; do
+  case "\$1" in
+    --model-path) root="\$2" ;;
+    --download-path) rel="\$2" ;;
+  esac
+  shift
+done
+dir="\$root/\$rel/huggingface/OpenVINO_Qwen3.5-9B-int8-ov"
+mkdir -p "\$dir"
+printf '{"model_type":"qwen3_5"}' >"\$dir/config.json"
+printf 'xml\n' >"\$dir/openvino_language_model.xml"
+printf 'downloaded weights\n' >"\$dir/openvino_language_model.bin"
+printf '{"eos_token":"<|im_end|>"}\n' >"\$dir/tokenizer_config.json"
+printf '{"added_tokens":[{"id":248046,"content":"<|im_end|>"}]}\n' >"\$dir/tokenizer.json"
+printf '{"eos_token_id":248044,"use_cache":true}\n' >"\$dir/generation_config.json"
+printf 'output: /opt/models/%s\n' "\$rel"
+SCRIPT
   }
   intel_gpu_docker_device_args() {
     if [[ "$kind" == gpu ]]; then printf '%s' '--device /dev/dri'; fi
@@ -376,21 +379,27 @@ snapshot_download() {
   docker() {
     printf '%s\n' "$@" >>"$ACTIONS"
     [[ "$kind" != failure ]] || return 1
-    if [[ "$kind" != no-graph ]]; then
-      printf 'native OVMS graph\n' >"$out_dir/graph.pbtxt"
-    fi
+    local arg
+    for arg in "$@"; do
+      if [[ "$arg" == *:/model:rw && "$kind" != no-graph ]]; then
+        printf 'native OVMS graph\n' >"${arg%:/model:rw}/graph.pbtxt"
+      fi
+    done
   }
   if [[ "$kind" == failure ]]; then
-    expect_failure 'Could not configure the OVMS graph' export_model_via_hf_snapshot "$HARNESS_HF_MODEL"
+    expect_failure 'Could not configure the OVMS graph' export_model_via_model_download "$HARNESS_HF_MODEL"
     [[ -f "$out_dir/openvino_language_model.bin" ]]
     [[ ! -f "$out_dir/graph.pbtxt" ]]
   elif [[ "$kind" == no-graph ]]; then
-    expect_failure 'produced no graph.pbtxt' export_model_via_hf_snapshot "$HARNESS_HF_MODEL"
+    expect_failure 'produced no graph.pbtxt' export_model_via_model_download "$HARNESS_HF_MODEL"
     [[ ! -f "$out_dir/graph.pbtxt" ]]
   else
-    export_model_via_hf_snapshot "$HARNESS_HF_MODEL"
+    export_model_via_model_download "$HARNESS_HF_MODEL"
     assert_snapshot_stops "$out_dir"
     [[ "$(ovms_sole_registered_model_name)" == Qwen3.5-9B-int8-ov ]]
+    grep -Fq '"base_path": "Qwen3.5-9B-int8-ov/huggingface/OpenVINO_Qwen3.5-9B-int8-ov"' "$HARNESS_MODELS_DIR/config.json"
+    grep -Fxq huggingface "$ACTIONS"
+    assert_no_action '^--is-ovms$'
     grep -Fxq -- --configure "$ACTIONS"
     grep -Fxq -- text_generation "$ACTIONS"
     grep -Fxq -- none "$ACTIONS"
@@ -402,11 +411,48 @@ snapshot_download() {
     fi
   fi
 }
+cached_source() {
+  fixture
+  openshell_apply_model_defaults
+  local root="$HARNESS_MODELS_DIR/Qwen3.5-9B-int8-ov"
+  local dir="$root/huggingface/OpenVINO_Qwen3.5-9B-int8-ov"
+  mkdir -p "$dir"
+  printf 'old graph\n' >"$dir/graph.pbtxt"
+  printf 'xml\n' >"$dir/openvino_language_model.xml"
+  printf 'bin\n' >"$dir/openvino_language_model.bin"
+  snapshot_stop_fixture "$dir"
+  printf '%s\nGPU\n' 'huggingface|OpenVINO/Qwen3.5-9B-int8-ov||' >"$dir/.harness-source"
+  expect_failure 'already holds a different download' export_model_via_model_download Other/Qwen3.5-9B-int8-ov
+  [[ "$(cat "$dir/graph.pbtxt")" == 'old graph' ]]
+  intel_gpu_docker_device_args() { :; }
+  docker() {
+    local arg
+    for arg in "$@"; do
+      if [[ "$arg" == *:/model:rw ]]; then printf 'new graph\n' >"${arg%:/model:rw}/graph.pbtxt"; fi
+    done
+  }
+  export_model_via_model_download OpenVINO/Qwen3.5-9B-int8-ov
+  [[ "$(cat "$dir/graph.pbtxt")" == 'new graph' ]]
+  [[ "$(sed -n 2p "$dir/.harness-source")" == CPU ]]
+  rm -f "$dir/graph.pbtxt" "$dir"/openvino_language_model.*
+  printf 'xml\n' >"$dir/openvino_tokenizer.xml"
+  printf 'bin\n' >"$dir/openvino_tokenizer.bin"
+  ! _preconverted_llm_dir "$root" >/dev/null
+}
+ir_source_build_removed() {
+  fixture
+  validate_inference_router_options
+  HARNESS_IR_BUILD_FROM_SOURCE=1
+  expect_failure 'no longer supported' validate_inference_router_options
+  HARNESS_IR_BUILD_FROM_SOURCE=
+  HARNESS_IR_IMAGE=agent-harness-install-ir:local
+  docker() { return 1; }
+  expect_failure 'locally built Inference Router image' ensure_inference_router_image
+}
 printf 'TAP version 13\n'
-run_case 'OpenShell defaults to Qwen3.5 snapshot download without creating state' default_model
+run_case 'OpenShell defaults to Qwen3.5 download without creating state' default_model
 run_case 'host mode still requires explicit model selection' host_model
 run_case 'explicit model remains unchanged' explicit_model
-run_case 'explicit exporter remains unchanged' explicit_exporter
 run_case 'explicit nondefault hub does not receive an incompatible Qwen default' explicit_hub
 run_case 'external endpoint has no Qwen default' external_model
 run_case 'existing OVMS registry prevents implicit model replacement' registered_model
@@ -421,7 +467,7 @@ run_case 'partial inference deployment requires explicit repair' partial_provisi
 run_case 'Docker failure is not treated as a fresh host' docker_unavailable
 run_case 'route mismatch does not provision or persist a model' invalid_route
 run_case 'LAN publication fails before provisioning' lan_provisioning
-run_case 'OpenShell skips the host LAN publication prompt' skip_lan_prompt
+run_case 'the bind host defaults to loopback and the removed advertised host is ignored' bind_host_resolution
 run_case 'managed OVMS serves exact model on private network and loopback' backend_response ready
 run_case 'managed OVMS LAN publication is rejected' backend_response lan
 run_case 'managed OVMS network mismatch is rejected' backend_response network
@@ -432,8 +478,10 @@ run_case 'Qwen download generates native OVMS graph for CPU before registration'
 run_case 'Qwen download generates native OVMS graph for GPU before registration' snapshot_download gpu
 run_case 'graph-generation failure preserves downloaded Qwen weights and fails explicitly' snapshot_download failure
 run_case 'graph-generation success without a graph is rejected' snapshot_download no-graph
+run_case 'cached model rejects a different source and regenerates its graph for a new device' cached_source
+run_case 'removed Router source-build switch is rejected up front' ir_source_build_removed
 run_case 'full CLI provisions inference before sandbox and preserves it on rerun' cli_install
 run_case 'inference CLI uses Qwen default without installing an agent' cli_inference
 run_case 'full CLI retains pending transition when selected model fails readiness validation' cli_mismatch
-run_case 'host CLI retains existing installation flow and exporter' cli_host
+run_case 'host CLI retains existing installation flow' cli_host
 finish_tests

@@ -162,21 +162,11 @@ For sandbox setup, architecture and lifecycle guidance, see
   already installed, or a custom `HARNESS_HERMES_OTEL_REF`, may not, and `enable`
   then refuses unless the backend is `sqlite` inside OpenShell,
   where the receiver drops tool text itself).
-- `HARNESS_OVMS_EXPORTER` normally defaults to `docker-pull` (the OpenShell
-  Qwen3.5 default uses `hf-snapshot` instead), which runs OVMS's own
-  "-py" Docker image (bundles `optimum-cli`) in `--pull` mode to download,
-  convert, and quantize a `--model` entirely via Docker — no host Python
-  venv, no separate GitHub-fetched script. Three alternatives remain for
-  hosts that need them:
-  - `export-model-py` — the original host-venv-based exporter: fetches and
-    pins OVMS's `export_model.py`/`requirements.txt` from GitHub, runs them
-    in a Python venv. Kept for hosts that cannot or will not run the conversion
-    step inside Docker.
-  - `model-download` — runs edge-ai-libraries' Model Download microservice
-    as a one-shot ephemeral container (`get_model.sh`) instead. Newer and
-    less battle-tested than the other two. Its Docker image also defaults
-    to the floating `latest` tag unless `HARNESS_MODEL_DOWNLOAD_IMAGE_TAG`
-    is pinned, and its `get_model.sh` is fetched from a pinned commit and
+- Models are fetched by edge-ai-libraries' Model Download microservice,
+  which the installer runs as a one-shot ephemeral container
+  (`get_model.sh`). It is the only model fetcher. Its Docker image also defaults
+  to the floating `latest` tag unless `HARNESS_MODEL_DOWNLOAD_IMAGE_TAG`
+  is pinned, and its `get_model.sh` is fetched from a pinned commit and
     verified against a built-in SHA-256 (a different
     `HARNESS_MODEL_DOWNLOAD_SCRIPT_REF` needs its own
     `HARNESS_MODEL_DOWNLOAD_SCRIPT_SHA256`, or
@@ -184,10 +174,7 @@ For sandbox setup, architecture and lifecycle guidance, see
     converts with its own OVMS release (default `v2025.4.1`), which may
     differ from the OVMS image served here; set
     `HARNESS_MODEL_DOWNLOAD_OVMS_RELEASE_TAG` to pass `--ovms-release-tag`.
-    For gated Hugging Face models, export `HF_TOKEN`. It is also what
-    `--model-hub` selects: any hub other than the default `openvino` chooses
-    this exporter automatically (unless `HARNESS_OVMS_EXPORTER` is set to
-    something else, which is then rejected as a conflict). The hubs are the
+    For gated Hugging Face models, export `HF_TOKEN`. The hubs are the
     microservice's own: `openvino` (Hugging Face + conversion, the default),
     `huggingface` (raw download), `ollama`, `remote-url`, `ultralytics`,
     `geti`, `pipeline-zoo-models`, `omz`, and `hls`. A download is registered
@@ -208,34 +195,29 @@ For sandbox setup, architecture and lifecycle guidance, see
     Ollama, a URL in `--model-config` for `remote-url`, `GETI_*` for
     Geti™). `--model-type` (default `llm` for `openvino`/`huggingface`),
     `--model-revision`, `--model-precision` (default `int8`),
-    `--model-device` (default `CPU`), `--model-config`, and
+    `--model-device` (default `GPU` when Intel render nodes are present,
+    otherwise `CPU`; it sets the device of the generated OVMS graph),
+    `--model-config`, and
     `HARNESS_MODEL_PLUGINS` mirror `get_model.sh`'s own
     `--type`/`--revision`/`--precision`/`--device`/`--config-json`/`--plugins`
     flags (the matching `HARNESS_MODEL_*` environment variables work too) —
     see microservices/model-download/docs/user-guide/get-started.md in
-    edge-ai-libraries for the full parameter reference per hub. Other
-    exporters ignore the options that do not apply to them and say so
-    (`--model-precision` also applies to the default `docker-pull`
-    and the `export-model-py` exporters, except for pre-converted
-    `OpenVINO/*` models, which are already quantized;
-    `--model-revision` also to `hf-snapshot`).
-  - `hf-snapshot` — a plain `huggingface_hub.snapshot_download` in a host
-    Python venv, no `optimum-cli` conversion step at all. For Hugging Face repositories
-    already published as ready-to-serve OpenVINO™ IR + an OVMS MediaPipe
-    `graph.pbtxt`. Set `HARNESS_HF_MODEL_REVISION` to pin an exact
-    commit/tag. The exact repository `OpenVINO/Qwen3.5-9B-int8-ov` is
-    supported even though it omits `graph.pbtxt`: the serving image generates
-    its text-generation graph with `--configure` after download, without
-    reconverting weights. Other snapshot repositories must already include
-    `graph.pbtxt`; a missing graph fails installation. This exporter does not
-    convert raw/un-exported model weights.
+    edge-ai-libraries for the full parameter reference per hub.
+  - Pre-converted `OpenVINO/*` repositories (for example
+    `OpenVINO/Qwen3.5-9B-int8-ov`) are already converted and quantized, so
+    they are downloaded as published through the `huggingface` hub, even with
+    the default `--model-hub openvino`, and `--model-precision` is ignored for
+    them. Such repositories ship no OVMS graph, so after the download the
+    serving image generates the text-generation graph with `--configure`
+    (no reconversion) for the selected device. Downloads from Model Download
+    sit in a nested directory under the model's `<models-dir>/<name>/`
+    directory; the registered `base_path` points at the directory that holds
+    `graph.pbtxt`.
 
-  All four register the resulting model into `config.json` the same way (a
-  `model_config_list` entry — confirmed by comparing exporters' output side
-  by side; OVMS itself auto-detects the `graph.pbtxt` sitting in
-  `base_path`) whenever they produce one. `model-download` registers a
-  download only if it contains a `graph.pbtxt` (see above).
-- With the default `docker-pull` exporter, if a model's
+  A model that produces a `graph.pbtxt` is registered into `config.json` as a
+  `model_config_list` entry (OVMS itself auto-detects the `graph.pbtxt`
+  sitting in `base_path`).
+- If a model's
   `generation_config.json` does not list the tokenizer's `eos_token` id in
   `eos_token_id` (for example `OpenVINO/Qwen3.5-9B-int4-ov` omits
   `<|im_end|>`, so OVMS never stops generating), the installer adds it,
@@ -250,12 +232,7 @@ For sandbox setup, architecture and lifecycle guidance, see
   `localhost`/`127.0.0.1` endpoint is unreachable from inside the IR
   container, so use the host's LAN address or `host.docker.internal`). This
   installer pulls the published `intel/inference-router` image
-  (`HARNESS_IR_IMAGE`, default tag `2026.2.0`). That image is a release
-  build and may not match the pinned source commit below exactly; set
-  `HARNESS_IR_BUILD_FROM_SOURCE=1` to build it locally from a pinned commit
-  SHA of `microservices/inference-router` in `open-edge-platform/edge-ai-libraries`
-  instead (`HARNESS_IR_SOURCE_REPO`/`HARNESS_IR_SOURCE_REF`; a full
-  40-character SHA is required unless `HARNESS_ALLOW_UNVERIFIED_IR_SOURCE=1`).
+  (`HARNESS_IR_IMAGE`, default tag `2026.2.0`).
   IR limits
   concurrent requests (3 by default) and answers `429` above that. IR's `providers[].type` is passed
   straight through to LiteLLM as a `type/model` prefix with no allowlist
@@ -282,7 +259,7 @@ For sandbox setup, architecture and lifecycle guidance, see
   (`HARNESS_BACKEND_NETWORK`, default `agent-harness-install-backend`) so
   IR can reach OVMS by container name on OVMS's internal port — IR runs in
   its own container and cannot reach OVMS via the install host's
-  loopback/advertised address or a host-published port that is bound
+  loopback address or a host-published port that is bound
   loopback-only by default (`resolve_bind_host`). Both containers are
   recreated (not just restarted) on host-mode installs when they
   already exist, so a container from an older version of this installer
@@ -291,17 +268,16 @@ For sandbox setup, architecture and lifecycle guidance, see
   OpenShell installs reuse healthy existing inference on a no-model rerun;
   an explicit `--model` or pending model transition triggers reconfiguration.
 - Published ports of OVMS (`8000`) and the Inference Router (`8010`) bind to
-  `127.0.0.1` by default. `HARNESS_ADVERTISED_HOST=<ip>` binds them to that
-  address and prints it in endpoint URLs; `HARNESS_BIND_HOST=0.0.0.0` binds
-  all interfaces but does not change the printed URLs, so set
-  `HARNESS_ADVERTISED_HOST` as well (or use the machine's real address).
+  `127.0.0.1` by default. `--bind-host <address>` (or `HARNESS_BIND_HOST`)
+  binds them to that address; `0.0.0.0` binds all interfaces. Printed
+  endpoint URLs use the bind address, or `127.0.0.1` when it is `0.0.0.0`
+  or `[::]`. The address must be an IPv4 address or a bracketed IPv6 address.
   Neither service authenticates inbound requests, and Docker-published ports
   bypass `ufw`; restrict access with the `DOCKER-USER` iptables chain or bind
-  to a specific interface. These LAN-publication overrides apply to host mode;
+  to a specific interface. This LAN-publication override applies to host mode;
   OpenShell mode requires inference publication on `127.0.0.1`.
-  Only the advertised host is persisted
-  (`~/.agent-harness-install/advertised-host`); `HARNESS_BIND_HOST` must be
-  set again on every run. Binding a specific address requires it to exist on
+  The bind address is not saved, so pass `--bind-host` (or set
+  `HARNESS_BIND_HOST`) on every run. Binding a specific address requires it to exist on
   the host: an address that is not assigned yet (for example a DHCP lease
   that arrives after Docker starts at boot) stops the container from
   starting.
@@ -309,20 +285,18 @@ For sandbox setup, architecture and lifecycle guidance, see
   `HARNESS_LLM_ROUTER_ENDPOINT` does not stop/remove the previously-managed
   OVMS container: re-running `ensure_inference_backend` with the router
   endpoint set only updates the `ovms-managed` marker and restarts the
-  Inference Router against the new provider; it never calls
-  `remove_openvino_model_server`. The Router is always removed by
+  Inference Router against the new provider; it never removes the earlier OVMS
+  container. The Router is always removed by
   `./uninstall.sh`, but OVMS is skipped once the marker says the last install
   routed externally, so that earlier OVMS container (and its image) must be
   removed manually: `docker rm -f agent-harness-install-ovms`, or re-run
   `./install.sh` without the router endpoint and then `./uninstall.sh`.
-- `HARNESS_OVMS_IMAGE` (the serving image, default `2026.4.1-gpu`) and
-  `HARNESS_OVMS_EXPORT_IMAGE` (the "-py" image the default `docker-pull`
-  exporter converts models with, default `2026.1-py`) are pinned separately
-  because OVMS has not published a newer "-py" tag. Pre-converted
-  `OpenVINO/*` models need no conversion, so they are pulled with the
-  serving image itself and the two always match. Any other model is
-  converted by an older OVMS than the one that serves it; this pairing is
-  only exercised by `test/full-flow-test.sh` on real hardware.
+- `HARNESS_OVMS_IMAGE` (the serving image, default `2026.4.1-gpu`) also
+  generates the text-generation graph for pre-converted `OpenVINO/*` models.
+  Model Download converts other models with its own OVMS release (see
+  `HARNESS_MODEL_DOWNLOAD_OVMS_RELEASE_TAG` above), which can be older than the
+  serving image; this pairing is only exercised by `test/full-flow-test.sh` on
+  real hardware.
 - Host mode has no fresh-install default model: a full install needs `--model` (or
   `HARNESS_HF_MODEL`), prompted for on a terminal and an error otherwise,
   unless a model is already exported from an earlier run. OpenShell mode
