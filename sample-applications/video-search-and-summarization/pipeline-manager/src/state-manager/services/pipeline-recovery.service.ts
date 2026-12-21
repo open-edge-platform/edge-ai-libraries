@@ -78,10 +78,15 @@ export class PipelineRecoveryService {
       return null;
     }
 
-    if (
-      status.chunking === StateActionStatus.ERROR ||
-      settled(status.summarizing)
-    ) {
+    if (status.chunking === StateActionStatus.ERROR) {
+      // Rows that failed before failures settled their unfinished work.
+      if (this.$state.settleUnfinishedWork(stateId)) {
+        void this.$state.saveToDB(stateId);
+      }
+      return null;
+    }
+
+    if (settled(status.summarizing)) {
       return null;
     }
 

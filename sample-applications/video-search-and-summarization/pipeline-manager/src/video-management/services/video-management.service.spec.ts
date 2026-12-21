@@ -175,6 +175,22 @@ describe('VideoManagementService', () => {
       });
     });
 
+    it('does not count a failed summary with stale running parts as active', async () => {
+      const failed = {
+        ...makeState('s1', 'v1', {
+          chunking: StateActionStatus.ERROR,
+          summarizing: StateActionStatus.ERROR,
+        }),
+        frameSummaries: { '1#2': { status: StateActionStatus.IN_PROGRESS } },
+        audio: { transcriptSummaryStatus: StateActionStatus.IN_PROGRESS },
+      } as unknown as State;
+      states = [failed];
+
+      await expect(service.deleteVideo('v1')).resolves.toMatchObject({
+        deletedSummaryIds: ['s1'],
+      });
+    });
+
     it('refuses while search embeddings are being created', async () => {
       $video.isSearchEmbeddingInProgress.mockReturnValue(true);
 

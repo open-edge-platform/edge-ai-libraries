@@ -529,6 +529,57 @@ describe('StateService', () => {
     });
   });
 
+  describe('markIngestionFailed', () => {
+    it('settles captions and audio work the failed request left unfinished', () => {
+      const failing = structuredClone(mockState);
+      failing.frameSummaries = {
+        a: { status: StateActionStatus.COMPLETE, summary: 'done' },
+        b: { status: StateActionStatus.IN_PROGRESS, summary: '' },
+        c: { status: StateActionStatus.READY, summary: '' },
+        d: { status: StateActionStatus.ERROR, summary: '' },
+      } as unknown as State['frameSummaries'];
+      failing.audio = {
+        device: 'CPU',
+        model: 'whisper',
+        status: StateActionStatus.COMPLETE,
+        transcript: [],
+        transcriptSummary: 'partial',
+        transcriptSummaryStatus: StateActionStatus.IN_PROGRESS,
+      } as unknown as State['audio'];
+      service.update(failing);
+
+      service.markIngestionFailed(mockStateId, 'VLM video inference failed');
+
+      const state = service.fetch(mockStateId)!;
+      expect(state.status.chunking).toBe(StateActionStatus.ERROR);
+      expect(state.lastError).toBe('VLM video inference failed');
+      expect(
+        Object.fromEntries(
+          Object.entries(state.frameSummaries).map(([k, v]) => [k, v.status]),
+        ),
+      ).toEqual({
+        a: StateActionStatus.COMPLETE,
+        b: StateActionStatus.NA,
+        c: StateActionStatus.NA,
+        d: StateActionStatus.ERROR,
+      });
+      expect(state.frameSummaries.a.summary).toBe('done');
+      expect(state.audio?.status).toBe(StateActionStatus.COMPLETE);
+      expect(state.audio?.transcriptSummaryStatus).toBe(StateActionStatus.NA);
+      expect(state.audio?.transcriptSummary).toBe('');
+      expect(eventEmitterMock.emit).toHaveBeenCalledWith(
+        SocketEvent.FRAME_SUMMARY_SYNC,
+        { stateId: mockStateId, frameKey: 'b' },
+      );
+    });
+
+    it('reports when there is nothing left to settle', () => {
+      service.update(structuredClone(mockState));
+      expect(service.settleUnfinishedWork(mockStateId)).toBe(false);
+      expect(service.settleUnfinishedWork('missing')).toBe(false);
+    });
+  });
+
   describe('inference config methods', () => {
     beforeEach(() => {
       service.update(mockState);

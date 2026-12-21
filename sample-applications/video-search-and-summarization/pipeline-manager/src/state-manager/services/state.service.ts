@@ -57,7 +57,8 @@ export class StateService {
           video: video,
           status: {
             ...state.status,
-            videoChunking: (state.status as any).videoChunking ?? state.status.chunking,
+            videoChunking:
+              (state.status as any).videoChunking ?? state.status.chunking,
           },
         };
         this.states.set(state.stateId, loadedState);
@@ -293,9 +294,55 @@ export class StateService {
       }
       state.lastError = reason;
       this.queuePositions.delete(stateId);
+      this.settleUnfinishedWork(stateId);
       this.statusSync(stateId);
       void this.saveToDB(stateId);
     }
+  }
+
+  /**
+   * A failed request runs nothing further, so captions and audio work it left
+   * waiting or running are marked NA. Otherwise they keep the summary looking
+   * active. Returns whether anything changed.
+   */
+  settleUnfinishedWork(stateId: string): boolean {
+    const state = this.states.get(stateId);
+    if (!state) {
+      return false;
+    }
+    const unfinished = (status?: StateActionStatus) =>
+      status === StateActionStatus.READY ||
+      status === StateActionStatus.QUEUED ||
+      status === StateActionStatus.IN_PROGRESS;
+
+    let changed = false;
+    for (const [frameKey, frameSummary] of Object.entries(
+      state.frameSummaries ?? {},
+    )) {
+      if (unfinished(frameSummary.status)) {
+        state.frameSummaries[frameKey] = {
+          ...frameSummary,
+          status: StateActionStatus.NA,
+        };
+        this.frameSummarySync(stateId, frameKey);
+        changed = true;
+      }
+    }
+    if (state.audio) {
+      if (unfinished(state.audio.status)) {
+        state.audio.status = StateActionStatus.NA;
+        changed = true;
+      }
+      if (unfinished(state.audio.transcriptSummaryStatus)) {
+        state.audio.transcriptSummaryStatus = StateActionStatus.NA;
+        state.audio.transcriptSummary = '';
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.syncSocket(stateId);
+    }
+    return changed;
   }
 
   setSummaryError(stateId: string, reason: string) {

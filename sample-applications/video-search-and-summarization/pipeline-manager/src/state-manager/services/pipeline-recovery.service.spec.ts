@@ -46,6 +46,8 @@ describe('PipelineRecoveryService', () => {
       fetchAll: jest.fn(() => [...states]),
       resetForReingest: jest.fn(),
       resetInterruptedWork: jest.fn(),
+      settleUnfinishedWork: jest.fn(() => false),
+      saveToDB: jest.fn(),
     };
     evam = { abortPipeline: jest.fn().mockResolvedValue(undefined) };
     emitter = { emit: jest.fn() };
@@ -144,6 +146,20 @@ describe('PipelineRecoveryService', () => {
 
     expect(emitter.emit).not.toHaveBeenCalled();
     expect(stateService.resetForReingest).not.toHaveBeenCalled();
+    expect(stateService.resetInterruptedWork).not.toHaveBeenCalled();
+  });
+
+  it('settles stale running work of failed rows without resuming them', () => {
+    states = [state('a', 0, ERROR, ERROR), state('b', 1, ERROR, ERROR)];
+    stateService.settleUnfinishedWork.mockImplementation(
+      (id: string) => id === 'a',
+    );
+
+    service.recoverOnce();
+
+    expect(stateService.settleUnfinishedWork.mock.calls).toEqual([['a'], ['b']]);
+    expect(stateService.saveToDB.mock.calls).toEqual([['a']]);
+    expect(emitter.emit).not.toHaveBeenCalled();
     expect(stateService.resetInterruptedWork).not.toHaveBeenCalled();
   });
 

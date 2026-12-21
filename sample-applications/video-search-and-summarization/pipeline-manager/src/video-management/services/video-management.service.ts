@@ -54,6 +54,10 @@ export class VideoManagementService implements OnModuleInit {
   /** True while a summary pipeline is still working on the video. */
   static isSummaryActive(state: State): boolean {
     const { status, audio } = state;
+    // A failed request runs nothing further, whatever its parts still say.
+    if (status.chunking === StateActionStatus.ERROR) {
+      return false;
+    }
     const running = StateActionStatus.IN_PROGRESS;
     // After chunking completes, `summarizing` stays NA until the last chunk
     // caption is done, so queued or running captions must count as active.
