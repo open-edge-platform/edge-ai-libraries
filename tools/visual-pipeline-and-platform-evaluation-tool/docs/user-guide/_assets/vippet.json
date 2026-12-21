@@ -9345,10 +9345,11 @@
         "type": "string",
         "enum": [
           "vision",
-          "time_series"
+          "time_series",
+          "vision_wl"
         ],
         "title": "PipelineType",
-        "description": "**Type of a pipeline definition.**\n\n## Values\n- `vision` - Pipeline processes video/image data using GStreamer and DLStreamer\n- `time_series` - Pipeline processes time-series data using the Time Series Analytics Microservice\n\n### Example\n```json\n\"vision\"\n```"
+        "description": "**Type of a pipeline definition.**\n\n## Values\n- `vision` - Pipeline processes video/image data using GStreamer and DLStreamer\n- `time_series` - Pipeline processes time-series data using the Time Series Analytics Microservice\n- `vision_wl` - Vision workload pipeline (GStreamer and DLStreamer) shown in the Vision WL tab\n\n### Example\n```json\n\"vision\"\n```"
       },
       "PipelineUpdate": {
         "properties": {

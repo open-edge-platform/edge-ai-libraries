@@ -55,6 +55,7 @@ class PipelineType(str, Enum):
     ## Values
     - `vision` - Pipeline processes video/image data using GStreamer and DLStreamer
     - `time_series` - Pipeline processes time-series data using the Time Series Analytics Microservice
+    - `vision_wl` - Vision workload pipeline (GStreamer and DLStreamer) shown in the Vision WL tab
 
     ### Example
     ```json
@@ -64,6 +65,7 @@ class PipelineType(str, Enum):
 
     VISION = "vision"
     TIME_SERIES = "time_series"
+    VISION_WL = "vision_wl"
 
 
 class AppStatus(str, Enum):

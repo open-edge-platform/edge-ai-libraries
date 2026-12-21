@@ -12,7 +12,9 @@ import { selectPipelines } from "@/store/reducers/pipelines.ts";
 
 export const PipelineList = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = searchParams.get("tab") === "audio" ? "audio" : "vision";
+  const tabParam = searchParams.get("tab");
+  const tab =
+    tabParam === "audio" || tabParam === "vision_wl" ? tabParam : "vision";
   const { isLoading } = useGetPipelinesQuery();
   const {
     data: audioPipelines = [],
@@ -27,12 +29,18 @@ export const PipelineList = () => {
       compareDesc(new Date(p1.modified_at), new Date(p2.modified_at)),
     );
 
+  const visionWlPipelines = (pipelines ? [...pipelines] : [])
+    .filter((pipeline) => pipeline.type === "vision_wl")
+    .sort((p1, p2) =>
+      compareDesc(new Date(p1.modified_at), new Date(p2.modified_at)),
+    );
+
   return (
     <div className="flex-1 overflow-auto">
       <Tabs
         value={tab}
         onValueChange={(value) =>
-          setSearchParams(value === "audio" ? { tab: value } : {}, {
+          setSearchParams(value === "vision" ? {} : { tab: value }, {
             replace: true,
           })
         }
@@ -40,6 +48,7 @@ export const PipelineList = () => {
       >
         <TabsList>
           <TabsTrigger value="vision">Vision</TabsTrigger>
+          <TabsTrigger value="vision_wl">Vision WL</TabsTrigger>
           <TabsTrigger value="audio">Audio</TabsTrigger>
         </TabsList>
 
@@ -48,6 +57,14 @@ export const PipelineList = () => {
             <PipelineCardsLoader count={10} />
           ) : (
             <PipelineCards pipelines={visionPipelines} source="pipelines" />
+          )}
+        </TabsContent>
+
+        <TabsContent value="vision_wl">
+          {isLoading ? (
+            <PipelineCardsLoader count={3} />
+          ) : (
+            <PipelineCards pipelines={visionWlPipelines} source="pipelines" />
           )}
         </TabsContent>
 
