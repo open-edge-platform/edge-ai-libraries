@@ -54,8 +54,8 @@ usage() {
   Usage:
     ./install.sh [options]                      Run the full install + onboarding (host mode requires --model)
     ./install.sh models <list|remove> [name]     List or delete exported OpenVINO models
-    ./install.sh mcp register <name> <url> [agent]  Register an arbitrary MCP endpoint URL
-    ./install.sh skill <install|list|remove> [path|name]  Manage Hermes skills
+    ./install.sh mcp <register|remove> <name> [url] [agent]  Register or remove an MCP endpoint (hermes, openclaw, deepagents-code; host or OpenShell)
+    ./install.sh skill <install|list|remove> [path|name] [agent]  Manage agent skills (hermes, openclaw, deepagents-code; host or OpenShell)
     ./install.sh observability <enable|disable|show> [options]  Manage telemetry for the harness and the Inference Router
     ./install.sh status                          Show agent-harness-install/OVMS/agent health
     ./install.sh onboard                         Re-run onboarding only
@@ -158,7 +158,7 @@ usage() {
     HARNESS_IR_TELEMETRY_MAX_BYTES  Rotate the Router's ir_metrics.jsonl to ir_metrics.jsonl.1 at install/enable above this size (default: 20971520; 0 = never)
     HARNESS_IR_TELEMETRY_FILE_MODE  664 (default; Router joins your primary group) | 666 (world-writable; for rootless Docker or a Router created without your group)
     HARNESS_JAEGER_IMAGE, HARNESS_JAEGER_CONTAINER, HARNESS_JAEGER_UI_PORT, HARNESS_JAEGER_OTLP_PORT  Managed Jaeger for 'observability enable --backend jaeger' (default: jaegertracing/all-in-one:1.76.0, 16686, 4318; loopback only)
-    HARNESS_MCP_REGISTER_CMD       Script to register an MCP endpoint with a non-Hermes agent
+    HARNESS_MCP_REGISTER_CMD       Script to register an MCP endpoint with an agent this installer has no built-in support for (register only; 'mcp remove' never calls it)
     HARNESS_ADVERTISED_HOST       Host/IP printed in endpoint URLs (default: 127.0.0.1)
     HARNESS_BIND_HOST             Address Docker binds published ports to (default: same as HARNESS_ADVERTISED_HOST)
     HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY  (either case) Forwarded into
@@ -435,31 +435,54 @@ run_models_command() {
   esac
 }
 
-# run_mcp_command — registers an arbitrary MCP endpoint URL with an agent.
-# Reuses harness_register_mcp_endpoint (Hermes built in;
-# HARNESS_MCP_REGISTER_CMD for anything else) — see harness-mcp.sh.
+# run_mcp_command — registers or removes an MCP endpoint URL for an agent, on
+# the host or inside its OpenShell sandbox (see harness-mcp.sh). The host
+# registration of other agents goes through HARNESS_MCP_REGISTER_CMD.
 run_mcp_command() {
-  local verb="${1:-}" name="${2:-}" url="${3:-}" agent="${4:-${HARNESS_AGENT:-hermes}}"
-  [[ -n "$verb" ]] || { usage; error "mcp requires a verb (register)."; }
+  local verb="${1:-}" name="${2:-}" url="" agent
+  [[ -n "$verb" ]] || { usage; error "mcp requires a verb (register/remove)."; }
   case "$verb" in
     register)
+      url="${3:-}" agent="${4:-${HARNESS_AGENT:-hermes}}"
       [[ -n "$name" && -n "$url" ]] || error "Usage: ./install.sh mcp register <name> <url> [agent]"
-      harness_register_mcp_endpoint "$agent" "$name" "$url"
+      ;;
+    remove)
+      agent="${3:-${HARNESS_AGENT:-hermes}}"
+      [[ -n "$name" ]] || error "Usage: ./install.sh mcp remove <name> [agent]"
       ;;
     *) usage; error "Unknown mcp verb: $verb" ;;
   esac
+  agent="$(canonical_agent_name "$agent")"
+  ensure_node_on_path
+  if [[ "${HARNESS_RUNTIME:-host}" == openshell ]]; then
+    if [[ "$verb" == register ]]; then
+      openshell_mcp_register "$agent" "$name" "$url"
+    else
+      openshell_mcp_remove "$agent" "$name"
+    fi
+  elif [[ "$verb" == register ]]; then
+    harness_register_mcp_endpoint "$agent" "$name" "$url"
+  else
+    harness_unregister_mcp_endpoint "$agent" "$name"
+  fi
 }
 
-# run_skill_command — Hermes-only (see agents.sh hermes_skill_install); the
-# other catalog agents own their own plugin/skill mechanisms.
+# run_skill_command — installs, lists or removes skills for hermes, openclaw or
+# deepagents-code, on the host or inside the agent's OpenShell sandbox.
 run_skill_command() {
-  local verb="${1:-}" arg="${2:-}"
+  local verb="${1:-}" arg="${2:-}" agent
   [[ -n "$verb" ]] || { usage; error "skill requires a verb (install/list/remove)."; }
   case "$verb" in
-    install) hermes_skill_install "$arg" ;;
-    list) hermes_skill_list ;;
-    remove) hermes_skill_remove "$arg" ;;
+    install | remove) agent="${3:-${HARNESS_AGENT:-hermes}}" ;;
+    list) agent="${2:-${HARNESS_AGENT:-hermes}}" ;;
     *) usage; error "Unknown skill verb: $verb" ;;
+  esac
+  agent="$(canonical_agent_name "$agent")"
+  ensure_node_on_path
+  case "$verb" in
+    install) agent_skill_install "$agent" "$arg" ;;
+    list) agent_skill_list "$agent" ;;
+    remove) agent_skill_remove "$agent" "$arg" ;;
   esac
 }
 
@@ -550,7 +573,6 @@ run_installer_command() {
       status) status_openshell_agent; exit 0 ;;
       onboard) onboard_openshell_agent; exit 0 ;;
       connect) connect_openshell_agent; exit 0 ;;
-      mcp | skill) error "Sandbox MCP/skill management is not yet supported by this command; configure it inside the sandbox." ;;
     esac
   elif [[ "${positional[0]:-}" == connect ]]; then
     error "connect requires --runtime openshell and --harness openclaw, deepagents-code or hermes."

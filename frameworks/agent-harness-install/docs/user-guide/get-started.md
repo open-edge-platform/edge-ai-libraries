@@ -508,9 +508,13 @@ Other commands:
 ./install.sh onboard                               # re-run onboarding only
 ./install.sh models list                           # exported/downloaded models
 ./install.sh models remove <name>                  # delete one (and its OVMS config entry)
-./install.sh mcp register <name> <url> [agent]     # register an MCP endpoint (Hermes, OpenClaw, or HARNESS_MCP_REGISTER_CMD)
-./install.sh skill <install|list|remove> [path|name]   # Hermes skills only
+./install.sh mcp register <name> <url> [agent]     # register an MCP endpoint (Hermes, OpenClaw, dcode, or HARNESS_MCP_REGISTER_CMD)
+./install.sh mcp remove <name> [agent]             # remove it again
+./install.sh skill <install|list|remove> [path|name] [agent]   # skills for Hermes, OpenClaw and dcode
 ```
+
+The same `mcp` and `skill` commands work with `--runtime openshell`; see
+[MCP servers and skills](./agentic-ai-security/agent-sandboxing.md#mcp-servers-and-skills).
 
 See [Run Without a Checkout](./get-started/run-without-a-checkout.md)
 and [Uninstall](./get-started/uninstall.md) for the rest of the usage surface.

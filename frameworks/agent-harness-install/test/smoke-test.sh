@@ -808,12 +808,25 @@ phase_10_mcp() {
     check_output_contains "hermes config.yaml carries the registered route" "smoke-test-mcp" \
       cat "${HERMES_CONFIG:-$HOME/.hermes/config.yaml}"
     check "hermes config.yaml is mode 0600" bash -c "[[ \$(stat -c '%a' '${HERMES_CONFIG:-$HOME/.hermes/config.yaml}') == 600 ]]"
+    check "mcp remove (hermes)" bash "$REPO_ROOT/install.sh" mcp remove smoke-test-mcp hermes
+    local hermes_after; hermes_after="$(cat "${HERMES_CONFIG:-$HOME/.hermes/config.yaml}")"
+    if ! grep -qF "smoke-test-mcp" <<<"$hermes_after"; then pass "hermes config.yaml no longer carries the removed route"; else fail "hermes config.yaml no longer carries the removed route"; fi
   else
     skip "mcp register (hermes)" "hermes not installed in this run"
   fi
 
+  if agent_in_list deepagents-code && command -v dcode >/dev/null 2>&1; then
+    check "mcp register (deepagents-code)" bash "$REPO_ROOT/install.sh" mcp register smoke-test-mcp https://example.invalid/mcp deepagents-code
+    check_output_contains "dcode .mcp.json carries the registered server" "smoke-test-mcp" \
+      cat "${DEEPAGENTS_HOME:-$HOME/.deepagents}/.mcp.json"
+    check "mcp remove (deepagents-code)" bash "$REPO_ROOT/install.sh" mcp remove smoke-test-mcp deepagents-code
+  else
+    skip "mcp register (deepagents-code)" "dcode not installed in this run"
+  fi
+
   if agent_in_list openclaw && command -v openclaw >/dev/null 2>&1; then
     check "mcp register (openclaw)" bash "$REPO_ROOT/install.sh" mcp register smoke-test-mcp https://example.invalid/mcp openclaw
+    check "mcp remove (openclaw)" bash "$REPO_ROOT/install.sh" mcp remove smoke-test-mcp openclaw
   else
     skip "mcp register (openclaw)" "openclaw not installed in this run"
   fi
@@ -823,23 +836,28 @@ phase_10_mcp() {
 }
 
 phase_11_skills() {
-  phase_banner "11-skills: Hermes skill management"
-  if ! agent_in_list hermes; then
-    skip "hermes skills" "hermes not in --agents list"
-    return
-  fi
+  phase_banner "11-skills: skill management"
   local skill_dir; skill_dir="$(mktemp -d)/smoke-skill"
   mkdir -p "$skill_dir"
   printf '# Smoke Test Skill\n' >"$skill_dir/SKILL.md"
 
-  check "skill install" bash "$REPO_ROOT/install.sh" skill install "$skill_dir"
-  check_output_contains "skill list shows the installed skill" "smoke-skill" bash "$REPO_ROOT/install.sh" skill list
-  check "skill remove" bash "$REPO_ROOT/install.sh" skill remove smoke-skill
-  local out; out="$(bash "$REPO_ROOT/install.sh" skill list 2>&1)"
-  if ! grep -qF "smoke-skill" <<<"$out"; then pass "skill list no longer shows the removed skill"; else fail "skill list no longer shows the removed skill" "$out"; fi
+  local agent out
+  for agent in hermes openclaw deepagents-code; do
+    if ! agent_in_list "$agent"; then
+      skip "${agent} skills" "${agent} not in --agents list"
+      continue
+    fi
+    check "skill install (${agent})" bash "$REPO_ROOT/install.sh" skill install "$skill_dir" "$agent"
+    check_output_contains "skill list shows the installed skill (${agent})" "smoke-skill" bash "$REPO_ROOT/install.sh" skill list "$agent"
+    check_fail "skill install refuses an existing skill (${agent})" bash "$REPO_ROOT/install.sh" skill install "$skill_dir" "$agent"
+    check "skill remove (${agent})" bash "$REPO_ROOT/install.sh" skill remove smoke-skill "$agent"
+    out="$(bash "$REPO_ROOT/install.sh" skill list "$agent" 2>&1)"
+    if ! grep -qF "smoke-skill" <<<"$out"; then pass "skill list no longer shows the removed skill (${agent})"; else fail "skill list no longer shows the removed skill (${agent})" "$out"; fi
+  done
 
   check_fail "skill install rejects path traversal in the derived name" \
     bash -c "mkdir -p /tmp/smoke-skill-parent/.. 2>/dev/null; bash '$REPO_ROOT/install.sh' skill install /tmp/.."
+  check_fail "skill install rejects an unsupported agent" bash "$REPO_ROOT/install.sh" skill install "$skill_dir" some-other-agent
 }
 
 phase_12_inference() {

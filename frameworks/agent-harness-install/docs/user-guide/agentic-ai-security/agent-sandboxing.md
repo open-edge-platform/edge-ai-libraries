@@ -99,12 +99,11 @@ mode.
 Sandbox images install the same pinned agent packages/installers as host mode,
 run as a non-root user and do not mount host agent homes, model directories, or
 the Docker socket. Runtime egress is limited to the attached inference provider.
-Web search, external browsing, Model Context Protocol (MCP), package downloads,
-updates, and messaging need explicit additional policy and any required tool
-dependencies/credentials.
+Web search, external browsing, package downloads, updates, and messaging need
+explicit additional policy and any required tool dependencies/credentials.
 Working LLM inference does not establish external web-tool connectivity.
-The host `mcp`/`skill` helpers reject OpenShell mode rather than modifying the
-wrong agent.
+MCP servers and skills are managed with `./install.sh mcp` and `./install.sh skill`
+(see [MCP servers and skills](#mcp-servers-and-skills)).
 
 OpenShell applies Landlock with `best_effort` compatibility; enforcement may
 vary with the host kernel. Desktop/computer-use workflows are not enabled.
@@ -398,6 +397,45 @@ matching the [base agent policy](https://github.com/open-edge-platform/edge-ai-l
 needed by their terminal interfaces; OpenClaw's policy is unchanged. This does
 not grant host filesystem, Docker socket, or additional network access. Existing
 sandboxes must be recreated with the new policy after backing up needed data.
+
+## MCP servers and skills
+
+`./install.sh mcp` and `./install.sh skill` work with `--runtime openshell` for
+OpenClaw, Deep Agents Code and Hermes. Pass `--harness <agent>` (or the agent as
+the last argument) to pick the sandbox:
+
+```bash
+./install.sh --runtime openshell --harness hermes mcp register docs https://mcp.example.com/mcp
+./install.sh --runtime openshell --harness hermes mcp remove docs
+./install.sh --runtime openshell --harness openclaw skill install ./my-skill
+./install.sh --runtime openshell --harness openclaw skill list
+./install.sh --runtime openshell --harness openclaw skill remove my-skill
+```
+
+- `mcp register` writes the agent's MCP configuration inside the sandbox and adds a
+  live egress rule named `mcp_<name>` (`openshell policy get <sandbox>` shows
+  it). The rule admits only the agent's own binaries: `POST` and `DELETE` on the MCP
+  URL path, plus `GET` on that host and port, which Streamable HTTP uses for the
+  server event stream and which cannot be limited to one path. `mcp remove` deletes the
+  configuration and the rule. Names are lowercase letters, digits and hyphens, up to 40
+  characters, starting with a letter.
+- Only Streamable HTTP servers on a single URL path are supported, without
+  authentication headers or OAuth. Stdio servers are not supported.
+- Use `https://` with a publicly trusted certificate (the sandbox proxy terminates
+  TLS), or `http://host.openshell.internal:<port>/...` for a server on the installation
+  host. Loopback, `localhost` and IPv6 literals are not reachable from the sandbox and are
+  rejected.
+- `skill install <path>` copies a directory that contains `SKILL.md` into the agent's own
+  skills directory in the sandbox: `~/.hermes/skills`, `~/.deepagents/agent/skills`, or
+  OpenClaw's managed `~/.openclaw/skills`. Symbolic links are rejected, and an existing
+  skill must be removed first.
+- Start a new agent session after a change. OpenClaw
+  may need a sandbox restart to list a new MCP server.
+- Deep Agents Code chat does not currently start in an OpenShell 0.1.5 sandbox (see
+  [Known Limitations](../known-limitations.md)), so its MCP and skill changes cannot be
+  exercised end to end there yet.
+
+Changes live in the sandbox and are lost if it is recreated.
 
 ## Model Lifecycle and Repeated Installs
 

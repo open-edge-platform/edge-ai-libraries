@@ -31,7 +31,7 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 bash test/installer-runtime-test.sh | tee installer-runtime.tap
 ```
 
-The outer suite currently reports 80 cases. Three are wrapper cases that run
+The outer suite currently reports 98 cases. Three are wrapper cases that run
 the managed-inference, lifecycle and model-default suites below. Their case
 counts must not be added to the outer count as independent top-level results.
 
@@ -40,7 +40,7 @@ counts must not be added to the outer count as independent top-level results.
 | Scope | Command | Current cases |
 |---|---|---|
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 80, including three nested-suite wrappers |
+| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 98, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
@@ -65,8 +65,8 @@ Both relevant PRs and relevant pushes to `main` run the same offline coverage in
 the [quality-gates workflow](../../../.github/workflows/agent-harness-openshell.yml).
 CI separates the suites into named steps and TAP artifacts rather than invoking
 the nested wrappers: `HARNESS_TEST_SKIP_NESTED=1 bash test/openshell-test.sh`
-runs the 77 direct cases; the other five suites run once in their own steps.
-The all-in-one local command still runs 80 outer registrations as documented
+runs the 95 direct cases; the other five suites run once in their own steps.
+The all-in-one local command still runs 98 outer registrations as documented
 above. CI additionally runs the reporting-helper tests described below.
 CI triggers, syntax checks and prepared-runner instructions are described in
 the [test README](README.md).
@@ -202,6 +202,22 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | interactive policy adds only sandbox-local PTY paths to the base policy | Policy structure | Verify the interactive policy differs only by `/dev/ptmx` and `/dev/pts`, ignoring comments/blank lines. |
 | `policy_paths` | Agent policy selection | Select the base policy for OpenClaw and the interactive policy for Hermes and Deep Agents Code. |
 | sandbox policy docs cover static and live updates | Policy customization documentation | Check static installation, live network updates, full-policy replacement, startup-only filesystem semantics and upstream references. |
+| `mcp_url_parts_accepted` | MCP URL to egress target | Map `https://` and `host.openshell.internal` URLs to host, port and path (default ports, query dropped). |
+| `mcp_url_parts_rejected` | Unsafe MCP URLs | Reject loopback, `localhost`, IPv6 literals, plain `http://` to other hosts, credentials, other schemes, overflowing ports and unsupported path characters. |
+| `mcp_egress_arguments` | MCP egress rule | Replace the rule, add the read-only endpoint and allow only `POST` and `DELETE` on the MCP path for the given binaries; reject relative binaries. |
+| `mcp_egress_rollback` | Partial egress failure | Remove the rule when its allow entries cannot be added. |
+| `mcp_naming_and_binaries` | MCP naming | Map sandbox MCP names to rule names, reject invalid names and unsupported agents, and select the per-agent binaries. |
+| `sandbox_mcp_flow` | Sandbox MCP register and remove | With a fake sandbox, write and remove the OpenClaw or Deep Agents Code MCP configuration together with the egress rule. |
+| `sandbox_openclaw_mcp_waits_for_first_start` | OpenClaw first-start guard | Refuse to create `openclaw.json` before OpenClaw's first start, so the default model and gateway config are not skipped, and remove the egress rule. |
+| `sandbox_mcp_failure_removes_rule` | Configuration failure | Remove the egress rule when the sandbox configuration cannot be written. |
+| `sandbox_mcp_rejects_bad_input` | Input validation | Reject bad names and unreachable URLs before any policy change. |
+| `sandbox_skill_flow` | Sandbox skills | Install a skill tree through a staging directory, list it, refuse a duplicate, remove it and clean up the staging directory (OpenClaw and Deep Agents Code). |
+| `skill_rejects_unsupported_agent` | Skill input validation | Reject unsupported agents, non-directory paths and skill names the agent helper would refuse. |
+| `host_dcode_mcp` | Host Deep Agents Code MCP | Register and remove a server in `~/.deepagents/.mcp.json` and report an absent server on removal. |
+| `host_mcp_rejects_bad_input` | Host MCP input validation | Reject a bad name, an out-of-range port, or a non-http(s) or credentialed URL for Hermes and OpenClaw before any config is written. |
+| `host_openclaw_remove_absent` | Host OpenClaw MCP removal | Report an absent server as not registered without calling `openclaw mcp unset`, and call it for a listed one in either listing format. |
+| `mcp_remove_absent_writes_nothing` | Absent MCP removal | Leave `.mcp.json` and `openclaw.json` untouched (or uncreated) when the server is not registered, while still removing its egress rule. |
+| `mcp_skill_not_rejected_for_openshell` | OpenShell command support | The installer no longer rejects `mcp`/`skill` for OpenShell and documents `mcp <register\|remove>` in its help. |
 
 The remaining three outer registrations invoke entire suites:
 

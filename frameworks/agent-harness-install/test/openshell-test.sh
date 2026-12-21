@@ -4,7 +4,7 @@
 # Offline regression tests: no real Docker/OpenShell operations or external network.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-for lib in colors state agents openshell; do
+for lib in colors state agents openshell harness-mcp; do
   # shellcheck disable=SC1090
   . "$SCRIPT_DIR/scripts/lib/$lib.sh"
 done
@@ -682,6 +682,186 @@ runner_failure_propagation() {
   ' _ "$SCRIPT_DIR"
 }
 
+mcp_url_parts_accepted() {
+  [[ "$(openshell_mcp_url_parts https://mcp.example.com/mcp)" == 'mcp.example.com 443 /mcp' ]]
+  [[ "$(openshell_mcp_url_parts 'https://mcp.example.com:8443/a/b?x=1')" == 'mcp.example.com 8443 /a/b' ]]
+  [[ "$(openshell_mcp_url_parts http://host.openshell.internal:9000)" == 'host.openshell.internal 9000 /' ]]
+  [[ "$(openshell_mcp_url_parts http://host.openshell.internal/mcp)" == 'host.openshell.internal 80 /mcp' ]]
+}
+mcp_url_parts_rejected() {
+  expect_failure 'cannot be reached' openshell_mcp_url_parts http://127.0.0.1:8000/mcp
+  expect_failure 'cannot be reached' openshell_mcp_url_parts https://localhost/mcp
+  expect_failure 'cannot be reached' openshell_mcp_url_parts 'https://[::1]:8000/mcp'
+  expect_failure 'plain http' openshell_mcp_url_parts http://mcp.example.com/mcp
+  expect_failure 'Invalid MCP URL' openshell_mcp_url_parts 'https://user:secret@mcp.example.com/mcp'
+  expect_failure 'Invalid MCP URL' openshell_mcp_url_parts ftp://mcp.example.com/mcp
+  expect_failure 'Invalid sandbox egress path' openshell_mcp_url_parts 'https://mcp.example.com/a+b'
+  # 2^64 + 443 would wrap to port 443 in shell arithmetic.
+  expect_failure 'Invalid sandbox egress port' openshell_mcp_url_parts 'https://mcp.example.com:18446744073709552059/mcp'
+}
+mcp_egress_arguments() {
+  : >"$TEST_ROOT/mcp-calls"
+  openshell() { printf '%s\n' "$*" >>"$TEST_ROOT/mcp-calls"; }
+  openshell_allow_mcp_endpoint mcp_srv mcp.example.com 443 /mcp /usr/local/bin/node
+  local base='policy update ahi-0123456789ab -g openshell'
+  grep -Fxq "$base --remove-rule mcp_srv --wait" "$TEST_ROOT/mcp-calls"
+  grep -Fxq "$base --rule-name mcp_srv --binary /usr/local/bin/node --add-endpoint mcp.example.com:443:read-only:rest:enforce --wait" "$TEST_ROOT/mcp-calls"
+  grep -Fxq "$base --rule-name mcp_srv --binary /usr/local/bin/node --add-allow mcp.example.com:443:POST:/mcp --add-allow mcp.example.com:443:DELETE:/mcp --wait" "$TEST_ROOT/mcp-calls"
+  expect_failure 'Invalid sandbox binary' openshell_allow_mcp_endpoint mcp_srv mcp.example.com 443 /mcp 'relative/bin'
+}
+mcp_egress_rollback() {
+  : >"$TEST_ROOT/mcp-calls"
+  openshell() {
+    printf '%s\n' "$*" >>"$TEST_ROOT/mcp-calls"
+    [[ "$*" != *--add-allow* ]]
+  }
+  expect_failure 'rule was removed' openshell_allow_mcp_endpoint mcp_srv mcp.example.com 443 /mcp /usr/local/bin/node
+  [[ "$(grep -c -- '--remove-rule mcp_srv' "$TEST_ROOT/mcp-calls")" == 2 ]]
+}
+mcp_naming_and_binaries() {
+  [[ "$(openshell_mcp_rule_name my-srv-2)" == mcp_my_srv_2 ]]
+  expect_failure 'lowercase letters' openshell_mcp_check_name Bad_Name
+  expect_failure 'lowercase letters' openshell_mcp_check_name 1abc
+  openshell_mcp_check_name good-name
+  openshell_mcp_binaries openclaw | grep -Fxq /usr/local/bin/node
+  openshell_mcp_binaries deepagents-code | grep -Fxq /home/node/.local/bin/dcode
+  openshell_mcp_binaries hermes | grep -Fq '/home/node/.hermes/tools/python-*/bin/python*'
+  expect_failure 'Unsupported OpenShell agent' openshell_mcp_binaries other
+}
+# Fake sandbox: openshell_agent_exec runs the command locally with HOME pointing at a throwaway sandbox home.
+sandbox_fixture() {
+  HOME="$TEST_ROOT/sandbox-home.$RANDOM"
+  mkdir -p "$HOME"
+  export HOME
+  : >"$TEST_ROOT/sandbox-log"
+  with_state_lock() { shift; "$@"; }
+  openshell_sandbox_ready() { :; }
+  openshell_allow_mcp_endpoint() { printf 'allow %s\n' "$*" >>"$TEST_ROOT/sandbox-log"; }
+  openshell_remove_policy_rule() { printf 'remove %s\n' "$*" >>"$TEST_ROOT/sandbox-log"; }
+  openshell_agent_exec() {
+    local cmd="$1"
+    shift
+    if [[ "$cmd" == /usr/bin/env ]]; then
+      shift 3
+      node "$@"
+    else
+      printf '%s %s\n' "$cmd" "$*" >>"$TEST_ROOT/sandbox-log"
+      command "${cmd#/usr/bin/}" "$@"
+    fi
+  }
+}
+sandbox_mcp_flow() {
+  local agent="$1" file="$2"
+  sandbox_fixture
+  [[ "$agent" != openclaw ]] || { mkdir -p "$HOME/.openclaw"; printf '{}\n' >"$HOME/$file"; }
+  openshell_mcp_register "$agent" my-srv https://mcp.example.com:8443/mcp
+  grep -Fq 'allow mcp_my_srv mcp.example.com 8443 /mcp' "$TEST_ROOT/sandbox-log"
+  grep -Fq 'https://mcp.example.com:8443/mcp' "$HOME/$file"
+  [[ "$agent" != openclaw ]] || grep -Fq 'streamable-http' "$HOME/$file"
+  openshell_mcp_remove "$agent" my-srv
+  grep -Fxq 'remove mcp_my_srv' "$TEST_ROOT/sandbox-log"
+  refute grep -Fq 'mcp.example.com' "$HOME/$file"
+}
+sandbox_mcp_failure_removes_rule() {
+  sandbox_fixture
+  openshell_agent_exec() { return 1; }
+  expect_failure 'egress rule was removed' openshell_mcp_register openclaw my-srv https://mcp.example.com/mcp
+}
+sandbox_openclaw_mcp_waits_for_first_start() {
+  sandbox_fixture
+  expect_failure 'egress rule was removed' openshell_mcp_register openclaw my-srv https://mcp.example.com/mcp
+  [[ ! -e "$HOME/.openclaw/openclaw.json" ]]
+}
+sandbox_mcp_rejects_bad_input() {
+  sandbox_fixture
+  expect_failure 'lowercase letters' openshell_mcp_register openclaw Bad_Name https://mcp.example.com/mcp
+  expect_failure 'cannot be reached' openshell_mcp_register openclaw my-srv http://localhost:9000/mcp
+  [[ ! -s "$TEST_ROOT/sandbox-log" ]]
+}
+sandbox_skill_flow() {
+  local agent="$1" root="$2" src
+  sandbox_fixture
+  HARNESS_RUNTIME=openshell
+  src="$TEST_ROOT/skills-src/my-skill"
+  mkdir -p "$src/sub"
+  printf '# skill\n' >"$src/SKILL.md"
+  printf 'x\n' >"$src/sub/a.txt"
+  agent_skill_install "$agent" "$src"
+  [[ -f "$HOME/$root/my-skill/SKILL.md" && -f "$HOME/$root/my-skill/sub/a.txt" ]]
+  [[ "$(agent_skill_list "$agent")" == '  my-skill' ]]
+  expect_failure 'already exists' agent_skill_install "$agent" "$src"
+  agent_skill_remove "$agent" my-skill
+  [[ ! -e "$HOME/$root/my-skill" ]]
+  agent_skill_list "$agent" | grep -Fq 'No '
+  grep -Eq '^/usr/bin/rm -rf -- /tmp/harness-skill\.[A-Za-z0-9]{6}$' "$TEST_ROOT/sandbox-log"
+}
+skill_rejects_unsupported_agent() {
+  mkdir -p "$TEST_ROOT/skills-src/ok-skill"
+  expect_failure 'hermes, openclaw and deepagents-code' agent_skill_install other-agent "$TEST_ROOT/skills-src/ok-skill"
+  expect_failure 'hermes, openclaw and deepagents-code' agent_skill_list other-agent
+  expect_failure 'directory containing SKILL.md' agent_skill_install openclaw "$TEST_ROOT/missing-dir"
+  mkdir -p "$TEST_ROOT/skills-src/bad name" "$TEST_ROOT/skills-src/-lead"
+  expect_failure 'Invalid skill name' agent_skill_install openclaw "$TEST_ROOT/skills-src/bad name"
+  expect_failure 'Invalid skill name' agent_skill_install openclaw "$TEST_ROOT/skills-src/-lead"
+}
+host_dcode_mcp() {
+  sandbox_fixture
+  HARNESS_RUNTIME=host
+  harness_register_mcp_endpoint dcode my-srv https://mcp.example.com/mcp
+  grep -Fq '"type": "http"' "$HOME/.deepagents/.mcp.json"
+  grep -Fq 'https://mcp.example.com/mcp' "$HOME/.deepagents/.mcp.json"
+  harness_unregister_mcp_endpoint deepagents-code my-srv
+  refute grep -Fq 'my-srv' "$HOME/.deepagents/.mcp.json"
+  harness_unregister_mcp_endpoint deepagents-code my-srv | grep -Fq 'not registered'
+}
+host_mcp_rejects_bad_input() {
+  sandbox_fixture
+  HARNESS_RUNTIME=host
+  expect_failure 'Invalid MCP server name' harness_register_mcp_endpoint hermes 'bad name' https://mcp.example.com/mcp
+  expect_failure 'Invalid MCP server name' harness_register_mcp_endpoint openclaw 'bad name' https://mcp.example.com/mcp
+  expect_failure 'Invalid MCP URL' harness_register_mcp_endpoint hermes ok-name ftp://mcp.example.com/mcp
+  expect_failure 'Invalid MCP URL' harness_register_mcp_endpoint openclaw ok-name https://user:pw@mcp.example.com/mcp
+  expect_failure 'port out of range' harness_register_mcp_endpoint hermes ok-name https://mcp.example.com:99999/mcp
+  expect_failure 'port out of range' harness_register_mcp_endpoint openclaw ok-name https://mcp.example.com:18446744073709552059/mcp
+  refute test -e "$HOME/.hermes/config.yaml"
+}
+mcp_remove_absent_writes_nothing() {
+  sandbox_fixture
+  HARNESS_RUNTIME=host
+  harness_unregister_mcp_endpoint deepagents-code my-srv | grep -Fq 'not registered'
+  [[ ! -e "$HOME/.deepagents/.mcp.json" ]]
+  openshell_mcp_remove openclaw my-srv | grep -Fq 'was not registered'
+  grep -Fxq 'remove mcp_my_srv' "$TEST_ROOT/sandbox-log"
+  [[ ! -e "$HOME/.openclaw/openclaw.json" ]]
+  mkdir -p "$HOME/.openclaw"
+  printf '{}\n' >"$HOME/.openclaw/openclaw.json"
+  openshell_mcp_remove openclaw my-srv >/dev/null
+  [[ "$(cat "$HOME/.openclaw/openclaw.json")" == '{}' ]]
+}
+host_openclaw_remove_absent() {
+  sandbox_fixture
+  HARNESS_RUNTIME=host
+  mkdir -p "$HOME/bin"
+  printf '#!/bin/sh\n[ "$2" = list ] && cat "%s/listing"\n[ "$2" = unset ] && echo "$3" >>"%s/unset-log"\nexit 0\n' "$TEST_ROOT" "$TEST_ROOT" >"$HOME/bin/openclaw"
+  chmod +x "$HOME/bin/openclaw"
+  export PATH="$HOME/bin:$PATH"
+  : >"$TEST_ROOT/unset-log"
+  printf 'OpenClaw-managed MCP servers:\n- other\n' >"$TEST_ROOT/listing"
+  harness_unregister_mcp_endpoint openclaw my-srv | grep -Fq 'not registered'
+  [[ ! -s "$TEST_ROOT/unset-log" ]]
+  printf -- '- my-srv\n' >"$TEST_ROOT/listing"
+  harness_unregister_mcp_endpoint openclaw my-srv
+  grep -Fxq 'my-srv' "$TEST_ROOT/unset-log"
+  : >"$TEST_ROOT/unset-log"
+  printf -- '- other\n- my-srv (https://mcp.example.com/mcp)\n' >"$TEST_ROOT/listing"
+  harness_unregister_mcp_endpoint openclaw my-srv
+  grep -Fxq 'my-srv' "$TEST_ROOT/unset-log"
+}
+mcp_skill_not_rejected_for_openshell() {
+  refute grep -Fq 'Sandbox MCP/skill management is not yet supported' "$SCRIPT_DIR/scripts/install.sh"
+  bash "$SCRIPT_DIR/install.sh" --help | grep -Fq 'mcp <register|remove>'
+}
+
 dcode_constraint_pinned() {
   local dockerfile="$1"
   grep -Fq 'if [[ "$1" == deepagents-code ]]; then' "$dockerfile" || return 1
@@ -833,4 +1013,22 @@ run_case 'OpenClaw smoke checks disable thinking' bash -c '
   grep -Fq -- "--thinking off" "$1"
   grep -Fq -- "--thinking off" "$2"
 ' _ "$SCRIPT_DIR/scripts/lib/agents.sh" "$SCRIPT_DIR/scripts/lib/openshell.sh"
+run_case 'MCP URLs map to sandbox egress host, port and path' mcp_url_parts_accepted
+run_case 'MCP URLs the sandbox cannot safely reach are rejected' mcp_url_parts_rejected
+run_case 'MCP egress rule allows POST and DELETE on one path only' mcp_egress_arguments
+run_case 'MCP egress rule is removed when it cannot be completed' mcp_egress_rollback
+run_case 'MCP names map to policy rules and agents to their binaries' mcp_naming_and_binaries
+run_case 'OpenClaw MCP register and remove work in the sandbox' sandbox_mcp_flow openclaw .openclaw/openclaw.json
+run_case 'Deep Agents Code MCP register and remove work in the sandbox' sandbox_mcp_flow deepagents-code .deepagents/.mcp.json
+run_case 'sandbox MCP registration failure removes the egress rule' sandbox_mcp_failure_removes_rule
+run_case 'OpenClaw MCP registration waits for the first start to create its config' sandbox_openclaw_mcp_waits_for_first_start
+run_case 'sandbox MCP registration validates input before touching policy' sandbox_mcp_rejects_bad_input
+run_case 'OpenClaw skills install, list and remove in the sandbox' sandbox_skill_flow openclaw .openclaw/skills
+run_case 'Deep Agents Code skills install, list and remove in the sandbox' sandbox_skill_flow deepagents-code .deepagents/agent/skills
+run_case 'skill commands reject unsupported agents and bad paths' skill_rejects_unsupported_agent
+run_case 'Deep Agents Code MCP register and remove work on the host' host_dcode_mcp
+run_case 'host MCP registration rejects bad names and URLs for every agent' host_mcp_rejects_bad_input
+run_case 'OpenClaw host MCP removal of an absent server is not an error' host_openclaw_remove_absent
+run_case 'removing an absent MCP server writes no configuration' mcp_remove_absent_writes_nothing
+run_case 'mcp and skill commands are no longer rejected for OpenShell' mcp_skill_not_rejected_for_openshell
 finish_tests

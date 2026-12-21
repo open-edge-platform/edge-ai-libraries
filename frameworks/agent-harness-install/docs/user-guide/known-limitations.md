@@ -36,11 +36,11 @@ For sandbox setup, architecture and lifecycle guidance, see
   `--model`, but are not atomic across services. Older sandbox images without
   restart-safe model support are rejected before inference is changed.
 - Sandbox runtime network access initially permits only the attached shared IR
-  endpoint. Web search, external browsing/downloads, package updates, messaging, and MCP
-  integrations require explicit additional network policy and any
-  necessary tool dependencies or credentials. Working LLM inference does not
-  establish external web-tool connectivity. The host `mcp`/`skill` helpers
-  reject OpenShell mode rather than modifying the wrong agent.
+  endpoint. Web search, external browsing/downloads, package updates, and messaging
+  require explicit additional network policy and any necessary tool
+  dependencies or credentials. `./install.sh mcp register` opens the policy for one
+  MCP server per name; see [MCP servers and skills](./agentic-ai-security/agent-sandboxing.md#mcp-servers-and-skills)
+  for its limits. Working LLM inference does not establish external web-tool connectivity.
 - The Hermes messaging gateway is not enabled. Its built-in browser dashboard
   can run without that gateway, using the Hermes-specific PTY policy and
   loopback forwarding. The installer does not start the dashboard automatically.
@@ -135,9 +135,17 @@ For sandbox setup, architecture and lifecycle guidance, see
   `HARNESS_NODE_VERSION`. If Node.js is still missing, `models` warns that
   results may be incomplete; run `./startup.sh --skip-docker --skip-python` to
   install it.
-- `mcp register` has Hermes's configuration shape and OpenClaw's `mcp set` command
-  built in; other agents need `HARNESS_MCP_REGISTER_CMD` set to a real
-  registration script.
+- `mcp register` and `mcp remove` support Hermes, OpenClaw and Deep Agents Code
+  (`dcode`), on the host and in OpenShell sandboxes. Other agents need
+  `HARNESS_MCP_REGISTER_CMD` set to a real registration script (host only).
+  Only Streamable HTTP servers are supported: no stdio servers, OAuth or
+  authentication headers. `skill install|list|remove` support the same three agents.
+- `dcode` 0.1.86 chat does not start inside an OpenShell 0.1.5 sandbox (the sandbox
+  denies its internal gRPC bind), so a chat that uses MCP servers and skills registered
+  there cannot be exercised end to end yet. Its MCP loader does connect through the
+  sandbox egress rule. An OpenClaw or Hermes sandbox that is already running uses a
+  changed MCP configuration on its next session; if the server is not listed, start a new
+  session or restart the sandbox.
 - `./install.sh observability` for OpenClaw with the
   `sqlite` backend starts a loopback OTLP receiver that does not survive a
   reboot; re-run `observability enable` to start it again. OpenClaw spans carry
