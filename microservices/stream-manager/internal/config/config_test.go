@@ -102,7 +102,8 @@ func TestLoadFromConfigFile(t *testing.T) {
 		"BufferLength": 60,
 		"StorageDir": "/srv/sm-storage",
 		"ConcurrentRecorders": 4,
-		"RecordingStorageSize": 6000
+		"RecordingStorageSize": 6000,
+		"RetentionDays": 7
 	}`
 	if err := os.WriteFile(filepath.Join(dir, DefaultConfigFile), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -115,6 +116,7 @@ func TestLoadFromConfigFile(t *testing.T) {
 	want := Config{
 		HTTPAddr: "127.0.0.1:9000", BufferLength: 60 * time.Second, BufferDir: DefaultBufferDir,
 		StorageDir: "/srv/sm-storage", ConcurrentRecorders: 4, RecordingStorageSize: 6000 << 30,
+		RetentionDays: 7,
 	}
 	if cfg != want {
 		t.Fatalf("config file load: got %+v, want %+v", cfg, want)
@@ -272,6 +274,8 @@ func TestLoadRecordingStorageLimits(t *testing.T) {
 		`{"RecordingStorageSize": 4}`,
 		`{"RecordingStorageSize": 102401}`,
 		`{"RecordingStorageSize": 17179869184}`,
+		`{"RetentionDays": -1}`,
+		`{"RetentionDays": ` + strconv.Itoa(MaxRetentionDays+1) + `}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, DefaultConfigFile), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -281,7 +285,7 @@ func TestLoadRecordingStorageLimits(t *testing.T) {
 		}
 	}
 
-	const body = `{"RecordingStorageSize": 6000}`
+	const body = `{"RecordingStorageSize": 6000, "RetentionDays": 0}`
 	if err := os.WriteFile(filepath.Join(dir, DefaultConfigFile), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -289,8 +293,20 @@ func TestLoadRecordingStorageLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.RecordingStorageSize != 6000<<30 {
-		t.Fatalf("got %d bytes, want %d", cfg.RecordingStorageSize, int64(6000)<<30)
+	if cfg.RecordingStorageSize != 6000<<30 || cfg.RetentionDays != 0 {
+		t.Fatalf("got %d bytes, %d retention days", cfg.RecordingStorageSize, cfg.RetentionDays)
+	}
+
+	maxConfig := `{"RetentionDays": ` + strconv.Itoa(MaxRetentionDays) + `}`
+	if err := os.WriteFile(filepath.Join(dir, DefaultConfigFile), []byte(maxConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RetentionDays != MaxRetentionDays {
+		t.Fatalf("maximum retention: got %d days, want %d days", cfg.RetentionDays, MaxRetentionDays)
 	}
 }
 

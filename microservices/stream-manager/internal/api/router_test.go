@@ -5,17 +5,22 @@ package api_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/api"
+	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/cleanup"
 	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/config"
+	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/model"
 	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/record"
 	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/retrieve"
 	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/storage"
@@ -70,7 +75,7 @@ func TestStreamRoutes(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	retrievals, err := retrieve.NewService(metadata, media, 15*time.Minute)
+	retrievals, err := retrieve.NewService(metadata, media)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,4 +233,135 @@ func TestStreamRoutes(t *testing.T) {
 		statusResult.BuildNumber != "NA" || statusResult.BuildDate != "NA" {
 		t.Fatalf("unexpected status response: %s %v", status.Body, err)
 	}
+	ctx := t.Context()
+	id := uuid.NewString()
+	filename, uri, err := media.PrepareMedia(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filename, []byte("source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := media.PutMedia(ctx, uri); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = media.PutDerived(ctx, uri, "frame-0.png", func(path string) error {
+		return os.WriteFile(path, []byte("derived"), 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := time.Now()
+	expiry := completed.Add(time.Hour)
+	if _, err := metadata.CreateMetadata(ctx, model.Recording{
+		RecordingID: id, SensorID: "cleanup-test", RecordingPath: uri,
+		State: "ready", StartTS: completed.Add(-time.Minute), EndTS: &completed,
+		CreationTS: completed, ExpiryTS: &expiry,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recordPath := "/v1/records/" + id
+	mediaPath := "/v1/media/" + id + "/frame-0.png"
+	if response := request("GET", mediaPath, "", 200); response.Body.String() != "derived" ||
+		response.Header().Get("Expires") != expiry.UTC().Format(http.TimeFormat) {
+		t.Fatalf("unexpected derived media response: %s %v", response.Body, response.Header())
+	}
+	request("DELETE", recordPath, "", 200)
+	request("GET", recordPath, "", 404)
+	request("GET", mediaPath, "", 404)
+	request("DELETE", recordPath, "", 404)
+	if got := media.UsedBytes(); got != 0 {
+		t.Fatalf("manual deletion did not reclaim quota: %d", got)
+	}
+}
+
+func TestStartupCleanupViaRouter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	synctest.Test(t, func(t *testing.T) {
+		storageDir := filepath.Join(t.TempDir(), "recordings")
+		metadata, err := storage.OpenMetadataStore(storageDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = metadata.Close() }()
+
+		media, err := storage.OpenMediaStore(storageDir, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = media.Close() }()
+
+		recordings, err := record.NewService(nil, metadata, media, 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = recordings.Close() }()
+
+		retrievals, err := retrieve.NewService(metadata, media)
+		if err != nil {
+			t.Fatal(err)
+		}
+		router := api.NewRouter(nil, recordings, retrievals, "v0.0.1-test", "NA", "NA")
+
+		ctx := t.Context()
+		id := uuid.NewString()
+		filename, uri, err := media.PrepareMedia(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filename, []byte("source"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := media.PutMedia(ctx, uri); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = media.PutDerived(ctx, uri, "frame-0.png", func(path string) error {
+			return os.WriteFile(path, []byte("derived"), 0o600)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		completed := time.Now()
+		expiry := completed.Add(-time.Minute)
+		if _, err := metadata.CreateMetadata(ctx, model.Recording{
+			RecordingID: id, SensorID: "cleanup-test", RecordingPath: uri,
+			State: "ready", StartTS: completed.Add(-time.Minute), EndTS: &completed,
+			CreationTS: completed, ExpiryTS: &expiry,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		recordPath := "/v1/records/" + id
+		mediaPath := "/v1/media/" + id + "/frame-0.png"
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("GET", mediaPath, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expired media status = %d, want 404", rec.Code)
+		}
+
+		cleaner := cleanup.NewService(metadata, media)
+		defer func() { _ = cleaner.Close() }()
+		synctest.Wait()
+
+		for _, tc := range []struct {
+			method, path string
+			want         int
+		}{
+			{"GET", recordPath, http.StatusNotFound},
+			{"GET", mediaPath, http.StatusNotFound},
+			{"DELETE", recordPath, http.StatusNotFound},
+		} {
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, httptest.NewRequest(tc.method, tc.path, nil))
+			if rr.Code != tc.want {
+				t.Fatalf("%s %s status = %d, want %d", tc.method, tc.path, rr.Code, tc.want)
+			}
+		}
+		if got := media.UsedBytes(); got != 0 {
+			t.Fatalf("startup cleanup did not reclaim quota: %d", got)
+		}
+		if _, err := os.Stat(filepath.Dir(filename)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("startup cleanup left media directory: %v", err)
+		}
+	})
 }

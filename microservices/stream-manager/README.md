@@ -43,7 +43,7 @@ docker stop stream-manager
 ## Documentation
 
 - [Get Started](./docs/user-guide/get-started.md): Run the application as a container.
-- [Configuration](./docs/user-guide/get-started/configuration.md): All `config.json` settings and their defaults.
+- [Configuration](./docs/user-guide/get-started/configuration.md): All `config.json` settings and their defaults, including recording expiry.
 - [API Reference](./docs/user-guide/api-reference.md): All REST API endpoints.
 - [Build From Source](./docs/user-guide/get-started/build-from-source.md): Build and run on a host or as a container image.
 

@@ -150,7 +150,7 @@ One record is one recording of one sensor.
 | `size_bytes` | integer, nullable | Size of the finished media; `null` until `ready`. |
 | `metadata` | object | Whatever metadata the caller supplied, or `{}` if none was. |
 | `creation_ts` | string (date-time) | Record creation time. |
-| `expiry_ts` | string (date-time), nullable | When retrieval becomes unavailable. It is `null` unless the deployment sets an expiry. |
+| `expiry_ts` | string (date-time), nullable | Time when the recording expires. Set when the recording ends, or `null` if it does not expire. See [Recording expiry](./get-started/configuration.md#recording-expiry). |
 | `error_detail` | string, nullable | A short reason. It is present when `state` is `failed`. It is also present when `state` is `ready` and the storage quota stopped the recording early. |
 
 ```json
@@ -182,8 +182,8 @@ media.
 | `requested_end_ts` | string (date-time), nullable | Requested end time (exclusive); `null` for a single frame. |
 | `start_ts` | string (date-time) | Actual time of the returned frame, or first frame of the clip. It can be earlier than `requested_start_ts` because clips start at a keyframe. |
 | `end_ts` | string (date-time), nullable | Exclusive end bound of the requested clip interval (`requested_start_ts` + duration); it is not the timestamp of the last frame. `null` for a single frame. |
-| `url` | string | Origin-relative path that serves the file via [`GET /media/{recording-id}/{file}`](#get-produced-media). |
-| `expiry_ts` | string (date-time), nullable | Always `null`. Frames and clips do not expire. Deleting the recording removes them. |
+| `url` | string | Origin-relative path that serves the file via [`GET /media/{recording-id}/{file}`](#get-produced-media) until `expiry_ts`. |
+| `expiry_ts` | string (date-time), nullable | Time when `url` stops working, matching the recording's `expiry_ts`. `null` when the recording has no expiry. |
 
 ### Deletion
 
@@ -573,7 +573,7 @@ Content-Type: application/json
 | 404 | `stream_not_found` | Unknown stream. |
 | 409 | `history_unavailable` | Requested history unavailable, or the stream is not buffering with NTP-synced timestamps. |
 | 429 | `capacity_exhausted` | The number of active recordings is at the `ConcurrentRecorders` limit. The service does not create a record and does not queue the request. Send the request again when an active recording ends. |
-| 507 | `storage_full` | The recording storage quota is reached. Delete recordings to free space. |
+| 507 | `storage_full` | The recording storage quota is reached. Delete old recordings to free space. |
 
 ### Stop an open recording
 
@@ -764,7 +764,7 @@ Content-Type: application/json
   "size_bytes": null,
   "metadata": {},
   "creation_ts": "2026-09-16T09:12:03.600000000Z",
-  "expiry_ts": null,
+  "expiry_ts": "2026-09-23T09:12:03.600000000Z",
   "error_detail": "recording interrupted by service restart"
 }
 ```
@@ -778,7 +778,7 @@ Content-Type: application/json
 
 `DELETE /records/{recording-id}`
 
-Deletes the record's metadata first, then attempts to delete its media. If metadata
+Deletes the record's metadata first, then attempts to delete its media, including its frames and clips. If metadata
 deletion fails, the request returns `503` and the media stays unchanged.
 If media deletion fails or an extraction still uses the media, the request returns
 `200`. Deleting again, or reading the deleted recording, returns `404`.
@@ -883,7 +883,7 @@ X-Exact-Match: false
 | 406 | `not_acceptable` | Incompatible `Accept` header. |
 | 409 | `record_not_ready` | Record not ready. |
 | 429 | `capacity_exhausted` | Extraction capacity reached. |
-| 507 | `storage_full` | The recording storage quota is reached. Delete recordings to free space. |
+| 507 | `storage_full` | The recording storage quota is reached. Delete old recordings to free space. |
 | 503 | `storage_unavailable` | Extraction or storage failure. |
 
 ### Extract a clip
@@ -944,14 +944,17 @@ curl "http://localhost:8080/v1/retrieve/rec-2/clip?start_ts=2026-09-16T09:12:00.
 | 406 | `not_acceptable` | Incompatible `Accept` header. |
 | 409 | `record_not_ready` | Record not ready. |
 | 429 | `capacity_exhausted` | Extraction capacity reached. |
-| 507 | `storage_full` | The recording storage quota is reached. Delete recordings to free space. |
+| 507 | `storage_full` | The recording storage quota is reached. Delete old recordings to free space. |
 | 503 | `storage_unavailable` | Extraction or storage failure. |
 
 ### Get produced media
 
 `GET /media/{recording-id}/{file}`
 
-Serves a derived frame or clip. Derived media does not expire. Recording expiry does not affect it, but deleting the recording removes it. `expiry_ts` is always `null`.
+Serves the bytes of a frame or clip named by a `MediaResult`'s `url`. The file stays
+available until its recording expires or is deleted. Recording expiry and deletion
+remove its frames and clips. `expiry_ts` is `null` when the recording has no expiry.
+See [Recording expiry](./get-started/configuration.md#recording-expiry).
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -972,7 +975,7 @@ X-Content-Type-Options: nosniff
 | Status | `error_code` | Meaning |
 | --- | --- | --- |
 | 200 | — | The frame or clip bytes (`image/jpeg`, `image/png`, or `video/mp4`). |
-| 404 | `recording_not_found` / `frame_not_found` / `clip_not_found` | Unknown recording, or the frame or clip file is missing. |
+| 404 | `recording_not_found` / `frame_not_found` / `clip_not_found` | Unknown or expired recording, or the frame or clip file is missing. |
 
 ---
 
@@ -984,7 +987,7 @@ X-Content-Type-Options: nosniff
 | `invalid_selector` | 400 | `stream_id` in `POST /records/start` is missing or malformed. |
 | `invalid_timestamp` | 400 | A timestamp is malformed or out of range. A `start_ts` in `POST /records/start` that is in the future according to the server clock also uses this code. A missing `start_ts` there returns `invalid_request`. |
 | `stream_not_found` | 404 | The stream is unknown or has been detached. |
-| `recording_not_found` | 404 | The recording is unknown or has been deleted. |
+| `recording_not_found` | 404 | The recording is unknown, expired, or deleted. |
 | `frame_not_found` | 404 | The requested frame is not covered, no frame is within 1 ms of the requested time (`match=exact`), no decodable frame is available for the requested time, or a frame file is missing. |
 | `clip_not_found` | 404 | The requested clip interval is not covered, no clip is available for the requested interval, or a clip file is missing. |
 | `not_acceptable` | 406 | The `Accept` header cannot be satisfied. |
@@ -996,7 +999,7 @@ X-Content-Type-Options: nosniff
 | `not_ntp_synced` | 422 | The stream failed. The source did not give NTP-synced timestamps in the startup time, or the source sent no keyframe in that time. |
 | `capacity_exhausted` | 429 | Capacity limit reached for a stream, recording, or extraction. |
 | `internal_error` | 500 | An unexpected server-side failure. |
-| `storage_full` | 507 | The recording storage quota (`RecordingStorageSize`) is reached. |
+| `storage_full` | 507 | The recording storage quota (`RecordingStorageSize`) is reached. Delete old recordings to free space. |
 | `storage_unavailable` | 503 | Storage or media processing failed. |
 
 ## Open API
