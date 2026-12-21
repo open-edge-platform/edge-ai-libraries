@@ -126,7 +126,7 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
   const query = new URLSearchParams({state: "open", head: `${forkOwner}:${branch}`, base: "main"});
   const existing = await request("GET", `${repo}/pulls?${query}`);
   if (!Array.isArray(existing)) throw Error("Invalid pull request response");
-  if (existing.length) return {existing: true, url: existing[0].html_url};
+  if (existing.length > 1) throw Error("Multiple upgrade PRs require manual review");
   let branchBase;
   try {
     branchBase = await resolveValidatedMain(repository, baseCommit, request);
@@ -142,11 +142,11 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
       throw Error("Configured upgrade repository is not a fork of the upstream repository");
   }
   const file = "frameworks/agent-harness-install/scripts/lib/openshell.sh";
-  const bytes = Buffer.from(source);
-  const blob = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
   const updatedBytes = Buffer.from(updated);
   const updatedBlob = createHash("sha1").update(`blob ${updatedBytes.length}\0`).update(updatedBytes).digest("hex");
   const existingRef = await requestFork("GET", `/repos/${forkRepository}/git/ref/heads/${branch}`, undefined, true);
+  if (existing.length && !existingRef)
+    throw Error("Existing upgrade PR has no matching branch; manual review required");
   let pinCommit;
   if (existingRef) {
     pinCommit = existingRef.object?.sha;
@@ -159,24 +159,23 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
         change.status !== "modified" || change.sha !== updatedBlob)
       throw Error("Upgrade branch already exists without an open PR; manual review required");
   } else {
-    await requestFork("POST", `/repos/${forkRepository}/git/refs`, {ref: `refs/heads/${branch}`, sha: branchBase});
-    let pinUpdate;
-    try {
-      pinUpdate = await requestFork("PUT", `/repos/${forkRepository}/contents/${file}`, {
-        message: `chore(agent-harness): upgrade OpenShell to ${version}`,
-        content: updatedBytes.toString("base64"), sha: blob, branch
-      });
-    } catch (error) {
-      try {
-        deleteBranch(forkRepository, branch, branchBase, branchToken);
-      } catch (cleanupError) {
-        throw Error(`${error.message}; ${cleanupError.message}`);
-      }
-      throw error;
-    }
-    pinCommit = pinUpdate?.commit?.sha;
+    const base = await request("GET", `${repo}/git/commits/${branchBase}`);
+    if (typeof base?.tree?.sha !== "string" || !/^[a-f0-9]{40}$/.test(base.tree.sha))
+      throw Error("GitHub did not return the validated base tree SHA");
+    const tree = await requestFork("POST", `/repos/${forkRepository}/git/trees`, {
+      base_tree: base.tree.sha,
+      tree: [{path: file, mode: "100644", type: "blob", content: updated}]
+    });
+    if (typeof tree?.sha !== "string" || !/^[a-f0-9]{40}$/.test(tree.sha))
+      throw Error("GitHub did not return the generated pin tree SHA");
+    const commit = await requestFork("POST", `/repos/${forkRepository}/git/commits`, {
+      message: `chore(agent-harness): upgrade OpenShell to ${version}`,
+      tree: tree.sha, parents: [branchBase]
+    });
+    pinCommit = commit?.sha;
     if (typeof pinCommit !== "string" || !/^[a-f0-9]{40}$/.test(pinCommit))
       throw Error("GitHub did not return the generated pin commit SHA; manual review required");
+    await requestFork("POST", `/repos/${forkRepository}/git/refs`, {ref: `refs/heads/${branch}`, sha: pinCommit});
   }
   try {
     await resolveValidatedMain(repository, baseCommit, request);
@@ -187,6 +186,18 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
     if (error.code === "STALE_ACCEPTANCE") await dispatchFreshAcceptance(repository, retryCount, request);
     throw error;
   }
+  const currentRef = await requestFork("GET", `/repos/${forkRepository}/git/ref/heads/${branch}`);
+  if (currentRef?.object?.sha !== pinCommit)
+    throw Error("Upgrade branch changed after validation; manual review required");
+  const verifyPull = async pull => {
+    if (!pull?.html_url || pull.head?.sha !== pinCommit)
+      throw Error("Pull request head differs from the validated pin commit; manual review required");
+    const ref = await requestFork("GET", `/repos/${forkRepository}/git/ref/heads/${branch}`);
+    if (ref?.object?.sha !== pinCommit)
+      throw Error("Upgrade branch changed after validation; manual review required");
+    return pull.html_url;
+  };
+  if (existing.length) return {existing: true, url: await verifyPull(existing[0])};
   const body = [
     `Updates the OpenShell version and installer SHA-256 to ${version}.`, "",
     `- Validated AHI commit: ${baseCommit}`,
@@ -206,11 +217,35 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
     });
   } catch (error) {
     const matching = await request("GET", `${repo}/pulls?${query}`);
-    if (Array.isArray(matching) && matching[0]?.html_url) return {existing: true, url: matching[0].html_url};
+    if (Array.isArray(matching) && matching.length === 1)
+      return {existing: true, url: await verifyPull(matching[0])};
     throw error;
   }
-  if (!pr?.html_url) throw Error("Pull request creation did not return a URL");
-  return {existing: false, url: pr.html_url};
+  return {existing: false, url: await verifyPull(pr)};
+}
+
+export function createUpgradeBranchRequest(repository, branchToken, upstreamRequest, request = githubRequest) {
+  const repo = `/repos/${repository}`;
+  const branchPattern = /^automation\/openshell-[A-Za-z0-9.-]+$/;
+  return (method, resource, body, allowMissing) => {
+    if (method === "GET") return upstreamRequest(method, resource, body, allowMissing);
+    if (method === "POST" && resource === `${repo}/git/trees` &&
+        /^[a-f0-9]{40}$/.test(body?.base_tree ?? "") && Array.isArray(body?.tree) && body.tree.length === 1 &&
+        body.tree[0]?.path === "frameworks/agent-harness-install/scripts/lib/openshell.sh" &&
+        body.tree[0]?.mode === "100644" && body.tree[0]?.type === "blob" && typeof body.tree[0]?.content === "string")
+      return request(method, resource, body, allowMissing, branchToken);
+    if (method === "POST" && resource === `${repo}/git/commits` &&
+        /^[a-f0-9]{40}$/.test(body?.tree ?? "") && Array.isArray(body?.parents) && body.parents.length === 1 &&
+        /^[a-f0-9]{40}$/.test(body.parents[0]) &&
+        /^chore\(agent-harness\): upgrade OpenShell to [A-Za-z0-9.-]+$/.test(body?.message ?? ""))
+      return request(method, resource, body, allowMissing, branchToken);
+    if (method === "POST" && resource === `${repo}/git/refs` &&
+        typeof body?.ref === "string" && body.ref.startsWith("refs/heads/") &&
+        branchPattern.test(body.ref.slice("refs/heads/".length)) &&
+        /^[a-f0-9]{40}$/.test(body?.sha ?? ""))
+      return request(method, resource, body, allowMissing, branchToken);
+    throw Error("Unexpected branch write request");
+  };
 }
 
 export function githubHeaders(token) {
@@ -417,12 +452,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (operation === "open-pr" && args.length === 1) {
     const upstreamToken = process.env.UPSTREAM_GH_TOKEN ?? process.env.GH_TOKEN;
     const branchToken = process.env.BRANCH_GH_TOKEN;
+    delete process.env.BRANCH_GH_TOKEN;
     if (!branchToken)
       throw Error("BRANCH_GH_TOKEN must be configured");
     const upstreamRequest = (method, resource, body, allowMissing) =>
       githubRequest(method, resource, body, allowMissing, upstreamToken);
-    const branchRequest = (method, resource, body, allowMissing) =>
-      githubRequest(method, resource, body, allowMissing, branchToken);
+    const branchRequest = createUpgradeBranchRequest(process.env.GITHUB_REPOSITORY, branchToken, upstreamRequest);
     const result = await publishOpenShellUpgrade({
       repository: process.env.GITHUB_REPOSITORY, baseCommit: process.env.GITHUB_SHA, branchToken,
       source: fs.readFileSync(args[0], "utf8"), version: process.env.CANDIDATE_VERSION,

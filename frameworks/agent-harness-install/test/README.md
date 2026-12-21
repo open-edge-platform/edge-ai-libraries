@@ -447,15 +447,25 @@ run on latest `main`, which repeats discovery and live acceptance before
 publishing. Automatic stale-acceptance retries are limited to two; after that,
 the publisher fails closed. If a relevant change races with branch creation,
 cleanup uses a Git SHA lease to delete only a branch still pointing at this
-run's own pin commit. Failed pin writes also clean up an unchanged branch.
+run's own pin commit. The publisher builds the pin commit from the validated
+base before creating the branch, and verifies the branch and PR heads against
+that commit. A failed tree or commit creation cannot leave a branch behind.
 If PR creation fails, a later run can reuse an orphan branch only when its base
 and single pin-only commit match the newly validated candidate exactly; other
-orphan branches require manual review. An ambiguous PR creation response is
-reconciled against open PRs before reporting failure.
+orphan branches require manual review. Existing PRs and ambiguous PR creation
+responses are accepted only after the pin commit and current branch head are
+verified. Restrict writes to the automation branch with repository rules to
+prevent its head from changing after these checks.
 Upgrade publication creates an `automation/openshell-<version>` branch in the
 upstream repository using the existing `SIV_USER_TOKEN_GH` Actions secret.
+The SIV token is supplied only to the publication step. The publisher uses it
+for Git tree and commit creation, branch creation, and lease-based cleanup;
+branch reads use the job's `GITHUB_TOKEN`. After capturing the token, the publisher
+removes it from its environment; cleanup still passes an authentication header
+to the Git subprocess.
 The SIV credential can bypass protected upstream branch rules, so compromise
-of the publication step could affect more than the upgrade branch. Restrict
+of the publication step could affect more than the upgrade branch. These
+checks do not reduce the token's GitHub permissions. Restrict
 changes to the workflow and publisher with required review, and limit access to
 the secret and workflow dispatch. Repository rules must allow this credential
 to create the upgrade branch; the workflow never automatically merges its PR.
