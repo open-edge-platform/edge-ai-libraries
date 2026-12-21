@@ -1174,10 +1174,10 @@ paths:
         \ optional) :** Descriptive fields.\n- **frame_interval / enable_object_detection (optional) :**\n\
         \  Processing parameters.\n- **tags (list(str), optional) :** Replaces the existing tag list.\n\
         \  Embeddings already indexed from this stream are retagged in the\n  background once any in-flight\
-        \ session has drained.\n- **state (str, optional) :** `paused` or `running`.\n\n#### Raises:\n- **400 Bad Request :**\
-        \ An unsupported state transition was requested.\n- **404 Not Found :** No stream is registered\
-        \ with this id.\n- **503 Service Unavailable :** Resuming would exceed the concurrency limit.\n\
-        \nReturns:\n- **response (json) :** The updated stream."
+        \ session has drained.\n- **state (str, optional) :** `paused` or `running`.\n\n#### Raises:\n\
+        - **400 Bad Request :** An unsupported state transition was requested.\n- **404 Not Found :**\
+        \ No stream is registered with this id.\n- **503 Service Unavailable :** Resuming would exceed\
+        \ the concurrency limit.\n\nReturns:\n- **response (json) :** The updated stream."
       operationId: updateLiveStream
       parameters:
       - name: stream_id
@@ -2005,7 +2005,7 @@ paths:
       description: '### Replace the tags stored on every embedding of an ingested media item.
 
 
-        Lets a caller edit a video's tags after ingestion without re-running the
+        Lets a caller edit a video''s tags after ingestion without re-running the
 
         embedding pipeline. Vectors and all other metadata are left untouched, so
 
@@ -2298,6 +2298,7 @@ components:
       properties:
         file:
           type: string
+          format: binary
           contentMediaType: application/octet-stream
           title: File
           description: Media file to upload (MP4 video or JPG/PNG/WEBP/BMP/GIF image)
@@ -2310,6 +2311,7 @@ components:
         files:
           items:
             type: string
+            format: binary
             contentMediaType: application/octet-stream
           type: array
           title: Files
