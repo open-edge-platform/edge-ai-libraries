@@ -10,9 +10,10 @@ import {
   useStopDensityTestJobMutation,
 } from "@/api/api.generated.ts";
 import { MetricsDashboard } from "@/features/metrics/MetricsDashboard.tsx";
-import { PipelineStreamsSummary } from "@/features/pipeline-tests/PipelineStreamsSummary.tsx";
 import { DensityClassicPipelineSelection } from "@/features/pipeline-tests/DensityClassicPipelineSelection.tsx";
+import { DensityIterations } from "@/features/pipeline-tests/DensityIterations.tsx";
 import { DensityMixedPipelineSelection } from "@/features/pipeline-tests/DensityMixedPipelineSelection.tsx";
+import { DensityResult } from "@/features/pipeline-tests/DensityResult.tsx";
 import {
   buildClassicDensitySpecs,
   buildMixedDensitySpecs,
@@ -67,6 +68,7 @@ export const DensityTests = () => {
     total_streams: number | null;
     streams_per_pipeline: PipelineStreamSpec[] | null;
     video_output_paths: { [key: string]: string[] } | null;
+    details: string[];
   } | null>(null);
   const [loopingEnabled, setLoopingEnabled] = useState(false);
   const [loopingRuntimeSeconds, setLoopingRuntimeSeconds] = useState(
@@ -138,6 +140,9 @@ export const DensityTests = () => {
         total_streams: status.total_streams,
         streams_per_pipeline: status.streams_per_pipeline,
         video_output_paths: status.video_output_paths,
+        details: (status.details ?? []).filter(
+          (detail) => detail !== "Density test completed successfully",
+        ),
       });
       setErrorMessage(null);
       freezeSnapshot({
@@ -189,7 +194,7 @@ export const DensityTests = () => {
         <h1 className="text-3xl font-bold">Density Tests</h1>
         <p className="text-muted-foreground mt-2">
           Density test finds the maximum number of streams per pipeline for the
-          specified minimum FPS per stream
+          specified average FPS per stream
         </p>
       </div>
 
@@ -361,69 +366,54 @@ export const DensityTests = () => {
         )}
 
         {jobStatus && (
-          <div className="status-info m-4 p-3 bg-status-bg border border-status-border">
+          <div className="status-info my-4 p-3 bg-brand-accent/5 border border-brand-accent/20">
             <p className="text-sm font-medium text-status-fg">
               Test Status: {jobStatus.state}
             </p>
             {jobStatus.state === "RUNNING" && (
-              <div className="mt-2">
-                <div className="animate-pulse flex items-center gap-2">
-                  <div className="h-2 w-2 bg-status-info-accent"></div>
-                  <span className="text-xs text-status-fg">
-                    Running density test...
-                  </span>
-                </div>
+              <div className="mt-2 animate-pulse flex items-center gap-2">
+                <div className="h-2 w-2 bg-primary"></div>
+                <span className="text-xs text-status-fg">
+                  Running density test...
+                </span>
+              </div>
+            )}
+            <div className="mt-2 empty:hidden">
+              {testResult && (
+                <DensityResult
+                  result={testResult}
+                  pipelines={pipelines ?? []}
+                  floorMet={(jobStatus.iterations ?? []).some(
+                    (iteration) => iteration.passed,
+                  )}
+                />
+              )}
+              <DensityIterations
+                iterations={jobStatus.iterations ?? []}
+                running={jobStatus.state === "RUNNING"}
+                resultStreams={testResult?.total_streams}
+              />
+            </div>
+            {jobStatus.state === "RUNNING" && (
+              <div className="mt-3">
                 <MetricsDashboard
                   enableLatencyMetrics={latencyMetricsEnabled}
+                  showRunPhases
                 />
               </div>
             )}
           </div>
         )}
 
-        {testResult && (
-          <div className="status-success m-4 p-3 bg-status-bg border border-status-border">
-            <p className="text-sm font-medium text-status-fg mb-2">
-              Test Completed Successfully
-            </p>
-            <div className="space-y-1 text-sm">
-              <p className="text-status-fg">
-                <span className="font-medium">Per Stream FPS:</span>{" "}
-                {testResult.per_stream_fps?.toFixed(2) ?? "N/A"}
-              </p>
-              {testResult.min_stream_fps != null && (
-                <p className="text-status-fg">
-                  <span className="font-medium">Slowest Stream FPS:</span>{" "}
-                  {testResult.min_stream_fps.toFixed(2)}
-                </p>
-              )}
-              <p className="text-status-fg">
-                <span className="font-medium">Total Streams:</span>{" "}
-                {testResult.total_streams ?? "N/A"}
-              </p>
-              {testResult.streams_per_pipeline && (
-                <div className="mt-2">
-                  <p className="text-status-fg font-medium mb-1">
-                    Streams per Pipeline:
-                  </p>
-                  <PipelineStreamsSummary
-                    streamsPerPipeline={testResult.streams_per_pipeline}
-                    pipelines={pipelines ?? []}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
         {!isRunning && frozenSummary && (
-          <div className="status-info m-4 p-3 bg-status-bg border border-status-border">
+          <div className="status-info my-4 p-3 bg-brand-accent/5 border border-brand-accent/20">
             <p className="text-sm font-medium text-status-fg mb-2">
               Frozen Metrics Snapshot
             </p>
             <MetricsDashboard
               historyOverride={frozenHistory}
               metricsOverride={frozenSummary}
+              showRunPhases
             />
           </div>
         )}

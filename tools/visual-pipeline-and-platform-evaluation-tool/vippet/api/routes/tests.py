@@ -240,13 +240,13 @@ def run_density_test(body: schemas.DensityTestSpec):
     Exactly one of exactly two `pipeline_density_specs` sets `streams`
     to a fixed value. That pipeline is pinned to that count for every
     iteration; the other pipeline is incremented by the benchmark
-    using the same exponential growth + bisection algorithm as classic
+    using the same FPS-based search as classic
     density. The pass/fail stop criterion (`fps_floor`) is unchanged.
     `stream_rate` is ignored in this mode.
 
     ## Request Body
 
-    - `fps_floor`: Minimum acceptable FPS per stream
+    - `fps_floor`: Minimum acceptable mean FPS per stream; individual streams may be slower
     - `pipeline_density_specs`: List of pipelines. Each pipeline can be:
       - Variant reference: `{"source": "variant", "pipeline_id": "...", "variant_id": "..."}`
       - Inline graph: `{"source": "graph", "pipeline_graph": {...}}`
@@ -257,7 +257,7 @@ def run_density_test(body: schemas.DensityTestSpec):
       - `streams` (mixed mode, optional): fixed input stream count for this pipeline. Setting it on exactly one of two specs switches the request into mixed-density mode.
     - `execution_config`: Configuration for output mode, metadata mode and runtime limits
       - `output_mode`: disabled (default) or file (live_stream not supported)
-      - `max_runtime`: maximum runtime in seconds (0 = run until EOS)
+      - `max_runtime`: seconds measured in every run, after its warm-up (0 = run until EOS)
       - `metadata_mode`: must be disabled (metadata output not supported)
       - `pinned_cpu_cores`: logical CPU ids to pin the pipeline to (empty = no pinning)
 

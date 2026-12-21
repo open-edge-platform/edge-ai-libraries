@@ -33,7 +33,7 @@ from Linux sysfs by `vippet/cpu_topology.py`.
 The backend does not run pipelines in its own process. Every pipeline run (validation, performance and density
 tests, benchmarks, and the conversion of videos to `.ts`) is sent over REST to DL Streamer Pipeline Server 2.0
 (the `dlstreamer-pipeline-server` service) by `Dlsps2PipelineRunner` in `vippet/dlsps2_runner.py`. Each stream
-runs as its own server instance; the runner polls the per-stream FPS and judges a run by its slowest stream.
+runs as its own server instance; density tests compare mean FPS per stream to the FPS floor.
 Before a performance or density run, the runner validates stream 0 of each pipeline once, with its file, stream
 and metadata outputs swapped for `fakesink` so the check leaves nothing behind, and then starts every stream
 without the server's own pre-check. When the backend starts and when it stops, it stops every instance still

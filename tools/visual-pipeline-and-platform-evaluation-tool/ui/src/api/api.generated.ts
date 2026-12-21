@@ -1502,7 +1502,7 @@ export type PerformanceJobStatus = {
   video_output_paths: {
     [key: string]: string[];
   } | null;
-  /** FPS of the slowest stream. A density test passes a stream count only if this reaches `fps_floor`. `null` when no per-stream FPS was measured; `per_stream_fps` is then the only measure. */
+  /** FPS of the slowest stream, reported for diagnostics. A density test compares mean `per_stream_fps` with `fps_floor`. `null` when no per-stream FPS was measured. */
   min_stream_fps?: number | null;
   /** Last observed DLStreamer `latency_tracer` sample per stream, keyed by `stream_id` (`{source_name}__{sink_name}`). `null` when no latency samples were read: the job was executed with `execution_config.enable_latency_metrics=false`, or latency was requested but DL Streamer Pipeline Server runs without the latency tracer (the job's `details` then say so). An empty object `{}` means samples were read but none arrived — for example when the pipeline stopped before the server's first export. */
   latency_tracer_metrics?: {
@@ -1523,6 +1523,14 @@ export type PerformanceJobSummary = {
     [key: string]: any;
   };
 };
+export type DensityIteration = {
+  /** Total number of streams of the run. */
+  streams: number;
+  /** Mean FPS per stream. `null` until the run has finished. */
+  per_stream_fps?: number | null;
+  /** Whether the run met `fps_floor`. `null` until the run has finished. */
+  passed?: boolean | null;
+};
 export type DensityJobStatus = {
   id: string;
   start_time: number;
@@ -1536,12 +1544,14 @@ export type DensityJobStatus = {
   video_output_paths: {
     [key: string]: string[];
   } | null;
-  /** FPS of the slowest stream. A density test passes a stream count only if this reaches `fps_floor`. `null` when no per-stream FPS was measured; `per_stream_fps` is then the only measure. */
+  /** FPS of the slowest stream, reported for diagnostics. A density test compares mean `per_stream_fps` with `fps_floor`. `null` when no per-stream FPS was measured. */
   min_stream_fps?: number | null;
   /** Last observed DLStreamer `latency_tracer` sample per stream, keyed by `stream_id` (`{source_name}__{sink_name}`). `null` when no latency samples were read: the job was executed with `execution_config.enable_latency_metrics=false`, or latency was requested but DL Streamer Pipeline Server runs without the latency tracer (the job's `details` then say so). An empty object `{}` means samples were read but none arrived — for example when the pipeline stopped before the server's first export. */
   latency_tracer_metrics?: {
     [key: string]: LatencyMetrics;
   } | null;
+  /** Runs of the density search so far, oldest first. The last one has no result while it is running. */
+  iterations?: DensityIteration[];
 };
 export type DensityJobSummary = {
   id: string;
@@ -1936,7 +1946,7 @@ export type PipelineDensitySpec = {
   streams?: number | null;
 };
 export type DensityTestSpec = {
-  /** Minimum acceptable FPS per stream. */
+  /** Minimum acceptable mean FPS per stream. */
   fps_floor: number;
   /** List of pipelines. In classic density mode every spec carries `stream_rate` and the values must sum to 100. In mixed-density mode the list must contain exactly two specs and exactly one of them must set `streams` (the fixed pipeline). */
   pipeline_density_specs: PipelineDensitySpec[];

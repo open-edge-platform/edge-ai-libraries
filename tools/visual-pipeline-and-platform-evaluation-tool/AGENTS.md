@@ -200,6 +200,7 @@ Hardware profiles (`COMPOSE_PROFILES`): `cpu`, `gpu`, `npu` — set automaticall
 | `RTSPSRC_DEFAULT_LATENCY_MS`       | Default latency in ms for rtspsrc elements                   | `100`                                                      |
 | `RTSP_PROBE_TIMEOUT_S`             | Timeout in s for probing the codec of custom RTSP streams    | `5`                                                        |
 | `BENCHMARK_ENABLE_LATENCY_METRICS` | Enable DLStreamer latency tracer for benchmark test cases    | `true`                                                     |
+| `VIPPET_DENSITY_MAX_STREAMS`       | Highest total stream count a density test may run            | `100`                                                      |
 | `DLSPS2_BASE_URL`                  | DL Streamer Pipeline Server 2.0 REST base URL                | `http://dlstreamer-pipeline-server:8080`                   |
 | `DLSPS2_VERIFY_TLS`                | Verify the server's TLS certificate (https base URL)         | `false`                                                    |
 | `DLSPS2_OTEL`                      | Server exports its metrics to metrics-manager (OTLP)         | `true`                                                     |

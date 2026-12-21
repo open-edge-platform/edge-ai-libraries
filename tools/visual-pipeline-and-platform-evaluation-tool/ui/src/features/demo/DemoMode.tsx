@@ -298,6 +298,7 @@ const DemoMode = () => {
     total_streams: number | null;
     streams_per_pipeline: PipelineStreamSpec[] | null;
     video_output_paths: { [key: string]: string[] } | null;
+    details: string[];
   } | null>(null);
   const [performanceResult, setPerformanceResult] = useState<{
     total_fps: number | null;
@@ -737,6 +738,9 @@ const DemoMode = () => {
         total_streams: jobStatus.total_streams,
         streams_per_pipeline: jobStatus.streams_per_pipeline,
         video_output_paths: jobStatus.video_output_paths,
+        details: (jobStatus.details ?? []).filter(
+          (detail) => detail !== "Density test completed successfully",
+        ),
       });
       if (
         testStartTimestamp &&
@@ -772,6 +776,7 @@ const DemoMode = () => {
           total_streams: jobStatus.total_streams,
           streams_per_pipeline: jobStatus.streams_per_pipeline,
           video_output_paths: jobStatus.video_output_paths,
+          details: [],
         });
       } else {
         setTestResult(null);
@@ -2784,6 +2789,14 @@ const DemoMode = () => {
 
                         {testResult && !densityJobId && (
                           <div className="space-y-3">
+                            {testResult.details.map((detail) => (
+                              <p
+                                key={detail}
+                                className="text-sm text-foreground"
+                              >
+                                {detail}
+                              </p>
+                            ))}
                             <div className="grid grid-cols-2 gap-2">
                               <div
                                 className={cn(

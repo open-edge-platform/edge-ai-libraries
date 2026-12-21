@@ -17,6 +17,8 @@ export interface GpuMetrics {
 export interface MetricHistoryPoint {
   timestamp: number;
   fps?: number;
+  runPhase?: number;
+  runStreams?: number;
   cpu?: number;
   cpuUser?: number;
   cpuSystem?: number;
@@ -77,6 +79,8 @@ export const useMetricHistory = () => {
       const newPoint: MetricHistoryPoint = {
         timestamp: now,
         fps: metrics.fps,
+        runPhase: metrics.runPhase,
+        runStreams: metrics.runStreams,
         cpu: metrics.cpu,
         cpuUser: metrics.cpuDetailed.user,
         cpuIdle: metrics.cpuDetailed.idle,
@@ -103,6 +107,8 @@ export const useMetricHistory = () => {
   }, [
     isConnected,
     metrics.fps,
+    metrics.runPhase,
+    metrics.runStreams,
     metrics.cpu,
     metrics.cpuDetailed.user,
     metrics.cpuDetailed.idle,

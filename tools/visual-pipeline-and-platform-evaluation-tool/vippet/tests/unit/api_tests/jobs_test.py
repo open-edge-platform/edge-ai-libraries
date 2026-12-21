@@ -18,6 +18,7 @@ from internal_types import (
     InternalAudioJobState,
     InternalAudioPipelineJob,
     InternalAudioPipelineOperation,
+    InternalDensityIteration,
     InternalDensityJobStatus,
     InternalModelDownloadJobState,
     InternalModelDownloadJobStatus,
@@ -820,6 +821,37 @@ class TestJobsAPI(unittest.TestCase):
         data = response.json()
         self.assertEqual(data["per_stream_fps"], 31.0)
         self.assertEqual(data["min_stream_fps"], 30.2)
+        self.assertEqual(data["iterations"], [])
+
+    @patch("api.routes.jobs.TestsManager")
+    def test_density_job_status_lists_the_runs_of_the_search(
+        self, mock_tests_manager_cls
+    ):
+        mock_tests_manager_cls.return_value.get_job_status.return_value = (
+            InternalDensityJobStatus(
+                id="density-1",
+                request={},
+                state=InternalTestJobState.RUNNING,
+                start_time=1000,
+                iterations=[
+                    InternalDensityIteration(1, 1400.0, True),
+                    InternalDensityIteration(46, 22.0, False),
+                    InternalDensityIteration(33),
+                ],
+            )
+        )
+
+        response = self.client.get("/jobs/tests/density/density-1/status")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["iterations"],
+            [
+                {"streams": 1, "per_stream_fps": 1400.0, "passed": True},
+                {"streams": 46, "per_stream_fps": 22.0, "passed": False},
+                {"streams": 33, "per_stream_fps": None, "passed": None},
+            ],
+        )
 
     @patch("api.routes.jobs.TestsManager")
     def test_performance_job_status_without_per_stream_fps_has_null_min(

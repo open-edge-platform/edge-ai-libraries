@@ -1285,8 +1285,8 @@ class PipelineDensitySpec(BaseModel):
     ### Mixed density
     Exactly one of two specs sets `streams` to a fixed value. The
     pipeline with `streams` is pinned to that count; the other pipeline
-    is the one the benchmark increments (using the same exponential +
-    bisection search as classic density). ``stream_rate`` is ignored in
+    is the one the benchmark increments (using the same search as
+    classic density). ``stream_rate`` is ignored in
     this mode.
 
     ## Attributes
@@ -1831,7 +1831,7 @@ class DensityTestSpec(BaseModel):
       density.
 
     ## Attributes
-    - `fps_floor` - Minimum acceptable FPS per stream
+    - `fps_floor` - Minimum acceptable mean FPS per stream
     - `pipeline_density_specs` - List of pipelines. Carries `stream_rate` (classic mode) or `streams` (mixed mode) per spec.
     - `execution_config` - Configuration for output generation, metadata publishing and runtime limits
 
@@ -1896,8 +1896,8 @@ class DensityTestSpec(BaseModel):
     """
 
     fps_floor: int = Field(
-        ge=0,
-        description="Minimum acceptable FPS per stream.",
+        gt=0,
+        description="Minimum acceptable mean FPS per stream.",
         examples=[30],
     )
     pipeline_density_specs: list[PipelineDensitySpec] = Field(
@@ -2260,9 +2260,9 @@ class TestsJobStatus(BaseModel):
     min_stream_fps: float | None = Field(
         default=None,
         description=(
-            "FPS of the slowest stream. A density test passes a stream count "
-            "only if this reaches `fps_floor`. `null` when no per-stream FPS "
-            "was measured; `per_stream_fps` is then the only measure."
+            "FPS of the slowest stream, reported for diagnostics. A density test "
+            "compares mean `per_stream_fps` with `fps_floor`. `null` when no "
+            "per-stream FPS was measured."
         ),
         examples=[27.5],
     )
@@ -2308,19 +2308,52 @@ class PerformanceJobStatus(TestsJobStatus):
     )
 
 
+class DensityIteration(BaseModel):
+    """
+    **One run of a density search.**
+
+    ## Attributes
+    - `streams` - Total number of streams of the run
+    - `per_stream_fps` - Mean FPS per stream (null until the run has finished)
+    - `passed` - Whether the run met `fps_floor` (null until the run has finished)
+    """
+
+    streams: int = Field(
+        description="Total number of streams of the run.", examples=[34]
+    )
+    per_stream_fps: float | None = Field(
+        default=None,
+        description="Mean FPS per stream. `null` until the run has finished.",
+        examples=[30.3],
+    )
+    passed: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the run met `fps_floor`. `null` until the run has finished."
+        ),
+    )
+
+
 class DensityJobStatus(TestsJobStatus):
     """
     **Status of a density test job.**
 
-    Inherits all fields from TestsJobStatus without changes.
+    Inherits all fields from TestsJobStatus and adds the runs of the search.
     Does not include live_stream_urls because density tests do not support
     live-streaming output mode (only disabled or file modes are allowed).
 
     ## Attributes
     - *Inherited from TestsJobStatus* - id, start_time, elapsed_time, state, details, total_fps, per_stream_fps, min_stream_fps, total_streams, streams_per_pipeline, video_output_paths
+    - `iterations` - Runs of the density search so far, oldest first
     """
 
-    pass
+    iterations: list[DensityIteration] = Field(
+        default_factory=list,
+        description=(
+            "Runs of the density search so far, oldest first. The last one "
+            "has no result while it is running."
+        ),
+    )
 
 
 class AudioJobSummary(BaseModel):

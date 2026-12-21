@@ -34,6 +34,8 @@ interface MetricsDashboardProps {
   useDemoStyles?: boolean;
   enableLatencyMetrics?: boolean;
   showVideoMetrics?: boolean;
+  /** Mark the phases of the run on the FPS chart. */
+  showRunPhases?: boolean;
   historyOverride?: MetricHistoryPoint[];
   metricsOverride?: {
     fps: number;
@@ -54,6 +56,7 @@ export const MetricsDashboard = ({
   useDemoStyles = false,
   enableLatencyMetrics = false,
   showVideoMetrics = true,
+  showRunPhases = false,
   historyOverride,
   metricsOverride,
 }: MetricsDashboardProps) => {
@@ -97,6 +100,8 @@ export const MetricsDashboard = ({
   const fpsData = history.map((point) => ({
     timestamp: point.timestamp,
     value: point.fps ?? 0,
+    phase: point.runPhase,
+    streams: point.runStreams,
   }));
 
   const cpuData = history.map((point) => ({
@@ -410,6 +415,7 @@ export const MetricsDashboard = ({
           <FrameRateChart
             data={fpsData}
             yAxisMax={fpsYAxisMax}
+            showPhases={showRunPhases}
             isSummary={isSummary}
             forceDark={forceDark}
             useDemoStyles={useDemoStyles}

@@ -738,7 +738,7 @@ class InternalDensityTestSpec:
     Contains resolved pipeline information and validated configuration.
 
     Attributes:
-        fps_floor: Minimum acceptable FPS per stream.
+        fps_floor: Minimum acceptable mean FPS per stream.
         pipeline_density_specs: List of resolved pipeline specs. Each spec
             carries both ``stream_rate`` (used in classic density mode) and
             ``streams`` (set on one of two specs to switch into
@@ -813,6 +813,22 @@ class InternalPerformanceJobStatus:
 
 
 @dataclass
+class InternalDensityIteration:
+    """
+    One run of a density search.
+
+    Attributes:
+        streams: Total number of streams of the run.
+        per_stream_fps: Mean FPS per stream, None until the run has finished.
+        passed: Whether the run met the FPS floor, None until it has finished.
+    """
+
+    streams: int
+    per_stream_fps: float | None = None
+    passed: bool | None = None
+
+
+@dataclass
 class InternalDensityJobStatus:
     """
     Internal state of a single density test job.
@@ -851,6 +867,7 @@ class InternalDensityJobStatus:
             with ``execution_config.enable_latency_metrics=False``, or the
             server runs without the latency tracer; an empty dict means
             samples were read but none arrived.
+        iterations: Runs of the density search so far, oldest first.
     """
 
     id: str
@@ -866,6 +883,7 @@ class InternalDensityJobStatus:
     streams_per_pipeline: list[InternalPipelineStreamSpec] | None = None
     video_output_paths: dict[str, list[str]] | None = None
     latency_tracer_metrics: dict[str, InternalLatencyMetrics] | None = None
+    iterations: list[InternalDensityIteration] = field(default_factory=list)
 
 
 @dataclass

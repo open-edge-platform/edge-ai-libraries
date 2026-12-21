@@ -11,11 +11,15 @@ import {
   selectMetrics,
   selectNpuMetric,
   selectNpuMetrics,
+  selectRunPhaseMetric,
+  selectRunStreamsMetric,
   selectVlmMetrics,
 } from "@/store/reducers/metrics.ts";
 
 export const useMetrics = () => {
   const fps = useAppSelector(selectFpsMetric);
+  const runPhase = useAppSelector(selectRunPhaseMetric);
+  const runStreams = useAppSelector(selectRunStreamsMetric);
   const cpu = useAppSelector(selectCpuMetric);
   const cpuDetailed = useAppSelector(selectCpuMetrics);
   const memory = useAppSelector(selectMemoryMetric);
@@ -121,6 +125,8 @@ export const useMetrics = () => {
 
   return {
     fps: fps ?? 0,
+    runPhase,
+    runStreams,
     cpu: cpu ?? 0,
     gpu,
     cpuDetailed,
