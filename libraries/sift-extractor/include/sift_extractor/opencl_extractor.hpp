@@ -24,6 +24,10 @@ struct OpenCLExtractorOptions {
   // returned SiftFeature::descriptor values are left zero. Use for extract→match
   // pipeline timing that mirrors SYCL device-resident MatchSiftData.
   bool materialize_descriptors = true;
+  // CudaSift/SYCL-style LowPass + LaplaceMulti scale space. Requires
+  // intervals == 5 (NUM_SCALES). init_blur feeds LowPass (SYCL ladder uses 1.0).
+  bool cudasift_scale_space = false;
+  float init_blur = 1.0f;
 };
 
 class OpenCLExtractor {

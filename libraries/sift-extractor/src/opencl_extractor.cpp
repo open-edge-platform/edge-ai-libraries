@@ -28,8 +28,12 @@ std::vector<SiftFeature> OpenCLExtractor::extract(const float *pixels, int width
       !std::isfinite(options.base_sigma) || options.base_sigma < 0.1f ||
       options.base_sigma > 16.0f || !std::isfinite(options.contrast_threshold) ||
       options.contrast_threshold < 0.0f || !std::isfinite(options.edge_limit) ||
-      options.edge_limit <= 0.0f || options.max_features < 0)
+      options.edge_limit <= 0.0f || options.max_features < 0 ||
+      !std::isfinite(options.init_blur) || options.init_blur < 0.0f)
     throw std::invalid_argument("Invalid OpenCL extractor dimensions or options");
+  if (options.cudasift_scale_space && options.intervals != 5)
+    throw std::invalid_argument(
+        "OpenCL cudasift_scale_space requires intervals == 5");
   if (!row_stride) row_stride = static_cast<std::size_t>(width);
   const auto width_u = static_cast<std::size_t>(width);
   const auto rows_before_last = static_cast<std::size_t>(height - 1);
@@ -69,7 +73,8 @@ std::vector<SiftFeature> OpenCLExtractor::extract(const float *pixels, int width
       image, image_floats, width, height, options.octaves, options.intervals,
       options.base_sigma, options.contrast_threshold, options.edge_limit,
       options.max_features, /*assume_finite=*/true,
-      options.materialize_descriptors);
+      options.materialize_descriptors, options.cudasift_scale_space,
+      options.init_blur);
   std::vector<SiftFeature> features(native.size());
   for (std::size_t i = 0; i < native.size(); ++i) {
     const auto &feature = native[i];

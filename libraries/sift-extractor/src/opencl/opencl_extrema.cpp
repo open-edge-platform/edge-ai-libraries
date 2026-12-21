@@ -3,6 +3,7 @@
 #define CL_TARGET_OPENCL_VERSION 120
 
 #include "opencl_extrema.hpp"
+#include "opencl_cudasift_pyramid.hpp"
 #include "opencl_match_kernel.hpp"
 
 #include <CL/cl.h>
@@ -934,6 +935,9 @@ struct OpenCLDoGExtrema::Impl {
   std::vector<std::unique_ptr<FeatureScratch>> feature_scratch;
   struct DetectionScratch {
     Buffer volume, mask, offsets, refined, owners, keep, keep_offsets, records, groups;
+    // View of a packed multi-octave DoG parent starting at this octave's plane 0.
+    Buffer octave_view;
+    size_t octave_view_offset = static_cast<size_t>(-1);
     std::vector<cl_uint> host_offsets;
     std::vector<float> output;
     std::vector<float> unique_records;
@@ -947,7 +951,7 @@ struct OpenCLDoGExtrema::Impl {
     size_t candidate_capacity = 8;
     ~DetectionScratch() {
       for (auto *buffer : {&volume, &mask, &offsets, &refined, &owners, &keep, &keep_offsets,
-               &records, &groups})
+               &records, &groups, &octave_view})
         if (buffer->memory) clReleaseMemObject(buffer->memory);
       for (auto event : events)
         if (event) clReleaseEvent(event);
@@ -1025,6 +1029,7 @@ struct OpenCLDoGExtrema::Impl {
   bool gradients_ready = false;
   cl_mem cached_gradient_device = nullptr;
   std::unique_ptr<OpenCLGaussianPyramid> pyramid;
+  std::unique_ptr<OpenCLCudaSiftPyramid> cudasift_pyramid;
 
   cl_mem ensure_buffer(Buffer &buffer, cl_mem_flags flags, size_t bytes) {
     if (buffer.memory && buffer.capacity >= bytes)
@@ -1049,7 +1054,8 @@ struct OpenCLDoGExtrema::Impl {
 
   FeatureDispatch build_feature_dispatch(std::vector<IndexedKeypoint> keypoints,
       const std::vector<GaussianLevel> &gaussian, int intervals, int max_features,
-      bool already_capped_and_ordered = false) {
+      bool already_capped_and_ordered = false,
+      bool share_octave_gradients = false) {
     if (!already_capped_and_ordered)
       apply_response_cap(keypoints, max_features);
     FeatureDispatch dispatch;
@@ -1068,21 +1074,53 @@ struct OpenCLDoGExtrema::Impl {
     dispatch.ordered_points.reserve(keypoints.size());
     dispatch.source_indices.reserve(keypoints.size());
     dispatch.host_sigmas.reserve(keypoints.size());
+    // CudaSift/SYCL ori/desc sample one lowpass base per octave. Collapse
+    // per-scale gradient planes that would otherwise recompute the same image.
+    std::vector<int> octave_gradient_group;
+    if (share_octave_gradients) {
+      const size_t octave_count =
+          (gaussian.empty() || intervals < 0)
+              ? 0
+              : gaussian.size() / static_cast<size_t>(intervals + 3);
+      octave_gradient_group.assign(octave_count, -1);
+    }
     for (size_t group = 0; group < groups.size(); ++group) {
       if (groups[group].empty()) continue;
-      const size_t count = static_cast<size_t>(gaussian[group].width) * gaussian[group].height;
-      if (count > static_cast<size_t>(std::numeric_limits<int>::max()) - dispatch.gradient_count)
-        throw std::overflow_error("Packed gradient volume exceeds kernel indexing range");
-      const size_t padded_count = (count + 255) / 256 * 256;
-      if (padded_count > static_cast<size_t>(std::numeric_limits<int>::max()) - dispatch.gradient_count)
-        throw std::overflow_error("Aligned gradient volume exceeds kernel indexing range");
-      dispatch.image_offsets[group] = static_cast<int>(dispatch.gradient_count);
-      dispatch.gradient_count += padded_count;
-      dispatch.occupied[group] = 1;
-      ++dispatch.feature_groups;
+      const int levels_per_octave = intervals + 3;
+      const int octave =
+          levels_per_octave > 0 ? static_cast<int>(group / levels_per_octave) : 0;
+      int gradient_offset = -1;
+      if (share_octave_gradients &&
+          static_cast<size_t>(octave) < octave_gradient_group.size() &&
+          octave_gradient_group[static_cast<size_t>(octave)] >= 0) {
+        const size_t base =
+            static_cast<size_t>(octave_gradient_group[static_cast<size_t>(octave)]);
+        gradient_offset = dispatch.image_offsets[base];
+      } else {
+        const size_t count =
+            static_cast<size_t>(gaussian[group].width) * gaussian[group].height;
+        if (count > static_cast<size_t>(std::numeric_limits<int>::max()) -
+                        dispatch.gradient_count)
+          throw std::overflow_error(
+              "Packed gradient volume exceeds kernel indexing range");
+        const size_t padded_count = (count + 255) / 256 * 256;
+        if (padded_count > static_cast<size_t>(std::numeric_limits<int>::max()) -
+                               dispatch.gradient_count)
+          throw std::overflow_error(
+              "Aligned gradient volume exceeds kernel indexing range");
+        gradient_offset = static_cast<int>(dispatch.gradient_count);
+        dispatch.gradient_count += padded_count;
+        dispatch.occupied[group] = 1;
+        ++dispatch.feature_groups;
+        if (share_octave_gradients &&
+            static_cast<size_t>(octave) < octave_gradient_group.size())
+          octave_gradient_group[static_cast<size_t>(octave)] =
+              static_cast<int>(group);
+      }
+      dispatch.image_offsets[group] = gradient_offset;
       dispatch.level_meta[group * 3 + 0] = gaussian[group].width;
       dispatch.level_meta[group * 3 + 1] = gaussian[group].height;
-      dispatch.level_meta[group * 3 + 2] = dispatch.image_offsets[group];
+      dispatch.level_meta[group * 3 + 2] = gradient_offset;
       for (const auto &entry : groups[group]) {
         dispatch.ordered_points.push_back(entry.point);
         if (!dispatch.identity_sources)
@@ -1093,7 +1131,7 @@ struct OpenCLDoGExtrema::Impl {
         // Host layout retained for size checks / non-resident paths; extract
         // gathers the same triples on-device from level_meta[unique_groups].
         dispatch.layout.insert(dispatch.layout.end(),
-          {gaussian[group].width, gaussian[group].height, dispatch.image_offsets[group]});
+          {gaussian[group].width, gaussian[group].height, gradient_offset});
       }
     }
     return dispatch;
@@ -1511,6 +1549,12 @@ struct OpenCLDoGExtrema::Impl {
     return *pyramid;
   }
 
+  OpenCLCudaSiftPyramid &get_cudasift_pyramid() {
+    if (!cudasift_pyramid)
+      cudasift_pyramid = std::make_unique<OpenCLCudaSiftPyramid>(queue);
+    return *cudasift_pyramid;
+  }
+
   void report_feature_profile(const char *name) {
     if (!profile_features) return;
     double device_ms = 0.0;
@@ -1729,20 +1773,29 @@ struct OpenCLDoGExtrema::Impl {
           scratch.descriptor_capacity = total;
           continue; // grow and relaunch; skip host download of truncated buffers
         }
-        sources.resize(total);
-        if (total == 0) return output;
-        check_opencl(clEnqueueReadBuffer(queue, source_records,
-          materialize_descriptors ? CL_FALSE : CL_TRUE, 0,
-          sources.size() * sizeof(OrientationSource), sources.data(), 0, nullptr, nullptr),
-          "orientation source readback");
+        if (total == 0) {
+          sources.clear();
+          return output;
+        }
         if (materialize_descriptors) {
+          sources.resize(total);
+          check_opencl(clEnqueueReadBuffer(queue, source_records, CL_FALSE, 0,
+            sources.size() * sizeof(OrientationSource), sources.data(), 0, nullptr,
+            nullptr),
+            "orientation source readback");
           output.resize(static_cast<size_t>(total) * 128);
           check_opencl(clEnqueueReadBuffer(queue, descriptors, CL_TRUE, 0,
             output.size() * sizeof(float), output.data(), 0, nullptr, nullptr),
             "resident descriptor readback");
         } else {
-          // Keep descriptors on-device for match_last_self(); still wait for the
-          // descriptor kernel via the orientation-source read above.
+          // Keep descriptors on-device for match_last_self(); wait on the
+          // descriptor kernel and publish Features count without host assembly.
+          if (scratch.descriptor_event)
+            check_opencl(clWaitForEvents(1, &scratch.descriptor_event),
+                         "resident descriptor completion");
+          else
+            check_opencl(clFinish(queue), "resident descriptor finish");
+          sources.resize(total);
           output.clear();
         }
         return output;
@@ -1801,6 +1854,7 @@ struct OpenCLDoGExtrema::Impl {
     const int mask_count = (scale_count - 2) * (height - 2) * (width - 2);
     const size_t block_count = (static_cast<size_t>(mask_count) + candidate_block_size - 1) / candidate_block_size;
     cl_mem shared_volume = nullptr;
+    size_t base_offset = 0;
     if (device_levels) {
       bool contiguous = true;
       for (int scale = 0; scale < scale_count; ++scale) {
@@ -1810,14 +1864,52 @@ struct OpenCLDoGExtrema::Impl {
           sizeof(parent), &parent, nullptr), "DoG parent buffer");
         check_opencl(clGetMemObjectInfo(device_levels[scale], CL_MEM_OFFSET,
           sizeof(offset), &offset, nullptr), "DoG level offset");
-        if (scale == 0) shared_volume = parent;
-        if (!parent || parent != shared_volume || offset != static_cast<size_t>(scale) * plane_size * sizeof(float))
+        if (scale == 0) {
+          shared_volume = parent;
+          base_offset = offset;
+        }
+        // Accept packed multi-octave parents: plane i at base_offset + i*plane.
+        if (!parent || parent != shared_volume ||
+            offset != base_offset +
+                          static_cast<size_t>(scale) * plane_size * sizeof(float))
           contiguous = false;
       }
       if (!contiguous) shared_volume = nullptr;
     }
-    cl_mem volume = shared_volume ? shared_volume : ensure_buffer(scratch ? scratch->volume : dog_volume,
-      CL_MEM_READ_ONLY, plane_size * scale_count * sizeof(float));
+    cl_mem volume = nullptr;
+    if (shared_volume) {
+      if (base_offset == 0) {
+        volume = shared_volume;
+      } else if (scratch) {
+        // Kernel indexes scale*plane from volume origin — view at octave base.
+        const size_t bytes =
+            plane_size * static_cast<size_t>(scale_count) * sizeof(float);
+        if (scratch->octave_view.memory &&
+            (scratch->octave_view.capacity != bytes ||
+             scratch->octave_view_offset != base_offset)) {
+          clReleaseMemObject(scratch->octave_view.memory);
+          scratch->octave_view = {};
+          scratch->octave_view_offset = static_cast<size_t>(-1);
+        }
+        if (!scratch->octave_view.memory) {
+          cl_buffer_region region{base_offset, bytes};
+          cl_int status = CL_SUCCESS;
+          scratch->octave_view.memory = clCreateSubBuffer(
+              shared_volume, CL_MEM_READ_ONLY, CL_BUFFER_CREATE_TYPE_REGION,
+              &region, &status);
+          check_opencl(status, "clCreateSubBuffer(DoG octave view)");
+          scratch->octave_view.capacity = bytes;
+          scratch->octave_view_offset = base_offset;
+        }
+        volume = scratch->octave_view.memory;
+      }
+    }
+    if (!volume)
+      volume = ensure_buffer(scratch ? scratch->volume : dog_volume,
+                             CL_MEM_READ_ONLY,
+                             plane_size * scale_count * sizeof(float));
+    const bool resident_volume = volume == shared_volume ||
+                                 (scratch && volume == scratch->octave_view.memory);
     cl_mem mask = ensure_buffer(scratch ? scratch->mask : candidate_mask, CL_MEM_READ_WRITE, mask_count);
     cl_mem offsets = ensure_buffer(scratch ? scratch->offsets : block_offsets, CL_MEM_READ_WRITE,
                                    (block_count + 1) * sizeof(cl_uint));
@@ -1829,7 +1921,7 @@ struct OpenCLDoGExtrema::Impl {
     try {
       if (!refine_phase) {
       for (int scale = 0; scale < scale_count; ++scale) {
-        if (shared_volume) break;
+        if (resident_volume) break;
         const size_t bytes = plane_size * sizeof(float);
         if (device_levels) {
           check_opencl(clEnqueueCopyBuffer(queue, device_levels[scale], volume,
@@ -2630,29 +2722,39 @@ std::vector<SiftFeature> OpenCLDoGExtrema::compute_descriptors_impl(
 std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     const std::vector<float> &image, int width, int height, int octave_count,
     int intervals, float base_sigma, float contrast_threshold, float edge_limit,
-    int max_features, bool assume_finite, bool materialize_descriptors) {
+    int max_features, bool assume_finite, bool materialize_descriptors,
+    bool cudasift_scale_space, float init_blur) {
   return extract_image(image.data(), image.size(), width, height, octave_count,
                        intervals, base_sigma, contrast_threshold, edge_limit,
-                       max_features, assume_finite, materialize_descriptors);
+                       max_features, assume_finite, materialize_descriptors,
+                       cudasift_scale_space, init_blur);
 }
 
 std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     const float *image, size_t image_floats, int width, int height,
     int octave_count, int intervals, float base_sigma, float contrast_threshold,
     float edge_limit, int max_features, bool assume_finite,
-    bool materialize_descriptors) {
+    bool materialize_descriptors, bool cudasift_scale_space, float init_blur) {
   if (octave_count <= 0 || octave_count > 30 || intervals <= 0 || intervals > 32 ||
       !std::isfinite(base_sigma) || base_sigma < 0.1f || base_sigma > 16.0f ||
       !std::isfinite(contrast_threshold) || contrast_threshold < 0.0f ||
-      !std::isfinite(edge_limit) || edge_limit <= 0.0f || max_features < 0)
+      !std::isfinite(edge_limit) || edge_limit <= 0.0f || max_features < 0 ||
+      !std::isfinite(init_blur) || init_blur < 0.0f)
     throw std::invalid_argument("Invalid image extractor configuration");
+  if (cudasift_scale_space && intervals != 5)
+    throw std::invalid_argument(
+        "CudaSift scale space requires intervals == 5 (NUM_SCALES)");
   const auto profile_start = std::chrono::steady_clock::now();
   impl_->clear_resident_match();
   impl_->gradients_ready = false;
-  auto &pyramid = impl_->get_pyramid();
-  const auto levels = pyramid.build_with_differences(
-      image, image_floats, width, height, octave_count, intervals, base_sigma,
-      true, false, assume_finite);
+  const auto levels =
+      cudasift_scale_space
+          ? impl_->get_cudasift_pyramid().build(
+                image, image_floats, width, height, octave_count, intervals,
+                base_sigma, init_blur, true, false, assume_finite)
+          : impl_->get_pyramid().build_with_differences(
+                image, image_floats, width, height, octave_count, intervals,
+                base_sigma, true, false, assume_finite);
   const auto &gaussian = levels.gaussian;
   const auto &differences = levels.differences;
   const auto difference_end = std::chrono::steady_clock::now();
@@ -2754,7 +2856,8 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
       feature_scratch->identity_sources);
   auto dispatch = impl_->build_feature_dispatch(
       std::move(keypoints), gaussian, intervals,
-      device_ordered ? 0 : max_features, feature_scratch->identity_sources);
+      device_ordered ? 0 : max_features, feature_scratch->identity_sources,
+      /*share_octave_gradients=*/cudasift_scale_space);
   const auto detector_end = std::chrono::steady_clock::now();
   std::vector<SiftFeature> result;
   double orientation_ms = 0.0;
@@ -2841,22 +2944,25 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     impl_->report_feature_profile("sift_packed_gradients");
     impl_->report_feature_profile("sift_orientations");
     impl_->report_feature_profile("sift_descriptors");
-    oriented.reserve(orientation_sources.size());
-    result.reserve(orientation_sources.size());
-    for (const auto &source : orientation_sources) {
-      if (source.point >= ordered_points.size() || !(source.angle >= 0.0f))
-        throw std::logic_error("Invalid resident orientation source");
-      oriented.push_back({ordered_points[source.point], source.angle});
-    }
-    if (materialize_descriptors &&
-        descriptors.size() != oriented.size() * 128)
-      throw std::logic_error("Resident descriptor count does not match orientations");
-    for (size_t index = 0; index < oriented.size(); ++index) {
-      SiftFeature feature;
-      feature.point = oriented[index];
-      if (materialize_descriptors)
+    if (materialize_descriptors) {
+      oriented.reserve(orientation_sources.size());
+      result.reserve(orientation_sources.size());
+      for (const auto &source : orientation_sources) {
+        if (source.point >= ordered_points.size() || !(source.angle >= 0.0f))
+          throw std::logic_error("Invalid resident orientation source");
+        oriented.push_back({ordered_points[source.point], source.angle});
+      }
+      if (descriptors.size() != oriented.size() * 128)
+        throw std::logic_error("Resident descriptor count does not match orientations");
+      for (size_t index = 0; index < oriented.size(); ++index) {
+        SiftFeature feature;
+        feature.point = oriented[index];
         std::copy_n(descriptors.begin() + index * 128, 128, feature.descriptor.begin());
-      result.push_back(feature);
+        result.push_back(feature);
+      }
+    } else {
+      // Device-resident extract (SYCL host=false): keep Features count only.
+      result.resize(orientation_sources.size());
     }
     descriptor_ms = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - descriptor_start).count();

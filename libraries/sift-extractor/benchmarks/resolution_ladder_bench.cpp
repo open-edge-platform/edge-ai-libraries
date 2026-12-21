@@ -188,7 +188,8 @@ Row bench_opencl(const cv::Mat &src, int width, int height, int octaves,
     sift_extractor::OpenCLExtractor extractor;
     sift_extractor::OpenCLExtractorOptions options;
     options.octaves = octaves;
-    options.intervals = 3;
+    // CudaSift/SYCL NUM_SCALES=5 LowPass+LaplaceMulti path.
+    options.intervals = 5;
     options.base_sigma = 1.6f;
     options.contrast_threshold = contrast;
     options.edge_limit = 10.0f;
@@ -196,6 +197,8 @@ Row bench_opencl(const cv::Mat &src, int width, int height, int octaves,
     // Ladder Match uses match_last_self(); skip host descriptor materialization
     // so extract timing matches the device-resident SYCL extract path.
     options.materialize_descriptors = false;
+    options.cudasift_scale_space = true;
+    options.init_blur = 1.0f;
 
     std::vector<sift_extractor::SiftFeature> features;
     for (int i = 0; i < warmup; ++i) {
@@ -548,7 +551,9 @@ int main(int argc, char **argv) {
 
   const int octaves = 5;
   const float sycl_contrast = 3.0f;
-  const float opencl_contrast = 1.0f; // OpenCL diagnostic scale (≠ SYCL thresh)
+  // CudaSift/SYCL-style DoG uses the same response scale as SYCL thresh; keep
+  // OpenCL contrast aligned so feature density (and Total) stay comparable.
+  const float opencl_contrast = 3.0f;
   const double opencv_contrast = 0.04;
   const double sycl_init_blur = 1.0;
 

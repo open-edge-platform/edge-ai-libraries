@@ -82,12 +82,14 @@ public:
           const float *image, std::size_t image_floats, int width, int height,
           int octave_count, int intervals, float base_sigma,
           float contrast_threshold, float edge_limit, int max_features = 0,
-          bool assume_finite = false, bool materialize_descriptors = true);
+          bool assume_finite = false, bool materialize_descriptors = true,
+          bool cudasift_scale_space = false, float init_blur = 1.0f);
         std::vector<SiftFeature> extract_image(
           const std::vector<float> &image, int width, int height, int octave_count,
             int intervals, float base_sigma, float contrast_threshold, float edge_limit,
             int max_features = 0, bool assume_finite = false,
-            bool materialize_descriptors = true);
+            bool materialize_descriptors = true,
+            bool cudasift_scale_space = false, float init_blur = 1.0f);
   // Self-match using descriptors retained from the last extract_image (same
   // OpenCL context/queue — no host descriptor re-upload when uncapped).
   bool has_resident_match() const;
