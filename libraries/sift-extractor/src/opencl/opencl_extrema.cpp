@@ -2001,8 +2001,10 @@ struct OpenCLDoGExtrema::Impl {
           clReleaseEvent(scratch.descriptor_event);
           scratch.descriptor_event = nullptr;
         }
+        // Always capture the event so the non-profile ladder path can wait
+        // without clFinish (full-queue drain).
         check_opencl(clEnqueueNDRangeKernel(queue, descriptor, 1, nullptr, &global_size,
-          &descriptor_lanes, 0, nullptr, profile_features ? &scratch.descriptor_event : nullptr),
+          &descriptor_lanes, 0, nullptr, &scratch.descriptor_event),
           "resident descriptor launch");
         if (total_event) {
           check_opencl(clWaitForEvents(1, &total_event), "oriented count completion");
@@ -2029,13 +2031,10 @@ struct OpenCLDoGExtrema::Impl {
             output.size() * sizeof(float), output.data(), 0, nullptr, nullptr),
             "resident descriptor readback");
         } else {
-          // Keep descriptors on-device for match_last_self(); wait on the
+          // Keep descriptors on-device for match_last_self(); wait only on the
           // descriptor kernel and publish Features count without host assembly.
-          if (scratch.descriptor_event)
-            check_opencl(clWaitForEvents(1, &scratch.descriptor_event),
-                         "resident descriptor completion");
-          else
-            check_opencl(clFinish(queue), "resident descriptor finish");
+          check_opencl(clWaitForEvents(1, &scratch.descriptor_event),
+                       "resident descriptor completion");
           sources.resize(total);
           output.clear();
         }
