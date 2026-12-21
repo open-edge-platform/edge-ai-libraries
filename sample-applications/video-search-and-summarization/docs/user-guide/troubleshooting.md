@@ -229,8 +229,6 @@ Alternatively, switch to a model with a larger context window.
 2. Leave `PM_LLM_MAX_CONTEXT_LENGTH` and `PM_SUMMARIZATION_MAX_COMPLETION_TOKENS` unset so the deployment script sizes them to the NPU limits, or lower them below the values printed in the `NPU LLM limits` log line.
 3. For long, speech-heavy videos, raise the limit (for example `export OVMS_NPU_MAX_PROMPT_LEN=16384`, which needs about 20 GB of system memory for `Phi-3.5-mini-instruct`) or disable audio. On systems with 16 GB of memory or less, lower it to `4096` if OVMS fails to load the model on NPU. A single audio transcript longer than the prompt budget is sent in one request and fails on NPU.
 
-On Helm, set `ovms.env.OVMS_NPU_MAX_PROMPT_LEN` and `ovms.env.OVMS_NPU_MIN_RESPONSE_LEN`, then restart the OVMS pod.
-
 ## OpenVINO Model Download Fails with `Failed to download llm model`
 
 **Problem**: Setup stops with `cannot be downloaded for NPU` or `is an NPU-optimized channel-wise repo`, or the model download fails with `ValueError: ('Failed to download llm model', 'OpenVINO/...')`.
@@ -359,39 +357,6 @@ The first row is the recommended recipe, and all four of its settings are requir
 > [!NOTE]
 > Only vLLM on Intel Arc GPUs is affected. The CPU vLLM backend and the default OVMS backend size their caches differently and are unaffected by these variables.
 
-## Embedding Fails on NPU/GPU in Kubernetes (Device Permission)
-
-**Problem**: On a Helm deployment, video embedding fails when `multimodal-embedding-ms` or `multimodal-dataprep` is configured for `NPU` (or `GPU`), even though the device plugin granted the resource and `/dev/accel` (or `/dev/dri`) is mounted in the pod. The UI may show a generic embedding failure.
-
-**Cause**: The container runs as a non-root user. The accelerator device node (`/dev/accel` for NPU, `/dev/dri` for GPU) is owned by a host group (gid). Without that gid in the pod's `supplementalGroups`, the user cannot open the device, so OpenVINO™ enumerates only `['CPU']` and NPU/GPU plugin initialization fails — sometimes with a misleading "cannot load library …compiler_loader.so" message even though the library exists.
-
-**Symptoms**:
-
-- `multimodal-embedding-ms` / `multimodal-dataprep` logs show `DEVICES: ['CPU']` (NPU/GPU missing) and an NPU/GPU plugin/compiler load failure.
-- The pod has the device mounted and the resource granted, yet inference stays on CPU or errors out.
-
-**Solution**:
-
-1. Find the gid that owns the device node on the scheduled worker node:
-
-   ```bash
-   ls -ln /dev/accel   # NPU
-   ls -ln /dev/dri     # GPU
-   ```
-
-2. Set `global.accelGroupIds` in `user_values_override.yaml` to match (it is injected into the pod `supplementalGroups` when a service uses GPU/NPU):
-
-   ```yaml
-   global:
-     accelGroupIds:
-       - 992   # replace with the gid owning /dev/accel or /dev/dri on your node
-   ```
-
-3. Re-deploy (or `helm upgrade`) and confirm the pod now lists `['CPU','NPU']` (or `GPU`) and loads the model on the accelerator.
-
-> [!NOTE]
-> Nodes are heterogeneous, so the gid can differ per node. The chart cannot auto-detect it (templates render client-side), which is why `global.accelGroupIds` is an explicit override. On first GPU/NPU start the model is compiled and cached to `ovCacheDir` (`/app/ov_models/ov_cache`); allow the DataPrep `startupProbe` budget to complete this one-time compile.
-
 ## OVMS KV Cache Exhaustion
 
 **Problem**: LLM or VLM inference requests are slow, produce incomplete responses, or fail under concurrent usage.
@@ -460,8 +425,6 @@ make deploy-summary
 ```
 
 Alternatively, increase `OVMS_CACHE_SIZE_GB` if the device has memory to spare.
-
-On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (default `16`) and `ovms.env.OVMS_CACHE_SIZE_GB` the same way. Restart the OVMS pod after changing them.
 
 ## Summary Shows "Waiting to Start" or "Error"
 
@@ -537,7 +500,7 @@ On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (d
 
 1. Check the host for GPU hang or reset messages with `sudo dmesg | grep -i -E "hang|reset"`, and restart `multimodal-dataprep` to recover the device.
 2. If it recurs, run the affected stage on CPU: set `DATAPREP_DETECTION_DEVICE=CPU` or `DATAPREP_EMBEDDING_DEVICE=CPU` and redeploy.
-3. Raise `MM_DATAPREP_PIPELINE_STALL_TIMEOUT_S` only if slow hardware legitimately needs longer between stages; `0` disables the watchdog. On Helm, set `multimodaldataprep.sdkPipeline.pipelineStallTimeoutS`.
+3. Raise `MM_DATAPREP_PIPELINE_STALL_TIMEOUT_S` only if slow hardware legitimately needs longer between stages; `0` disables the watchdog.
 4. Retry with `POST /manager/videos/search-embeddings/{videoId}`.
 
 ## QwenText Embedding Crashes on CPUs with Intel® APX
@@ -560,16 +523,6 @@ On Helm, the OVMS download init containers apply `ovms.env.OVMS_MAX_NUM_SEQS` (d
   export SDK_USE_OPENVINO=false
   export EMBEDDING_USE_OV=false   # disables OpenVINO for embedding
   make deploy-unified
-  ```
-
-- **Helm**: set both values in `user_values_override.yaml` (the `multimodalembeddingms` default of `embeddingUseOV: true` takes precedence over the global value), keep the embedding devices on `CPU`, and run `helm upgrade`:
-
-  ```yaml
-  global:
-    env:
-      SDK_USE_OPENVINO: false
-  multimodalembeddingms:
-    embeddingUseOV: false
   ```
 
 To confirm the workaround, check that `GET /model/current` on `multimodal-embedding-serving` returns `"use_openvino": false` and that its logs no longer show `SIGSEGV`.

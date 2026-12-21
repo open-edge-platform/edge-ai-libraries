@@ -114,7 +114,7 @@ assert_contains "$out" "image: file-reg.io/file-proj/pipeline-manager:from-make"
 assert_contains "$out" 'published: "34567"' "Tier 1 > Tier 2 > Tier 3: Make CLI APP_HOST_PORT beats exported env and .env"
 
 # Decision #7: previously hardcoded ports honor .env and exported env
-out=$(clean_env make config-search ENV_FILE="$TMP_DIR/prec.env" 2>&1)
+out=$(clean_env make config-search ENV_FILE="$TMP_DIR/prec.env" VECTORDB_BACKEND=vdms 2>&1)
 assert_contains "$out" 'published: "7777"' "Decision #7: MM_DATAPREP_HOST_PORT from .env is respected"
 assert_contains "$out" 'published: "55556"' "Decision #7: VDMS_VDB_HOST_PORT from .env is respected"
 
@@ -241,8 +241,9 @@ for mode in summary search dual unified; do
         assert_not_contains "$services" "video-search:" "Summary excludes video search"
     else
         assert_contains "$services" "video-search:" "$mode includes video search"
-        assert_contains "$services" "vdms-vector-db:" "$mode defaults to VDMS"
-        assert_not_contains "$services" "milvus-" "$mode excludes Milvus by default"
+        assert_contains "$services" "milvus-standalone:" "$mode defaults to Milvus"
+        assert_contains "$services" "milvus-etcd:" "$mode default Milvus includes etcd"
+        assert_not_contains "$services" "vdms-vector-db:" "$mode excludes VDMS by default"
     fi
     if [ "$mode" = dual ]; then
         assert_contains "$services" "vss-search-ui:" "Dual includes search UI"
@@ -261,6 +262,10 @@ assert_contains "$out" "  milvus-standalone:" "Milvus selected"
 assert_contains "$out" "  milvus-etcd:" "Milvus includes etcd"
 assert_not_contains "$out" "  vdms-vector-db:" "Milvus excludes VDMS"
 assert_contains "$out" "name: vss_dataprep-detection-models" "Detection cache follows the default VSS project"
+out=$(clean_env make config-search ENV_FILE="$TMP_DIR/new.env" VECTORDB_BACKEND=vdms 2>&1)
+assert_contains "$out" "  vdms-vector-db:" "Explicit VDMS selects VDMS"
+assert_contains "$out" "vector-retriever-vdms:" "Explicit VDMS uses the VDMS retriever image"
+assert_not_contains "$out" "  milvus-standalone:" "Explicit VDMS excludes Milvus"
 out=$(clean_env make config-search ENV_FILE="$TMP_DIR/new.env" COMPOSE_PROJECT_NAME=docker 2>&1)
 assert_contains "$out" "name: docker_pg_data" "Explicit legacy project reuses existing PostgreSQL data"
 assert_contains "$out" "name: docker_dataprep-detection-models" "Legacy project retains its detection cache"

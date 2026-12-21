@@ -39,7 +39,7 @@
         "Explains that chunk-level audio transcription is enabled by sending an audio.audioModel value in SummaryPipelineDTO, because transcription only starts when audioModel is present; in the UI this corresponds to the Transcribe audio switch (id=audiocheckBox) and Audio Models selector (id=audioModelsSelector).",
         "Explains that full transcript summarization for the final summary is controlled separately by audio.useFullTranscriptSummary in the API and the UI checkbox id=useAudioSummaryCheckbox labeled Summarize audio transcript for final summary.",
         "States the real defaults: the UI audio toggle starts from the saved audioEnabled setting (factory true) when audio models are available, the selected audio model defaults to systemConfig.meta.defaultAudioModel, and AUDIO_USE_FULL_TRANSCRIPT_SUMMARY defaults to true when not overridden.",
-        "Names the exact deployment-level locations for the final-summary transcript toggle: env var AUDIO_USE_FULL_TRANSCRIPT_SUMMARY, compose/setup variable PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY, and Helm value pipelinemanager.env.AUDIO_USE_FULL_TRANSCRIPT_SUMMARY.",
+        "Names the exact deployment-level locations for the final-summary transcript toggle: env var AUDIO_USE_FULL_TRANSCRIPT_SUMMARY, and compose/setup variable PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY.",
         "Notes the dependency on the final summary switch: produceFinalSummary / PRODUCE_FINAL_SUMMARY must remain enabled for the full transcript summary to be used, because the UI forces audio.useFullTranscriptSummary to false when produceFinalSummary is false."
       ]
     },
@@ -54,7 +54,7 @@
         "Explains that changing sampling.multiFrame to 14 would still be rejected because the deployment ceiling PM_MULTI_FRAME_COUNT / MULTI_FRAME_COUNT is 12.",
         "Gives a corrected payload that fits the ceiling, such as samplingFrame 10 with frameOverlap 2 and multiFrame 12, or samplingFrame 8 with frameOverlap 4 and multiFrame 12.",
         "Mentions that ChunkingService uses windowLength = multiFrame - frameOverlap, so overlap changes how frame windows slide and repeats frames across captioning calls.",
-        "Says that a larger accepted batch requires raising PM_MULTI_FRAME_COUNT in compose/setup or pipelinemanager.env.MULTI_FRAME_COUNT in Helm, with heavier multimodal requests and latency/cost risk."
+        "Says that a larger accepted batch requires raising PM_MULTI_FRAME_COUNT in compose/setup, with heavier multimodal requests and latency/cost risk."
       ]
     },
     {

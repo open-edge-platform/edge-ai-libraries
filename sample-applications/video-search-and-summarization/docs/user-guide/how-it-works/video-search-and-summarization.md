@@ -32,7 +32,7 @@ The following are the components of the Video Search and Summarization pipeline.
 
 8. **Video Search backend microservice**: The Video Search backend microservice embeds user queries and generates responses based on the search result. The vector database is queried for a best match in the embedding space.
 
-> ****Note:** Although the reranker is shown in the figure, support for the reranker depends on the vector database used. The default Video Search and Summarization pipeline uses the VDMS vector database, where there is no support for the reranker.
+> ****Note:** Although the reranker is shown in the figure, support for the reranker depends on the vector database used. The default Video Search and Summarization pipeline uses the Milvus vector database and does not use the reranker.
 
 ## Detailed Architecture
 <!--

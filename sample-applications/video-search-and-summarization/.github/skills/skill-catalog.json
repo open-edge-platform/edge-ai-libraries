@@ -122,23 +122,6 @@
       ]
     },
     {
-      "name": "vss-deploy-helm",
-      "path": ".github/skills/vss-deploy-helm/SKILL.md",
-      "description": "Deploy VSS to Kubernetes via Helm chart with mode mapping to values.yaml.",
-      "triggers": [
-        "deploy to kubernetes",
-        "helm deploy vss",
-        "k8s deployment",
-        "vss on k8s"
-      ],
-      "requires": [
-        ".github/skills/vss-deploy-helm/scripts/vss-bootstrap.sh",
-        "helm",
-        "kubernetes cluster",
-        ".github/skills/vss-deploy-helm/chart/"
-      ]
-    },
-    {
       "name": "vss-pipeline-config",
       "path": ".github/skills/vss-pipeline-config/SKILL.md",
       "description": "Tune VSS pipeline parameters with latency/quality trade-offs.",

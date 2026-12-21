@@ -12,7 +12,8 @@ here does not provide separate requirements.
 
 **Operating Systems**:
 
-- As per sample application documentation:
+- Ubuntu 22.04 LTS, 24.04 LTS, and 26.04 LTS.
+- For the validated OS and GPU kernel combinations, see the sample application documentation:
   - [Video Search and Summarization System Requirements](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/video-search-and-summarization/get-started/system-requirements.html#operating-systems-used-for-validation)
   - [Visual Search and Q&A System Requirements](https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/visual-search-question-and-answering/get-started/system-requirements.html#supported-platforms)
 

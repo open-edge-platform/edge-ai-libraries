@@ -54,16 +54,16 @@ gateway. Core services (see `docker/compose.*.yaml`):
   frame-to-video aggregation (search path).
 - **multimodal-dataprep** — ingests uploaded videos and live RTSP cameras into
   the vector index; **multimodal-embedding-serving** — embedding models;
-  **vector-retriever** — vector similarity search over **vdms-vector-db** or
-  Milvus (`VECTORDB_BACKEND`).
+  **vector-retriever** — vector similarity search over Milvus (default) or
+  **vdms-vector-db** (`VECTORDB_BACKEND`).
 - **video-ingestion** — frame extraction / ingestion pipeline (summary path).
 - **audio-analyzer** — audio transcription/analysis (summary path).
 - **ovms-service** / **vllm-cpu-service** / **vllm-xpu-service** — model
   serving (OpenVINO Model Server or vLLM) for VLM/LLM inference.
 - **postgres-service**, **minio-service**, **rabbitmq-service** — metadata DB,
   object storage, and the work queue.
-- **mcp-server** — MCP tool server; **metrics-manager** — optional live
-  CPU/GPU/NPU metrics (`ENABLE_METRICS_MANAGER=true`).
+- **mcp-server** — MCP tool server; **metrics-manager** — live CPU/GPU/NPU
+  metrics, on by default in search-enabled modes (`ENABLE_METRICS_MANAGER=false` to disable).
 
 ## Repository Map
 
@@ -79,15 +79,14 @@ gateway. Core services (see `docker/compose.*.yaml`):
 | `mcp/` | MCP tool server exposing VSS search and summary to AI agents; runs with every VSS deployment (`docker/compose.mcp.yaml`). `mcp/compose.yaml` is a dev-only stack with MCP Inspector. |
 | `cli/` | Go (`go 1.26`) summarizer CLI. |
 | `ui/react/` | React front-end(s). |
-| `chart/` | Helm chart for Kubernetes deployment. |
 | `docs/` | User/developer documentation. |
 | `ov_models/`, `data/`, `scripts/` | Model assets, sample/runtime data, helper scripts. |
 
 ## Tech Stack
 
 NestJS + TypeScript (pipeline-manager), Python 3.11 + Poetry (search-ms,
-video-ingestion, mcp), Go 1.26 (cli), React (ui), Docker Compose for local
-deploy and Helm for Kubernetes. Inference via vLLM or OpenVINO Model Server.
+video-ingestion, mcp), Go 1.26 (cli), React (ui), Docker Compose (driven by
+the Makefile) for deployment. Inference via vLLM or OpenVINO Model Server.
 
 ## Conventions
 

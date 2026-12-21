@@ -170,7 +170,7 @@ Derived settings: `scripts/deploy.sh` works out these from other settings: `PM_V
 | `VS_INITIAL_DUMP` | `false` | Initial watcher dump. |
 | `VS_WATCH_DIRECTORY_RECURSIVE` | `false` | Recursive directory watch. |
 | `VS_DEBOUNCE_TIME` | `10` | Watch debounce time. |
-| `VECTORDB_BACKEND` | `vdms` | Selects the vector DB backend (`vdms` or `milvus`) for both `multimodal-dataprep` writes and the `vector-retriever` flavor used at query time. |
+| `VECTORDB_BACKEND` | `milvus` | Selects the vector DB backend (`vdms` or `milvus`) for both `multimodal-dataprep` writes and the `vector-retriever` flavor used at query time. |
 | `VDB_METRIC_TYPE`, `VDB_INDEX_TYPE` | `IP`, `FLAT` | Distance metric and index type; must match between `multimodal-dataprep` and `vector-retriever`. |
 | `ENABLE_EMBEDDING_GPU` | unset/false | If `true`, setup sets `DATAPREP_EMBEDDING_DEVICE=GPU`. |
 | `DATAPREP_EMBEDDING_DEVICE` | `CPU` | Device for in-process embedding in `multimodal-dataprep`. |
@@ -219,7 +219,7 @@ Derived settings: `scripts/deploy.sh` works out these from other settings: `PM_V
 | `GEO_INTERSECTIONS_FILE` | `../config/geo-intersections.json` | Locations file mounted into Pipeline Manager. |
 | `GEO_REFRESH_MS` | `60000` | Locations refresh interval. |
 | `GEO_TIMEOUT_MS` | `3000` | Locations API request timeout. |
-| `ENABLE_METRICS_MANAGER` | `false` | Adds `compose.metrics-manager.yaml` in search-enabled modes when `true`. |
+| `ENABLE_METRICS_MANAGER` | `true` | Adds `compose.metrics-manager.yaml` in search-enabled modes when `true`; set `false` to disable. |
 | `METRICS_MANAGER_HOST_PORT` | `9090` | Metrics Manager REST/SSE API host port. |
 | `METRICS_MANAGER_PROMETHEUS_HOST_PORT` | `9273` | Metrics Manager Prometheus host port. |
 | `MM_DATAPREP_METRICS_MANAGER_TIMEOUT_SECONDS` | `2` | Timeout for DataPrep metrics publishing. |

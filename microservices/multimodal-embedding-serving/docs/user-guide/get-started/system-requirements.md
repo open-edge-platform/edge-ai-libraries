@@ -8,7 +8,8 @@ This microservice supports CPU, GPU(discrete and integrated), and NPU based runs
 
 **Operating Systems**
 
-- As per sample application documentation.
+- Ubuntu 22.04 LTS, 24.04 LTS, and 26.04 LTS.
+- For the validated OS and GPU kernel combinations, see the sample application documentation.
 
 **Hardware Platforms**
 

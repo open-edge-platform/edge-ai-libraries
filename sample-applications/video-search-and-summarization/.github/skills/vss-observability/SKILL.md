@@ -1,6 +1,6 @@
 ---
 name: vss-observability
-description: Use this skill for VSS live metrics, OpenTelemetry traces, pipeline bottlenecks, and metrics-panel troubleshooting. It is grounded in the Metrics Manager Compose/Helm integration and Pipeline Manager OTel wiring.
+description: Use this skill for VSS live metrics, OpenTelemetry traces, pipeline bottlenecks, and metrics-panel troubleshooting. It is grounded in the Metrics Manager Compose integration and Pipeline Manager OTel wiring.
 ---
 
 # VSS Observability
@@ -25,8 +25,9 @@ cd "$APP_ROOT"
 
 VSS has two independent paths:
 
-1. Live system and dataprep metrics use Metrics Manager. Set
-   `ENABLE_METRICS_MANAGER=true` in a search-enabled Compose deployment.
+1. Live system and dataprep metrics use Metrics Manager. It is enabled by
+   default (`ENABLE_METRICS_MANAGER=true`) in search-enabled Compose
+   deployments; set `ENABLE_METRICS_MANAGER=false` to turn it off.
    `docker/compose.metrics-manager.yaml` starts
    `docker.io/intel/metrics-manager:2026.2.0`. DataPrep sends
    `dataprep_embeddings_per_second` to its simple-metrics REST API, and the UI
@@ -41,9 +42,9 @@ VSS does not bundle Jaeger, Tempo, an OpenTelemetry Collector, or a trace UI.
 ## Enable and verify live metrics
 
 ```bash
-make deploy-search ENABLE_METRICS_MANAGER=true
+make deploy-search        # Metrics Manager is on by default
 # or
-make deploy-dual ENABLE_METRICS_MANAGER=true
+make deploy-dual
 
 curl -f http://localhost:12345/metrics-manager/health
 curl -N http://localhost:12345/metrics-manager/metrics/stream

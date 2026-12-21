@@ -15,7 +15,6 @@
   {"query": "search for videos about traffic incidents using the VSS search microservice", "should_trigger": false},
   {"query": "push the vss-pipeline-manager Docker image to a private registry after building", "should_trigger": false},
   {"query": "how does the Pipeline Manager /manager/health API work and what does it return?", "should_trigger": false},
-  {"query": "deploy VSS on Kubernetes using the Helm chart in the chart/ directory", "should_trigger": false},
   {"query": "the search-ms Python service is throwing a 500 error on /search - how do I debug it?", "should_trigger": false},
   {"query": "what environment variables does the VSS search microservice read at runtime?", "should_trigger": false},
   {"query": "how do I configure nginx dual_ui.conf to add a new route prefix in sample-applications/video-search-and-summarization?", "should_trigger": false}

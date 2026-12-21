@@ -78,6 +78,8 @@ services=(
     audio-analyzer
     rabbitmq-service
     video-search
+    milvus-standalone
+    milvus-etcd
     vdms-vector-db
     multimodal-dataprep
     vector-retriever
@@ -160,6 +162,8 @@ declare -a ports=(
     "4001|MinIO API"
     "4002|MinIO console"
     "5432|Postgres"
+    "19530|Milvus MILVUS_HOST_PORT"
+    "9091|Milvus metrics MILVUS_METRICS_HOST_PORT"
     "55555|VDMS vector DB"
     "6016|multimodal-dataprep"
     "6008|vector-retriever"

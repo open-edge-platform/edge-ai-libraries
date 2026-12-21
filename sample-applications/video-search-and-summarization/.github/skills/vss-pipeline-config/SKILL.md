@@ -89,8 +89,8 @@ Key code paths:
 
 - **User-facing name:** `Multi-frame batch` (read-only `used / max` in the dialog and Settings page).
 - **API field:** `sampling.multiFrame` (optional).
-- **Where to set:** Not typed in the UI; the dialog shows `sampleFrame + frameOverlap` against the max and sends it. The maximum comes from pipeline-manager env `MULTI_FRAME_COUNT`, passed from compose variable `PM_MULTI_FRAME_COUNT` or Helm `pipelinemanager.env.MULTI_FRAME_COUNT`.
-- **Default:** server max is `MULTI_FRAME_COUNT ?? 12`; `scripts/deploy.sh` defaults `PM_MULTI_FRAME_COUNT=12`, lowered to `6` when unset and the OVMS VLM is not on CPU (benchmarks on an Arc iGPU showed more frames per request only add latency there). Helm values also default to `12`, with some OVMS accelerator paths overriding to `6`.
+- **Where to set:** Not typed in the UI; the dialog shows `sampleFrame + frameOverlap` against the max and sends it. The maximum comes from pipeline-manager env `MULTI_FRAME_COUNT`, passed from compose variable `PM_MULTI_FRAME_COUNT`.
+- **Default:** server max is `MULTI_FRAME_COUNT ?? 12`; `scripts/deploy.sh` defaults `PM_MULTI_FRAME_COUNT=12`, lowered to `6` when unset and the OVMS VLM is not on CPU (benchmarks on an Arc iGPU showed more frames per request only add latency there).
 - **Range in code:** validated only when sent: the request value must be `<= systemConfig.multiFrame` and exactly equal to `frameOverlap + samplingFrame`, otherwise `POST /summary` returns 400. When omitted, the server derives `frameOverlap + samplingFrame` without a max check, so keep the sum within `MULTI_FRAME_COUNT` yourself.
 - **What it does:** Caps how many images are sent to one VLM captioning request. `ChunkingService` slices frames into groups up to this size.
 - **Trade-off:** Larger batches give the VLM broader temporal context per caption and can reduce the number of captioning calls when overlap is used. They also create heavier multimodal requests and may exceed model/backend limits; smaller batches are safer and lower per-call latency but provide less cross-frame context.
@@ -99,7 +99,7 @@ Key code paths:
 
 - **User-facing names:** `Transcribe audio`, `Audio Models`, and `Use full transcript for audio summary` (dialog "Audio" section); `Produce a final summary` toggle.
 - **API fields:** include `audio.audioModel` to enable transcription; set `audio.useFullTranscriptSummary` to control whether the complete transcript is summarized and injected into the final video summary.
-- **Where to set:** New summary dialog Audio switches/select; saved defaults (`audioEnabled`, `audioUseFullTranscriptSummary`) on the Settings page; direct API `audio` object; default for full-transcript summarization via env `AUDIO_USE_FULL_TRANSCRIPT_SUMMARY` (`PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY` in compose/setup, `pipelinemanager.env.AUDIO_USE_FULL_TRANSCRIPT_SUMMARY` in Helm).
+- **Where to set:** New summary dialog Audio switches/select; saved defaults (`audioEnabled`, `audioUseFullTranscriptSummary`) on the Settings page; direct API `audio` object; default for full-transcript summarization via env `AUDIO_USE_FULL_TRANSCRIPT_SUMMARY` (`PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY` in compose/setup).
 - **Defaults:** dialog seeds `audio` from the saved `audioEnabled` setting (factory `true`) and shows the section only when audio models are available; selected model defaults to `systemConfig.meta.defaultAudioModel`. `useFullTranscriptSummary` default comes from `AUDIO_USE_FULL_TRANSCRIPT_SUMMARY ?? 'true'`. `produceFinalSummary=false` forces UI to send `useFullTranscriptSummary: false`.
 - **Range:** booleans for the toggles; `audioModel` must be one of the audio service models returned through `GET /app/config` metadata.
 - **What it does:** If `audioModel` is present, `PipelineService` emits `AUDIO_TRIGGERED`, `AudioQueueService` posts a Whisper transcription request, and `ChunkingService` injects time-matched transcript snippets into frame caption prompts. If `useFullTranscriptSummary` is true, `SummaryQueueService` first summarizes the complete transcript and injects it through `%audio_summary%` in the final summary prompt.
@@ -117,7 +117,7 @@ From `pipeline-manager/src/config/configuration.ts` (global, shared by all summa
 
 ## How to answer tuning questions
 
-1. Identify whether the developer is using the UI, REST API, compose/setup, Helm, or CLI.
+1. Identify whether the developer is using the UI, REST API, compose/setup, or CLI.
 2. Name the exact field/env var they should change and where it is consumed.
 3. Explain the expected direction of impact:
    - Faster/lower cost: increase `chunkDuration`, decrease `samplingFrame`, keep `frameOverlap=0`, lower `PM_MULTI_FRAME_COUNT` if backend struggles, disable audio/full transcript summary when audio is irrelevant.

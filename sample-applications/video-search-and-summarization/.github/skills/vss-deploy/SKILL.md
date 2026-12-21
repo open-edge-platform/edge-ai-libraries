@@ -254,8 +254,8 @@ volumes when present. The default prefix is `vss_`; a custom project uses
 
 1. `ERROR: <VAR> is not set` → missing shell env var; re-source `vss.config`
    plus `$VSS_CREDENTIALS_FILE` (step 2).
-2. `Invalid VECTORDB_BACKEND` → set `VECTORDB_BACKEND` to `vdms`
-   or `milvus`.
+2. `Invalid VECTORDB_BACKEND` → set `VECTORDB_BACKEND` to `milvus`
+   or `vdms`.
 3. Health never goes green → `make status`, then `make logs SERVICE=pipeline-manager`
    or select the relevant service, such as `ovms-service` or `vllm-cpu-service`.
 4. Wrong/partial stack already running → `make stop` then redeploy.

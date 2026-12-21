@@ -87,7 +87,7 @@ services:
             MM_DATAPREP_APP_HOST: ${MM_DATAPREP_HOST:-multimodal-dataprep}
 
             # Pluggable backend selection (vector DB + object storage)
-            MM_DATAPREP_VECTORDB_BACKEND: ${VECTORDB_BACKEND:-vdms}
+            MM_DATAPREP_VECTORDB_BACKEND: ${VECTORDB_BACKEND:-milvus}
             MM_DATAPREP_STORAGE_BACKEND: ${STORAGE_BACKEND:-minio}
 
             # VDMS Vector Database settings (used when VECTORDB_BACKEND=vdms)
@@ -288,7 +288,7 @@ services:
     # vdms-vector-db; milvus -> vector-retriever-milvus reads milvus-standalone
     # (milvus services + depends_on are added by compose.search.milvus.yaml).
     vector-retriever:
-        image: ${REGISTRY:-}vector-retriever-${RETRIEVER_BACKEND:-vdms}:${TAG:-latest}
+        image: ${REGISTRY:-}vector-retriever-${RETRIEVER_BACKEND:-milvus}:${TAG:-latest}
         build:
             context: ../../../microservices/vector-retriever/vector-retriever
             dockerfile: docker/Dockerfile

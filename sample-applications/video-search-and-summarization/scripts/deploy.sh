@@ -1016,7 +1016,7 @@ run_stack() {
     export MULTIMODAL_EMBEDDING_HOST="${MULTIMODAL_EMBEDDING_HOST:-multimodal-embedding-serving}"
     export MULTIMODAL_EMBEDDING_ENDPOINT="${MULTIMODAL_EMBEDDING_ENDPOINT:-http://${MULTIMODAL_EMBEDDING_HOST}:8000/embeddings}"
 
-    export VECTORDB_BACKEND="${VECTORDB_BACKEND:-vdms}"
+    export VECTORDB_BACKEND="${VECTORDB_BACKEND:-milvus}"
     if [ "$VECTORDB_BACKEND" != "vdms" ] && [ "$VECTORDB_BACKEND" != "milvus" ]; then
         echo -e "${RED}ERROR: VECTORDB_BACKEND must be 'vdms' or 'milvus' (got '${VECTORDB_BACKEND}').${NC}" >&2
         return 1
@@ -1123,7 +1123,7 @@ run_stack() {
 
     export UI_PM_ENDPOINT="${UI_PM_ENDPOINT:-/manager}"
     export UI_ASSETS_ENDPOINT="${UI_ASSETS_ENDPOINT:-/datastore}"
-    export ENABLE_METRICS_MANAGER="${ENABLE_METRICS_MANAGER:-false}"
+    export ENABLE_METRICS_MANAGER="${ENABLE_METRICS_MANAGER:-true}"
 
     # Object detection model (video-ingestion)
     unset LLM_MODEL_NAME VLM_STORAGE_MODEL_NAME LLM_STORAGE_MODEL_NAME
@@ -1301,7 +1301,7 @@ run_stack() {
             echo -e "[metrics-manager] ${YELLOW}Metrics Manager requires a search-enabled mode; ignoring ENABLE_METRICS_MANAGER for summary-only mode${NC}"
         fi
     else
-        echo -e "[metrics-manager] ${YELLOW}Metrics Manager disabled (set ENABLE_METRICS_MANAGER=true to enable)${NC}"
+        echo -e "[metrics-manager] ${YELLOW}Metrics Manager disabled (ENABLE_METRICS_MANAGER=false)${NC}"
     fi
 
     if [ "$mode" != "search" ] && [ -n "$EVAM_DETECTION_MODEL" ]; then

@@ -34,7 +34,7 @@ The `Search` mode:
 
 - Optimized systems: The pipeline runs on Intel’s Edge AI systems, ensuring high performance, reliability, and low cost of ownership. See [system requirements](./get-started/system-requirements.md) for the list of hardware on which the pipeline is validated and optimized.
 
-- Flexible Deployment Options: You can choose the deployment environment, for example, deploying using the Docker Compose tool and Helm charts.
+- Flexible Deployment Options: You can choose the deployment environment, for example, deploying using the Docker Compose tool.
 
 - Support for open-source Models:You can use the desired generative AI models, for example, VLM and embeddings. The Video Search pipeline supports various open-source models, for example the Hugging Face Hub models that integrate with OpenVINO™ toolkit, allowing developers to select the best models for their use cases.
 
@@ -102,7 +102,7 @@ To create a summary with the best possible accuracy for a given compute, the `Su
 
 - Optimized systems: The pipeline runs on Intel’s Edge AI systems, ensuring high performance, reliability, and low cost of ownership.
 
-- Flexible Deployment Options: You can choose the deployment environment, for example, deploying using the Docker Compose tool and Helm charts.
+- Flexible Deployment Options: You can choose the deployment environment, for example, deploying using the Docker Compose tool.
 
 - Support for open-source Models: You can use the desired generative AI models, for example, VLM and embeddings. The `Summary` mode supports various open-source models, for example, the [Hugging Face Hub models that integrate with OpenVINO™ toolkit](https://huggingface.co/OpenVINO), allowing you to select the best models for their use cases.
 

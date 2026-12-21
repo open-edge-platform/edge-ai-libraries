@@ -51,8 +51,8 @@ sample-applications/video-search-and-summarization/
 │   ├── compose.ui.yaml
 │   ├── compose.summary.yaml
 │   ├── compose.search.yaml
-│   ├── compose.search.vdms.yaml   # VDMS vector-DB backend overlay (default)
-│   ├── compose.search.milvus.yaml # Milvus vector-DB backend overlay
+│   ├── compose.search.vdms.yaml   # VDMS vector-DB backend overlay
+│   ├── compose.search.milvus.yaml # Milvus vector-DB backend overlay (default)
 │   ├── compose.ovms.yaml          # OVMS backend: makes ovms-service a required dependency
 │   ├── compose.vllm.yaml          # vLLM CPU backend
 │   ├── compose.vllm.xpu.yaml      # vLLM Intel Arc Pro B-series GPU/XPU backend (experimental)
@@ -209,6 +209,9 @@ Run `make init-env` once to create `.env` from `.env.example`.
    in `Unified UI` mode, where the index holds text embeddings of
    summaries rather than video frame embeddings.
 
+   Tune live ingestion in `.env`, which ships with the defaults below, or
+   export a variable to override it for one deployment:
+
       ```bash
       # Hours of live footage and embeddings to retain. 0 keeps everything,
       # which grows the index without bound. Paused cameras are pruned too.
@@ -303,11 +306,11 @@ Run `make init-env` once to create `.env` from `.env.example`.
    Metrics Manager; Pipeline Manager is not part of this path.
 
    ```bash
-   # Disabled by default
-   export ENABLE_METRICS_MANAGER=false
-
-   # Enable live metrics
+   # Enabled by default in search-enabled modes
    export ENABLE_METRICS_MANAGER=true
+
+   # Disable live metrics
+   export ENABLE_METRICS_MANAGER=false
    ```
 
    This integration requires the coordinated `multimodal-dataprep` image that
@@ -389,7 +392,7 @@ Run `make init-env` once to create `.env` from `.env.example`.
     export MME_EMBEDDING_DEVICE=GPU
     ```
 
-    There is no "baseline" device, each component is configured directly, matching the Helm chart's per-component model.
+    There is no "baseline" device, each component is configured directly.
 
     > **Device note:** `DATAPREP_EMBEDDING_DEVICE` controls in-process embedding execution in `multimodal-dataprep`. `DATAPREP_DETECTION_DEVICE` controls object detection in `multimodal-dataprep` (`CPU`, `GPU` or `NPU`; check per-model NPU support on the [OpenVINO supported models](https://docs.openvino.ai/nightly/documentation/compatibility-and-support/supported-models.html) page and test your model — `OpenVINO/yolox_s-int8-ov`, `OpenVINO/yolox_tiny-fp16-ov`, `OpenVINO/yolox_l-int8-ov` and `OpenVINO/YOLO11n-fp16-ov` are verified on all three; on GPU, YOLOX FP16 variants run faster than INT8). `MME_EMBEDDING_DEVICE` controls embedding execution in `multimodal-embedding-serving`, which `vector-retriever` uses to embed queries at search time. `ENABLE_EMBEDDING_GPU=true` is a shortcut that sets `DATAPREP_EMBEDDING_DEVICE=GPU`. For NPU, set the explicit device variables.
 
@@ -552,21 +555,21 @@ The search path is vector-database agnostic. All vector similarity search is del
 
 | `VECTORDB_BACKEND` | Vector database | Query path |
 |--------------------|-----------------|------------|
-| `vdms` (default)   | VDMS            | `video-search` delegates similarity search to the `vector-retriever-vdms` image, which reads the VDMS collection. |
-| `milvus`           | Milvus (standalone) | `video-search` delegates similarity search to the `vector-retriever-milvus` image, which reads the same Milvus collection. |
+| `milvus` (default) | Milvus (standalone) | `video-search` delegates similarity search to the `vector-retriever-milvus` image, which reads the same Milvus collection. |
+| `vdms`             | VDMS            | `video-search` delegates similarity search to the `vector-retriever-vdms` image, which reads the VDMS collection. |
 
 ```bash
-# Default — VDMS backend (no variable needed)
+# Default — Milvus backend (no variable needed)
 make deploy-search
 
-# Milvus backend
-make deploy-search VECTORDB_BACKEND=milvus
+# VDMS backend
+make deploy-search VECTORDB_BACKEND=vdms
 ```
 
 > [!NOTE]
 > 
 > - For **both** backends, `video-search` delegates the raw vector search to the always-on `vector-retriever` microservice and never talks to a vector database directly. `VECTORDB_BACKEND` selects the backend-baked `vector-retriever` image (`vector-retriever-${VECTORDB_BACKEND}`, via the `RETRIEVER_BACKEND` build arg). The frame-to-video aggregation still runs in `video-search`, so search results are identical in shape across backends.
-> - `make deploy-*` applies exactly one vector-DB overlay, so only the selected backend's containers start. `VECTORDB_BACKEND=vdms` (default) adds `docker/compose.search.vdms.yaml`, which starts `vdms-vector-db`; `VECTORDB_BACKEND=milvus` adds `docker/compose.search.milvus.yaml`, which starts a Milvus standalone stack (`milvus-etcd` + `milvus-standalone`) and no VDMS container. `multimodal-dataprep` writes embeddings to the selected backend and the matching `vector-retriever` image reads them back.
+> - `make deploy-*` applies exactly one vector-DB overlay, so only the selected backend's containers start. `VECTORDB_BACKEND=milvus` (default) adds `docker/compose.search.milvus.yaml`, which starts a Milvus standalone stack (`milvus-etcd` + `milvus-standalone`) and no VDMS container; `VECTORDB_BACKEND=vdms` adds `docker/compose.search.vdms.yaml`, which starts `vdms-vector-db`. `multimodal-dataprep` writes embeddings to the selected backend and the matching `vector-retriever` image reads them back.
 > - The similarity metric/index (`VDB_METRIC_TYPE=IP`, `VDB_INDEX_TYPE=FLAT`) is shared between `multimodal-dataprep` and `vector-retriever` and must match on both — the defaults already align.
 
 > [!IMPORTANT]
@@ -574,47 +577,11 @@ make deploy-search VECTORDB_BACKEND=milvus
 > 
 > ```bash
 > make clean-data
-> make deploy-search VECTORDB_BACKEND=milvus   # or vdms
+> make deploy-search VECTORDB_BACKEND=vdms   # or milvus (default)
 > ```
 > 
 > `make clean-data` stops the stack and removes the selected Compose project's MinIO, PostgreSQL, dataprep, VDMS and Milvus data volumes. Model-cache volumes are preserved. Alternatively, re-ingest every video after the switch instead of cleaning.
 > Use the same `ENV_FILE` and `COMPOSE_PROJECT_NAME` overrides for deployment, functional tests, status, logs, stop and cleanup. The default project name is `vss`.
-
-## Using Edge Microvisor Toolkit
-
-If you are running the VSS application on an OS image built with **Edge Microvisor Toolkit (EMT)**, an Azure Linux-based build pipeline for Intel® platforms, the deployment approach depends on the EMT flavor. Refer to the detailed documentation for [EMT-D](https://github.com/open-edge-platform/edge-microvisor-toolkit/blob/3.0/docs/developer-guide/emt-architecture-overview.md#developer-node-mutable-iso-image) and [EMT-S](https://github.com/open-edge-platform/edge-microvisor-toolkit-standalone-node) for full details.
-
-### EMT-D (Mutable)
-
-EMT-D is a **mutable** image that supports standard package management. You can run the VSS `Makefile` targets directly on the node after installing the required dependencies.
-
-Install the `mesa-libGL` package (required by the Audio Analyzer service):
-
-```bash
-sudo dnf install mesa-libGL
-# Or using TDNF:
-sudo tdnf install mesa-libGL
-```
-
-Install additional tools such as `git` and `wget` using the same package manager. Once dependencies are in place, proceed with [running the application](#run-the-application) normally.
-
-### EMT-S (Immutable)
-
-EMT-S is an **immutable** OS image, standard package managers such as `apt` are not available, and host-package installation scripts **cannot be run directly on the EMT-S node** (doing so will fail with `sudo: apt: command not found`). Use one of the following approaches:
-
-- **Option 1 (USB provisioning):** While preparing the USB drive, copy the required Docker images under `/opt/user-apps` on the image, then flash and deploy the Edge node.
-- **Option 2 (Remote copy):** On a Ubuntu development system, pull/build all required Docker images and prepare the project directory. Copy the entire directory to the EMT-S node without modifications and deploy from there. This approach has been verified to successfully bring up all VSS containers.
-
-When packages must be installed on EMT-S (for example, `mesa-libGL`), use the installroot method:
-
-```bash
-sudo env no_proxy="localhost,127.0.0.1" dnf --installroot=/opt/user-apps/tools/ -y install mesa-libGL
-export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/opt/user-apps/tools/usr/lib/
-```
-
-The same method applies to any other required packages (for example, `git`, `wget`). Refer to the [EMT-S documentation](https://github.com/open-edge-platform/edge-microvisor-toolkit-standalone-node) for further details.
-
-> **For GPU deployments on EMT-S host :** If the host does not include the host OpenCL runtime required by OpenVINO™ GPU discover, the script uses a conservative integrated-GPU OVMS cache size and continues; inference still runs inside the GPU-enabled OVMS container. Set `OVMS_CACHE_SIZE_GB` in `.env`, export it, or pass it to `make deploy-*` if you need an explicit cache size.
 
 ## Run the Application
 
@@ -682,14 +649,14 @@ Follow these steps to run the application:
      make deploy-unified
      ```
 
-      > **Live metrics:** Metrics Manager is disabled by default. Enable it with:
+      > **Live metrics:** Metrics Manager is enabled by default in Search, Dual UI, and Unified UI modes. Disable it with:
       >
       > ```bash
-      > make deploy-search ENABLE_METRICS_MANAGER=true
+      > make deploy-search ENABLE_METRICS_MANAGER=false
       > # or
-      > make deploy-dual ENABLE_METRICS_MANAGER=true
+      > make deploy-dual ENABLE_METRICS_MANAGER=false
       > # or
-      > make deploy-unified ENABLE_METRICS_MANAGER=true
+      > make deploy-unified ENABLE_METRICS_MANAGER=false
       > ```
 
       > **Directory Watcher**: For automated video ingestion into the Search pipeline, see the [Directory Watcher Service Guide](./directory-watcher-guide.md).
@@ -954,8 +921,6 @@ export UI_DOCS_VERSION=2026.1
 make deploy-summary
 ```
 
-With Helm, set `subtitle`, `appVersion`, and `docsVersion` under `summaryui` and `searchui` (for example `--set summaryui.docsVersion=2026.1`).
-
 ## Monitoring OVMS Metrics
 
 When running in `Summary` mode with OVMS, Prometheus-compatible metrics are available at `http://<host-ip>:12345/ovms/metrics`. These metrics provide insights into inference performance:
@@ -964,15 +929,21 @@ When running in `Summary` mode with OVMS, Prometheus-compatible metrics are avai
 curl http://localhost:12345/ovms/metrics
 ```
 
-Key metrics include `ovms_requests_success`, `ovms_inference_time_us`, and `ovms_current_requests`. See [Deploy with Helm - Monitoring and Metrics](./deploy-with-helm.md#monitoring-and-metrics) for the full metrics list.
+| Metric | Type | Description |
+|--------|------|-------------|
+| `ovms_streams` | gauge | Number of OpenVINO™ execution streams |
+| `ovms_current_requests` | gauge | Requests currently being processed |
+| `ovms_requests_success` | counter | Total successful requests |
+| `ovms_requests_fail` | counter | Total failed requests |
+| `ovms_request_time_us` | histogram | Request processing time (microseconds) |
+| `ovms_inference_time_us` | histogram | Inference execution time (microseconds) |
+| `ovms_wait_for_infer_req_time_us` | histogram | Queue wait time (microseconds) |
+
+Metrics carry the labels `api`, `interface`, `method`, `name` (model name), and `version`. The endpoint is not available with the vLLM backend.
 
 ## CLI Usage
 
 Refer to [CLI Usage](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/sample-applications/video-search-and-summarization/cli/README.md) for details on using the application from a text user interface (terminal-based UI).
-
-## Running in Kubernetes Cluster
-
-Refer to [Deploy with Helm](./deploy-with-helm.md) for the details. Ensure the prerequisites mentioned on this page are addressed before proceeding to deploy with Helm chart.
 
 ## Advanced Setup Options
 

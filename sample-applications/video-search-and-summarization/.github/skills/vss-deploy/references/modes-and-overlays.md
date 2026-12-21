@@ -11,8 +11,8 @@ Sources: `scripts/deploy.sh`, `docker/compose.base.yaml`, `docker/compose.summar
 backend overlays. All modes include `compose.mcp.yaml` and the `mcp` profile.
 Use `make config-<mode>` to inspect the resolved configuration without startup.
 
-Search, Dual UI and Unified UI also select `compose.search.vdms.yaml` by
-default or `compose.search.milvus.yaml` with `VECTORDB_BACKEND=milvus`.
+Search, Dual UI and Unified UI also select `compose.search.milvus.yaml` by
+default or `compose.search.vdms.yaml` with `VECTORDB_BACKEND=vdms`.
 
 | Mode | Make command | Core overlays | Default backend and UI profiles | Principal services | UI URL(s) |
 |---|---|---|---|---|---|
@@ -31,7 +31,7 @@ default or `compose.search.milvus.yaml` with `VECTORDB_BACKEND=milvus`.
 | vLLM CPU | Summary, Dual UI, Unified UI | `ENABLE_VLLM=true` | `compose.vllm.yaml` | `vllm` plus UI profile | Starts `vllm-cpu-service` image `${VLLM_IMAGE:-vllm/vllm-openai-cpu:v0.31.0}` on `${VLLM_HOST_PORT:-8200}:8000`; setup uses the selected VLM for captioning and final summary. |
 | vLLM XPU/GPU (experimental) | Summary, Dual UI, Unified UI | `ENABLE_VLLM_GPU=true` | `compose.vllm.xpu.yaml` | `vllm-xpu` plus UI profile | Starts `vllm-xpu-service` and disables OVMS. Intended for supported Intel Arc Pro B-series hardware. |
 | Search embedding GPU | Search, Dual UI | `ENABLE_EMBEDDING_GPU=true` | none | unchanged | `scripts/deploy.sh` sets `DATAPREP_EMBEDDING_DEVICE=GPU`; `multimodal-dataprep` and `multimodal-embedding-serving` mount `${DRI_MOUNT_PATH:-/dev/null}:/dev/dri`. Set `DATAPREP_DETECTION_DEVICE` independently. |
-| Live metrics | Search, Dual UI, Unified UI | `ENABLE_METRICS_MANAGER=true` | `compose.metrics-manager.yaml` | unchanged | Starts `metrics-manager` on API port `9090` and Prometheus port `9273`; nginx proxies its health and SSE stream. |
+| Live metrics | Search, Dual UI, Unified UI | `ENABLE_METRICS_MANAGER=true` (default) | `compose.metrics-manager.yaml` | unchanged | Starts `metrics-manager` on API port `9090` and Prometheus port `9273`; nginx proxies its health and SSE stream. |
 
 ## Service names and default host ports
 
@@ -48,7 +48,7 @@ default or `compose.search.milvus.yaml` with `VECTORDB_BACKEND=milvus`.
 | `audio-analyzer` | `compose.summary.yaml` | `AUDIO_HOST_PORT=8999` -> `8000` | Whisper audio analysis. |
 | `rabbitmq-service` | `compose.summary.yaml` | `5672`, `15672`, `1883` | AMQP, management UI, MQTT. |
 | `video-search` | `compose.search.yaml` | `VS_HOST_PORT=7890` -> `8000` | Search API/microservice. |
-| `vdms-vector-db` | `compose.search.vdms.yaml` | `VDMS_VDB_HOST_PORT=55555` -> `55555` | VDMS vector DB. Started only when `VECTORDB_BACKEND=vdms` (the default). |
+| `vdms-vector-db` | `compose.search.vdms.yaml` | `VDMS_VDB_HOST_PORT=55555` -> `55555` | VDMS vector DB. Started only when `VECTORDB_BACKEND=vdms`. |
 | `multimodal-dataprep` | `compose.search.yaml` | `MM_DATAPREP_HOST_PORT=6016` -> `8000` | Frame extraction, object detection, embedding prep. |
 | `vector-retriever` | `compose.search.yaml` | `VECTOR_RETRIEVER_HOST_PORT=6008` -> `8000` | Vector similarity search; `video-search` delegates all queries here. |
 | `multimodal-embedding-serving` | `compose.search.yaml` | `EMBEDDING_SERVER_PORT=9777` -> `8000` | Embedding service; API endpoint `http://multimodal-embedding-serving:8000/embeddings`. |
@@ -92,8 +92,7 @@ grows the index and object store without bound.
 `LIVE_RETENTION_SWEEP_MINUTES` (default `15`) controls how often expired data
 is removed when retention is enabled; it must be positive.
 
-`LIVE_STREAM_MAX_CONCURRENT` (default `8`, Helm
-`multimodaldataprep.liveStream.maxConcurrent`) caps how many cameras ingest at
+`LIVE_STREAM_MAX_CONCURRENT` (default `8`) caps how many cameras ingest at
 once; registering another returns `503` until one is paused or deleted.
 
 In Summary mode the Pipeline Manager `/streams` routes still exist but return
