@@ -17,5 +17,5 @@ runs:
           --output "$archive"
         printf '%s  %s\n' "$TRIVY_SHA256" "$archive" | sha256sum --check
         tar -xzf "$archive" -C "$install_dir" trivy
-        "$install_dir/trivy" --version
-        echo "$install_dir" >> "$GITHUB_PATH"
+        sudo install -m 0755 "$install_dir/trivy" /usr/local/bin/trivy
+        trivy --version

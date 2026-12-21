@@ -502,7 +502,7 @@ separate images. The run is not changed: the result is returned only in the
 response. It works for summaries from both `POST /summary` and
 `POST /summary/video`, for any segment that was described successfully.
 
-### Request
+### Verification Request
 
 Send JSON. All fields are optional; an empty body (or `{}`) verifies every
 segment.
@@ -566,7 +566,7 @@ The response (descriptions shortened):
 `originalMode` is how the run itself sent frames to the VLM, and `model` is
 the VLM that produced `verificationSummary`.
 
-### Errors
+### Verification Errors
 
 | Status | When |
 | ------ | ---- |

@@ -20,7 +20,7 @@ builds in this repo. There is **no `build.sh`** at the app root; the only
 `make build-deps` calls for you. Run the commands yourself and relay output.
 
 The canonical human-readable guide is
-[`docs/user-guide/build-from-source.md`](../../../docs/user-guide/build-from-source.md);
+`docs/user-guide/build-from-source.md`;
 keep answers consistent with it and with the Makefile itself.
 
 ## Environment setup (run first)
@@ -101,7 +101,7 @@ make build REGISTRY_URL= PROJECT_NAME=      # → pipeline-manager:latest, …
 Build and deploy must agree: `scripts/env.sh` composes `REGISTRY` from
 `REGISTRY_URL`/`PROJECT_NAME` the same way, so Compose only finds your images if
 the prefix and `TAG` match what you built. See
-[`vss-deploy/vss.config`](../vss-deploy/vss.config) (`REGISTRY_URL`, `TAG`) and keep
+`.github/skills/vss-deploy/vss.config` (`REGISTRY_URL`, `TAG`) and keep
 the two in sync.
 
 ## `make build-deps` needs the sibling `microservices/` tree
@@ -147,7 +147,7 @@ make build-deps build ADD_COPYLEFT_SOURCES=true TAG=compliance-2026-07
 - Behind a corporate proxy, export `http_proxy`/`https_proxy`/`no_proxy` before
   building so they reach the image builds as build args.
 - `make clean` only removes the five application images; dependency images stay.
-- After building locally, deploy with [`vss-deploy`](../vss-deploy/SKILL.md); `make deploy-*`
+- After building locally, deploy with the `vss-deploy` skill; `make deploy-*`
   uses the images you just built (match `TAG`/`REGISTRY_URL`).
 
 ## Verify
