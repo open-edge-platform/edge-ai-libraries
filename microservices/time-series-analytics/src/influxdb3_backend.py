@@ -125,9 +125,7 @@ class InfluxDB3Backend:
             raise InfluxDB3Error("The plugin.name config value is required")
 
         is_batch = plugin_name.endswith("_batch")
-        base_name = plugin_name.removesuffix("_batch") if is_batch else plugin_name
         trigger_name = plugin_name
-        alternate_name = base_name if is_batch else f"{base_name}_batch"
         batch_window = os.getenv("BATCH_WINDOW") or "20m"
         trigger_specification = f"every:{batch_window}" if is_batch else os.getenv(
             "INFLUXDB3_TRIGGER_SPEC"
@@ -200,12 +198,7 @@ class InfluxDB3Backend:
         previous_name = previous_plugin.get("name")
         previous_names = set()
         if isinstance(previous_name, str) and previous_name:
-            previous_is_batch = previous_name.endswith("_batch")
-            previous_base = previous_name.removesuffix("_batch") if previous_is_batch else previous_name
-            previous_names = {
-                previous_name,
-                previous_base if previous_is_batch else f"{previous_base}_batch",
-            }
+            previous_names = {previous_name}
 
         try:
             remove_trigger(trigger_name)
@@ -227,7 +220,7 @@ class InfluxDB3Backend:
                 "/api/v3/configure/processing_engine_trigger/enable",
                 params={"db": self.database, "trigger_name": trigger_name},
             )
-            for name in (previous_names | {alternate_name}) - {trigger_name}:
+            for name in previous_names - {trigger_name}:
                 remove_trigger(name)
         except Exception:
             try:
