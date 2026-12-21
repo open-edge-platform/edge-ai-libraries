@@ -289,8 +289,8 @@ __kernel void refine_compacted_candidates(__global const float *dog,
   }
 }
 
-// Fused extrema+refine with atomic append (CudaSift/SYCL FindPoints-style).
-// Skips mask/count/scan/compact for the resident extract path.
+// Dense fused find+refine with atomic append. Used with direct scatter (no
+// unique hash) on the CudaSift extract path.
 inline int refine_dog_candidate_private(__global const float *dog,
                                         ExtremaCandidateData candidate,
                                         float *out, const int width,
@@ -815,6 +815,31 @@ __kernel void scatter_feature_records(__global const float *refined,
   groups[destination] = octave * (intervals + 3) + level;
 }
 
+// Tiled FindPoints writes a dense refined prefix; skip claim/mark/scan.
+__kernel void scatter_refined_feature_records(__global const float *refined,
+                                              __global float *records,
+                                              __global int *groups,
+                                              const uint candidate_count,
+                                              const int intervals,
+                                              const int octave,
+                                              const float base_sigma) {
+  const uint index = (uint)get_global_id(0);
+  if (index >= candidate_count || refined[index * 6 + 5] == 0.0f) return;
+  __global const float *point = refined + index * 6;
+  const float image_factor = ldexp(1.0f, octave);
+  const float octave_sigma = base_sigma * exp2((point[2] + 0.5f) / (float)intervals);
+  const int level = clamp((int)round(point[2]), 0, intervals + 2);
+  records[index * 8 + 0] = point[0];
+  records[index * 8 + 1] = point[1];
+  records[index * 8 + 2] = point[2];
+  records[index * 8 + 3] = point[3];
+  records[index * 8 + 4] = point[4];
+  records[index * 8 + 5] = octave_sigma;
+  records[index * 8 + 6] = point[0] * image_factor;
+  records[index * 8 + 7] = point[1] * image_factor;
+  groups[index] = octave * (intervals + 3) + level;
+}
+
 __kernel void gather_dispatch_features(__global const float *unique_records,
                                         __global const int *unique_groups,
                                         __global const int *source_indices,
@@ -1099,6 +1124,7 @@ struct OpenCLDoGExtrema::Impl {
   cl_kernel scan_kernel = nullptr;
   cl_kernel bounded_refine_kernel = nullptr;
   cl_kernel fused_find_refine_kernel = nullptr;
+  cl_kernel scatter_refined_feature_kernel = nullptr;
   cl_kernel claim_kernel = nullptr;
   cl_kernel mark_unique_kernel = nullptr;
   cl_kernel scatter_feature_kernel = nullptr;
@@ -1246,6 +1272,55 @@ struct OpenCLDoGExtrema::Impl {
       }
     }
     return dispatch;
+  }
+
+  // Dense refined prefix from tiled FindPoints — no spatial unique hash.
+  void emit_direct_feature_records(DetectionScratch &scratch, int intervals, int octave,
+                                   float base_sigma) {
+    scratch.unique_count = 0;
+    scratch.unique_records.clear();
+    scratch.unique_groups.clear();
+    if (scratch.candidate_count == 0) return;
+    if (!scatter_refined_feature_kernel) {
+      cl_int status = CL_SUCCESS;
+      scatter_refined_feature_kernel =
+          clCreateKernel(program, "scatter_refined_feature_records", &status);
+      check_opencl(status, "clCreateKernel(scatter_refined_feature_records)");
+    }
+    const size_t candidate_count = scratch.candidate_count;
+    if (candidate_count > static_cast<size_t>(std::numeric_limits<int>::max()) / 8)
+      throw std::overflow_error("Too many direct feature records");
+    const cl_uint candidate_count_u = static_cast<cl_uint>(candidate_count);
+    cl_mem refined = ensure_buffer(scratch.refined, CL_MEM_READ_WRITE,
+                                   scratch.candidate_capacity * 6 * sizeof(float));
+    cl_mem records = ensure_buffer(scratch.records, CL_MEM_READ_WRITE,
+                                   candidate_count * 8 * sizeof(float));
+    cl_mem groups = ensure_buffer(scratch.groups, CL_MEM_READ_WRITE,
+                                  candidate_count * sizeof(cl_int));
+    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 0, sizeof(refined), &refined),
+                 "direct scatter refined");
+    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 1, sizeof(records), &records),
+                 "direct scatter records");
+    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 2, sizeof(groups), &groups),
+                 "direct scatter groups");
+    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 3, sizeof(candidate_count_u),
+                                &candidate_count_u),
+                 "direct scatter count");
+    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 4, sizeof(intervals), &intervals),
+                 "direct scatter intervals");
+    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 5, sizeof(octave), &octave),
+                 "direct scatter octave");
+    check_opencl(clSetKernelArg(scatter_refined_feature_kernel, 6, sizeof(base_sigma), &base_sigma),
+                 "direct scatter sigma");
+    if (scratch.scatter_event) {
+      clReleaseEvent(scratch.scatter_event);
+      scratch.scatter_event = nullptr;
+    }
+    check_opencl(clEnqueueNDRangeKernel(queue, scatter_refined_feature_kernel, 1, nullptr,
+                                        &candidate_count, nullptr, 0, nullptr,
+                                        &scratch.scatter_event),
+                 "direct scatter launch");
+    scratch.unique_count = candidate_count_u;
   }
 
   void emit_unique_feature_records(DetectionScratch &scratch, int intervals, int octave,
@@ -2260,12 +2335,15 @@ struct OpenCLDoGExtrema::Impl {
       check_opencl(status, "clCreateKernel(find_and_refine_dog_extrema)");
     }
     cl_mem volume = resolve_dog_volume(levels, scale_count, device_levels, scratch);
-    if (grow_phase) {
-      if (scratch->candidate_count <= scratch->candidate_capacity) return;
-      if (scratch->candidate_count >
-          static_cast<cl_uint>(std::numeric_limits<int>::max()) / 6)
-        throw std::overflow_error("Too many fused candidates");
-      scratch->candidate_capacity = scratch->candidate_count;
+    // Caller bumps capacity before grow_phase=true; always re-run that phase.
+    if (!grow_phase) {
+      const size_t estimate = std::max<size_t>(
+          1024, static_cast<size_t>(width) * static_cast<size_t>(height) / 50u);
+      if (scratch->candidate_capacity < estimate)
+        scratch->candidate_capacity = estimate;
+    } else if (scratch->candidate_count >
+               static_cast<cl_uint>(std::numeric_limits<int>::max()) / 6) {
+      throw std::overflow_error("Too many fused candidates");
     }
     const int capacity = static_cast<int>(scratch->candidate_capacity);
     cl_mem refined = ensure_buffer(scratch->refined, CL_MEM_READ_WRITE,
@@ -2432,6 +2510,7 @@ struct OpenCLDoGExtrema::Impl {
                          &match_ambiguity, &match_x, &match_y})
       if (buffer->memory) clReleaseMemObject(buffer->memory);
     if (fused_find_refine_kernel) clReleaseKernel(fused_find_refine_kernel);
+    if (scatter_refined_feature_kernel) clReleaseKernel(scatter_refined_feature_kernel);
     if (count_kernel) clReleaseKernel(count_kernel);
     if (compact_kernel) clReleaseKernel(compact_kernel);
     if (gradient_orientation.memory)
@@ -3093,9 +3172,14 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
         check_opencl(clWaitForEvents(static_cast<cl_uint>(refine_waits.size()), refine_waits.data()),
                      "extract detection refine completion");
     }
-    for (int octave = 0; octave < octave_count; ++octave)
-      impl_->emit_unique_feature_records(*impl_->detection_scratch[octave], intervals, octave,
-                                         base_sigma);
+    for (int octave = 0; octave < octave_count; ++octave) {
+      if (cudasift_scale_space)
+        impl_->emit_direct_feature_records(*impl_->detection_scratch[octave], intervals, octave,
+                                           base_sigma);
+      else
+        impl_->emit_unique_feature_records(*impl_->detection_scratch[octave], intervals, octave,
+                                           base_sigma);
+    }
     std::vector<cl_event> scatter_waits;
     scatter_waits.reserve(static_cast<size_t>(octave_count));
     for (int octave = 0; octave < octave_count; ++octave) {
