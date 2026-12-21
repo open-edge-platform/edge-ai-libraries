@@ -2623,7 +2623,16 @@ std::vector<SiftFeature> OpenCLDoGExtrema::compute_descriptors_impl(
 std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     const std::vector<float> &image, int width, int height, int octave_count,
     int intervals, float base_sigma, float contrast_threshold, float edge_limit,
-    int max_features) {
+    int max_features, bool assume_finite) {
+  return extract_image(image.data(), image.size(), width, height, octave_count,
+                       intervals, base_sigma, contrast_threshold, edge_limit,
+                       max_features, assume_finite);
+}
+
+std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
+    const float *image, size_t image_floats, int width, int height,
+    int octave_count, int intervals, float base_sigma, float contrast_threshold,
+    float edge_limit, int max_features, bool assume_finite) {
   if (octave_count <= 0 || octave_count > 30 || intervals <= 0 || intervals > 32 ||
       !std::isfinite(base_sigma) || base_sigma < 0.1f || base_sigma > 16.0f ||
       !std::isfinite(contrast_threshold) || contrast_threshold < 0.0f ||
@@ -2634,7 +2643,8 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
   impl_->gradients_ready = false;
   auto &pyramid = impl_->get_pyramid();
   const auto levels = pyramid.build_with_differences(
-      image, width, height, octave_count, intervals, base_sigma, true, false);
+      image, image_floats, width, height, octave_count, intervals, base_sigma,
+      true, false, assume_finite);
   const auto &gaussian = levels.gaussian;
   const auto &differences = levels.differences;
   const auto difference_end = std::chrono::steady_clock::now();

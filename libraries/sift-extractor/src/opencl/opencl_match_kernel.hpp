@@ -54,7 +54,7 @@ __kernel void match_sift_descriptors(
     const int tile_count = min(TILE, train_count - base);
     if (query_index < query_count) {
       for (int candidate = 0; candidate < tile_count; ++candidate) {
-        float dot = 0.0f;
+        float4 acc = (float4)(0.0f);
         const int cand_base = candidate * DESCRIPTOR_SIZE;
         for (int d = 0; d < DESCRIPTOR_SIZE; d += 4) {
           float4 q = (float4)(query[d + 0], query[d + 1], query[d + 2],
@@ -63,9 +63,9 @@ __kernel void match_sift_descriptors(
                               train_tile[cand_base + d + 1],
                               train_tile[cand_base + d + 2],
                               train_tile[cand_base + d + 3]);
-          float4 p = q * t;
-          dot += p.x + p.y + p.z + p.w;
+          acc += q * t;
         }
+        const float dot = acc.x + acc.y + acc.z + acc.w;
         if (dot > best) {
           second = best;
           best = dot;
