@@ -8,22 +8,22 @@ description: Run a Docker container with an Intel GPU, an iGPU SR-IOV VF, or an 
 ## Steps
 1. **Check status.** Run the `show-cdi-sriov-status` skill first and report any problems it finds (with the fix from that skill's Notes). Stop if a VF was requested but SR-IOV is not supported or the enabled VF count is 0. In that case, point to `configure-sriov-vfs`.
 2. **Pick the device.** Use the device names from the status output, plus any enabled VFs not in the spec (`lspci -s 00:02`). If the user did not say which one, show the list and ask.
-3. **Run** with the image and command the user gave. Choose how to attach the device:
+3. **Run** with the image and command the user gave. Name the container (`--name <ctr>`) and do not use `--rm`, so that it can still be inspected after it exits; add `-d` for long-running services. Choose how to attach the device:
    - **Device is in the CDI spec** and Docker reads `/etc/cdi`: use its CDI name.
      ```
-     docker run --rm --device intel.com/gpu=<name> <image> <command>
-     docker run --rm --device intel.com/npu=<name> <image> <command>
+     docker run --name <ctr> --device intel.com/gpu=<name> <image> <command>
+     docker run --name <ctr> --device intel.com/npu=<name> <image> <command>
      ```
    - **Device is not in the spec, but is an enabled iGPU VF** (`0000:00:02.N`, `N` ≥ 1): pass its DRM nodes by PCI path. Resolve the symlinks so that the container gets the real `/dev/dri/*` names:
      ```
-     docker run --rm \
+     docker run --name <ctr> \
        --device $(readlink -f /dev/dri/by-path/pci-0000:00:02.N-card) \
        --device $(readlink -f /dev/dri/by-path/pci-0000:00:02.N-render) \
        <image> <command>
      ```
      Tell the user that the spec is stale (`sudo systemctl start intel-cdi-regenerate.service`).
    - **Anything else** (not in the spec and not a VF): fail. The device may need extra nodes, mounts, or environment variables that only its spec defines. Do not guess.
-4. **Verify:** `docker inspect --format '{{json .HostConfig.DeviceRequests}} {{json .HostConfig.Devices}}' <container>`. CDI shows a request with driver `cdi` and the CDI name; the path fallback shows the device nodes.
+4. **Verify:** `docker inspect --format '{{json .HostConfig.DeviceRequests}} {{json .HostConfig.Devices}}' <ctr>`. CDI shows a request with driver `cdi` and the CDI name; the path fallback shows the device nodes. Afterwards, remove a one-shot container with `docker rm <ctr>`.
 
 ## Notes
 - The Intel specs have no `all` entry; add one `--device` per device.

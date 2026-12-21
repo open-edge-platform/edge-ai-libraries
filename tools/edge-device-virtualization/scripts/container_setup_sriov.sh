@@ -32,7 +32,7 @@ function remove_sriov_vf() {
 }
 
 function validate_sriov_vf(){
-  TotalVFs=$(lspci | grep -i vga | cut -b 1-7 | cut -d "." -f2 | tail -n 1)
+  TotalVFs=$(find /sys/class/drm/"$CARD"/device/ -maxdepth 1 -name 'virtfn*' -printf '%f\n' | wc -l)
   if [[ $TotalVFs != "$NUMVFS" ]]; then
     echo -e "SRIOV enumeration failed."
     # Remove SRIOV VFs

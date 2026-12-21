@@ -10,18 +10,35 @@
 set -euo pipefail
 
 DAEMON_JSON="/etc/docker/daemon.json"
-if [ -f "$DAEMON_JSON" ] && ! grep -q '"cdi"' "$DAEMON_JSON" 2>/dev/null; then
-    cp "$DAEMON_JSON" "${DAEMON_JSON}.bak"
-    python3 -c "
-import json
-with open('$DAEMON_JSON') as f:
-    config = json.load(f)
-config.setdefault('features', {})['cdi'] = True
-config.setdefault('cdi-spec-dirs', [])
-if '/etc/cdi' not in config['cdi-spec-dirs']:
-    config['cdi-spec-dirs'].append('/etc/cdi')
-with open('$DAEMON_JSON', 'w') as f:
+mkdir -p "$(dirname "$DAEMON_JSON")"
+
+result=$(python3 - "$DAEMON_JSON" <<'EOF'
+import json, os, shutil, sys
+path = sys.argv[1]
+config = {}
+if os.path.exists(path):
+    with open(path) as f:
+        config = json.load(f)
+features = config.setdefault('features', {})
+dirs = config.get('cdi-spec-dirs')
+# Docker's default spec dirs already include /etc/cdi; only extend an explicit list.
+if features.get('cdi') is True and (dirs is None or '/etc/cdi' in dirs):
+    print('unchanged')
+    sys.exit(0)
+features['cdi'] = True
+if dirs is not None and '/etc/cdi' not in dirs:
+    dirs.append('/etc/cdi')
+if os.path.exists(path):
+    shutil.copy2(path, path + '.bak')
+tmp = path + '.tmp'
+with open(tmp, 'w') as f:
     json.dump(config, f, indent=2)
-" 2>/dev/null || echo "WARNING: Could not configure Docker for CDI (python3 unavailable)"
-    systemctl restart docker || true
+os.replace(tmp, path)
+print('changed')
+EOF
+)
+
+if [[ "$result" == changed ]]; then
+    echo "Enabled CDI in ${DAEMON_JSON}; restarting Docker"
+    systemctl restart docker
 fi

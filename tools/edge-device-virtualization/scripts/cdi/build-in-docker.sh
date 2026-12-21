@@ -10,14 +10,17 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 OUTPUT_BINARY="$SCRIPT_DIR/intel-cdi-specs-generator-gpu"
 TAG="${TAG:-gpu-v0.10.1}"
+COMMIT="${COMMIT:-cbc201e750eb2eb32b65a69b94d36ead18e2018a}"
 
 echo "Building CDI GPU generator using Docker..."
 echo "Tag: $TAG"
+echo "Commit: $COMMIT"
 echo "Output: $OUTPUT_BINARY"
 
 # Build image and extract binary
 docker build \
     --build-arg TAG="$TAG" \
+    --build-arg COMMIT="$COMMIT" \
     --build-arg http_proxy="${http_proxy:-}" \
     --build-arg https_proxy="${https_proxy:-}" \
     --build-arg no_proxy="${no_proxy:-}" \

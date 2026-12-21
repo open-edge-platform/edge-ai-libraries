@@ -54,7 +54,7 @@ Output:
   ${OUTPUT}
 
 Requirements:
-  - Go 1.22+ (go version)
+  - Go 1.25+ (go version)
   - git
 EOF
   exit 0
@@ -77,13 +77,13 @@ if [[ "$TAG" == "$DEFAULT_TAG" && -z "$EXPECTED_COMMIT" ]]; then
 fi
 
 if ! command -v go &>/dev/null; then
-  echo "ERROR: Go compiler not found. Install Go 1.22+ from https://go.dev/dl/" >&2
+  echo "ERROR: Go compiler not found. Install Go 1.25+ from https://go.dev/dl/" >&2
   exit 1
 fi
 
 GO_VERSION=$(go version | grep -oP 'go\K[0-9]+\.[0-9]+')
-if awk "BEGIN{exit !($GO_VERSION < 1.22)}"; then
-  echo "ERROR: Go 1.22+ required, found go${GO_VERSION}" >&2
+if awk "BEGIN{exit !($GO_VERSION < 1.25)}"; then
+  echo "ERROR: Go 1.25+ required, found go${GO_VERSION}" >&2
   exit 1
 fi
 

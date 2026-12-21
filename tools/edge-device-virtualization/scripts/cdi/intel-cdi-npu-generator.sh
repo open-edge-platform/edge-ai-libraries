@@ -60,6 +60,10 @@ echo "Scanning for NPU accelerators"
 
 if [[ ! -d "$SYSFS_DRIVER_PATH" ]]; then
   echo "No Intel NPU devices found (${SYSFS_DRIVER_PATH} does not exist)"
+  if [[ -f "${CDI_DIR}/intel.com-npu.yaml" ]] && ! $DRY_RUN; then
+    rm -f "${CDI_DIR}/intel.com-npu.yaml"
+    echo "Removed stale ${CDI_DIR}/intel.com-npu.yaml"
+  fi
   exit 0
 fi
 
