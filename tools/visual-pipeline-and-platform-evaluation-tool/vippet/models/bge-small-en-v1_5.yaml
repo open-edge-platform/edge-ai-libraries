@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+name: BAAI/bge-small-en-v1.5
+display_name: bge-small-en-v1.5
+description: "BGE small English text embedding model, converted for OpenVINO Model Server. Default retrieval embedding model of the RAG pipeline."
+source: huggingface
+hub: huggingface
+link: https://huggingface.co/BAAI/bge-small-en-v1.5
+gated: false
+type: text_embedding
+precisions:
+  - precision: FP16
+    model_path: openvino_models/cpu/fp16/BAAI/bge-small-en-v1.5/openvino_model.xml
+    model_proc: ""
+extra_model_procs: []
+unsupported_devices: ""
+download_request:
+  hub: openvino
+  name: BAAI/bge-small-en-v1.5
+  type: embeddings
+  is_ovms: true
+  config:
+    precision: fp16
+    device: CPU

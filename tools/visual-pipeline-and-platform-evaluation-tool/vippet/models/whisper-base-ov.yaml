@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+name: OpenVINO/whisper-base-fp16-ov
+display_name: whisper-base-fp16-ov
+description: "Whisper Base speech recognition model with FP16 weights, pulled pre-converted for OpenVINO Model Server. A small, fast alternative speech-to-text model for the Audio Chatbot pipeline."
+source: huggingface
+hub: huggingface
+link: https://huggingface.co/OpenVINO/whisper-base-fp16-ov
+gated: false
+type: automatic_speech_recognition
+precisions:
+  - precision: FP16
+    model_path: openvino_models/cpu/fp16/openai/whisper-base/openvino_encoder_model.xml
+    model_proc: ""
+extra_model_procs: []
+unsupported_devices: ""
+download_request:
+  hub: openvino
+  name: openai/whisper-base
+  type: speech2text
+  is_ovms: true
+  config:
+    precision: fp16
+    device: CPU

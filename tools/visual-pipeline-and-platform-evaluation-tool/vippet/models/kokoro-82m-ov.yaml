@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+name: OpenVINO/Kokoro-82M-int8-ov
+display_name: Kokoro-82M-int8-ov
+description: "Kokoro 82M speech synthesis model with INT8 weights and bundled voices, pulled pre-converted for OpenVINO Model Server. Default text-to-speech model of the Audio Chatbot pipeline."
+source: huggingface
+hub: huggingface
+link: https://huggingface.co/OpenVINO/Kokoro-82M-int8-ov
+gated: false
+type: text_to_speech
+precisions:
+  - precision: INT8
+    model_path: openvino_models/cpu/int8/hexgrad/Kokoro-82M/openvino_model.xml
+    model_proc: ""
+extra_model_procs: []
+unsupported_devices: ""
+download_request:
+  hub: openvino
+  name: hexgrad/Kokoro-82M
+  type: text2speech
+  is_ovms: true
+  config:
+    precision: int8
+    device: CPU

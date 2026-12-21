@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: RAG Chatbot
+definition: >-
+  Ask questions about your PDF documents. Retrieval-augmented generation with
+  embedding, reranking and LLM models served by OpenVINO Model Server.
+type: audio
+operation: rag
+thumbnail: images/rag.png
+tags:
+  - LLM
+  - RAG
+  - OVMS
+required_models:
+  - Qwen3-0.6B-int4-ov
+  - bge-small-en-v1.5
+  - bge-reranker-base
+variants:
+  - name: GPU
+    device: GPU
+  - name: CPU
+    device: CPU
+  - name: NPU
+    device: NPU
+defaults:
+  model: Qwen/Qwen3-0.6B
+  embedding_model: BAAI/bge-small-en-v1.5
+  reranker_model: BAAI/bge-reranker-base
+  system_prompt: You are a helpful assistant that answers questions about the user's documents.
+  temperature: 0.3
+  top_p: 0.9
+  max_tokens: 512
