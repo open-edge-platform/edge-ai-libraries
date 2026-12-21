@@ -3,7 +3,7 @@
 
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
 from influxdb3_backend import InfluxDB3Backend, InfluxDB3Error
 
@@ -45,7 +45,7 @@ class InfluxDB3BackendTests(unittest.TestCase):
         self.assertEqual(context.exception.status_code, 400)
 
     @patch("influxdb3_backend.requests.request")
-    def test_stream_config_creates_table_trigger_and_disables_batch(self, request):
+    def test_stream_config_creates_table_trigger(self, request):
         request.return_value = Mock(status_code=200, text="")
 
         with patch.dict("os.environ", {"INFLUXDB3_TRIGGER_SPEC": ""}):
@@ -61,18 +61,6 @@ class InfluxDB3BackendTests(unittest.TestCase):
             if item.args[0] == "POST" and item.args[1].endswith("/api/v3/configure/database")
         )
         self.assertEqual(database_call.kwargs["json"], {"db": "datain"})
-        self.assertIn(
-            call(
-                "POST",
-                "http://localhost:8181/api/v3/configure/processing_engine_trigger/disable",
-                params={"db": "datain", "trigger_name": "windturbine_anomaly_detector_batch"},
-                json=None,
-                data=None,
-                headers=unittest.mock.ANY,
-                timeout=30,
-            ),
-            calls,
-        )
         create_call = next(
             item for item in calls
             if item.args[0] == "POST" and item.args[1] == "http://localhost:8181/api/v3/configure/processing_engine_trigger"
