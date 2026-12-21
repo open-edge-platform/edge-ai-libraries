@@ -884,7 +884,8 @@ __kernel void gather_identity_features(__global const float *unique_records,
   __global const float *record = unique_records + index * 8;
   points[index * 4 + 0] = record[0];
   points[index * 4 + 1] = record[1];
-  points[index * 4 + 2] = host_sigmas[index];
+  // Prefer device-stored octave_sigma (record[5]); host_sigmas kept for ABI.
+  points[index * 4 + 2] = record[5] != 0.0f ? record[5] : host_sigmas[index];
   points[index * 4 + 3] = 0.0f;
   const int group = unique_groups[index];
   if (group < 0 || group >= level_count) {
@@ -1187,6 +1188,60 @@ struct OpenCLDoGExtrema::Impl {
       return std::abs(first.point.local.response) > std::abs(second.point.local.response);
     });
     keypoints.resize(static_cast<size_t>(max_features));
+  }
+
+  // CudaSift/SYCL: one LowPass base image per octave for ori/desc. Skip host
+  // keypoint rebuild; identity gather reads x/y/sigma from device records.
+  FeatureDispatch build_cudasift_octave_dispatch(
+      const std::vector<GaussianLevel> &gaussian, int intervals, int octave_count,
+      const std::vector<cl_uint> &octave_unique_counts, size_t total_unique) {
+    FeatureDispatch dispatch;
+    dispatch.identity_sources = true;
+    dispatch.ordered_points.resize(total_unique);
+    // Size-only placeholder: resident gather fills device points/layout.
+    dispatch.packed.assign(total_unique * 4, 0.0f);
+    dispatch.host_sigmas.assign(total_unique, 0.0f);
+    dispatch.layout.assign(total_unique * 3, 0);
+    dispatch.image_offsets.assign(gaussian.size(), 0);
+    dispatch.occupied.assign(gaussian.size(), 0);
+    dispatch.level_meta.assign(gaussian.size() * 3, 0);
+    const int levels_per_octave = intervals + 3;
+    for (int octave = 0; octave < octave_count; ++octave) {
+      if (octave >= static_cast<int>(octave_unique_counts.size()) ||
+          octave_unique_counts[static_cast<size_t>(octave)] == 0)
+        continue;
+      const size_t group = static_cast<size_t>(octave) * static_cast<size_t>(levels_per_octave);
+      if (group >= gaussian.size()) continue;
+      const size_t count =
+          static_cast<size_t>(gaussian[group].width) * gaussian[group].height;
+      if (count > static_cast<size_t>(std::numeric_limits<int>::max()) -
+                      dispatch.gradient_count)
+        throw std::overflow_error(
+            "Packed gradient volume exceeds kernel indexing range");
+      const size_t padded_count = (count + 255) / 256 * 256;
+      if (padded_count > static_cast<size_t>(std::numeric_limits<int>::max()) -
+                             dispatch.gradient_count)
+        throw std::overflow_error(
+            "Aligned gradient volume exceeds kernel indexing range");
+      const int gradient_offset = static_cast<int>(dispatch.gradient_count);
+      dispatch.gradient_count += padded_count;
+      dispatch.occupied[group] = 1;
+      ++dispatch.feature_groups;
+      dispatch.image_offsets[group] = gradient_offset;
+      dispatch.level_meta[group * 3 + 0] = gaussian[group].width;
+      dispatch.level_meta[group * 3 + 1] = gaussian[group].height;
+      dispatch.level_meta[group * 3 + 2] = gradient_offset;
+      // Map every scale group in this octave to the shared LowPass plane.
+      for (int level = 1; level < levels_per_octave; ++level) {
+        const size_t scale_group = group + static_cast<size_t>(level);
+        if (scale_group >= gaussian.size()) break;
+        dispatch.image_offsets[scale_group] = gradient_offset;
+        dispatch.level_meta[scale_group * 3 + 0] = gaussian[group].width;
+        dispatch.level_meta[scale_group * 3 + 1] = gaussian[group].height;
+        dispatch.level_meta[scale_group * 3 + 2] = gradient_offset;
+      }
+    }
+    return dispatch;
   }
 
   FeatureDispatch build_feature_dispatch(std::vector<IndexedKeypoint> keypoints,
@@ -3207,23 +3262,30 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
   // Uncapped ladder path skips the single-WI reorder — it was a net loss vs
   // host bucket + source-index upload.
   impl_->concatenate_unique_records(*feature_scratch, octave_scratch);
-  (void)octave_unique_counts;
   const bool device_ordered = max_features > 0;
   if (device_ordered) {
     const int level_count = static_cast<int>(gaussian.size());
     impl_->device_cap_and_group_order(*feature_scratch, level_count, max_features);
   }
-  std::vector<float> concatenated_records;
-  std::vector<int> concatenated_groups;
-  impl_->materialize_concatenated_unique_host(*feature_scratch, concatenated_records,
-                                              concatenated_groups);
-  auto keypoints = impl_->keypoints_from_concatenated_unique(
-      concatenated_records, concatenated_groups, intervals, base_sigma,
-      feature_scratch->identity_sources);
-  auto dispatch = impl_->build_feature_dispatch(
-      std::move(keypoints), gaussian, intervals,
-      device_ordered ? 0 : max_features, feature_scratch->identity_sources,
-      /*share_octave_gradients=*/cudasift_scale_space);
+  Impl::FeatureDispatch dispatch;
+  if (cudasift_scale_space && !device_ordered) {
+    size_t total_unique = 0;
+    for (cl_uint count : octave_unique_counts) total_unique += count;
+    dispatch = impl_->build_cudasift_octave_dispatch(
+        gaussian, intervals, octave_count, octave_unique_counts, total_unique);
+  } else {
+    std::vector<float> concatenated_records;
+    std::vector<int> concatenated_groups;
+    impl_->materialize_concatenated_unique_host(*feature_scratch, concatenated_records,
+                                                concatenated_groups);
+    auto keypoints = impl_->keypoints_from_concatenated_unique(
+        concatenated_records, concatenated_groups, intervals, base_sigma,
+        feature_scratch->identity_sources);
+    dispatch = impl_->build_feature_dispatch(
+        std::move(keypoints), gaussian, intervals,
+        device_ordered ? 0 : max_features, feature_scratch->identity_sources,
+        /*share_octave_gradients=*/cudasift_scale_space);
+  }
   const auto detector_end = std::chrono::steady_clock::now();
   std::vector<SiftFeature> result;
   double orientation_ms = 0.0;
