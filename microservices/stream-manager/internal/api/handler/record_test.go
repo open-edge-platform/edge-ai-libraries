@@ -53,8 +53,7 @@ func TestStorageFullDetailGivesNextSteps(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		if rec.Code != http.StatusInsufficientStorage || !strings.Contains(body.Detail, "delete recordings") ||
-			!strings.Contains(body.Detail, "Recording Cleanup") {
+		if rec.Code != http.StatusInsufficientStorage || !strings.Contains(body.Detail, "delete old recordings") {
 			t.Fatalf("%s: got %d %q, want 507 with next steps", name, rec.Code, body.Detail)
 		}
 	}
