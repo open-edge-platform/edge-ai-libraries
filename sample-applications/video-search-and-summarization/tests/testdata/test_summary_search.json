@@ -43,11 +43,11 @@
   ],
   "test_search_rejects_invalid_file": [
     {
-      "DESCRIPTION": "Uploading a non-video file for embedding is rejected",
+      "DESCRIPTION": "Uploading a non-MP4 file is rejected with 415 Unsupported Media Type",
       "SCENARIO": "Negative",
       "MARKERS": ["search", "negative"],
       "FILEPATH": "testdata/files/not-a-video.txt",
-      "EXPECTED_RESULT": 422
+      "EXPECTED_RESULT": 415
     }
   ],
   "test_summary_and_search_share_video": [
