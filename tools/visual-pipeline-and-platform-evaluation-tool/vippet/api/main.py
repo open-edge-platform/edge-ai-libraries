@@ -188,12 +188,14 @@ def register_routers(app: FastAPI) -> None:
         videos,
         cameras,
         voice,
+        voice_chat,
     )
 
     # Include routers from different modules
     app.include_router(benchmarks.router, prefix="/benchmarks", tags=["benchmarks"])
     app.include_router(chat.router, prefix="/chat", tags=["chat"])
     app.include_router(rag.router, prefix="/rag", tags=["rag"])
+    app.include_router(voice_chat.router, prefix="/voice-chat", tags=["voice-chat"])
     app.include_router(convert.router, prefix="/convert", tags=["convert"])
     app.include_router(devices.router, prefix="/devices", tags=["devices"])
     app.include_router(jobs.router, prefix="/jobs", tags=["jobs"])

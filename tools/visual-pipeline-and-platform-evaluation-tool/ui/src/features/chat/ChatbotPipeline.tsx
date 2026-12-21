@@ -10,11 +10,13 @@ import {
   Download,
   Eraser,
   LoaderCircle,
+  Mic,
   RefreshCw,
   Repeat,
   SendHorizontal,
   Square,
   User,
+  VolumeX,
 } from "lucide-react";
 import {
   type AudioPipelineResponse,
@@ -45,7 +47,9 @@ import { MetricsDashboard } from "@/features/metrics/MetricsDashboard";
 import { PipelineModelsRequiredDialog } from "@/features/models/PipelineModelsRequiredDialog";
 import { useRequiredModelsStatus } from "@/features/models/useRequiredModelsStatus";
 import { PipelineVariantSelect } from "@/features/pipelines/PipelineVariantSelect";
+import { captureWav } from "@/features/voice/recording";
 import { handleApiError } from "@/lib/apiUtils";
+import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { ChatMetrics, type ChatResponseMetrics } from "./ChatMetrics";
 import {
@@ -60,6 +64,9 @@ import {
   RagSources,
 } from "./RagDocuments";
 import { useRagRetrieval } from "./useRagRetrieval";
+import { SpeechQueue, takeSentences } from "./speech";
+import { useVoiceChat } from "./useVoiceChat";
+import { VoiceOptions } from "./VoiceOptions";
 
 const MAX_TOKENS_LIMIT = 8192;
 const STRESS_KEPT_ENTRIES = 20;
@@ -111,6 +118,25 @@ const RAG_PROMPTS: Array<{ title: string; prompt: string }> = [
   {
     title: "Kids' Meals",
     prompt: "Give me the list all Kilobyte Kids' Meals",
+  },
+];
+
+const VOICE_PROMPTS: Array<{ title: string; prompt: string }> = [
+  {
+    title: "Introduce yourself",
+    prompt: "Introduce yourself in two sentences.",
+  },
+  {
+    title: "Edge AI",
+    prompt: "In two sentences, what is edge AI?",
+  },
+  {
+    title: "Fun fact",
+    prompt: "Tell me a fun fact about space.",
+  },
+  {
+    title: "Rainy weekend",
+    prompt: "Suggest a fun activity for a rainy weekend.",
   },
 ];
 
@@ -243,18 +269,31 @@ export function ChatbotPipeline({
   const defaults = pipeline.defaults;
   const device = variant.device;
   const isRag = pipeline.operation === "rag";
+  const isVoice = pipeline.operation === "audio_chatbot";
   const rag = useRagRetrieval({
     enabled: isRag,
     defaultEmbedding: defaults.embedding_model,
     defaultReranker: defaults.reranker_model,
+  });
+  const voice = useVoiceChat({
+    enabled: isVoice,
+    defaultStt: defaults.stt_model,
+    defaultTts: defaults.tts_model,
+    defaultVoice: defaults.tts_voice,
+    // Whisper Large v3 Turbo needs about 3 s per question on CPU but 0.3 s on GPU.
+    defaultDevice: device === "CPU" ? "CPU" : "GPU",
   });
   // The RAG examples are about the bundled menu, so they need it indexed.
   const prompts = isRag
     ? rag.exampleLoaded
       ? RAG_PROMPTS
       : []
-    : PREPARED_PROMPTS;
+    : isVoice
+      ? VOICE_PROMPTS
+      : PREPARED_PROMPTS;
   const ragReady = !isRag || (rag.ready && rag.indexedDocuments.length > 0);
+  const voiceReady = !isVoice || voice.ready;
+  const auxReady = ragReady && voiceReady;
   const {
     data: models = [],
     isLoading: modelsLoading,
@@ -286,6 +325,13 @@ export function ChatbotPipeline({
   const controller = useRef<AbortController | null>(null);
   const nextId = useRef(0);
   const scrollArea = useRef<HTMLDivElement | null>(null);
+  const recordController = useRef<AbortController | null>(null);
+  const speechQueue = useRef<SpeechQueue | null>(null);
+  const [finishRecording, setFinishRecording] = useState<(() => void) | null>(
+    null,
+  );
+  const [transcribing, setTranscribing] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
 
   const {
     modelStatuses,
@@ -339,6 +385,8 @@ export function ChatbotPipeline({
     () => () => {
       stressActive.current = false;
       controller.current?.abort();
+      recordController.current?.abort();
+      speechQueue.current?.stop();
     },
     [],
   );
@@ -359,10 +407,13 @@ export function ChatbotPipeline({
   const badge = STATE_BADGE[servableState];
   const canSend =
     servableReady &&
-    ragReady &&
+    auxReady &&
     !generating &&
     prompt.trim().length > 0 &&
     !!modelId;
+  const recording = finishRecording !== null;
+  const canTalk =
+    servableReady && auxReady && !generating && !transcribing && !!modelId;
 
   const defaultModelMissing = missingModels.length > 0;
   const modelOptions = useMemo(
@@ -386,13 +437,14 @@ export function ChatbotPipeline({
   async function send(
     message: string = prompt,
     standalone = false,
+    transcriptionMs: number | null = null,
   ): Promise<boolean> {
     const text = message.trim();
     if (
       !text ||
       !modelId ||
       !servableReady ||
-      !ragReady ||
+      !auxReady ||
       controller.current ||
       (!standalone && stressActive.current)
     )
@@ -435,6 +487,41 @@ export function ChatbotPipeline({
     let usageTokens: number | null = null;
     let timings: RagTimings | null = null;
     let succeeded = true;
+    let firstAudioAt: number | null = null;
+    let metricsPublished = false;
+    let spoken = 0;
+    speechQueue.current?.stop();
+    // Stress runs are not spoken: the next request would cut the reply off.
+    const speech =
+      isVoice && voice.speakReplies && !standalone
+        ? new SpeechQueue(
+            voice.synthesize,
+            () => {
+              const at = performance.now();
+              firstAudioAt = at;
+              if (metricsPublished)
+                setMetrics((current) =>
+                  current
+                    ? { ...current, firstAudioMs: at - startedAt }
+                    : current,
+                );
+            },
+            (description) =>
+              toast.error("Speech playback failed", { description }),
+          )
+        : null;
+    speechQueue.current = speech;
+    setSpeaking(speech !== null);
+    const speakNew = (final: boolean) => {
+      if (!speech) return;
+      const visible = content.replace(THINK_PATTERN, "");
+      const { sentences, consumed } = takeSentences(
+        visible.slice(spoken),
+        final,
+      );
+      spoken += consumed;
+      sentences.forEach((sentence) => speech.enqueue(sentence));
+    };
     try {
       const request = {
         model_id: modelId,
@@ -463,6 +550,7 @@ export function ChatbotPipeline({
             chunks += 1;
             content += token;
             updateConversation(assistantId, { content });
+            speakNew(false);
           },
           onUsage: (tokens) => {
             usageTokens = tokens;
@@ -474,6 +562,7 @@ export function ChatbotPipeline({
         },
         isRag ? "/rag/completions" : "/chat/completions",
       );
+      speakNew(true);
     } catch (failure) {
       succeeded = false;
       if (!abort.signal.aborted) {
@@ -486,7 +575,10 @@ export function ChatbotPipeline({
       const outputTokens: number | null = usageTokens ?? (chunks || null);
       // Assigned in the stream callback, which TypeScript's narrowing cannot see.
       const retrievalTimings = timings as RagTimings | null;
+      const firstAudio = firstAudioAt as number | null;
       setMetrics({
+        transcriptionMs,
+        firstAudioMs: firstAudio !== null ? firstAudio - startedAt : null,
         retrievalMs:
           retrievalTimings?.embedding_ms !== undefined
             ? retrievalTimings.embedding_ms + (retrievalTimings.search_ms ?? 0)
@@ -503,10 +595,57 @@ export function ChatbotPipeline({
             ? ((outputTokens - 1) * 1000) / (finishedAt - firstTokenAt)
             : null,
       });
+      metricsPublished = true;
+      if (speech) {
+        if (!succeeded) speech.stop();
+        void speech.finished().then(() => {
+          if (speechQueue.current !== speech) return;
+          speechQueue.current = null;
+          setSpeaking(false);
+        });
+      }
       if (controller.current === abort) controller.current = null;
       setGenerating(false);
     }
     return succeeded;
+  }
+
+  async function talk() {
+    const abort = new AbortController();
+    recordController.current = abort;
+    stopSpeaking();
+    try {
+      const file = await captureWav(abort.signal, (finish) =>
+        setFinishRecording(() => finish),
+      );
+      setFinishRecording(null);
+      setTranscribing(true);
+      const startedAt = performance.now();
+      const text = await voice.transcribe(file, abort.signal);
+      const transcriptionMs = performance.now() - startedAt;
+      setTranscribing(false);
+      if (!text.trim()) {
+        toast.warning("No speech recognized");
+        return;
+      }
+      await send(text, false, transcriptionMs);
+    } catch (failure) {
+      if (!abort.signal.aborted)
+        toast.error("Voice input failed", {
+          description:
+            failure instanceof Error ? failure.message : "Recording failed.",
+        });
+    } finally {
+      setFinishRecording(null);
+      setTranscribing(false);
+      if (recordController.current === abort) recordController.current = null;
+    }
+  }
+
+  function stopSpeaking() {
+    speechQueue.current?.stop();
+    speechQueue.current = null;
+    setSpeaking(false);
   }
 
   async function runStress() {
@@ -536,6 +675,8 @@ export function ChatbotPipeline({
   function stop() {
     stressActive.current = false;
     controller.current?.abort();
+    recordController.current?.abort();
+    stopSpeaking();
   }
 
   function clearConversation() {
@@ -580,7 +721,7 @@ export function ChatbotPipeline({
             <Button
               disabled={
                 !servableReady ||
-                !ragReady ||
+                !auxReady ||
                 generating ||
                 prompts.length === 0
               }
@@ -625,13 +766,20 @@ export function ChatbotPipeline({
                         ? rag.ready
                           ? "Upload a PDF or load example below to start asking questions about it."
                           : "Loading the retrieval models..."
-                        : servableReady
-                          ? isRag
-                            ? "Ask a question about your documents."
-                            : "Ask anything to start the conversation."
-                          : models.length === 0 && !modelsLoading
-                            ? "No chat model available. Install one first."
-                            : `Loading ${selectedModel?.name ?? "model"} on ${device}...`}
+                        : servableReady && !voiceReady
+                          ? voice.sttModels.length === 0 ||
+                            voice.ttsModels.length === 0
+                            ? "No speech-to-text or text-to-speech model available. Install the default models first."
+                            : "Loading the voice models..."
+                          : servableReady
+                            ? isRag
+                              ? "Ask a question about your documents."
+                              : isVoice
+                                ? "Press Talk and ask anything, or type a message."
+                                : "Ask anything to start the conversation."
+                            : models.length === 0 && !modelsLoading
+                              ? "No chat model available. Install one first."
+                              : `Loading ${selectedModel?.name ?? "model"} on ${device}...`}
                     </p>
                     {prompts.length > 0 && (
                       <p className="mt-11 w-full max-w-3xl text-left">
@@ -643,7 +791,7 @@ export function ChatbotPipeline({
                         <button
                           key={item.title}
                           type="button"
-                          disabled={!servableReady || !ragReady || generating}
+                          disabled={!servableReady || !auxReady || generating}
                           onClick={() => void send(item.prompt)}
                           className="border border-border bg-muted p-3 text-left text-foreground transition-colors hover:border-brand-accent disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -762,6 +910,46 @@ export function ChatbotPipeline({
                   maxLength={32000}
                   className="max-h-40 min-h-9 flex-1 resize-none bg-background py-[7px] text-sm leading-5"
                 />
+                {isVoice && speaking && !generating && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="shrink-0"
+                    onClick={stopSpeaking}
+                  >
+                    <VolumeX />
+                    Mute
+                  </Button>
+                )}
+                {isVoice &&
+                  (recording ? (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      className="shrink-0"
+                      title="Stop recording and send the question"
+                      onClick={() => finishRecording?.()}
+                    >
+                      <Square />
+                      Done
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="shrink-0"
+                      disabled={!canTalk}
+                      title="Record a spoken question"
+                      onClick={() => void talk()}
+                    >
+                      {transcribing ? (
+                        <LoaderCircle className="animate-spin" />
+                      ) : (
+                        <Mic />
+                      )}
+                      {transcribing ? "Transcribing..." : "Talk"}
+                    </Button>
+                  ))}
                 {generating ? (
                   <Button
                     type="button"
@@ -839,6 +1027,7 @@ export function ChatbotPipeline({
                           void refetchModels();
                           void refreshRequiredModels();
                           if (isRag) void rag.refetchModels();
+                          if (isVoice) void voice.refetchModels();
                         }}
                       >
                         <RefreshCw
@@ -1004,6 +1193,12 @@ export function ChatbotPipeline({
                   {isRag && (
                     <RagRetrievalOptions rag={rag} disabled={generating} />
                   )}
+                  {isVoice && (
+                    <VoiceOptions
+                      voice={voice}
+                      disabled={generating || recording || transcribing}
+                    />
+                  )}
                 </div>
               )}
             </section>
@@ -1012,7 +1207,11 @@ export function ChatbotPipeline({
             aria-label="Performance and platform metrics"
             className="min-w-0 space-y-4"
           >
-            <ChatMetrics metrics={metrics} showRetrieval={isRag} />
+            <ChatMetrics
+              metrics={metrics}
+              showRetrieval={isRag}
+              showVoice={isVoice}
+            />
             <MetricsDashboard showVideoMetrics={false} />
           </aside>
         </div>
@@ -1025,6 +1224,7 @@ export function ChatbotPipeline({
           await refreshRequiredModels();
           await refetchModels();
           if (isRag) await rag.refetchModels();
+          if (isVoice) await voice.refetchModels();
         }}
       />
     </div>

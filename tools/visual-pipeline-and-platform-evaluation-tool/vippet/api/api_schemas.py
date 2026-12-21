@@ -175,6 +175,9 @@ class AudioPipelineDefaultsResponse(BaseModel):
     - `max_tokens` - Optional default chatbot response length limit
     - `embedding_model` - Optional default RAG embedding model name
     - `reranker_model` - Optional default RAG reranker model name
+    - `stt_model` - Optional default Audio Chatbot speech-to-text model name
+    - `tts_model` - Optional default Audio Chatbot text-to-speech model name
+    - `tts_voice` - Optional default Audio Chatbot text-to-speech voice
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -211,6 +214,15 @@ class AudioPipelineDefaultsResponse(BaseModel):
     reranker_model: str | None = Field(
         default=None, description="Default RAG reranker model name."
     )
+    stt_model: str | None = Field(
+        default=None, description="Default Audio Chatbot speech-to-text model name."
+    )
+    tts_model: str | None = Field(
+        default=None, description="Default Audio Chatbot text-to-speech model name."
+    )
+    tts_voice: str | None = Field(
+        default=None, description="Default Audio Chatbot text-to-speech voice."
+    )
 
 
 class AudioPipelineVariantResponse(BaseModel):
@@ -239,7 +251,8 @@ class AudioPipelineResponse(BaseModel):
     - `name` - Human-readable pipeline name
     - `description` - Description of the speech conversion operation
     - `type` - Pipeline type, always `audio`
-    - `operation` - `speech_to_text`, `text_to_speech`, `chatbot` or `rag`
+    - `operation` - `speech_to_text`, `text_to_speech`, `chatbot`, `rag` or
+      `audio_chatbot`
     - `tags` - Tags used to categorize the pipeline
     - `thumbnail` - Optional Base64-encoded pipeline thumbnail
     - `required_models` - Names of models required by the pipeline
@@ -255,9 +268,9 @@ class AudioPipelineResponse(BaseModel):
         description="Description of the speech conversion operation."
     )
     type: Literal["audio"] = Field(description="Pipeline category, always audio.")
-    operation: Literal["speech_to_text", "text_to_speech", "chatbot", "rag"] = Field(
-        description="Conversational AI operation."
-    )
+    operation: Literal[
+        "speech_to_text", "text_to_speech", "chatbot", "rag", "audio_chatbot"
+    ] = Field(description="Conversational AI operation.")
     tags: list[str] = Field(description="Tags used to categorize the pipeline.")
     thumbnail: str | None = Field(
         default=None, description="Optional Base64-encoded pipeline thumbnail."
@@ -597,6 +610,93 @@ class RagCompletionRequest(ChatCompletionRequest):
     retrieval_device: ChatDevice = Field(description="Retrieval device.")
     top_k: int = Field(default=8, ge=1, le=50)
     top_n: int = Field(default=3, ge=1, le=20)
+
+
+class VoiceChatModelResponse(ChatModelResponse):
+    """
+    **OpenVINO voice model found under the models directory.**
+
+    ## Attributes
+    Those of `ChatModelResponse`, plus:
+    - `voices` - Voices bundled with a text-to-speech model, empty otherwise
+    """
+
+    voices: list[str] = Field(default_factory=list, description="Bundled voices.")
+
+
+class VoiceChatModelsResponse(BaseModel):
+    """
+    **OpenVINO voice models found under the models directory.**
+
+    ## Attributes
+    - `speech_to_text` - Whisper speech recognition models
+    - `text_to_speech` - Kokoro or SpeechT5 speech synthesis models
+    """
+
+    speech_to_text: list[VoiceChatModelResponse]
+    text_to_speech: list[VoiceChatModelResponse]
+
+
+class VoiceChatServablesRequest(BaseModel):
+    """
+    **Voice models to serve in OpenVINO Model Server.**
+
+    ## Attributes
+    - `stt_model_id` - `id` of a speech-to-text model from `GET /voice-chat/models`
+    - `tts_model_id` - `id` of a text-to-speech model from `GET /voice-chat/models`
+    - `device` - Inference device for both models
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    stt_model_id: str = Field(min_length=1, max_length=1024)
+    tts_model_id: str = Field(min_length=1, max_length=1024)
+    device: ChatDevice = Field(description="Inference device.")
+
+
+class VoiceChatServablesStatusResponse(BaseModel):
+    """
+    **Status of the voice servables in OVMS.**
+
+    ## Attributes
+    - `speech_to_text` - Speech-to-text servable status
+    - `text_to_speech` - Text-to-speech servable status
+    """
+
+    speech_to_text: ChatServableStatusResponse
+    text_to_speech: ChatServableStatusResponse
+
+
+class VoiceChatTranscriptionResponse(BaseModel):
+    """
+    **Text recognized in a recording.**
+
+    ## Attributes
+    - `text` - Recognized text, up to 16000 characters
+    """
+
+    text: str = Field(max_length=16000, description="Recognized text.")
+
+
+class VoiceChatSpeechRequest(BaseModel):
+    """
+    **Text to synthesize with the text-to-speech servable.**
+
+    ## Attributes
+    - `model_id` - Text-to-speech model loaded with `POST /voice-chat/servables`
+    - `device` - Device of the text-to-speech servable
+    - `input` - Text to speak, 1 to 4000 characters
+    - `voice` - One of the model's `voices`, or null for the model default
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=1024)
+    device: ChatDevice = Field(description="Inference device.")
+    input: str = Field(min_length=1, max_length=4000, description="Text to speak.")
+    voice: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$", description="Voice name."
+    )
 
 
 class BenchmarkTestCaseRunStatus(str, Enum):

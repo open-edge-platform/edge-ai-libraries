@@ -208,6 +208,35 @@ class AudioPipelineManagerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reranker_model"):
             AudioPipelineManager(self.pipeline_dir)
 
+    def test_loads_audio_chatbot_definition_and_requires_voice_models(self) -> None:
+        config = {
+            "name": "Audio Chatbot",
+            "type": "audio",
+            "operation": "audio_chatbot",
+            "required_models": ["Qwen3-0.6B-int4-ov", "whisper-base-fp16-ov"],
+            "variants": [{"name": "CPU", "device": "CPU"}],
+            "defaults": {
+                "model": "Qwen/Qwen3-0.6B",
+                "stt_model": "openai/whisper-base",
+                "tts_model": "hexgrad/Kokoro-82M",
+                "tts_voice": "af_heart",
+            },
+        }
+        self.write_pipeline("audio-chatbot.yaml", config)
+
+        pipeline = AudioPipelineManager(self.pipeline_dir).list_pipelines()[0]
+
+        self.assertIs(pipeline.operation, InternalAudioPipelineOperation.AUDIO_CHATBOT)
+        self.assertEqual(pipeline.defaults.stt_model, "openai/whisper-base")
+        self.assertEqual(pipeline.defaults.tts_model, "hexgrad/Kokoro-82M")
+        self.assertEqual(pipeline.defaults.tts_voice, "af_heart")
+
+        AudioPipelineManager._instance = None
+        del config["defaults"]["tts_voice"]
+        self.write_pipeline("audio-chatbot.yaml", config)
+        with self.assertRaisesRegex(ValueError, "tts_voice"):
+            AudioPipelineManager(self.pipeline_dir)
+
     def test_chatbot_rejects_retrieval_defaults(self) -> None:
         self.write_pipeline(
             "chatbot.yaml",

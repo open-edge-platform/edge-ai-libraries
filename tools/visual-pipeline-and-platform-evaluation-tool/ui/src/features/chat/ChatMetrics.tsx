@@ -1,7 +1,16 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-import { Clock, Gauge, Hash, ListOrdered, Search, Timer } from "lucide-react";
+import {
+  AudioLines,
+  Clock,
+  Gauge,
+  Hash,
+  ListOrdered,
+  Mic,
+  Search,
+  Timer,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 export interface ChatResponseMetrics {
@@ -11,6 +20,8 @@ export interface ChatResponseMetrics {
   outputTokens: number | null;
   retrievalMs?: number | null;
   rerankMs?: number | null;
+  transcriptionMs?: number | null;
+  firstAudioMs?: number | null;
 }
 
 function MetricCard({
@@ -60,14 +71,18 @@ function formatMs(value: number | null): { value: string; unit: string } {
 export function ChatMetrics({
   metrics,
   showRetrieval = false,
+  showVoice = false,
 }: {
   metrics: ChatResponseMetrics | null;
   showRetrieval?: boolean;
+  showVoice?: boolean;
 }) {
   const ttft = formatMs(metrics?.ttftMs ?? null);
   const total = formatMs(metrics?.totalMs ?? null);
   const retrieval = formatMs(metrics?.retrievalMs ?? null);
   const rerank = formatMs(metrics?.rerankMs ?? null);
+  const transcription = formatMs(metrics?.transcriptionMs ?? null);
+  const firstAudio = formatMs(metrics?.firstAudioMs ?? null);
   return (
     <section
       aria-label="Chatbot metrics"
@@ -123,6 +138,24 @@ export function ChatMetrics({
               unit={rerank.unit}
               icon={<ListOrdered className="h-6 w-6 text-green-chart" />}
               description="Cross-encoder reranking of the retrieved chunks"
+            />
+          </>
+        )}
+        {showVoice && (
+          <>
+            <MetricCard
+              title="Transcription"
+              value={transcription.value}
+              unit={transcription.unit}
+              icon={<Mic className="h-6 w-6 text-orange-chart" />}
+              description="Speech-to-text of the recorded question"
+            />
+            <MetricCard
+              title="Time to first audio"
+              value={firstAudio.value}
+              unit={firstAudio.unit}
+              icon={<AudioLines className="h-6 w-6 text-green-chart" />}
+              description="Request start until the first spoken sentence started playing"
             />
           </>
         )}

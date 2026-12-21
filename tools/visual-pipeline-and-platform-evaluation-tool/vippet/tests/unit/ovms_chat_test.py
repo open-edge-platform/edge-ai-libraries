@@ -168,6 +168,69 @@ class OvmsChatTests(unittest.TestCase):
         with self.assertRaises(ovms_chat.ChatModelNotFoundError):
             ovms_chat.configure_retrieval_servables(llm, None, "CPU")
 
+    def test_lists_voice_models_and_voices(self) -> None:
+        whisper = "openvino_models/cpu/fp16/openai/whisper-base"
+        kokoro = "openvino_models/cpu/int8/hexgrad/Kokoro-82M"
+        _make_voice_model(self.models, whisper, "whisper", "openvino_encoder_model.xml")
+        _make_voice_model(self.models, kokoro, "kokoro", "openvino_model.xml")
+        (self.models / kokoro / "voices").mkdir()
+        for name in ("af_heart.bin", "am_adam.bin", "bad name.bin", "notes.txt"):
+            (self.models / kokoro / "voices" / name).write_text("x")
+        # A PyTorch Whisper snapshot has no OpenVINO IR and cannot be served.
+        _make_voice_model(self.models, "huggingface/openai_whisper-base", "whisper", "")
+
+        self.assertEqual(
+            [m.id for m in ovms_chat.list_voice_models("speech_to_text")], [whisper]
+        )
+        self.assertEqual(
+            [m.name for m in ovms_chat.list_voice_models("text_to_speech")],
+            ["hexgrad/Kokoro-82M"],
+        )
+        self.assertEqual(ovms_chat.list_tts_voices(kokoro), ["af_heart", "am_adam"])
+        self.assertEqual(ovms_chat.list_chat_models(), [])
+
+    def test_voice_servables_coexist_with_chat_and_retrieval(self) -> None:
+        llm = "openvino_models/gpu/int4/Qwen/Qwen3-0.6B"
+        embedding = "openvino_models/cpu/fp16/BAAI/bge-small-en-v1.5"
+        whisper = "openvino_models/cpu/fp16/openai/whisper-base"
+        kokoro = "openvino_models/cpu/int8/hexgrad/Kokoro-82M"
+        _make_llm(self.models, llm)
+        _make_encoder(self.models, embedding, "BertModel")
+        _make_voice_model(self.models, whisper, "whisper", "openvino_encoder_model.xml")
+        _make_voice_model(self.models, kokoro, "kokoro", "openvino_model.xml")
+
+        retrieval = ovms_chat.configure_retrieval_servables(embedding, None, "CPU")
+        voice = ovms_chat.configure_voice_servables(whisper, kokoro, "CPU")
+        chat = ovms_chat.configure_servable(llm, "GPU")
+
+        self.assertTrue(voice[0].startswith("voice-stt-"))
+        self.assertTrue(voice[1].startswith("voice-tts-"))
+        self.assertEqual(ovms_chat._configured_servables(), [chat, *retrieval, *voice])
+        stt_graph = (self.config_dir / voice[0] / "graph.pbtxt").read_text()
+        self.assertIn("S2tCalculator", stt_graph)
+        self.assertIn(f'models_path: "/models/output/{whisper}"', stt_graph)
+        tts_graph = (self.config_dir / voice[1] / "graph.pbtxt").read_text()
+        self.assertIn("T2sCalculator", tts_graph)
+        self.assertIn('target_device: "CPU"', tts_graph)
+
+        voice_gpu = ovms_chat.configure_voice_servables(whisper, kokoro, "GPU")
+        self.assertEqual(
+            ovms_chat._configured_servables(), [chat, *retrieval, *voice_gpu]
+        )
+
+        with self.assertRaises(ovms_chat.ChatModelNotFoundError):
+            ovms_chat.configure_voice_servables(kokoro, whisper, "CPU")
+
+
+def _make_voice_model(root: Path, rel_path: str, model_type: str, xml: str) -> None:
+    model_dir = root / rel_path
+    model_dir.mkdir(parents=True)
+    if xml:
+        (model_dir / xml).write_text("x", encoding="utf-8")
+    (model_dir / "config.json").write_text(
+        json.dumps({"model_type": model_type}), encoding="utf-8"
+    )
+
 
 if __name__ == "__main__":
     unittest.main()

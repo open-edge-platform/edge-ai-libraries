@@ -178,6 +178,7 @@ class AudioPipelineJobManager:
         if pipeline.operation in (
             InternalAudioPipelineOperation.CHATBOT,
             InternalAudioPipelineOperation.RAG,
+            InternalAudioPipelineOperation.AUDIO_CHATBOT,
         ):
             raise AudioPipelineError("Chat pipelines run through the chat API.")
         if pipeline.operation is not InternalAudioPipelineOperation.TEXT_TO_SPEECH and (

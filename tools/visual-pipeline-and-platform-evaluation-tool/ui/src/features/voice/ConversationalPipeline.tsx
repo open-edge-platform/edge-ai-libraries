@@ -14,7 +14,9 @@ export function ConversationalPipeline() {
   const pipeline = pipelines.find((item) => item.id === pipelineId);
   const variant = pipeline?.variants.find((item) => item.id === variantId);
   if (
-    (pipeline?.operation === "chatbot" || pipeline?.operation === "rag") &&
+    (pipeline?.operation === "chatbot" ||
+      pipeline?.operation === "rag" ||
+      pipeline?.operation === "audio_chatbot") &&
     variant
   )
     return <ChatbotPipeline pipeline={pipeline} variant={variant} />;

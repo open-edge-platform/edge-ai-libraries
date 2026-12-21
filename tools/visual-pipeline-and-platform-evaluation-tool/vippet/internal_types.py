@@ -87,6 +87,7 @@ class InternalAudioPipelineOperation(str, Enum):
     TEXT_TO_SPEECH = "text_to_speech"
     CHATBOT = "chatbot"
     RAG = "rag"
+    AUDIO_CHATBOT = "audio_chatbot"
 
 
 class InternalSpeechVoice(str, Enum):
@@ -128,6 +129,9 @@ class InternalAudioPipelineDefaults:
     max_tokens: int | None = None
     embedding_model: str | None = None
     reranker_model: str | None = None
+    stt_model: str | None = None
+    tts_model: str | None = None
+    tts_voice: str | None = None
 
 
 @dataclass(frozen=True)

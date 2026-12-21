@@ -4,6 +4,7 @@ export const addTagTypes = [
   "benchmarks",
   "chat",
   "rag",
+  "voice-chat",
   "convert",
   "devices",
   "jobs",
@@ -218,6 +219,60 @@ const injectedRtkApi = api
           body: queryArg.ragCompletionRequest,
         }),
         invalidatesTags: ["rag"],
+      }),
+      listVoiceChatModelsVoiceChatModelsGet: build.query<
+        ListVoiceChatModelsVoiceChatModelsGetApiResponse,
+        ListVoiceChatModelsVoiceChatModelsGetApiArg
+      >({
+        query: () => ({ url: `/voice-chat/models` }),
+        providesTags: ["voice-chat"],
+      }),
+      loadVoiceChatModelsVoiceChatServablesPost: build.mutation<
+        LoadVoiceChatModelsVoiceChatServablesPostApiResponse,
+        LoadVoiceChatModelsVoiceChatServablesPostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/voice-chat/servables`,
+          method: "POST",
+          body: queryArg.voiceChatServablesRequest,
+        }),
+        invalidatesTags: ["voice-chat"],
+      }),
+      getVoiceChatModelsStatusVoiceChatServablesGet: build.query<
+        GetVoiceChatModelsStatusVoiceChatServablesGetApiResponse,
+        GetVoiceChatModelsStatusVoiceChatServablesGetApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/voice-chat/servables`,
+          params: {
+            stt_model_id: queryArg.sttModelId,
+            tts_model_id: queryArg.ttsModelId,
+            device: queryArg.device,
+          },
+        }),
+        providesTags: ["voice-chat"],
+      }),
+      createVoiceChatTranscriptionVoiceChatTranscriptionsPost: build.mutation<
+        CreateVoiceChatTranscriptionVoiceChatTranscriptionsPostApiResponse,
+        CreateVoiceChatTranscriptionVoiceChatTranscriptionsPostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/voice-chat/transcriptions`,
+          method: "POST",
+          body: queryArg.bodyCreateVoiceChatTranscriptionVoiceChatTranscriptionsPost,
+        }),
+        invalidatesTags: ["voice-chat"],
+      }),
+      createVoiceChatSpeechVoiceChatSpeechPost: build.mutation<
+        CreateVoiceChatSpeechVoiceChatSpeechPostApiResponse,
+        CreateVoiceChatSpeechVoiceChatSpeechPostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/voice-chat/speech`,
+          method: "POST",
+          body: queryArg.voiceChatSpeechRequest,
+        }),
+        invalidatesTags: ["voice-chat"],
       }),
       toGraph: build.mutation<ToGraphApiResponse, ToGraphApiArg>({
         query: (queryArg) => ({
@@ -968,6 +1023,31 @@ export type CreateRagCompletionRagCompletionsPostApiResponse =
 export type CreateRagCompletionRagCompletionsPostApiArg = {
   ragCompletionRequest: RagCompletionRequest;
 };
+export type ListVoiceChatModelsVoiceChatModelsGetApiResponse =
+  /** status 200 Successful Response */ VoiceChatModelsResponse;
+export type ListVoiceChatModelsVoiceChatModelsGetApiArg = void;
+export type LoadVoiceChatModelsVoiceChatServablesPostApiResponse =
+  /** status 202 Successful Response */ VoiceChatServablesStatusResponse;
+export type LoadVoiceChatModelsVoiceChatServablesPostApiArg = {
+  voiceChatServablesRequest: VoiceChatServablesRequest;
+};
+export type GetVoiceChatModelsStatusVoiceChatServablesGetApiResponse =
+  /** status 200 Successful Response */ VoiceChatServablesStatusResponse;
+export type GetVoiceChatModelsStatusVoiceChatServablesGetApiArg = {
+  sttModelId: string;
+  ttsModelId: string;
+  device: "CPU" | "GPU" | "NPU";
+};
+export type CreateVoiceChatTranscriptionVoiceChatTranscriptionsPostApiResponse =
+  /** status 200 Successful Response */ VoiceChatTranscriptionResponse;
+export type CreateVoiceChatTranscriptionVoiceChatTranscriptionsPostApiArg = {
+  bodyCreateVoiceChatTranscriptionVoiceChatTranscriptionsPost: BodyCreateVoiceChatTranscriptionVoiceChatTranscriptionsPost;
+};
+export type CreateVoiceChatSpeechVoiceChatSpeechPostApiResponse =
+  /** status 200 Successful Response */ Blob;
+export type CreateVoiceChatSpeechVoiceChatSpeechPostApiArg = {
+  voiceChatSpeechRequest: VoiceChatSpeechRequest;
+};
 export type ToGraphApiResponse =
   /** status 200 Conversion successful */ PipelineGraphResponse;
 export type ToGraphApiArg = {
@@ -1626,6 +1706,52 @@ export type RagCompletionRequest = {
   retrieval_device: "CPU" | "GPU" | "NPU";
   top_k?: number;
   top_n?: number;
+};
+export type VoiceChatModelResponse = {
+  /** Model directory relative to the models directory. */
+  id: string;
+  /** Model name derived from the directory layout. */
+  name: string;
+  /** Weight precision. */
+  precision?: string | null;
+  /** Where the model files came from. */
+  source: "model-download" | "huggingface" | "other";
+  /** Bundled voices. */
+  voices?: string[];
+};
+export type VoiceChatModelsResponse = {
+  speech_to_text: VoiceChatModelResponse[];
+  text_to_speech: VoiceChatModelResponse[];
+};
+export type VoiceChatServablesStatusResponse = {
+  speech_to_text: ChatServableStatusResponse;
+  text_to_speech: ChatServableStatusResponse;
+};
+export type VoiceChatServablesRequest = {
+  stt_model_id: string;
+  tts_model_id: string;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+};
+export type VoiceChatTranscriptionResponse = {
+  /** Recognized text. */
+  text: string;
+};
+export type BodyCreateVoiceChatTranscriptionVoiceChatTranscriptionsPost = {
+  /** WAV recording */
+  file: string;
+  model_id: string;
+  device: "CPU" | "GPU" | "NPU";
+  language?: string | null;
+};
+export type VoiceChatSpeechRequest = {
+  model_id: string;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+  /** Text to speak. */
+  input: string;
+  /** Voice name. */
+  voice?: string | null;
 };
 export type Node = {
   id: string;
@@ -2442,6 +2568,12 @@ export type AudioPipelineDefaultsResponse = {
   embedding_model?: string | null;
   /** Default RAG reranker model name. */
   reranker_model?: string | null;
+  /** Default Audio Chatbot speech-to-text model name. */
+  stt_model?: string | null;
+  /** Default Audio Chatbot text-to-speech model name. */
+  tts_model?: string | null;
+  /** Default Audio Chatbot text-to-speech voice. */
+  tts_voice?: string | null;
 };
 export type AudioPipelineResponse = {
   /** Pipeline identifier used when starting a run. */
@@ -2453,7 +2585,12 @@ export type AudioPipelineResponse = {
   /** Pipeline category, always audio. */
   type: "audio";
   /** Conversational AI operation. */
-  operation: "speech_to_text" | "text_to_speech" | "chatbot" | "rag";
+  operation:
+    | "speech_to_text"
+    | "text_to_speech"
+    | "chatbot"
+    | "rag"
+    | "audio_chatbot";
   /** Tags used to categorize the pipeline. */
   tags: string[];
   /** Optional Base64-encoded pipeline thumbnail. */
@@ -2531,6 +2668,13 @@ export const {
   useLazyGetRagDocumentFileRagDocumentsDocumentIdFileGetQuery,
   useDeleteRagDocumentRagDocumentsDocumentIdDeleteMutation,
   useCreateRagCompletionRagCompletionsPostMutation,
+  useListVoiceChatModelsVoiceChatModelsGetQuery,
+  useLazyListVoiceChatModelsVoiceChatModelsGetQuery,
+  useLoadVoiceChatModelsVoiceChatServablesPostMutation,
+  useGetVoiceChatModelsStatusVoiceChatServablesGetQuery,
+  useLazyGetVoiceChatModelsStatusVoiceChatServablesGetQuery,
+  useCreateVoiceChatTranscriptionVoiceChatTranscriptionsPostMutation,
+  useCreateVoiceChatSpeechVoiceChatSpeechPostMutation,
   useToGraphMutation,
   useToDescriptionMutation,
   useGetDevicesQuery,

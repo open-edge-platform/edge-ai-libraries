@@ -1031,6 +1031,218 @@
         }
       }
     },
+    "/voice-chat/models": {
+      "get": {
+        "tags": [
+          "voice-chat"
+        ],
+        "summary": "List Voice Chat Models",
+        "description": "# List Voice Models\n\n## Operation\nScan the models directory for OpenVINO models that OpenVINO Model Server\ncan serve through its audio endpoints: Whisper speech-to-text models and\nKokoro or SpeechT5 text-to-speech models, including models pulled by the\nModel Download service.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Speech-to-text and text-to-speech models, possibly empty |",
+        "operationId": "list_voice_chat_models_voice_chat_models_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceChatModelsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice-chat/servables": {
+      "post": {
+        "tags": [
+          "voice-chat"
+        ],
+        "summary": "Load Voice Chat Models",
+        "description": "# Load Voice Models\n\n## Operation\nServe the speech-to-text and text-to-speech models on the device in\nOpenVINO Model Server, next to the chat LLM. Poll `GET /voice-chat/servables`\nuntil both are `AVAILABLE`.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 202 | Servables configured; current status returned |\n| 404 | Model not found |\n| 500 | OVMS configuration could not be written |",
+        "operationId": "load_voice_chat_models_voice_chat_servables_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceChatServablesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceChatServablesStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "voice-chat"
+        ],
+        "summary": "Get Voice Chat Models Status",
+        "description": "# Get Voice Models Status\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Speech-to-text and text-to-speech servable status |",
+        "operationId": "get_voice_chat_models_status_voice_chat_servables_get",
+        "parameters": [
+          {
+            "name": "stt_model_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "title": "Stt Model Id"
+            }
+          },
+          {
+            "name": "tts_model_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "title": "Tts Model Id"
+            }
+          },
+          {
+            "name": "device",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "CPU",
+                "GPU",
+                "NPU"
+              ],
+              "type": "string",
+              "title": "Device"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceChatServablesStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice-chat/transcriptions": {
+      "post": {
+        "tags": [
+          "voice-chat"
+        ],
+        "summary": "Create Voice Chat Transcription",
+        "description": "# Transcribe a Recording\n\n## Operation\nTranscribe a WAV recording with the speech-to-text servable loaded on\n`device`. OVMS accepts WAV and MP3 only, so browsers must encode the\nmicrophone capture as WAV.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Recognized text |\n| 404 | Model not found |\n| 409 | Model not loaded on the device |\n| 413 | Recording larger than the upload limit |\n| 415 | Not a WAV file |\n| 502 | OVMS is not reachable or failed |",
+        "operationId": "create_voice_chat_transcription_voice_chat_transcriptions_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_voice_chat_transcription_voice_chat_transcriptions_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceChatTranscriptionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice-chat/speech": {
+      "post": {
+        "tags": [
+          "voice-chat"
+        ],
+        "summary": "Create Voice Chat Speech",
+        "description": "# Synthesize Speech\n\n## Operation\nSynthesize the text with the text-to-speech servable loaded on `device`\nand return a WAV file. OVMS does not stream speech, so send the reply\nsentence by sentence to start playback early.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | `audio/wav` file |\n| 404 | Model not found |\n| 409 | Model not loaded on the device |\n| 422 | Voice not bundled with the model |\n| 502 | OVMS is not reachable or failed |",
+        "operationId": "create_voice_chat_speech_voice_chat_speech_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceChatSpeechRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "audio/wav": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/convert/to-graph": {
       "post": {
         "tags": [
@@ -5679,11 +5891,47 @@
             ],
             "title": "Reranker Model",
             "description": "Default RAG reranker model name."
+          },
+          "stt_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Model",
+            "description": "Default Audio Chatbot speech-to-text model name."
+          },
+          "tts_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Model",
+            "description": "Default Audio Chatbot text-to-speech model name."
+          },
+          "tts_voice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Voice",
+            "description": "Default Audio Chatbot text-to-speech voice."
           }
         },
         "type": "object",
         "title": "AudioPipelineDefaultsResponse",
-        "description": "**Default inputs supplied by an audio pipeline definition.**\n\n## Attributes\n- `audio` - Optional bundled recording filename for speech-to-text\n- `language` - Optional transcription language code\n- `text` - Optional default text for speech synthesis\n- `voice` - Optional default synthesis voice\n- `model` - Optional default chatbot model name\n- `system_prompt` - Optional default chatbot system prompt\n- `temperature` - Optional default chatbot sampling temperature\n- `top_p` - Optional default chatbot nucleus sampling probability\n- `max_tokens` - Optional default chatbot response length limit\n- `embedding_model` - Optional default RAG embedding model name\n- `reranker_model` - Optional default RAG reranker model name"
+        "description": "**Default inputs supplied by an audio pipeline definition.**\n\n## Attributes\n- `audio` - Optional bundled recording filename for speech-to-text\n- `language` - Optional transcription language code\n- `text` - Optional default text for speech synthesis\n- `voice` - Optional default synthesis voice\n- `model` - Optional default chatbot model name\n- `system_prompt` - Optional default chatbot system prompt\n- `temperature` - Optional default chatbot sampling temperature\n- `top_p` - Optional default chatbot nucleus sampling probability\n- `max_tokens` - Optional default chatbot response length limit\n- `embedding_model` - Optional default RAG embedding model name\n- `reranker_model` - Optional default RAG reranker model name\n- `stt_model` - Optional default Audio Chatbot speech-to-text model name\n- `tts_model` - Optional default Audio Chatbot text-to-speech model name\n- `tts_voice` - Optional default Audio Chatbot text-to-speech voice"
       },
       "AudioPipelineJobStartResponse": {
         "properties": {
@@ -5734,7 +5982,8 @@
               "speech_to_text",
               "text_to_speech",
               "chatbot",
-              "rag"
+              "rag",
+              "audio_chatbot"
             ],
             "title": "Operation",
             "description": "Conversational AI operation."
@@ -5793,7 +6042,7 @@
           "defaults"
         ],
         "title": "AudioPipelineResponse",
-        "description": "**Read-only audio pipeline definition exposed by the Voice catalog.**\n\n## Attributes\n- `id` - Pipeline identifier used when starting a run\n- `name` - Human-readable pipeline name\n- `description` - Description of the speech conversion operation\n- `type` - Pipeline type, always `audio`\n- `operation` - `speech_to_text`, `text_to_speech`, `chatbot` or `rag`\n- `tags` - Tags used to categorize the pipeline\n- `thumbnail` - Optional Base64-encoded pipeline thumbnail\n- `required_models` - Names of models required by the pipeline\n- `variants` - Available device-specific execution variants\n- `defaults` - Default inputs (recording, text, voice or chatbot settings)"
+        "description": "**Read-only audio pipeline definition exposed by the Voice catalog.**\n\n## Attributes\n- `id` - Pipeline identifier used when starting a run\n- `name` - Human-readable pipeline name\n- `description` - Description of the speech conversion operation\n- `type` - Pipeline type, always `audio`\n- `operation` - `speech_to_text`, `text_to_speech`, `chatbot`, `rag` or\n  `audio_chatbot`\n- `tags` - Tags used to categorize the pipeline\n- `thumbnail` - Optional Base64-encoded pipeline thumbnail\n- `required_models` - Names of models required by the pipeline\n- `variants` - Available device-specific execution variants\n- `defaults` - Default inputs (recording, text, voice or chatbot settings)"
       },
       "AudioPipelineVariantResponse": {
         "properties": {
@@ -7052,6 +7301,50 @@
         ],
         "title": "BenchmarkWorkloadRun",
         "description": "Historical run record for one workload within a suite run."
+      },
+      "Body_create_voice_chat_transcription_voice_chat_transcriptions_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "WAV recording"
+          },
+          "model_id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Model Id"
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "CPU",
+              "GPU",
+              "NPU"
+            ],
+            "title": "Device"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "model_id",
+          "device"
+        ],
+        "title": "Body_create_voice_chat_transcription_voice_chat_transcriptions_post"
       },
       "Body_upload_image_archive": {
         "properties": {
@@ -11090,6 +11383,200 @@
         ],
         "title": "VideoUploadErrorKind",
         "description": "**Machine-readable reason why a video upload was rejected.**\n\nReturned in the `error` field of the `VideoUploadError` response body\ntogether with a human-readable `detail` message.\n\n## Values\n- `MISSING_FILENAME` - The multipart part did not carry a filename.\n- `UNSUPPORTED_EXTENSION` - File extension is not in the allowed list.\n- `FILE_TOO_LARGE` - File size exceeds the configured maximum.\n- `UNSUPPORTED_CONTAINER` - Container format is not in the allowed list.\n- `UNSUPPORTED_CODEC` - Video codec is not in the allowed list.\n- `INVALID_VIDEO` - File cannot be opened as a video by OpenCV.\n- `FILE_EXISTS` - A video with the same filename is already present in\n  either `auto/` or `uploaded/`.\n\n### Example\n```json\n\"unsupported_codec\"\n```"
+      },
+      "VoiceChatModelResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Model directory relative to the models directory."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Model name derived from the directory layout."
+          },
+          "precision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision",
+            "description": "Weight precision."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "model-download",
+              "huggingface",
+              "other"
+            ],
+            "title": "Source",
+            "description": "Where the model files came from."
+          },
+          "voices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Voices",
+            "description": "Bundled voices."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "source"
+        ],
+        "title": "VoiceChatModelResponse",
+        "description": "**OpenVINO voice model found under the models directory.**\n\n## Attributes\nThose of `ChatModelResponse`, plus:\n- `voices` - Voices bundled with a text-to-speech model, empty otherwise"
+      },
+      "VoiceChatModelsResponse": {
+        "properties": {
+          "speech_to_text": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceChatModelResponse"
+            },
+            "type": "array",
+            "title": "Speech To Text"
+          },
+          "text_to_speech": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceChatModelResponse"
+            },
+            "type": "array",
+            "title": "Text To Speech"
+          }
+        },
+        "type": "object",
+        "required": [
+          "speech_to_text",
+          "text_to_speech"
+        ],
+        "title": "VoiceChatModelsResponse",
+        "description": "**OpenVINO voice models found under the models directory.**\n\n## Attributes\n- `speech_to_text` - Whisper speech recognition models\n- `text_to_speech` - Kokoro or SpeechT5 speech synthesis models"
+      },
+      "VoiceChatServablesRequest": {
+        "properties": {
+          "stt_model_id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Stt Model Id"
+          },
+          "tts_model_id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Tts Model Id"
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "CPU",
+              "GPU",
+              "NPU"
+            ],
+            "title": "Device",
+            "description": "Inference device."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stt_model_id",
+          "tts_model_id",
+          "device"
+        ],
+        "title": "VoiceChatServablesRequest",
+        "description": "**Voice models to serve in OpenVINO Model Server.**\n\n## Attributes\n- `stt_model_id` - `id` of a speech-to-text model from `GET /voice-chat/models`\n- `tts_model_id` - `id` of a text-to-speech model from `GET /voice-chat/models`\n- `device` - Inference device for both models"
+      },
+      "VoiceChatServablesStatusResponse": {
+        "properties": {
+          "speech_to_text": {
+            "$ref": "#/components/schemas/ChatServableStatusResponse"
+          },
+          "text_to_speech": {
+            "$ref": "#/components/schemas/ChatServableStatusResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "speech_to_text",
+          "text_to_speech"
+        ],
+        "title": "VoiceChatServablesStatusResponse",
+        "description": "**Status of the voice servables in OVMS.**\n\n## Attributes\n- `speech_to_text` - Speech-to-text servable status\n- `text_to_speech` - Text-to-speech servable status"
+      },
+      "VoiceChatSpeechRequest": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Model Id"
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "CPU",
+              "GPU",
+              "NPU"
+            ],
+            "title": "Device",
+            "description": "Inference device."
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Input",
+            "description": "Text to speak."
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice",
+            "description": "Voice name."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model_id",
+          "device",
+          "input"
+        ],
+        "title": "VoiceChatSpeechRequest",
+        "description": "**Text to synthesize with the text-to-speech servable.**\n\n## Attributes\n- `model_id` - Text-to-speech model loaded with `POST /voice-chat/servables`\n- `device` - Device of the text-to-speech servable\n- `input` - Text to speak, 1 to 4000 characters\n- `voice` - One of the model's `voices`, or null for the model default"
+      },
+      "VoiceChatTranscriptionResponse": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 16000,
+            "title": "Text",
+            "description": "Recognized text."
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "VoiceChatTranscriptionResponse",
+        "description": "**Text recognized in a recording.**\n\n## Attributes\n- `text` - Recognized text, up to 16000 characters"
       }
     }
   }

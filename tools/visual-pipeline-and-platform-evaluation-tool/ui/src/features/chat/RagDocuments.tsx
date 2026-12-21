@@ -43,7 +43,7 @@ const STATE_LABEL: Record<ChatServableState, string> = {
   UNAVAILABLE: "OVMS unavailable",
 };
 
-function StateBadge({ state }: { state: ChatServableState }) {
+export function StateBadge({ state }: { state: ChatServableState }) {
   return (
     <Badge
       variant={
