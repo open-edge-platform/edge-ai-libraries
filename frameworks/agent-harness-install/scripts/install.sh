@@ -41,10 +41,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 . "${SCRIPT_DIR}/scripts/lib/metrics.sh"
 # shellcheck source=lib/openshell.sh
 . "${SCRIPT_DIR}/scripts/lib/openshell.sh"
+# shellcheck source=lib/webui.sh
+. "${SCRIPT_DIR}/scripts/lib/webui.sh"
 
 TOTAL_STEPS=3
 NON_INTERACTIVE="${NON_INTERACTIVE:-}"
 SKIP_GPU_CHECK="${SKIP_GPU_CHECK:-}"
+HARNESS_WITH_WEBUI=""
 
 usage() {
   cat <<EOF
@@ -57,6 +60,7 @@ usage() {
     ./install.sh mcp register <name> <url> [agent]  Register an arbitrary MCP endpoint URL
     ./install.sh skill <install|list|remove> [path|name]  Manage Hermes skills
     ./install.sh observability <enable|disable|show> [options]  Manage telemetry for the harness and the Inference Router
+    ./install.sh webui <enable|disable|show> [options]  Manage the optional Open WebUI chat front end
     ./install.sh status                          Show agent-harness-install/OVMS/agent health
     ./install.sh onboard                         Re-run onboarding only
     ./install.sh inference --model <model>        Provision shared inference without installing an agent
@@ -85,7 +89,14 @@ usage() {
     --model-type <type>                Model type, e.g. llm (model-download exporter; hls needs 3d-pose|rppg|ai-ecg)
     --model-precision <int4|int8|fp16|fp32>  Weight precision (default: int8; model-download, docker-pull and export-model-py exporters)
     --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: CPU)
+    --with-webui                       Also run Open WebUI (chat UI on the Inference Router); stays enabled on later runs
     --help, -h                        Show this help message and exit
+
+  Open WebUI options (./install.sh webui ...):
+    enable --reset-config              Start Open WebUI once with its stored connection settings reset to the installer's
+    disable --delete-data              Also delete Open WebUI's chat history and settings (default: kept)
+    show --show-password               Print the preseeded admin password (default: only the file it is stored in)
+    The admin account is created on the first start of a fresh data volume; sign-up is disabled.
 
   Observability options (./install.sh observability ...):
     --backend <sqlite|jaeger>          enable only; where the harness (Hermes or OpenClaw) sends telemetry. sqlite = local store
@@ -126,6 +137,8 @@ usage() {
     HARNESS_OVMS_IMAGE            OVMS serving image (default: openvino/model_server:2026.4.1-gpu)
     HARNESS_OVMS_EXPORT_IMAGE     OVMS "-py" image used by the docker-pull exporter to convert non-OpenVINO/* models (default: openvino/model_server:2026.1-py)
     HARNESS_BACKEND_NETWORK      Docker network joining OVMS + the Inference Router so they can reach each other by name (default: agent-harness-install-backend)
+    HARNESS_WEBUI_PORT           Open WebUI port (default: 3000); HARNESS_WEBUI_IMAGE, HARNESS_WEBUI_CONTAINER, HARNESS_WEBUI_VOLUME,
+                                  HARNESS_WEBUI_ADMIN_EMAIL (default: admin@example.com), HARNESS_WEBUI_BACKGROUND_TASKS=1 (keep title/tag generation on)
     MIN_NODE_VERSION
     HARNESS_OVMS_EXTRA_ARGS       Extra OVMS server flags (e.g. --log_level DEBUG); not for per-model options such as --tool_parser
     HARNESS_OVMS_EXPORTER         docker-pull (default) | export-model-py | model-download | hf-snapshot (see Known limitations)
@@ -307,6 +320,7 @@ install just Node.js, then re-run ./install.sh."
 
 print_done() {
   printf '\n%s%s=== Installation complete ===%s\n\n' "$C_GREEN" "$C_BOLD" "$C_RESET"
+  if webui_is_enabled; then webui_print_access; fi
 }
 
 # print_status — combined health view: host/GPU, OVMS, the Inference Router,
@@ -385,6 +399,7 @@ print_status() {
     else
       info "Inference Router not installed"
     fi
+    webui_status_line
   fi
 
   printf '\n%sAgent%s\n' "$C_BOLD" "$C_RESET"
@@ -470,6 +485,7 @@ main() {
     case "$1" in
       --non-interactive) NON_INTERACTIVE=1 ;;
       --skip-gpu-check) SKIP_GPU_CHECK=1 ;;
+      --with-webui) HARNESS_WITH_WEBUI=1 ;;
       --harness)
         [[ -n "${2:-}" ]] || { usage; error "--harness requires a value (openclaw|deepagents-code|hermes)."; }
         HARNESS_AGENT="$2"; shift ;;
@@ -533,6 +549,17 @@ main() {
       else
         with_deployment_lock run_installer_command "${positional[@]}"
       fi ;;
+    webui) if [[ "${positional[1]:-}" == show ]]; then
+        run_installer_command "${positional[@]}"
+      else
+        with_deployment_lock run_installer_command "${positional[@]}"
+      fi ;;
+    # Read-only: must not wait for a long install to release the lock.
+    models) if [[ "${positional[1]:-}" == list ]]; then
+        run_installer_command "${positional[@]}"
+      else
+        with_deployment_lock run_installer_command "${positional[@]}"
+      fi ;;
     *) with_deployment_lock run_installer_command "${positional[@]}" ;;
   esac
 }
@@ -543,6 +570,10 @@ run_installer_command() {
   # and the harness check reports why a sandbox cannot be instrumented.
   if [[ "${positional[0]:-}" == "observability" ]]; then
     run_metrics_command "${positional[@]:1}"
+    exit 0
+  fi
+  if [[ "${positional[0]:-}" == "webui" ]]; then
+    run_webui_command "${positional[@]:1}"
     exit 0
   fi
   if [[ "${HARNESS_RUNTIME:-host}" == "openshell" ]]; then
@@ -597,9 +628,16 @@ run_installer_command() {
 
   printf '\n%s%sagent-harness-install%s\n\n' "$C_GREEN" "$C_BOLD" "$C_RESET"
 
+  # Recorded before provisioning so the Router is created on the network Open WebUI uses.
+  if [[ -n "${HARNESS_WITH_WEBUI:-}" ]]; then
+    webui_validate_settings
+    webui_record_enabled 1
+  fi
+
   if [[ "${HARNESS_RUNTIME:-host}" == openshell ]]; then
     prepare_installer_host
     openshell_ensure_shared_inference
+    webui_ensure_if_enabled
     if [[ "${positional[0]:-}" == inference ]]; then
       ok "Shared inference provisioned; installed sandboxes synchronized; no new agent was installed."
       exit 0
@@ -614,6 +652,7 @@ run_installer_command() {
 
   step 1 "$TOTAL_STEPS" "Inference routing"
   ensure_inference_backend
+  webui_ensure_if_enabled
   # Assigned as its own plain statement before exporting (not
   # `export VAR="$(...)"` combined) -- `export` is a builtin command, so a
   # failing command substitution embedded directly in its argument is NOT

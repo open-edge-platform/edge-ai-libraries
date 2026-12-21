@@ -34,11 +34,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "${SCRIPT_DIR}/scripts/lib/metrics.sh"
 # shellcheck source=scripts/lib/openshell.sh
 . "${SCRIPT_DIR}/scripts/lib/openshell.sh"
+# shellcheck source=scripts/lib/webui.sh
+. "${SCRIPT_DIR}/scripts/lib/webui.sh"
 
 ASSUME_YES=""
 DELETE_MODELS=1
 SANDBOX_ONLY=""
 KEEP_AGENT_DATA="${KEEP_AGENT_DATA:-}"
+KEEP_WEBUI_DATA=""
 
 usage() {
   cat <<EOF
@@ -46,10 +49,11 @@ usage() {
   ${C_BOLD}agent-harness-install — Uninstall${C_RESET}
 
   Usage:
-    ./uninstall.sh [--yes] [--delete-models] [--keep-agent-data] [--harness <name>]
+    ./uninstall.sh [--yes] [--delete-models] [--keep-agent-data] [--keep-webui-data] [--harness <name>]
 
   Removes the Inference Router and OpenVINO Model
-  Server containers, the installed agent (its package, e.g. "npm uninstall
+  Server containers, Open WebUI (container and chat data volume, when it was
+  enabled), the installed agent (its package, e.g. "npm uninstall
   -g", and its CLI shim), and this installer's state directory
   (~/.agent-harness-install). For Hermes, this also deletes its data directory
   (~/.hermes — config, sessions, memories, skills); for deepagents-code
@@ -65,6 +69,8 @@ usage() {
     --delete-models     Delete exported models (default; retained for compatibility)
     --keep-models       Explicitly retain downloaded/exported models
     --keep-agent-data   Keep Hermes's ~/.hermes or dcode's ~/.deepagents data directory (sets KEEP_AGENT_DATA=1)
+    --keep-webui-data   Keep Open WebUI's chat history volume (the admin password file is removed with the state directory,
+                        so a reinstall's new password will not apply to the kept data)
     --harness <name>     Agent to remove (default: HARNESS_AGENT, else the agent recorded at install time, else openclaw)
     --runtime <host|openshell>  Remove the complete installer-owned deployment and data
     --sandbox-only      Remove only --harness sandbox; preserve inference/models/OpenShell (requires --runtime openshell)
@@ -144,6 +150,7 @@ main() {
       --keep-models) DELETE_MODELS="" ;;
       --sandbox-only) SANDBOX_ONLY=1 ;;
       --keep-agent-data) KEEP_AGENT_DATA=1 ;;
+      --keep-webui-data) KEEP_WEBUI_DATA=1 ;;
       --harness)
         [[ -n "${2:-}" ]] || { usage; error "--harness requires a value (openclaw|deepagents-code|hermes)."; }
         agent="$2"; shift ;;
@@ -202,6 +209,9 @@ main() {
 
   remove_all_openshell_agents
   openshell_remove_owned_runtime
+  # Before the Router and the network: it is attached to the same network.
+  webui_remove
+  if [[ -z "$KEEP_WEBUI_DATA" ]]; then webui_remove_data; fi
   info "Removing Inference Router…"
   remove_deployment_container "$HARNESS_IR_CONTAINER"
   ok "Inference Router removed"
@@ -223,6 +233,7 @@ main() {
     info "Skipping OpenVINO Model Server removal (this install routed to an external
 endpoint; this installer never started one)."
   fi
+  webui_remove_network_if_unused
 
   # Only OpenClaw gets an installer-made shim; dcode and Hermes ship their own links.
   if [[ "${HARNESS_RUNTIME:-host}" == host || -f "$(harness_state_root)/installed-agent" ]]; then

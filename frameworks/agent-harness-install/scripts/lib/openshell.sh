@@ -848,6 +848,7 @@ status_openshell_agent() {
   openshell_load_profile
   openshell_assert_owned
   openshell sandbox get "$OPENSHELL_NAME" -g "$OPENSHELL_GATEWAY"
+  webui_status_line
 }
 
 connect_openshell_agent() {

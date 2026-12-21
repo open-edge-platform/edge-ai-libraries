@@ -28,7 +28,7 @@ HARNESS_IR_CONTAINER="${HARNESS_IR_CONTAINER:-agent-harness-install-ir}"
 # already claims 8000 (HARNESS_OVMS_REST_PORT), and the two containers run
 # side by side on the same host.
 HARNESS_IR_PORT="${HARNESS_IR_PORT:-8010}"
-HARNESS_IR_WORKSPACE_DIR="${HARNESS_IR_WORKSPACE_DIR:-$HOME/.agent-harness-install/inference-router/workspace}"
+HARNESS_IR_WORKSPACE_DIR="${HARNESS_IR_WORKSPACE_DIR:-$HOME/${HARNESS_STATE_DIRNAME:-.agent-harness-install}/inference-router/workspace}"
 # IR's own config schema passes `type` straight through to LiteLLM as the
 # `type/model` provider prefix (confirmed against its config loader: no
 # allowlist is enforced at the config layer). "hosted_vllm" is the type IR's
@@ -264,6 +264,11 @@ LAN address or host.docker.internal instead." ;;
       external_args+=(-e HARNESS_LLM_ROUTER_API_KEY)
     fi
   else
+    ensure_backend_network
+    network_args=(--network "$HARNESS_BACKEND_NETWORK")
+  fi
+  # Open WebUI reaches the Router by container name, also when the upstream is external.
+  if [[ -n "${HARNESS_LLM_ROUTER_ENDPOINT:-}" ]] && declare -F webui_is_enabled >/dev/null 2>&1 && webui_is_enabled; then
     ensure_backend_network
     network_args=(--network "$HARNESS_BACKEND_NETWORK")
   fi

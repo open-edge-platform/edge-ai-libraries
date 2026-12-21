@@ -1,0 +1,427 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+# shellcheck shell=bash
+# Optional Open WebUI chat front end (`--with-webui`, `./install.sh webui <enable|disable|show>`).
+#
+# One container on the private backend network, talking to the Inference Router
+# by container name (http://<router>:8000/v1) like the agents do, so every model
+# call still goes through the Router. Published on the resolved bind host only
+# (loopback unless HARNESS_BIND_HOST/the advertised host says otherwise).
+#
+# State (all in the installer state dir, owner-only):
+#   webui-enabled         1 or 0; the installer re-applies Open WebUI on every run while 1
+#   webui-secret-key      WEBUI_SECRET_KEY, kept so sessions survive a recreate
+#   webui-admin-password  password of the preseeded admin account
+# The chat history and settings live in a labelled Docker volume. Open WebUI
+# only reads the admin credentials while that volume has no users, and keeps
+# the connection settings it stored on first start (see --reset-config).
+
+HARNESS_WEBUI_IMAGE="${HARNESS_WEBUI_IMAGE:-ghcr.io/open-webui/open-webui:v0.14.3-slim}"
+HARNESS_WEBUI_CONTAINER="${HARNESS_WEBUI_CONTAINER:-agent-harness-install-webui}"
+HARNESS_WEBUI_VOLUME="${HARNESS_WEBUI_VOLUME:-agent-harness-install-webui-data}"
+HARNESS_WEBUI_PORT="${HARNESS_WEBUI_PORT:-3000}"
+HARNESS_WEBUI_ADMIN_EMAIL="${HARNESS_WEBUI_ADMIN_EMAIL:-admin@example.com}"
+# Set to 1 to keep Open WebUI's title/tag/follow-up/autocomplete model calls on.
+HARNESS_WEBUI_BACKGROUND_TASKS="${HARNESS_WEBUI_BACKGROUND_TASKS:-}"
+# Label stamped on the container and volume this installer creates; a resource
+# is only reused or removed when it carries it.
+WEBUI_LABEL_KEY="io.agent-harness-install.managed-by"
+WEBUI_LABEL_VALUE="webui"
+WEBUI_CONFIG_LABEL_KEY="io.agent-harness-install.webui-config"
+WEBUI_DATA_PATH=/app/backend/data
+# Set by the argument parser and the ownership checks.
+W_RESET_CONFIG=""
+W_DELETE_DATA=""
+W_SHOW_PASSWORD=""
+W_OWNER=absent
+
+webui_state_file() {
+  printf '%s/%s' "$(harness_state_root)" "$1"
+}
+
+# webui_read_state <file> -- prints the trimmed content, nothing when absent.
+webui_read_state() {
+  local file
+  file="$(webui_state_file "$1")"
+  [[ -f "$file" ]] || return 0
+  assert_state_path_safe "$file"
+  assert_owned_by_current_user "$file"
+  tr -d '[:space:]' <"$file"
+}
+
+webui_is_enabled() {
+  [[ "$(webui_read_state webui-enabled)" == 1 ]]
+}
+
+# True once Open WebUI was enabled at any time (also after a later disable).
+webui_ever_enabled() {
+  [[ -n "$(webui_read_state webui-enabled)" ]]
+}
+
+webui_record_enabled() {
+  ensure_state_dir >/dev/null
+  atomic_write_file "$(webui_state_file webui-enabled)" "$1"
+}
+
+webui_validate_settings() {
+  if [[ ! "$HARNESS_WEBUI_PORT" =~ ^[0-9]+$ ]] || (( HARNESS_WEBUI_PORT < 1 || HARNESS_WEBUI_PORT > 65535 )); then
+    error "HARNESS_WEBUI_PORT must be between 1 and 65535 (got '${HARNESS_WEBUI_PORT}')."
+  fi
+  [[ "$HARNESS_WEBUI_ADMIN_EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] \
+    || error "HARNESS_WEBUI_ADMIN_EMAIL must be an email address (got '${HARNESS_WEBUI_ADMIN_EMAIL}')."
+  [[ "$HARNESS_WEBUI_CONTAINER" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
+    || error "HARNESS_WEBUI_CONTAINER is not a valid container name (got '${HARNESS_WEBUI_CONTAINER}')."
+  [[ "$HARNESS_WEBUI_VOLUME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
+    || error "HARNESS_WEBUI_VOLUME is not a valid volume name (got '${HARNESS_WEBUI_VOLUME}')."
+  [[ "$HARNESS_WEBUI_IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9_./:@-]*$ ]] \
+    || error "HARNESS_WEBUI_IMAGE is not a valid image reference (got '${HARNESS_WEBUI_IMAGE}')."
+}
+
+# webui_random_secret <bytes> -- URL-safe random string from Node's CSPRNG.
+webui_random_secret() {
+  node -e 'process.stdout.write(require("node:crypto").randomBytes(Number(process.argv[1])).toString("base64url"))' "$1"
+}
+
+# webui_ensure_secret <state-file> <bytes> -- prints the stored secret, creating it once.
+webui_ensure_secret() {
+  local name="$1" value
+  value="$(webui_read_state "$name")"
+  if [[ -z "$value" ]]; then
+    command_exists node || error "Node.js is required to generate the Open WebUI credentials."
+    value="$(webui_random_secret "$2")" || error "Could not generate the Open WebUI credentials."
+    [[ -n "$value" ]] || error "Could not generate the Open WebUI credentials."
+    ensure_state_dir >/dev/null
+    atomic_write_file "$(webui_state_file "$name")" "$value"
+  fi
+  printf '%s' "$value"
+}
+
+# The admin email is fixed once recorded: the account never follows later env changes.
+webui_admin_email() {
+  local stored
+  stored="$(webui_read_state webui-admin-email)"
+  printf '%s' "${stored:-$HARNESS_WEBUI_ADMIN_EMAIL}"
+}
+
+# Fails the command, rather than reporting "absent", when Docker cannot be queried.
+webui_docker_has() {
+  local kind="$1" name="$2" names
+  case "$kind" in
+    container) names="$(docker container ls -a --format '{{.Names}}')" ;;
+    volume) names="$(docker volume ls --format '{{.Name}}')" ;;
+    network) names="$(docker network ls --format '{{.Name}}')" ;;
+  esac || error "Cannot inspect Docker ${kind}s (is the daemon running, and are you in the docker group?)."
+  grep -Fxq -- "$name" <<<"$names"
+}
+
+# webui_ownership -- sets W_OWNER to absent, owned or foreign (same name, no label).
+webui_ownership() {
+  local label
+  W_OWNER=absent
+  webui_docker_has container "$HARNESS_WEBUI_CONTAINER" || return 0
+  label="$(docker inspect -f "{{index .Config.Labels \"${WEBUI_LABEL_KEY}\"}}" "$HARNESS_WEBUI_CONTAINER")" \
+    || error "Cannot inspect the container ${HARNESS_WEBUI_CONTAINER}."
+  if [[ "$label" == "$WEBUI_LABEL_VALUE" ]]; then W_OWNER=owned; else W_OWNER=foreign; fi
+}
+
+# webui_volume_ownership -- same as webui_ownership, for the data volume.
+webui_volume_ownership() {
+  local label
+  W_OWNER=absent
+  webui_docker_has volume "$HARNESS_WEBUI_VOLUME" || return 0
+  label="$(docker volume inspect -f "{{index .Labels \"${WEBUI_LABEL_KEY}\"}}" "$HARNESS_WEBUI_VOLUME")" \
+    || error "Cannot inspect the volume ${HARNESS_WEBUI_VOLUME}."
+  if [[ "$label" == "$WEBUI_LABEL_VALUE" ]]; then W_OWNER=owned; else W_OWNER=foreign; fi
+}
+
+# Joins the Router to the backend network (it is only on it by default when
+# OVMS is managed), so Open WebUI can reach it by container name.
+webui_join_router_to_network() {
+  local networks
+  docker inspect "$HARNESS_IR_CONTAINER" >/dev/null 2>&1 \
+    || error "The Inference Router container (${HARNESS_IR_CONTAINER}) does not exist yet.
+Provision inference first: ./install.sh inference --model <model>"
+  networks="$(docker inspect -f '{{json .NetworkSettings.Networks}}' "$HARNESS_IR_CONTAINER")" \
+    || error "Cannot inspect the container ${HARNESS_IR_CONTAINER}."
+  if grep -Fq -- "\"${HARNESS_BACKEND_NETWORK}\":" <<<"$networks"; then
+    return 0
+  fi
+  docker network connect "$HARNESS_BACKEND_NETWORK" "$HARNESS_IR_CONTAINER" >/dev/null \
+    || error "Could not attach ${HARNESS_IR_CONTAINER} to the network ${HARNESS_BACKEND_NETWORK}."
+}
+
+# Non-fatal: the first start runs database migrations and can take a while.
+webui_wait_ready() {
+  local probe_host endpoint _
+  command_exists curl || return 0
+  probe_host="$(resolve_probe_host)" || probe_host="127.0.0.1"
+  endpoint="http://${probe_host}:${HARNESS_WEBUI_PORT}/health"
+  for _ in $(seq 1 60); do
+    curl -sf "$endpoint" >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  warn "Open WebUI did not report healthy within 120s (checked ${endpoint}); it may
+still be starting. Check: docker logs ${HARNESS_WEBUI_CONTAINER}"
+  return 1
+}
+
+webui_config_hash() {
+  printf '%s\n' "$@" | sha256sum | cut -d' ' -f1
+}
+
+# webui_ensure -- idempotent: reuses the running container when its settings are
+# unchanged, otherwise recreates it (the data volume is kept either way).
+webui_ensure() {
+  local bind_host ir_url secret_key admin_password admin_email config_hash current out no_proxy_combined
+  local -a proxy_args=() env_args=()
+  command_exists docker || error "Docker is required to run Open WebUI."
+  webui_validate_settings
+  if ! bind_host="$(resolve_bind_host)" || [[ -z "$bind_host" ]]; then
+    error "Could not resolve the address to publish Open WebUI on; refusing to publish on all interfaces."
+  fi
+  if [[ "${HARNESS_RUNTIME:-host}" == openshell && "$bind_host" != 127.0.0.1 ]]; then
+    error "OpenShell mode requires HARNESS_BIND_HOST=127.0.0.1; Open WebUI must not be LAN-published."
+  fi
+  webui_ownership
+  if [[ "$W_OWNER" == foreign ]]; then
+    error "A container named ${HARNESS_WEBUI_CONTAINER} exists but was not created by this installer, so it is not reused or removed.
+Rename or remove it, or set HARNESS_WEBUI_CONTAINER to another name."
+  fi
+  webui_volume_ownership
+  if [[ "$W_OWNER" == foreign ]]; then
+    error "A volume named ${HARNESS_WEBUI_VOLUME} exists but was not created by this installer, so it is not used.
+Set HARNESS_WEBUI_VOLUME to another name."
+  fi
+  ensure_backend_network
+  webui_join_router_to_network
+
+  info "Configuring Open WebUI on port ${HARNESS_WEBUI_PORT}…"
+  secret_key="$(webui_ensure_secret webui-secret-key 32)"
+  admin_password="$(webui_ensure_secret webui-admin-password 18)"
+  admin_email="$(webui_admin_email)"
+  if [[ -z "$(webui_read_state webui-admin-email)" ]]; then
+    ensure_state_dir >/dev/null
+    atomic_write_file "$(webui_state_file webui-admin-email)" "$admin_email"
+  fi
+  ir_url="http://${HARNESS_IR_CONTAINER}:8000/v1"
+
+  env_args=(
+    -e "OPENAI_API_BASE_URL=${ir_url}" -e "OPENAI_API_KEY=not-needed"
+    -e ENABLE_OLLAMA_API=false -e ENABLE_SIGNUP=false
+    -e "WEBUI_ADMIN_EMAIL=${admin_email}" -e "WEBUI_ADMIN_NAME=Admin"
+    -e WEBUI_SECRET_KEY -e WEBUI_ADMIN_PASSWORD
+  )
+  # One local model serves everything: keep the extra background generations off.
+  if [[ -z "$HARNESS_WEBUI_BACKGROUND_TASKS" ]]; then
+    env_args+=(
+      -e ENABLE_TITLE_GENERATION=false -e ENABLE_TAGS_GENERATION=false
+      -e ENABLE_FOLLOW_UP_GENERATION=false -e ENABLE_AUTOCOMPLETE_GENERATION=false
+      -e ENABLE_RETRIEVAL_QUERY_GENERATION=false
+    )
+  fi
+  [[ -z "$W_RESET_CONFIG" ]] || env_args+=(-e RESET_CONFIG_ON_START=True)
+  docker_proxy_env_args_into proxy_args
+  # The Router is reached by container name, so it must bypass a corporate proxy.
+  no_proxy_combined="${NO_PROXY:-}"
+  no_proxy_combined="${no_proxy_combined:+${no_proxy_combined},}${no_proxy:-}"
+  no_proxy_combined="${no_proxy_combined:+${no_proxy_combined},}${HARNESS_IR_CONTAINER}"
+  proxy_args+=(-e "NO_PROXY=${no_proxy_combined}" -e "no_proxy=${no_proxy_combined}")
+
+  config_hash="$(webui_config_hash "$HARNESS_WEBUI_IMAGE" "$bind_host" "$HARNESS_WEBUI_PORT" \
+    "$HARNESS_BACKEND_NETWORK" "$HARNESS_WEBUI_VOLUME" "${env_args[@]}" "${proxy_args[@]}")" \
+    || error "Could not compute the Open WebUI configuration hash."
+
+  webui_ownership
+  if [[ "$W_OWNER" == owned ]]; then
+    current="$(docker inspect -f "{{index .Config.Labels \"${WEBUI_CONFIG_LABEL_KEY}\"}}" "$HARNESS_WEBUI_CONTAINER")" \
+      || error "Cannot inspect the container ${HARNESS_WEBUI_CONTAINER}."
+    if [[ "$current" == "$config_hash" ]]; then
+      if [[ "$(docker inspect -f '{{.State.Running}}' "$HARNESS_WEBUI_CONTAINER" 2>/dev/null)" != true ]]; then
+        docker start "$HARNESS_WEBUI_CONTAINER" >/dev/null \
+          || error "Could not start the existing Open WebUI container ${HARNESS_WEBUI_CONTAINER}."
+      fi
+      webui_wait_ready || true
+      ok "Open WebUI is running (${HARNESS_WEBUI_CONTAINER})"
+      return 0
+    fi
+    docker rm -f "$HARNESS_WEBUI_CONTAINER" >/dev/null \
+      || error "Could not replace the Open WebUI container ${HARNESS_WEBUI_CONTAINER}."
+  fi
+
+  if ! docker image inspect "$HARNESS_WEBUI_IMAGE" >/dev/null 2>&1; then
+    spin "Pulling Open WebUI image ${HARNESS_WEBUI_IMAGE}" docker pull "$HARNESS_WEBUI_IMAGE" \
+      || error "Could not pull ${HARNESS_WEBUI_IMAGE} -- check network access and registry rate limits."
+  fi
+  webui_volume_ownership
+  if [[ "$W_OWNER" == absent ]]; then
+    docker volume create --label "${WEBUI_LABEL_KEY}=${WEBUI_LABEL_VALUE}" "$HARNESS_WEBUI_VOLUME" >/dev/null \
+      || error "Could not create the volume ${HARNESS_WEBUI_VOLUME}."
+  fi
+
+  # Secrets are passed by name from the prefix assignments, so they stay out of argv.
+  if ! out="$(WEBUI_SECRET_KEY="$secret_key" WEBUI_ADMIN_PASSWORD="$admin_password" \
+    docker run -d --name "$HARNESS_WEBUI_CONTAINER" --restart unless-stopped \
+    --network "$HARNESS_BACKEND_NETWORK" \
+    -p "${bind_host}:${HARNESS_WEBUI_PORT}:8080" \
+    -v "${HARNESS_WEBUI_VOLUME}:${WEBUI_DATA_PATH}" \
+    --label "${WEBUI_LABEL_KEY}=${WEBUI_LABEL_VALUE}" \
+    --label "${WEBUI_CONFIG_LABEL_KEY}=${config_hash}" \
+    "${env_args[@]}" "${proxy_args[@]}" \
+    "$HARNESS_WEBUI_IMAGE" 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    error "Could not start Open WebUI -- a common cause is port ${HARNESS_WEBUI_PORT} already in use."
+  fi
+  webui_wait_ready || true
+  ok "Open WebUI is running on port ${HARNESS_WEBUI_PORT}"
+}
+
+# Used by the install flows: a no-op unless Open WebUI was enabled.
+webui_ensure_if_enabled() {
+  if webui_is_enabled; then
+    webui_ensure
+  fi
+  return 0
+}
+
+# Removes the container only when this installer created it.
+webui_remove() {
+  command_exists docker || return 0
+  webui_ownership
+  case "$W_OWNER" in
+    owned)
+      docker rm -f "$HARNESS_WEBUI_CONTAINER" >/dev/null \
+        || error "Could not remove the Open WebUI container ${HARNESS_WEBUI_CONTAINER}."
+      ok "Open WebUI container removed" ;;
+    foreign)
+      warn "Not removing the container ${HARNESS_WEBUI_CONTAINER}: it was not created by this installer." ;;
+  esac
+}
+
+# Deletes chat history and settings; only a volume this installer created.
+webui_remove_data() {
+  command_exists docker || return 0
+  webui_volume_ownership
+  case "$W_OWNER" in
+    owned)
+      docker volume rm "$HARNESS_WEBUI_VOLUME" >/dev/null \
+        || error "Could not remove the volume ${HARNESS_WEBUI_VOLUME}."
+      # A fresh volume gets a fresh account, so the old credentials go with the data.
+      rm -f -- "$(webui_state_file webui-admin-password)" "$(webui_state_file webui-admin-email)"
+      ok "Open WebUI data removed" ;;
+    foreign)
+      warn "Not removing the volume ${HARNESS_WEBUI_VOLUME}: it was not created by this installer." ;;
+  esac
+}
+
+# Used by the uninstaller after every container is gone: with an external
+# upstream the network exists only for Open WebUI, so it is not left behind.
+webui_remove_network_if_unused() {
+  local attached
+  command_exists docker || return 0
+  webui_ever_enabled || return 0
+  webui_docker_has network "$HARNESS_BACKEND_NETWORK" || return 0
+  attached="$(docker network inspect -f '{{len .Containers}}' "$HARNESS_BACKEND_NETWORK")" \
+    || error "Cannot inspect the network ${HARNESS_BACKEND_NETWORK}."
+  if [[ "$attached" == 0 ]]; then
+    docker network rm "$HARNESS_BACKEND_NETWORK" >/dev/null \
+      || error "Could not remove the private backend network."
+  fi
+}
+
+webui_url() {
+  local host
+  host="$(resolve_advertised_host)" || return 1
+  printf 'http://%s:%s' "$host" "$HARNESS_WEBUI_PORT"
+}
+
+# webui_print_access -- URL and login; the password stays in its file unless asked for.
+webui_print_access() {
+  local url show_password="${1:-}"
+  url="$(webui_url)" || return 0
+  printf '\n%sOpen WebUI%s\n' "$C_BOLD" "$C_RESET"
+  printf '  URL:       %s\n' "$url"
+  printf '  Admin:     %s\n' "$(webui_admin_email)"
+  if [[ -n "$show_password" ]]; then
+    printf '  Password:  %s\n' "$(webui_read_state webui-admin-password)"
+  else
+    printf '  Password:  in %s (or run ./install.sh webui show --show-password)\n' "$(webui_state_file webui-admin-password)"
+  fi
+  printf '\n'
+}
+
+# One status line for `./install.sh status`; silent when Open WebUI was never enabled.
+webui_status_line() {
+  local url
+  webui_ever_enabled || return 0
+  if ! webui_is_enabled; then
+    info "Open WebUI is disabled"
+    return 0
+  fi
+  if ! command_exists docker; then
+    info "Open WebUI is enabled (Docker not installed)"
+    return 0
+  fi
+  if [[ "$(docker inspect -f '{{.State.Running}}' "$HARNESS_WEBUI_CONTAINER" 2>/dev/null)" == true ]]; then
+    if url="$(webui_url)"; then
+      ok "Open WebUI running — ${url}"
+    else
+      warn "Open WebUI container is running, but its URL could not be resolved (see error above)."
+    fi
+  else
+    warn "Open WebUI is enabled but its container is not running (${HARNESS_WEBUI_CONTAINER}); re-run ./install.sh webui enable"
+  fi
+}
+
+webui_show() {
+  local show_password="${1:-}"
+  if ! webui_is_enabled; then
+    info "Open WebUI is not enabled. Enable it with: ./install.sh webui enable"
+    return 0
+  fi
+  webui_status_line
+  webui_print_access "$show_password"
+}
+
+webui_parse_args() {
+  local verb="$1"
+  shift
+  W_RESET_CONFIG="" W_DELETE_DATA="" W_SHOW_PASSWORD=""
+  while [[ $# -gt 0 ]]; do
+    case "$verb:$1" in
+      enable:--reset-config) W_RESET_CONFIG=1 ;;
+      disable:--delete-data) W_DELETE_DATA=1 ;;
+      show:--show-password) W_SHOW_PASSWORD=1 ;;
+      *) usage; error "Unknown option for 'webui ${verb}': $1" ;;
+    esac
+    shift
+  done
+}
+
+run_webui_command() {
+  local verb="${1:-}"
+  [[ -n "$verb" ]] || { usage; error "webui requires a verb (enable/disable/show)."; }
+  shift
+  case "$verb" in
+    enable | disable | show) ;;
+    *) usage; error "Unknown webui verb: ${verb}" ;;
+  esac
+  webui_parse_args "$verb" "$@"
+  case "$verb" in
+    show) webui_show "$W_SHOW_PASSWORD" ;;
+    enable)
+      set +u
+      ensure_nvm_loaded
+      set -u
+      # Recorded first: a failed start is retried by the next install run, and a
+      # Router recreated with an external upstream must still join the network.
+      webui_validate_settings
+      webui_record_enabled 1
+      webui_ensure
+      webui_print_access ;;
+    disable)
+      webui_remove
+      webui_record_enabled 0
+      if [[ -n "$W_DELETE_DATA" ]]; then webui_remove_data; fi
+      ok "Open WebUI disabled" ;;
+  esac
+}

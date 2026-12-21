@@ -83,6 +83,15 @@ Settings are kept in `~/.agent-harness-install/metrics.json`, so Router config
 regeneration preserves them. See [Observability](./docs/user-guide/get-started.md#observability)
 for details.
 
+## Open WebUI
+
+Optional and off by default. `./install.sh --model <model> --with-webui` (or
+`./install.sh webui enable` on an existing deployment) also runs Open WebUI as a
+chat front end on port 3000. It talks to the Inference Router over the private
+backend network, with a preseeded admin account whose random password is kept in
+`~/.agent-harness-install/webui-admin-password`. See
+[Open WebUI](./docs/user-guide/open-webui.md).
+
 ## Documentation
 
 - [Agent Harness Installer, Explained Simply](./docs/user-guide/overview.md):
@@ -94,6 +103,7 @@ for details.
 - [Run Without a Checkout](./docs/user-guide/get-started/run-without-a-checkout.md):
   the standalone `curl | bash` bootstrap path.
 - [Uninstall](./docs/user-guide/get-started/uninstall.md).
+- [Open WebUI](./docs/user-guide/open-webui.md): the optional chat front end.
 - [Known Limitations](./docs/user-guide/known-limitations.md).
 
 ## Layout
@@ -119,12 +129,14 @@ for details.
 │       ├── inference-router.sh     # Inference Router (always run in front of OVMS or an external endpoint; agents are wired to it, not to the model server directly)
 │       ├── agents.sh               # Agent Harness Installer's agent catalog: openclaw / deepagents-code (dcode) / hermes
 │       ├── harness-mcp.sh          # registers an arbitrary MCP endpoint URL with an agent (Hermes and OpenClaw built in; others via HARNESS_MCP_REGISTER_CMD)
-│       └── metrics.sh              # observability commands for Router and Hermes telemetry
+│       ├── metrics.sh              # observability commands for Router and Hermes telemetry
+│       └── webui.sh                # optional Open WebUI chat front end (--with-webui, webui enable|disable|show)
 ├── docs/
 │   └── user-guide/                 # usage documentation (see Documentation above)
 └── test/
     ├── metrics-test.sh             # observability behavior tests (Docker/Hermes stubbed)
     ├── metrics-cli-test.sh         # observability CLI entry-point tests
+    ├── webui-test.sh               # Open WebUI CLI entry-point tests (Docker stubbed)
     ├── smoke-test.sh               # end-to-end smoke test suite (phased; see --list)
     └── full-flow-test.sh           # full install -> real chat completion -> uninstall run, per agent
 ```
