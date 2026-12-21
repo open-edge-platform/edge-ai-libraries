@@ -132,6 +132,43 @@ To summarize only part of a clip, add the optional `sampling.videoStart` and
 `sampling.videoEnd` (seconds) - e.g. the first ten minutes is
 `"videoStart": 0, "videoEnd": 600`.
 
+### One-pass alternative: `POST /manager/summary/video`
+
+To summarize a video in one pass with a single call - upload, run and result
+together - use `POST /manager/summary/video` instead of steps 1-3. It uses the
+VLM's video modality, sending each chunk as one short video, so it needs a VLM server with video
+input (OVMS 2026.5 or later); a rejection comes back with the server's status
+and message. Send the file (multipart `video`) or a `videoId` (JSON); every
+other field is optional (`chunkDuration` 2-60, default 30; `samplingFrame`
+default 16, at most `PM_VLM_VIDEO_MAX_FRAMES`; `frameWidth` 160-800, default
+480; `evamPipeline`, prompts, `includeAudio`, `audioModel`). With `?wait=true`
+the response holds `summary` and per-chunk `segments` (202 with
+`status: inProgress` on timeout); without it, poll as in step 2. The run is a
+normal summary state. Parameter effects are in the API reference
+("Summarizing a Video in One Call").
+
+```bash
+curl -s -X POST "$HOST/manager/summary/video?wait=true" \
+  -F "video=@/path/to/clip.mp4" -F chunkDuration=10 -F samplingFrame=8 | jq .
+```
+
+### Cross-check a segment: `POST /manager/summary/{stateId}/verify`
+
+To check a caption of a finished summary, ask the VLM again about the same
+segment, from the frames the run stored (no re-ingestion; nothing is stored).
+Segments overlapping `startSeconds`-`endSeconds` are verified (at most 10;
+a segment that only touches an end is not). `mode` is `video` (default, one
+short video per segment) or `image`; `framePrompt` replaces the run's prompt;
+`includeTranscript` / `includeDetectedObjects` default to `true`. The response
+lists `originalSummary` next to `verificationSummary` per segment. Details and
+errors are in the API reference ("Cross-checking Summary Segments").
+
+```bash
+curl -s -X POST "$HOST/manager/summary/$STATE_ID/verify" \
+  -H 'Content-Type: application/json' \
+  -d '{ "startSeconds": 5, "endSeconds": 10, "mode": "image" }' | jq .
+```
+
 ## 2. Poll until complete
 
 The returned `summaryPipelineId` is the `stateId`. **`GET /manager/summary/{stateId}`

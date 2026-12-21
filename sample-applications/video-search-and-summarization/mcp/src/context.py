@@ -392,5 +392,8 @@ def _register_summary_prompts(mcp: FastMCP, deps: Deps) -> None:
             "Report the overall summary, if any, then the timeline as times "
             "and what happens, in order. Do not add events the captions do "
             "not mention.",
+            "If a caption looks doubtful, call vss_verify_summary_segments "
+            "with that entry's start_s and end_s to caption it again, "
+            "optionally with a specific question as prompt.",
         ]
         return "\n".join([f"Summarize the video: {video}", ""] + _numbered(steps))

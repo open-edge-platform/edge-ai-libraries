@@ -1,13 +1,19 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, NotFoundException, InternalServerErrorException } from '@nestjs/common';
+import {
+  BadRequestException,
+  NotFoundException,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import { SummaryController } from './summary.controller';
 import { VideoService } from 'src/video-upload/services/video.service';
 import { AppConfigService } from 'src/video-upload/services/app-config.service';
 import { StateService } from 'src/state-manager/services/state.service';
 import { UiService } from 'src/state-manager/services/ui.service';
 import { SummaryService } from '../services/summary.service';
+import { VideoSummaryService } from '../services/video-summary.service';
+import { SummaryVerifyService } from '../services/summary-verify.service';
 import { SummaryPipelineDTO } from '../models/summary-pipeline.model';
 import { EVAMPipelines } from 'src/evam/models/evam.model';
 
@@ -22,13 +28,13 @@ describe('SummaryController', () => {
   const mockVideo = {
     id: 'test-video-id',
     name: 'test-video.mp4',
-    path: '/path/to/video'
+    path: '/path/to/video',
   };
 
   const mockState = {
     stateId: 'test-state-123',
     videoId: 'test-video-id',
-    title: 'Test Summary'
+    title: 'Test Summary',
   };
 
   const mockSystemConfig = {
@@ -39,13 +45,13 @@ describe('SummaryController', () => {
     summaryMapPrompt: 'test-map',
     summaryReducePrompt: 'test-reduce',
     summarySinglePrompt: 'test-single',
-    audioModel: 'test-audio'
+    audioModel: 'test-audio',
   };
 
   const mockUiState = {
     id: 'test-ui-state',
     stateId: 'test-state-123',
-    progress: 50
+    progress: 50,
   };
 
   beforeEach(async () => {
@@ -55,14 +61,14 @@ describe('SummaryController', () => {
         {
           provide: VideoService,
           useValue: {
-            getVideo: jest.fn().mockResolvedValue(mockVideo)
-          }
+            getVideo: jest.fn().mockResolvedValue(mockVideo),
+          },
         },
         {
           provide: AppConfigService,
           useValue: {
-            systemConfig: jest.fn().mockReturnValue(mockSystemConfig)
-          }
+            systemConfig: jest.fn().mockReturnValue(mockSystemConfig),
+          },
         },
         {
           provide: StateService,
@@ -70,22 +76,24 @@ describe('SummaryController', () => {
             fetchAll: jest.fn().mockReturnValue([mockState]),
             fetch: jest.fn().mockReturnValue(mockState),
             create: jest.fn().mockResolvedValue(mockState),
-            exists: jest.fn().mockReturnValue(true)
-          }
+            exists: jest.fn().mockReturnValue(true),
+          },
         },
         {
           provide: UiService,
           useValue: {
-            getUiState: jest.fn().mockReturnValue(mockUiState)
-          }
+            getUiState: jest.fn().mockReturnValue(mockUiState),
+          },
         },
         {
           provide: SummaryService,
           useValue: {
-            removeSummary: jest.fn().mockResolvedValue(true)
-          }
-        }
-      ]
+            removeSummary: jest.fn().mockResolvedValue(true),
+          },
+        },
+        { provide: VideoSummaryService, useValue: {} },
+        { provide: SummaryVerifyService, useValue: {} },
+      ],
     }).compile();
 
     controller = module.get<SummaryController>(SummaryController);
@@ -147,11 +155,11 @@ describe('SummaryController', () => {
         chunkDuration: 10,
         samplingFrame: 2,
         frameOverlap: 1,
-        multiFrame: 3
+        multiFrame: 3,
       },
       evam: {
-        evamPipeline: EVAMPipelines.OBJECT_DETECTION
-      }
+        evamPipeline: EVAMPipelines.OBJECT_DETECTION,
+      },
     };
 
     it('should start summary pipeline successfully', async () => {
@@ -165,15 +173,17 @@ describe('SummaryController', () => {
     it('should throw BadRequestException when title is missing', async () => {
       const reqBody = { ...basicReqBody, title: '' };
 
-      await expect(controller.startSummaryPipeline(reqBody))
-        .rejects.toThrow(BadRequestException);
+      await expect(controller.startSummaryPipeline(reqBody)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('should throw NotFoundException when video is not found', async () => {
       videoService.getVideo.mockResolvedValueOnce(null);
 
-      await expect(controller.startSummaryPipeline(basicReqBody))
-        .rejects.toThrow(NotFoundException);
+      await expect(
+        controller.startSummaryPipeline(basicReqBody),
+      ).rejects.toThrow(NotFoundException);
     });
 
     it('should fall back to the saved evam pipeline when it is omitted', async () => {
@@ -191,10 +201,14 @@ describe('SummaryController', () => {
     });
 
     it('should throw BadRequestException for an unknown evam pipeline', async () => {
-      const reqBody = { ...basicReqBody, evam: { evamPipeline: 'nope' as any } };
+      const reqBody = {
+        ...basicReqBody,
+        evam: { evamPipeline: 'nope' as any },
+      };
 
-      await expect(controller.startSummaryPipeline(reqBody))
-        .rejects.toThrow(BadRequestException);
+      await expect(controller.startSummaryPipeline(reqBody)).rejects.toThrow(
+        BadRequestException,
+      );
       expect(stateService.create).not.toHaveBeenCalled();
     });
 
@@ -205,8 +219,9 @@ describe('SummaryController', () => {
       } as any);
       const reqBody = { ...basicReqBody, evam: null as any };
 
-      await expect(controller.startSummaryPipeline(reqBody))
-        .rejects.toThrow(BadRequestException);
+      await expect(controller.startSummaryPipeline(reqBody)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('should handle multiFrame validation correctly', async () => {
@@ -216,12 +231,13 @@ describe('SummaryController', () => {
           chunkDuration: 10,
           samplingFrame: 2,
           frameOverlap: 1,
-          multiFrame: 10 // Too high
-        }
+          multiFrame: 10, // Too high
+        },
       };
 
-      await expect(controller.startSummaryPipeline(reqBody))
-        .rejects.toThrow(BadRequestException);
+      await expect(controller.startSummaryPipeline(reqBody)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('should handle multiFrame mismatch', async () => {
@@ -231,12 +247,13 @@ describe('SummaryController', () => {
           chunkDuration: 10,
           samplingFrame: 2,
           frameOverlap: 1,
-          multiFrame: 5 // Should be 3 (1 + 2)
-        }
+          multiFrame: 5, // Should be 3 (1 + 2)
+        },
       };
 
-      await expect(controller.startSummaryPipeline(reqBody))
-        .rejects.toThrow(BadRequestException);
+      await expect(controller.startSummaryPipeline(reqBody)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('should handle custom prompts', async () => {
@@ -246,8 +263,8 @@ describe('SummaryController', () => {
           framePrompt: 'Custom frame prompt',
           summaryMapPrompt: 'Custom map prompt',
           summaryReducePrompt: 'Custom reduce prompt',
-          summarySinglePrompt: 'Custom single prompt'
-        }
+          summarySinglePrompt: 'Custom single prompt',
+        },
       };
 
       const result = await controller.startSummaryPipeline(reqBody);
@@ -259,8 +276,8 @@ describe('SummaryController', () => {
       const reqBody = {
         ...basicReqBody,
         audio: {
-          audioModel: 'custom-audio-model'
-        }
+          audioModel: 'custom-audio-model',
+        },
       };
 
       const result = await controller.startSummaryPipeline(reqBody);
@@ -271,24 +288,27 @@ describe('SummaryController', () => {
     it('should throw TypeError when state creation returns null', async () => {
       stateService.create.mockResolvedValueOnce(null as any);
 
-      await expect(controller.startSummaryPipeline(basicReqBody))
-        .rejects.toThrow(TypeError);
+      await expect(
+        controller.startSummaryPipeline(basicReqBody),
+      ).rejects.toThrow(TypeError);
     });
 
     it('should throw InternalServerErrorException when no video provided', async () => {
       const reqBody = { ...basicReqBody, videoId: '' };
       // videoService.getVideo won't be called since videoId is falsy
 
-      await expect(controller.startSummaryPipeline(reqBody))
-        .rejects.toThrow(InternalServerErrorException);
+      await expect(controller.startSummaryPipeline(reqBody)).rejects.toThrow(
+        InternalServerErrorException,
+      );
     });
 
     it('should throw NotFoundException when video not found', async () => {
       const reqBody = { ...basicReqBody, videoId: 'non-existent-video' };
       videoService.getVideo.mockResolvedValueOnce(null);
 
-      await expect(controller.startSummaryPipeline(reqBody))
-        .rejects.toThrow(NotFoundException);
+      await expect(controller.startSummaryPipeline(reqBody)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
@@ -306,16 +326,20 @@ describe('SummaryController', () => {
       stateService.exists.mockReturnValueOnce(false);
       const stateId = 'non-existent-state';
 
-      await expect(controller.deleteSummaryById({ stateId }))
-        .rejects.toThrow(NotFoundException);
+      await expect(controller.deleteSummaryById({ stateId })).rejects.toThrow(
+        NotFoundException,
+      );
     });
 
     it('should handle removal service errors', async () => {
-      summaryService.removeSummary.mockRejectedValueOnce(new Error('Removal failed'));
+      summaryService.removeSummary.mockRejectedValueOnce(
+        new Error('Removal failed'),
+      );
       const stateId = 'test-state-123';
 
-      await expect(controller.deleteSummaryById({ stateId }))
-        .rejects.toThrow('Removal failed');
+      await expect(controller.deleteSummaryById({ stateId })).rejects.toThrow(
+        'Removal failed',
+      );
     });
   });
 
@@ -328,19 +352,23 @@ describe('SummaryController', () => {
     });
 
     it('should handle service errors gracefully', async () => {
-      videoService.getVideo.mockRejectedValueOnce(new Error('Video service error'));
+      videoService.getVideo.mockRejectedValueOnce(
+        new Error('Video service error'),
+      );
 
-      await expect(controller.startSummaryPipeline({
-        title: 'Test',
-        videoId: 'test',
-        sampling: { 
-          chunkDuration: 10,
-          samplingFrame: 1,
-          frameOverlap: 1,
-          multiFrame: 2
-        },
-        evam: { evamPipeline: EVAMPipelines.OBJECT_DETECTION }
-      })).rejects.toThrow('Video service error');
+      await expect(
+        controller.startSummaryPipeline({
+          title: 'Test',
+          videoId: 'test',
+          sampling: {
+            chunkDuration: 10,
+            samplingFrame: 1,
+            frameOverlap: 1,
+            multiFrame: 2,
+          },
+          evam: { evamPipeline: EVAMPipelines.OBJECT_DETECTION },
+        }),
+      ).rejects.toThrow('Video service error');
     });
   });
 });

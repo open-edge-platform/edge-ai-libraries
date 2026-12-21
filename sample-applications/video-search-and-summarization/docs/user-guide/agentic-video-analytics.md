@@ -492,6 +492,13 @@ A long video can take longer than the tool's wait budget. In that case, the
 result contains `completed=false`. The agent gets the remaining part later
 with `vss_get_video_summary_timeline`.
 
+To double-check a moment in the timeline, ask for it, for example *"Check the
+caption at 0:05 again: is the dog on a leash?"*. The agent calls
+`vss_verify_summary_segments` for that time, with your question as `prompt`.
+VSS asks the VLM again about the frames of that segment, and the agent
+compares the new answer with the original caption. The summary is not
+changed.
+
 If the video is not in VSS, upload it first as described in
 [Step 2](#step-2-add-footage). An agent that has a shell can upload it for you.
 

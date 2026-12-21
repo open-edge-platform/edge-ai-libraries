@@ -76,6 +76,8 @@ export interface PipelineDTOBase {
 
 export interface ChunkingFailedEvent extends PipelineDTOBase {
   reason: string;
+  /** HTTP status from the upstream service that caused the failure, if any. */
+  upstreamStatus?: number;
 }
 
 export interface PipelineUploadToDS extends PipelineDTOBase {

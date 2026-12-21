@@ -33,7 +33,13 @@ import { SettingsModule } from 'src/settings/settings.module';
     TagsDbService,
   ],
   controllers: [VideoController, TagsController],
-  exports: [AppConfigService, FeaturesService, VideoService, VideoDbService],
+  exports: [
+    AppConfigService,
+    FeaturesService,
+    VideoService,
+    VideoDbService,
+    VideoValidatorService,
+  ],
   imports: [
     LanguageModelModule,
     EvamModule,

@@ -138,6 +138,7 @@ Derived settings: `scripts/deploy.sh` works out these from other settings: `PM_V
 | `PM_QUEUE_POLICY` | `fair` | Caption scheduling across summaries: `fair` (round-robin) or `fifo` (oldest request first). |
 | `PM_INFERENCE_MAX_RETRIES` | `3` | Retries, with backoff, for a failed caption, summary, or ingestion start before it is marked failed. |
 | `PM_MULTI_FRAME_COUNT` | `12`; `6` when unset and the OVMS VLM is not on CPU | Multi-frame captioning count. |
+| `PM_VLM_VIDEO_MAX_FRAMES` | `32` | Most frames per chunk `POST /summary/video` sends to the VLM as one video (`samplingFrame` above it returns 400). Keep it at or below the VLM server's video frame limit (OVMS default 32). |
 | `PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY` | `true` in compose | Enables full-transcript summary injection by default. |
 | `PM_PRODUCE_FINAL_SUMMARY` | `true` | Whether Pipeline Manager produces final summary. |
 | `PM_PUBLIC_BASE_URL` | `http://$HOST_IP:$APP_HOST_PORT` (set by `scripts/deploy.sh`) | Externally reachable gateway URL used in links Pipeline Manager returns, such as `POST /search/images` `imageUrl`. If empty, it is derived from request `Host`/`X-Forwarded-*` headers. |

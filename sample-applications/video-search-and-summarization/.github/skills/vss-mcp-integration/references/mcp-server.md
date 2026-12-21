@@ -26,6 +26,22 @@ it hands to an agent is one it has reached itself.
 - **`vss_summarize_video` returns only the final summary**, in full; with
   `final_summary=false` it returns the full timeline instead.
   `vss_get_video_summary_timeline` always returns the timeline.
+- **`video_input=true` summarizes in one pass.** `vss_summarize_video` then
+  posts the video id to `POST /summary/video`, which uses the VLM's video
+  modality to send each chunk's frames as one short video (defaults 30 s chunks / 16 frames, plus
+  `frame_width`), then polls the same state. It always makes a final summary
+  and takes no `frame_overlap`; a VLM server without video input fails the run
+  with its own error.
+- **`vss_verify_summary_segments` cross-checks captions.** It posts to
+  `POST /summary/{stateId}/verify` for the newest completed run of `video_id`
+  (or `state_id`), which re-captions the segments overlapping `start_s`-`end_s`
+  (at most 10) from the frames that run stored in MinIO, and returns
+  `original_caption` next to `verification_caption`. Pass a timeline entry's
+  `start_s`/`end_s` to check exactly that segment. `mode="video"` sends the
+  frames as one short video, `"image"` as separate images; `prompt` replaces the
+  run's frame prompt. It runs synchronously (client timeout at least 600 s),
+  stores nothing, and Pipeline Manager errors (400/404, or the VLM server's
+  own 4xx) come back as tool errors with their message.
 - **Summaries use the VSS defaults.** `vss_summarize_video` sends
   `produceFinalSummary: true` and polls until `videoSummaryStatus` is
   `"complete"`, like the UI. Sampling defaults to 18 s chunks and 6 frames

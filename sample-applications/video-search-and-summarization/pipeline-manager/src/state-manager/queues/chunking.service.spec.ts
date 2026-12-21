@@ -64,6 +64,7 @@ describe('ChunkingService', () => {
     const vlmMock = {
       serviceReady: true,
       imageInference: jest.fn(),
+      videoInference: jest.fn(),
       getInferenceConfig: jest.fn().mockReturnValue({
         model: 'test-model',
         device: 'test-device',
@@ -661,6 +662,90 @@ describe('ChunkingService', () => {
         PipelineEvents.FRAME_CAPTION_COMPLETE,
         expect.anything(),
       );
+    });
+
+    describe('video input', () => {
+      const videoState = {
+        ...mockState,
+        systemConfig: { ...mockState.systemConfig, vlmInput: 'video' },
+      };
+      const rejected = (status: number, message: string) =>
+        Object.assign(new Error(`${status} ${message}`), { status });
+
+      beforeEach(() => {
+        stateService.fetch.mockReturnValue(videoState as any);
+      });
+
+      it('sends the window as one video request', () => {
+        vlmService.videoInference.mockReturnValue(new Promise(() => {}));
+        service.waiting = [job(mockStateId, mockFrameIds)];
+
+        service.checkProcessing();
+
+        expect(vlmService.videoInference).toHaveBeenCalledWith(
+          expect.any(String),
+          mockFrameIds.map(() => 'http://example.com/image.jpg'),
+        );
+        expect(vlmService.imageInference).not.toHaveBeenCalled();
+      });
+
+      it('fails the summary at once with the VLM error when it rejects the input', async () => {
+        vlmService.videoInference.mockRejectedValue(
+          rejected(400, 'Requested video FPS exceeds maximum decoded frame count'),
+        );
+        service.waiting = [job(mockStateId, mockFrameIds)];
+
+        service.checkProcessing();
+        await flush();
+
+        expect(service.waiting).toHaveLength(0);
+        expect(service.processing).toHaveLength(0);
+        expect(stateService.updateFrameSummary).toHaveBeenCalledWith(
+          mockStateId,
+          mockQueueKey,
+          StateActionStatus.ERROR,
+        );
+        expect(eventEmitter.emit).toHaveBeenCalledWith(
+          PipelineEvents.CHUNKING_FAILED,
+          {
+            stateId: mockStateId,
+            reason:
+              'VLM video inference failed (HTTP 400): Requested video FPS exceeds maximum decoded frame count',
+            upstreamStatus: 400,
+          },
+        );
+      });
+
+      it('retries server errors', async () => {
+        vlmService.videoInference.mockRejectedValue(rejected(503, 'busy'));
+        service.waiting = [job(mockStateId, mockFrameIds)];
+
+        service.checkProcessing();
+        await flush();
+
+        expect(service.waiting[0]?.attempts).toBe(1);
+        expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+          PipelineEvents.CHUNKING_FAILED,
+          expect.anything(),
+        );
+      });
+
+      it('fails the summary instead of skipping the chunk once retries run out', async () => {
+        vlmService.videoInference.mockRejectedValue(rejected(500, 'boom'));
+        service.waiting = [job(mockStateId, mockFrameIds, { attempts: 3 })];
+
+        service.checkProcessing();
+        await flush();
+
+        expect(eventEmitter.emit).toHaveBeenCalledWith(
+          PipelineEvents.CHUNKING_FAILED,
+          expect.objectContaining({ stateId: mockStateId, upstreamStatus: 500 }),
+        );
+        expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+          PipelineEvents.SUMMARY_TRIGGER,
+          expect.anything(),
+        );
+      });
     });
   });
 

@@ -1009,6 +1009,137 @@ paths:
       summary: Start a video summary pipeline
       tags:
         - Summary
+  /summary/video:
+    post:
+      operationId: SummaryController_summarizeVideo
+      summary: Summarize a video in one pass with a single API call
+      description: >-
+        One-pass summarization. Upload an MP4 (multipart field `video`) or pass
+        the `videoId` of an uploaded video, and get its summary back from this
+        one request, with no separate upload, `POST /summary` and polling
+        steps. It uses the video modality of the VLM: Pipeline Manager samples
+        `samplingFrame` frames from every `chunkDuration` seconds of video and
+        sends each chunk to the VLM in one request as a short video (an OpenAI
+        `video_url` frame array), which the model processes in one pass instead
+        of one image per frame. This is much faster. The audio transcript is
+        added to each chunk and the chunk descriptions are merged into a final
+        summary. With `wait=true` the summary is returned in the response;
+        either way the run is stored as a summary state, so it also appears in
+        `GET /summary/ui` and the UI. Requires a VLM server that accepts video
+        input (OpenVINO Model Server 2026.5 or later). Errors from the VLM
+        server are returned to the caller with their status and message.
+      parameters:
+        - name: wait
+          required: false
+          in: query
+          description: >-
+            `true` waits for the run to finish and returns the summary and
+            per-chunk segments (201), or 202 with `status: inProgress` when
+            `timeoutSeconds` passes first. `false` (default) returns 201
+            with `status: queued` at once; follow the run with
+            `GET /summary/{summaryPipelineId}`.
+          schema:
+            type: boolean
+            default: false
+        - name: timeoutSeconds
+          required: false
+          in: query
+          description: Seconds to wait when `wait=true` (1-3600). The run keeps going after a timeout.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 3600
+            default: 600
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VideoSummaryDTOSwagger'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VideoSummaryDTOSwagger'
+            example:
+              videoId: 3f2b6c1e-8a4d-4f0e-9c2a-5b7d1e9f0a12
+              chunkDuration: 5
+              samplingFrame: 8
+              frameWidth: 480
+      responses:
+        '201':
+          description: >-
+            Summary queued (`status: queued`), or with `wait=true` the
+            completed summary and its per-chunk segments.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoSummaryROSwagger'
+              examples:
+                queued:
+                  summary: wait=false
+                  value:
+                    summaryPipelineId: 7c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f
+                    videoId: 3f2b6c1e-8a4d-4f0e-9c2a-5b7d1e9f0a12
+                    status: queued
+                complete:
+                  summary: wait=true
+                  value:
+                    summaryPipelineId: 7c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f
+                    videoId: 3f2b6c1e-8a4d-4f0e-9c2a-5b7d1e9f0a12
+                    status: complete
+                    summary: A small dog walks along a city sidewalk on a leash ...
+                    segments:
+                      - startSeconds: 0
+                        endSeconds: 5
+                        summary: A dog walks toward the camera on a sidewalk ...
+                      - startSeconds: 5
+                        endSeconds: 10
+                        summary: The dog keeps walking past parked cars ...
+        '202':
+          description: >-
+            `wait=true` and `timeoutSeconds` passed before the run finished
+            (`status: inProgress`). Poll `GET /summary/{summaryPipelineId}`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoSummaryROSwagger'
+        '400':
+          description: >-
+            Invalid request (both or neither of `video` and `videoId`, an
+            out-of-range value, a summary prompt without `%data%`, an unknown
+            `audioModel` or `evamPipeline`), or
+            the VLM server rejected the video input. A VLM rejection keeps the
+            server's 4xx status and returns its message with
+            `summaryPipelineId`, `videoId` and `upstreamStatus`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoSummaryErrorSwagger'
+              example:
+                statusCode: 400
+                message: >-
+                  VLM video inference failed (HTTP 400): Requested video FPS
+                  exceeds maximum decoded frame count
+                summaryPipelineId: 7c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f
+                videoId: 3f2b6c1e-8a4d-4f0e-9c2a-5b7d1e9f0a12
+                upstreamStatus: 400
+        '404':
+          description: No video with this `videoId`, or the summary was deleted while waiting.
+        '422':
+          description: The uploaded file is not a streamable MP4 (the moov atom must come before mdat).
+        '502':
+          description: >-
+            With `wait=true`, the VLM or summary step failed without a 4xx
+            status from the VLM server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoSummaryErrorSwagger'
+        '503':
+          description: >-
+            `includeAudio` is true but no audio transcription model is
+            available. Send `includeAudio=false` to summarize without audio.
+      tags:
+        - Summary
   /summary/ui:
     get:
       operationId: SummaryController_getSummaryList
@@ -1061,6 +1192,82 @@ paths:
         '200':
           description: Get raw summary state data by ID
       summary: Get raw summary state by ID
+      tags:
+        - Summary
+  /summary/{stateId}/verify:
+    post:
+      operationId: SummaryController_verifySummary
+      summary: Cross-check segment captions of an existing summary
+      description: >-
+        Re-captions segments of an existing summary from the exact frames it
+        stored, and returns each new caption next to the stored one, so an
+        agent or reviewer can cross-check a chunk summary without running the
+        whole summary again. Segments are selected by time
+        (`startSeconds`/`endSeconds`, matching the segment times of the
+        summary). Mode `video` sends each segment's frames to the VLM as one
+        `video_url` frame array (video modality); mode `image` sends them as
+        separate images. The prompt, transcript and detected objects default
+        to what the summary run used. Runs synchronously, one VLM request per
+        segment, at most 10 segments per request. Nothing is stored and the
+        summary is not changed. VLM server errors are returned to the caller.
+      parameters:
+        - name: stateId
+          required: true
+          in: path
+          description: Summary state ID (summaryPipelineId)
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SummaryVerifyDTOSwagger'
+            examples:
+              range:
+                summary: Verify the segments between 5 s and 10 s as a video
+                value:
+                  startSeconds: 5
+                  endSeconds: 10
+              question:
+                summary: Ask a specific question about one segment, as images
+                value:
+                  startSeconds: 5
+                  endSeconds: 10
+                  mode: image
+                  framePrompt: Is there a dog on a leash? Answer yes or no, then explain briefly.
+                  includeTranscript: false
+      responses:
+        '201':
+          description: New and stored captions for each selected segment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryVerifyROSwagger'
+        '400':
+          description: >-
+            Invalid request (the body is not a JSON object, a value is out of
+            range or of the wrong type, `endSeconds` is before `startSeconds`,
+            an unknown `mode`, more than 10 segments selected, or a segment has
+            more frames than `VLM_VIDEO_MAX_FRAMES` in `video` mode), or the
+            VLM server rejected a segment. A VLM rejection keeps the server's
+            4xx status and returns its message with `upstreamStatus`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoSummaryErrorSwagger'
+        '404':
+          description: >-
+            No summary with this ID, the summary has no captioned segments
+            yet, or no captioned segment overlaps the range.
+        '502':
+          description: >-
+            The VLM server could not be reached, failed without a 4xx status,
+            or returned an empty caption.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoSummaryErrorSwagger'
       tags:
         - Summary
   /health:
@@ -1425,6 +1632,15 @@ components:
         samplingFrame:
           type: number
           description: Number of frames to sample per chunk
+        frameWidth:
+          type: number
+          minimum: 160
+          maximum: 800
+          default: 480
+          description: >-
+            Width in pixels frames are scaled to before inference, keeping the
+            aspect ratio. Larger frames keep more detail but cost more VLM
+            time.
         frameOverlap:
           type: number
           description: >-
@@ -1542,6 +1758,272 @@ components:
           description: ID of the created summary pipeline state
       required:
         - summaryPipelineId
+    VideoSummaryDTOSwagger:
+      type: object
+      description: >-
+        Send as multipart/form-data with a `video` file, or as JSON with a
+        `videoId`. Omitted prompts fall back to the saved settings
+        (`/app/settings`), then to the deployment defaults.
+      properties:
+        video:
+          type: string
+          format: binary
+          description: >-
+            MP4 file to upload and summarize in this one call. It must be
+            streamable (moov atom before mdat). Send either this or `videoId`.
+        videoId:
+          type: string
+          description: ID of a video already uploaded with `POST /videos`. Send either this or `video`.
+        name:
+          type: string
+          maxLength: 255
+          description: Name for the uploaded video in the video library. Defaults to the file name. Metadata only.
+        tags:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: string
+          description: >-
+            Tags for the uploaded video, used to filter the library and search.
+            Send them comma-separated, as a repeated `tags` field, or as a JSON
+            array; each tag at most 255 characters. Metadata only.
+        title:
+          type: string
+          maxLength: 255
+          description: Title shown for the summary in the summary list. Defaults to the video name. Metadata only.
+        chunkDuration:
+          type: integer
+          minimum: 2
+          maximum: 60
+          default: 30
+          description: >-
+            Seconds of video per chunk. Each chunk is one VLM request and one
+            segment in the response, so this sets the time resolution of the
+            result: shorter chunks give finer-grained segments and catch brief
+            events, but mean more VLM requests and a longer run.
+        samplingFrame:
+          type: integer
+          minimum: 1
+          maximum: 64
+          default: 16
+          description: >-
+            Frames sampled evenly from each chunk and sent to the VLM as one
+            video. More frames capture more motion and short actions within a
+            chunk, but add tokens and latency per request. Values above
+            `VLM_VIDEO_MAX_FRAMES` (default 32) return 400; the VLM server can
+            also reject values above its own video frame limit, and some VLMs
+            need at least 2 frames per video.
+        frameWidth:
+          type: integer
+          minimum: 160
+          maximum: 800
+          default: 480
+          description: >-
+            Width in pixels each frame is scaled to before inference, keeping
+            the aspect ratio. Resolution is the main cost driver: larger frames
+            keep fine detail such as text and small objects, smaller frames
+            are much faster.
+        evamPipeline:
+          type: string
+          enum:
+            - object_detection
+            - video_ingestion
+          default: video_ingestion
+          description: >-
+            Frame ingestion pipeline. `video_ingestion` only samples frames;
+            `object_detection` also runs a detector and adds the detected
+            object labels to each chunk prompt, which grounds the descriptions
+            in what was detected at some extra ingestion time.
+        framePrompt:
+          type: string
+          maxLength: 20000
+          description: Prompt the VLM answers for each chunk; steers what the segment descriptions focus on.
+        summaryMapPrompt:
+          type: string
+          maxLength: 20000
+          description: >-
+            Prompt that condenses groups of chunk descriptions when there are
+            too many to summarize at once. Must contain `%data%`, where the
+            descriptions are inserted; otherwise 400.
+        summaryReducePrompt:
+          type: string
+          maxLength: 20000
+          description: >-
+            Prompt that merges the condensed groups into the final summary.
+            Must contain `%data%`, where the condensed groups are inserted;
+            otherwise 400.
+        summarySinglePrompt:
+          type: string
+          maxLength: 20000
+          description: >-
+            Prompt that turns all chunk descriptions into the final summary in
+            one step when they fit; sets the style and focus of the final
+            summary. Must contain `%data%`, where the descriptions are
+            inserted; otherwise 400.
+        includeAudio:
+          type: boolean
+          default: true
+          description: >-
+            Transcribe the audio track and add the matching transcript to each
+            chunk prompt, so speech and narration shape the summary. Adds
+            transcription time. Returns 503 when no audio model is available;
+            send `false` for silent videos or to skip it.
+        audioModel:
+          type: string
+          description: Transcription model; larger models are more accurate but slower. Defaults to the audio service default model.
+        useFullTranscriptSummary:
+          type: boolean
+          description: >-
+            Also summarize the whole transcript and merge it into the final
+            summary. Useful for speech-heavy videos such as talks; adds one
+            more LLM request.
+    VideoSummarySegmentSwagger:
+      type: object
+      properties:
+        startSeconds:
+          type: number
+        endSeconds:
+          type: number
+        summary:
+          type: string
+          description: VLM description of this chunk
+      required:
+        - startSeconds
+        - endSeconds
+        - summary
+    VideoSummaryROSwagger:
+      type: object
+      properties:
+        summaryPipelineId:
+          type: string
+          description: Summary state ID; follow it with `GET /summary/{id}`
+        videoId:
+          type: string
+        status:
+          type: string
+          enum:
+            - queued
+            - inProgress
+            - complete
+        summary:
+          type: string
+          description: Final summary, when complete
+        segments:
+          type: array
+          description: Per-chunk descriptions in time order, when complete
+          items:
+            $ref: '#/components/schemas/VideoSummarySegmentSwagger'
+      required:
+        - summaryPipelineId
+        - videoId
+        - status
+    VideoSummaryErrorSwagger:
+      type: object
+      properties:
+        statusCode:
+          type: integer
+        message:
+          type: string
+          description: The failure, including the VLM server's status and message
+        summaryPipelineId:
+          type: string
+        videoId:
+          type: string
+        upstreamStatus:
+          type: integer
+          description: HTTP status returned by the VLM server, when it rejected the request
+    SummaryVerifyDTOSwagger:
+      type: object
+      properties:
+        startSeconds:
+          type: number
+          minimum: 0
+          default: 0
+          description: >-
+            Start of the time range to verify, in seconds. Every captioned
+            segment that overlaps the range is re-captioned; a segment that
+            only touches an end of it is not. When `startSeconds` equals
+            `endSeconds`, the segment containing that instant is used.
+        endSeconds:
+          type: number
+          minimum: 0
+          description: >-
+            End of the time range, in seconds; at least `startSeconds`.
+            Defaults to the end of the video. At most 10 segments can be
+            verified per request.
+        mode:
+          type: string
+          enum:
+            - video
+            - image
+          default: video
+          description: >-
+            How the stored frames are sent to the VLM. `video` sends each
+            segment's frames as one `video_url` frame array (video modality),
+            `image` sends them as separate images.
+        framePrompt:
+          type: string
+          maxLength: 20000
+          description: >-
+            Prompt the VLM answers for each segment. Defaults to the frame
+            prompt the summary was made with, so the captions are directly
+            comparable; an empty value also uses it.
+        includeTranscript:
+          type: boolean
+          default: true
+          description: Add the segment's audio transcript to the prompt, as the summary run did.
+        includeDetectedObjects:
+          type: boolean
+          default: true
+          description: Add the segment's detected object labels to the prompt, as the summary run did.
+    SummaryVerifySegmentSwagger:
+      type: object
+      properties:
+        startSeconds:
+          type: number
+          description: Start of the segment, in seconds
+        endSeconds:
+          type: number
+          description: End of the segment, in seconds
+        frameCount:
+          type: integer
+          description: Stored frames sent to the VLM
+        originalSummary:
+          type: string
+          description: Caption stored in the summary
+        verificationSummary:
+          type: string
+          description: New caption from the same frames
+        inferenceSeconds:
+          type: number
+          description: Time the VLM took for this segment
+    SummaryVerifyROSwagger:
+      type: object
+      properties:
+        summaryPipelineId:
+          type: string
+        videoId:
+          type: string
+        mode:
+          type: string
+          enum:
+            - video
+            - image
+          description: Mode used for verification
+        originalMode:
+          type: string
+          enum:
+            - video
+            - image
+          description: Mode the summary was made with
+        model:
+          type: string
+          description: VLM that produced the new captions
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SummaryVerifySegmentSwagger'
     LiveStreamCreateDto:
       type: object
       properties:

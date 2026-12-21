@@ -60,7 +60,7 @@ In the VSS stack, `docker/compose.mcp.yaml` starts it only after
 | `vss_get_deployment_info`, `vss_list_videos`, `vss_list_tags`, `vss_resolve_video` | — |
 | `vss_index_video`, `vss_search_video`, `vss_get_search`, `vss_list_searches`, `vss_watch_search`, `vss_stop_watch`, `vss_get_media_frame` | search |
 | `vss_list_streams`, `vss_get_stream`, `vss_add_stream`, `vss_update_stream`, `vss_remove_stream` | live (search + `imageSearchEnabled`) |
-| `vss_summarize_video`, `vss_get_video_summary_timeline` | summary |
+| `vss_summarize_video`, `vss_get_video_summary_timeline`, `vss_verify_summary_segments` | summary |
 
 `vss_watch_search` is the live tracker. It takes an existing search's
 `query_id` (from `vss_search_video`, whose `from_hit` searches by a hit's crop,

@@ -229,6 +229,9 @@ export default () => ({
       modelsAPI: process.env.VLM_MODEL_API ?? 'v1/config',
       multiFrame: process.env.MULTI_FRAME_COUNT ?? 12, // process.env.MULTI_FRAME_COUNT ?? 5,
       frameOverlap: 0, // process.env.FRAME_OVERFLAP ?? 0,
+      // Frames per video_url request in POST /summary/video. Keep at or below
+      // the VLM server's limit (OVMS video_max_frames, default 32).
+      videoMaxFrames: positiveIntEnv('VLM_VIDEO_MAX_FRAMES', 32),
       defaults: {
         temperature: null,
         topP: null,

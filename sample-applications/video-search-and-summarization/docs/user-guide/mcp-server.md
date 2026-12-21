@@ -94,8 +94,9 @@ the feature set behind the decision. **live** means search with a frame-embeddin
 | `vss_add_stream` | live | Add one or more RTSP cameras |
 | `vss_update_stream` | live | Pause, resume or retune a camera |
 | `vss_remove_stream` | live | Stop and deregister cameras; recorded footage and embeddings are kept |
-| `vss_summarize_video` | summary | Summarize a video and return only its final summary, in full (`final_summary=false` returns the timeline instead) |
+| `vss_summarize_video` | summary | Summarize a video and return only its final summary, in full (`final_summary=false` returns the timeline instead). `video_input=true` summarizes it in one pass with [`POST /summary/video`](./api-reference.md#summarizing-a-video-in-one-call), using the VLM's video modality to send each chunk as one short video |
 | `vss_get_video_summary_timeline` | summary | Full timeline (and final summary, if produced) of an already-summarized video |
+| `vss_verify_summary_segments` | summary | Cross-check segment captions of an already-summarized video: ask the VLM again about the segments in a time range, from the frames the run stored, with [`POST /summary/{stateId}/verify`](./api-reference.md#cross-checking-summary-segments). Returns each new caption next to the stored one; the summary is not changed |
 
 ## Video Upload
 

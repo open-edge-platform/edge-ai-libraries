@@ -125,6 +125,27 @@ class Timeline(_SummaryRun):
     timeline: list[TimelineEntry]
 
 
+class VerifiedSegment(TypedDict):
+    start_s: float
+    end_s: float
+    frame_count: int
+    original_caption: str
+    verification_caption: str
+    inference_s: float
+
+
+class SummaryVerification(TypedDict):
+    """Stored captions of a summary run next to new captions of the same
+    stored frames, ordered by start time."""
+
+    state_id: str
+    video_id: str
+    mode: str
+    original_mode: str
+    model: str
+    segments: list[VerifiedSegment]
+
+
 class FrameLocator(TypedDict):
     """Where the hit's peak-scoring frame is; pass these fields unchanged to
     vss_get_media_frame. crop_bbox is present when the match was a detected

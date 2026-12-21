@@ -16,6 +16,10 @@ from fastmcp.exceptions import ToolError
 
 logger = logging.getLogger(__name__)
 
+#: Seconds a summary verification may take: up to 10 segments, one VLM
+#: request each.
+VERIFY_TIMEOUT = 600.0
+
 
 def _ms(started: float) -> float:
     return (time.perf_counter() - started) * 1000
@@ -143,7 +147,7 @@ class VssClient:
         except httpx.TimeoutException as exc:
             logger.info("VSS %s %s timed out after %.0f ms", method, path, _ms(started))
             raise VssError(
-                f"VSS did not respond within {self._timeout:.0f}s for "
+                f"VSS did not respond within {kwargs.get('timeout', self._timeout):.0f}s for "
                 f"{method} {path}. The service may be busy loading a model."
             ) from exc
         except httpx.RequestError as exc:
@@ -254,6 +258,27 @@ class VssClient:
 
         payload = await self._request("POST", "/summary", json=body)
         return payload["summaryPipelineId"]
+
+    async def create_video_summary(self, body: dict[str, Any]) -> str:
+        """Start a summary that sends each chunk to the VLM as one video
+        (``POST /summary/video``) and return its state id."""
+
+        payload = await self._request("POST", "/summary/video", json=body)
+        return payload["summaryPipelineId"]
+
+    async def verify_summary(
+        self, state_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Re-caption segments of a summary from its stored frames
+        (``POST /summary/{id}/verify``). Synchronous, one VLM request per
+        segment, so it gets a longer timeout than other calls."""
+
+        return await self._request(
+            "POST",
+            f"/summary/{_id(state_id)}/verify",
+            json=body,
+            timeout=max(self._timeout, VERIFY_TIMEOUT),
+        )
 
     async def get_ui_state(self, state_id: str) -> dict[str, Any] | None:
         """Return the pipeline state for ``state_id``, or ``None`` if unknown."""

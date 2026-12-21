@@ -29,6 +29,22 @@ import {
   requestOrder,
   retryDelayMs,
 } from './queue-order';
+import { VlmInputMode } from 'src/video-upload/models/upload.model';
+
+/** HTTP status of a failed VLM call, when the backend answered at all. */
+export function vlmErrorStatus(error: unknown): number | undefined {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === 'number' ? status : undefined;
+}
+
+/** Client errors other than timeouts and rate limits will fail again on retry. */
+export function isRetryableVlmError(error: unknown): boolean {
+  const status = vlmErrorStatus(error);
+  if (status === undefined) {
+    return true;
+  }
+  return status >= 500 || status === 408 || status === 409 || status === 429;
+}
 
 export interface CaptionJob extends FrameQueueItem {
   order: number;
@@ -323,14 +339,15 @@ export class ChunkingService {
 
     console.log('Prompting for:', job.queueKey, prompt);
 
-    // imageInference takes its VLM slot synchronously, before its first
-    // await, so the dispatch loop sees the updated count.
-    this.$vlm
-      .imageInference(
-        prompt,
-        queryData.map((el) => el.imageUrl),
-      )
-      .then(
+    const videoInput = state.systemConfig.vlmInput === VlmInputMode.VIDEO;
+    const frameUrls = queryData.map((el) => el.imageUrl);
+
+    // Inference takes its VLM slot synchronously, before its first await,
+    // so the dispatch loop sees the updated count.
+    (videoInput
+      ? this.$vlm.videoInference(prompt, frameUrls)
+      : this.$vlm.imageInference(prompt, frameUrls)
+    ).then(
         (res: string | null) => {
           if (!this.processing.includes(job)) {
             return;
@@ -349,9 +366,40 @@ export class ChunkingService {
             err instanceof Error ? err.stack : String(err),
             ChunkingService.name,
           );
+          if (videoInput && !isRetryableVlmError(err)) {
+            this.failVideoInput(job, err);
+            return;
+          }
           this.retryOrFail(job, err);
         },
       );
+  }
+
+  /**
+   * Video input sends whole chunks, so a lost chunk would leave a gap in the
+   * summary. Fail the request instead and keep the VLM server's own error
+   * text so API clients see why it was rejected.
+   */
+  private failVideoInput(job: CaptionJob, error: unknown) {
+    const { stateId, queueKey } = job;
+    this.removeProcessing(stateId, queueKey);
+
+    const state = this.$state.fetch(stateId);
+    if (!state || isIngestionFailed(state)) {
+      return;
+    }
+
+    const status = vlmErrorStatus(error);
+    const message = (error instanceof Error ? error.message : String(error))
+      .replace(/^\d{3}\s+/, '')
+      .trim();
+
+    this.$state.updateFrameSummary(stateId, queueKey, StateActionStatus.ERROR);
+    this.$emitter.emit(PipelineEvents.CHUNKING_FAILED, {
+      stateId,
+      reason: `VLM video inference failed${status ? ` (HTTP ${status})` : ''}: ${message || 'unknown error'}`,
+      upstreamStatus: status,
+    } satisfies ChunkingFailedEvent);
   }
 
   private removeProcessing(stateId: string, queueKey: string) {
@@ -383,6 +431,10 @@ export class ChunkingService {
         undefined,
         ChunkingService.name,
       );
+      if (state.systemConfig.vlmInput === VlmInputMode.VIDEO) {
+        this.failVideoInput(job, reason);
+        return;
+      }
       this.$state.updateFrameSummary(stateId, queueKey, StateActionStatus.ERROR);
       this.maybeTriggerSummary(stateId);
       return;

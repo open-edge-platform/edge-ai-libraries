@@ -20,7 +20,10 @@ import {
   PipelineEvents,
 } from 'src/events/Pipeline.events';
 import { ModelInfo } from 'src/state-manager/models/state.model';
-import { SummaryPipelineSampling } from 'src/summary/models/summary-pipeline.model';
+import {
+  FRAME_WIDTH_DEFAULT,
+  SummaryPipelineSampling,
+} from 'src/summary/models/summary-pipeline.model';
 
 // At the 5 s status tick this is about one minute of EVAM being unreachable.
 const MAX_STATUS_FAILURES = 12;
@@ -267,7 +270,7 @@ export class EvamService {
         },
         frame: userInputs.samplingFrame,
         chunk_duration: userInputs.chunkDuration,
-        frame_width: 480,
+        frame_width: userInputs.frameWidth ?? FRAME_WIDTH_DEFAULT,
       },
     };
 
