@@ -57,19 +57,6 @@ Failed recordings always expire so `error_detail` stays available before cleanup
 - If `RetentionDays` is more than `0`, failed recordings expire after `RetentionDays` days.
 - If `RetentionDays` is `0`, failed recordings expire after 7 days.
 
-## Check cleanup status
-
-`GET /v1/status` shows the cleanup status in the `cleanup` object:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `enabled` | boolean | `true` when cleanup has a schedule. `false` when cleanup is off. |
-| `next_run` | date-time or `null` | The next run time in UTC. `null` when cleanup is off or stopped. The log shows why cleanup stopped. |
-| `last_run` | date-time or `null` | The start time of the last completed run in UTC. `null` before the first run ends, or when cleanup is off. |
-| `last_bytes_freed` | integer or `null` | The bytes of storage that the last completed run made free. `null` before the first run ends, or when cleanup is off. |
-
-For an example response, see [Service status](./api-reference.md#service-status).
-
 ## When storage is full
 
 Requests return `507` (`storage_full`) when recordings, frames, and clips use all of `RecordingStorageSize`. Stream Manager does not delete recordings to make space.

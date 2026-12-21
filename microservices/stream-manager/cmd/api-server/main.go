@@ -82,7 +82,7 @@ func run() (errResult error) {
 	defer func() { errResult = errors.Join(errResult, cleaner.Close()) }()
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           api.NewRouter(buffers, recordings, retrievals, cleaner, Version, BuildNumber, BuildDate),
+		Handler:           api.NewRouter(buffers, recordings, retrievals, Version, BuildNumber, BuildDate),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,

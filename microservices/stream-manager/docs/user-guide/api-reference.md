@@ -207,18 +207,7 @@ Returned by `DELETE /streams/{stream-id}` and `DELETE /records/{recording-id}`.
 
 `GET /status`
 
-Returns service health, build details, and cleanup status.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `status` | string | Service health status (`ok`). |
-| `version` | string | Build version. |
-| `build_number` | string | Build number. |
-| `build_date` | string | Build timestamp. |
-| `cleanup.enabled` | boolean | `true` when cleanup has a schedule, `false` when off. |
-| `cleanup.next_run` | string (date-time), nullable | Next run time in UTC, or `null` when off or stopped. |
-| `cleanup.last_run` | string (date-time), nullable | Start time of the last finished run in UTC, or `null` before the first run finishes or when off. |
-| `cleanup.last_bytes_freed` | integer, nullable | Storage freed (in bytes) by the last finished run, or `null` before the first run finishes or when off. |
+Reports service status and the running build's version, build number, and build date.
 
 ```bash
 curl -i http://localhost:8080/v1/status
@@ -232,13 +221,7 @@ Content-Type: application/json
   "status": "ok",
   "version": "v0.1.0",
   "build_number": "42",
-  "build_date": "2026-09-16T00:00:00+0000",
-  "cleanup": {
-    "enabled": true,
-    "next_run": "2026-09-17T03:00:00Z",
-    "last_run": "2026-09-16T03:00:00Z",
-    "last_bytes_freed": 10485760
-  }
+  "build_date": "2026-09-16T00:00:00+0000"
 }
 ```
 

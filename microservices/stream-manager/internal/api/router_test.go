@@ -79,7 +79,7 @@ func TestStreamRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := api.NewRouter(service, recordings, retrievals, nil, "v0.0.1-test", "NA", "NA")
+	router := api.NewRouter(service, recordings, retrievals, "v0.0.1-test", "NA", "NA")
 	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		recorder := httptest.NewRecorder()
@@ -227,18 +227,10 @@ func TestStreamRoutes(t *testing.T) {
 		Version     string `json:"version"`
 		BuildNumber string `json:"build_number"`
 		BuildDate   string `json:"build_date"`
-		Cleanup     struct {
-			Enabled        bool       `json:"enabled"`
-			NextRun        *time.Time `json:"next_run"`
-			LastRun        *time.Time `json:"last_run"`
-			LastBytesFreed *int64     `json:"last_bytes_freed"`
-		} `json:"cleanup"`
 	}
 	if err := json.Unmarshal(status.Body.Bytes(), &statusResult); err != nil ||
 		statusResult.Status != "ok" || statusResult.Version != "v0.0.1-test" ||
-		statusResult.BuildNumber != "NA" || statusResult.BuildDate != "NA" ||
-		statusResult.Cleanup.Enabled || statusResult.Cleanup.NextRun != nil ||
-		statusResult.Cleanup.LastRun != nil || statusResult.Cleanup.LastBytesFreed != nil {
+		statusResult.BuildNumber != "NA" || statusResult.BuildDate != "NA" {
 		t.Fatalf("unexpected status response: %s %v", status.Body, err)
 	}
 	ctx := t.Context()
@@ -316,37 +308,7 @@ func TestScheduledCleanupViaRouter(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = cleaner.Close() }()
-		router := api.NewRouter(nil, recordings, retrievals, cleaner, "v0.0.1-test", "NA", "NA")
-
-		type statusPayload struct {
-			Cleanup struct {
-				Enabled        bool       `json:"enabled"`
-				NextRun        *time.Time `json:"next_run"`
-				LastRun        *time.Time `json:"last_run"`
-				LastBytesFreed *int64     `json:"last_bytes_freed"`
-			} `json:"cleanup"`
-		}
-		readStatus := func() statusPayload {
-			t.Helper()
-			rr := httptest.NewRecorder()
-			router.ServeHTTP(rr, httptest.NewRequest("GET", "/v1/status", nil))
-			if rr.Code != http.StatusOK {
-				t.Fatalf("GET /v1/status = %d: %s", rr.Code, rr.Body)
-			}
-			var payload statusPayload
-			if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
-				t.Fatal(err)
-			}
-			return payload
-		}
-
-		beforeRun := readStatus()
-		wantNext := time.Date(2026, 6, 1, 3, 0, 0, 0, time.UTC)
-		if !beforeRun.Cleanup.Enabled || beforeRun.Cleanup.NextRun == nil ||
-			!beforeRun.Cleanup.NextRun.Equal(wantNext) ||
-			beforeRun.Cleanup.LastRun != nil || beforeRun.Cleanup.LastBytesFreed != nil {
-			t.Fatalf("unexpected status before first cleanup run: %+v", beforeRun)
-		}
+		router := api.NewRouter(nil, recordings, retrievals, "v0.0.1-test", "NA", "NA")
 
 		ctx := t.Context()
 		id := uuid.NewString()
@@ -386,16 +348,6 @@ func TestScheduledCleanupViaRouter(t *testing.T) {
 
 		time.Sleep(3 * time.Hour)
 		synctest.Wait()
-
-		afterRun := readStatus()
-		wantFreed := int64(len("source") + len("derived"))
-		wantAfterNext := time.Date(2026, 6, 2, 3, 0, 0, 0, time.UTC)
-		if !afterRun.Cleanup.Enabled || afterRun.Cleanup.LastRun == nil ||
-			!afterRun.Cleanup.LastRun.Equal(wantNext) ||
-			afterRun.Cleanup.LastBytesFreed == nil || *afterRun.Cleanup.LastBytesFreed != wantFreed ||
-			afterRun.Cleanup.NextRun == nil || !afterRun.Cleanup.NextRun.Equal(wantAfterNext) {
-			t.Fatalf("unexpected status after cleanup run: %+v", afterRun)
-		}
 
 		for _, tc := range []struct {
 			method, path string
