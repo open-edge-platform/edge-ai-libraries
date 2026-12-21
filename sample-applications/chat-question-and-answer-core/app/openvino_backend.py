@@ -11,7 +11,7 @@ from transformers import AutoConfig, AutoTokenizer, PretrainedConfig
 from openvino_tokenizers import convert_tokenizer
 from langchain_community.embeddings import OpenVINOBgeEmbeddings
 from langchain_community.document_compressors.openvino_rerank import OpenVINOReranker
-from langchain_huggingface import HuggingFacePipeline
+from .huggingface_metrics import HuggingFacePipeline
 from .openvino_xpu import GenAILLM, LockedModel, make_static
 import os
 import openvino as ov

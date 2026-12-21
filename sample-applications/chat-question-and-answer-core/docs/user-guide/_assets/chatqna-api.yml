@@ -29,6 +29,30 @@ paths:
               summary: Curl example
               value: |
                 curl -X GET "http://<HOST_IP>:8102/v1/chatqna/health"
+  /metrics:
+    get:
+      tags:
+        - Metrics API
+      summary: Get Prometheus metrics
+      description: >-
+        Prometheus text exposition. The /chat series (chatqna_ttft_seconds,
+        chatqna_queue_wait_seconds, chatqna_decode_tokens_per_second, chatqna_request_seconds,
+        chatqna_requests_total, chatqna_requests_in_flight, retrieval, rerank and token series)
+        are labelled with model, device and precision. Operation, stage and native generation
+        series (chatqna_operation_seconds, chatqna_stage_seconds, chatqna_native_*, ...) cover
+        /chat and /documents; see the API reference for labels and populations.
+      responses:
+        '200':
+          description: Metrics in the Prometheus text format
+          content:
+            text/plain:
+              schema:
+                type: string
+          examples:
+            curl:
+              summary: Curl example
+              value: |
+                curl -X GET "http://<HOST_IP>:8102/v1/chatqna/metrics"
   /documents:
     get:
       tags:

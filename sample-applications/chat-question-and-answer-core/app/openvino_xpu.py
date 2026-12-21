@@ -24,6 +24,7 @@ from langchain_core.outputs import GenerationChunk
 from pydantic import PrivateAttr
 
 from .logger import logger
+from .metrics import generation_stats
 
 
 class NpuLock:
@@ -253,10 +254,14 @@ class GenAILLM(LLM):
         on_text: Optional[Callable[[str], None]] = None,
         cancel: Optional[threading.Event] = None,
         max_new_tokens: Optional[int] = None,
+        stats: Optional[Any] = None,
     ) -> str:
         """
         Generates text for a rendered prompt, calling `on_text` for each decoded chunk.
-        Generation stops at the next token once `cancel` is set.
+        Generation stops at the next token once `cancel` is set. With `stats` (an
+        `app.metrics.GenerationStats`), the wait for the LLM lock is observed as queue wait,
+        the call is timed from the moment the LLM is free, and TTFT and token counts are
+        taken from the OpenVINO GenAI perf metrics.
 
         Returns:
             str: The generated text.
@@ -279,6 +284,8 @@ class GenAILLM(LLM):
         parts: List[str] = []
 
         def streamer(text: str):
+            if stats is not None and stats.request_kpis and text:
+                stats.step(engine=True)
             parts.append(text)
             if on_text is not None:
                 on_text(text)
@@ -286,15 +293,33 @@ class GenAILLM(LLM):
                 return openvino_genai.StreamingStatus.CANCEL
             return openvino_genai.StreamingStatus.RUNNING
 
+        queued = time.perf_counter()
         with self._lock:
             if cancel is not None and cancel.is_set():
                 return ""
-            self.ov_pipe.generate(prompt, generation_config, streamer)
+            if stats is not None and stats.request_kpis:
+                stats.queue_acquired(queued)
+                stats.start(engine=True)
+            native = stats.native if stats is not None else None
+            if native is None:
+                result = self.ov_pipe.generate(prompt, generation_config, streamer)
+            else:
+                with native.attempt() as attempt:
+                    result = self.ov_pipe.generate(prompt, generation_config, streamer)
+                    if cancel is not None and cancel.is_set():
+                        attempt.outcome = "cancelled"
 
+        record_native = native is not None and attempt.outcome == "ok"
+        if stats is not None and (stats.request_kpis or record_native):
+            try:
+                perf = getattr(result, "perf_metrics", None)
+            except Exception:
+                perf = None
+            stats.from_perf_metrics(perf, record_native=record_native)
         return "".join(parts)
 
-    def generate_text(self, prompt: str, max_new_tokens: Optional[int] = None) -> str:
-        return self.stream_text(prompt, max_new_tokens=max_new_tokens)
+    def generate_text(self, prompt: str, max_new_tokens: Optional[int] = None, *, stats=None) -> str:
+        return self.stream_text(prompt, max_new_tokens=max_new_tokens, stats=stats)
 
     def _call(
         self,
@@ -305,7 +330,10 @@ class GenAILLM(LLM):
     ) -> str:
         if stop:
             raise ValueError("GenAILLM does not support stop sequences.")
-        return self.stream_text(prompt, on_text=run_manager.on_llm_new_token if run_manager else None)
+        return self.stream_text(
+            prompt, on_text=run_manager.on_llm_new_token if run_manager else None,
+            stats=generation_stats(run_manager),
+        )
 
     def _stream(
         self,
@@ -319,10 +347,11 @@ class GenAILLM(LLM):
         texts = TextQueue()
         cancel = threading.Event()
         errors: list = []
+        stats = generation_stats(run_manager)
 
         def work():
             try:
-                self.stream_text(prompt, on_text=texts.put, cancel=cancel)
+                self.stream_text(prompt, on_text=texts.put, cancel=cancel, stats=stats)
             except Exception as exc:
                 errors.append(exc)
             finally:

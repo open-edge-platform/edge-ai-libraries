@@ -48,11 +48,11 @@ class FakeAnswerChain:
         self.chunks = chunks
         self.inputs = []
 
-    def invoke(self, inputs):
+    def invoke(self, inputs, config=None):
         self.inputs.append(inputs)
         return "".join(self.chunks)
 
-    async def astream(self, inputs):
+    async def astream(self, inputs, config=None):
         self.inputs.append(inputs)
         for chunk in self.chunks:
             yield chunk
@@ -63,6 +63,10 @@ class FakeStreamer:
 
     def __init__(self, tokenizer, **kwargs):
         self.queue = queue.Queue()
+
+    def put(self, value):
+        # Token ids from generate(); FakePipeline sends the text through put_text().
+        pass
 
     def put_text(self, text):
         self.queue.put(text)
@@ -95,14 +99,19 @@ class FakePipeline:
     def __call__(self, prompt, streamer=None, stopping_criteria=None, **kwargs):
         self.prompts.append(prompt)
         if streamer is not None:
+            # Like generate(): the prompt ids first, then one put per decoding step.
+            streamer.put(np.arange(len(prompt.split())))
             tokens = self.tokens if self.tokens is not None else (f"t{i} " for i in range(1000))
             for token in tokens:
                 if stopping_criteria and any(c(None, None) for c in stopping_criteria):
                     break
+                streamer.put(np.array([self.produced]))
                 streamer.put_text(token)
                 self.produced += 1
                 if self.delay:
                     time.sleep(self.delay)
+            # generate() ends the streamer itself, before the pipeline postprocesses.
+            streamer.end()
         return [{"generated_text": self.generated_text}]
 
 
