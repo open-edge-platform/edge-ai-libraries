@@ -193,6 +193,9 @@ Row bench_opencl(const cv::Mat &src, int width, int height, int octaves,
     options.contrast_threshold = contrast;
     options.edge_limit = 10.0f;
     options.max_features = 0;
+    // Ladder Match uses match_last_self(); skip host descriptor materialization
+    // so extract timing matches the device-resident SYCL extract path.
+    options.materialize_descriptors = false;
 
     std::vector<sift_extractor::SiftFeature> features;
     for (int i = 0; i < warmup; ++i) {
@@ -258,7 +261,9 @@ Row bench_sycl(const cv::Mat &src, int width, int height, int octaves,
                 packed.size() * sizeof(float));
 
     SiftData data{};
-    InitSiftData(data, 32768, true, true);
+    // Device-only SiftData: ExtractSift skips host SiftPoint download; Match
+    // uses d_data. Aligns timed extract with OpenCL materialize_descriptors=false.
+    InitSiftData(data, 32768, false, true);
     float *scratch = AllocSiftTempMemory(width, height, octaves, false);
     if (!image.d_data || !data.d_data || !scratch)
       throw std::runtime_error("SYCL allocation failed");

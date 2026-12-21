@@ -1647,7 +1647,7 @@ struct OpenCLDoGExtrema::Impl {
   }
 
   std::vector<float> resident_descriptors(FeatureScratch &scratch, size_t point_count,
-      std::vector<OrientationSource> &sources) {
+      std::vector<OrientationSource> &sources, bool materialize_descriptors) {
     const size_t limit = static_cast<size_t>(std::numeric_limits<int>::max()) / 128;
     if (point_count > static_cast<size_t>(std::numeric_limits<int>::max()) / 36)
       throw std::overflow_error("Too many resident orientation points");
@@ -1730,14 +1730,21 @@ struct OpenCLDoGExtrema::Impl {
           continue; // grow and relaunch; skip host download of truncated buffers
         }
         sources.resize(total);
-        output.resize(static_cast<size_t>(total) * 128);
         if (total == 0) return output;
-        check_opencl(clEnqueueReadBuffer(queue, source_records, CL_FALSE, 0,
+        check_opencl(clEnqueueReadBuffer(queue, source_records,
+          materialize_descriptors ? CL_FALSE : CL_TRUE, 0,
           sources.size() * sizeof(OrientationSource), sources.data(), 0, nullptr, nullptr),
           "orientation source readback");
-        check_opencl(clEnqueueReadBuffer(queue, descriptors, CL_TRUE, 0,
-          output.size() * sizeof(float), output.data(), 0, nullptr, nullptr),
-          "resident descriptor readback");
+        if (materialize_descriptors) {
+          output.resize(static_cast<size_t>(total) * 128);
+          check_opencl(clEnqueueReadBuffer(queue, descriptors, CL_TRUE, 0,
+            output.size() * sizeof(float), output.data(), 0, nullptr, nullptr),
+            "resident descriptor readback");
+        } else {
+          // Keep descriptors on-device for match_last_self(); still wait for the
+          // descriptor kernel via the orientation-source read above.
+          output.clear();
+        }
         return output;
       }
       throw std::logic_error("Resident descriptor capacity retry failed");
@@ -2623,16 +2630,17 @@ std::vector<SiftFeature> OpenCLDoGExtrema::compute_descriptors_impl(
 std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     const std::vector<float> &image, int width, int height, int octave_count,
     int intervals, float base_sigma, float contrast_threshold, float edge_limit,
-    int max_features, bool assume_finite) {
+    int max_features, bool assume_finite, bool materialize_descriptors) {
   return extract_image(image.data(), image.size(), width, height, octave_count,
                        intervals, base_sigma, contrast_threshold, edge_limit,
-                       max_features, assume_finite);
+                       max_features, assume_finite, materialize_descriptors);
 }
 
 std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     const float *image, size_t image_floats, int width, int height,
     int octave_count, int intervals, float base_sigma, float contrast_threshold,
-    float edge_limit, int max_features, bool assume_finite) {
+    float edge_limit, int max_features, bool assume_finite,
+    bool materialize_descriptors) {
   if (octave_count <= 0 || octave_count > 30 || intervals <= 0 || intervals > 32 ||
       !std::isfinite(base_sigma) || base_sigma < 0.1f || base_sigma > 16.0f ||
       !std::isfinite(contrast_threshold) || contrast_threshold < 0.0f ||
@@ -2827,24 +2835,27 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
       36, levels.device_gaussian.front(), scratch, &layout, false);
     const auto descriptor_start = std::chrono::steady_clock::now();
     orientation_ms = std::chrono::duration<double, std::milli>(descriptor_start - orientation_start).count();
-    descriptors = impl_->resident_descriptors(*scratch, ordered_points.size(), orientation_sources);
+    descriptors = impl_->resident_descriptors(*scratch, ordered_points.size(),
+                                              orientation_sources, materialize_descriptors);
     scratch->resident_orientation_points = false;
     impl_->report_feature_profile("sift_packed_gradients");
     impl_->report_feature_profile("sift_orientations");
     impl_->report_feature_profile("sift_descriptors");
-    oriented.reserve(descriptors.size() / 128);
-    result.reserve(descriptors.size() / 128);
+    oriented.reserve(orientation_sources.size());
+    result.reserve(orientation_sources.size());
     for (const auto &source : orientation_sources) {
       if (source.point >= ordered_points.size() || !(source.angle >= 0.0f))
         throw std::logic_error("Invalid resident orientation source");
       oriented.push_back({ordered_points[source.point], source.angle});
     }
-    if (descriptors.size() != oriented.size() * 128)
+    if (materialize_descriptors &&
+        descriptors.size() != oriented.size() * 128)
       throw std::logic_error("Resident descriptor count does not match orientations");
     for (size_t index = 0; index < oriented.size(); ++index) {
       SiftFeature feature;
       feature.point = oriented[index];
-      std::copy_n(descriptors.begin() + index * 128, 128, feature.descriptor.begin());
+      if (materialize_descriptors)
+        std::copy_n(descriptors.begin() + index * 128, 128, feature.descriptor.begin());
       result.push_back(feature);
     }
     descriptor_ms = std::chrono::duration<double, std::milli>(

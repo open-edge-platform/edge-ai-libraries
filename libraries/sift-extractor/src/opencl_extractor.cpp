@@ -68,7 +68,8 @@ std::vector<SiftFeature> OpenCLExtractor::extract(const float *pixels, int width
   const auto native = impl_->detector.extract_image(
       image, image_floats, width, height, options.octaves, options.intervals,
       options.base_sigma, options.contrast_threshold, options.edge_limit,
-      options.max_features, /*assume_finite=*/true);
+      options.max_features, /*assume_finite=*/true,
+      options.materialize_descriptors);
   std::vector<SiftFeature> features(native.size());
   for (std::size_t i = 0; i < native.size(); ++i) {
     const auto &feature = native[i];

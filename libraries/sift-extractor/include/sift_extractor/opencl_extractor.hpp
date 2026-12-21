@@ -20,6 +20,10 @@ struct OpenCLExtractorOptions {
   float contrast_threshold = 1.0f;
   float edge_limit = 10.0f;
   int max_features = 0;
+  // When false, GPU descriptors stay device-resident for match_last_self() and
+  // returned SiftFeature::descriptor values are left zero. Use for extract→match
+  // pipeline timing that mirrors SYCL device-resident MatchSiftData.
+  bool materialize_descriptors = true;
 };
 
 class OpenCLExtractor {
