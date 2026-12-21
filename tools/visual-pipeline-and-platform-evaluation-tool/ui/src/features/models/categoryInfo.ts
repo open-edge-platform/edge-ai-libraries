@@ -44,4 +44,14 @@ export const CATEGORY_INFO: Record<
     description:
       "Text-to-speech synthesizes written text into spoken audio to deliver natural-sounding voice output.",
   },
+  text_embedding: {
+    label: "Text Embedding",
+    description:
+      "Text embedding models map text to vectors so that semantically similar passages can be found, for example to retrieve context for RAG.",
+  },
+  text_reranking: {
+    label: "Text Reranking",
+    description:
+      "Reranking models score how relevant each retrieved passage is to a query to keep only the best context for RAG.",
+  },
 };

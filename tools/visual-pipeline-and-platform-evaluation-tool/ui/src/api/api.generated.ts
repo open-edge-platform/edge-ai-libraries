@@ -2,6 +2,8 @@ import { apiSlice as api } from "./apiSlice";
 export const addTagTypes = [
   "health",
   "benchmarks",
+  "chat",
+  "rag",
   "convert",
   "devices",
   "jobs",
@@ -94,6 +96,128 @@ const injectedRtkApi = api
           url: `/benchmarks/${queryArg.suiteSlug}/run/${queryArg.runId}/test/${queryArg.testRunId}`,
         }),
         providesTags: ["benchmarks"],
+      }),
+      listModelsChatModelsGet: build.query<
+        ListModelsChatModelsGetApiResponse,
+        ListModelsChatModelsGetApiArg
+      >({
+        query: () => ({ url: `/chat/models` }),
+        providesTags: ["chat"],
+      }),
+      loadModelChatServablePost: build.mutation<
+        LoadModelChatServablePostApiResponse,
+        LoadModelChatServablePostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/chat/servable`,
+          method: "POST",
+          body: queryArg.chatServableRequest,
+        }),
+        invalidatesTags: ["chat"],
+      }),
+      getModelStatusChatServableGet: build.query<
+        GetModelStatusChatServableGetApiResponse,
+        GetModelStatusChatServableGetApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/chat/servable`,
+          params: {
+            model_id: queryArg.modelId,
+            device: queryArg.device,
+          },
+        }),
+        providesTags: ["chat"],
+      }),
+      createChatCompletionChatCompletionsPost: build.mutation<
+        CreateChatCompletionChatCompletionsPostApiResponse,
+        CreateChatCompletionChatCompletionsPostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/chat/completions`,
+          method: "POST",
+          body: queryArg.chatCompletionRequest,
+        }),
+        invalidatesTags: ["chat"],
+      }),
+      listRagModelsRagModelsGet: build.query<
+        ListRagModelsRagModelsGetApiResponse,
+        ListRagModelsRagModelsGetApiArg
+      >({
+        query: () => ({ url: `/rag/models` }),
+        providesTags: ["rag"],
+      }),
+      loadRagModelsRagServablesPost: build.mutation<
+        LoadRagModelsRagServablesPostApiResponse,
+        LoadRagModelsRagServablesPostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/rag/servables`,
+          method: "POST",
+          body: queryArg.ragServablesRequest,
+        }),
+        invalidatesTags: ["rag"],
+      }),
+      getRagModelsStatusRagServablesGet: build.query<
+        GetRagModelsStatusRagServablesGetApiResponse,
+        GetRagModelsStatusRagServablesGetApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/rag/servables`,
+          params: {
+            embedding_model_id: queryArg.embeddingModelId,
+            device: queryArg.device,
+            reranker_model_id: queryArg.rerankerModelId,
+          },
+        }),
+        providesTags: ["rag"],
+      }),
+      listRagDocumentsRagDocumentsGet: build.query<
+        ListRagDocumentsRagDocumentsGetApiResponse,
+        ListRagDocumentsRagDocumentsGetApiArg
+      >({
+        query: () => ({ url: `/rag/documents` }),
+        providesTags: ["rag"],
+      }),
+      uploadRagDocumentRagDocumentsPost: build.mutation<
+        UploadRagDocumentRagDocumentsPostApiResponse,
+        UploadRagDocumentRagDocumentsPostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/rag/documents`,
+          method: "POST",
+          body: queryArg.bodyUploadRagDocumentRagDocumentsPost,
+        }),
+        invalidatesTags: ["rag"],
+      }),
+      getRagDocumentFileRagDocumentsDocumentIdFileGet: build.query<
+        GetRagDocumentFileRagDocumentsDocumentIdFileGetApiResponse,
+        GetRagDocumentFileRagDocumentsDocumentIdFileGetApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/rag/documents/${queryArg.documentId}/file`,
+        }),
+        providesTags: ["rag"],
+      }),
+      deleteRagDocumentRagDocumentsDocumentIdDelete: build.mutation<
+        DeleteRagDocumentRagDocumentsDocumentIdDeleteApiResponse,
+        DeleteRagDocumentRagDocumentsDocumentIdDeleteApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/rag/documents/${queryArg.documentId}`,
+          method: "DELETE",
+        }),
+        invalidatesTags: ["rag"],
+      }),
+      createRagCompletionRagCompletionsPost: build.mutation<
+        CreateRagCompletionRagCompletionsPostApiResponse,
+        CreateRagCompletionRagCompletionsPostApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/rag/completions`,
+          method: "POST",
+          body: queryArg.ragCompletionRequest,
+        }),
+        invalidatesTags: ["rag"],
       }),
       toGraph: build.mutation<ToGraphApiResponse, ToGraphApiArg>({
         query: (queryArg) => ({
@@ -788,6 +912,62 @@ export type GetBenchmarkTestRunByIdApiArg = {
   runId: number;
   testRunId: number;
 };
+export type ListModelsChatModelsGetApiResponse =
+  /** status 200 Successful Response */ ChatModelResponse[];
+export type ListModelsChatModelsGetApiArg = void;
+export type LoadModelChatServablePostApiResponse =
+  /** status 202 Successful Response */ ChatServableStatusResponse;
+export type LoadModelChatServablePostApiArg = {
+  chatServableRequest: ChatServableRequest;
+};
+export type GetModelStatusChatServableGetApiResponse =
+  /** status 200 Successful Response */ ChatServableStatusResponse;
+export type GetModelStatusChatServableGetApiArg = {
+  modelId: string;
+  device: "CPU" | "GPU" | "NPU";
+};
+export type CreateChatCompletionChatCompletionsPostApiResponse =
+  /** status 200 OpenAI-compatible stream of chat completion chunks */ string;
+export type CreateChatCompletionChatCompletionsPostApiArg = {
+  chatCompletionRequest: ChatCompletionRequest;
+};
+export type ListRagModelsRagModelsGetApiResponse =
+  /** status 200 Successful Response */ RagModelsResponse;
+export type ListRagModelsRagModelsGetApiArg = void;
+export type LoadRagModelsRagServablesPostApiResponse =
+  /** status 202 Successful Response */ RagServablesStatusResponse;
+export type LoadRagModelsRagServablesPostApiArg = {
+  ragServablesRequest: RagServablesRequest;
+};
+export type GetRagModelsStatusRagServablesGetApiResponse =
+  /** status 200 Successful Response */ RagServablesStatusResponse;
+export type GetRagModelsStatusRagServablesGetApiArg = {
+  embeddingModelId: string;
+  device: "CPU" | "GPU" | "NPU";
+  rerankerModelId?: string | null;
+};
+export type ListRagDocumentsRagDocumentsGetApiResponse =
+  /** status 200 Successful Response */ RagDocumentResponse[];
+export type ListRagDocumentsRagDocumentsGetApiArg = void;
+export type UploadRagDocumentRagDocumentsPostApiResponse =
+  /** status 201 Successful Response */ RagDocumentResponse;
+export type UploadRagDocumentRagDocumentsPostApiArg = {
+  bodyUploadRagDocumentRagDocumentsPost: BodyUploadRagDocumentRagDocumentsPost;
+};
+export type GetRagDocumentFileRagDocumentsDocumentIdFileGetApiResponse =
+  /** status 200 Successful Response */ Blob;
+export type GetRagDocumentFileRagDocumentsDocumentIdFileGetApiArg = {
+  documentId: string;
+};
+export type DeleteRagDocumentRagDocumentsDocumentIdDeleteApiResponse = unknown;
+export type DeleteRagDocumentRagDocumentsDocumentIdDeleteApiArg = {
+  documentId: string;
+};
+export type CreateRagCompletionRagCompletionsPostApiResponse =
+  /** status 200 Sources event followed by OpenAI-compatible completion chunks */ string;
+export type CreateRagCompletionRagCompletionsPostApiArg = {
+  ragCompletionRequest: RagCompletionRequest;
+};
 export type ToGraphApiResponse =
   /** status 200 Conversion successful */ PipelineGraphResponse;
 export type ToGraphApiArg = {
@@ -935,17 +1115,17 @@ export type ListHubModelsApiResponse =
 export type ListHubModelsApiArg = {
   modelHubListRequest: ModelHubListRequest;
 };
-export type UploadModelApiResponse = /** status 200 Successful Response */
-  | any
-  | /** status 201 Model uploaded successfully */ ModelUploadResponse;
+export type UploadModelApiResponse =
+  /** status 200 Successful Response */
+  any | /** status 201 Model uploaded successfully */ ModelUploadResponse;
 export type UploadModelApiArg = {
   bodyUploadModel: BodyUploadModel;
 };
 export type StartModelDownloadApiResponse =
   /** status 200 Successful Response */
-    | any
-    | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
-    | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
+  | any
+  | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
+  | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
 export type StartModelDownloadApiArg = {
   modelDownloadRequest: ModelDownloadRequest;
 };
@@ -1060,15 +1240,15 @@ export type GetDefaultVideoRecordingsApiResponse =
 export type GetDefaultVideoRecordingsApiArg = void;
 export type StartDefaultVideoDownloadApiResponse =
   /** status 200 The video is already downloaded or a download is in progress. */
-    | DefaultVideoDownloadResponse
-    | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
+  | DefaultVideoDownloadResponse
+  | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
 export type StartDefaultVideoDownloadApiArg = {
   defaultVideoDownloadRequest: DefaultVideoDownloadRequest;
 };
 export type StartDefaultVideoHevcConversionApiResponse =
   /** status 200 The video is already converted, a conversion is running, or no HEVC encoder is available. */
-    | DefaultVideoConversionResponse
-    | /** status 202 Successful Response */ DefaultVideoConversionResponse;
+  | DefaultVideoConversionResponse
+  | /** status 202 Successful Response */ DefaultVideoConversionResponse;
 export type StartDefaultVideoHevcConversionApiArg = {
   defaultVideoConversionRequest: DefaultVideoConversionRequest;
 };
@@ -1346,6 +1526,106 @@ export type BenchmarkTestCaseRunDetails = {
   pipeline_id: string;
   test_case: BenchmarkTestCase;
   suite: BenchmarkSuiteRef;
+};
+export type ChatModelResponse = {
+  /** Model directory relative to the models directory. */
+  id: string;
+  /** Model name derived from the directory layout. */
+  name: string;
+  /** Weight precision. */
+  precision?: string | null;
+  /** Where the model files came from. */
+  source: "model-download" | "huggingface" | "other";
+};
+export type ChatServableState =
+  | "NOT_LOADED"
+  | "LOADING"
+  | "AVAILABLE"
+  | "FAILED"
+  | "UNAVAILABLE";
+export type ChatServableStatusResponse = {
+  /** Model id. */
+  model_id: string;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+  /** Servable name used in OVMS. */
+  servable: string;
+  /** Servable state. */
+  state: ChatServableState;
+  /** Error reported by OVMS. */
+  error?: string | null;
+};
+export type ChatServableRequest = {
+  /** Model id. */
+  model_id: string;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+};
+export type ChatMessage = {
+  /** Author role. */
+  role: "system" | "user" | "assistant";
+  /** Message text. */
+  content: string;
+};
+export type ChatCompletionRequest = {
+  /** Model id. */
+  model_id: string;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+  /** Conversation, oldest first. */
+  messages: ChatMessage[];
+  temperature?: number;
+  top_p?: number;
+  max_tokens?: number;
+  enable_thinking?: boolean;
+};
+export type RagModelsResponse = {
+  /** Embedding models. */
+  embedding: ChatModelResponse[];
+  /** Reranker models. */
+  reranker: ChatModelResponse[];
+};
+export type RagServablesStatusResponse = {
+  embedding: ChatServableStatusResponse;
+  reranker?: ChatServableStatusResponse | null;
+};
+export type RagServablesRequest = {
+  embedding_model_id: string;
+  reranker_model_id?: string | null;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+};
+export type RagDocumentResponse = {
+  id: string;
+  filename: string;
+  pages: number;
+  chunks: number;
+  embedding_model_id: string;
+  created_at: string;
+};
+export type BodyUploadRagDocumentRagDocumentsPost = {
+  /** PDF document */
+  file: string;
+  embedding_model_id: string;
+  device: "CPU" | "GPU" | "NPU";
+};
+export type RagCompletionRequest = {
+  /** Model id. */
+  model_id: string;
+  /** Inference device. */
+  device: "CPU" | "GPU" | "NPU";
+  /** Conversation, oldest first. */
+  messages: ChatMessage[];
+  temperature?: number;
+  top_p?: number;
+  max_tokens?: number;
+  enable_thinking?: boolean;
+  embedding_model_id: string;
+  reranker_model_id?: string | null;
+  /** Retrieval device. */
+  retrieval_device: "CPU" | "GPU" | "NPU";
+  top_k?: number;
+  top_n?: number;
 };
 export type Node = {
   id: string;
@@ -1645,7 +1925,9 @@ export type ModelCategory =
   | "vision_language_models"
   | "large_language_models"
   | "automatic_speech_recognition"
-  | "text_to_speech";
+  | "text_to_speech"
+  | "text_embedding"
+  | "text_reranking";
 export type ModelInstallStatus =
   | "installed"
   | "not_installed"
@@ -2151,6 +2433,20 @@ export type AudioPipelineDefaultsResponse = {
   text?: string | null;
   /** Default speech synthesis voice. */
   voice?: string | null;
+  /** Default chatbot model name. */
+  model?: string | null;
+  /** Default chatbot system prompt. */
+  system_prompt?: string | null;
+  /** Default chatbot sampling temperature. */
+  temperature?: number | null;
+  /** Default chatbot nucleus sampling probability. */
+  top_p?: number | null;
+  /** Default chatbot response length limit. */
+  max_tokens?: number | null;
+  /** Default RAG embedding model name. */
+  embedding_model?: string | null;
+  /** Default RAG reranker model name. */
+  reranker_model?: string | null;
 };
 export type AudioPipelineResponse = {
   /** Pipeline identifier used when starting a run. */
@@ -2161,8 +2457,8 @@ export type AudioPipelineResponse = {
   description: string;
   /** Pipeline category, always audio. */
   type: "audio";
-  /** Speech conversion operation. */
-  operation: "speech_to_text" | "text_to_speech";
+  /** Conversational AI operation. */
+  operation: "speech_to_text" | "text_to_speech" | "chatbot" | "rag";
   /** Tags used to categorize the pipeline. */
   tags: string[];
   /** Optional Base64-encoded pipeline thumbnail. */
@@ -2222,6 +2518,24 @@ export const {
   useLazyGetBenchmarkSuiteRunByIdQuery,
   useGetBenchmarkTestRunByIdQuery,
   useLazyGetBenchmarkTestRunByIdQuery,
+  useListModelsChatModelsGetQuery,
+  useLazyListModelsChatModelsGetQuery,
+  useLoadModelChatServablePostMutation,
+  useGetModelStatusChatServableGetQuery,
+  useLazyGetModelStatusChatServableGetQuery,
+  useCreateChatCompletionChatCompletionsPostMutation,
+  useListRagModelsRagModelsGetQuery,
+  useLazyListRagModelsRagModelsGetQuery,
+  useLoadRagModelsRagServablesPostMutation,
+  useGetRagModelsStatusRagServablesGetQuery,
+  useLazyGetRagModelsStatusRagServablesGetQuery,
+  useListRagDocumentsRagDocumentsGetQuery,
+  useLazyListRagDocumentsRagDocumentsGetQuery,
+  useUploadRagDocumentRagDocumentsPostMutation,
+  useGetRagDocumentFileRagDocumentsDocumentIdFileGetQuery,
+  useLazyGetRagDocumentFileRagDocumentsDocumentIdFileGetQuery,
+  useDeleteRagDocumentRagDocumentsDocumentIdDeleteMutation,
+  useCreateRagCompletionRagCompletionsPostMutation,
   useToGraphMutation,
   useToDescriptionMutation,
   useGetDevicesQuery,

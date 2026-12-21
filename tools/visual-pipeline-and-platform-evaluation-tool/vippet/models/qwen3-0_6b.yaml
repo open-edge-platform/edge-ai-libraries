@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+name: OpenVINO/Qwen3-0.6B-int4-ov
+display_name: Qwen3-0.6B-int4-ov
+description: "Qwen3 0.6B small language model with INT4 weights, pulled pre-converted for OpenVINO Model Server. Default model of the Chatbot pipeline."
+source: huggingface
+hub: huggingface
+link: https://huggingface.co/OpenVINO/Qwen3-0.6B-int4-ov
+gated: false
+type: large_language_models
+precisions:
+  - precision: INT4
+    model_path: openvino_models/gpu/int4/Qwen/Qwen3-0.6B/openvino_model.xml
+    model_proc: ""
+extra_model_procs: []
+unsupported_devices: ""
+download_request:
+  hub: openvino
+  name: Qwen/Qwen3-0.6B
+  type: llm
+  is_ovms: true
+  config:
+    precision: int4
+    device: GPU
