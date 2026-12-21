@@ -35,9 +35,8 @@ type Config struct {
 	BufferDir            string
 	StorageDir           string // Override via config.json or SM_DATA_DIR if set.
 	ConcurrentRecorders  int
-	RecordingStorageSize int64  // Bytes allocated to recordings and derived media.
-	RetentionDays        int    // Days before finished recordings expire; 0 keeps ready recordings until deleted.
-	CleanupSchedule      string // 5-field UTC CRON expression; empty disables scheduled cleanup.
+	RecordingStorageSize int64 // Bytes allocated to recordings and derived media.
+	RetentionDays        int   // Days before finished recordings expire; 0 keeps ready recordings until deleted.
 }
 
 // Load reads the configuration from config.json (or the file named by SM_CONFIG_FILE),
@@ -96,10 +95,6 @@ func Load() (Config, error) {
 	}
 	if cfg.RetentionDays < 0 || cfg.RetentionDays > MaxRetentionDays {
 		return Config{}, fmt.Errorf("retention days must be between 0 and %d", MaxRetentionDays)
-	}
-	if cfg.CleanupSchedule == "" && cfg.RetentionDays > 0 {
-		slog.Warn("RetentionDays is set but CleanupSchedule is empty. Expired recordings are not deleted and keep using storage quota.",
-			"retention_days", cfg.RetentionDays)
 	}
 
 	if storageDir, err := expandHome(cfg.StorageDir); err == nil {

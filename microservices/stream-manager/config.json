@@ -4,6 +4,5 @@
   "StorageDir": "~/.local/share/stream-manager",
   "ConcurrentRecorders": 15,
   "RecordingStorageSize": 10,
-  "RetentionDays": 0,
-  "CleanupSchedule": ""
+  "RetentionDays": 0
 }

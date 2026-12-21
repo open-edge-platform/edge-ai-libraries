@@ -4,14 +4,11 @@
 package config
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
@@ -106,8 +103,7 @@ func TestLoadFromConfigFile(t *testing.T) {
 		"StorageDir": "/srv/sm-storage",
 		"ConcurrentRecorders": 4,
 		"RecordingStorageSize": 6000,
-		"RetentionDays": 7,
-		"CleanupSchedule": "0 3 * * *"
+		"RetentionDays": 7
 	}`
 	if err := os.WriteFile(filepath.Join(dir, DefaultConfigFile), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -120,7 +116,7 @@ func TestLoadFromConfigFile(t *testing.T) {
 	want := Config{
 		HTTPAddr: "127.0.0.1:9000", BufferLength: 60 * time.Second, BufferDir: DefaultBufferDir,
 		StorageDir: "/srv/sm-storage", ConcurrentRecorders: 4, RecordingStorageSize: 6000 << 30,
-		RetentionDays: 7, CleanupSchedule: "0 3 * * *",
+		RetentionDays: 7,
 	}
 	if cfg != want {
 		t.Fatalf("config file load: got %+v, want %+v", cfg, want)
@@ -289,7 +285,7 @@ func TestLoadRecordingStorageLimits(t *testing.T) {
 		}
 	}
 
-	const body = `{"RecordingStorageSize": 6000, "RetentionDays": 0, "CleanupSchedule": "*/15 * * * *"}`
+	const body = `{"RecordingStorageSize": 6000, "RetentionDays": 0}`
 	if err := os.WriteFile(filepath.Join(dir, DefaultConfigFile), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -297,8 +293,8 @@ func TestLoadRecordingStorageLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.RecordingStorageSize != 6000<<30 || cfg.RetentionDays != 0 || cfg.CleanupSchedule != "*/15 * * * *" {
-		t.Fatalf("got %d bytes, %d retention days, schedule %q", cfg.RecordingStorageSize, cfg.RetentionDays, cfg.CleanupSchedule)
+	if cfg.RecordingStorageSize != 6000<<30 || cfg.RetentionDays != 0 {
+		t.Fatalf("got %d bytes, %d retention days", cfg.RecordingStorageSize, cfg.RetentionDays)
 	}
 
 	maxConfig := `{"RetentionDays": ` + strconv.Itoa(MaxRetentionDays) + `}`
@@ -309,38 +305,8 @@ func TestLoadRecordingStorageLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.RetentionDays != MaxRetentionDays || cfg.CleanupSchedule != "" {
-		t.Fatalf("maximum retention: got %d days (%q), want %d days", cfg.RetentionDays, cfg.CleanupSchedule, MaxRetentionDays)
-	}
-}
-
-func TestLoadWarnsWhenRetentionHasNoSchedule(t *testing.T) {
-	dir := t.TempDir()
-	chdir(t, dir)
-	t.Setenv("SM_DATA_DIR", "")
-	var output bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-
-	for _, tc := range []struct {
-		body     string
-		wantWarn bool
-	}{
-		{body: `{"RetentionDays": 7}`, wantWarn: true},
-		{body: `{"RetentionDays": 7, "CleanupSchedule": "0 3 * * *"}`},
-		{body: `{"RetentionDays": 0}`},
-	} {
-		output.Reset()
-		if err := os.WriteFile(filepath.Join(dir, DefaultConfigFile), []byte(tc.body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Load(); err != nil {
-			t.Fatal(err)
-		}
-		if got := strings.Contains(output.String(), "CleanupSchedule is empty"); got != tc.wantWarn {
-			t.Fatalf("%s: warning logged = %t, want %t; logs: %s", tc.body, got, tc.wantWarn, output.String())
-		}
+	if cfg.RetentionDays != MaxRetentionDays {
+		t.Fatalf("maximum retention: got %d days, want %d days", cfg.RetentionDays, MaxRetentionDays)
 	}
 }
 

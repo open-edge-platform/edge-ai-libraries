@@ -275,11 +275,9 @@ func TestStreamRoutes(t *testing.T) {
 	}
 }
 
-func TestScheduledCleanupViaRouter(t *testing.T) {
+func TestStartupCleanupViaRouter(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	synctest.Test(t, func(t *testing.T) {
-		// Start at 2026-06-01 UTC so the expected run times are easy to read.
-		time.Sleep(time.Until(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)))
 		storageDir := filepath.Join(t.TempDir(), "recordings")
 		metadata, err := storage.OpenMetadataStore(storageDir)
 		if err != nil {
@@ -303,11 +301,6 @@ func TestScheduledCleanupViaRouter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cleaner, err := cleanup.NewService(metadata, media, "0 3 * * *")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = cleaner.Close() }()
 		router := api.NewRouter(nil, recordings, retrievals, "v0.0.1-test", "NA", "NA")
 
 		ctx := t.Context()
@@ -346,7 +339,8 @@ func TestScheduledCleanupViaRouter(t *testing.T) {
 			t.Fatalf("expired media status = %d, want 404", rec.Code)
 		}
 
-		time.Sleep(3 * time.Hour)
+		cleaner := cleanup.NewService(metadata, media)
+		defer func() { _ = cleaner.Close() }()
 		synctest.Wait()
 
 		for _, tc := range []struct {
@@ -364,10 +358,10 @@ func TestScheduledCleanupViaRouter(t *testing.T) {
 			}
 		}
 		if got := media.UsedBytes(); got != 0 {
-			t.Fatalf("scheduled deletion did not reclaim quota: %d", got)
+			t.Fatalf("startup cleanup did not reclaim quota: %d", got)
 		}
 		if _, err := os.Stat(filepath.Dir(filename)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("scheduled deletion left media directory: %v", err)
+			t.Fatalf("startup cleanup left media directory: %v", err)
 		}
 	})
 }

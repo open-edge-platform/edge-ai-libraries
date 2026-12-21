@@ -75,10 +75,7 @@ func run() (errResult error) {
 	if err != nil {
 		return err
 	}
-	cleaner, err := cleanup.NewService(metadata, media, cfg.CleanupSchedule)
-	if err != nil {
-		return err
-	}
+	cleaner := cleanup.NewService(metadata, media)
 	defer func() { errResult = errors.Join(errResult, cleaner.Close()) }()
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,

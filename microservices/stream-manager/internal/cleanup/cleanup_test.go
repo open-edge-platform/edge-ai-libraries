@@ -871,64 +871,31 @@ type emptyMedia struct{ MediaRemover }
 
 func (emptyMedia) ListMedia(context.Context) (map[string]string, error) { return nil, nil }
 
-func TestScheduleEmptyAndInvalid(t *testing.T) {
-	for _, schedule := range []string{"@daily", "   "} {
-		if _, err := NewService(&emptyMetadata{}, emptyMedia{}, schedule); err == nil {
-			t.Fatalf("expected error for invalid schedule %q", schedule)
-		}
-	}
-
+func TestSweepsAtStartupAndEveryInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		metadata := &emptyMetadata{}
-		svc, err := NewService(metadata, emptyMedia{}, "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		svc := NewService(metadata, emptyMedia{})
 		defer func() { _ = svc.Close() }()
 
 		synctest.Wait()
-		time.Sleep(48 * time.Hour)
-		synctest.Wait()
-		if got := metadata.calls.Load(); got != 0 {
-			t.Fatalf("empty schedule ran %d sweeps, want 0", got)
-		}
-	})
-}
-
-func TestCronScheduleAndShutdown(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		metadata := &emptyMetadata{}
-		svc, err := NewService(metadata, emptyMedia{}, "0 3 * * *")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = svc.Close() }()
-
-		synctest.Wait()
-		if got := metadata.calls.Load(); got != 0 {
-			t.Fatalf("startup sweeps = %d, want 0", got)
+		if got := metadata.calls.Load(); got != 1 {
+			t.Fatalf("startup sweeps = %d, want 1", got)
 		}
 
-		time.Sleep(3*time.Hour - time.Nanosecond)
+		time.Sleep(sweepInterval - time.Nanosecond)
 		synctest.Wait()
-		if got := metadata.calls.Load(); got != 0 {
-			t.Fatalf("cleanup ran before 03:00 UTC: %d", got)
+		if got := metadata.calls.Load(); got != 1 {
+			t.Fatalf("sweeps before the interval = %d, want 1", got)
 		}
 
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
-		if got := metadata.calls.Load(); got != 1 {
-			t.Fatalf("first scheduled sweep = %d, want 1", got)
-		}
-
-		time.Sleep(24 * time.Hour)
-		synctest.Wait()
 		if got := metadata.calls.Load(); got != 2 {
-			t.Fatalf("second scheduled sweep = %d, want 2", got)
+			t.Fatalf("sweeps after one interval = %d, want 2", got)
 		}
 
 		_ = svc.Close()
-		time.Sleep(24 * time.Hour)
+		time.Sleep(2 * sweepInterval)
 		synctest.Wait()
 		if got := metadata.calls.Load(); got != 2 {
 			t.Fatalf("cleanup continued after shutdown: %d", got)
@@ -936,208 +903,29 @@ func TestCronScheduleAndShutdown(t *testing.T) {
 	})
 }
 
-func TestCronOverlapSkip(t *testing.T) {
-	var output bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
-	defer slog.SetDefault(previous)
-
+func TestSlowSweepDoesNotOverlap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		metadata := &emptyMetadata{}
 		metadata.before = func() {
-			if metadata.calls.Load() == 1 {
-				time.Sleep(90 * time.Second)
+			if metadata.calls.Load() == 2 {
+				time.Sleep(sweepInterval + time.Hour)
 			}
 		}
-		svc, err := NewService(metadata, emptyMedia{}, "* * * * *")
-		if err != nil {
-			t.Fatal(err)
-		}
+		svc := NewService(metadata, emptyMedia{})
 		defer func() { _ = svc.Close() }()
 
-		// First run at 00:01:00Z takes 90s (until 00:02:30Z), skipping 00:02:00Z.
-		time.Sleep(time.Minute)
-		synctest.Wait()
-		time.Sleep(90 * time.Second)
-		synctest.Wait()
-		if got := metadata.calls.Load(); got != 1 {
-			t.Fatalf("sweeps after slow run = %d, want 1", got)
-		}
-
-		// Should not run at 00:02:59Z; next run is 00:03:00Z.
-		time.Sleep(29 * time.Second)
-		synctest.Wait()
-		if got := metadata.calls.Load(); got != 1 {
-			t.Fatalf("sweeps before 00:03:00Z = %d, want 1", got)
-		}
-
-		time.Sleep(time.Second)
+		time.Sleep(sweepInterval + 30*time.Minute)
 		synctest.Wait()
 		if got := metadata.calls.Load(); got != 2 {
-			t.Fatalf("sweeps at 00:03:00Z = %d, want 2", got)
+			t.Fatalf("sweeps at first interval = %d, want 2", got)
 		}
-	})
 
-	if !strings.Contains(output.String(), "cleanup run overlapped scheduled time") {
-		t.Fatalf("expected overlap warning log, got: %s", output.String())
-	}
-}
-
-func TestCronLateStartWarning(t *testing.T) {
-	var output bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
-	defer slog.SetDefault(previous)
-
-	synctest.Test(t, func(t *testing.T) {
-		metadata := &emptyMetadata{}
-		ctx, cancel := context.WithCancel(context.Background())
-		svc := &Service{
-			metadata: metadata, media: emptyMedia{}, schedule: Schedule{expr: "0 * * * *"},
-			cancel: cancel, done: make(chan struct{}),
-		}
-		// The host wakes at 02:30Z, after the 00:00Z run and the 01:00Z and 02:00Z runs were due.
-		time.Sleep(150 * time.Minute)
-		go svc.run(ctx, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
-		defer func() { _ = svc.Close() }()
+		// The slow sweep ends at 49h. The tick due at 48h runs one catch-up sweep, not two.
+		time.Sleep(sweepInterval)
+		time.Sleep(time.Hour)
 		synctest.Wait()
-
-		st := svc.Status()
-		wantNext := time.Date(2000, 1, 1, 3, 0, 0, 0, time.UTC)
-		if got := metadata.calls.Load(); got != 1 || st.NextRun == nil || !st.NextRun.Equal(wantNext) {
-			t.Fatalf("sweeps = %d, next_run = %v; want 1 and %v", got, st.NextRun, wantNext)
-		}
-	})
-
-	logs := output.String()
-	if !strings.Contains(logs, "cleanup run started late") || strings.Contains(logs, "overlapped") {
-		t.Fatalf("expected only late-start warning log, got: %s", logs)
-	}
-}
-
-func TestServiceStatus(t *testing.T) {
-	// Disabled schedule: enabled=false and all timestamps/counts are nil.
-	synctest.Test(t, func(t *testing.T) {
-		disabled, err := NewService(&emptyMetadata{}, emptyMedia{}, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = disabled.Close() }()
-		st := disabled.Status()
-		if st.Enabled || st.NextRun != nil || st.LastRun != nil || st.LastBytesFreed != nil {
-			t.Fatalf("unexpected disabled status: %+v", st)
-		}
-	})
-
-	// Enabled schedule after a real run reports last_run, last_bytes_freed, and next_run.
-	synctest.Test(t, func(t *testing.T) {
-		// Start at 2026-06-01 UTC so the expected run times are easy to read.
-		time.Sleep(time.Until(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)))
-
-		dir := filepath.Join(t.TempDir(), "storage")
-		metadata, err := storage.OpenMetadataStore(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = metadata.Close() }()
-		media, err := storage.OpenMediaStore(dir, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = media.Close() }()
-
-		ctx := context.Background()
-		seedMedia := func(expiry *time.Time) (model.Recording, string) {
-			id := uuid.NewString()
-			fn, uri, err := media.PrepareMedia(ctx, id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(fn, []byte("source"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, _, err := media.PutMedia(ctx, uri); err != nil {
-				t.Fatal(err)
-			}
-			end := time.Now().UTC()
-			rec, err := metadata.CreateMetadata(ctx, model.Recording{
-				RecordingID: id, SensorID: "status-test", State: "ready", RecordingPath: uri,
-				StartTS: end.Add(-time.Minute), EndTS: &end, CreationTS: end, ExpiryTS: expiry,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return rec, fn
-		}
-		past := time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)
-		expRec, _ := seedMedia(&past)
-		if _, _, err := media.PutDerived(ctx, expRec.RecordingPath, "frame-0.png", func(p string) error {
-			return os.WriteFile(p, []byte("derived"), 0o600)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		orphan, _ := seedMedia(nil)
-		if err := metadata.DeleteMetadata(ctx, orphan.RecordingID); err != nil {
-			t.Fatal(err)
-		}
-		busyRec, _ := seedMedia(&past)
-		release, err := media.AcquireMedia(ctx, busyRec.RecordingPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer release()
-
-		svc, err := NewService(metadata, media, "0 3 * * *")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = svc.Close() }()
-
-		wantRun := time.Date(2026, 6, 1, 3, 0, 0, 0, time.UTC)
-		beforeRun := svc.Status()
-		if !beforeRun.Enabled || beforeRun.NextRun == nil || !beforeRun.NextRun.Equal(wantRun) ||
-			beforeRun.LastRun != nil || beforeRun.LastBytesFreed != nil {
-			t.Fatalf("unexpected initial enabled status: %+v", beforeRun)
-		}
-
-		time.Sleep(3 * time.Hour)
-		synctest.Wait()
-
-		wantFreed := int64(2*len("source") + len("derived"))
-		wantNext := time.Date(2026, 6, 2, 3, 0, 0, 0, time.UTC)
-		afterRun := svc.Status()
-		if !afterRun.Enabled || afterRun.LastRun == nil || !afterRun.LastRun.Equal(wantRun) ||
-			afterRun.LastBytesFreed == nil || *afterRun.LastBytesFreed != wantFreed ||
-			afterRun.NextRun == nil || !afterRun.NextRun.Equal(wantNext) {
-			t.Fatalf("unexpected status after run: %+v (want freed=%d)", afterRun, wantFreed)
-		}
-	})
-}
-
-func TestSchedulerStopsWhenNextRunIsUnreachable(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		metadata := &emptyMetadata{}
-		ctx, cancel := context.WithCancel(context.Background())
-		next := time.Now().Add(time.Minute)
-		svc := &Service{
-			metadata: metadata, media: emptyMedia{}, schedule: Schedule{expr: "0 0 30 2 *"},
-			cancel: cancel, done: make(chan struct{}), nextRun: &next,
-		}
-		go svc.run(ctx, next)
-		defer func() { _ = svc.Close() }()
-
-		time.Sleep(time.Minute)
-		synctest.Wait()
-		select {
-		case <-svc.done:
-		default:
-			t.Fatal("scheduler kept running without a next run time")
-		}
-		if got := metadata.calls.Load(); got != 1 {
-			t.Fatalf("sweeps = %d, want 1", got)
-		}
-		if st := svc.Status(); st.NextRun != nil || st.LastRun == nil {
-			t.Fatalf("unexpected status after stop: %+v", st)
+		if got := metadata.calls.Load(); got != 3 {
+			t.Fatalf("sweeps after slow sweep = %d, want 3", got)
 		}
 	})
 }

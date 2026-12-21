@@ -16,7 +16,10 @@ import (
 	"github.com/open-edge-platform/edge-ai-libraries/microservices/stream-manager/internal/storage"
 )
 
-const batchSize = 100
+const (
+	batchSize     = 100
+	sweepInterval = 24 * time.Hour
+)
 
 // MediaRemover lists and removes recording media directories.
 type MediaRemover interface {
@@ -25,26 +28,13 @@ type MediaRemover interface {
 	DeleteMediaIfEligibleFreed(ctx context.Context, uri string, eligible func() (bool, error)) (freed int64, deleted bool, err error)
 }
 
-// Status reports the scheduled cleanup state and the most recent completed run.
-type Status struct {
-	Enabled        bool       `json:"enabled"`
-	NextRun        *time.Time `json:"next_run"`
-	LastRun        *time.Time `json:"last_run"`
-	LastBytesFreed *int64     `json:"last_bytes_freed"`
-}
-
+// Service sweeps expired recordings and orphan media once at startup and then every sweepInterval.
 type Service struct {
 	metadata  storage.MetadataHandler
 	media     MediaRemover
-	schedule  Schedule
 	cancel    context.CancelFunc
 	done      chan struct{}
 	closeOnce sync.Once
-
-	mu             sync.Mutex
-	nextRun        *time.Time
-	lastRun        *time.Time
-	lastBytesFreed *int64
 }
 
 type sweepStats struct {
@@ -54,125 +44,27 @@ type sweepStats struct {
 	failed  int
 }
 
-// NewService starts scheduled cleanup using a 5-field UTC CRON expression.
-// An empty schedule disables scheduled cleanup.
-func NewService(metadata storage.MetadataHandler, media MediaRemover, schedule string) (*Service, error) {
-	if schedule == "" {
-		done := make(chan struct{})
-		close(done)
-		return &Service{
-			metadata: metadata,
-			media:    media,
-			cancel:   func() {},
-			done:     done,
-		}, nil
-	}
-	sched, err := ParseSchedule(schedule)
-	if err != nil {
-		return nil, fmt.Errorf("invalid cleanup schedule: %w", err)
-	}
-	next, err := sched.Next(time.Now().UTC())
-	if err != nil {
-		return nil, fmt.Errorf("find first cleanup run: %w", err)
-	}
+// NewService starts the background cleanup. The first sweep runs immediately.
+func NewService(metadata storage.MetadataHandler, media MediaRemover) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	nextCopy := next
-	s := &Service{
-		metadata: metadata,
-		media:    media,
-		schedule: sched,
-		cancel:   cancel,
-		done:     make(chan struct{}),
-		nextRun:  &nextCopy,
-	}
-	go s.run(ctx, next)
-	return s, nil
+	s := &Service{metadata: metadata, media: media, cancel: cancel, done: make(chan struct{})}
+	go s.run(ctx)
+	return s
 }
 
-// Status returns the current cleanup schedule status and last run summary.
-func (s *Service) Status() Status {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return Status{
-		Enabled:        s.schedule.expr != "",
-		NextRun:        copyTimePtr(s.nextRun),
-		LastRun:        copyTimePtr(s.lastRun),
-		LastBytesFreed: copyInt64Ptr(s.lastBytesFreed),
-	}
-}
-
-func copyTimePtr(v *time.Time) *time.Time {
-	if v == nil {
-		return nil
-	}
-	c := v.UTC()
-	return &c
-}
-
-func copyInt64Ptr(v *int64) *int64 {
-	if v == nil {
-		return nil
-	}
-	c := *v
-	return &c
-}
-
-func (s *Service) run(ctx context.Context, next time.Time) {
+// run sweeps sequentially, so a slow sweep never overlaps the next one.
+func (s *Service) run(ctx context.Context) {
 	defer close(s.done)
-	timer := time.NewTimer(time.Until(next))
-	defer timer.Stop()
+	ticker := time.NewTicker(sweepInterval)
+	defer ticker.Stop()
 	for {
+		_, _ = s.sweep(ctx, time.Now().UTC())
 		select {
 		case <-ctx.Done():
 			return
-		case <-timer.C:
+		case <-ticker.C:
 		}
-		started := time.Now().UTC()
-		freed, _ := s.sweep(ctx, started)
-		if ctx.Err() != nil {
-			return
-		}
-		var missed time.Time
-		var err error
-		next, missed, err = s.nextAfter(next, time.Now().UTC())
-		if err != nil {
-			slog.ErrorContext(ctx, "stopping scheduled cleanup: cannot find next run time", "error", err)
-			s.updateStatus(nil, started, freed)
-			return
-		}
-		switch {
-		case missed.IsZero():
-		case started.Before(missed):
-			slog.WarnContext(ctx, "cleanup run overlapped scheduled time; skipping missed schedule",
-				"missed_run", missed, "next_run", next)
-		default:
-			slog.WarnContext(ctx, "cleanup run started late; skipping missed schedule",
-				"started", started, "missed_run", missed, "next_run", next)
-		}
-		s.updateStatus(&next, started, freed)
-		timer.Reset(time.Until(next))
 	}
-}
-
-// nextAfter returns the scheduled time that follows previous, or the first one
-// after now when that time has already passed. missed is the passed time, or zero.
-func (s *Service) nextAfter(previous, now time.Time) (next, missed time.Time, err error) {
-	next, err = s.schedule.Next(previous)
-	if err != nil || now.Before(next) {
-		return next, time.Time{}, err
-	}
-	missed = next
-	next, err = s.schedule.Next(now)
-	return next, missed, err
-}
-
-// updateStatus stores the completed run summary and the next run time (nil when
-// scheduling stopped) in one update.
-func (s *Service) updateStatus(next *time.Time, lastRun time.Time, lastBytesFreed int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.nextRun = copyTimePtr(next)
-	s.lastRun, s.lastBytesFreed = &lastRun, &lastBytesFreed
 }
 
 func (s *Service) sweep(ctx context.Context, now time.Time) (freed int64, result error) {
