@@ -26,7 +26,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    name: "Build DLSPS-2.0 Pipeline Server ${{ matrix.ubuntu_version }} img"
+    name: "DLSPS-2.0 BUILD & TEST ${{ matrix.ubuntu_version }} img"
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -156,6 +156,8 @@ jobs:
         DLSTREAMER_TESTS_DIR: ${{ github.workspace }}/dl-streamer-tests
         # Fail instead of skip when Metrics Manager cannot be reached
         DLSPS_METRICS_REQUIRED: "1"
+        # Fail instead of skip when the test config.json is not loaded
+        DLSPS_LEGACY_REQUIRED: "1"
         PYTHONUNBUFFERED: "1"
       run: |
         set -o pipefail

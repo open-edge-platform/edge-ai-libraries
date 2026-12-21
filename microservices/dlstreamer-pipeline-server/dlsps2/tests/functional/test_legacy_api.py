@@ -6,6 +6,8 @@ Needs tests/functional/config/config.json as the server's config.json (docker/do
 It holds the pallet_defect_detection pipeline of configs/default/config.json, limited to about 300 frames.
 """
 
+import os
+
 import pytest
 
 from .conftest import wait_for
@@ -26,7 +28,11 @@ REQUEST = {
 @pytest.fixture(scope="module", autouse=True)
 def named_pipeline_loaded(client):
     if not any(p["version"] == VERSION for p in client.get("/pipelines").json()):
-        pytest.skip(f"{VERSION} is not in the server's config.json; start it with docker/docker-compose.test.yml")
+        message = f"{VERSION} is not in the server's config.json; start it with docker/docker-compose.test.yml"
+        # CI sets DLSPS_LEGACY_REQUIRED so a missing config fails the run instead of skipping.
+        if os.environ.get("DLSPS_LEGACY_REQUIRED"):
+            pytest.fail(message)
+        pytest.skip(message)
 
 
 @pytest.fixture

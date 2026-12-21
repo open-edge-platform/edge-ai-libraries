@@ -10,7 +10,7 @@
 #   cd dlsps2/docker
 #   docker compose --env-file .env --env-file .env.metrics \
 #     -f docker-compose.yml -f docker-compose.test.yml up -d --wait
-#   cd .. && DLSPS_METRICS_REQUIRED=1 make test-functional PYTHON=/path/to/venv/bin/python
+#   cd .. && DLSPS_METRICS_REQUIRED=1 DLSPS_LEGACY_REQUIRED=1 make test-functional PYTHON=/path/to/venv/bin/python
 #   cd docker && docker compose --env-file .env --env-file .env.metrics \
 #     -f docker-compose.yml -f docker-compose.test.yml down
 

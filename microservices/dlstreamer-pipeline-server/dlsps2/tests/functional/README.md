@@ -44,6 +44,7 @@ python3 -m venv ~/.venvs/dlsps2-func && ~/.venvs/dlsps2-func/bin/pip install pyt
 | `DLSPS_METRICS_URL` | `http://localhost:9090` | Metrics Manager, used by `test_metrics_export.py` only. |
 | `DLSPS_METRICS_EXPORT_INTERVAL` | `10` | Export interval of the server in seconds. Must match `OTEL_EXPORT_INTERVAL_MILLIS`. |
 | `DLSPS_METRICS_REQUIRED` | unset | When set, an unreachable Metrics Manager fails the metrics tests instead of skipping them. CI sets it. |
+| `DLSPS_LEGACY_REQUIRED` | unset | When set, a server without the test `config.json` fails the legacy API tests instead of skipping them. CI sets it. |
 | `DLSPS_MQTT_HOST` / `DLSPS_MQTT_PORT` | `localhost` / `1883` | Broker as reached from the tests, used by the MQTT detection test. |
 | `DLSPS_MQTT_ADDRESS` | `mqtt:1883` | Broker as reached from the server, passed to `gvametapublish address=`. |
 | `DLSPS_CONTAINER` | `dlsps2-pipeline-server` | Server container the file detection tests read their output from with `docker exec`. |
