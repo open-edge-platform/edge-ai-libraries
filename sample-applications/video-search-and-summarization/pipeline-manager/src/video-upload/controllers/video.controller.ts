@@ -35,8 +35,11 @@ import {
   ApiOperation,
   ApiParam,
   ApiTags,
+  ApiUnprocessableEntityResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
 import { VideoDTOSwagger } from '../models/video.swagger';
+import { mp4FileFilter } from '../mp4-upload.filter';
 import { FEATURE_STATE } from '../../features/features.model';
 import { mapDataPrepError } from '../../data-prep/data-prep-error';
 import { VideoValidatorService } from '../services/video-validator.service';
@@ -56,7 +59,13 @@ export class VideoController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: VideoDTOSwagger })
   @ApiCreatedResponse({ description: 'Video uploaded successfully' })
-  @UseInterceptors(FileInterceptor('video'))
+  @ApiUnsupportedMediaTypeResponse({
+    description: 'The file is not an MP4 (.mp4)',
+  })
+  @ApiUnprocessableEntityResponse({
+    description: 'The MP4 file is not streamable',
+  })
+  @UseInterceptors(FileInterceptor('video', { fileFilter: mp4FileFilter }))
   async videoUpload(
     @UploadedFile() file: Express.Multer.File,
     @Body() reqBody: VideoDTO,

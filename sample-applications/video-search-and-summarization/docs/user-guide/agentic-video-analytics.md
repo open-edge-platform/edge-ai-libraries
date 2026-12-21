@@ -105,7 +105,8 @@ curl -s -X POST http://<HOST_IP>:12345/manager/videos \
 
 The response is `{"videoId": "..."}`.
 
-VSS accepts only streamable MP4 files. If an upload returns `422`, remux the
+VSS accepts only streamable MP4 files (`.mp4`). Other formats are rejected
+with `415`; convert them to MP4 first. If an upload returns `422`, remux the
 file and upload it again:
 
 ```bash
@@ -576,7 +577,7 @@ You can ask for other options in plain words:
 | Image search returns `400` | Image search needs the `Search` mode or the `Dual UI` mode. VSS rejects external image URLs. Upload the image with `POST /manager/search/images`. |
 | Searches return nothing | The videos are not indexed yet (ask *"which videos aren't indexed?"*), or the time window does not match. See [Tips for Good Results](#tips-for-good-results). |
 | A summary is not complete | The wait budget ended (`completed=false`). Ask the agent to get the timeline again later. |
-| Upload fails with `422` | The file is not a streamable MP4. Remux it with `ffmpeg` as shown in [Step 2](#step-2-add-footage). |
+| Upload fails with `415` or `422` | `415`: the file is not an MP4. `422`: the MP4 is not streamable. Remux it with `ffmpeg` as shown in [Step 2](#step-2-add-footage). |
 
 The `vss-troubleshoot` and `vss-mcp-integration` skills guide the agent through
 more detailed diagnosis. For server internals, configuration, and the full

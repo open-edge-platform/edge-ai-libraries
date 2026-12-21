@@ -368,7 +368,7 @@ fields are optional.
 
 | Parameter | Default | Range | Effect on the summary |
 | --------- | ------- | ----- | --------------------- |
-| `video` | — | streamable MP4 | The video to upload and summarize. It must be streamable (moov atom before mdat), otherwise 422. Send either this or `videoId`. |
+| `video` | — | streamable MP4 | The video to upload and summarize. Only `.mp4` files are accepted, otherwise 415. It must be streamable (moov atom before mdat), otherwise 422. Send either this or `videoId`. |
 | `videoId` | — | — | An already uploaded video to summarize instead of uploading one. |
 | `chunkDuration` | `30` | 2-60 s | Seconds of video per chunk. Each chunk is one VLM request and one entry in `segments`, so this sets the **time resolution** of the result. Shorter chunks give finer-grained segments and catch brief events, but mean more VLM requests and a longer run. Longer chunks are faster but merge more activity into each description. |
 | `samplingFrame` | `16` | 1 to `VLM_VIDEO_MAX_FRAMES` (at most 64) | Frames sampled evenly from each chunk and sent as one video. More frames capture more **motion and short actions** within a chunk; fewer frames are faster but can miss what happens between them. Each frame adds tokens and latency to the request. Some VLMs need at least 2 frames per video and reject 1. |
@@ -465,7 +465,8 @@ curl -X POST "$BASE/summary/video?wait=true" \
 | 400 | The request is invalid: both or neither of `video` and `videoId`, a value out of range or of the wrong type, text over its length limit, a summary prompt without `%data%`, or an unknown `audioModel` or `evamPipeline`. |
 | 400-499 from the VLM server | With `wait=true`, the VLM server rejected the video input, for example too many frames, or a single frame for a model that needs at least two. Its status and message are returned. |
 | 404 | No video with this `videoId`, or, with `wait=true`, the summary was deleted before it finished. |
-| 422 | The uploaded file is not a streamable MP4. |
+| 415 | The uploaded file is not an MP4 (`.mp4`). |
+| 422 | The uploaded MP4 is not streamable. |
 | 502 | With `wait=true`, the VLM or summary step failed without a 4xx status from the VLM server. |
 | 503 | `includeAudio` is true but no audio transcription model is available. |
 

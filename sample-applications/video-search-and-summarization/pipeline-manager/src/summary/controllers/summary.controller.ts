@@ -46,7 +46,9 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnprocessableEntityResponse,
+  ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import { mp4FileFilter } from 'src/video-upload/mp4-upload.filter';
 import { UiService } from 'src/state-manager/services/ui.service';
 import { EVAMPipelines } from 'src/evam/models/evam.model';
 import { SummaryService } from '../services/summary.service';
@@ -318,14 +320,17 @@ export class SummaryController {
     description:
       'No video with this videoId, or the summary was deleted while waiting',
   })
+  @ApiUnsupportedMediaTypeResponse({
+    description: 'The uploaded file is not an MP4 (.mp4)',
+  })
   @ApiUnprocessableEntityResponse({
-    description: 'The uploaded file is not a streamable MP4',
+    description: 'The uploaded MP4 is not streamable',
   })
   @ApiServiceUnavailableResponse({
     description: 'includeAudio is true but audio transcription is unavailable',
   })
   @ApiBadGatewayResponse({ description: 'The VLM or summary step failed' })
-  @UseInterceptors(FileInterceptor('video'))
+  @UseInterceptors(FileInterceptor('video', { fileFilter: mp4FileFilter }))
   async summarizeVideo(
     @UploadedFile() file: Express.Multer.File | undefined,
     @Body() reqBody: VideoSummaryDTO,

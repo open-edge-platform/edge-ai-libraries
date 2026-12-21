@@ -45,7 +45,7 @@ export interface VideoSummaryDTO {
 export class VideoSummaryDTOSwagger implements VideoSummaryDTO {
   @ApiPropertyOptional({
     description:
-      'MP4 file to upload and summarize in this one call (multipart/form-data). The file must be ' +
+      'MP4 file (.mp4 only) to upload and summarize in this one call (multipart/form-data). The file must be ' +
       'streamable (moov atom before mdat). Send either this or videoId.',
     type: 'string',
     format: 'binary',

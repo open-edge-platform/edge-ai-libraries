@@ -157,8 +157,9 @@ def _upload_steps(deps: Deps) -> list[str]:
         "cannot carry video bytes. Run it yourself if you have a shell, "
         "otherwise give the user the command:",
         f"     curl -s -X POST {url} -F 'video=@<path/to/file.mp4>'",
-        "   The file must be a streamable MP4 (a 422 says it is not; remux with "
-        "`ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4`). "
+        "   The file must be a streamable MP4. A 415 means it is not an .mp4 "
+        "file (convert it to MP4 first); a 422 means the MP4 is not streamable "
+        "(remux with `ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4`). "
         "The response is {\"videoId\": \"...\"}; "
         "keep that id. If this URL is unreachable, vss_get_deployment_info "
         "reports the current upload target.",

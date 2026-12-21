@@ -546,6 +546,10 @@ paths:
       responses:
         '201':
           description: Video uploaded successfully
+        '415':
+          description: The file is not an MP4 (.mp4)
+        '422':
+          description: The MP4 file is not streamable
       summary: Upload a video file
       tags:
         - Video
@@ -1124,8 +1128,10 @@ paths:
                 upstreamStatus: 400
         '404':
           description: No video with this `videoId`, or the summary was deleted while waiting.
+        '415':
+          description: The uploaded file is not an MP4 (.mp4).
         '422':
-          description: The uploaded file is not a streamable MP4 (the moov atom must come before mdat).
+          description: The uploaded MP4 is not streamable (the moov atom must come before mdat).
         '502':
           description: >-
             With `wait=true`, the VLM or summary step failed without a 4xx
@@ -1613,7 +1619,9 @@ components:
       properties:
         video:
           type: string
-          description: Video file to upload
+          description: >-
+            MP4 video file (.mp4) to upload. The file must be streamable (moov
+            atom before mdat).
           format: binary
         name:
           type: string
