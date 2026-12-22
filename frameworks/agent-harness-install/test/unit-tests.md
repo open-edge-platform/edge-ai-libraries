@@ -44,7 +44,7 @@ counts must not be added to the outer count as independent top-level results.
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
-| Open WebUI (`webui enable\|disable\|show`, `--with-webui`) | `bash test/webui-test.sh` | 18 |
+| Open WebUI (`webui enable\|disable\|show`, `--with-webui`) | `bash test/webui-test.sh` | 19 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
 The Bash runners execute their registered cases in order; they do not currently
@@ -306,7 +306,7 @@ real sandbox operations.
 
 ## Open WebUI (`webui`)
 
-Source and execution: [webui-test.sh](webui-test.sh), `bash test/webui-test.sh` (18 cases). It emits TAP and runs in the
+Source and execution: [webui-test.sh](webui-test.sh), `bash test/webui-test.sh` (19 cases). It emits TAP and runs in the
 `offline` job of `agent-harness-openshell.yml`, where `tap-summary.mjs` reports it as "Open WebUI".
 It runs the real `./install.sh webui ...` entry point as a subprocess against stateful fake `docker`,
 `curl` and `flock` executables and a temporary HOME, so nothing touches the host. It checks the
@@ -328,6 +328,7 @@ reaches the Router, which needs a live deployment.
 | Missing or weak credentials | Each of the admin email, password and secret key is required (also when empty), and the key needs 32 characters; `enable` and `--with-webui` fail naming the variable before any Docker change, enabled marker or prerequisite setup. |
 | Failed first start | If the image cannot be pulled, no admin email is recorded, so a retry with another email records that one. |
 | Failed container start | The leftover container and the empty volume created for it are removed, so the retry creates a fresh volume and records its own email. |
+| Failed recreate | A replacement that cannot start leaves no container behind but keeps the data volume and recorded email; the retry creates the container again. |
 | Backend network cleanup | Remove the network only once nothing is attached. |
 
 ## Telemetry (`observability`)

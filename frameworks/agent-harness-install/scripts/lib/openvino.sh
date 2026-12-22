@@ -1024,7 +1024,7 @@ _add_model_config_entry_locked() {
         try { if (raw.trim()) data = JSON.parse(raw); } catch (e) { data = null; }
         // Overwriting an unreadable config would drop every other registered model.
         if (data === null || typeof data !== "object" || Array.isArray(data)) {
-          console.error(`${configFile} is not a valid JSON object; refusing to overwrite it.`);
+          console.error(configFile + " is not a valid JSON object; refusing to overwrite it.");
           process.exit(1);
         }
       }

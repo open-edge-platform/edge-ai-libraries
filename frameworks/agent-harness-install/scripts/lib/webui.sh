@@ -181,9 +181,10 @@ webui_run_container() {
     "$@" \
     "$HARNESS_WEBUI_IMAGE" 2>&1)"; then
     printf '%s\n' "$out" >&2
-    # A first start that failed holds no data: drop its leftovers so the retry begins from scratch.
+    # A created-but-failed container carries the new config label, so a retry would only `docker start` it.
+    docker rm -f "$HARNESS_WEBUI_CONTAINER" >/dev/null 2>&1 || true
+    # A first start that failed holds no data: drop the empty volume so the retry begins from scratch.
     if [[ -n "$W_NEW_VOLUME" ]]; then
-      docker rm -f "$HARNESS_WEBUI_CONTAINER" >/dev/null 2>&1 || true
       docker volume rm "$HARNESS_WEBUI_VOLUME" >/dev/null 2>&1 || true
     fi
     error "Could not start Open WebUI -- a common cause is port ${HARNESS_WEBUI_PORT} already in use."

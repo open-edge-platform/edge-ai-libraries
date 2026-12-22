@@ -79,7 +79,11 @@ case "$1" in
     else
       [[ -d "$c/$last" ]] || exit 1
     fi ;;
-  run) [[ ! -e "$FAKE/run-fails" ]] || { echo 'port is already allocated' >&2; exit 125; }
+  run) if [[ -e "$FAKE/run-fails" ]]; then
+      # Like Docker, a failed start (port in use) leaves the created container behind.
+      for ((i = 1; i < $#; i++)); do [[ "${!i}" == --name ]] && { j=$((i + 1)); mkdir -p "$c/${!j}"; }; done
+      echo 'port is already allocated' >&2; exit 125
+    fi
     name="" ports="" net=""
     shift
     while [[ $# -gt 1 ]]; do
@@ -383,6 +387,7 @@ case_failed_run_cleans_up_for_retry() {
   : >"$FAKE/run-fails"
   cli webui enable
   check 'enable fails when the container cannot start' rc_fails
+  check 'the leftover container is removed' no_container agent-harness-install-webui
   check 'the empty volume created for it is removed' no_volume agent-harness-install-webui-data
   check 'no admin email recorded' test ! -e "$STATE/webui-admin-email"
   rm -f "$FAKE/run-fails"
@@ -390,6 +395,22 @@ case_failed_run_cleans_up_for_retry() {
   check 'retry exits 0' rc_is 0
   check 'the retry email is recorded for the fresh volume' state_is webui-admin-email third@example.test
   check 'show prints it' test -n "$(cat "$STATE/webui-admin-email")"
+}
+
+case_failed_recreate_keeps_data_and_retries() {
+  cli webui enable
+  : >"$FAKE/run-fails"
+  HARNESS_WEBUI_PORT=3100 cli webui enable
+  check 'enable fails when the replacement cannot start' rc_fails
+  check 'the leftover container is removed' no_container agent-harness-install-webui
+  check 'the existing data volume is kept' has_volume agent-harness-install-webui-data
+  check 'the recorded admin email is kept' state_is webui-admin-email owner@example.test
+  rm -f "$FAKE/run-fails"
+  : >"$FAKE/docker.log"
+  HARNESS_WEBUI_PORT=3100 cli webui enable
+  check 'retry exits 0' rc_is 0
+  check 'retry creates the container again' log_has '-p 127.0.0.1:3100:8080'
+  check 'retry reuses the data volume' log_lacks 'volume create'
 }
 
 case_unknown_verb_and_option() {
@@ -439,6 +460,7 @@ run_case 'show prints the URL and admin email, never the credentials' case_show
 run_case 'missing or weak credentials fail before any change' case_missing_credentials
 run_case 'a failed first start leaves no stale admin email' case_failed_first_start_records_no_email
 run_case 'a failed container start is cleaned up so the retry records its own email' case_failed_run_cleans_up_for_retry
+run_case 'a failed recreate removes the leftover container, keeps the data and retries' case_failed_recreate_keeps_data_and_retries
 run_case 'unknown verbs and options fail' case_unknown_verb_and_option
 run_case 'the backend network is removed only when nothing is attached' case_remove_network_if_unused
 
