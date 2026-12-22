@@ -28,10 +28,6 @@
         "should_trigger": true
     },
     {
-        "query": "Deploy chatqna to kubernetes using helm values overrides.",
-        "should_trigger": false
-    },
-    {
         "query": "Build chatqna backend and ui images from source.",
         "should_trigger": false
     },

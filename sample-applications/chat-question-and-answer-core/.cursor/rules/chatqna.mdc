@@ -28,7 +28,7 @@ routing, but do not assume a fixed list of skill files.
 ## Cursor workflow
 
 - Prefer the repo's real interfaces: `scripts/setup_env.sh`, Docker Compose,
-	Helm chart values, pytest and vitest commands, and REST APIs under
+	pytest and vitest commands, and REST APIs under
 	`/v1/chatqna/...`.
 - Run commands in the real environment when possible and investigate failures
 	before giving up.
