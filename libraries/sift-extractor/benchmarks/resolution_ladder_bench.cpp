@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 //
-// Resolution-ladder / octave / threshold benchmarks for OpenCV CPU SIFT,
-// Intel OpenCL extract, and SYCL extract+match. One authoritative markdown
-// schema merges CudaSift (Features/Extract/Match/Total/FPS) with
-// complete-gpu-sift Detect/Match/Total FPS; side-by-side @ SXGA/1080p is the
-// cross-backend detail view (no separate pipeline-summary block).
+// Resolution-ladder + matched feature-density benchmarks for OpenCV CPU SIFT,
+// Intel OpenCL extract, and SYCL extract+match. Resolution tables use ladder
+// defaults. Matched scaling: OpenCV contrastThreshold sets target n; OpenCL/
+// SYCL contrast is calibrated per octave so extract/match compare at matched
+// feature counts (Ext ms/kfeat, Match ns/pair). Side-by-side @ SXGA/1080p is
+// the cross-backend detail view.
 
 #include "sift_extractor/opencl_extractor.hpp"
 #include "sift_extractor/opencl_matcher.hpp"
@@ -26,6 +27,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <sstream>
 #include <string>
@@ -481,19 +483,215 @@ void print_side_by_side(const std::vector<Row> &opencv_rows,
   }
 }
 
-void print_sweep_table(const std::string &title, const char *key_header,
-                       const std::vector<std::pair<std::string, Row>> &rows) {
-  std::cout << "\n### " << title << "\n\n";
-  std::cout << "| " << key_header << " | Features | Extract (ms) |\n";
-  std::cout << "| --- | ---: | ---: |\n";
-  for (const auto &entry : rows) {
-    const auto &row = entry.second;
-    if (!row.ok) {
-      std::cout << "| " << entry.first << " | ERR | ERR |\n";
+struct MatchedScalePoint {
+  int octaves = 5;
+  double opencv_contrast = 0.0;
+  float opencl_contrast = 0.0f;
+  float sycl_contrast = 0.0f;
+  int target_features = 0;
+  Row opencv;
+  Row opencl;
+  Row sycl;
+};
+
+// Higher CudaSift/OpenCL contrast → fewer features. Binary-search contrast so
+// feature count lands near target (probe uses 1 extract; no match timing).
+float calibrate_opencl_contrast(const cv::Mat &src, int width, int height,
+                                int octaves, int target, float lo, float hi,
+                                int *out_features) {
+  float best_c = lo;
+  int best_n = -1;
+  int best_err = std::numeric_limits<int>::max();
+  for (int iter = 0; iter < 10; ++iter) {
+    const float mid = 0.5f * (lo + hi);
+    Row probe = bench_opencl(src, width, height, octaves, mid, /*warmup=*/0,
+                             /*runs=*/1);
+    if (!probe.ok) {
+      hi = mid;
       continue;
     }
-    std::cout << "| " << entry.first << " | " << row.features << " | "
-              << std::fixed << std::setprecision(2) << row.extract_ms << " |\n";
+    const int err = std::abs(probe.features - target);
+    if (err < best_err) {
+      best_err = err;
+      best_c = mid;
+      best_n = probe.features;
+    }
+    // Higher contrast → fewer feats.
+    if (probe.features > target)
+      lo = mid;
+    else
+      hi = mid;
+  }
+  if (out_features)
+    *out_features = best_n;
+  return best_c;
+}
+
+float calibrate_sycl_contrast(const cv::Mat &src, int width, int height,
+                              int octaves, double init_blur, int target,
+                              float lo, float hi, int *out_features) {
+  float best_c = lo;
+  int best_n = -1;
+  int best_err = std::numeric_limits<int>::max();
+  for (int iter = 0; iter < 10; ++iter) {
+    const float mid = 0.5f * (lo + hi);
+    Row probe = bench_sycl(src, width, height, octaves, mid, init_blur,
+                           /*warmup=*/0, /*runs=*/1);
+    if (!probe.ok) {
+      hi = mid;
+      continue;
+    }
+    const int err = std::abs(probe.features - target);
+    if (err < best_err) {
+      best_err = err;
+      best_c = mid;
+      best_n = probe.features;
+    }
+    if (probe.features > target)
+      lo = mid;
+    else
+      hi = mid;
+  }
+  if (out_features)
+    *out_features = best_n;
+  return best_c;
+}
+
+void print_matched_scaling_table(const std::vector<MatchedScalePoint> &points) {
+  std::cout << "\n### Matched feature scaling — OpenCV vs OpenCL vs SYCL "
+               "(1080p)\n\n";
+  std::cout
+      << "OpenCV `contrastThreshold` sets the target feature count. OpenCL and "
+         "SYCL contrast are calibrated per octave so **n is matched** before "
+         "timing. Extract and match are compared at that density; Ext ms/kfeat "
+         "and Match ns/pair show how cost scales with n.\n\n";
+
+  std::cout << "#### Extract (matched n)\n\n";
+  std::cout << "| Oct | OCV thr | Target n | OCV n | OCL n | SYCL n | Δn% "
+               "OCL/SYCL | OCL thr | SYCL thr | OCV ms | OCL ms | SYCL ms | "
+               "Ext ms/kfeat O/OCL/S | OCL/OCV | SYCL/OCV | SYCL/OCL |\n";
+  std::cout << "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | "
+               "---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
+  for (const auto &p : points) {
+    const auto &a = p.opencv;
+    const auto &b = p.opencl;
+    const auto &c = p.sycl;
+    if (!a.ok || !b.ok || !c.ok) {
+      std::cout << "| " << p.octaves << " | " << std::fixed
+                << std::setprecision(2) << p.opencv_contrast
+                << " | ERR | — | — | — | — | — | — | — | — | — | — | — | — | "
+                   "— |\n";
+      continue;
+    }
+    auto per_k = [](const Row &r) {
+      return r.features > 0 ? r.extract_ms * 1000.0 / r.features : 0.0;
+    };
+    auto dnpct = [&](int n) -> double {
+      return p.target_features > 0
+                 ? 100.0 * (n - p.target_features) / p.target_features
+                 : 0.0;
+    };
+    std::ostringstream perk;
+    perk << std::fixed << std::setprecision(2) << per_k(a) << "/" << per_k(b)
+         << "/" << per_k(c);
+    std::ostringstream dn;
+    dn << std::fixed << std::setprecision(1) << dnpct(b.features) << "/"
+       << dnpct(c.features);
+    const double ocl_ocv =
+        a.extract_ms > 0.0 ? b.extract_ms / a.extract_ms : 0.0;
+    const double sy_ocv =
+        a.extract_ms > 0.0 ? c.extract_ms / a.extract_ms : 0.0;
+    const double sy_ocl =
+        b.extract_ms > 0.0 ? c.extract_ms / b.extract_ms : 0.0;
+    std::cout << "| " << p.octaves << " | " << std::fixed << std::setprecision(2)
+              << p.opencv_contrast << " | " << p.target_features << " | "
+              << a.features << " | " << b.features << " | " << c.features
+              << " | " << dn.str() << " | " << std::setprecision(2)
+              << p.opencl_contrast << " | " << p.sycl_contrast << " | "
+              << a.extract_ms << " | " << b.extract_ms << " | " << c.extract_ms
+              << " | " << perk.str() << " | " << std::setprecision(3) << ocl_ocv
+              << " | " << sy_ocv << " | " << sy_ocl << " |\n";
+  }
+
+  std::cout << "\n#### Match (matched n)\n\n";
+  std::cout << "| Oct | OCV thr | Target n | OCV n | OCL n | SYCL n | OCV ms | "
+               "OCL ms | SYCL ms | Match ns/pair O/OCL/S | OCL/OCV | SYCL/OCV | "
+               "SYCL/OCL |\n";
+  std::cout << "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | "
+               "---: | ---: | ---: | ---: |\n";
+  for (const auto &p : points) {
+    const auto &a = p.opencv;
+    const auto &b = p.opencl;
+    const auto &c = p.sycl;
+    if (!a.ok || !b.ok || !c.ok) {
+      std::cout << "| " << p.octaves << " | " << std::fixed
+                << std::setprecision(2) << p.opencv_contrast
+                << " | ERR | — | — | — | — | — | — | — | — | — | — |\n";
+      continue;
+    }
+    auto ns_pair = [](const Row &r) -> double {
+      if (r.match_ms < 0.0 || r.features <= 0)
+        return -1.0;
+      return r.match_ms * 1.0e6 /
+             (static_cast<double>(r.features) * r.features);
+    };
+    const double na = ns_pair(a), nb = ns_pair(b), nc = ns_pair(c);
+    std::ostringstream perk;
+    perk << std::fixed << std::setprecision(2);
+    if (na >= 0.0)
+      perk << na;
+    else
+      perk << "—";
+    perk << "/";
+    if (nb >= 0.0)
+      perk << nb;
+    else
+      perk << "—";
+    perk << "/";
+    if (nc >= 0.0)
+      perk << nc;
+    else
+      perk << "—";
+    auto ratio = [](double num, double den) -> double {
+      return (den > 0.0 && num >= 0.0) ? num / den : -1.0;
+    };
+    const double ocl_ocv = ratio(b.match_ms, a.match_ms);
+    const double sy_ocv = ratio(c.match_ms, a.match_ms);
+    const double sy_ocl = ratio(c.match_ms, b.match_ms);
+    std::cout << "| " << p.octaves << " | " << std::fixed << std::setprecision(2)
+              << p.opencv_contrast << " | " << p.target_features << " | "
+              << a.features << " | " << b.features << " | " << c.features
+              << " | ";
+    if (a.match_ms >= 0.0)
+      std::cout << a.match_ms;
+    else
+      std::cout << "—";
+    std::cout << " | ";
+    if (b.match_ms >= 0.0)
+      std::cout << b.match_ms;
+    else
+      std::cout << "—";
+    std::cout << " | ";
+    if (c.match_ms >= 0.0)
+      std::cout << c.match_ms;
+    else
+      std::cout << "—";
+    std::cout << " | " << perk.str() << " | ";
+    if (ocl_ocv >= 0.0)
+      std::cout << std::setprecision(3) << ocl_ocv;
+    else
+      std::cout << "—";
+    std::cout << " | ";
+    if (sy_ocv >= 0.0)
+      std::cout << sy_ocv;
+    else
+      std::cout << "—";
+    std::cout << " | ";
+    if (sy_ocl >= 0.0)
+      std::cout << sy_ocl;
+    else
+      std::cout << "—";
+    std::cout << " |\n";
   }
 }
 
@@ -823,8 +1021,10 @@ int main(int argc, char **argv) {
         stderr,
         "Usage: %s IMAGE [warmup] [runs] [json_out]\n"
         "          [--sycl-only|--opencl-only|--matrix]\n"
-        "          [--no-sweep] [--core-sizes]\n"
+        "          [--no-sweep] [--no-feature-scale] [--core-sizes]\n"
         "  --matrix: run C1–C4 (API × device path) and print extract/match/total\n"
+        "  --no-sweep: matched scaling uses octave=5 only (skip 3..6)\n"
+        "  --no-feature-scale: skip matched OpenCV/OpenCL/SYCL feature scaling\n"
         "  IMAGE: grayscale fixture (e.g. data/img1.png)\n",
         argv[0]);
     return 2;
@@ -837,6 +1037,7 @@ int main(int argc, char **argv) {
   bool opencl_only = false;
   bool matrix = false;
   bool no_sweep = false;
+  bool no_feature_scale = false;
   bool core_sizes = false;
   for (int i = 4; i < argc; ++i) {
     if (std::strcmp(argv[i], "--sycl-only") == 0)
@@ -847,6 +1048,8 @@ int main(int argc, char **argv) {
       matrix = true;
     else if (std::strcmp(argv[i], "--no-sweep") == 0)
       no_sweep = true;
+    else if (std::strcmp(argv[i], "--no-feature-scale") == 0)
+      no_feature_scale = true;
     else if (std::strcmp(argv[i], "--core-sizes") == 0)
       core_sizes = true;
     else if (!json_out && argv[i][0] != '-')
@@ -966,88 +1169,81 @@ int main(int argc, char **argv) {
   }
   if (sycl_only) {
     print_classic_ladder_table(
-        "SYCL extract + MatchSiftData (5 octaves, threshold=3.0)", sycl_rows);
+        "SYCL extract + MatchSiftData (5 octaves, ladder contrast)", sycl_rows);
   } else if (run_sycl) {
     print_resolution_table(
-        "SYCL extract + MatchSiftData (5 octaves, threshold=3.0)", sycl_rows);
+        "SYCL extract + MatchSiftData (5 octaves, ladder contrast)", sycl_rows);
   }
 
   if (!opencl_only && !sycl_only)
     print_side_by_side(opencv_rows, opencl_rows, sycl_rows, run_opencv,
                        run_opencl, run_sycl);
 
-  if (!no_sweep) {
-    // Octave sweep @ 1080p (CudaSift-style Features / Extract)
-    std::vector<std::pair<std::string, Row>> ocv_oct, ocl_oct, sy_oct;
-    for (int oct = 3; oct <= 6; ++oct) {
-      std::cerr << "octave sweep " << oct << std::endl;
-      if (run_opencv) {
-        auto ocv =
-            bench_opencv(src, 1920, 1080, oct, opencv_contrast, warmup, runs);
-        ocv_oct.push_back({std::to_string(oct), ocv});
-      }
-      if (run_opencl) {
-        auto ocl =
-            bench_opencl(src, 1920, 1080, oct, opencl_contrast, warmup, runs);
-        ocl_oct.push_back({std::to_string(oct), ocl});
-      }
-      if (run_sycl) {
-        auto sy = bench_sycl(src, 1920, 1080, oct, sycl_contrast, sycl_init_blur,
-                             warmup, runs);
-        sy_oct.push_back({std::to_string(oct), sy});
-      }
-    }
-    if (run_opencl)
-      print_sweep_table("Octave Comparison — OpenCL (1080p, ladder contrast)",
-                        "Octaves", ocl_oct);
-    if (run_sycl)
-      print_sweep_table("Octave Comparison — SYCL (1080p, threshold=3.0)",
-                        "Octaves", sy_oct);
-    if (run_opencv)
-      print_sweep_table(
-          "Octave comparison — OpenCV (1080p; octave count automatic; "
-          "column is unused request)",
-          "Requested octaves", ocv_oct);
+  // Matched feature scaling @ 1080p: OpenCV contrastThreshold → target n;
+  // calibrate OpenCL/SYCL contrast per octave so extract/match compare at
+  // matched feature counts. --no-sweep → octave 5 only; else octaves 3..6.
+  std::vector<MatchedScalePoint> matched;
+  if (!no_feature_scale && run_opencv && run_opencl && run_sycl) {
+    const double ocv_thresholds[] = {0.10, 0.06, 0.04, 0.02, 0.01};
+    std::vector<int> octave_list;
+    if (no_sweep)
+      octave_list = {5};
+    else
+      octave_list = {3, 4, 5, 6};
 
-    // Threshold / contrast sweep @ 1080p, 5 octaves
-    std::vector<std::pair<std::string, Row>> ocl_thr, sy_thr, ocv_thr;
-    const float gpu_thresholds[] = {1.0f, 2.0f, 3.0f, 5.0f, 10.0f};
-    for (float thr : gpu_thresholds) {
-      std::cerr << "threshold sweep gpu " << thr << std::endl;
-      if (run_opencl) {
-        auto ocl = bench_opencl(src, 1920, 1080, 5, thr, warmup, runs);
-        std::ostringstream key;
-        key << std::fixed << std::setprecision(1) << thr;
-        ocl_thr.push_back({key.str(), ocl});
-      }
-      if (run_sycl) {
-        auto sy =
-            bench_sycl(src, 1920, 1080, 5, thr, sycl_init_blur, warmup, runs);
-        std::ostringstream key;
-        key << std::fixed << std::setprecision(1) << thr;
-        sy_thr.push_back({key.str(), sy});
+    // Time OpenCV once per contrast (octave count is size-driven).
+    std::vector<Row> ocv_refs;
+    ocv_refs.reserve(sizeof(ocv_thresholds) / sizeof(ocv_thresholds[0]));
+    for (double thr : ocv_thresholds) {
+      std::cerr << "matched-scale opencv contrastThreshold " << thr
+                << std::endl;
+      auto ocv = bench_opencv(src, 1920, 1080, 5, thr, warmup, runs);
+      ocv.label = "ocv";
+      ocv_refs.push_back(ocv);
+    }
+
+    for (int oct : octave_list) {
+      for (size_t i = 0; i < ocv_refs.size(); ++i) {
+        const Row &ocv = ocv_refs[i];
+        const double thr = ocv_thresholds[i];
+        MatchedScalePoint pt;
+        pt.octaves = oct;
+        pt.opencv_contrast = thr;
+        pt.opencv = ocv;
+        pt.target_features = ocv.ok ? ocv.features : 0;
+        if (!ocv.ok || pt.target_features <= 0) {
+          pt.opencl.ok = false;
+          pt.sycl.ok = false;
+          matched.push_back(pt);
+          continue;
+        }
+        std::cerr << "matched-scale calibrate oct=" << oct
+                  << " target_n=" << pt.target_features << " ocv_thr=" << thr
+                  << std::endl;
+        int ocl_probe_n = 0, sy_probe_n = 0;
+        // Contrast floor 0.15: below that CudaSift rarely adds more feats on
+        // this fixture; Δn% in the table flags residual mismatch.
+        pt.opencl_contrast = calibrate_opencl_contrast(
+            src, 1920, 1080, oct, pt.target_features, 0.15f, 20.0f, &ocl_probe_n);
+        pt.sycl_contrast = calibrate_sycl_contrast(
+            src, 1920, 1080, oct, sycl_init_blur, pt.target_features, 0.15f,
+            20.0f, &sy_probe_n);
+        std::cerr << "  ocl_thr=" << pt.opencl_contrast << " (~" << ocl_probe_n
+                  << ") sycl_thr=" << pt.sycl_contrast << " (~" << sy_probe_n
+                  << ")" << std::endl;
+        pt.opencl = bench_opencl(src, 1920, 1080, oct, pt.opencl_contrast,
+                                 warmup, runs);
+        pt.sycl = bench_sycl(src, 1920, 1080, oct, pt.sycl_contrast,
+                             sycl_init_blur, warmup, runs);
+        pt.opencl.label = "ocl";
+        pt.sycl.label = "sycl";
+        matched.push_back(pt);
       }
     }
-    if (run_opencv) {
-      const double ocv_thresholds[] = {0.01, 0.02, 0.04, 0.06, 0.10};
-      for (double thr : ocv_thresholds) {
-        std::cerr << "threshold sweep opencv " << thr << std::endl;
-        auto ocv = bench_opencv(src, 1920, 1080, 5, thr, warmup, runs);
-        std::ostringstream key;
-        key << std::fixed << std::setprecision(2) << thr;
-        ocv_thr.push_back({key.str(), ocv});
-      }
-    }
-    if (run_opencl)
-      print_sweep_table("Threshold Comparison — OpenCL (1080p, 5 octaves)",
-                        "Contrast", ocl_thr);
-    if (run_sycl)
-      print_sweep_table("Threshold Comparison — SYCL (1080p, 5 octaves)",
-                        "Threshold", sy_thr);
-    if (run_opencv)
-      print_sweep_table(
-          "Threshold comparison — OpenCV (1080p; contrastThreshold)",
-          "contrastThreshold", ocv_thr);
+    print_matched_scaling_table(matched);
+  } else if (!no_feature_scale && (run_opencl || run_sycl) && !run_opencv) {
+    std::cerr << "matched feature scaling requires OpenCV + OpenCL + SYCL "
+                 "(omit --sycl-only/--opencl-only)\n";
   }
 
   if (json_out) {
@@ -1068,10 +1264,41 @@ int main(int argc, char **argv) {
       append_row_json(out, row, !first);
       first = false;
     }
-    for (const auto &row : opencl_rows)
-      append_row_json(out, row, true);
-    for (const auto &row : sycl_rows)
-      append_row_json(out, row, true);
+    for (const auto &row : opencl_rows) {
+      append_row_json(out, row, !first);
+      first = false;
+    }
+    for (const auto &row : sycl_rows) {
+      append_row_json(out, row, !first);
+      first = false;
+    }
+    out << "\n  ],\n  \"matched_scale\":[";
+    first = true;
+    for (const auto &pt : matched) {
+      out << (first ? "\n" : ",\n");
+      first = false;
+      out << "    {\"octaves\":" << pt.octaves
+          << ",\"opencv_contrast\":" << pt.opencv_contrast
+          << ",\"opencl_contrast\":" << pt.opencl_contrast
+          << ",\"sycl_contrast\":" << pt.sycl_contrast
+          << ",\"target_features\":" << pt.target_features;
+      out << ",\"opencv\":{\"features\":" << pt.opencv.features
+          << ",\"extract_ms\":" << pt.opencv.extract_ms
+          << ",\"match_ms\":" << pt.opencv.match_ms
+          << ",\"total_ms\":" << total_ms(pt.opencv)
+          << ",\"ok\":" << (pt.opencv.ok ? "true" : "false") << "}";
+      out << ",\"opencl\":{\"features\":" << pt.opencl.features
+          << ",\"extract_ms\":" << pt.opencl.extract_ms
+          << ",\"match_ms\":" << pt.opencl.match_ms
+          << ",\"total_ms\":" << total_ms(pt.opencl)
+          << ",\"ok\":" << (pt.opencl.ok ? "true" : "false") << "}";
+      out << ",\"sycl\":{\"features\":" << pt.sycl.features
+          << ",\"extract_ms\":" << pt.sycl.extract_ms
+          << ",\"match_ms\":" << pt.sycl.match_ms
+          << ",\"total_ms\":" << total_ms(pt.sycl)
+          << ",\"ok\":" << (pt.sycl.ok ? "true" : "false") << "}";
+      out << "}";
+    }
     out << "\n  ]\n}\n";
   }
   return 0;
