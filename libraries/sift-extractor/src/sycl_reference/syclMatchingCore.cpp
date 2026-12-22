@@ -642,49 +642,37 @@ double MatchSiftData(SiftData &first, SiftData &second) {
     EnsureSoaScratch(queue, first.numPts, second.numPts);
     SoaScratch &scratch = GetSoaScratch();
     const bool self_match = (first.d_data == second.d_data);
-    const bool query_cached = scratch.cached_query_pts == first.d_data &&
-                              scratch.cached_query_n == first.numPts;
-    const bool train_cached =
-        self_match
-            ? query_cached
-            : (scratch.cached_train_pts == second.d_data &&
-               scratch.cached_train_n == second.numPts);
 
+    // Always regather: pointer/count equality does not prove descriptor or
+    // coordinate contents are unchanged after a later extract into the same
+    // SiftData buffers, and self↔cross switches must not reuse the wrong
+    // train buffer.
     const auto g0 = clock::now();
     if (self_match) {
       if (scratch.train_desc && scratch.train_desc != scratch.query_desc)
         sycl::free(scratch.train_desc, queue);
-      if (!query_cached) {
-        GatherSoaFromAoS(queue, first.d_data, first.numPts, scratch.query_desc,
-                         scratch.train_xy);
-        queue.wait();
-        scratch.cached_query_pts = first.d_data;
-        scratch.cached_query_n = first.numPts;
-      }
+      GatherSoaFromAoS(queue, first.d_data, first.numPts, scratch.query_desc,
+                       scratch.train_xy);
+      queue.wait();
       scratch.train_desc = scratch.query_desc;
+      scratch.cached_query_pts = first.d_data;
+      scratch.cached_query_n = first.numPts;
       scratch.cached_train_pts = first.d_data;
       scratch.cached_train_n = first.numPts;
     } else {
       if (!scratch.train_desc || scratch.train_desc == scratch.query_desc) {
         scratch.train_desc = sycl::malloc_device<float>(
             static_cast<size_t>(scratch.train_cap) * 128, queue);
-        scratch.cached_train_pts = nullptr;
-        scratch.cached_train_n = 0;
       }
-      if (!query_cached) {
-        GatherSoaFromAoS(queue, first.d_data, first.numPts, scratch.query_desc,
-                         nullptr);
-        scratch.cached_query_pts = first.d_data;
-        scratch.cached_query_n = first.numPts;
-      }
-      if (!train_cached) {
-        GatherSoaFromAoS(queue, second.d_data, second.numPts, scratch.train_desc,
-                         scratch.train_xy);
-        scratch.cached_train_pts = second.d_data;
-        scratch.cached_train_n = second.numPts;
-      }
-      if (!query_cached || !train_cached)
-        queue.wait();
+      GatherSoaFromAoS(queue, first.d_data, first.numPts, scratch.query_desc,
+                       nullptr);
+      GatherSoaFromAoS(queue, second.d_data, second.numPts, scratch.train_desc,
+                       scratch.train_xy);
+      queue.wait();
+      scratch.cached_query_pts = first.d_data;
+      scratch.cached_query_n = first.numPts;
+      scratch.cached_train_pts = second.d_data;
+      scratch.cached_train_n = second.numPts;
     }
     gather_ms =
         std::chrono::duration<double, std::milli>(clock::now() - g0).count();

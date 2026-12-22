@@ -864,8 +864,9 @@ int run_matrix_cell_subprocess(const char *exe, const std::string &image_path,
         "--no-feature-scale",
         "--core-sizes",
         nullptr};
-    execv(exe, const_cast<char *const *>(args.data()));
-    std::perror("execv");
+    // execvp searches PATH when argv[0] is a bare name (e.g. launched via PATH).
+    execvp(exe, const_cast<char *const *>(args.data()));
+    std::perror("execvp");
     _exit(127);
   }
   int status = 0;

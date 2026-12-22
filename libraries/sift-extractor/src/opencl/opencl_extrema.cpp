@@ -1011,6 +1011,8 @@ __kernel void sift_descriptors_cudasift(__global const float *image,
       (reds[0] > 1.0e-20f && isfinite(reds[0])) ? rsqrt(reds[0]) : 0.0f;
   float tsum1 = min(buffer[idx] * invnorm1, 0.2f);
   if (!isfinite(tsum1)) tsum1 = 0.0f;
+  // All work-items must finish reading reds[0] before slot 0 is overwritten.
+  barrier(CLK_LOCAL_MEM_FENCE);
   reds[idx] = tsum1 * tsum1;
   barrier(CLK_LOCAL_MEM_FENCE);
   for (int stride = 64; stride > 0; stride >>= 1) {
@@ -1368,6 +1370,7 @@ struct OpenCLDoGExtrema::Impl {
     Buffer fused_counter;
     // View of a packed multi-octave DoG parent starting at this octave's plane 0.
     Buffer octave_view;
+    cl_mem octave_view_parent = nullptr;
     size_t octave_view_offset = static_cast<size_t>(-1);
     std::vector<cl_uint> host_offsets;
     std::vector<float> output;
@@ -2387,8 +2390,10 @@ struct OpenCLDoGExtrema::Impl {
           sources.clear();
           return output;
         }
+        // Always read orientation sources: match_last_self() and host geometry
+        // need point/angle metadata even when descriptors stay device-resident.
+        sources.resize(total);
         if (materialize_descriptors) {
-          sources.resize(total);
           check_opencl(clEnqueueReadBuffer(queue, source_records, CL_FALSE, 0,
             sources.size() * sizeof(OrientationSource), sources.data(), 0, nullptr,
             nullptr),
@@ -2398,11 +2403,13 @@ struct OpenCLDoGExtrema::Impl {
             output.size() * sizeof(float), output.data(), 0, nullptr, nullptr),
             "resident descriptor readback");
         } else {
-          // Keep descriptors on-device for match_last_self(); wait only on the
-          // descriptor kernel and publish Features count without host assembly.
+          // Blocking source readback; descriptors remain on-device for match.
+          check_opencl(clEnqueueReadBuffer(queue, source_records, CL_TRUE, 0,
+            sources.size() * sizeof(OrientationSource), sources.data(), 0, nullptr,
+            nullptr),
+            "orientation source readback");
           check_opencl(clWaitForEvents(1, &scratch.descriptor_event),
                        "resident descriptor completion");
-          sources.resize(total);
           output.clear();
         }
         return output;
@@ -2493,9 +2500,11 @@ struct OpenCLDoGExtrema::Impl {
             plane_size * static_cast<size_t>(scale_count) * sizeof(float);
         if (scratch->octave_view.memory &&
             (scratch->octave_view.capacity != bytes ||
-             scratch->octave_view_offset != base_offset)) {
+             scratch->octave_view_offset != base_offset ||
+             scratch->octave_view_parent != shared_volume)) {
           clReleaseMemObject(scratch->octave_view.memory);
           scratch->octave_view = {};
+          scratch->octave_view_parent = nullptr;
           scratch->octave_view_offset = static_cast<size_t>(-1);
         }
         if (!scratch->octave_view.memory) {
@@ -2506,6 +2515,7 @@ struct OpenCLDoGExtrema::Impl {
               &region, &status);
           check_opencl(status, "clCreateSubBuffer(DoG octave view)");
           scratch->octave_view.capacity = bytes;
+          scratch->octave_view_parent = shared_volume;
           scratch->octave_view_offset = base_offset;
         }
         volume = scratch->octave_view.memory;
@@ -2694,9 +2704,11 @@ struct OpenCLDoGExtrema::Impl {
           plane_size * static_cast<size_t>(scale_count) * sizeof(float);
       if (scratch->octave_view.memory &&
           (scratch->octave_view.capacity != bytes ||
-           scratch->octave_view_offset != base_offset)) {
+           scratch->octave_view_offset != base_offset ||
+           scratch->octave_view_parent != shared_volume)) {
         clReleaseMemObject(scratch->octave_view.memory);
         scratch->octave_view = {};
+        scratch->octave_view_parent = nullptr;
         scratch->octave_view_offset = static_cast<size_t>(-1);
       }
       if (!scratch->octave_view.memory) {
@@ -2707,6 +2719,7 @@ struct OpenCLDoGExtrema::Impl {
             &region, &status);
         check_opencl(status, "clCreateSubBuffer(DoG octave view)");
         scratch->octave_view.capacity = bytes;
+        scratch->octave_view_parent = shared_volume;
         scratch->octave_view_offset = base_offset;
       }
       return scratch->octave_view.memory;
@@ -3780,7 +3793,10 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
   }
   Impl::FeatureDispatch dispatch;
   cl_mem cudasift_lowpass = nullptr;
-  if (cudasift_scale_space && !device_ordered) {
+  // Keep CudaSift ori/desc whenever that scale-space mode is enabled. Cap and
+  // reorder already ran on device when max_features > 0; switching to classic
+  // gradients solely because of a cap would change descriptor numerics.
+  if (cudasift_scale_space) {
     const size_t total_unique = feature_scratch->unique_record_count;
     dispatch = impl_->build_cudasift_octave_dispatch(
         gaussian, intervals, octave_count, total_unique);
@@ -3788,9 +3804,6 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
       cudasift_lowpass = impl_->bind_cudasift_lowpass_offsets(
           dispatch, levels.device_gaussian, intervals);
   } else {
-    if (cudasift_scale_space) {
-      // Cap path still needs host materialization from shared records.
-    }
     std::vector<float> concatenated_records;
     std::vector<int> concatenated_groups;
     impl_->materialize_concatenated_unique_host(*feature_scratch, concatenated_records,
@@ -3801,7 +3814,7 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     dispatch = impl_->build_feature_dispatch(
         std::move(keypoints), gaussian, intervals,
         device_ordered ? 0 : max_features, feature_scratch->identity_sources,
-        /*share_octave_gradients=*/cudasift_scale_space);
+        /*share_octave_gradients=*/false);
   }
   const auto detector_end = std::chrono::steady_clock::now();
   if (impl_->profile_features) {

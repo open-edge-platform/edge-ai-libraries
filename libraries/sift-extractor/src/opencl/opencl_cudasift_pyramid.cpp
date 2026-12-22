@@ -349,7 +349,9 @@ struct OpenCLCudaSiftPyramid::Impl {
   void ensure_laplace_table(int octave_count) {
     if (cached_octaves == octave_count && cached_init_blur == 0.0f)
       return;
-    host_laplace.assign(static_cast<size_t>(kMaxOctaves) * 12 * 16, 0.0f);
+    // prepare_laplace_kernels indexes slots 1..octave_count (one-based), so
+    // allocate kMaxOctaves+1 slots for the maximum remaining-octave index.
+    host_laplace.assign(static_cast<size_t>(kMaxOctaves + 1) * 12 * 16, 0.0f);
     // Match SYCL ExtractSift: kernels prepared with initBlur=0 after LowPass.
     prepare_laplace_kernels(octave_count, 0.0f, host_laplace.data());
     const size_t bytes = host_laplace.size() * sizeof(float);
@@ -544,6 +546,11 @@ GaussianDoGPyramid OpenCLCudaSiftPyramid::build(
         (alignment_bytes - packed_dog % alignment_bytes) % alignment_bytes;
     packed_dog += pad;
   }
+  // Per-scale sub-buffers require plane bytes to be a multiple of the device
+  // alignment; otherwise scale≥1 origins hit CL_MISALIGNED_SUB_BUFFER_OFFSET.
+  // Laplace still writes a tightly packed octave volume; unaligned planes use
+  // independent level buffers and are copied out after Laplace (classic path).
+  std::vector<char> dog_plane_copy(static_cast<size_t>(octave_count), 0);
   if (impl.dog_plane_bytes != dog_octave_plane) {
     for (auto &buffer : impl.dog_levels) {
       if (buffer.memory)
@@ -569,19 +576,33 @@ GaussianDoGPyramid OpenCLCudaSiftPyramid::build(
           &octave_region, &status);
       check_opencl(status, "clCreateSubBuffer(DoG octave)");
       impl.dog_octave_volumes[octave] = {octave_volume, octave_bytes};
+      const bool planes_aligned = (plane % alignment_bytes) == 0;
+      dog_plane_copy[static_cast<size_t>(octave)] = planes_aligned ? 0 : 1;
       for (int scale = 0; scale < dog_per_octave; ++scale) {
         const size_t index =
             static_cast<size_t>(octave) * dog_per_octave + scale;
-        cl_buffer_region region{dog_octave_offsets[octave] + scale * plane,
-                                plane};
-        cl_mem level = clCreateSubBuffer(volume, CL_MEM_READ_WRITE,
-                                         CL_BUFFER_CREATE_TYPE_REGION, &region,
-                                         &status);
-        check_opencl(status, "clCreateSubBuffer(DoG level)");
-        impl.dog_levels[index] = {level, plane};
+        if (planes_aligned) {
+          cl_buffer_region region{dog_octave_offsets[octave] + scale * plane,
+                                  plane};
+          cl_mem level = clCreateSubBuffer(volume, CL_MEM_READ_WRITE,
+                                           CL_BUFFER_CREATE_TYPE_REGION, &region,
+                                           &status);
+          check_opencl(status, "clCreateSubBuffer(DoG level)");
+          impl.dog_levels[index] = {level, plane};
+        } else {
+          cl_mem level =
+              impl.ensure_buffer(impl.dog_levels[index], CL_MEM_READ_WRITE, plane);
+          (void)level;
+        }
       }
     }
     impl.dog_plane_bytes = dog_octave_plane;
+  } else {
+    for (int octave = 0; octave < octave_count; ++octave) {
+      const size_t plane = dog_octave_plane[octave];
+      dog_plane_copy[static_cast<size_t>(octave)] =
+          (plane % alignment_bytes) == 0 ? 0 : 1;
+    }
   }
 
   if (keep_on_device) {
@@ -699,6 +720,24 @@ GaussianDoGPyramid OpenCLCudaSiftPyramid::build(
                    "scaledown launch");
       cur_w = next_w;
       cur_h = next_h;
+    }
+  }
+
+  // Unaligned DoG planes live in independent buffers; copy out of the packed
+  // Laplace octave volume so detection sub-views stay valid.
+  for (int octave = 0; octave < octave_count; ++octave) {
+    if (!dog_plane_copy[static_cast<size_t>(octave)])
+      continue;
+    const size_t plane = dog_octave_plane[octave];
+    cl_mem octave_volume = impl.dog_octave_volumes[octave].memory;
+    for (int scale = 0; scale < dog_per_octave; ++scale) {
+      const size_t index =
+          static_cast<size_t>(octave) * dog_per_octave + scale;
+      check_opencl(
+          clEnqueueCopyBuffer(impl.queue, octave_volume,
+                              impl.dog_levels[index].memory, scale * plane, 0,
+                              plane, 0, nullptr, nullptr),
+          "copy unaligned DoG plane");
     }
   }
 

@@ -34,6 +34,10 @@ std::vector<SiftFeature> OpenCLExtractor::extract(const float *pixels, int width
   if (options.cudasift_scale_space && options.intervals != 5)
     throw std::invalid_argument(
         "OpenCL cudasift_scale_space requires intervals == 5");
+  if (!options.materialize_descriptors && options.max_features > 0)
+    throw std::invalid_argument(
+        "OpenCL materialize_descriptors=false requires max_features == 0 "
+        "(capped resident descriptors are not retained on-device)");
   if (!row_stride) row_stride = static_cast<std::size_t>(width);
   const auto width_u = static_cast<std::size_t>(width);
   const auto rows_before_last = static_cast<std::size_t>(height - 1);

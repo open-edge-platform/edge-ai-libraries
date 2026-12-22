@@ -124,7 +124,8 @@ static void EnsureDeviceBuffers() {
   if (!g_d_ScaleDownKernel) {
     g_d_ScaleDownKernel = sycl::malloc_device<float>(5, q);
     g_d_LowPassKernel = sycl::malloc_device<float>(2 * LOWPASS_R + 1, q);
-    g_d_LaplaceKernel = sycl::malloc_device<float>(8 * 12 * 16, q);
+    // PrepareLaplaceKernels indexes slots 1..numOctaves; max octaves is 8.
+    g_d_LaplaceKernel = sycl::malloc_device<float>(9 * 12 * 16, q);
     g_d_PointCounter =
         sycl::malloc_device<unsigned int>(POINT_COUNTER_SIZE, q);
   }
@@ -227,13 +228,17 @@ void ExtractSift(SiftData &siftData, SyclImage &img, int numOctaves,
   SyclImage lowImg;
   lowImg.Allocate(width, height, iAlignUp(width, 128), false, memorySub);
 
+  auto upload_laplace_kernels = [&]() {
+    if (g_cached_laplace_octaves == numOctaves)
+      return;
+    float kernel[9 * 12 * 16];
+    PrepareLaplaceKernels(numOctaves, 0.0f, kernel);
+    q.memcpy(g_d_LaplaceKernel, kernel, 9 * 12 * 16 * sizeof(float)).wait();
+    g_cached_laplace_octaves = numOctaves;
+  };
+
   if (!scaleUp) {
-    if (g_cached_laplace_octaves != numOctaves) {
-      float kernel[8 * 12 * 16];
-      PrepareLaplaceKernels(numOctaves, 0.0f, kernel);
-      q.memcpy(g_d_LaplaceKernel, kernel, 8 * 12 * 16 * sizeof(float)).wait();
-      g_cached_laplace_octaves = numOctaves;
-    }
+    upload_laplace_kernels();
     LowPass(lowImg, img, std::max(initBlur, 0.001));
     WaitForStageIfRequested(q, "lowpass");
     TimerGPU timer1;
@@ -258,9 +263,7 @@ void ExtractSift(SiftData &siftData, SyclImage &img, int numOctaves,
     TimerGPU timer1;
     ScaleUp(upImg, img);
     LowPass(lowImg, upImg, std::max(initBlur, 0.001));
-    float kernel[8 * 12 * 16];
-    PrepareLaplaceKernels(numOctaves, 0.0f, kernel);
-    q.memcpy(g_d_LaplaceKernel, kernel, 8 * 12 * 16 * sizeof(float)).wait();
+    upload_laplace_kernels();
     ExtractSiftLoop(siftData, lowImg, numOctaves, 0.0f, thresh,
                     lowestScale * 2.0f, 1.0f, memoryTmp,
                     memorySub + height * iAlignUp(width, 128));
