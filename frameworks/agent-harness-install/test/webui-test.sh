@@ -679,13 +679,24 @@ case_agent_survives_webui_disable_enable() {
   check 'disable exits 0' rc_is 0
   check 'the API server is not left running without the UI' gateway_down
   check 'the agent setting is kept' state_is webui-agent hermes
-  check 'the .env block is kept' henv_has 'API_SERVER_ENABLED=true'
+  check 'the managed .env block is removed' henv_lacks 'API_SERVER'
   : >"$FAKE/docker.log"
   cli webui enable agent
   check 're-enable exits 0' rc_is 0
+  check 'the block is written again' henv_has 'API_SERVER_ENABLED=true'
   check 'the gateway is started again' gateway_starts 2
   check 'with both connections' env_arg_has 'OPENAI_API_BASE_URLS=http://agent-harness-install-ir:8000/v1;http://172.30.0.1:8642/v1'
-  check 'no reset: the kept volume already has both' log_lacks 'RESET_CONFIG_ON_START'
+}
+
+case_agent_warns_unless_hermes_uses_the_router() {
+  setup_agent_world
+  printf 'model:\n  base_url: "https://openrouter.ai/api/v1"\n' >"$HOME/.hermes/config.yaml"
+  cli webui enable agent
+  check 'a hosted default base_url is warned about' out_has 'not pointed at the Inference Router (http://127.0.0.1:8010/v1)'
+  cli webui enable router
+  printf 'model:\n  base_url: "http://127.0.0.1:8010/v1/"\n' >"$HOME/.hermes/config.yaml"
+  cli webui enable agent
+  check 'the Router URL (trailing slash or not) is not warned about' out_lacks 'not pointed at the Inference Router'
 }
 
 case_agent_port_change_restarts_its_gateway() {
@@ -749,7 +760,8 @@ run_case 'the agent connection needs Hermes installed' case_agent_needs_hermes
 run_case 'agent mode is chosen by webui enable [router|agent], not by an agent name' case_agent_mode_arguments_validated
 run_case 'bare webui enable means agent mode' case_bare_enable_means_agent
 run_case '--with-webui[=router|agent] is validated before any setup' case_agent_install_flag_validated_early
-run_case 'webui disable stops the API server and enable restores it' case_agent_survives_webui_disable_enable
+run_case 'webui disable stops the API server and removes its block, enable restores both' case_agent_survives_webui_disable_enable
+run_case 'a Hermes base_url other than the Router is warned about' case_agent_warns_unless_hermes_uses_the_router
 run_case 'a changed API port restarts the gateway the installer started' case_agent_port_change_restarts_its_gateway
 run_case 'uninstall teardown stops the gateway and removes the .env block' case_agent_uninstall_cleans_up
 

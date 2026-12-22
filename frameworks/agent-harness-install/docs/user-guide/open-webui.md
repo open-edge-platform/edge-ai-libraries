@@ -126,12 +126,14 @@ It needs Hermes installed on the host. How it works:
 - Open WebUI keeps the connections it stored on the first start, so adding or
   removing the agent (switching mode) resets its stored connection settings once (your chats and
   accounts are kept; admin-page settings are reset like with `--reset-config`).
-- `webui disable` stops the gateway this installer started and `webui enable`
-  starts it again. The installer only stops a gateway it started itself. If one you
+- `webui disable` stops the gateway this installer started and removes the managed
+  block from Hermes's `.env`; `webui enable` writes the block again and starts the
+  gateway (with a new key, so Open WebUI's stored connections are reset once). The installer only stops a gateway it started itself. If one you
   started is already answering when the settings change, restart it yourself with
   `hermes gateway restart`.
 - Hermes must already be pointed at the Router (see the Hermes steps printed by
-  `./install.sh onboard`). Its context window must be at least 64000 tokens: the
+  `./install.sh onboard`); a fresh Hermes defaults to a hosted provider, and the installer
+  warns when `model.base_url` is not the Router's URL. Its context window must be at least 64000 tokens: the
   agent's own prompt is far larger than a plain chat.
 
 Security: every Open WebUI user who can pick `hermes-agent` runs Hermes's tools on this

@@ -24,6 +24,8 @@ WEBUI_AGENT_BLOCK_BEGIN="# >>> agent-harness-install: Open WebUI agent connectio
 WEBUI_AGENT_BLOCK_END="# <<< agent-harness-install"
 # The only agent Open WebUI can offer.
 WEBUI_AGENT_NAME=hermes
+# Set by webui_agent_record: the requested agent differs from what was recorded.
+W_AGENT_CHANGED=""
 # Set by webui_agent_configure_env: the block was written or changed in this run.
 W_AGENT_ENV_CHANGED=""
 
@@ -279,7 +281,7 @@ Restart it so it reads the new API server settings ('hermes gateway restart'), t
 # webui_agent_prepare -- called by webui_ensure; leaves the API server running and sets
 # W_AGENT_URL, W_AGENT_HOST and W_AGENT_KEY.
 webui_agent_prepare() {
-  local ip
+  local ip router_url base_url
   webui_agent_validate_settings
   webui_agent_check_exposure
   command_exists ss || error "ss (iproute2) is required to manage the Hermes gateway."
@@ -293,8 +295,11 @@ or use the Router-only mode: --with-webui=router (or ./install.sh webui enable r
     warn "Hermes will run its tools (commands, files, MCP servers) on this host as $(id -un) for every
 Open WebUI user. Consider a sandboxed terminal backend: hermes config set terminal.backend docker"
   fi
-  if [[ -z "$(hermes_model_setting base_url)" ]]; then
-    warn "Hermes is not pointed at the Inference Router yet, so agent chats will fail; follow the Hermes steps printed by ./install.sh onboard."
+  # A fresh Hermes ships with a hosted default base_url, so only the Router's own URL counts.
+  router_url="$(harness_llm_endpoint 2>/dev/null)" || router_url=""
+  base_url="$(hermes_model_setting base_url)"
+  if [[ -z "$base_url" || ( -n "$router_url" && "${base_url%/}" != "${router_url%/}" ) ]]; then
+    warn "Hermes is not pointed at the Inference Router${router_url:+ (${router_url})} yet, so agent chats will fail; follow the Hermes steps printed by ./install.sh onboard."
   fi
   webui_agent_ensure_gateway "$ip"
   W_AGENT_HOST="$ip"

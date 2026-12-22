@@ -38,12 +38,10 @@ W_RESET_CONFIG=""
 W_DELETE_DATA=""
 W_OWNER=absent
 W_NEW_VOLUME=""
-# Set by webui-agent.sh: the agent connection's URL/host/key for this run, and whether the
-# requested agent differs from what was recorded.
+# Set by webui-agent.sh: the agent connection's URL/host/key for this run.
 W_AGENT_URL=""
 W_AGENT_HOST=""
 W_AGENT_KEY=""
-W_AGENT_CHANGED=""
 W_OPENAI_API_KEYS=""
 
 webui_state_file() {
@@ -515,8 +513,8 @@ run_webui_command() {
       webui_print_access ;;
     disable)
       webui_remove
-      # Nothing needs the agent's API server while the UI is off; enable starts it again.
-      webui_agent_stop_gateway
+      # Nothing needs the agent's API server while the UI is off; enable writes it again.
+      webui_agent_teardown
       webui_record_enabled 0
       if [[ -n "$W_DELETE_DATA" ]]; then webui_remove_data; fi
       ok "Open WebUI disabled" ;;
