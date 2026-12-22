@@ -1,22 +1,23 @@
 # Open WebUI
 
 Open WebUI is an optional chat front end for the model AHI serves. It is off by
-default. It runs as one Docker container next to the Inference Router and sends
-every request to the Router, the same endpoint the agents use, so Router
-telemetry and routing apply to it as well. It has two modes:
+default. It runs as one Docker container next to the Inference Router. The Router
+connection sends every request to the Router, the same endpoint the agents use, so
+Router telemetry and routing apply to it as well. It has three modes:
 
 | Mode | What Open WebUI offers | Where it works |
 |---|---|---|
-| `agent` (default) | The Router model and the Hermes agent (`hermes-agent`) | Host runtime, Open WebUI on `127.0.0.1`, Hermes installed |
-| `router` | The Router model only | Any runtime and bind address |
+| `agent` (default) | The Hermes agent (`hermes-agent`) only | Host runtime, Open WebUI on `127.0.0.1`, Hermes installed |
+| `both` | The Router models and the Hermes agent | Same as `agent` |
+| `router` | The Router models only | Any runtime and bind address |
 
 ## Enable and disable
 
 ```bash
-./install.sh --model <model> --with-webui[=router|agent]   # install, plus Open WebUI (bare flag = agent)
-./install.sh webui enable [router|agent]                   # add it to an existing deployment (needs the Router)
-./install.sh webui show                                    # URL and admin email
-./install.sh webui disable [--delete-data]                 # remove the container; keep or delete the chat data
+./install.sh --model <model> --with-webui[=router|agent|both]   # install, plus Open WebUI (bare flag = agent)
+./install.sh webui enable [router|agent|both]                   # add it to an existing deployment (needs the Router)
+./install.sh webui show                                         # URL and admin email
+./install.sh webui disable [--delete-data]                      # remove the container; keep or delete the chat data
 ```
 
 `--with-webui` and `webui enable` record the choice and the mode, so every later
@@ -79,7 +80,7 @@ Keep them safe:
   `webui enable`, and on a later run that has to recreate the container. An
   unchanged container is reused without them.
 - Keep the same secret key for as long as the deployment lives. To change it, run
-  `./install.sh webui disable`, then `webui enable [router|agent]` with the new value (users
+  `./install.sh webui disable`, then `webui enable [router|agent|both]` with the new value (users
   must sign in again).
 
 ## Login
@@ -101,13 +102,16 @@ export the new values and enable it again.
 
 ## Agent mode: the Hermes agent in Open WebUI
 
-In `agent` mode (the default) Open WebUI keeps the Router connection and adds Hermes
-as a second one, so a chat can use Hermes's tools, skills and MCP servers. The extra
-model is called `hermes-agent`.
+In `agent` mode (the default) Open WebUI connects to Hermes only, so a chat uses
+Hermes's tools, skills and MCP servers; the model is called `hermes-agent`. In `both`
+mode it also keeps the Router connection, so the Router models are listed next to
+`hermes-agent` for plain chat without tools. Hermes itself still uses the Router for
+inference in both modes.
 
 ```bash
-./install.sh --model <model> --harness hermes --with-webui    # install with it
+./install.sh --model <model> --harness hermes --with-webui    # install with it (Hermes only)
 ./install.sh webui enable                                     # add it to an existing deployment
+./install.sh webui enable both                                # Hermes and the Router models
 ./install.sh webui enable router                              # back to the Router only
 ```
 
@@ -123,8 +127,8 @@ It needs Hermes installed on the host. How it works:
   (port `8642`, `HARNESS_WEBUI_AGENT_PORT`), which the Open WebUI container reaches
   and the LAN does not. A host firewall that drops traffic from Docker networks
   to the host must allow that port.
-- Open WebUI keeps the connections it stored on the first start, so adding or
-  removing the agent (switching mode) resets its stored connection settings once (your chats and
+- Open WebUI keeps the connections it stored on the first start, so any change of the
+  connections (switching between `router`, `agent` and `both`) resets its stored connection settings once (your chats and
   accounts are kept; admin-page settings are reset like with `--reset-config`).
 - `webui disable` stops the gateway this installer started and removes the managed
   block from Hermes's `.env`; `webui enable` writes the block again and starts the
@@ -154,7 +158,7 @@ Only Hermes is supported for now.
 
 | Setting | Value |
 |---|---|
-| Model connection | `http://agent-harness-install-ir:8000/v1` over the private backend network (Ollama is off) |
+| Model connection | `http://agent-harness-install-ir:8000/v1` over the private backend network (Ollama is off); not in `agent` mode, which connects to Hermes only |
 | Image | `ghcr.io/open-webui/open-webui:v0.14.3-slim` (no bundled embedding models) |
 | Data | Docker volume `agent-harness-install-webui-data`, labelled as installer-owned |
 | Background generation | Title, tag, follow-up, autocomplete and retrieval-query generation are off, so a single local model is not busy with side requests. Set `HARNESS_WEBUI_BACKGROUND_TASKS=1` to keep them. |
@@ -162,7 +166,7 @@ Only Hermes is supported for now.
 Open WebUI stores the connection and generation settings in its own database on
 the first start, and the database wins over the environment afterwards. To
 apply the installer's values again (for example after renaming
-`HARNESS_IR_CONTAINER`), run `./install.sh webui enable [router|agent] --reset-config` once:
+`HARNESS_IR_CONTAINER`), run `./install.sh webui enable [router|agent|both] --reset-config` once:
 the reset runs on one start, then the container is replaced by one without the
 flag, so later restarts keep your admin-page changes.
 Settings changed in the Open WebUI admin pages are otherwise kept.

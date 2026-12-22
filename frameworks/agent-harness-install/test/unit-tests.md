@@ -44,7 +44,7 @@ counts must not be added to the outer count as independent top-level results.
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
-| Open WebUI (`webui enable [router\|agent]\|disable\|show`, `--with-webui[=router\|agent]`) | `bash test/webui-test.sh` | 35 |
+| Open WebUI (`webui enable [router\|agent\|both]\|disable\|show`, `--with-webui[=router\|agent\|both]`) | `bash test/webui-test.sh` | 36 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
 The Bash runners execute their registered cases in order; they do not currently
@@ -306,7 +306,7 @@ real sandbox operations.
 
 ## Open WebUI (`webui`)
 
-Source and execution: [webui-test.sh](webui-test.sh), `bash test/webui-test.sh` (35 cases). It emits TAP and runs in the
+Source and execution: [webui-test.sh](webui-test.sh), `bash test/webui-test.sh` (36 cases). It emits TAP and runs in the
 `offline` job of `agent-harness-openshell.yml`, where `tap-summary.mjs` reports it as "Open WebUI".
 It runs the real `./install.sh webui ...` entry point as a subprocess against stateful fake `docker`,
 `curl`, `hermes`, `ss` and `flock` executables and a temporary HOME, so nothing touches the host. It checks the
@@ -330,7 +330,8 @@ reaches the Router, which needs a live deployment.
 | Failed container start | The leftover container and the empty volume created for it are removed, so the retry creates a fresh volume and records its own email. |
 | Failed recreate | A replacement that cannot start leaves no container behind but keeps the data volume and recorded email; the retry creates the container again. |
 | Backend network cleanup | Remove the network only once nothing is attached. |
-| Agent connection: enable | `webui enable agent` writes the managed `API_SERVER_*` block (owner-only, other `.env` lines kept, 64-character generated key), starts the gateway (without the deployment lock held), recreates Open WebUI with both connections and one stored-settings reset, adds the gateway address to `NO_PROXY`, and keeps the key out of argv, the output and the state directory. A bare `webui enable` means the same. |
+| Agent connection: enable | `webui enable both` writes the managed `API_SERVER_*` block (owner-only, other `.env` lines kept, 64-character generated key), starts the gateway (without the deployment lock held), recreates Open WebUI with both connections and one stored-settings reset, adds the gateway address to `NO_PROXY`, and keeps the key out of argv, the output and the state directory. A bare `webui enable` means `agent`, which does the same with the Hermes connection alone. |
+| Agent connection: modes | `agent` passes only the Hermes URL and key (no Router connection); switching to `both`, back to `agent` and to `router` each resets the stored connections once, a repeated `both` changes nothing, and the gateway is not restarted by a switch. |
 | Agent connection: idempotence and router mode | A second `enable agent` changes nothing (no recreate, no second gateway, same key); `enable router` removes the block, stops the gateway it started, returns to the Router-only connection with one reset, and a second `enable router` changes nothing. |
 | Agent connection: foreign settings | `API_SERVER_*` set outside the managed block is never overwritten, and a gateway the installer did not start is never restarted. |
 | Agent connection: retry | A retry after a failed `enable agent` still resets Open WebUI's stored connections once, because the applied connection is recorded only after a successful start. |

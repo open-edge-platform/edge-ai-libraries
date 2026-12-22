@@ -88,8 +88,9 @@ for details.
 Optional and off by default. `./install.sh --model <model> --with-webui` (or
 `./install.sh webui enable` on an existing deployment) also runs Open WebUI as a
 chat front end on port 3000. It talks to the Inference Router over the private
-backend network and, by default (`--with-webui=agent`), also offers Hermes as a
-second connection so chats can use its tools and skills; that runs commands on the
+backend network and, by default (`--with-webui=agent`), connects only to Hermes
+so chats can use its tools and skills (`--with-webui=both` keeps the Router models
+as well); that runs commands on the
 host for every Open WebUI user, so use `--with-webui=router` for the Router alone
 (required with `--runtime openshell` or a LAN-published UI). You supply the admin
 email, admin password and session signing
@@ -136,8 +137,8 @@ the installer stops when one is missing. See
 │       ├── agents.sh               # Agent Harness Installer's agent catalog: openclaw / deepagents-code (dcode) / hermes
 │       ├── harness-mcp.sh          # registers an arbitrary MCP endpoint URL with an agent (Hermes and OpenClaw built in; others via HARNESS_MCP_REGISTER_CMD)
 │       ├── metrics.sh              # observability commands for Router and Hermes telemetry
-│       ├── webui.sh                # optional Open WebUI chat front end (--with-webui[=router|agent], webui enable|disable|show)
-│       └── webui-agent.sh          # optional Hermes agent mode for Open WebUI (--with-webui=agent, webui enable agent)
+│       ├── webui.sh                # optional Open WebUI chat front end (--with-webui[=router|agent|both], webui enable|disable|show)
+│       └── webui-agent.sh          # optional Hermes agent modes for Open WebUI (--with-webui=agent|both, webui enable agent|both)
 ├── docs/
 │   └── user-guide/                 # usage documentation (see Documentation above)
 └── test/

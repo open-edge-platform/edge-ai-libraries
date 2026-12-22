@@ -500,9 +500,10 @@ case_remove_network_if_unused() {
 case_agent_enable_adds_connection() {
   setup_agent_world
   printf 'FOO=bar\n' >"$HENV"
-  cli webui enable agent
+  cli webui enable both
   check 'agent enable exits 0' rc_is 0
   check 'agent recorded' state_is webui-agent hermes
+  check 'the Router connection is kept' test ! -e "$STATE/webui-agent-only"
   check 'API server enabled in the managed block' henv_has 'API_SERVER_ENABLED=true'
   check 'API server bound to the backend network gateway' henv_has 'API_SERVER_HOST=172.30.0.1'
   check 'API server port' henv_has 'API_SERVER_PORT=8642'
@@ -578,11 +579,11 @@ case_agent_foreign_settings_refused() {
 case_agent_retry_after_failure_still_resets() {
   setup_agent_world
   printf 'API_SERVER_KEY=mine\n' >"$HENV"
-  cli webui enable agent
+  cli webui enable both
   check 'the first attempt fails' rc_fails
   rm -f "$HENV"
   : >"$FAKE/docker.log"
-  cli webui enable agent
+  cli webui enable both
   check 'the retry exits 0' rc_is 0
   check 'the retry resets the stored connections' log_count 'RESET_CONFIG_ON_START=True' 1
   check 'the retry offers both connections' env_arg_has 'OPENAI_API_BASE_URLS=http://agent-harness-install-ir:8000/v1;http://172.30.0.1:8642/v1'
@@ -651,13 +652,14 @@ case_bare_enable_means_agent() {
   cli webui enable
   check 'bare enable exits 0' rc_is 0
   check 'bare enable records the agent' state_is webui-agent hermes
-  check 'bare enable offers both connections' env_arg_has 'OPENAI_API_BASE_URLS=http://agent-harness-install-ir:8000/v1;http://172.30.0.1:8642/v1'
+  check 'bare enable is Hermes only' state_is webui-agent-only 1
+  check 'bare enable offers the Hermes connection alone' env_arg_has 'OPENAI_API_BASE_URLS=http://172.30.0.1:8642/v1'
 }
 
 case_agent_install_flag_validated_early() {
   cli --model test/model --with-webui=bogus
   check 'an unknown mode fails' rc_fails
-  check 'names the accepted modes' out_has 'expects router or agent'
+  check 'names the accepted modes' out_has 'expects router, agent or both'
   check 'fails before prerequisite setup' out_lacks 'Checking Docker'
   cli --model test/model --with-webui-agent hermes
   check 'the removed flag fails' rc_fails
@@ -674,14 +676,14 @@ case_agent_install_flag_validated_early() {
 
 case_agent_survives_webui_disable_enable() {
   setup_agent_world
-  cli webui enable agent
+  cli webui enable both
   cli webui disable
   check 'disable exits 0' rc_is 0
   check 'the API server is not left running without the UI' gateway_down
   check 'the agent setting is kept' state_is webui-agent hermes
   check 'the managed .env block is removed' henv_lacks 'API_SERVER'
   : >"$FAKE/docker.log"
-  cli webui enable agent
+  cli webui enable both
   check 're-enable exits 0' rc_is 0
   check 'the block is written again' henv_has 'API_SERVER_ENABLED=true'
   check 'the gateway is started again' gateway_starts 2
@@ -706,7 +708,38 @@ case_agent_port_change_restarts_its_gateway() {
   check 'exits 0' rc_is 0
   check 'the gateway this installer started was restarted' gateway_starts 2
   check 'the block carries the new port' henv_has 'API_SERVER_PORT=8650'
-  check 'the new URL reached Open WebUI' env_arg_has 'OPENAI_API_BASE_URLS=http://agent-harness-install-ir:8000/v1;http://172.30.0.1:8650/v1'
+  check 'the new URL reached Open WebUI' env_arg_has 'OPENAI_API_BASE_URLS=http://172.30.0.1:8650/v1'
+}
+
+case_agent_only_and_both_modes() {
+  setup_agent_world
+  cli webui enable agent
+  check 'agent mode exits 0' rc_is 0
+  check 'only the Hermes connection is configured' env_arg_has 'OPENAI_API_BASE_URLS=http://172.30.0.1:8642/v1'
+  check 'the Router is not offered' env_arg_lacks 'OPENAI_API_BASE_URL=http://agent-harness-install-ir:8000/v1'
+  check 'only the agent key reached the container env' test "$(cat "$FAKE/run-agent-keys")" = "$(agent_key)"
+  check 'the agent key is kept out of argv' key_not_in_argv
+  check 'the access info names the agent model' out_has 'hermes-agent'
+  : >"$FAKE/docker.log"
+  : >"$FAKE/run-env-args.log"
+  cli webui enable both
+  check 'switching to both exits 0' rc_is 0
+  check 'both connections are configured' env_arg_has 'OPENAI_API_BASE_URLS=http://agent-harness-install-ir:8000/v1;http://172.30.0.1:8642/v1'
+  check 'the stored connections are reset once' log_count 'RESET_CONFIG_ON_START=True' 1
+  check 'agent-only is no longer recorded' test ! -e "$STATE/webui-agent-only"
+  check 'the gateway was not restarted' gateway_starts 1
+  : >"$FAKE/docker.log"
+  cli webui enable both
+  check 'enabling both twice leaves the container alone' log_lacks 'docker run'
+  : >"$FAKE/docker.log"
+  : >"$FAKE/run-env-args.log"
+  cli webui enable agent
+  check 'switching back to agent exits 0' rc_is 0
+  check 'the Hermes connection is alone again' env_arg_has 'OPENAI_API_BASE_URLS=http://172.30.0.1:8642/v1'
+  check 'and the stored connections are reset once more' log_count 'RESET_CONFIG_ON_START=True' 1
+  cli webui enable router
+  check 'router mode clears agent-only too' test ! -e "$STATE/webui-agent-only"
+  check 'and the agent' test ! -e "$STATE/webui-agent"
 }
 
 case_agent_uninstall_cleans_up() {
@@ -748,7 +781,7 @@ run_case 'a failed container start is cleaned up so the retry records its own em
 run_case 'a failed recreate removes the leftover container, keeps the data and retries' case_failed_recreate_keeps_data_and_retries
 run_case 'unknown verbs and options fail' case_unknown_verb_and_option
 run_case 'the backend network is removed only when nothing is attached' case_remove_network_if_unused
-run_case 'agent enable adds Hermes as a second connection and keeps its key out of argv and state' case_agent_enable_adds_connection
+run_case 'agent enable adds Hermes next to the Router (both) and keeps its key out of argv and state' case_agent_enable_adds_connection
 run_case 'agent enable twice changes nothing' case_agent_enable_is_idempotent
 run_case 'agent disable returns to the Router connection and cleans up what it added' case_agent_disable_restores_router_only
 run_case 'API_SERVER settings the installer did not write are never overwritten' case_agent_foreign_settings_refused
@@ -757,12 +790,13 @@ run_case 'a Hermes gateway the installer did not start is never restarted' case_
 run_case 'the agent connection is refused while Open WebUI is published beyond loopback' case_agent_remote_publish_guarded
 run_case 'the agent connection is refused in OpenShell mode' case_agent_host_runtime_only
 run_case 'the agent connection needs Hermes installed' case_agent_needs_hermes
-run_case 'agent mode is chosen by webui enable [router|agent], not by an agent name' case_agent_mode_arguments_validated
-run_case 'bare webui enable means agent mode' case_bare_enable_means_agent
-run_case '--with-webui[=router|agent] is validated before any setup' case_agent_install_flag_validated_early
+run_case 'agent mode is chosen by webui enable [router|agent|both], not by an agent name' case_agent_mode_arguments_validated
+run_case 'bare webui enable means agent mode (Hermes only)' case_bare_enable_means_agent
+run_case '--with-webui[=router|agent|both] is validated before any setup' case_agent_install_flag_validated_early
 run_case 'webui disable stops the API server and removes its block, enable restores both' case_agent_survives_webui_disable_enable
 run_case 'a Hermes base_url other than the Router is warned about' case_agent_warns_unless_hermes_uses_the_router
 run_case 'a changed API port restarts the gateway the installer started' case_agent_port_change_restarts_its_gateway
+run_case 'agent keeps Hermes as the only connection, both and router switch it, each switch resets once' case_agent_only_and_both_modes
 run_case 'uninstall teardown stops the gateway and removes the .env block' case_agent_uninstall_cleans_up
 
 printf '1..%d\n' "$N"

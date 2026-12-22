@@ -92,17 +92,18 @@ usage() {
     --model-type <type>                Model type, e.g. llm (model-download exporter; hls needs 3d-pose|rppg|ai-ecg)
     --model-precision <int4|int8|fp16|fp32>  Weight precision (default: int8; model-download, docker-pull and export-model-py exporters)
     --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: CPU)
-    --with-webui[=router|agent]        Also run Open WebUI (chat UI); stays enabled on later runs. Bare --with-webui means agent.
-                                       agent   the Inference Router plus Hermes (model "hermes-agent": its tools, skills and MCP
-                                               servers). Hermes runs commands on this host for every Open WebUI user; host runtime
-                                               only, and Open WebUI must stay on 127.0.0.1
+    --with-webui[=router|agent|both]   Also run Open WebUI (chat UI); stays enabled on later runs. Bare --with-webui means agent.
+                                       agent   Hermes only (model "hermes-agent": its tools, skills and MCP servers). Hermes runs
+                                               commands on this host for every Open WebUI user; host runtime only, and Open WebUI
+                                               must stay on 127.0.0.1
+                                       both    the Inference Router models and Hermes (same Hermes requirements as agent)
                                        router  the Inference Router only (any runtime or bind address)
                                        Needs HARNESS_WEBUI_ADMIN_EMAIL, HARNESS_WEBUI_ADMIN_PASSWORD and HARNESS_WEBUI_SECRET_KEY
                                        (below); there are no defaults and none is generated
     --help, -h                        Show this help message and exit
 
   Open WebUI options (./install.sh webui ...):
-    enable [router|agent] [--reset-config]  Start Open WebUI (default: agent, i.e. Router + Hermes; router = Router only).
+    enable [router|agent|both] [--reset-config]  Start Open WebUI (default: agent = Hermes only; both = Router + Hermes; router = Router only).
                                        Switching modes resets Open WebUI's stored connection settings once (chats and accounts
                                        are kept); --reset-config does that on demand. Agent mode needs Hermes installed;
                                        router mode stops the gateway this installer started and cleans Hermes's .env
@@ -508,8 +509,8 @@ main() {
         HARNESS_WITH_WEBUI_MODE="${1#--with-webui}"
         HARNESS_WITH_WEBUI_MODE="${HARNESS_WITH_WEBUI_MODE#=}"
         case "$HARNESS_WITH_WEBUI_MODE" in
-          "" | router | agent) ;;
-          *) usage; error "--with-webui expects router or agent (got '${HARNESS_WITH_WEBUI_MODE}')." ;;
+          "" | router | agent | both) ;;
+          *) usage; error "--with-webui expects router, agent or both (got '${HARNESS_WITH_WEBUI_MODE}')." ;;
         esac ;;
       --harness)
         [[ -n "${2:-}" ]] || { usage; error "--harness requires a value (openclaw|deepagents-code|hermes)."; }

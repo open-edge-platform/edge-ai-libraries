@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
-# Optional Open WebUI chat front end (`--with-webui[=router|agent]`, `./install.sh webui <enable|disable|show>`).
+# Optional Open WebUI chat front end (`--with-webui[=router|agent|both]`, `./install.sh webui <enable|disable|show>`).
 #
 # One container on the private backend network, talking to the Inference Router
 # by container name (http://<router>:8000/v1) like the agents do, so every model
@@ -11,7 +11,8 @@
 # State (all in the installer state dir, owner-only):
 #   webui-enabled      1 or 0; the installer re-applies Open WebUI on every run while 1
 #   webui-admin-email  the admin account's email (not a secret), for `webui show`
-#   webui-agent        the agent offered as a second connection (see webui-agent.sh), absent when off
+#   webui-agent        the agent Open WebUI connects to (see webui-agent.sh), absent when off
+#   webui-agent-only   present in agent mode: the agent is the only connection (no Router models)
 #   webui-agent-applied  hash of the agent connection Open WebUI last started with (not a secret)
 # The admin email, password and session signing key are chosen by the operator
 # (HARNESS_WEBUI_ADMIN_EMAIL, HARNESS_WEBUI_ADMIN_PASSWORD, HARNESS_WEBUI_SECRET_KEY):
@@ -240,8 +241,11 @@ Set HARNESS_WEBUI_VOLUME to another name."
 
   # The credentials stay out of the hash: Open WebUI reads them only on the first
   # start of a fresh volume, so changing them never recreates a running container.
-  if [[ -n "$W_AGENT_URL" ]]; then
+  if [[ -n "$W_AGENT_URL" ]] && webui_agent_only; then
     # The agent's key is passed by name, so it stays out of argv and the hash.
+    W_OPENAI_API_KEYS="${W_AGENT_KEY}"
+    env_args=(-e "OPENAI_API_BASE_URLS=${W_AGENT_URL}" -e OPENAI_API_KEYS)
+  elif [[ -n "$W_AGENT_URL" ]]; then
     W_OPENAI_API_KEYS="not-needed;${W_AGENT_KEY}"
     env_args=(-e "OPENAI_API_BASE_URLS=${ir_url};${W_AGENT_URL}" -e OPENAI_API_KEYS)
   else
@@ -263,7 +267,7 @@ Set HARNESS_WEBUI_VOLUME to another name."
   # recorded only after a successful start, so a failed attempt is reset again on the retry.
   agent_applied=none
   if [[ -n "$W_AGENT_URL" ]]; then
-    agent_applied="$(webui_config_hash "${W_AGENT_URL};${W_AGENT_KEY}")" \
+    agent_applied="$(webui_config_hash "${W_AGENT_URL};${W_AGENT_KEY};$(webui_agent_only_name)")" \
       || error "Could not compute the agent connection hash."
   fi
   applied_prev="$(webui_read_state webui-agent-applied)"
@@ -345,26 +349,27 @@ one-shot reset flag. Re-run $(webui_enable_command) to start it without it."
 # The command that restarts Open WebUI in the mode that is recorded.
 webui_enable_command() {
   if webui_agent_enabled; then
-    printf './install.sh webui enable agent'
+    printf './install.sh webui enable %s' "$(webui_agent_only_name)"
   else
     printf './install.sh webui enable router'
   fi
 }
 
-# webui_check_mode <router|agent> -- fails early where the mode cannot work.
+# webui_check_mode <router|agent|both> -- fails early where the mode cannot work.
 webui_check_mode() {
   case "$1" in
-    agent) webui_agent_validate_settings; webui_agent_check_exposure ;;
+    agent | both) webui_agent_validate_settings; webui_agent_check_exposure ;;
     router) ;;
-    *) usage; error "Unknown Open WebUI mode '${1}' (expected router or agent)." ;;
+    *) usage; error "Unknown Open WebUI mode '${1}' (expected router, agent or both)." ;;
   esac
 }
 
-# webui_record_mode <router|agent> -- agent offers Hermes next to the Router; router does not.
+# webui_record_mode <router|agent|both> -- router: Router only; agent: Hermes only; both: Router and Hermes.
 webui_record_mode() {
   case "$1" in
-    agent) webui_agent_record "$WEBUI_AGENT_NAME" ;;
-    *) webui_agent_record "" ;;
+    agent) webui_agent_record "$WEBUI_AGENT_NAME"; webui_agent_record_only 1 ;;
+    both) webui_agent_record "$WEBUI_AGENT_NAME"; webui_agent_record_only "" ;;
+    *) webui_agent_record ""; webui_agent_record_only "" ;;
   esac
 }
 
@@ -437,7 +442,7 @@ webui_print_access() {
   printf '  Admin:     %s\n' "${email:-not recorded (the account in the kept data volume was created earlier)}"
   printf '  Password:  the HARNESS_WEBUI_ADMIN_PASSWORD you set before deploying\n'
   if webui_agent_enabled; then
-    printf '  Agent:     choose the "hermes-agent" model to use Hermes with its tools and skills (they run on this host)\n'
+    printf '  Agent:     the "hermes-agent" model runs Hermes with its tools and skills (they run on this host)\n'
   fi
   printf '\n'
 }
@@ -482,7 +487,7 @@ webui_parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$verb:$1" in
       enable:--reset-config) W_RESET_CONFIG=1 ;;
-      enable:router | enable:agent) W_MODE="$1" ;;
+      enable:router | enable:agent | enable:both) W_MODE="$1" ;;
       disable:--delete-data) W_DELETE_DATA=1 ;;
       *) usage; error "Unknown option for 'webui ${verb}': $1" ;;
     esac

@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # W_AGENT_* are read by webui.sh
-# Agent mode for Open WebUI (`--with-webui[=agent]`, `./install.sh webui enable [agent]`).
+# Agent modes for Open WebUI (`--with-webui[=agent|both]`, `./install.sh webui enable [agent|both]`).
 #
-# Open WebUI keeps its Router connection and gains a second one: the Hermes API server
-# (OpenAI-compatible, model "hermes-agent"), so chats can use Hermes's tools, skills and MCP
-# servers. Hermes runs on the host as the current user; this library only
+# Open WebUI gets a connection to the Hermes API server (OpenAI-compatible, model "hermes-agent"),
+# so chats can use Hermes's tools, skills and MCP servers: alone in agent mode, next to the Router
+# connection in both mode. Hermes runs on the host as the current user; this library only
 #   - writes one marked block (API_SERVER_*) into Hermes's own .env,
 #   - runs `hermes gateway run` in the background, bound to the backend network's gateway
 #     address (reachable from the Open WebUI container, not from the LAN),
@@ -14,6 +14,7 @@
 #
 # State (installer state dir, owner-only):
 #   webui-agent               the agent name (hermes); absent when the connection is off
+#   webui-agent-only          present in agent mode: Open WebUI has no Router connection
 #   webui-agent-gateway.pid   the gateway this installer started (the only one it ever stops)
 #   webui-agent-gateway.log   its output
 
@@ -35,6 +36,28 @@ webui_agent_name() {
 
 webui_agent_enabled() {
   [[ -n "$(webui_agent_name)" ]]
+}
+
+webui_agent_only() {
+  [[ -n "$(webui_read_state webui-agent-only)" ]]
+}
+
+# The mode name that restores the recorded state with `webui enable`.
+webui_agent_only_name() {
+  if webui_agent_only; then printf 'agent'; else printf 'both'; fi
+}
+
+# webui_agent_record_only <1|""> -- Hermes without the Router connection; a change resets Open WebUI's stored connections.
+webui_agent_record_only() {
+  local new="$1" old=""
+  if webui_agent_only; then old=1; fi
+  [[ "$new" == "$old" ]] || W_AGENT_CHANGED=1
+  if [[ -n "$new" ]]; then
+    ensure_state_dir >/dev/null
+    atomic_write_file "$(webui_state_file webui-agent-only)" "$new"
+  else
+    rm -f -- "$(webui_state_file webui-agent-only)"
+  fi
 }
 
 webui_agent_validate_settings() {
@@ -321,7 +344,7 @@ webui_agent_status_line() {
   elif webui_agent_healthy "$ip"; then
     ok "Open WebUI agent connection: $(webui_agent_name) API server on ${ip}:${HARNESS_WEBUI_AGENT_PORT}"
   else
-    warn "Open WebUI agent connection: the $(webui_agent_name) API server is not answering on ${ip}:${HARNESS_WEBUI_AGENT_PORT}; re-run ./install.sh webui enable agent"
+    warn "Open WebUI agent connection: the $(webui_agent_name) API server is not answering on ${ip}:${HARNESS_WEBUI_AGENT_PORT}; re-run $(webui_enable_command)"
   fi
 }
 
