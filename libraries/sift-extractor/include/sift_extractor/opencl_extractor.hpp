@@ -23,8 +23,10 @@ struct OpenCLExtractorOptions {
   float edge_limit = 10.0f;
   int max_features = 0;
   // When false, GPU descriptors stay device-resident for match_last_self() and
-  // returned SiftFeature::descriptor values are left zero. Use for extract→match
-  // pipeline timing that mirrors SYCL device-resident MatchSiftData.
+  // returned SiftFeature::descriptor values are left zero. Keypoint geometry
+  // (x/y, scale, orientation) is still filled so match_last_self() match_x/
+  // match_y and host positions stay valid. Use for extract→match pipeline
+  // timing that mirrors SYCL device-resident MatchSiftData.
   bool materialize_descriptors = true;
   // CudaSift/SYCL-style LowPass + LaplaceMulti scale space. Requires
   // intervals == 5 (NUM_SCALES). init_blur feeds LowPass (SYCL ladder uses 1.0).

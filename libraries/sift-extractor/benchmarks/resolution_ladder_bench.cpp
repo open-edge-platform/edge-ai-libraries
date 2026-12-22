@@ -861,6 +861,7 @@ int run_matrix_cell_subprocess(const char *exe, const std::string &image_path,
         json_path.c_str(),
         opencl_only ? "--opencl-only" : "--sycl-only",
         "--no-sweep",
+        "--no-feature-scale",
         "--core-sizes",
         nullptr};
     execv(exe, const_cast<char *const *>(args.data()));
@@ -990,6 +991,29 @@ int run_backend_matrix(const char *exe, const std::string &image_path,
     std::cout << " |\n";
   }
 
+  // Sanity gate: every combo × core size must report a successful timed row.
+  for (const char *combo : {"C1", "C2", "C3", "C4"}) {
+    for (const char *size : {"VGA", "SXGA", "1080p"}) {
+      const MatrixRow *found = nullptr;
+      for (const auto &row : all) {
+        if (row.combo == combo && row.label == size) {
+          found = &row;
+          break;
+        }
+      }
+      if (!found || !found->ok || found->features <= 0 ||
+          found->extract_ms <= 0.0) {
+        std::fprintf(stderr,
+                     "matrix gate failed: %s/%s missing or invalid "
+                     "(ok=%d feats=%d extract_ms=%.3f)\n",
+                     combo, size, found && found->ok,
+                     found ? found->features : 0,
+                     found ? found->extract_ms : 0.0);
+        ++failures;
+      }
+    }
+  }
+
   if (json_out) {
     std::ofstream out(json_out);
     out << std::fixed << std::setprecision(6);
@@ -1011,6 +1035,39 @@ int run_backend_matrix(const char *exe, const std::string &image_path,
   }
 
   return failures == 0 ? 0 : 1;
+}
+
+bool matched_scale_gate(const std::vector<MatchedScalePoint> &points) {
+  // Mid-density bands (1k–9k) must calibrate within 15%; denser OpenCV targets
+  // can hit the CudaSift contrast floor and are logged but not hard-failed.
+  constexpr double kMaxAbsDeltaPct = 15.0;
+  int failures = 0;
+  for (const auto &pt : points) {
+    if (!pt.opencv.ok || !pt.opencl.ok || !pt.sycl.ok ||
+        pt.target_features <= 0) {
+      std::fprintf(stderr,
+                   "matched-scale gate: invalid point oct=%d ocv_thr=%.2f\n",
+                   pt.octaves, pt.opencv_contrast);
+      ++failures;
+      continue;
+    }
+    if (pt.target_features < 1000 || pt.target_features > 9000)
+      continue;
+    const double ocl_pct =
+        100.0 * (pt.opencl.features - pt.target_features) / pt.target_features;
+    const double sy_pct =
+        100.0 * (pt.sycl.features - pt.target_features) / pt.target_features;
+    if (std::fabs(ocl_pct) > kMaxAbsDeltaPct ||
+        std::fabs(sy_pct) > kMaxAbsDeltaPct) {
+      std::fprintf(stderr,
+                   "matched-scale gate: Δn%% out of band oct=%d target=%d "
+                   "ocl=%d (%.1f%%) sycl=%d (%.1f%%)\n",
+                   pt.octaves, pt.target_features, pt.opencl.features, ocl_pct,
+                   pt.sycl.features, sy_pct);
+      ++failures;
+    }
+  }
+  return failures == 0;
 }
 
 } // namespace
@@ -1241,6 +1298,10 @@ int main(int argc, char **argv) {
       }
     }
     print_matched_scaling_table(matched);
+    if (!matched_scale_gate(matched)) {
+      std::fprintf(stderr, "matched feature scaling gate failed\n");
+      return 1;
+    }
   } else if (!no_feature_scale && (run_opencl || run_sycl) && !run_opencv) {
     std::cerr << "matched feature scaling requires OpenCV + OpenCL + SYCL "
                  "(omit --sycl-only/--opencl-only)\n";

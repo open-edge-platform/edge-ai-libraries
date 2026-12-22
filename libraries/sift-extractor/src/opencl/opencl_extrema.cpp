@@ -3913,30 +3913,33 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     impl_->report_feature_profile("sift_orientations");
     impl_->report_feature_profile("sift_descriptors");
     }
+    // Always fill keypoint geometry (and angles). CudaSift identity dispatch
+    // keeps ordered_points as size placeholders until host materialization;
+    // match_last_self() uploads image_x/image_y as match_xy, so zeros here
+    // would poison resident match coordinates even when descriptors stay on
+    // device (materialize_descriptors=false).
+    if (cudasift_scale_space && dispatch.identity_sources &&
+        !ordered_points.empty()) {
+      std::vector<float> concatenated_records;
+      std::vector<int> concatenated_groups;
+      impl_->materialize_concatenated_unique_host(*feature_scratch, concatenated_records,
+                                                  concatenated_groups);
+      auto keypoints = impl_->keypoints_from_concatenated_unique(
+          concatenated_records, concatenated_groups, intervals, base_sigma,
+          /*identity_sources=*/true);
+      if (keypoints.size() != ordered_points.size())
+        throw std::logic_error("CudaSift host keypoint count does not match dispatch");
+      for (size_t index = 0; index < keypoints.size(); ++index)
+        ordered_points[index] = keypoints[index].point;
+    }
+    oriented.reserve(orientation_sources.size());
+    result.reserve(orientation_sources.size());
+    for (const auto &source : orientation_sources) {
+      if (source.point >= ordered_points.size() || !(source.angle >= 0.0f))
+        throw std::logic_error("Invalid resident orientation source");
+      oriented.push_back({ordered_points[source.point], source.angle});
+    }
     if (materialize_descriptors) {
-      // CudaSift identity dispatch keeps ordered_points as size placeholders for
-      // the resident ladder path. Quality / host export needs real coordinates.
-      if (cudasift_scale_space && dispatch.identity_sources &&
-          !ordered_points.empty()) {
-        std::vector<float> concatenated_records;
-        std::vector<int> concatenated_groups;
-        impl_->materialize_concatenated_unique_host(*feature_scratch, concatenated_records,
-                                                    concatenated_groups);
-        auto keypoints = impl_->keypoints_from_concatenated_unique(
-            concatenated_records, concatenated_groups, intervals, base_sigma,
-            /*identity_sources=*/true);
-        if (keypoints.size() != ordered_points.size())
-          throw std::logic_error("CudaSift host keypoint count does not match dispatch");
-        for (size_t index = 0; index < keypoints.size(); ++index)
-          ordered_points[index] = keypoints[index].point;
-      }
-      oriented.reserve(orientation_sources.size());
-      result.reserve(orientation_sources.size());
-      for (const auto &source : orientation_sources) {
-        if (source.point >= ordered_points.size() || !(source.angle >= 0.0f))
-          throw std::logic_error("Invalid resident orientation source");
-        oriented.push_back({ordered_points[source.point], source.angle});
-      }
       if (descriptors.size() != oriented.size() * 128)
         throw std::logic_error("Resident descriptor count does not match orientations");
       for (size_t index = 0; index < oriented.size(); ++index) {
@@ -3946,8 +3949,12 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
         result.push_back(feature);
       }
     } else {
-      // Device-resident extract (SYCL host=false): keep Features count only.
-      result.resize(orientation_sources.size());
+      // Device-resident descriptors: host gets geometry only (descriptor left 0).
+      for (size_t index = 0; index < oriented.size(); ++index) {
+        SiftFeature feature;
+        feature.point = oriented[index];
+        result.push_back(feature);
+      }
     }
     descriptor_ms = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - descriptor_start).count();
