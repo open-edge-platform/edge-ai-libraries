@@ -16,6 +16,8 @@ Choose a quickstart scenario below to match your workload and hardware goals:
 - [Safety and Security Use Case](./quickstart-guide/safety-and-security-use-case.md):
   Person-focused physical-security analytics for monitoring entrances, corridors, store aisles,
   and other public areas where detection, tracking, and event metadata are important.
+- [VLM Alerting Use Case](./quickstart-guide/vlm-alerting-use-case.md): Traffic safety alerts from a
+  vision-language model, run on sampled frames or triggered by object detection.
 - [Time Series Analytics Use Case](./quickstart-guide/deploy-time-series-analytics-microservice.md): Deploy the
   Time Series Analytics Microservice alongside ViPPET for anomaly detection workloads.
 
@@ -27,6 +29,7 @@ Choose a quickstart scenario below to match your workload and hardware goals:
 ./quickstart-guide/genai-use-case
 ./quickstart-guide/motion-detection-use-case
 ./quickstart-guide/safety-and-security-use-case
+./quickstart-guide/vlm-alerting-use-case
 ./quickstart-guide/deploy-time-series-analytics-microservice.md
 
 :::

@@ -145,9 +145,12 @@ MC_ERROR_CODE AxisPlanner::onExecution(double t, double* pos_cmd,
     d = t - start_time_;
 
   double* point = getTrajectoryPoint(d);
-  *pos_cmd      = point[mcPositionId];
-  *vel_cmd      = point[mcSpeedId];
-  *acc_cmd      = point[mcAccelerationId];
+  if (type_ == RTmotion::mcRuckig &&
+      ruckig_planner_.getWaypointError() != RTmotion::mcErrorCodeGood)
+    return ruckig_planner_.getWaypointError();
+  *pos_cmd = point[mcPositionId];
+  *vel_cmd = point[mcSpeedId];
+  *acc_cmd = point[mcAccelerationId];
 
   DEBUG_PRINT("AxisPlanner::onExecution:time: %f, pos_cmd: %f, vel_cmd: %f, "
               "acc_cmd: %f\n",

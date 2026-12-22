@@ -73,7 +73,7 @@ that is new or changed**:
 - New apt/pip/other dependencies → add to `debian_<NN>_profile_{{NAME}}`
 - Changed version tag, repository URL, or binary path → update in
   `configure_{{NAME}}`
-- New TCP/UDP ports → add to `ensure_ports_open` calls
+- New TCP/UDP ports → add `port:` resources to `ensure_container_namespace` calls
 - New or changed `@@HIGHLIGHT` / `@@COMP` / `@@OK` / `@@FAIL` markers
 - A newly required `debian_<NN>_license_{{NAME}}` function
 - Changed verification criteria → update `verify_{{NAME}}`

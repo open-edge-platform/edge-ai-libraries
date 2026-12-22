@@ -28,7 +28,6 @@ The default `docker-compose.yml` already includes device rules for `/dev/dri` (G
 **Pre-requisites:** Intel NPU drivers must be installed on the host. Refer to
 [DL Streamer NPU driver docs](https://github.com/open-edge-platform/dlstreamer/blob/main/docs/user-guide/dev_guide/advanced_install/advanced_install_guide_prerequisites.md#optional-prerequisite-2---install-intel-npu-drivers).
 
-
 ---
 
 ## RTSP / WebRTC Issues
@@ -91,45 +90,6 @@ inference latency.
 
 ---
 
-## Helm / Kubernetes Deployment
-
-### Deploying with Intel GPU K8s Extension
-
-Set in `helm/values.yaml`:
-
-```yaml
-gpu:
-  enabled: true
-  type: "gpu.intel.com/i915"    # For PTL GPU: "gpu.intel.com/xe"
-  count: 1
-```
-
-### Deploying without Intel GPU K8s Extension
-
-```yaml
-privileged_access_required: true
-gpu:
-  enabled: false
-```
-
-### Deploying with Intel NPU K8s Extension
-
-```yaml
-npu:
-  enabled: true
-  count: 1
-```
-
-### Deploying without Intel NPU K8s Extension
-
-```yaml
-privileged_access_required: true
-npu:
-  enabled: false
-```
-
----
-
 ## Prometheus / Telemetry
 
 ### Time Sync Warning in Prometheus
@@ -179,7 +139,7 @@ GST_DEBUG=3        # Detailed logging
 ## Common Port Reference
 
 | Service | Port |
-|---------|------|
+| ------- | ---- |
 | REST API | 8080 |
 | RTSP output | 8554 |
 | MQTT broker | 1883 |

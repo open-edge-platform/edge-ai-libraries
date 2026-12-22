@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: "[OEP CLI] Update rendered checksums"
+run-name: "[OEP CLI] Update rendered checksums (by @${{ github.actor }} via ${{ github.event_name }})"
+
+on:
+  push:
+    branches:
+      - main
+      - 'release-*'
+      - 'release/**'
+    # Watch only the artifacts being checksummed; SHA256SUMS itself is excluded
+    # so the workflow's own commit cannot trigger another run.
+    paths:
+      - 'frameworks/oep-installer-cli/rendered/openedge-cli*'
+      - 'frameworks/oep-installer-cli/rendered/*/openedge-cli*'
+      - 'frameworks/oep-installer-cli/rendered/sbom-*.yaml'
+      - 'frameworks/oep-installer-cli/rendered/*/sbom-*.yaml'
+
+concurrency:
+  group: oep-cli-checksums-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  checksums:
+    name: Regenerate rendered SHA256SUMS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          clean: true
+          persist-credentials: true
+          token: ${{ secrets.SIV_USER_TOKEN_GH }}
+
+      - name: Verify required tooling
+        run: |
+          set -euo pipefail
+          for tool in git find sort sha256sum; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::Missing required tool: ${tool}. Install it on the runner and retry."
+              exit 1
+            fi
+          done
+
+      - name: Generate and push checksums
+        working-directory: frameworks/oep-installer-cli
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          write_checksums() {
+            cd rendered
+            mapfile -d '' -t files < <(
+              find . -maxdepth 2 -type f \
+                \( -name 'openedge-cli*' -o -name 'sbom-*.yaml' \) \
+                -printf '%P\0' | LC_ALL=C sort -z
+            )
+            if ((${#files[@]} == 0)); then
+              echo '::error::No rendered installers or SBOM files found.' >&2
+              return 1
+            fi
+            sha256sum -- "${files[@]}" > SHA256SUMS
+            cd ..
+          }
+
+          write_checksums
+          git add -f rendered/SHA256SUMS
+          if git diff --cached --quiet -- rendered/SHA256SUMS; then
+            echo '::notice::rendered/SHA256SUMS is already up to date.'
+            exit 0
+          fi
+          git commit -m "chore(oep-cli): update rendered checksums"
+
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${BRANCH}"; then
+              echo "::notice::Pushed rendered/SHA256SUMS to ${BRANCH}."
+              exit 0
+            fi
+            if (( attempt == 3 )); then
+              echo "::error::Checksum push failed after ${attempt} attempts." >&2
+              exit 1
+            fi
+
+            local_commit="$(git rev-parse HEAD)"
+            parent_commit="$(git rev-parse HEAD^)"
+            git fetch origin "$BRANCH"
+            remote_commit="$(git rev-parse FETCH_HEAD)"
+
+            if git merge-base --is-ancestor "$local_commit" "$remote_commit"; then
+              echo "::notice::The checksum commit is already present on ${BRANCH}."
+              exit 0
+            fi
+            if [[ "$remote_commit" == "$parent_commit" ]]; then
+              echo "::error::Checksum push failed, but ${BRANCH} did not advance; refusing to retry a non-race failure." >&2
+              exit 1
+            fi
+
+            echo "::warning::${BRANCH} advanced during checksum generation; rebasing and recalculating (attempt $((attempt + 1))/3)."
+            git rebase "$remote_commit"
+            write_checksums
+            if git diff --quiet HEAD^ -- rendered/SHA256SUMS; then
+              echo "::notice::${BRANCH} already has the current checksums."
+              exit 0
+            fi
+            git add -f rendered/SHA256SUMS
+            git commit --amend --no-edit
+          done
