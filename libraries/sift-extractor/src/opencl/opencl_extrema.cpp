@@ -3913,6 +3913,22 @@ std::vector<SiftFeature> OpenCLDoGExtrema::extract_image(
     impl_->report_feature_profile("sift_descriptors");
     }
     if (materialize_descriptors) {
+      // CudaSift identity dispatch keeps ordered_points as size placeholders for
+      // the resident ladder path. Quality / host export needs real coordinates.
+      if (cudasift_scale_space && dispatch.identity_sources &&
+          !ordered_points.empty()) {
+        std::vector<float> concatenated_records;
+        std::vector<int> concatenated_groups;
+        impl_->materialize_concatenated_unique_host(*feature_scratch, concatenated_records,
+                                                    concatenated_groups);
+        auto keypoints = impl_->keypoints_from_concatenated_unique(
+            concatenated_records, concatenated_groups, intervals, base_sigma,
+            /*identity_sources=*/true);
+        if (keypoints.size() != ordered_points.size())
+          throw std::logic_error("CudaSift host keypoint count does not match dispatch");
+        for (size_t index = 0; index < keypoints.size(); ++index)
+          ordered_points[index] = keypoints[index].point;
+      }
       oriented.reserve(orientation_sources.size());
       result.reserve(orientation_sources.size());
       for (const auto &source : orientation_sources) {

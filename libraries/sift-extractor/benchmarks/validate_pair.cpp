@@ -244,11 +244,15 @@ FeatureSet extract_opencl(sift_extractor::detail::OpenCLDoGExtrema &extractor,
       pixels[static_cast<size_t>(row) * gray.cols + column] =
           static_cast<float>(gray.at<unsigned char>(row, column));
   }
-  const auto features = extractor.extract_image(pixels, gray.cols, gray.rows,
-                                  config.octaves, config.octave_layers, static_cast<float>(config.sigma),
-                                  static_cast<float>(config.opencl_contrast),
-                                  static_cast<float>((config.edge + 1) * (config.edge + 1) / config.edge),
-                                  config.nfeatures);
+  // Ladder / SYCL NUM_SCALES uses intervals==5; that selects the CudaSift OpenCL
+  // scale-space + LowPass ori/desc path under quality comparison.
+  const bool cudasift = config.octave_layers == 5;
+  const auto features = extractor.extract_image(
+      pixels, gray.cols, gray.rows, config.octaves, config.octave_layers,
+      static_cast<float>(config.sigma), static_cast<float>(config.opencl_contrast),
+      static_cast<float>((config.edge + 1) * (config.edge + 1) / config.edge),
+      config.nfeatures, /*assume_finite=*/false, /*materialize_descriptors=*/true,
+      cudasift, static_cast<float>(config.sycl_init_blur));
   FeatureSet result;
   result.descriptors.create(static_cast<int>(features.size()), 128, CV_32F);
   for (size_t index = 0; index < features.size(); ++index) {
