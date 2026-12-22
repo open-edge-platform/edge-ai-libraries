@@ -29,6 +29,7 @@
 #include <numeric>
 #include <sstream>
 #include <string>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
@@ -516,13 +517,313 @@ void append_row_json(std::ostream &out, const Row &row, bool comma) {
       << json_escape(row.error) << "\"}";
 }
 
+struct MatrixRow {
+  std::string combo; // C1..C4
+  std::string label;
+  int features = 0;
+  double extract_ms = 0.0;
+  double match_ms = -1.0;
+  double total_ms = 0.0;
+  bool ok = true;
+};
+
+std::string getenv_str(const char *key) {
+  const char *value = std::getenv(key);
+  return value ? std::string(value) : std::string();
+}
+
+std::string strip_staging_ld_path(std::string path) {
+  std::string out;
+  std::stringstream ss(path);
+  std::string part;
+  while (std::getline(ss, part, ':')) {
+    if (part.empty() || part.find("sift-extractor-staging") != std::string::npos)
+      continue;
+    if (!out.empty())
+      out.push_back(':');
+    out += part;
+  }
+  return out;
+}
+
+std::string default_qm_stage() {
+  const std::string override_path = getenv_str("SIFT_QM_STAGE");
+  if (!override_path.empty())
+    return override_path;
+  const char *home = std::getenv("HOME");
+  if (!home)
+    return {};
+  return std::string(home) +
+         "/.local/share/sift-extractor-staging/arc-quality-matched-20261103";
+}
+
+bool parse_json_number_after(const std::string &text, const std::string &key,
+                             double *out) {
+  const std::string needle = "\"" + key + "\":";
+  const auto pos = text.find(needle);
+  if (pos == std::string::npos)
+    return false;
+  *out = std::atof(text.c_str() + pos + needle.size());
+  return true;
+}
+
+bool parse_json_int_after(const std::string &text, const std::string &key,
+                          int *out) {
+  double value = 0.0;
+  if (!parse_json_number_after(text, key, &value))
+    return false;
+  *out = static_cast<int>(value);
+  return true;
+}
+
+std::vector<MatrixRow> load_matrix_rows_from_json(const std::string &path,
+                                                 const std::string &combo,
+                                                 const std::string &backend) {
+  std::ifstream in(path);
+  if (!in)
+    return {};
+  const std::string text((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+  std::vector<MatrixRow> rows;
+  const std::string marker = "\"backend\":\"" + backend + "\"";
+  for (size_t pos = 0;;) {
+    pos = text.find(marker, pos);
+    if (pos == std::string::npos)
+      break;
+    const size_t obj_end = text.find('}', pos);
+    if (obj_end == std::string::npos)
+      break;
+    const std::string obj = text.substr(pos, obj_end - pos);
+    MatrixRow row;
+    row.combo = combo;
+    const auto label_pos = obj.find("\"label\":\"");
+    if (label_pos == std::string::npos) {
+      pos = obj_end;
+      continue;
+    }
+    const size_t label_start = label_pos + 9;
+    const size_t label_end = obj.find('"', label_start);
+    row.label = obj.substr(label_start, label_end - label_start);
+    parse_json_int_after(obj, "features", &row.features);
+    parse_json_number_after(obj, "extract_ms", &row.extract_ms);
+    parse_json_number_after(obj, "match_ms", &row.match_ms);
+    if (!parse_json_number_after(obj, "total_ms", &row.total_ms)) {
+      row.total_ms = row.extract_ms;
+      if (row.match_ms >= 0.0)
+        row.total_ms += row.match_ms;
+    }
+    row.ok = obj.find("\"ok\":false") == std::string::npos;
+    rows.push_back(row);
+    pos = obj_end;
+  }
+  return rows;
+}
+
+int run_matrix_cell_subprocess(const char *exe, const std::string &image_path,
+                               int warmup, int runs, const std::string &combo,
+                               const std::string &json_path, bool opencl_only,
+                               bool use_staged_l0, bool level_zero_selector) {
+  const pid_t pid = fork();
+  if (pid < 0) {
+    std::perror("fork");
+    return 1;
+  }
+  if (pid == 0) {
+    std::string ld = getenv_str("LD_LIBRARY_PATH");
+    if (use_staged_l0) {
+      const std::string qm = default_qm_stage();
+      const std::string staged =
+          qm + "/sycl-runtime/lib:" + qm + "/runtime-lib-clean";
+      ld = staged + (ld.empty() ? "" : (":" + strip_staging_ld_path(ld)));
+    } else {
+      ld = strip_staging_ld_path(ld);
+    }
+    setenv("LD_LIBRARY_PATH", ld.c_str(), 1);
+    setenv("ZE_ENABLE_TRACING_LAYER", "0", 1);
+    setenv("ONEAPI_DEVICE_SELECTOR",
+           level_zero_selector ? "level_zero:gpu" : "opencl:gpu", 1);
+    setenv("SIFT_MATRIX_CELL", combo.c_str(), 1);
+
+    // Keep cell progress on stderr; silence markdown so the parent report is
+    // only the C1–C4 extract/match/total tables.
+    const int devnull = open("/dev/null", O_WRONLY);
+    if (devnull >= 0) {
+      dup2(devnull, STDOUT_FILENO);
+      close(devnull);
+    }
+
+    const std::string warmup_s = std::to_string(warmup);
+    const std::string runs_s = std::to_string(runs);
+    std::vector<const char *> args = {
+        exe,
+        image_path.c_str(),
+        warmup_s.c_str(),
+        runs_s.c_str(),
+        json_path.c_str(),
+        opencl_only ? "--opencl-only" : "--sycl-only",
+        "--no-sweep",
+        "--core-sizes",
+        nullptr};
+    execv(exe, const_cast<char *const *>(args.data()));
+    std::perror("execv");
+    _exit(127);
+  }
+  int status = 0;
+  if (waitpid(pid, &status, 0) < 0) {
+    std::perror("waitpid");
+    return 1;
+  }
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    std::fprintf(stderr, "matrix cell %s failed (status=%d)\n", combo.c_str(),
+                 status);
+    return 1;
+  }
+  return 0;
+}
+
+void print_matrix_metric_table(const char *metric,
+                               const std::vector<MatrixRow> &rows,
+                               double (*getter)(const MatrixRow &)) {
+  const char *sizes[] = {"VGA", "SXGA", "1080p"};
+  const char *combos[] = {"C1", "C2", "C3", "C4"};
+  std::cout << "\n### " << metric << "\n\n";
+  std::cout << "| Size | C1 OpenCL/NEO | C2 SYCL/L0 | C3 SYCL→OpenCL | "
+               "C4 OpenCL+L0 libs |\n";
+  std::cout << "| --- | ---: | ---: | ---: | ---: |\n";
+  for (const char *size : sizes) {
+    std::cout << "| " << size;
+    for (const char *combo : combos) {
+      const MatrixRow *found = nullptr;
+      for (const auto &row : rows) {
+        if (row.combo == combo && row.label == size) {
+          found = &row;
+          break;
+        }
+      }
+      if (!found || !found->ok) {
+        std::cout << " | —";
+        continue;
+      }
+      const double value = getter(*found);
+      if (value < 0.0)
+        std::cout << " | —";
+      else
+        std::cout << " | " << std::fixed << std::setprecision(2) << value;
+    }
+    std::cout << " |\n";
+  }
+}
+
+int run_backend_matrix(const char *exe, const std::string &image_path,
+                       int warmup, int runs, const char *json_out) {
+  struct Cell {
+    const char *id;
+    const char *title;
+    bool opencl_only;
+    bool staged_l0;
+    bool level_zero;
+    const char *backend;
+  };
+  const Cell cells[] = {
+      {"C1", "OpenCL extract+match / NEO", true, false, false, "opencl"},
+      {"C2", "SYCL extract+match / Level Zero", false, true, true, "sycl"},
+      {"C3", "SYCL extract+match / SYCL→OpenCL", false, false, false, "sycl"},
+      {"C4", "OpenCL extract+match / staged L0 libs", true, true, false,
+       "opencl"},
+  };
+
+  std::cout << "# Backend matrix (C1–C4)\n\n";
+  std::cout << "Fixture: `" << image_path << "` warmup=" << warmup
+            << " runs=" << runs << " (median). Core sizes VGA/SXGA/1080p.\n\n";
+  std::cout << "| Id | Pipeline |\n| --- | --- |\n";
+  for (const Cell &cell : cells)
+    std::cout << "| " << cell.id << " | " << cell.title << " |\n";
+
+  std::vector<MatrixRow> all;
+  char tmp_template[] = "/tmp/sift-matrix-XXXXXX";
+  const int tmp_fd = mkstemp(tmp_template);
+  if (tmp_fd < 0) {
+    std::perror("mkstemp");
+    return 1;
+  }
+  close(tmp_fd);
+  unlink(tmp_template);
+  const std::string tmp_root = tmp_template;
+
+  int failures = 0;
+  for (const Cell &cell : cells) {
+    const std::string json_path = tmp_root + "-" + cell.id + ".json";
+    std::cerr << "matrix cell " << cell.id << " …\n";
+    if (run_matrix_cell_subprocess(exe, image_path, warmup, runs, cell.id,
+                                   json_path, cell.opencl_only, cell.staged_l0,
+                                   cell.level_zero) != 0) {
+      ++failures;
+      continue;
+    }
+    auto rows = load_matrix_rows_from_json(json_path, cell.id, cell.backend);
+    all.insert(all.end(), rows.begin(), rows.end());
+  }
+
+  print_matrix_metric_table("Extract (ms)", all,
+                            [](const MatrixRow &r) { return r.extract_ms; });
+  print_matrix_metric_table("Match (ms)", all,
+                            [](const MatrixRow &r) { return r.match_ms; });
+  print_matrix_metric_table("Total (ms)", all,
+                            [](const MatrixRow &r) { return r.total_ms; });
+
+  std::cout << "\n### Features\n\n";
+  std::cout << "| Size | C1 | C2 | C3 | C4 |\n| --- | ---: | ---: | ---: | ---: |\n";
+  for (const char *size : {"VGA", "SXGA", "1080p"}) {
+    std::cout << "| " << size;
+    for (const char *combo : {"C1", "C2", "C3", "C4"}) {
+      const MatrixRow *found = nullptr;
+      for (const auto &row : all) {
+        if (row.combo == combo && row.label == size) {
+          found = &row;
+          break;
+        }
+      }
+      if (!found || !found->ok)
+        std::cout << " | —";
+      else
+        std::cout << " | " << found->features;
+    }
+    std::cout << " |\n";
+  }
+
+  if (json_out) {
+    std::ofstream out(json_out);
+    out << std::fixed << std::setprecision(6);
+    out << "{\n  \"fixture\":\"" << json_escape(image_path)
+        << "\",\n  \"warmup\":" << warmup << ",\"runs\":" << runs
+        << ",\n  \"matrix\":[\n";
+    for (size_t i = 0; i < all.size(); ++i) {
+      const auto &row = all[i];
+      if (i)
+        out << ",\n";
+      out << "    {\"combo\":\"" << row.combo << "\",\"label\":\"" << row.label
+          << "\",\"features\":" << row.features
+          << ",\"extract_ms\":" << row.extract_ms
+          << ",\"match_ms\":" << row.match_ms
+          << ",\"total_ms\":" << row.total_ms
+          << ",\"ok\":" << (row.ok ? "true" : "false") << "}";
+    }
+    out << "\n  ]\n}\n";
+  }
+
+  return failures == 0 ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
   if (argc < 2) {
     std::fprintf(
         stderr,
-        "Usage: %s IMAGE [warmup] [runs] [json_out] [--sycl-only|--opencl-only]\n"
+        "Usage: %s IMAGE [warmup] [runs] [json_out]\n"
+        "          [--sycl-only|--opencl-only|--matrix]\n"
+        "          [--no-sweep] [--core-sizes]\n"
+        "  --matrix: run C1–C4 (API × device path) and print extract/match/total\n"
         "  IMAGE: grayscale fixture (e.g. data/img1.png)\n",
         argv[0]);
     return 2;
@@ -533,19 +834,30 @@ int main(int argc, char **argv) {
   const char *json_out = nullptr;
   bool sycl_only = false;
   bool opencl_only = false;
+  bool matrix = false;
+  bool no_sweep = false;
+  bool core_sizes = false;
   for (int i = 4; i < argc; ++i) {
     if (std::strcmp(argv[i], "--sycl-only") == 0)
       sycl_only = true;
     else if (std::strcmp(argv[i], "--opencl-only") == 0)
       opencl_only = true;
+    else if (std::strcmp(argv[i], "--matrix") == 0)
+      matrix = true;
+    else if (std::strcmp(argv[i], "--no-sweep") == 0)
+      no_sweep = true;
+    else if (std::strcmp(argv[i], "--core-sizes") == 0)
+      core_sizes = true;
     else if (!json_out && argv[i][0] != '-')
       json_out = argv[i];
   }
+  if (matrix && std::getenv("SIFT_MATRIX_CELL") == nullptr)
+    return run_backend_matrix(argv[0], image_path, warmup, runs, json_out);
   if (sycl_only && opencl_only) {
     std::fprintf(stderr, "Choose at most one of --sycl-only / --opencl-only\n");
     return 2;
   }
-  const bool run_opencv = !sycl_only && !opencl_only;
+  const bool run_opencv = !sycl_only && !opencl_only && !matrix;
   const bool run_opencl = !sycl_only;
   const bool run_sycl = !opencl_only;
 
@@ -564,10 +876,17 @@ int main(int argc, char **argv) {
     int h;
     const char *name;
   };
-  const std::vector<Resolution> resolutions = {
+  std::vector<Resolution> resolutions = {
       {640, 480, "VGA"},      {1280, 720, "720p"},  {1280, 960, "SXGA"},
       {1920, 1080, "1080p"},  {2560, 1440, "1440p"}, {3840, 2160, "4K UHD"},
   };
+  if (core_sizes) {
+    resolutions = {
+        {640, 480, "VGA"},
+        {1280, 960, "SXGA"},
+        {1920, 1080, "1080p"},
+    };
+  }
 
   if (sycl_only)
     std::cout << "# SYCL resolution-ladder comparison\n";
@@ -654,76 +973,79 @@ int main(int argc, char **argv) {
     print_side_by_side(opencv_rows, opencl_rows, sycl_rows, run_opencv,
                        run_opencl, run_sycl);
 
-  // Octave sweep @ 1080p (CudaSift-style Features / Extract)
-  std::vector<std::pair<std::string, Row>> ocv_oct, ocl_oct, sy_oct;
-  for (int oct = 3; oct <= 6; ++oct) {
-    std::cerr << "octave sweep " << oct << std::endl;
-    if (run_opencv) {
-      auto ocv =
-          bench_opencv(src, 1920, 1080, oct, opencv_contrast, warmup, runs);
-      ocv_oct.push_back({std::to_string(oct), ocv});
+  if (!no_sweep) {
+    // Octave sweep @ 1080p (CudaSift-style Features / Extract)
+    std::vector<std::pair<std::string, Row>> ocv_oct, ocl_oct, sy_oct;
+    for (int oct = 3; oct <= 6; ++oct) {
+      std::cerr << "octave sweep " << oct << std::endl;
+      if (run_opencv) {
+        auto ocv =
+            bench_opencv(src, 1920, 1080, oct, opencv_contrast, warmup, runs);
+        ocv_oct.push_back({std::to_string(oct), ocv});
+      }
+      if (run_opencl) {
+        auto ocl =
+            bench_opencl(src, 1920, 1080, oct, opencl_contrast, warmup, runs);
+        ocl_oct.push_back({std::to_string(oct), ocl});
+      }
+      if (run_sycl) {
+        auto sy = bench_sycl(src, 1920, 1080, oct, sycl_contrast, sycl_init_blur,
+                             warmup, runs);
+        sy_oct.push_back({std::to_string(oct), sy});
+      }
     }
-    if (run_opencl) {
-      auto ocl =
-          bench_opencl(src, 1920, 1080, oct, opencl_contrast, warmup, runs);
-      ocl_oct.push_back({std::to_string(oct), ocl});
-    }
-    if (run_sycl) {
-      auto sy = bench_sycl(src, 1920, 1080, oct, sycl_contrast, sycl_init_blur,
-                           warmup, runs);
-      sy_oct.push_back({std::to_string(oct), sy});
-    }
-  }
-  if (run_opencl)
-    print_sweep_table("Octave Comparison — OpenCL (1080p, contrast=1.0)",
-                      "Octaves", ocl_oct);
-  if (run_sycl)
-    print_sweep_table("Octave Comparison — SYCL (1080p, threshold=3.0)",
-                      "Octaves", sy_oct);
-  if (run_opencv)
-    print_sweep_table(
-        "Octave comparison — OpenCV (1080p; octave count automatic; "
-        "column is unused request)",
-        "Requested octaves", ocv_oct);
+    if (run_opencl)
+      print_sweep_table("Octave Comparison — OpenCL (1080p, contrast=1.0)",
+                        "Octaves", ocl_oct);
+    if (run_sycl)
+      print_sweep_table("Octave Comparison — SYCL (1080p, threshold=3.0)",
+                        "Octaves", sy_oct);
+    if (run_opencv)
+      print_sweep_table(
+          "Octave comparison — OpenCV (1080p; octave count automatic; "
+          "column is unused request)",
+          "Requested octaves", ocv_oct);
 
-  // Threshold / contrast sweep @ 1080p, 5 octaves
-  std::vector<std::pair<std::string, Row>> ocl_thr, sy_thr, ocv_thr;
-  const float gpu_thresholds[] = {1.0f, 2.0f, 3.0f, 5.0f, 10.0f};
-  for (float thr : gpu_thresholds) {
-    std::cerr << "threshold sweep gpu " << thr << std::endl;
-    if (run_opencl) {
-      auto ocl = bench_opencl(src, 1920, 1080, 5, thr, warmup, runs);
-      std::ostringstream key;
-      key << std::fixed << std::setprecision(1) << thr;
-      ocl_thr.push_back({key.str(), ocl});
+    // Threshold / contrast sweep @ 1080p, 5 octaves
+    std::vector<std::pair<std::string, Row>> ocl_thr, sy_thr, ocv_thr;
+    const float gpu_thresholds[] = {1.0f, 2.0f, 3.0f, 5.0f, 10.0f};
+    for (float thr : gpu_thresholds) {
+      std::cerr << "threshold sweep gpu " << thr << std::endl;
+      if (run_opencl) {
+        auto ocl = bench_opencl(src, 1920, 1080, 5, thr, warmup, runs);
+        std::ostringstream key;
+        key << std::fixed << std::setprecision(1) << thr;
+        ocl_thr.push_back({key.str(), ocl});
+      }
+      if (run_sycl) {
+        auto sy =
+            bench_sycl(src, 1920, 1080, 5, thr, sycl_init_blur, warmup, runs);
+        std::ostringstream key;
+        key << std::fixed << std::setprecision(1) << thr;
+        sy_thr.push_back({key.str(), sy});
+      }
     }
-    if (run_sycl) {
-      auto sy =
-          bench_sycl(src, 1920, 1080, 5, thr, sycl_init_blur, warmup, runs);
-      std::ostringstream key;
-      key << std::fixed << std::setprecision(1) << thr;
-      sy_thr.push_back({key.str(), sy});
+    if (run_opencv) {
+      const double ocv_thresholds[] = {0.01, 0.02, 0.04, 0.06, 0.10};
+      for (double thr : ocv_thresholds) {
+        std::cerr << "threshold sweep opencv " << thr << std::endl;
+        auto ocv = bench_opencv(src, 1920, 1080, 5, thr, warmup, runs);
+        std::ostringstream key;
+        key << std::fixed << std::setprecision(2) << thr;
+        ocv_thr.push_back({key.str(), ocv});
+      }
     }
+    if (run_opencl)
+      print_sweep_table("Threshold Comparison — OpenCL (1080p, 5 octaves)",
+                        "Contrast", ocl_thr);
+    if (run_sycl)
+      print_sweep_table("Threshold Comparison — SYCL (1080p, 5 octaves)",
+                        "Threshold", sy_thr);
+    if (run_opencv)
+      print_sweep_table(
+          "Threshold comparison — OpenCV (1080p; contrastThreshold)",
+          "contrastThreshold", ocv_thr);
   }
-  if (run_opencv) {
-    const double ocv_thresholds[] = {0.01, 0.02, 0.04, 0.06, 0.10};
-    for (double thr : ocv_thresholds) {
-      std::cerr << "threshold sweep opencv " << thr << std::endl;
-      auto ocv = bench_opencv(src, 1920, 1080, 5, thr, warmup, runs);
-      std::ostringstream key;
-      key << std::fixed << std::setprecision(2) << thr;
-      ocv_thr.push_back({key.str(), ocv});
-    }
-  }
-  if (run_opencl)
-    print_sweep_table("Threshold Comparison — OpenCL (1080p, 5 octaves)",
-                      "Contrast", ocl_thr);
-  if (run_sycl)
-    print_sweep_table("Threshold Comparison — SYCL (1080p, 5 octaves)",
-                      "Threshold", sy_thr);
-  if (run_opencv)
-    print_sweep_table("Threshold comparison — OpenCV (1080p; contrastThreshold)",
-                      "contrastThreshold", ocv_thr);
 
   if (json_out) {
     std::ofstream out(json_out);
