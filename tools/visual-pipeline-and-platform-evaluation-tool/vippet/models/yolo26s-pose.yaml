@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: yolo26s-pose
-display_name: YOLO 26s Pose
+display_name: Ultralytics YOLO 26s Pose
 description: "YOLO26 small pose-estimation model that detects people and predicts their body keypoints for human pose analysis."
 source: public
 hub: ultralytics
+license: AGPL-3.0
 type: pose_estimation
 precisions:
   - precision: FP32

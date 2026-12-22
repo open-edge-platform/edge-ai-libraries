@@ -51,7 +51,7 @@ function Windows40InstallNpuAccel {
     }
 
     EnsureDiskSpace -MinimumGigabytes 2 | Out-Null
-    $temporaryDirectory = EnsureTmpdir -Operation Create -Prefix 'npu_accel' -AllowAdministrators
+    $temporaryDirectory = EnsureTmpdir -Prefix 'npu_accel' -AllowAdministrators
     try {
         $installerPath = Join-Path $temporaryDirectory ('npu_win_{0}.exe' -f $package.Version)
         Write-Output ('@@STEP 10 Downloading Intel NPU driver {0}' -f $package.Version)
@@ -85,7 +85,7 @@ function Windows40InstallNpuAccel {
         Write-Output '@@STEP 100 Intel NPU driver installation complete'
     }
     finally {
-        EnsureTmpdir -Operation Destroy -Path $temporaryDirectory | Out-Null
+        Remove-Item -LiteralPath $temporaryDirectory -Force -Recurse -ErrorAction SilentlyContinue
     }
 }
 

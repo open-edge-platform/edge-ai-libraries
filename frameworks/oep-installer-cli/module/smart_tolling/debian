@@ -22,7 +22,7 @@ debian_90_install_smart_tolling () {
   else
     echo "@@STEP @@IF ^docker compose down @@THEN Stopping all apps"
     ensure_disk_size 300
-    ensure_ports_open install smart_tolling "${used_ports[@]}"
+    ensure_container_namespace install smart_tolling "${used_ports[@]/#/port:}"
 
     # clone the repository
     echo "@@STEP Cloning repository"
@@ -30,16 +30,17 @@ debian_90_install_smart_tolling () {
 
     local delay=30
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION VIDEOS AND SCENES REQUIRED"
+    echo "@@ATTENTION @@CENTER VIDEOS AND SCENES REQUIRED"
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION Install videos and scenes following document:"
+    echo "@@ATTENTION @@CENTER Install videos and scenes following document:"
+    echo "@@ATTENTION @@BR"
     echo "@@ATTENTION ${repository%.git}/"
     echo "@@ATTENTION blob/$version/metro-vision-ai-app-recipe/smart-tolling/"
     echo "@@ATTENTION docs/user-guide/get-started/bring-your-own-data.md"
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION RUN '$installer_name start' to resume setup."
+    echo "@@ATTENTION @@CENTER RUN '$installer_name start' to resume setup."
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s "
+    echo "@@ATTENTION @@CENTER @@UNTIL +$delay Dismiss in %s "
     echo "@@ATTENTION @@BR"
     sleep $delay
 
@@ -53,8 +54,7 @@ debian_90_install_smart_tolling () {
 
 debian_90_start_smart_tolling () {
   configure_smart_tolling "$@"
-  ensure_ports_open start smart_tolling "${used_ports[@]}"
-  ensure_container_namespace start smart_tolling $(ensure_container_parse_yaml "$workspace"/metro-vision-ai-app-recipe/docker-compose.yml "$workspace"/metro-vision-ai-app-recipe/smart-tolling/compose-smart-tolling-overlay.yml)
+  ensure_container_namespace start smart_tolling "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/metro-vision-ai-app-recipe/docker-compose.yml "$workspace"/metro-vision-ai-app-recipe/smart-tolling/compose-smart-tolling-overlay.yml)
 
   cd "$workspace"/metro-vision-ai-app-recipe
   if [ ! -e .inited ]; then
@@ -69,11 +69,13 @@ debian_90_start_smart_tolling () {
       echo "Install videos and scenes and rerun ${installer_name} start" >&2
       return 3
     fi
+    echo "@@STEP Setting up Smart Tolling"
     yes | ./install.sh smart-tolling $(ensure_ip)
     touch .inited
   fi
 
   export SUPASS="$(cat /dev/random | tr -dc a-z | head -c 5)"
+  echo "@@STEP Starting Smart Tolling"
   docker compose up -d
 
   echo "@@HIGHLIGHT URL: https://$(ensure_ip):${used_ports[0]}"

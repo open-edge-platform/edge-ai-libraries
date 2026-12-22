@@ -1078,11 +1078,16 @@ int main(int argc, char **argv) {
         stderr,
         "Usage: %s IMAGE [warmup] [runs] [json_out]\n"
         "          [--sycl-only|--opencl-only|--matrix]\n"
-        "          [--no-sweep] [--no-feature-scale] [--core-sizes]\n"
+        "          [--no-sweep] [--no-feature-scale] [--core-sizes] "
+        "[--sxga-1080]\n"
         "  --matrix: run C1–C4 (API × device path) and print extract/match/total\n"
         "  --no-sweep: matched scaling uses octave=5 only (skip 3..6)\n"
         "  --no-feature-scale: skip matched OpenCV/OpenCL/SYCL feature scaling\n"
-        "  IMAGE: grayscale fixture (e.g. data/img1.png)\n",
+        "  --core-sizes: VGA / SXGA / 1080p only\n"
+        "  --sxga-1080: SXGA / 1080p only\n"
+        "  IMAGE: grayscale fixture (e.g. data/img1.png)\n"
+        "  Env overrides: SIFT_OPENCL_CONTRAST SIFT_SYCL_CONTRAST "
+        "SIFT_OPENCV_CONTRAST\n",
         argv[0]);
     return 2;
   }
@@ -1096,6 +1101,7 @@ int main(int argc, char **argv) {
   bool no_sweep = false;
   bool no_feature_scale = false;
   bool core_sizes = false;
+  bool sxga_1080_only = false;
   for (int i = 4; i < argc; ++i) {
     if (std::strcmp(argv[i], "--sycl-only") == 0)
       sycl_only = true;
@@ -1109,6 +1115,8 @@ int main(int argc, char **argv) {
       no_feature_scale = true;
     else if (std::strcmp(argv[i], "--core-sizes") == 0)
       core_sizes = true;
+    else if (std::strcmp(argv[i], "--sxga-1080") == 0)
+      sxga_1080_only = true;
     else if (!json_out && argv[i][0] != '-')
       json_out = argv[i];
   }
@@ -1123,12 +1131,30 @@ int main(int argc, char **argv) {
   const bool run_sycl = !opencl_only;
 
   const int octaves = 5;
-  // Tuned so 1080p feature counts track OpenCV (nOctaveLayers=5, contrast=0.04):
-  // OpenCL≈6606 / SYCL≈6688 / OpenCV≈6603 on img1. One contrast cannot match
-  // every resolution; 1080p is the SoR size.
-  const float sycl_contrast = 1.3f;
-  const float opencl_contrast = 1.2f;
-  const double opencv_contrast = 0.04;
+  // Ladder defaults tuned so 1080p feature counts track OpenCV
+  // (nOctaveLayers=5, contrast=0.04): OpenCL≈6606 / SYCL≈6688 / OpenCV≈6603
+  // on img1. Override via SIFT_*_CONTRAST env vars.
+  const auto env_float = [](const char *name, float fallback) {
+    const char *raw = std::getenv(name);
+    if (!raw || !*raw) return fallback;
+    char *end = nullptr;
+    const float value = std::strtof(raw, &end);
+    if (end == raw || *end != '\0' || !(value > 0.0f) || !std::isfinite(value))
+      return fallback;
+    return value;
+  };
+  const auto env_double = [](const char *name, double fallback) {
+    const char *raw = std::getenv(name);
+    if (!raw || !*raw) return fallback;
+    char *end = nullptr;
+    const double value = std::strtod(raw, &end);
+    if (end == raw || *end != '\0' || !(value > 0.0) || !std::isfinite(value))
+      return fallback;
+    return value;
+  };
+  const float sycl_contrast = env_float("SIFT_SYCL_CONTRAST", 1.3f);
+  const float opencl_contrast = env_float("SIFT_OPENCL_CONTRAST", 1.2f);
+  const double opencv_contrast = env_double("SIFT_OPENCV_CONTRAST", 0.04);
   const double sycl_init_blur = 1.0;
 
   cv::Mat src = load_gray(image_path);
@@ -1142,7 +1168,12 @@ int main(int argc, char **argv) {
       {640, 480, "VGA"},      {1280, 720, "720p"},  {1280, 960, "SXGA"},
       {1920, 1080, "1080p"},  {2560, 1440, "1440p"}, {3840, 2160, "4K UHD"},
   };
-  if (core_sizes) {
+  if (sxga_1080_only) {
+    resolutions = {
+        {1280, 960, "SXGA"},
+        {1920, 1080, "1080p"},
+    };
+  } else if (core_sizes) {
     resolutions = {
         {640, 480, "VGA"},
         {1280, 960, "SXGA"},

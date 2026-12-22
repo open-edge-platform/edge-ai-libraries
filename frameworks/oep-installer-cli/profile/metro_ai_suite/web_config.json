@@ -30,6 +30,7 @@
   "resources": [
     { "text": "Agentic Predictive Maintenance Pipeline", "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-metro/agentic-predictive-maintenance-pipeline/index.html" },
     { "text": "Agentic Smart Community", "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-metro/agentic-smart-community/index.html" },
+    { "text": "Enterprise Data Intelligence", "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/enterprise-data-intelligence/index.html" },
     { "text": "Image Based Video Search", "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/image-based-video-search/index.html" },
     { "text": "Live Video Captioning", "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/live-video-captioning/index.html" },
     { "text": "Live Video Captioning RAG", "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/live-captioning-rag/index.html" },

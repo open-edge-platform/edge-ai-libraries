@@ -21,12 +21,12 @@ debian_28_install_ubuntu_server () {
 
         local delay=15
         echo "@@ATTENTION @@BR"
-        echo "@@ATTENTION GRAPHICS SESSION SHUTTING DOWN"
+        echo "@@ATTENTION @@CENTER GRAPHICS SESSION SHUTTING DOWN"
         echo "@@ATTENTION @@BR"
         echo "@@ATTENTION Switching to ubuntu-server..."
         echo "@@ATTENTION Re-login and run: $installer_name resume"
         echo "@@ATTENTION @@BR"
-        echo "@@ATTENTION @@UNTIL +$delay Switching in %s "
+        echo "@@ATTENTION @@CENTER @@UNTIL +$delay Switching in %s "
         echo "@@ATTENTION @@BR"
         sleep $delay
 

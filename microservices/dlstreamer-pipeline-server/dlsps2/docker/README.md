@@ -30,21 +30,22 @@ docker compose down
 
 ---
 
-### 2. **Pipeline Server + Metrics Manager** (Extended - NEW)
+### 2. **Pipeline Server + Metrics Manager** (`metrics` profile)
 
-**File:** `docker-compose-with-metrics.yml`
+**File:** `docker-compose.yml` with the `metrics` profile, configured by `.env.metrics`
 
-Runs both DL Streamer Pipeline Server 2.0 and Metrics Manager together for complete observability.
+Runs Metrics Manager next to the Pipeline Server for complete observability. The pipeline server
+exports its OpenTelemetry metrics to it.
 
 ```bash
-# Start with metrics
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics up -d
+# Start with metrics (.env.metrics also activates the `metrics` profile)
+docker compose --env-file .env --env-file .env.metrics up -d
 
 # View logs
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics logs -f
+docker compose --env-file .env --env-file .env.metrics logs -f
 
 # Stop
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics down
+docker compose --env-file .env --env-file .env.metrics down
 ```
 
 **Services:**
@@ -54,7 +55,33 @@ docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics down
 - MQTT Broker (port 1883)
 
 **Configuration:**
-- Always pass `--env-file .env.metrics`. It holds the Metrics Manager settings and the DL Streamer base image this stack was tested with. The standalone `.env` is not used by this stack.
+- Always pass both env files, `.env` first. `.env.metrics` is an overlay: it activates the profile, turns on the OpenTelemetry export and holds the Metrics Manager settings. Everything else, including the DL Streamer base image, comes from `.env`.
+
+---
+
+### 3. **Functional Tests** (`docker-compose.test.yml`)
+
+**File:** `docker-compose.test.yml`, layered on `docker-compose.yml`. For testing only; CI uses it for the
+functional tests.
+
+```bash
+docker compose --env-file .env --env-file .env.metrics -f docker-compose.yml -f docker-compose.test.yml up -d --wait
+cd .. && make test-functional PYTHON=/path/to/venv/bin/python && cd docker
+docker compose --env-file .env --env-file .env.metrics -f docker-compose.yml -f docker-compose.test.yml down
+```
+
+`.env.metrics` adds Metrics Manager, which the metrics export tests need.
+
+**Changes to the server:**
+- Starts without proxy variables, because Paho C 1.3.13 in `gvametapublish method=mqtt` sends MQTT through `http_proxy`, even when it is empty, and ignores `no_proxy`. Remote HTTP(S) sources behind a proxy do not work in this setup.
+- Adds a healthcheck, so `up --wait` returns once the REST API answers.
+- Logs verbosely (`GST_DEBUG=3`, `APP_LOG_LEVEL=DEBUG`, `WEB_SERVER_LOG_LEVEL=DEBUG`), so failures can be diagnosed from the logs CI uploads.
+- Mounts `tests/functional/config/config.json` as its `config.json`, which enables the named-pipeline API for the legacy API tests.
+
+**Changes to Metrics Manager:** runs unprivileged, without `/dev/dri` and without hardware telemetry, so the
+stack also starts on machines without a GPU, such as CI runners.
+
+See [tests/functional/README.md](../tests/functional/README.md) for the test settings.
 
 ---
 
@@ -74,10 +101,10 @@ cp .env.metrics .env.metrics.local
 
 ```bash
 # Start the stack
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics up -d
+docker compose --env-file .env --env-file .env.metrics up -d
 
 # Verify all services are healthy
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics ps
+docker compose --env-file .env --env-file .env.metrics ps
 ```
 
 ### Step 3: Verify Services
@@ -249,8 +276,11 @@ GST_DEBUG=1                    # GStreamer debug level
 ```
 
 **Worker recycling:**
+
+`DLSPS_WORKER_IDLE_SECONDS` in `.env` (default `60`) sets both container variables below:
 ```bash
 DLSPS_WORKER_RECYCLE_IDLE_SECONDS=60  # Restart the gst worker after this many idle seconds (no pipelines); 0 disables
+DLSPS_PINNED_WORKER_IDLE_SECONDS=60   # Stop a CPU-pinned worker after this many idle seconds; 0 keeps every pinned worker alive; one process per distinct core set.
 ```
 
 **Metrics:**
@@ -281,7 +311,7 @@ no_proxy=localhost,127.0.0.1,10.0.0.0/8,broker,metrics-manager
 
 ```bash
 # Check logs
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics logs -f
+docker compose --env-file .env --env-file .env.metrics logs -f
 
 # Common issues:
 # 1. Port in use: change REST_SERVER_PORT, HOST_METRICS_PORT in .env.metrics
@@ -334,8 +364,8 @@ lsof -i :9090  # for Metrics Manager
 HOST_METRICS_PORT=9091
 
 # Restart
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics down
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics up -d
+docker compose --env-file .env --env-file .env.metrics down
+docker compose --env-file .env --env-file .env.metrics up -d
 ```
 
 ---
@@ -347,7 +377,7 @@ docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics up -d
 Mount custom Telegraf config for Metrics Manager:
 
 ```yaml
-# In docker-compose-with-metrics.yml
+# In docker-compose.yml
 metrics-manager:
   volumes:
     - ./my-telegraf.conf:/etc/telegraf/telegraf.conf:ro
@@ -361,7 +391,7 @@ TELEGRAF_CONFIG=./my-telegraf.conf
 
 ### OpenTelemetry export to Metrics Manager
 
-Enabled by default in `docker-compose-with-metrics.yml`. DL Streamer pushes its per-pipeline metrics (`fps_per_pipeline`, `frame_fps_per_pipeline`, ...) to the Metrics Manager OTLP endpoint. Override in `.env.metrics`:
+Enabled by `.env.metrics`. DL Streamer pushes its per-pipeline metrics (`fps_per_pipeline`, `frame_fps_per_pipeline`, ...) to the Metrics Manager OTLP endpoint. Override in `.env.metrics`:
 ```bash
 ENABLE_OPEN_TELEMETRY=true
 OTEL_COLLECTOR_HOST=metrics-manager
@@ -402,10 +432,10 @@ S3_STORAGE_PORT=9000
 ```bash
 # Switch from standalone to metrics
 docker compose down                          # Stop standalone
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics up -d  # Start with metrics
+docker compose --env-file .env --env-file .env.metrics up -d  # Start with metrics
 
 # Revert to standalone
-docker compose -f docker-compose-with-metrics.yml --env-file .env.metrics down
+docker compose --env-file .env --env-file .env.metrics down
 docker compose up -d  # Restart with original config
 ```
 
@@ -415,10 +445,9 @@ docker compose up -d  # Restart with original config
 
 | File | Purpose |
 |------|---------|
-| `docker-compose.yml` | Standalone DL Streamer + MQTT (original) |
-| `docker-compose-with-metrics.yml` | DL Streamer + Metrics Manager (NEW) |
-| `.env` | Environment variables for standalone |
-| `.env.metrics` | Environment for the metrics stack, passed with `--env-file .env.metrics` |
+| `docker-compose.yml` | DL Streamer + MQTT, plus Metrics Manager with the `metrics` profile |
+| `.env` | Environment variables for the deployment |
+| `.env.metrics` | Overlay for the `metrics` profile, passed after `.env` with `--env-file` |
 | `Dockerfile` | DL Streamer image build definition |
 | `run.sh` | Container entrypoint script |
 | `mosquitto/` | MQTT broker configuration |

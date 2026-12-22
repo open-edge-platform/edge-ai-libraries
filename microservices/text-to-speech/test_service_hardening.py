@@ -1,7 +1,8 @@
 import asyncio
 import os
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import call, patch
 
 from fastapi.testclient import TestClient
 
@@ -70,14 +71,37 @@ class ServiceHardeningTests(unittest.TestCase):
                     pass
 
                 mock_pipeline.assert_called_once_with(session_id="startup-warmup")
-                mock_pipeline.return_value.synthesize.assert_called_once_with(
-                    text="warmup",
-                    speaker=main.config.models.tts.default_speaker,
-                    language=main.config.models.tts.default_language,
-                    persist_output=False,
+                tts_cfg = main.config.models.tts
+                self.assertEqual(
+                    mock_pipeline.return_value.synthesize.call_args_list,
+                    [
+                        call(
+                            text=text,
+                            speaker=tts_cfg.default_speaker,
+                            language=tts_cfg.default_language,
+                            persist_output=False,
+                        )
+                        for text in main._warmup_sentences()
+                    ],
                 )
 
         asyncio.run(_run_lifespan())
+
+    def test_warmup_uses_configured_sentences(self):
+        with patch.object(main.config, "warmup", SimpleNamespace(sentences=["Hi.", " ", "A longer reply."]), create=True):
+            self.assertEqual(main._warmup_sentences(), ["Hi.", "A longer reply."])
+
+    def test_warmup_falls_back_to_legacy_input_without_config(self):
+        for warmup in (None, SimpleNamespace(sentences=[]), SimpleNamespace()):
+            with patch.object(main.config, "warmup", warmup, create=True):
+                self.assertEqual(main._warmup_sentences(), ["warmup"])
+
+    def test_warmup_failure_on_one_sentence_continues_and_never_raises(self):
+        with patch.object(main.config, "warmup", SimpleNamespace(sentences=["One.", "Two."]), create=True), \
+                patch("main.Pipeline") as mock_pipeline:
+            mock_pipeline.return_value.synthesize.side_effect = [RuntimeError("boom"), self._warmup_result()]
+            main._run_startup_warmup()
+        self.assertEqual(mock_pipeline.return_value.synthesize.call_count, 2)
 
     def test_generate_speech_returns_400_for_value_error(self):
         with patch("main.ensure_model"), patch("main.preload_models"), patch("main.Pipeline") as warmup_pipeline, patch("api.openai_endpoints.Pipeline") as mock_pipeline:
@@ -422,6 +446,34 @@ class ServiceHardeningTests(unittest.TestCase):
                 response = client.get("/v1/audio/voices")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["supported_languages"], ["English"])
+
+
+class OpenVinoCompileCacheTests(unittest.TestCase):
+    def _props(self, cache_dir):
+        from components.tts import openvino as ov_tts
+
+        tts_cfg = SimpleNamespace(ov_cache_dir=cache_dir)
+        fake = SimpleNamespace(models=SimpleNamespace(tts=tts_cfg))
+        with patch("utils.config_loader.config", fake):
+            return ov_tts.compile_properties()
+
+    def test_cache_dir_is_created_and_passed_as_cache_dir(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = os.path.join(tmp, "ov_cache")
+            self.assertEqual(self._props(cache_dir), {"CACHE_DIR": cache_dir})
+            self.assertTrue(os.path.isdir(cache_dir))
+
+    def test_empty_cache_dir_disables_cache(self):
+        self.assertEqual(self._props(""), {})
+        self.assertEqual(self._props(None), {})
+
+    def test_unwritable_cache_dir_disables_cache_instead_of_failing(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp, patch("os.access", return_value=False):
+            self.assertEqual(self._props(tmp), {})
 
 
 if __name__ == "__main__":

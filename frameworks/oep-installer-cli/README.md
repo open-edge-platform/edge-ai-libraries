@@ -6,9 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 # Open Edge Platform (OEP) CLI Installer
 
 The **OEP CLI Installer** (`openedge-cli`) is a modular, self-contained shell
-script that discovers, bootstraps, and installs Open Edge Platform components on
-your edge system. The OEP installer can install individual components (libraries, SDKs, samples etc)
-as well as virtual groups (**profiles**). 
+script that installs Open Edge Platform components on your edge system. The OEP installer 
+can install individual components (libraries, SDKs, samples etc) and virtual groups (profiles).   
 
 <p align="center">
   <a href="https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-cli-installer/index.html">
@@ -24,41 +23,41 @@ marketing segments. The table lists the profiles:
 | Profile | Description |
 | ------- | ------ |
 | `computer_vision` | Computer-vision pipelines, models, and runtimes | 
-| `federal_and_aerospace_ai_suite_handheld` | Federal and Aerospace handheld platform, application, and deterministic threat detection |
-| `federal_and_aerospace_ai_suite_mission_sensing_service` | Federal and Aerospace mission sensing service blueprint and deterministic threat detection |
-| `federal_and_aerospace_ai_suite_uncrewed_aerial_vehicle` | Federal and Aerospace uncrewed aerial vehicle platform and applications |
-| `health_and_life_science_ai_suite` | Patient and vitals monitoring || `inferencing` | Core AI inferencing runtime |
+| `education_ai_suite` | Education AI samples |
+| `federal_and_aerospace_ai_suite` | Federal and Aerospace platform blueprints and applications. Multiple variations available. |
+| `health_and_life_science_ai_suite` | Patient and vitals monitoring |
+| `inferencing` | Core AI inferencing runtime |
 | `manufacturing_ai_suite` | Industrial inspection and defect detection |
 | `metro_ai_suite` | City monitoring and traffic management |
 | `retail_ai_suite` | Retail buying-process monitoring |
 | `robotics_ai_suite` | Robotics and Physical AI workflows |
 
-> See [`modules`](module) or [`packages`](package) for the list of available modules.   
+> See [`profile`](profile) for the list of available profiles, and [`module`](module) for modules.   
 
 ## Installation
 
-For simplicity, the OEP installer is presented as a single self-contained shell script (located at [`rendered/openedge-cli`](rendered/openedge-cli)) that can be downloaded and then run in a shell environment. 
+For simplicity, the OEP installer is presented as a single self-contained shell script (under [`rendered`](rendered)) that can be downloaded and then run in a shell environment. 
 
-- install components from a profile, or
+- Install components from a profile, or
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install computer_vision
 ```
 
-- install an individual component
+- Install an individual component, or
 ```bash
 curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install smart_parking
 ```
 
-- install a Windows component
+- Install a Windows component
 ```powershell
 & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/frameworks/oep-installer-cli/rendered/openedge-cli.ps1').Content)) install openvino
 ```
 
 <hr>
 
-> Prefer a guided experience? **[Open the OEP CLI Installer Web UI »](https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-cli-installer/index.html)**
-> to pick one profile and one or more of its modules and copy the exact install command.
+> Prefer a guided experience? **[Open the OEP CLI Installer Web UI »](https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-cli-installer/index.html)**  
+> Copy the exact command and paste to install.  
 
 <hr>
 
@@ -79,8 +78,7 @@ openedge-cli start smart_parking
 openedge-cli stop smart_parking        # or openedge-cli stop to stop all
 ```
 
-> You cannot start/stop a profile element as the profile contains many components. They may be in conflict
-> to start simutenously. Start/stop only individual components.
+> Do not start/stop a profile, as the profile may contain components conflict to start simultaneously. 
 
 ## Remove
 
@@ -90,13 +88,13 @@ Remove a profile or a component:
 openedge-cli remove video_conferencing
 ```
 
-> Unlike installation where dependency items are installed automatically, the OEP installer removes a component without touching any dependency items. For example, the OEP installer does not uninstall GPU and NPU drivers upon a sample removal operation. You have to invoke the OEP installer explicitly to remove the GPU and NPU drivers. Use `remove --remove-all` to force removing all installed components.    
+> Unlike installation where dependency items are installed automatically, the installer removes a component without touching any dependency items. For example, the OEP installer does not uninstall GPU and NPU drivers upon a sample removal operation. You have to invoke the installer explicitly to remove the GPU and NPU drivers. Use `remove --remove-all` to force removing all installed components.    
 
 ## Advanced Usage
 
-### Commandline Options
+### Command Line Options
 
-The OEP installer uses the following commandline options:
+The OEP installer uses the following command line options:
 
 ```
 Usage: openedge-cli <subcommand> [options] [modules/profiles] [module options] ...
@@ -115,50 +113,18 @@ The following global options are supported:
 |:-------|:------------|
 | `--dry-run` | Dry run the install/start/stop/remove commands.|
 | `--continue` | Ignore errors and let the install operation to proceed to the end. |
-| `--validate` | Validate features after installation. |
+| `--validate` | Validate features after the installation. |
 | `--reinstall` | Force to reinstall a component, if already installed. |
-| `--gpu`/`--npu`/`--cpu` | Select GPU/NPU/CPU device at the component level. |
-| `--docker`/`--k3s` | Select Docker or K3s deployment.
+| `--gpu/npu/cpu` | Select GPU/NPU/CPU device at the component level. |
 
 To specify component specific options, insert a `--<component-name>` tag:
 
 ```bash
 openedge-cli install smart_parking smart_intersection --smart_parking --gpu
 ```
-where `--gpu` applies to the smart_parking component.  
+where `--gpu` applies to the `smart_parking` component.  
 
 > Omit `--<component-name>` if there is only a single component or the specified options apply to all components.  
-
-The Federal and Aerospace profiles provide handheld, uncrewed aerial vehicle, and
-mission sensing service blueprints, applications, and deterministic threat detection:
-
-```bash
-openedge-cli install federal_and_aerospace_ai_suite_handheld
-openedge-cli install federal_and_aerospace_ai_suite_uncrewed_aerial_vehicle
-openedge-cli install federal_and_aerospace_ai_suite_mission_sensing_service
-```
-
-The platform blueprints can also be installed independently:
-
-```bash
-openedge-cli install handheld_blueprint
-openedge-cli install uncrewed_aerial_vehicle_blueprint
-openedge-cli install mission_sensing_service_blueprint
-```
-
-The UAV applications can be installed independently:
-
-```bash
-openedge-cli install uncrewed_aerial_vehicle_ground_station
-openedge-cli install uncrewed_aerial_vehicle_vision_analytics
-```
-
-For any of these blueprints, pass `--edgepack` to install the Intel Edge Pack
-components, including EP-IPU, EP-Manageability, and EP-TSN:
-
-```bash
-openedge-cli install handheld_blueprint --edgepack
-```
 
 ### List Profiles and Components
 
@@ -200,15 +166,6 @@ cd edge-ai-libraries/frameworks/oep-installer-cli
 For bootstrapping with different modules/profiles, use the commands below:
 
 ```bash
-# include all profiles and modules, or
-./openedge-cli bootstrap metro_ai_suite -o rendered/openedge-cli-metro
-
-# include a specific profile/module, or
-./openedge-cli bootstrap --install=metro_ai_suite metro_ai_suite -o rendered/openedge-cli-metro
-
-# install metro_ai_suite by default
-./openedge-cli bootstrap --setup --install=metro_ai_suite metro_ai_suite -o rendered/openedge-cli-metro
-
 # include only the Federal and Aerospace profiles and their dependencies
 ./openedge-cli bootstrap --family=debian \
   federal_and_aerospace_ai_suite_handheld \

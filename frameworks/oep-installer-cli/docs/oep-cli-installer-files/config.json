@@ -457,6 +457,32 @@
           "remove": true
         },
         {
+          "label": "Factory Defects Inspector Agent",
+          "value": "factory_defects_inspector_agent",
+          "supports": {
+            "PROFILE": [
+              "manufacturing_ai_suite"
+            ]
+          },
+          "remove": true
+        },
+        {
+          "label": "Multimodal Weld Defect Detection",
+          "value": "multimodal_weld_defect_detection",
+          "supports": {
+            "PROFILE": [
+              "manufacturing_ai_suite"
+            ]
+          },
+          "startStop": true,
+          "remove": true,
+          "options": [
+            "--gpu",
+            "--cpu",
+            "--npu"
+          ]
+        },
+        {
           "label": "Pallet Defect Detection",
           "value": "pallet_defect_detection",
           "supports": {
@@ -491,22 +517,6 @@
         {
           "label": "Wind Turbine Anormaly Detection",
           "value": "wind_turbine_anomaly_detection",
-          "supports": {
-            "PROFILE": [
-              "manufacturing_ai_suite"
-            ]
-          },
-          "startStop": true,
-          "remove": true,
-          "options": [
-            "--gpu",
-            "--cpu",
-            "--npu"
-          ]
-        },
-        {
-          "label": "Multimodal Weld Defect Detection",
-          "value": "multimodal_weld_defect_detection",
           "supports": {
             "PROFILE": [
               "manufacturing_ai_suite"
@@ -1218,6 +1228,10 @@
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-metro/agentic-smart-community/index.html"
             },
             {
+              "text": "Enterprise Data Intelligence",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/enterprise-data-intelligence/index.html"
+            },
+            {
               "text": "Image Based Video Search",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/image-based-video-search/index.html"
             },
@@ -1294,6 +1308,10 @@
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-metro/agentic-smart-community/index.html"
             },
             {
+              "text": "Enterprise Data Intelligence",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/enterprise-data-intelligence/index.html"
+            },
+            {
               "text": "Image Based Video Search",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/image-based-video-search/index.html"
             },
@@ -1362,6 +1380,14 @@
           },
           "links": [
             {
+              "text": "Factory Defects Inspector Agent",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/factory-defects-inspector-agent/index.html"
+            },
+            {
+              "text": "Multimodal Weld Defect Detection",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-multimodal/index.html"
+            },
+            {
               "text": "Pallet Defect Detection",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-vision/index.html"
             },
@@ -1372,10 +1398,6 @@
             {
               "text": "Wind Turbine Anormaly Detection",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-time-series/wind-turbine-anomaly-detection/index.html"
-            },
-            {
-              "text": "Multimodal Weld Defect Detection",
-              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-multimodal/index.html"
             }
           ]
         },
@@ -1386,6 +1408,14 @@
           },
           "links": [
             {
+              "text": "Factory Defects Inspector Agent",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/factory-defects-inspector-agent/index.html"
+            },
+            {
+              "text": "Multimodal Weld Defect Detection",
+              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-multimodal/index.html"
+            },
+            {
               "text": "Pallet Defect Detection",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-vision/index.html"
             },
@@ -1396,10 +1426,6 @@
             {
               "text": "Wind Turbine Anormaly Detection",
               "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-time-series/wind-turbine-anomaly-detection/index.html"
-            },
-            {
-              "text": "Multimodal Weld Defect Detection",
-              "url": "https://docs.openedgeplatform.intel.com/dev/edge-ai-suites/ai-suite-manufacturing/industrial-edge-insights-multimodal/index.html"
             }
           ]
         },

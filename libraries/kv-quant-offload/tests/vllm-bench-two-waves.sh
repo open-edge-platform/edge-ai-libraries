@@ -204,9 +204,9 @@ vllm bench serve \
   --served-model-name "${SERVE}" \
   --dataset-name random \
   --random-input-len ${INPUT_LEN} \
-  --random-output-len 64 \
+  --random-output-len 128 \
   --num-prompts 1 \
-  --max-concurrency 2 \
+  --max-concurrency 1 \
   --ignore-eos
 echo "=== warmup: done, clearing LMCache L1 cache ==="
 sleep 5

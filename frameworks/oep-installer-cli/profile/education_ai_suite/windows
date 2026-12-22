@@ -10,5 +10,6 @@ function Windows99ProfileEducationAiSuite {
 
     if ($ActName -ne 'start') {
         Write-Output 'smart_classroom'
+        Write-Output 'ai_teaching_assistant'
     }
 }

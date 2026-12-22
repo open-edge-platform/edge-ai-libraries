@@ -2,8 +2,6 @@
 
 This guide provides step-by-step instructions to deploy and test the **Video Summary Accuracy Analyzer**. The application compares machine-generated video summaries with ground-truth references using BERTScore, ROUGE, semantic similarity, factual consistency, and temporal coherence metrics.
 
-
-
 ## Prerequisites
 
 Before you begin, confirm the following:
@@ -28,7 +26,6 @@ Clone the Edge AI Libraries repository and change to the analyzer directory:
 git clone --branch main https://github.com/open-edge-platform/edge-ai-libraries.git
 cd edge-ai-libraries/tools/video-summary-accuracy-analyzer
 ```
-
 
 ## Configure the Environment
 
@@ -65,19 +62,22 @@ Run the following commands from the project root:
 
 1. Start the services in detached mode:
 
-	```bash
-	docker compose -f docker/compose.yaml up -d
-	```
+   ```bash
+   docker compose -f docker/compose.yaml up -d
+   ```
 
-	Compose pulls any missing images from Docker Hub before starting the services.
+   Compose pulls any missing images from Docker Hub before starting the services.
 
 2. Confirm that the services are running:
 
-	```bash
-	docker compose -f docker/compose.yaml ps
-	```
+   ```bash
+   docker compose -f docker/compose.yaml ps
+   ```
 
-	Each service reports a health status, and the application is ready when all three services show `(healthy)`. The UI waits for the backend to become healthy, and the `nginx` gateway waits for both. On the first run, startup can take several minutes while the evaluation models are downloaded to the model cache.
+   Each service reports a health status, and the application is ready when all three
+   services show `(healthy)`. The UI waits for the backend to become healthy, and the
+   `nginx` gateway waits for both. On the first run, startup can take several minutes
+   while the evaluation models are downloaded to the model cache.
 
 If you prefer to build the images locally instead of pulling them, follow [How to Build from Source](./build-from-source.md).
 
@@ -133,11 +133,11 @@ Test an individual metric through the REST API:
 
 ```bash
 curl --request POST http://localhost:8101/api/semantic-score \
-	--header 'Content-Type: application/json' \
-	--data '{
-		"reference": "A person enters the room.",
-		"generated": "Someone walks into the room."
-	}'
+  --header 'Content-Type: application/json' \
+  --data '{
+    "reference": "A person enters the room.",
+    "generated": "Someone walks into the room."
+  }'
 ```
 
 The response includes the reference text, generated text, and semantic similarity score.
