@@ -14,12 +14,14 @@ namespace sift_extractor {
 // Public OpenCL owning extractor. Parameter defaults follow the diagnostic
 // validate_sift_pair OpenCL path and are NOT equivalent to SyclExtractorOptions.
 struct OpenCLExtractorOptions {
+  // Structural defaults match OpenCV SIFT::create(): nOctaveLayers=3,
+  // contrastThreshold=0.04, edgeThreshold=10, sigma=1.6. Classic DoG uses the
+  // same contrast units as OpenCV; cudasift_scale_space uses CudaSift-scaled
+  // contrast (set explicitly, e.g. ~1.87 for OpenCV-default density at 1080p).
   int octaves = 4;
   int intervals = 3;
   float base_sigma = 1.6f;
-  // With cudasift_scale_space + intervals=5, 1.2 matches OpenCV (layers=5,
-  // contrastThreshold=0.04) feature density at 1080p on Arc img1.
-  float contrast_threshold = 1.2f;
+  float contrast_threshold = 0.04f;
   float edge_limit = 10.0f;
   int max_features = 0;
   // When false, GPU descriptors stay device-resident for match_last_self() and

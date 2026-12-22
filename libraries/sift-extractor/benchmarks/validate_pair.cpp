@@ -39,8 +39,10 @@ struct Configuration {
   double sigma = 1.6;
   int cpu_threads = 1;
   int octaves = 4;
-  double opencl_contrast = 1.0;
-  double sycl_contrast = 3.0;
+  // OpenCL classic (nOctaveLayers=3): OpenCV contrastThreshold units.
+  // SYCL: CudaSift-scaled; 1.72 ≈ OpenCV SIFT::create() density at 1080p.
+  double opencl_contrast = 0.04;
+  double sycl_contrast = 1.72;
   double sycl_init_blur = 1.0;
   double rotation = 30.0;
   double scale = 0.85;
@@ -86,8 +88,8 @@ Configuration load_configuration(const char *path) {
   config.sigma = number("sigma", 1.6, 0.5, 3.0);
   config.cpu_threads = static_cast<int>(number("cpuThreads", 1, 1, 128, true));
   config.octaves = static_cast<int>(number("octaves", 4, 1, 6, true));
-  config.opencl_contrast = number("openclContrast", 1.2, 0.01, 20.0);
-  config.sycl_contrast = number("syclContrast", 1.3, 0.01, 20.0);
+  config.opencl_contrast = number("openclContrast", 0.04, 0.01, 20.0);
+  config.sycl_contrast = number("syclContrast", 1.72, 0.01, 20.0);
   config.sycl_init_blur = number("syclInitBlur", 1.0, 0.2, 3.0);
   config.rotation = number("rotationDegrees", 30.0, -180.0, 180.0);
   config.scale = number("scaleFactor", 0.85, 0.25, 2.0);
