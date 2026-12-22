@@ -825,8 +825,10 @@ skills_dropin_is_applied() {
   config_lists 'skill-packs.web.skills'
   # A drop-in without a commit pin is rejected.
   printf '{"id":"bad","source":{"type":"skills","repo":"vercel-labs/agent-skills"}}\n' >"$dir/bad.json"
+  chmod 600 "$dir/bad.json"
   expect_failure 'source.commit' skills_cmd_sync
   printf '{"id":"bad","source":{"type":"skills","repo":"vercel-labs/agent-skills","commit":"main"}}\n' >"$dir/bad.json"
+  chmod 600 "$dir/bad.json"
   expect_failure '40-character commit SHA' skills_cmd_sync
 }
 
