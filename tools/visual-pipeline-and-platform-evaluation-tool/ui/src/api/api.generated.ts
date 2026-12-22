@@ -1687,6 +1687,8 @@ export type Model = {
   link?: string | null;
   /** Hugging Face gating mode, or null when unknown or not applicable (non-Hugging Face models). */
   gated?: ModelGated | null;
+  /** License of the model (e.g. 'AGPL-3.0'), or null when unknown. */
+  license?: string | null;
 };
 export type ModelHubListResponse = {
   hub: string;
@@ -1727,6 +1729,7 @@ export type BodyUploadModel = {
   category: ModelCategory;
   file: string;
   description?: string | null;
+  license?: string | null;
 };
 export type ModelDownloadJobItem = {
   /** Model name. */
@@ -1753,6 +1756,8 @@ export type ModelDownloadRequest = {
   category?: ModelCategory | null;
   /** Gating mode of the hub model, stored on the registered model (null when unknown). */
   gated?: ModelGated | null;
+  /** License of the hub model, stored on the registered model (null when unknown). */
+  license?: string | null;
 };
 export type ModelStatusItem = {
   /** Internal model identifier. */
