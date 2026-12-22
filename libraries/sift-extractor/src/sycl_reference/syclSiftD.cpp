@@ -442,7 +442,7 @@ void LaunchFindPointsMultiNew(sycl::queue &q, float *d_Data0,
 
           int yloops = sycl::min(height - MINMAX_H * by, MINMAX_H);
 
-          // Quick threshold check
+          // Quick threshold check (group reduce: one barrier vs tree).
           float maxv = 0.0f;
           for (int y = 0; y < yloops; y++) {
             int ypos = MINMAX_H * by + y;
@@ -450,81 +450,60 @@ void LaunchFindPointsMultiNew(sycl::queue &q, float *d_Data0,
             float val = d_Data0[yptr1 + 1 * size];
             maxv = sycl::fmax(maxv, sycl::fabs(val));
           }
-          // The device may use subgroups smaller than this 32-item work-group.
-          reductionScratch[tx] = maxv;
-          item.barrier(sycl::access::fence_space::local_space);
-          for (int stride = MEMWID / 2; stride > 0; stride >>= 1) {
-            if (tx < stride)
-              reductionScratch[tx] =
-                  sycl::fmax(reductionScratch[tx], reductionScratch[tx + stride]);
-            item.barrier(sycl::access::fence_space::local_space);
-          }
-          maxv = reductionScratch[0];
-
+          maxv = sycl::reduce_over_group(item.get_group(), maxv,
+                                        sycl::maximum<float>());
           if (maxv <= thresh)
             return;
 
-          // Find candidate points
+          // Find candidates. Skip the per-row "any_above" WG reduction (many
+          // barriers when most tiles pass threshold); keep the shared-memory
+          // neighbor exchange so extrema match the CudaSift tile semantics.
           int ptbits = 0;
           for (int y = 0; y < yloops; y++) {
             int ypos = MINMAX_H * by + y;
             int yptr1 = ptr + ypos * pitch;
             float d11 = d_Data0[yptr1 + 1 * size];
+            int yptr0 = ptr + sycl::max(0, ypos - 1) * pitch;
+            int yptr2 = ptr + sycl::min(height - 1, ypos + 1) * pitch;
+            float d01 = d_Data0[yptr1];
+            float d10 = d_Data0[yptr0 + 1 * size];
+            float d12 = d_Data0[yptr2 + 1 * size];
+            float d21 = d_Data0[yptr1 + 2 * size];
+            float d00 = d_Data0[yptr0];
+            float d02 = d_Data0[yptr2];
+            float ymin1 = sycl::fmin(sycl::fmin(d00, d01), d02);
+            float ymax1 = sycl::fmax(sycl::fmax(d00, d01), d02);
+            float d20 = d_Data0[yptr0 + 2 * size];
+            float d22 = d_Data0[yptr2 + 2 * size];
+            float ymin3 = sycl::fmin(sycl::fmin(d20, d21), d22);
+            float ymax3 = sycl::fmax(sycl::fmax(d20, d21), d22);
+            float ymin2 = sycl::fmin(
+                sycl::fmin(ymin1, sycl::fmin(sycl::fmin(d10, d12), d11)),
+                ymin3);
+            float ymax2 = sycl::fmax(
+                sycl::fmax(ymax1, sycl::fmax(sycl::fmax(d10, d12), d11)),
+                ymax3);
 
-            // Check if any thread sees a value above threshold
-            reductionScratch[tx] = sycl::fabs(d11) > thresh ? 1.0f : 0.0f;
+            reductionScratch[tx] = ymin2;
             item.barrier(sycl::access::fence_space::local_space);
-            for (int stride = MEMWID / 2; stride > 0; stride >>= 1) {
-              if (tx < stride)
-                reductionScratch[tx] =
-                    sycl::fmax(reductionScratch[tx],
-                               reductionScratch[tx + stride]);
-              item.barrier(sycl::access::fence_space::local_space);
-            }
-            bool any_above = reductionScratch[0] != 0.0f;
-            if (any_above) {
-              int yptr0 = ptr + sycl::max(0, ypos - 1) * pitch;
-              int yptr2 = ptr + sycl::min(height - 1, ypos + 1) * pitch;
-              float d01 = d_Data0[yptr1];
-              float d10 = d_Data0[yptr0 + 1 * size];
-              float d12 = d_Data0[yptr2 + 1 * size];
-              float d21 = d_Data0[yptr1 + 2 * size];
-              float d00 = d_Data0[yptr0];
-              float d02 = d_Data0[yptr2];
-              float ymin1 = sycl::fmin(sycl::fmin(d00, d01), d02);
-              float ymax1 = sycl::fmax(sycl::fmax(d00, d01), d02);
-              float d20 = d_Data0[yptr0 + 2 * size];
-              float d22 = d_Data0[yptr2 + 2 * size];
-              float ymin3 = sycl::fmin(sycl::fmin(d20, d21), d22);
-              float ymax3 = sycl::fmax(sycl::fmax(d20, d21), d22);
-              float ymin2 =
-                  sycl::fmin(sycl::fmin(ymin1, sycl::fmin(sycl::fmin(d10, d12), d11)), ymin3);
-              float ymax2 =
-                  sycl::fmax(sycl::fmax(ymax1, sycl::fmax(sycl::fmax(d10, d12), d11)), ymax3);
+            float nmin2 = sycl::fmin(
+                reductionScratch[tx > 0 ? tx - 1 : tx],
+                reductionScratch[tx + 1 < MEMWID ? tx + 1 : tx]);
+            item.barrier(sycl::access::fence_space::local_space);
+            reductionScratch[tx] = ymax2;
+            item.barrier(sycl::access::fence_space::local_space);
+            float nmax2 = sycl::fmax(
+                reductionScratch[tx > 0 ? tx - 1 : tx],
+                reductionScratch[tx + 1 < MEMWID ? tx + 1 : tx]);
+            float minv = sycl::fmin(sycl::fmin(nmin2, ymin1), ymin3);
+            minv = sycl::fmin(sycl::fmin(minv, d10), d12);
+            float maxv2 = sycl::fmax(sycl::fmax(nmax2, ymax1), ymax3);
+            maxv2 = sycl::fmax(sycl::fmax(maxv2, d10), d12);
 
-                reductionScratch[tx] = ymin2;
-                item.barrier(sycl::access::fence_space::local_space);
-                float nmin2 = sycl::fmin(
-                  reductionScratch[tx > 0 ? tx - 1 : tx],
-                  reductionScratch[tx + 1 < MEMWID ? tx + 1 : tx]);
-                // Separate min-neighbor reads from max writes on the same
-                // scratch slots so peers cannot observe a torn update.
-                item.barrier(sycl::access::fence_space::local_space);
-                reductionScratch[tx] = ymax2;
-                item.barrier(sycl::access::fence_space::local_space);
-                float nmax2 = sycl::fmax(
-                  reductionScratch[tx > 0 ? tx - 1 : tx],
-                  reductionScratch[tx + 1 < MEMWID ? tx + 1 : tx]);
-              float minv = sycl::fmin(sycl::fmin(nmin2, ymin1), ymin3);
-              minv = sycl::fmin(sycl::fmin(minv, d10), d12);
-              float maxv2 = sycl::fmax(sycl::fmax(nmax2, ymax1), ymax3);
-              maxv2 = sycl::fmax(sycl::fmax(maxv2, d10), d12);
-
-              if (tx > 0 && tx < MINMAX_W + 1 && xpos <= maxx)
-                ptbits |= ((d11 < sycl::fmin(-thresh, minv)) |
-                           (d11 > sycl::fmax(thresh, maxv2)))
-                          << y;
-            }
+            if (tx > 0 && tx < MINMAX_W + 1 && xpos <= maxx)
+              ptbits |= ((d11 < sycl::fmin(-thresh, minv)) |
+                         (d11 > sycl::fmax(thresh, maxv2)))
+                        << y;
             item.barrier(sycl::access::fence_space::local_space);
           }
 
