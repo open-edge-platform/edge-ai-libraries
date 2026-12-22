@@ -133,6 +133,16 @@ describe('VideosTab', () => {
       </Provider>,
     );
 
+  it('replaces a failed library thumbnail with a preview message', async () => {
+    renderTab();
+    const table = await screen.findByTestId('videos-table');
+    const preview = table.querySelector('video')!;
+    fireEvent.error(preview);
+
+    expect(preview).not.toBeInTheDocument();
+    expect(within(table).getByText('videoPreviewUnavailable')).toBeInTheDocument();
+  });
+
   it('loads the library and filters by name, with a way back', async () => {
     renderTab();
     const table = await screen.findByTestId('videos-table');

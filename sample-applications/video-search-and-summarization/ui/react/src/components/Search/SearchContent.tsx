@@ -93,6 +93,16 @@ const QueryContentWrapper = styled.div`
         aspect-ratio: 16 / 9;
         background: var(--oep-video-background);
       }
+      .video-tile__placeholder {
+        display: grid;
+        place-items: center;
+        height: 100%;
+        padding: 1rem;
+        background: var(--oep-background);
+        color: var(--oep-foreground);
+        text-align: center;
+        font-size: 0.875rem;
+      }
       video {
         display: block;
         width: 100%;

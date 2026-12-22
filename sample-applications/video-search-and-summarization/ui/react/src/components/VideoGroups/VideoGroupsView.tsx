@@ -115,8 +115,10 @@ const VideoPlaceholder = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-gray-6);
+  color: var(--oep-foreground);
   font-size: 0.875rem;
+  padding: 1rem;
+  text-align: center;
 `;
 
 const TimestampBadge = styled.span`
@@ -220,8 +222,10 @@ interface ClipCardProps {
  */
 const ClipCard: FC<ClipCardProps> = ({ clip, resolvedUrl }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const { t } = useTranslation();
 
-  useSeekableVideo(videoRef, resolvedUrl, clip.timestamp);
+  const loadFailed = useSeekableVideo(videoRef, resolvedUrl, clip.timestamp);
+  const unavailable = !resolvedUrl || loadFailed;
   const bestFrame = clip.result.metadata?.best_frame_info;
   const detection = useMemo(() => resultDetection(bestFrame), [bestFrame]);
 
@@ -229,15 +233,16 @@ const ClipCard: FC<ClipCardProps> = ({ clip, resolvedUrl }) => {
     <VideoCard>
       <VideoCardWrapper>
         <NewResultBadge resultKey={searchResultKey(clip.result, 0)} />
-        {resolvedUrl ? (
-          <VideoPlayer ref={videoRef} controls preload='metadata'>
-            <source src={resolvedUrl} type='video/mp4' />
-            Your browser does not support the video tag.
-          </VideoPlayer>
+        {unavailable ? (
+          <VideoPlaceholder>{t(clip.isLive ? 'liveClipUnavailable' : 'videoNotAvailable')}</VideoPlaceholder>
         ) : (
-          <VideoPlaceholder>Video not available</VideoPlaceholder>
+          <>
+            <VideoPlayer ref={videoRef} controls preload='metadata'>
+              <source src={resolvedUrl} type='video/mp4' />
+            </VideoPlayer>
+            <DetectionOverlay videoRef={videoRef} detection={detection} />
+          </>
         )}
-        {resolvedUrl && <DetectionOverlay videoRef={videoRef} detection={detection} />}
       </VideoCardWrapper>
 
       <BottomInfo>

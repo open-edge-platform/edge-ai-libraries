@@ -323,6 +323,18 @@
   background: var(--oep-video-background);
   overflow: hidden;
 
+  &__placeholder {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 0.125rem;
+    background: var(--oep-background);
+    color: var(--oep-foreground);
+    font-size: 0.75rem;
+    text-align: center;
+  }
+
   video {
     width: 100%;
     height: 100%;

@@ -1,13 +1,13 @@
 // Copyright (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { RefObject, useEffect } from 'react';
+import { RefObject, useEffect, useState } from 'react';
 
 const MAX_RETRIES = 4;
 const RETRY_BASE_MS = 800;
 
 /**
  * Drives a `<video>` element's load + seek, with bounded auto-retry on load
- * failure.
+ * failure. Returns true when the current source has exhausted its retries.
  *
  * The seek is driven by `loadedmetadata` because `load()` resets `currentTime`
  * and duration is unknown until the container is parsed.
@@ -23,10 +23,16 @@ export const useSeekableVideo = (
   videoRef: RefObject<HTMLVideoElement | null>,
   videoUrl: string | null | undefined,
   seekTime: number,
-): void => {
+  active = true,
+): boolean => {
+  const [load, setLoad] = useState({ url: videoUrl, failed: false });
+  if (load.url !== videoUrl) {
+    setLoad({ url: videoUrl, failed: false });
+  }
+
   useEffect(() => {
     const videoEl = videoRef.current;
-    if (!videoEl || !videoUrl) return undefined;
+    if (!active || !videoEl || !videoUrl) return undefined;
 
     let retries = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -46,21 +52,26 @@ export const useSeekableVideo = (
     };
 
     const handleLoaded = () => {
+      clearRetry();
       retries = 0;
-      seekToTimestamp();
     };
 
     const handleError = () => {
-      if (disposed || retries >= MAX_RETRIES) return;
+      if (disposed || retryTimer !== undefined) return;
+      if (retries >= MAX_RETRIES) {
+        setLoad({ url: videoUrl, failed: true });
+        return;
+      }
       retries += 1;
-      clearRetry();
       retryTimer = setTimeout(() => {
+        retryTimer = undefined;
         if (disposed) return;
         videoEl.load();
       }, RETRY_BASE_MS * retries);
     };
 
-    videoEl.addEventListener('loadedmetadata', handleLoaded);
+    videoEl.addEventListener('loadedmetadata', seekToTimestamp);
+    videoEl.addEventListener('loadeddata', handleLoaded);
     // Capture phase so errors dispatched at the child <source> element (which do
     // not bubble) are still observed on the <video> ancestor.
     videoEl.addEventListener('error', handleError, true);
@@ -69,8 +80,11 @@ export const useSeekableVideo = (
     return () => {
       disposed = true;
       clearRetry();
-      videoEl.removeEventListener('loadedmetadata', handleLoaded);
+      videoEl.removeEventListener('loadedmetadata', seekToTimestamp);
+      videoEl.removeEventListener('loadeddata', handleLoaded);
       videoEl.removeEventListener('error', handleError, true);
     };
-  }, [videoRef, videoUrl, seekTime]);
+  }, [videoRef, videoUrl, seekTime, active]);
+
+  return load.url === videoUrl && load.failed;
 };

@@ -89,8 +89,8 @@ video[controlslist~='nofullscreen']::-webkit-media-controls-fullscreen-button {
   display: none;
 }
 
-/* The overlay's container (video plus box) fills the screen instead of the bare video. */
-:fullscreen:has(> .vss-det-chip) {
+/* Keep the wrapper fullscreen even when the result has no detection chip. */
+:fullscreen:has(> .vss-det-fullscreen) {
   display: flex;
   align-items: center;
   justify-content: center;

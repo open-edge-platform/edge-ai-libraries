@@ -1,7 +1,7 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { I18nextProvider } from 'react-i18next';
@@ -166,7 +166,7 @@ describe('VideoTile Component', () => {
       },
     });
 
-    const { container } = render(
+    render(
       <Provider store={storeWithMissingVideo}>
         <I18nextProvider i18n={i18n}>
           <VideoTile resultIndex={0} />
@@ -174,7 +174,32 @@ describe('VideoTile Component', () => {
       </Provider>,
     );
 
-    expect(container).toBeTruthy();
+    expect(screen.getByText(/Video unavailable/)).toBeInTheDocument();
+  });
+
+  it('explains why a live recording may be missing after playback retries fail', () => {
+    vi.useFakeTimers();
+    try {
+      const liveResult = { ...mockSearchResults[0], streamId: 'camera-1' };
+      store = createMockStore([liveResult]);
+      const { container } = renderVideoTile({ resultIndex: 0 });
+      const video = container.querySelector('video')!;
+      const source = video.querySelector('source')!;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        fireEvent.error(source);
+        expect(screen.queryByText(/Recording unavailable/)).not.toBeInTheDocument();
+        act(() => vi.runOnlyPendingTimers());
+        fireEvent.loadedMetadata(video);
+      }
+      fireEvent.error(source);
+
+      expect(container.querySelector('video')).not.toBeInTheDocument();
+      expect(
+        screen.getByText('Recording unavailable. It may have aged out. Select Re-run search to fetch the latest results.'),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('should handle undefined video URL', () => {

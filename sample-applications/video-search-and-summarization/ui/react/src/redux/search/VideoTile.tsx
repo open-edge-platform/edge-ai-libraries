@@ -38,7 +38,8 @@ export const VideoTile: FC<VideoTileProps> = ({ resultIndex }) => {
   const videoUrl = resolveVideoUrl(video, ASSETS_ENDPOINT) ?? resolveSearchResultVideoUrl(metadata, ASSETS_ENDPOINT);
 
   const seekTime = typeof metadata?.timestamp === 'number' ? metadata.timestamp : 0;
-  useSeekableVideo(videoRef, inView ? videoUrl : null, seekTime);
+  const loadFailed = useSeekableVideo(videoRef, videoUrl, seekTime, inView);
+  const unavailable = !videoUrl || loadFailed;
   const tags = useMemo(() => normalizeTags(metadata?.tags), [metadata?.tags]);
   const detection = useMemo(() => resultDetection(metadata?.best_frame_info), [metadata?.best_frame_info]);
 
@@ -64,12 +65,19 @@ export const VideoTile: FC<VideoTileProps> = ({ resultIndex }) => {
     <div className='video-tile'>
       <div ref={playerRef} className='video-tile__player'>
         <NewResultBadge resultKey={searchResultKey(searchResult, resultIndex)} />
-        {inView && (
-          <video ref={videoRef} controls preload='metadata'>
-            <source src={videoUrl ?? ''} type='video/mp4' />
-          </video>
-        )}
-        {inView && <DetectionOverlay videoRef={videoRef} detection={detection} active={inView} />}
+        {inView &&
+          (unavailable ? (
+            <div className='video-tile__placeholder'>
+              {t(streamId ? 'liveClipUnavailable' : 'videoNotAvailable')}
+            </div>
+          ) : (
+            <>
+              <video ref={videoRef} controls preload='metadata'>
+                <source src={videoUrl} type='video/mp4' />
+              </video>
+              <DetectionOverlay videoRef={videoRef} detection={detection} />
+            </>
+          ))}
       </div>
       <div className='relevance'>
         {sourceName && (

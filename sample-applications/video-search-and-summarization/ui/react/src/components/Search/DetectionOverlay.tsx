@@ -33,29 +33,14 @@ export interface DetectionOverlayProps {
   active?: boolean;
 }
 
-/**
- * Highlights what matched a search hit on top of its `<video>`.
- *
- * The detector box is only valid for the peak frame, so it is drawn while
- * playback sits within `PEAK_TOLERANCE_S` of it and fades out otherwise. The
- * chip names the match and jumps back to the peak frame. Must be rendered in
- * the positioned container that holds the video.
- *
- * A native `<video>` fullscreen shows only the video, hiding the box, so for
- * object hits the native fullscreen control is swapped for one that takes the
- * whole container (video and overlay) fullscreen.
- */
-export const DetectionOverlay: FC<DetectionOverlayProps> = ({ videoRef, detection, active = true }) => {
+const ResultFullscreen: FC<Pick<DetectionOverlayProps, 'videoRef' | 'active'> & { highlight: boolean }> = ({
+  videoRef,
+  active,
+  highlight,
+}) => {
   const { t } = useTranslation();
-  const enabled = useAppSelector((state) => state.ui?.showDetections ?? true);
-  const [geometry, setGeometry] = useState<VideoGeometry | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
-  const ownFullscreen =
-    enabled &&
-    active &&
-    detection?.kind === 'object' &&
-    typeof document !== 'undefined' &&
-    document.fullscreenEnabled === true;
+  const ownFullscreen = active && typeof document !== 'undefined' && document.fullscreenEnabled === true;
 
   const toggleFullscreen = useCallback(() => {
     const host = videoRef.current?.parentElement;
@@ -63,21 +48,6 @@ export const DetectionOverlay: FC<DetectionOverlayProps> = ({ videoRef, detectio
     const request = document.fullscreenElement === host ? document.exitFullscreen() : host.requestFullscreen();
     request.catch(() => undefined);
   }, [videoRef]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!enabled || !active || !detection || !video) return undefined;
-    const update = () => setGeometry(readGeometry(video));
-    const events = ['loadedmetadata', 'loadeddata', 'timeupdate', 'seeking', 'seeked', 'resize'];
-    events.forEach((name) => video.addEventListener(name, update));
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
-    observer?.observe(video);
-    update();
-    return () => {
-      events.forEach((name) => video.removeEventListener(name, update));
-      observer?.disconnect();
-    };
-  }, [videoRef, detection, enabled, active]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -98,7 +68,49 @@ export const DetectionOverlay: FC<DetectionOverlayProps> = ({ videoRef, detectio
     };
   }, [videoRef, ownFullscreen, toggleFullscreen]);
 
-  if (!enabled || !detection) return null;
+  if (!ownFullscreen) return null;
+
+  const label = t(fullscreen ? 'detectionExitFullscreen' : highlight ? 'detectionFullscreen' : 'videoFullscreen');
+  return (
+    <button
+      type='button'
+      className='vss-det-fullscreen'
+      data-testid='detection-fullscreen'
+      aria-label={label}
+      aria-pressed={fullscreen}
+      title={label}
+      onClick={toggleFullscreen}
+    >
+      {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
+    </button>
+  );
+};
+
+/** Renders the peak-frame highlight and the shared fullscreen control beside the video. */
+export const DetectionOverlay: FC<DetectionOverlayProps> = ({ videoRef, detection, active = true }) => {
+  const { t } = useTranslation();
+  const enabled = useAppSelector((state) => state.ui?.showDetections ?? true);
+  const [geometry, setGeometry] = useState<VideoGeometry | null>(null);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!enabled || !active || !detection || !video) return undefined;
+    const update = () => setGeometry(readGeometry(video));
+    const events = ['loadedmetadata', 'loadeddata', 'timeupdate', 'seeking', 'seeked', 'resize'];
+    events.forEach((name) => video.addEventListener(name, update));
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    observer?.observe(video);
+    update();
+    return () => {
+      events.forEach((name) => video.removeEventListener(name, update));
+      observer?.disconnect();
+    };
+  }, [videoRef, detection, enabled, active]);
+
+  const fullscreenControl = (
+    <ResultFullscreen videoRef={videoRef} active={active} highlight={enabled && detection?.kind === 'object'} />
+  );
+  if (!enabled || !detection) return <>{fullscreenControl}</>;
 
   const rect =
     detection.kind === 'object' && geometry
@@ -116,7 +128,6 @@ export const DetectionOverlay: FC<DetectionOverlayProps> = ({ videoRef, detectio
           .join(' · ')
       : t('detectionSceneMatch');
   const jumpLabel = t('detectionJump', { match: chipText });
-  const fullscreenLabel = t(fullscreen ? 'detectionExitFullscreen' : 'detectionFullscreen');
 
   const jumpToPeak = () => {
     const video = videoRef.current;
@@ -127,6 +138,7 @@ export const DetectionOverlay: FC<DetectionOverlayProps> = ({ videoRef, detectio
 
   return (
     <>
+      {fullscreenControl}
       {rect && geometry && (
         <span
           className={`vss-det-box${atPeak ? ' is-visible' : ''}`}
@@ -150,19 +162,6 @@ export const DetectionOverlay: FC<DetectionOverlayProps> = ({ videoRef, detectio
       >
         {chipText}
       </button>
-      {ownFullscreen && (
-        <button
-          type='button'
-          className='vss-det-fullscreen'
-          data-testid='detection-fullscreen'
-          aria-label={fullscreenLabel}
-          aria-pressed={fullscreen}
-          title={fullscreenLabel}
-          onClick={toggleFullscreen}
-        >
-          {fullscreen ? <Minimize size={16} /> : <Maximize size={16} />}
-        </button>
-      )}
     </>
   );
 };

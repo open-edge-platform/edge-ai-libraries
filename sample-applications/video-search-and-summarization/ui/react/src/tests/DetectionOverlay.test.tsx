@@ -136,34 +136,43 @@ describe('Detection overlay on a result tile', () => {
     playTo(8);
     expect(screen.queryByTestId('detection-box')).toBeNull();
     expect(screen.getByTestId('detection-chip')).toHaveTextContent('Scene match');
-    expect(screen.queryByTestId('detection-fullscreen')).toBeNull();
   });
 
-  it('takes the video and its highlight fullscreen together', () => {
-    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true });
-    let fullscreenElement: Element | null = null;
-    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fullscreenElement });
-    try {
-      const { video } = renderTile(PERSON);
-      const host = video.parentElement!;
-      expect(video).toHaveAttribute('controlslist', 'nofullscreen');
-      host.requestFullscreen = vi.fn(() => Promise.resolve());
+  it.each([
+    { frame: PERSON, showDetections: true, label: 'Full screen with highlight' },
+    { frame: { timestamp: 8, is_detected_crop: false }, showDetections: true, label: 'Full screen' },
+    { frame: PERSON, showDetections: false, label: 'Full screen' },
+  ])(
+    'takes the result wrapper fullscreen with "$label" (detections: $showDetections)',
+    ({ frame, showDetections, label }) => {
+      Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true });
+      let fullscreenElement: Element | null = null;
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fullscreenElement });
+      try {
+        const { video } = renderTile(frame, showDetections);
+        const host = video.parentElement!;
+        expect(video).toHaveAttribute('controlslist', 'nofullscreen');
+        host.requestFullscreen = vi.fn(() => Promise.resolve());
 
-      fireEvent.click(screen.getByRole('button', { name: 'Full screen with highlight' }));
-      expect(host.requestFullscreen).toHaveBeenCalledTimes(1);
-      fireEvent.doubleClick(video);
-      expect(host.requestFullscreen).toHaveBeenCalledTimes(2);
+        fireEvent.click(screen.getByRole('button', { name: label }));
+        expect(host.requestFullscreen).toHaveBeenCalledTimes(1);
+        fireEvent.doubleClick(video);
+        expect(host.requestFullscreen).toHaveBeenCalledTimes(2);
 
-      act(() => {
-        fullscreenElement = host;
-        document.dispatchEvent(new Event('fullscreenchange'));
-      });
-      expect(screen.getByRole('button', { name: 'Exit full screen' })).toHaveAttribute('aria-pressed', 'true');
-    } finally {
-      delete (document as { fullscreenEnabled?: boolean }).fullscreenEnabled;
-      delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
-    }
-  });
+        act(() => {
+          fullscreenElement = host;
+          document.dispatchEvent(new Event('fullscreenchange'));
+        });
+        expect(screen.getByRole('button', { name: 'Exit full screen' })).toHaveAttribute('aria-pressed', 'true');
+        fireEvent.click(video);
+        expect(document.fullscreenElement).toBe(host);
+        expect(host.requestFullscreen).toHaveBeenCalledTimes(2);
+      } finally {
+        delete (document as { fullscreenEnabled?: boolean }).fullscreenEnabled;
+        delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+      }
+    },
+  );
 
   it('shows nothing when detections are turned off', () => {
     const { playTo } = renderTile(PERSON, false);

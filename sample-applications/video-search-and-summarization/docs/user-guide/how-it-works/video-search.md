@@ -192,6 +192,9 @@ them in order and **Newest first** reverses it. Sorting reorders only the result
 relevance, at most `AGGREGATION_MAX_RESULTS`); it does not fetch older or newer
 moments that ranked lower. Combine it with a time range to cover a period.
 
+Use the **Full screen** button in the upper-left corner of a result clip to
+expand its player. Object highlights remain available in fullscreen.
+
 ## Live Stream Storage and Retention Sizing
 
 A registered RTSP camera ingests continuously, so — unlike a one-off upload — its
@@ -267,6 +270,9 @@ number of cameras` (`MM_DATAPREP_LIVE_RETENTION_HOURS` when you run DataPrep on 
 > `MM_DATAPREP_LIVE_RETENTION_HOURS=0` (retain forever). The VSS demo compose
 > overrides this to **24h** precisely so continuous cameras do not fill the disk.
 > If you raise or remove it, size the volume for the table above.
+
+An older saved search can still list a hit after its recording has aged out.
+Select **Re-run search** to fetch the latest results.
 
 ### Controlling the footprint
 

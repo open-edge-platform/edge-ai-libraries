@@ -19,7 +19,7 @@ vi.mock('react-i18next', async (importOriginal) => {
     ...actual,
     useTranslation: () => ({
       t: (key: string, option?: string | { count: number }) => {
-        if (typeof option !== 'object') return option || key;
+        if (typeof option !== 'object') return option || strings[key] || key;
         const template = strings[`${key}_${option.count === 1 ? 'one' : 'other'}`] ?? key;
         return template.replace('{{count}}', String(option.count));
       },
@@ -385,7 +385,7 @@ describe('VideoGroupsView Component', () => {
       const store = createMockStore(mockResults, getVideoUrl);
       renderWithProviders(<VideoGroupsView />, store);
 
-      expect(screen.getByText('Video not available')).toBeInTheDocument();
+      expect(screen.getByText(/Video unavailable/)).toBeInTheDocument();
     });
 
     it('should use metadata fallback URL when Redux video URL is unavailable', () => {
@@ -405,7 +405,7 @@ describe('VideoGroupsView Component', () => {
       const store = createMockStore(mockResults, getVideoUrl as any);
       const { container } = renderWithProviders(<VideoGroupsView />, store);
 
-      expect(screen.queryByText('Video not available')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Video unavailable/)).not.toBeInTheDocument();
       expect(container.querySelector('video source')?.getAttribute('src')).toContain(
         '/datastore/video-summary/video-1/01.54.mp4',
       );
