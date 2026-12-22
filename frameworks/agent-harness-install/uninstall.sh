@@ -69,8 +69,8 @@ usage() {
     --delete-models     Delete exported models (default; retained for compatibility)
     --keep-models       Explicitly retain downloaded/exported models
     --keep-agent-data   Keep Hermes's ~/.hermes or dcode's ~/.deepagents data directory (sets KEEP_AGENT_DATA=1)
-    --keep-webui-data   Keep Open WebUI's chat history volume (the admin password file is removed with the state directory,
-                        so a reinstall's new password will not apply to the kept data)
+    --keep-webui-data   Keep Open WebUI's chat history volume (the admin account in it keeps working with the
+                        credentials it was created with)
     --harness <name>     Agent to remove (default: HARNESS_AGENT, else the agent recorded at install time, else openclaw)
     --runtime <host|openshell>  Remove the complete installer-owned deployment and data
     --sandbox-only      Remove only --harness sandbox; preserve inference/models/OpenShell (requires --runtime openshell)

@@ -44,7 +44,7 @@ counts must not be added to the outer count as independent top-level results.
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
-| Open WebUI (`webui enable\|disable\|show`, `--with-webui`) | `bash test/webui-test.sh` | 14 |
+| Open WebUI (`webui enable\|disable\|show`, `--with-webui`) | `bash test/webui-test.sh` | 18 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
 The Bash runners execute their registered cases in order; they do not currently
@@ -306,7 +306,7 @@ real sandbox operations.
 
 ## Open WebUI (`webui`)
 
-Source and execution: [webui-test.sh](webui-test.sh), `bash test/webui-test.sh` (14 cases). It emits TAP and runs in the
+Source and execution: [webui-test.sh](webui-test.sh), `bash test/webui-test.sh` (18 cases). It emits TAP and runs in the
 `offline` job of `agent-harness-openshell.yml`, where `tap-summary.mjs` reports it as "Open WebUI".
 It runs the real `./install.sh webui ...` entry point as a subprocess against stateful fake `docker`,
 `curl` and `flock` executables and a temporary HOME, so nothing touches the host. It checks the
@@ -315,15 +315,19 @@ reaches the Router, which needs a live deployment.
 
 | Case | Objective / expected result |
 |---|---|
-| Enable | Create the container with the Router URL, loopback-only publication, installer labels, preseeded admin and background generation off; keep the password out of argv and out of the output; attach the Router to the backend network. |
-| Idempotence | A second `enable` leaves the running container and the password alone. |
+| Enable | Create the container with the Router URL, loopback-only publication, installer labels, the admin email and the supplied password and key, and background generation off; keep the password and key out of argv, the output and the state directory; attach the Router to the backend network. |
+| Idempotence | A second `enable` leaves the running container alone, and a later email or password change in the environment neither recreates it nor changes the recorded email. |
 | Changed setting | A new port recreates the container and keeps the data volume. |
-| `--reset-config` | Passed for one start only. |
+| `--reset-config` | Passed to one start only: the container is replaced by one without the flag, and a later plain `enable` leaves it alone. |
+| Failed image pull | A changed setting with an unpullable image leaves the running container in place. |
 | `HARNESS_WEBUI_BACKGROUND_TASKS=1` | Leaves Open WebUI's background generation at its default. |
 | Foreign container or volume | Refuse to reuse them and never remove them, including on `disable`. |
 | Missing Router, invalid port or email, unknown verb or option | Fail before any Docker change. |
 | `disable` | Remove the container, keep the volume; `--delete-data` also removes the volume. |
-| `show` | Print URL and admin email; print the password only with `--show-password`. |
+| `show` | Print URL and admin email, never the password or key; `--show-password` is rejected. |
+| Missing or weak credentials | Each of the admin email, password and secret key is required (also when empty), and the key needs 32 characters; `enable` and `--with-webui` fail naming the variable before any Docker change, enabled marker or prerequisite setup. |
+| Failed first start | If the image cannot be pulled, no admin email is recorded, so a retry with another email records that one. |
+| Failed container start | The leftover container and the empty volume created for it are removed, so the retry creates a fresh volume and records its own email. |
 | Backend network cleanup | Remove the network only once nothing is attached. |
 
 ## Telemetry (`observability`)

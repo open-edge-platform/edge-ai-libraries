@@ -211,11 +211,14 @@ configure_dcode_provider() {
   config_dir="${DEEPAGENTS_HOME:-$HOME/.deepagents}"
   config_file="${config_dir}/config.toml"
   mkdir -p "$config_dir"
-  # Without END the block strip below would delete everything after BEGIN.
-  if [[ -f "$config_file" ]] && grep -q '# BEGIN agent-harness-install managed provider' "$config_file" \
-    && ! grep -q '# END agent-harness-install managed provider' "$config_file"; then
-    warn "${config_file} has the installer's BEGIN marker but no END marker; leaving it untouched.
-Restore the '# END agent-harness-install managed provider' line (or delete the block) and re-run."
+  # An unterminated BEGIN would make the block strip below delete everything after it.
+  if [[ -f "$config_file" ]] && ! awk '
+    /# BEGIN agent-harness-install managed provider/ { if (inside) exit 1; inside = 1; next }
+    /# END agent-harness-install managed provider/ { if (!inside) exit 1; inside = 0 }
+    END { if (inside) exit 1 }
+  ' "$config_file"; then
+    warn "${config_file} has unbalanced installer-managed provider markers; leaving it untouched.
+Restore matching '# BEGIN/# END agent-harness-install managed provider' lines (or delete the malformed block) and re-run."
     return 1
   fi
   tmp="$(mktemp)"

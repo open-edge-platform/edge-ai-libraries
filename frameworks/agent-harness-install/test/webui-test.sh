@@ -16,6 +16,10 @@ export HOME="$TEST_ROOT/home"
 export HARNESS_AGENT=hermes
 export HARNESS_RUNTIME=host
 export HARNESS_BIND_HOST=127.0.0.1
+# The operator supplies these; the installer has no defaults and generates none.
+export HARNESS_WEBUI_ADMIN_EMAIL=owner@example.test
+export HARNESS_WEBUI_ADMIN_PASSWORD='Test-Password-1234'
+export HARNESS_WEBUI_SECRET_KEY='0123456789abcdef0123456789abcdef-test'
 export FAKE
 mkdir -p "$BIN" "$HOME"
 
@@ -26,6 +30,7 @@ EOF
 
 cat >"$BIN/curl" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE/curl.log"
 echo '{}'
 EOF
 
@@ -74,7 +79,7 @@ case "$1" in
     else
       [[ -d "$c/$last" ]] || exit 1
     fi ;;
-  run)
+  run) [[ ! -e "$FAKE/run-fails" ]] || { echo 'port is already allocated' >&2; exit 125; }
     name="" ports="" net=""
     shift
     while [[ $# -gt 1 ]]; do
@@ -98,9 +103,10 @@ case "$1" in
     printf '%s' "${WEBUI_ADMIN_PASSWORD:-}" >"$FAKE/run-password-env"
     printf '%s' "${WEBUI_SECRET_KEY:-}" >"$FAKE/run-secret-env" ;;
   rm) rm -rf "$c/$last" ;;
-  image) exit 0 ;;
+  image) [[ ! -e "$FAKE/no-image" ]] ;;
   info) echo "[name=seccomp]" ;;
-  start | pull) exit 0 ;;
+  pull) [[ ! -e "$FAKE/pull-fails" ]] ;;
+  start) exit 0 ;;
 esac
 EOF
 chmod +x "$BIN/flock" "$BIN/curl" "$BIN/docker"
@@ -113,7 +119,7 @@ CASE_NAME=""
 STATE="$HOME/.agent-harness-install"
 
 reset_world() {
-  rm -rf "$STATE" "$FAKE/containers" "$FAKE/volumes" "$FAKE/networks" "$FAKE"/*.log "$FAKE"/run-*
+  rm -rf "$STATE" "$FAKE/containers" "$FAKE/volumes" "$FAKE/networks" "$FAKE"/*.log "$FAKE"/run-* "$FAKE/no-image" "$FAKE/pull-fails"
   mkdir -p "$FAKE/containers/agent-harness-install-ir" "$FAKE/volumes" "$FAKE/networks"
   : >"$FAKE/containers/agent-harness-install-ir/networks"
   : >"$FAKE/docker.log"
@@ -124,6 +130,14 @@ reset_world() {
 cli() {
   RC=0
   (cd "$SCRIPT_DIR" && bash ./install.sh --non-interactive "$@") >"$LOG" 2>&1 || RC=$?
+}
+
+# cli_without <VAR> <args...> -- like cli, with one credential variable unset.
+cli_without() {
+  local var="$1"
+  shift
+  RC=0
+  (cd "$SCRIPT_DIR" && env -u "$var" bash ./install.sh --non-interactive "$@") >"$LOG" 2>&1 || RC=$?
 }
 
 check() {
@@ -149,11 +163,13 @@ has_container() { [[ -d "$FAKE/containers/$1" ]]; }
 no_container() { [[ ! -d "$FAKE/containers/$1" ]]; }
 has_volume() { [[ -d "$FAKE/volumes/$1" ]]; }
 no_volume() { [[ ! -d "$FAKE/volumes/$1" ]]; }
-# Windows file systems under Git Bash ignore chmod, so mode checks are skipped there.
-chmod_is_effective() { : >"$TEST_ROOT/probe" && chmod 600 "$TEST_ROOT/probe" && [[ "$(stat -c %a "$TEST_ROOT/probe")" == 600 ]]; }
-secret_files_private() { ! chmod_is_effective || [[ "$(stat -c %a "$STATE/webui-admin-password")" == 600 && "$(stat -c %a "$STATE/webui-secret-key")" == 600 ]]; }
-password_matches_run() { [[ -s "$STATE/webui-admin-password" && "$(cat "$STATE/webui-admin-password")" == "$(cat "$FAKE/run-password-env")" ]]; }
-password_not_in_argv() { ! grep -Fq -- "$(cat "$STATE/webui-admin-password")" "$FAKE/docker.log"; }
+password_matches_run() { [[ "$(cat "$FAKE/run-password-env")" == "$HARNESS_WEBUI_ADMIN_PASSWORD" ]]; }
+secret_key_matches_run() { [[ "$(cat "$FAKE/run-secret-env")" == "$HARNESS_WEBUI_SECRET_KEY" ]]; }
+secrets_not_in_argv() {
+  ! grep -Fq -- "$HARNESS_WEBUI_ADMIN_PASSWORD" "$FAKE/docker.log" && ! grep -Fq -- "$HARNESS_WEBUI_SECRET_KEY" "$FAKE/docker.log"
+}
+secrets_not_on_disk() { ! grep -rFlq -e "$HARNESS_WEBUI_ADMIN_PASSWORD" -e "$HARNESS_WEBUI_SECRET_KEY" "$STATE" 2>/dev/null; }
+no_secret_state_files() { [[ ! -e "$STATE/webui-admin-password" && ! -e "$STATE/webui-secret-key" ]]; }
 
 run_case() {
   CASE_NAME="$1"
@@ -176,34 +192,34 @@ case_enable_creates_container() {
   check 'Router URL points at the Router container' env_arg_has 'OPENAI_API_BASE_URL=http://agent-harness-install-ir:8000/v1'
   check 'Ollama off' env_arg_has 'ENABLE_OLLAMA_API=false'
   check 'sign-up off' env_arg_has 'ENABLE_SIGNUP=false'
-  check 'admin email preseeded' env_arg_has 'WEBUI_ADMIN_EMAIL=admin@example.com'
+  check 'admin email preseeded' env_arg_has 'WEBUI_ADMIN_EMAIL=owner@example.test'
   check 'background generation off' env_arg_has 'ENABLE_TITLE_GENERATION=false'
   check 'secrets forwarded by name' env_arg_has 'WEBUI_ADMIN_PASSWORD'
   check 'admin password reached the container env' password_matches_run
-  check 'admin password kept out of argv' password_not_in_argv
-  check 'secret key persisted' test -s "$STATE/webui-secret-key"
-  check 'secret files are owner-only' secret_files_private
+  check 'secret key reached the container env' secret_key_matches_run
+  check 'secrets kept out of argv' secrets_not_in_argv
+  check 'no password or key state files' no_secret_state_files
+  check 'password and key never written to disk' secrets_not_on_disk
   check 'enabled marker recorded' state_is webui-enabled 1
   check 'Router attached to the backend network' log_has 'network connect agent-harness-install-backend agent-harness-install-ir'
   check 'URL printed' out_has 'http://127.0.0.1:3000'
-  check 'password not printed' out_lacks "$(cat "$STATE/webui-admin-password")"
+  check 'password not printed' out_lacks "$HARNESS_WEBUI_ADMIN_PASSWORD"
+  check 'secret key not printed' out_lacks "$HARNESS_WEBUI_SECRET_KEY"
+  check 'readiness probe is bounded and bypasses proxies' grep -Fq -- "--noproxy * -sf --connect-timeout 2 --max-time 5" "$FAKE/curl.log"
 }
 
 case_enable_is_idempotent() {
   cli webui enable
-  local first_pw
-  first_pw="$(cat "$STATE/webui-admin-password")"
   : >"$FAKE/docker.log"
   cli webui enable
   check 'second enable exits 0' rc_is 0
   check 'container not recreated' log_lacks 'docker run'
   check 'container not removed' log_lacks 'docker rm'
-  check 'password unchanged' state_is webui-admin-password "$first_pw"
-  HARNESS_WEBUI_ADMIN_EMAIL=other@example.com cli webui enable
-  check 'a later email change does not recreate the container' log_lacks 'docker run'
-  check 'recorded admin email kept' state_is webui-admin-email admin@example.com
+  HARNESS_WEBUI_ADMIN_EMAIL=other@example.com HARNESS_WEBUI_ADMIN_PASSWORD='Another-Password-9' cli webui enable
+  check 'a later email or password change does not recreate the container' log_lacks 'docker run'
+  check 'recorded admin email kept' state_is webui-admin-email owner@example.test
   HARNESS_WEBUI_ADMIN_EMAIL=other@example.com cli webui show
-  check 'show prints the recorded email' out_has 'admin@example.com'
+  check 'show prints the recorded email' out_has 'owner@example.test'
 }
 
 case_changed_settings_recreate() {
@@ -219,10 +235,24 @@ case_changed_settings_recreate() {
 case_reset_config_flag() {
   cli webui enable --reset-config
   check 'exits 0' rc_is 0
-  check 'one-shot reset passed' env_arg_has 'RESET_CONFIG_ON_START=True'
-  : >"$FAKE/run-env-args.log"
+  check 'reset passed to one start' log_count 'RESET_CONFIG_ON_START=True' 1
+  check 'container replaced by one without the flag' log_count 'docker run' 2
+  check 'container exists' has_container agent-harness-install-webui
+  : >"$FAKE/docker.log"
   cli webui enable
-  check 'plain enable recreates without the reset' env_arg_lacks 'RESET_CONFIG_ON_START=True'
+  check 'plain enable keeps the flag-free container' log_lacks 'docker run'
+}
+
+case_failed_pull_keeps_container() {
+  cli webui enable
+  : >"$FAKE/docker.log"
+  : >"$FAKE/no-image"
+  : >"$FAKE/pull-fails"
+  HARNESS_WEBUI_PORT=3100 cli webui enable
+  check 'enable fails' rc_fails
+  check 'explains the pull failure' out_has 'Could not pull'
+  check 'running container not removed' log_lacks 'docker rm'
+  check 'container still there' has_container agent-harness-install-webui
 }
 
 case_background_tasks_opt_in() {
@@ -279,6 +309,12 @@ case_disable_keeps_data() {
   check 'container removed' no_container agent-harness-install-webui
   check 'data volume kept' has_volume agent-harness-install-webui-data
   check 'marker records disabled' state_is webui-enabled 0
+  rm -f "$STATE/webui-admin-email"
+  HARNESS_WEBUI_ADMIN_EMAIL=later@example.test cli webui enable
+  check 're-enable on the kept volume exits 0' rc_is 0
+  check 'a kept volume keeps its own account, so no new email is recorded' test ! -e "$STATE/webui-admin-email"
+  cli webui show
+  check 'show says the email is not recorded' out_has 'not recorded'
 }
 
 case_disable_delete_data() {
@@ -287,7 +323,6 @@ case_disable_delete_data() {
   check 'disable exits 0' rc_is 0
   check 'container removed' no_container agent-harness-install-webui
   check 'data volume removed' no_volume agent-harness-install-webui-data
-  check 'old password cleared' test ! -e "$STATE/webui-admin-password"
   check 'old email cleared' test ! -e "$STATE/webui-admin-email"
   HARNESS_WEBUI_ADMIN_EMAIL=new@example.com cli webui enable
   check 're-enable uses the new email' env_arg_has 'WEBUI_ADMIN_EMAIL=new@example.com'
@@ -301,10 +336,60 @@ case_show() {
   cli webui show
   check 'show exits 0' rc_is 0
   check 'show prints the URL' out_has 'http://127.0.0.1:3000'
-  check 'show prints the admin email' out_has 'admin@example.com'
-  check 'show hides the password' out_lacks "$(cat "$STATE/webui-admin-password")"
+  check 'show prints the admin email' out_has 'owner@example.test'
+  check 'show hides the password' out_lacks "$HARNESS_WEBUI_ADMIN_PASSWORD"
+  check 'show hides the secret key' out_lacks "$HARNESS_WEBUI_SECRET_KEY"
   cli webui show --show-password
-  check 'show --show-password prints it' out_has "$(cat "$STATE/webui-admin-password")"
+  check 'show --show-password is no longer an option' rc_fails
+}
+
+case_missing_credentials() {
+  local var
+  for var in HARNESS_WEBUI_ADMIN_EMAIL HARNESS_WEBUI_ADMIN_PASSWORD HARNESS_WEBUI_SECRET_KEY; do
+    cli_without "$var" webui enable
+    check "enable without $var fails" rc_fails
+    check "enable without $var names it" out_has "Missing: $var"
+    check "enable without $var says nothing is defaulted" out_has 'none are defaulted or generated'
+    check "enable without $var starts nothing" log_lacks 'docker run'
+    check "enable without $var records nothing" test ! -e "$STATE/webui-enabled"
+  done
+  HARNESS_WEBUI_SECRET_KEY=too-short cli webui enable
+  check 'a short secret key is rejected' rc_fails
+  check 'the short key error says why' out_has 'at least 32 characters'
+  check 'a short key starts nothing' log_lacks 'docker run'
+  check 'a short key records nothing' test ! -e "$STATE/webui-enabled"
+  HARNESS_WEBUI_ADMIN_EMAIL='' HARNESS_WEBUI_ADMIN_PASSWORD='' HARNESS_WEBUI_SECRET_KEY='' cli webui enable
+  check 'empty values count as missing' out_has 'Missing: HARNESS_WEBUI_ADMIN_EMAIL HARNESS_WEBUI_ADMIN_PASSWORD HARNESS_WEBUI_SECRET_KEY'
+  cli_without HARNESS_WEBUI_ADMIN_PASSWORD --model test/model --with-webui
+  check '--with-webui without a password fails' rc_fails
+  check '--with-webui names the missing variable' out_has 'Missing: HARNESS_WEBUI_ADMIN_PASSWORD'
+  check '--with-webui fails before prerequisite setup' out_lacks 'Checking Docker'
+  check '--with-webui failure records nothing' test ! -e "$STATE/webui-enabled"
+}
+
+case_failed_first_start_records_no_email() {
+  : >"$FAKE/no-image"
+  : >"$FAKE/pull-fails"
+  cli webui enable
+  check 'enable fails' rc_fails
+  check 'no admin email recorded for an account that was never created' test ! -e "$STATE/webui-admin-email"
+  rm -f "$FAKE/no-image" "$FAKE/pull-fails"
+  HARNESS_WEBUI_ADMIN_EMAIL=second@example.test cli webui enable
+  check 'retry exits 0' rc_is 0
+  check 'the retry email is the one recorded' state_is webui-admin-email second@example.test
+}
+
+case_failed_run_cleans_up_for_retry() {
+  : >"$FAKE/run-fails"
+  cli webui enable
+  check 'enable fails when the container cannot start' rc_fails
+  check 'the empty volume created for it is removed' no_volume agent-harness-install-webui-data
+  check 'no admin email recorded' test ! -e "$STATE/webui-admin-email"
+  rm -f "$FAKE/run-fails"
+  HARNESS_WEBUI_ADMIN_EMAIL=third@example.test cli webui enable
+  check 'retry exits 0' rc_is 0
+  check 'the retry email is recorded for the fresh volume' state_is webui-admin-email third@example.test
+  check 'show prints it' test -n "$(cat "$STATE/webui-admin-email")"
 }
 
 case_unknown_verb_and_option() {
@@ -338,10 +423,11 @@ case_remove_network_if_unused() {
 }
 
 printf 'TAP version 13\n'
-run_case 'enable creates the container with the Router wiring and private credentials' case_enable_creates_container
+run_case 'enable creates the container with the Router wiring and the supplied credentials' case_enable_creates_container
 run_case 'enable twice leaves the running container alone' case_enable_is_idempotent
 run_case 'a changed setting recreates the container and keeps the volume' case_changed_settings_recreate
 run_case '--reset-config is one-shot' case_reset_config_flag
+run_case 'a failed image pull leaves the running container in place' case_failed_pull_keeps_container
 run_case 'HARNESS_WEBUI_BACKGROUND_TASKS=1 keeps background generation on' case_background_tasks_opt_in
 run_case 'a foreign container of the same name is refused and never removed' case_foreign_container_refused
 run_case 'a foreign volume of the same name is refused and never removed' case_foreign_volume_refused
@@ -349,7 +435,10 @@ run_case 'enable without a Router fails before creating anything' case_missing_r
 run_case 'invalid settings fail before any Docker change' case_invalid_settings
 run_case 'disable removes the container and keeps the data' case_disable_keeps_data
 run_case 'disable --delete-data also removes the volume' case_disable_delete_data
-run_case 'show prints the URL and hides the password unless asked' case_show
+run_case 'show prints the URL and admin email, never the credentials' case_show
+run_case 'missing or weak credentials fail before any change' case_missing_credentials
+run_case 'a failed first start leaves no stale admin email' case_failed_first_start_records_no_email
+run_case 'a failed container start is cleaned up so the retry records its own email' case_failed_run_cleans_up_for_retry
 run_case 'unknown verbs and options fail' case_unknown_verb_and_option
 run_case 'the backend network is removed only when nothing is attached' case_remove_network_if_unused
 

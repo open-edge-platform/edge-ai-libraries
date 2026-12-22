@@ -88,8 +88,10 @@ for details.
 Optional and off by default. `./install.sh --model <model> --with-webui` (or
 `./install.sh webui enable` on an existing deployment) also runs Open WebUI as a
 chat front end on port 3000. It talks to the Inference Router over the private
-backend network, with a preseeded admin account whose random password is kept in
-`~/.agent-harness-install/webui-admin-password`. See
+backend network. You supply the admin email, admin password and session signing
+key (`HARNESS_WEBUI_ADMIN_EMAIL`, `HARNESS_WEBUI_ADMIN_PASSWORD`,
+`HARNESS_WEBUI_SECRET_KEY`) before deploying; none is defaulted or generated, and
+the installer stops when one is missing. See
 [Open WebUI](./docs/user-guide/open-webui.md).
 
 ## Documentation

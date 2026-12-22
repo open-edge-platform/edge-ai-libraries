@@ -89,14 +89,17 @@ usage() {
     --model-type <type>                Model type, e.g. llm (model-download exporter; hls needs 3d-pose|rppg|ai-ecg)
     --model-precision <int4|int8|fp16|fp32>  Weight precision (default: int8; model-download, docker-pull and export-model-py exporters)
     --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: CPU)
-    --with-webui                       Also run Open WebUI (chat UI on the Inference Router); stays enabled on later runs
+    --with-webui                       Also run Open WebUI (chat UI on the Inference Router); stays enabled on later runs.
+                                       Needs HARNESS_WEBUI_ADMIN_EMAIL, HARNESS_WEBUI_ADMIN_PASSWORD and HARNESS_WEBUI_SECRET_KEY
+                                       (below); there are no defaults and none is generated
     --help, -h                        Show this help message and exit
 
   Open WebUI options (./install.sh webui ...):
     enable --reset-config              Start Open WebUI once with its stored connection settings reset to the installer's
     disable --delete-data              Also delete Open WebUI's chat history and settings (default: kept)
-    show --show-password               Print the preseeded admin password (default: only the file it is stored in)
-    The admin account is created on the first start of a fresh data volume; sign-up is disabled.
+    show                               Print the URL and the admin email
+    The admin account is created on the first start of a fresh data volume from the credentials you export before
+    deploying (see Environment); sign-up is disabled. The password and key are never stored by the installer.
 
   Observability options (./install.sh observability ...):
     --backend <sqlite|jaeger>          enable only; where the harness (Hermes or OpenClaw) sends telemetry. sqlite = local store
@@ -137,8 +140,11 @@ usage() {
     HARNESS_OVMS_IMAGE            OVMS serving image (default: openvino/model_server:2026.4.1-gpu)
     HARNESS_OVMS_EXPORT_IMAGE     OVMS "-py" image used by the docker-pull exporter to convert non-OpenVINO/* models (default: openvino/model_server:2026.1-py)
     HARNESS_BACKEND_NETWORK      Docker network joining OVMS + the Inference Router so they can reach each other by name (default: agent-harness-install-backend)
+    HARNESS_WEBUI_ADMIN_EMAIL, HARNESS_WEBUI_ADMIN_PASSWORD, HARNESS_WEBUI_SECRET_KEY
+                                  Open WebUI admin login and session signing key (>= 32 characters): required, no defaults, never generated
+                                  or written to disk; read only when a container is created
     HARNESS_WEBUI_PORT           Open WebUI port (default: 3000); HARNESS_WEBUI_IMAGE, HARNESS_WEBUI_CONTAINER, HARNESS_WEBUI_VOLUME,
-                                  HARNESS_WEBUI_ADMIN_EMAIL (default: admin@example.com), HARNESS_WEBUI_BACKGROUND_TASKS=1 (keep title/tag generation on)
+                                  HARNESS_WEBUI_BACKGROUND_TASKS=1 (keep title/tag generation on)
     MIN_NODE_VERSION
     HARNESS_OVMS_EXTRA_ARGS       Extra OVMS server flags (e.g. --log_level DEBUG); not for per-model options such as --tool_parser
     HARNESS_OVMS_EXPORTER         docker-pull (default) | export-model-py | model-download | hf-snapshot (see Known limitations)
@@ -538,7 +544,13 @@ main() {
   # Group refresh may exec this script again. Do it before opening the
   # deployment lock, so the new process cannot inherit and reacquire that lock.
   case "${positional[0]:-}" in
-    "" | inference) prepare_installer_prerequisites ;;
+    "" | inference)
+      # Before startup.sh installs anything, so missing credentials cost no setup time.
+      if [[ -n "$HARNESS_WITH_WEBUI" ]]; then
+        webui_validate_settings
+        webui_require_credentials
+      fi
+      prepare_installer_prerequisites ;;
   esac
   case "${positional[0]:-}" in
     # Interactive connections must not hold a deployment-wide lock for a chat.
