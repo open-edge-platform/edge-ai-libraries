@@ -16,9 +16,8 @@ This page provides detailed hardware, software, and platform requirements to hel
 
 ## Operating Systems Used for validation
 
-- Ubuntu OS version 22.04.2 LTS for Intel® Xeon® processor-only configurations.
-- Ubuntu OS version 24.04 LTS, 24.10, and 26.04 LTS.
-- If GPU is available, refer to the official [documentation](https://dgpu-docs.intel.com/devices/hardware-table.html) for details on the required kernel version. For the listed hardware platforms, the kernel requirement translates to Ubuntu OS version 24.04, 24.10, or 26.04, depending on the GPU used.
+- Ubuntu 24.04 LTS and Ubuntu 26.04 LTS.
+- If a GPU is available, check the [Intel GPU hardware support table](https://dgpu-docs.intel.com/devices/hardware-table.html) for the kernel version required by your GPU.
 
 ## Minimum Configuration
 

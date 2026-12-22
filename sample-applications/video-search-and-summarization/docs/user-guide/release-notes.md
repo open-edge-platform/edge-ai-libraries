@@ -10,7 +10,7 @@
 - **Service recovery:** Long-running services restart when Docker starts after a reboot unless they were explicitly stopped.
 - **Service discovery:** Compose assigns project-specific container names. Use service names instead of fixed container names in scripts and log commands.
 - **Milvus is the default vector database:** Search, Dual UI, and Unified UI deployments now use Milvus unless `VECTORDB_BACKEND=vdms` is set. VDMS remains supported.
-- **Supported operating systems:** Ubuntu 26.04 LTS is added to the operating systems used for validation. See [System Requirements](./get-started/system-requirements.md).
+- **Supported operating systems:** Ubuntu 24.04 LTS and Ubuntu 26.04 LTS. See [System Requirements](./get-started/system-requirements.md).
 - **Container base images:** Pipeline Manager and the UI build on Node.js 26 LTS, replacing end-of-life Node.js 25. The UI now serves from the official `nginx:1.30` image, still as the unprivileged `nginx` user on port 8080. Dockerfiles no longer run OS package upgrades during builds.
 
 **Removed**:
