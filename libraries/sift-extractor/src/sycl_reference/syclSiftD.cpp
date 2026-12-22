@@ -624,7 +624,9 @@ void LaunchComputeOrientations(sycl::queue &q, SiftPoint *d_Sift, int octave,
                                 int imgPitch, int imgHeight,
                                 unsigned int *d_PointCounter,
                                 int d_MaxNumPoints) {
-  const int NBLOCKS = 512;
+  // Larger grid than CUDA-era 512: fewer points serialized per WG at
+  // OpenCV-aligned feature counts (Arc L0).
+  const int NBLOCKS = 8192;
   const int NTHREADS = 121; // 11*11
 
   q.submit([&](sycl::handler &cgh) {
@@ -760,7 +762,7 @@ void LaunchExtractSiftDescriptors(sycl::queue &q, SiftPoint *d_Sift,
                                    int imgPitch, int imgHeight,
                                    unsigned int *d_PointCounter,
                                    int d_MaxNumPoints) {
-  const int NBLOCKS = 512;
+  const int NBLOCKS = 8192;
   const int TX = 16, TY = 8;
 
   q.submit([&](sycl::handler &cgh) {
