@@ -44,6 +44,7 @@ counts must not be added to the outer count as independent top-level results.
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
+| Open WebUI (`webui enable [router\|agent\|both]\|disable\|show`, `--with-webui[=router\|agent\|both]`) | `bash test/webui-test.sh` | 36 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
 The Bash runners execute their registered cases in order; they do not currently
@@ -302,6 +303,41 @@ real sandbox operations.
 | `missing_option_values_fail_promptly` | Missing CLI values | Fail within the timeout with intended diagnostics rather than hang. |
 | `connect_works_while_deployment_is_locked` | Connections during mutation | Connect to different agent fixtures while another process holds the deployment lock. |
 | `group_refresh_precedes_deployment_lock` | Docker-group reexecution | Preserve arguments and refresh permissions before lock acquisition; verify the replacement mutation holds the lock. |
+
+## Open WebUI (`webui`)
+
+Source and execution: [webui-test.sh](webui-test.sh), `bash test/webui-test.sh` (36 cases). It emits TAP and runs in the
+`offline` job of `agent-harness-openshell.yml`, where `tap-summary.mjs` reports it as "Open WebUI".
+It runs the real `./install.sh webui ...` entry point as a subprocess against stateful fake `docker`,
+`curl`, `hermes`, `ss` and `flock` executables and a temporary HOME, so nothing touches the host. It checks the
+recorded `docker` calls and resulting state; it does not start the Open WebUI image or prove that it
+reaches the Router, which needs a live deployment.
+
+| Case | Objective / expected result |
+|---|---|
+| Enable | Create the container with the Router URL, loopback-only publication, installer labels, the admin email and the supplied password and key, and background generation off; keep the password and key out of argv, the output and the state directory; attach the Router to the backend network. |
+| Idempotence | A second `enable` leaves the running container alone, and a later email or password change in the environment neither recreates it nor changes the recorded email. |
+| Changed setting | A new port recreates the container and keeps the data volume. |
+| `--reset-config` | Passed to one start only: the container is replaced by one without the flag, and a later plain `enable` leaves it alone. |
+| Failed image pull | A changed setting with an unpullable image leaves the running container in place. |
+| `HARNESS_WEBUI_BACKGROUND_TASKS=1` | Leaves Open WebUI's background generation at its default. |
+| Foreign container or volume | Refuse to reuse them and never remove them, including on `disable`. |
+| Missing Router, invalid port or email, unknown verb or option | Fail before any Docker change. |
+| `disable` | Remove the container, keep the volume; `--delete-data` also removes the volume. |
+| `show` | Print URL and admin email, never the password or key; `--show-password` is rejected. |
+| Missing or weak credentials | Each of the admin email, password and secret key is required (also when empty), and the key needs 32 characters; `enable` and `--with-webui` fail naming the variable before any Docker change, enabled marker or prerequisite setup. |
+| Failed first start | If the image cannot be pulled, no admin email is recorded, so a retry with another email records that one. |
+| Failed container start | The leftover container and the empty volume created for it are removed, so the retry creates a fresh volume and records its own email. |
+| Failed recreate | A replacement that cannot start leaves no container behind but keeps the data volume and recorded email; the retry creates the container again. |
+| Backend network cleanup | Remove the network only once nothing is attached. |
+| Agent connection: enable | `webui enable both` writes the managed `API_SERVER_*` block (owner-only, other `.env` lines kept, 64-character generated key), starts the gateway (without the deployment lock held), recreates Open WebUI with both connections and one stored-settings reset, adds the gateway address to `NO_PROXY`, and keeps the key out of argv, the output and the state directory. A bare `webui enable` means `agent`, which does the same with the Hermes connection alone. |
+| Agent connection: modes | `agent` passes only the Hermes URL and key (no Router connection); switching to `both`, back to `agent` and to `router` each resets the stored connections once, a repeated `both` changes nothing, and the gateway is not restarted by a switch. |
+| Agent connection: idempotence and router mode | A second `enable agent` changes nothing (no recreate, no second gateway, same key); `enable router` removes the block, stops the gateway it started, returns to the Router-only connection with one reset, and a second `enable router` changes nothing. |
+| Agent connection: foreign settings | `API_SERVER_*` set outside the managed block is never overwritten, and a gateway the installer did not start is never restarted. |
+| Agent connection: retry | A retry after a failed `enable agent` still resets Open WebUI's stored connections once, because the applied connection is recorded only after a successful start. |
+| Agent connection: guards | Agent mode is refused while Open WebUI is published beyond loopback (unless `HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1`), in OpenShell mode (both name `--with-webui=router`) and without Hermes; an unknown mode, the removed `webui agent` verb and `--with-webui-agent` fail; `--with-webui` is validated before any prerequisite setup. |
+| Agent connection: lifecycle | `webui disable` stops the API server and removes the managed `.env` block (the agent setting is kept), `enable` writes it and starts the gateway again; a changed API port restarts the gateway the installer started; the uninstall teardown stops it and removes the block. |
+| Agent connection: Router wiring | A Hermes `model.base_url` that is not the Router's URL (such as the hosted default) is warned about; the Router URL, with or without a trailing slash, is not. |
 
 ## Telemetry (`observability`)
 
