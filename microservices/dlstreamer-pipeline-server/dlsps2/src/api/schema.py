@@ -2,9 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import os
+import re
 from typing import Any, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+
+_OVERLAY_KEY_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+# ',' and '=' are the displ-cfg separators, so they cannot appear inside a value.
+_OVERLAY_VALUE_FORBIDDEN_RE = re.compile(r"[,=]")
 
 
 def _allowed_cpus() -> set:
@@ -52,6 +57,7 @@ class SourceConfig(BaseModel):
 class MetadataDestinationConfig(BaseModel):
     type: str  # "file", "mqtt", "kafka", …
     path: Optional[str] = None    # file path
+    host: Optional[str] = None    # kafka bootstrap server, host:port
     topic: Optional[str] = None   # mqtt/kafka topic
     format: Optional[str] = None  # "json-lines", …
     publish_frame: bool = False   # include raw frame bytes in the message (mqtt)
@@ -63,10 +69,27 @@ class FrameDestinationConfig(BaseModel):
     type: str   # "rtsp", "webrtc", …
     path: Optional[str] = None  # stream identifier / RTSP mount-point
     peer_id: Optional[str] = Field(default=None, alias="peer-id")
-    bitrate: int = 2048            # WebRTC H.264 encoder bitrate
+    bitrate: int = Field(default=2048, gt=0)  # WebRTC H.264 encoder bitrate in kbit/s
     overlay: bool = True           # draw detections (gvawatermark) before streaming
+    # gvawatermark displ-cfg entries, e.g. {"font-scale": 1.5, "thickness": 3}
+    overlay_properties: Optional[dict[str, Union[bool, int, float, str]]] = Field(
+        default=None,
+        validation_alias=AliasChoices("overlay-properties", "gvawatermark", "overlay_properties"),
+    )
+    encode_bitrate: int = Field(default=4000000, gt=0, alias="encode-bitrate")  # RTSP, bits/s
+    encode_gop_size: Optional[int] = Field(default=None, gt=0, alias="encode-gop-size")  # RTSP
 
     model_config = {"extra": "allow", "populate_by_name": True}
+
+    @field_validator("overlay_properties")
+    @classmethod
+    def _check_overlay_properties(cls, value: Optional[dict]) -> Optional[dict]:
+        for key, val in (value or {}).items():
+            if not _OVERLAY_KEY_RE.match(key):
+                raise ValueError(f"invalid overlay-properties key {key!r}")
+            if isinstance(val, str) and _OVERLAY_VALUE_FORBIDDEN_RE.search(val):
+                raise ValueError(f"overlay-properties value for {key!r} must not contain ',' or '='")
+        return value
 
 
 class DestinationConfig(BaseModel):

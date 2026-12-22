@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu.tsx";
 import { ModelInstallStatusIndicator } from "@/features/models/ModelInstallStatusIndicator";
 import { LicenseAcknowledgementDialog } from "@/features/models/LicenseAcknowledgementDialog";
+import { ModelLicense } from "@/features/models/ModelLicense";
 import { isGatedModel } from "@/features/models/modelNames";
 import type { ModelCategory } from "@/api/api.generated.ts";
 
@@ -49,6 +50,7 @@ export const ModelsTable = ({
             <TableHead className="w-[20%]">Name</TableHead>
             <TableHead className="w-28">Source</TableHead>
             <TableHead className="w-32">Precisions</TableHead>
+            <TableHead className="w-28">License</TableHead>
             <TableHead className="w-24">Status</TableHead>
             <TableHead className="w-10 text-right">Actions</TableHead>
           </TableRow>
@@ -93,6 +95,9 @@ export const ModelsTable = ({
                         .filter((p): p is string => Boolean(p)) ?? [],
                     ),
                   ).join(", ") || "-"}
+                </TableCell>
+                <TableCell>
+                  <ModelLicense license={model.license} />
                 </TableCell>
                 <TableCell>
                   <ModelInstallStatusIndicator status={model.install_status} />
