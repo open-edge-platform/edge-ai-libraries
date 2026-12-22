@@ -12,9 +12,14 @@ The default is ``0``, meaning *keep everything forever* — the sweeper does not
 even start. Operators who enable it get one background thread that wakes every
 ``MM_DATAPREP_LIVE_RETENTION_SWEEP_MINUTES`` minutes and, for each registered
 stream, deletes embeddings whose ``ingest_epoch`` precedes the cutoff along with
-the media objects covering the same window. Streams a caller deregistered
+the media objects covering the same window. Segments are named by their start
+time but hold frames captured after it, so media is pruned against a slightly
+earlier cutoff (see :func:`media_cutoff`): a segment must never be deleted
+while an embedding that plays back from it is still retained. Streams a caller deregistered
 without purging leave a tombstone behind so their retained data is swept too,
-and the tombstone is dropped once all of that data is past the window.
+and the tombstone is dropped once all of that data is past the window. Dropping
+it purges every remaining embedding and segment, including segments still in
+the media grace period, so nothing is orphaned.
 """
 
 from __future__ import annotations
@@ -25,6 +30,24 @@ from typing import Optional
 
 from src.common import logger, sanitize_for_log, settings
 from src.core.live.manager import LiveStreamManager, get_live_stream_manager
+
+
+# Extra time a segment is kept past its nominal span. Covers the keyframe wait
+# before the recorder rolls to the next segment and the lag between the recorder
+# and the decoder, whose frames are stamped with their own sampling time.
+MEDIA_EXPIRY_SLACK_SECONDS = 30.0
+
+
+def media_cutoff(embedding_cutoff: float) -> float:
+    """Return the segment-start cutoff that keeps every still-indexed frame playable.
+
+    A segment object is named by its start epoch, yet its frames are stamped up
+    to one segment duration (plus keyframe and decode lag) later. Deleting it at
+    the embedding cutoff would leave surviving embeddings pointing at missing
+    media, so segments age out one full extra segment plus slack later.
+    """
+    margin = 2.0 * float(settings.LIVE_SEGMENT_DURATION_SECONDS) + MEDIA_EXPIRY_SLACK_SECONDS
+    return embedding_cutoff - margin
 
 
 class LiveRetentionSweeper:
@@ -139,7 +162,7 @@ class LiveRetentionSweeper:
 
         try:
             self.manager.purge_embeddings(stream, before_epoch=cutoff)
-            self.manager.purge_media(stream, before_epoch=cutoff)
+            self.manager.purge_media(stream, before_epoch=media_cutoff(cutoff))
         except LivePurgeBackendError as exc:
             logger.error(
                 "Retention could not prune live stream %s this pass: %s",

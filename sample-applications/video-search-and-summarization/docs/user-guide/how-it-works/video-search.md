@@ -272,7 +272,7 @@ number of cameras` (`MM_DATAPREP_LIVE_RETENTION_HOURS` when you run DataPrep on 
 
 | Knob | Effect |
 | --- | --- |
-| `LIVE_RETENTION_HOURS` (`MM_DATAPREP_LIVE_RETENTION_HOURS`) | Primary lever. A sweeper deletes embeddings **and** segments older than this window, for paused cameras too. `0` keeps everything. Pausing a camera stops new ingestion but keeps its existing results searchable until they age out. |
+| `LIVE_RETENTION_HOURS` (`MM_DATAPREP_LIVE_RETENTION_HOURS`) | Primary lever. A sweeper deletes embeddings **and** segments older than this window, for paused cameras too. Recorded video is kept a little longer than its search results (under a minute with default settings), so a result never links to deleted video. `0` keeps everything. Pausing a camera stops new ingestion but keeps its existing results searchable until they age out. |
 | `LIVE_RETENTION_SWEEP_MINUTES` (`MM_DATAPREP_LIVE_RETENTION_SWEEP_MINUTES`) | Minutes between sweeps (default 15); must be positive. |
 | `MM_DATAPREP_LIVE_STORE_SEGMENTS=false` | Stop recording playback video entirely. Removes ~99% of the cost (leaving only ~20 MB/hour of embeddings), **but search hits on live footage then have no clip to play back**. |
 | Camera bitrate / codec / resolution | The most effective way to shrink the dominant cost. Lower bitrate, H.265 over H.264, or a smaller resolution directly reduces segment size. |
