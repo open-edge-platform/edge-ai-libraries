@@ -43,11 +43,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 . "${SCRIPT_DIR}/scripts/lib/openshell.sh"
 # shellcheck source=lib/webui.sh
 . "${SCRIPT_DIR}/scripts/lib/webui.sh"
+# shellcheck source=lib/webui-agent.sh
+. "${SCRIPT_DIR}/scripts/lib/webui-agent.sh"
 
 TOTAL_STEPS=3
 NON_INTERACTIVE="${NON_INTERACTIVE:-}"
 SKIP_GPU_CHECK="${SKIP_GPU_CHECK:-}"
 HARNESS_WITH_WEBUI=""
+HARNESS_WITH_WEBUI_AGENT=""
 
 usage() {
   cat <<EOF
@@ -61,6 +64,7 @@ usage() {
     ./install.sh skill <install|list|remove> [path|name]  Manage Hermes skills
     ./install.sh observability <enable|disable|show> [options]  Manage telemetry for the harness and the Inference Router
     ./install.sh webui <enable|disable|show> [options]  Manage the optional Open WebUI chat front end
+    ./install.sh webui agent <enable hermes|disable>     Offer the Hermes agent in Open WebUI as a second connection
     ./install.sh status                          Show agent-harness-install/OVMS/agent health
     ./install.sh onboard                         Re-run onboarding only
     ./install.sh inference --model <model>        Provision shared inference without installing an agent
@@ -92,11 +96,17 @@ usage() {
     --with-webui                       Also run Open WebUI (chat UI on the Inference Router); stays enabled on later runs.
                                        Needs HARNESS_WEBUI_ADMIN_EMAIL, HARNESS_WEBUI_ADMIN_PASSWORD and HARNESS_WEBUI_SECRET_KEY
                                        (below); there are no defaults and none is generated
+    --with-webui-agent <hermes>        Implies --with-webui and also offers Hermes in Open WebUI (model "hermes-agent": its tools,
+                                       skills and MCP servers). Hermes runs commands on this host for every Open WebUI user; host
+                                       runtime only, and Open WebUI must stay on 127.0.0.1
     --help, -h                        Show this help message and exit
 
   Open WebUI options (./install.sh webui ...):
     enable --reset-config              Start Open WebUI once with its stored connection settings reset to the installer's
     disable --delete-data              Also delete Open WebUI's chat history and settings (default: kept)
+    agent enable hermes                Add the Hermes API server as a second connection (resets Open WebUI's stored connection
+                                       settings once; chats and accounts are kept). Hermes must be installed.
+    agent disable                      Remove it again, stop the gateway this installer started and clean Hermes's .env
     show                               Print the URL and the admin email
     The admin account is created on the first start of a fresh data volume from the credentials you export before
     deploying (see Environment); sign-up is disabled. The password and key are never stored by the installer.
@@ -145,6 +155,8 @@ usage() {
                                   or written to disk; read only when a container is created
     HARNESS_WEBUI_PORT           Open WebUI port (default: 3000); HARNESS_WEBUI_IMAGE, HARNESS_WEBUI_CONTAINER, HARNESS_WEBUI_VOLUME,
                                   HARNESS_WEBUI_BACKGROUND_TASKS=1 (keep title/tag generation on)
+    HARNESS_WEBUI_AGENT_PORT     Port of the Hermes API server for the Open WebUI agent connection (default: 8642);
+                                  HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1 allows it while Open WebUI is published beyond loopback
     MIN_NODE_VERSION
     HARNESS_OVMS_EXTRA_ARGS       Extra OVMS server flags (e.g. --log_level DEBUG); not for per-model options such as --tool_parser
     HARNESS_OVMS_EXPORTER         docker-pull (default) | export-model-py | model-download | hf-snapshot (see Known limitations)
@@ -492,6 +504,9 @@ main() {
       --non-interactive) NON_INTERACTIVE=1 ;;
       --skip-gpu-check) SKIP_GPU_CHECK=1 ;;
       --with-webui) HARNESS_WITH_WEBUI=1 ;;
+      --with-webui-agent)
+        [[ -n "${2:-}" ]] || { usage; error "--with-webui-agent requires an agent name (hermes)."; }
+        HARNESS_WITH_WEBUI_AGENT="$2"; HARNESS_WITH_WEBUI=1; shift ;;
       --harness)
         [[ -n "${2:-}" ]] || { usage; error "--harness requires a value (openclaw|deepagents-code|hermes)."; }
         HARNESS_AGENT="$2"; shift ;;
@@ -549,6 +564,11 @@ main() {
       if [[ -n "$HARNESS_WITH_WEBUI" ]]; then
         webui_validate_settings
         webui_require_credentials
+      fi
+      if [[ -n "$HARNESS_WITH_WEBUI_AGENT" ]]; then
+        webui_agent_validate_name "$HARNESS_WITH_WEBUI_AGENT"
+        webui_agent_validate_settings
+        webui_agent_check_exposure
       fi
       prepare_installer_prerequisites ;;
   esac
@@ -645,6 +665,9 @@ run_installer_command() {
     webui_validate_settings
     webui_record_enabled 1
   fi
+  if [[ -n "${HARNESS_WITH_WEBUI_AGENT:-}" ]]; then
+    webui_agent_record "$HARNESS_WITH_WEBUI_AGENT"
+  fi
 
   if [[ "${HARNESS_RUNTIME:-host}" == openshell ]]; then
     prepare_installer_host
@@ -664,7 +687,12 @@ run_installer_command() {
 
   step 1 "$TOTAL_STEPS" "Inference routing"
   ensure_inference_backend
-  webui_ensure_if_enabled
+  # The agent connection needs Hermes, so Open WebUI waits for the agent install when it is not there yet.
+  local defer_webui=""
+  if webui_agent_enabled && [[ "${positional[0]:-}" != inference ]] && ! webui_agent_hermes_bin >/dev/null; then
+    defer_webui=1
+  fi
+  if [[ -z "$defer_webui" ]]; then webui_ensure_if_enabled; fi
   # Assigned as its own plain statement before exporting (not
   # `export VAR="$(...)"` combined) -- `export` is a builtin command, so a
   # failing command substitution embedded directly in its argument is NOT
@@ -699,7 +727,7 @@ required to install openclaw -- was it skipped via SKIP_NODEJS=1? Run
 re-run ./install.sh."
   fi
   install_selected_agent
-
+  if [[ -n "$defer_webui" ]]; then webui_ensure_if_enabled; fi
   step 3 "$TOTAL_STEPS" "Onboarding"
   run_agent_onboard
 

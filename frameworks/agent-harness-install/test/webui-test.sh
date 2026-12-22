@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-# CLI-level test for `./install.sh webui <enable|disable|show>` (scripts/lib/webui.sh):
-# runs the real entry point as a subprocess against stateful fake `docker`, `curl` and
+# CLI-level test for `./install.sh webui <enable|disable|show|agent>` (scripts/lib/webui.sh, webui-agent.sh):
+# runs the real entry point as a subprocess against stateful fake `docker`, `curl`, `hermes`, `ss` and
 # `flock` executables. Nothing touches the host; it does not replace a run on a real
 # Docker host (the Open WebUI image itself is never started here).
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(mktemp -d)"
-trap 'rm -rf -- "$TEST_ROOT"' EXIT
+stop_fake_gateway() {
+  if [[ -f "${FAKE:-/nonexistent}/gateway.pid" ]]; then kill "$(cat "$FAKE/gateway.pid")" 2>/dev/null || true; fi
+  rm -f "${FAKE:-/nonexistent}/gateway.pid" "${FAKE:-/nonexistent}/gateway-up" "${FAKE:-/nonexistent}/gateway-holds-lock"
+}
+trap 'stop_fake_gateway; rm -rf -- "$TEST_ROOT"' EXIT
 
 FAKE="$TEST_ROOT/fake"
 BIN="$TEST_ROOT/bin"
 export HOME="$TEST_ROOT/home"
+unset HERMES_HOME HARNESS_WEBUI_AGENT_PORT HARNESS_WEBUI_AGENT_ALLOW_REMOTE
 export HARNESS_AGENT=hermes
 export HARNESS_RUNTIME=host
 export HARNESS_BIND_HOST=127.0.0.1
@@ -31,7 +36,29 @@ EOF
 cat >"$BIN/curl" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE/curl.log"
+# The fake Hermes API server (backend network gateway) answers only while the fake gateway is up.
+if [[ "$*" == *172.30.0.1* && ! -e "$FAKE/gateway-up" ]]; then exit 22; fi
 echo '{}'
+EOF
+
+cat >"$BIN/hermes" <<'EOF'
+#!/usr/bin/env bash
+printf 'hermes %s\n' "$*" >>"$FAKE/hermes.log"
+if [[ "${1:-} ${2:-}" == "gateway run" ]]; then
+  echo $$ >"$FAKE/gateway.pid"
+  if { { :; } >&200; } 2>/dev/null; then : >"$FAKE/gateway-holds-lock"; fi
+  : >"$FAKE/gateway-up"
+  sleep 120 &
+  trap 'kill $! 2>/dev/null; rm -f "$FAKE/gateway-up" "$FAKE/gateway.pid"; exit 0' TERM
+  wait
+fi
+EOF
+
+cat >"$BIN/ss" <<'EOF'
+#!/usr/bin/env bash
+if [[ -f "$FAKE/gateway.pid" ]]; then
+  printf 'LISTEN 0 128 172.30.0.1:8642 0.0.0.0:* users:(("hermes",pid=%s,fd=3))\n' "$(cat "$FAKE/gateway.pid")"
+fi
 EOF
 
 cat >"$BIN/docker" <<'EOF'
@@ -58,7 +85,8 @@ case "$1" in
       create) mkdir -p "$n/$last" ;;
       inspect)
         [[ -d "$n/$last" ]] || exit 1
-        if [[ "$3" == -f ]]; then grep -lx -- "$last" "$c"/*/networks 2>/dev/null | wc -l; fi ;;
+        if [[ "$3" == -f && "$4" == *IPAM* ]]; then echo '172.30.0.1 '
+        elif [[ "$3" == -f ]]; then grep -lx -- "$last" "$c"/*/networks 2>/dev/null | wc -l; fi ;;
       connect) printf '%s\n' "$3" >>"$c/$last/networks" ;;
       rm) rm -rf "$n/$last" ;;
     esac ;;
@@ -105,6 +133,7 @@ case "$1" in
     printf '%s\n' "$net" >"$c/$name/networks"
     printf '%s\n' "$ports" >"$c/$name/ports"
     printf '%s' "${WEBUI_ADMIN_PASSWORD:-}" >"$FAKE/run-password-env"
+    printf '%s' "${OPENAI_API_KEYS:-}" >"$FAKE/run-agent-keys"
     printf '%s' "${WEBUI_SECRET_KEY:-}" >"$FAKE/run-secret-env" ;;
   rm) rm -rf "$c/$last" ;;
   image) [[ ! -e "$FAKE/no-image" ]] ;;
@@ -113,7 +142,7 @@ case "$1" in
   start) exit 0 ;;
 esac
 EOF
-chmod +x "$BIN/flock" "$BIN/curl" "$BIN/docker"
+chmod +x "$BIN/flock" "$BIN/curl" "$BIN/docker" "$BIN/hermes" "$BIN/ss"
 export PATH="$BIN:$PATH"
 
 N=0
@@ -123,7 +152,8 @@ CASE_NAME=""
 STATE="$HOME/.agent-harness-install"
 
 reset_world() {
-  rm -rf "$STATE" "$FAKE/containers" "$FAKE/volumes" "$FAKE/networks" "$FAKE"/*.log "$FAKE"/run-* "$FAKE/no-image" "$FAKE/pull-fails"
+  stop_fake_gateway
+  rm -rf "$STATE" "$HOME/.hermes" "$FAKE/containers" "$FAKE/volumes" "$FAKE/networks" "$FAKE"/*.log "$FAKE"/run-* "$FAKE/no-image" "$FAKE/pull-fails"
   mkdir -p "$FAKE/containers/agent-harness-install-ir" "$FAKE/volumes" "$FAKE/networks"
   : >"$FAKE/containers/agent-harness-install-ir/networks"
   : >"$FAKE/docker.log"
@@ -174,6 +204,30 @@ secrets_not_in_argv() {
 }
 secrets_not_on_disk() { ! grep -rFlq -e "$HARNESS_WEBUI_ADMIN_PASSWORD" -e "$HARNESS_WEBUI_SECRET_KEY" "$STATE" 2>/dev/null; }
 no_secret_state_files() { [[ ! -e "$STATE/webui-admin-password" && ! -e "$STATE/webui-secret-key" ]]; }
+HENV="$HOME/.hermes/.env"
+agent_key() { sed -n 's/^API_SERVER_KEY=//p' "$HENV"; }
+agent_key_is_64_chars() { local k; k="$(agent_key)"; [[ ${#k} -eq 64 ]]; }
+gateway_starts() {
+  local n=0
+  if [[ -f "$FAKE/hermes.log" ]]; then n=$(grep -Fc 'gateway run' "$FAKE/hermes.log" || true); fi
+  [[ "$n" == "$1" ]]
+}
+gateway_up() { [[ -e "$FAKE/gateway-up" ]]; }
+gateway_down() { [[ ! -e "$FAKE/gateway-up" ]]; }
+henv_has() { grep -Fxq -- "$1" "$HENV"; }
+henv_lacks() { ! grep -Fq -- "$1" "$HENV"; }
+agent_keys_match_env() { [[ "$(cat "$FAKE/run-agent-keys")" == "not-needed;$(agent_key)" ]]; }
+key_not_in_argv() { ! grep -Fq -- "$(agent_key)" "$FAKE/docker.log"; }
+key_not_on_disk() { ! grep -rFlq -- "$(agent_key)" "$STATE" 2>/dev/null; }
+real_hermes_present() { PATH="${PATH//$BIN:/}" command -v hermes >/dev/null 2>&1; }
+
+# Open WebUI enabled with the fake Hermes data directory in place.
+setup_agent_world() {
+  mkdir -p "$HOME/.hermes"
+  cli webui enable
+  : >"$FAKE/docker.log"
+  : >"$FAKE/run-env-args.log"
+}
 
 run_case() {
   CASE_NAME="$1"
@@ -443,6 +497,200 @@ case_remove_network_if_unused() {
   check 'network kept while a container is attached, removed once empty' rc_is 0
 }
 
+case_agent_enable_adds_connection() {
+  setup_agent_world
+  printf 'FOO=bar\n' >"$HENV"
+  cli webui agent enable hermes
+  check 'agent enable exits 0' rc_is 0
+  check 'agent recorded' state_is webui-agent hermes
+  check 'API server enabled in the managed block' henv_has 'API_SERVER_ENABLED=true'
+  check 'API server bound to the backend network gateway' henv_has 'API_SERVER_HOST=172.30.0.1'
+  check 'API server port' henv_has 'API_SERVER_PORT=8642'
+  check 'a 64-character key was generated' agent_key_is_64_chars
+  check 'existing .env lines kept' henv_has 'FOO=bar'
+  check '.env stays owner-only' test "$(stat -c %a "$HENV")" = 600
+  check 'the gateway was started' gateway_starts 1
+  check 'the gateway is up' gateway_up
+  check 'the gateway does not hold the deployment lock' test ! -e "$FAKE/gateway-holds-lock"
+  check 'the gateway pid is recorded' test -s "$STATE/webui-agent-gateway.pid"
+  check 'container recreated' log_has 'docker run'
+  check 'both connections configured' env_arg_has 'OPENAI_API_BASE_URLS=http://agent-harness-install-ir:8000/v1;http://172.30.0.1:8642/v1'
+  check 'the keys are passed by name' env_arg_has 'OPENAI_API_KEYS'
+  check 'the Router key and the agent key reached the container env' agent_keys_match_env
+  check 'the agent key is kept out of argv' key_not_in_argv
+  check 'the agent key is not stored by the installer' key_not_on_disk
+  check 'the agent host bypasses the proxy' grep -Fq '172.30.0.1' "$FAKE/run-env-args.log"
+  check 'stored connections reset once so the new one is picked up' log_count 'RESET_CONFIG_ON_START=True' 1
+  check 'the host-exposure warning is printed' out_has 'on this host'
+  check 'the key is not printed' out_lacks "$(agent_key)"
+  check 'access info names the agent model' out_has 'hermes-agent'
+  cli webui show
+  check 'show reports the agent connection' out_has 'Open WebUI agent connection: hermes'
+}
+
+case_agent_enable_is_idempotent() {
+  setup_agent_world
+  cli webui agent enable hermes
+  local key
+  key="$(agent_key)"
+  : >"$FAKE/docker.log"
+  cli webui agent enable hermes
+  check 'second enable exits 0' rc_is 0
+  check 'container left alone' log_lacks 'docker run'
+  check 'gateway not started again' gateway_starts 1
+  check 'key unchanged' test "$(agent_key)" = "$key"
+  check 'no second reset' log_lacks 'RESET_CONFIG_ON_START'
+}
+
+case_agent_disable_restores_router_only() {
+  setup_agent_world
+  printf 'FOO=bar\n' >"$HENV"
+  cli webui agent enable hermes
+  : >"$FAKE/docker.log"
+  : >"$FAKE/run-env-args.log"
+  cli webui agent disable
+  check 'agent disable exits 0' rc_is 0
+  check 'agent no longer recorded' test ! -e "$STATE/webui-agent"
+  check 'the managed block is gone' henv_lacks 'API_SERVER'
+  check 'other .env lines kept' henv_has 'FOO=bar'
+  check 'the gateway this installer started is stopped' gateway_down
+  check 'its pid file is gone' test ! -e "$STATE/webui-agent-gateway.pid"
+  check 'container recreated with the Router connection only' env_arg_has 'OPENAI_API_BASE_URL=http://agent-harness-install-ir:8000/v1'
+  check 'no plural connection list' env_arg_lacks 'OPENAI_API_KEYS'
+  check 'stored connections reset once' log_count 'RESET_CONFIG_ON_START=True' 1
+  cli webui agent disable
+  check 'disabling twice is fine' rc_is 0
+  check 'and says so' out_has 'not enabled'
+}
+
+case_agent_foreign_settings_refused() {
+  setup_agent_world
+  printf 'API_SERVER_KEY=mine\n' >"$HENV"
+  cli webui agent enable hermes
+  check 'enable fails' rc_fails
+  check 'explains why' out_has 'outside the block'
+  check 'the operator settings are untouched' test "$(cat "$HENV")" = 'API_SERVER_KEY=mine'
+  check 'no gateway started' gateway_starts 0
+  check 'no container started' log_lacks 'docker run'
+}
+
+case_agent_foreign_gateway_not_restarted() {
+  setup_agent_world
+  : >"$FAKE/gateway-up"
+  echo 4242 >"$FAKE/gateway.pid"
+  cli webui agent enable hermes
+  check 'enable fails rather than touching a gateway it did not start' rc_fails
+  check 'tells how to restart it' out_has 'hermes gateway restart'
+  check 'no gateway started' gateway_starts 0
+  rm -f "$FAKE/gateway.pid" "$FAKE/gateway-up"
+}
+
+case_agent_remote_publish_guarded() {
+  HARNESS_BIND_HOST=192.168.1.10 cli webui enable
+  mkdir -p "$HOME/.hermes"
+  HARNESS_BIND_HOST=192.168.1.10 cli webui agent enable hermes
+  check 'refused while Open WebUI is published beyond loopback' rc_fails
+  check 'names the override' out_has 'HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1'
+  check 'no gateway started' gateway_starts 0
+  check '.env untouched' test ! -e "$HENV"
+  HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1 HARNESS_BIND_HOST=192.168.1.10 cli webui agent enable hermes
+  check 'the explicit override is honoured' rc_is 0
+  check 'gateway started' gateway_up
+}
+
+case_agent_host_runtime_only() {
+  setup_agent_world
+  HARNESS_RUNTIME=openshell cli webui agent enable hermes
+  check 'refused in OpenShell mode' rc_fails
+  check 'says why' out_has 'host runtime only'
+  check 'no gateway started' gateway_starts 0
+}
+
+case_agent_needs_hermes() {
+  setup_agent_world
+  mv "$BIN/hermes" "$BIN/hermes.off"
+  cli webui agent enable hermes
+  mv "$BIN/hermes.off" "$BIN/hermes"
+  if ! real_hermes_present; then
+    check 'enable fails without Hermes' rc_fails
+    check 'says to install it' out_has 'Hermes is not installed'
+    check 'no container recreated' log_lacks 'docker run'
+  fi
+}
+
+case_agent_needs_webui_and_known_name() {
+  mkdir -p "$HOME/.hermes"
+  cli webui agent enable hermes
+  check 'refused while Open WebUI is not enabled' rc_fails
+  check 'says to enable it first' out_has 'not enabled'
+  setup_agent_world
+  cli webui agent enable openclaw
+  check 'unsupported agents are refused' rc_fails
+  check 'lists the supported one' out_has 'supported: hermes'
+  cli webui agent enable
+  check 'a name is required' rc_fails
+  cli webui agent frobnicate
+  check 'unknown agent verb fails' rc_fails
+  check 'nothing started' gateway_starts 0
+}
+
+case_agent_install_flag_validated_early() {
+  cli --model test/model --with-webui-agent openclaw
+  check 'an unsupported agent fails' rc_fails
+  check 'names the supported agent' out_has 'supported: hermes'
+  check 'fails before prerequisite setup' out_lacks 'Checking Docker'
+  cli_without HARNESS_WEBUI_ADMIN_PASSWORD --model test/model --with-webui-agent hermes
+  check 'the flag implies --with-webui and needs its credentials' out_has 'Missing: HARNESS_WEBUI_ADMIN_PASSWORD'
+  HARNESS_BIND_HOST=192.168.1.10 cli --model test/model --with-webui-agent hermes
+  check 'a LAN-published UI is refused before any setup' out_has 'HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1'
+  check 'nothing recorded' test ! -e "$STATE/webui-agent"
+}
+
+case_agent_survives_webui_disable_enable() {
+  setup_agent_world
+  cli webui agent enable hermes
+  cli webui disable
+  check 'disable exits 0' rc_is 0
+  check 'the API server is not left running without the UI' gateway_down
+  check 'the agent setting is kept' state_is webui-agent hermes
+  check 'the .env block is kept' henv_has 'API_SERVER_ENABLED=true'
+  : >"$FAKE/docker.log"
+  cli webui enable
+  check 're-enable exits 0' rc_is 0
+  check 'the gateway is started again' gateway_starts 2
+  check 'with both connections' env_arg_has 'OPENAI_API_BASE_URLS=http://agent-harness-install-ir:8000/v1;http://172.30.0.1:8642/v1'
+  check 'no reset: the kept volume already has both' log_lacks 'RESET_CONFIG_ON_START'
+}
+
+case_agent_port_change_restarts_its_gateway() {
+  setup_agent_world
+  cli webui agent enable hermes
+  HARNESS_WEBUI_AGENT_PORT=8650 cli webui agent enable hermes
+  check 'exits 0' rc_is 0
+  check 'the gateway this installer started was restarted' gateway_starts 2
+  check 'the block carries the new port' henv_has 'API_SERVER_PORT=8650'
+  check 'the new URL reached Open WebUI' env_arg_has 'OPENAI_API_BASE_URLS=http://agent-harness-install-ir:8000/v1;http://172.30.0.1:8650/v1'
+}
+
+case_agent_uninstall_cleans_up() {
+  setup_agent_world
+  printf 'FOO=bar\n' >"$HENV"
+  cli webui agent enable hermes
+  RC=0
+  (
+    set -euo pipefail
+    . "$SCRIPT_DIR/scripts/lib/colors.sh"
+    . "$SCRIPT_DIR/scripts/lib/state.sh"
+    . "$SCRIPT_DIR/scripts/lib/webui.sh"
+    . "$SCRIPT_DIR/scripts/lib/webui-agent.sh"
+    webui_agent_teardown
+  ) >"$LOG" 2>&1 || RC=$?
+  check 'teardown exits 0' rc_is 0
+  check 'the gateway is stopped' gateway_down
+  check 'the managed block is removed' henv_lacks 'API_SERVER'
+  check 'other .env lines kept' henv_has 'FOO=bar'
+}
+
 printf 'TAP version 13\n'
 run_case 'enable creates the container with the Router wiring and the supplied credentials' case_enable_creates_container
 run_case 'enable twice leaves the running container alone' case_enable_is_idempotent
@@ -463,6 +711,19 @@ run_case 'a failed container start is cleaned up so the retry records its own em
 run_case 'a failed recreate removes the leftover container, keeps the data and retries' case_failed_recreate_keeps_data_and_retries
 run_case 'unknown verbs and options fail' case_unknown_verb_and_option
 run_case 'the backend network is removed only when nothing is attached' case_remove_network_if_unused
+run_case 'agent enable adds Hermes as a second connection and keeps its key out of argv and state' case_agent_enable_adds_connection
+run_case 'agent enable twice changes nothing' case_agent_enable_is_idempotent
+run_case 'agent disable returns to the Router connection and cleans up what it added' case_agent_disable_restores_router_only
+run_case 'API_SERVER settings the installer did not write are never overwritten' case_agent_foreign_settings_refused
+run_case 'a Hermes gateway the installer did not start is never restarted' case_agent_foreign_gateway_not_restarted
+run_case 'the agent connection is refused while Open WebUI is published beyond loopback' case_agent_remote_publish_guarded
+run_case 'the agent connection is refused in OpenShell mode' case_agent_host_runtime_only
+run_case 'the agent connection needs Hermes installed' case_agent_needs_hermes
+run_case 'the agent connection needs Open WebUI and a supported agent' case_agent_needs_webui_and_known_name
+run_case '--with-webui-agent is validated before any setup' case_agent_install_flag_validated_early
+run_case 'webui disable stops the API server and enable restores it' case_agent_survives_webui_disable_enable
+run_case 'a changed API port restarts the gateway the installer started' case_agent_port_change_restarts_its_gateway
+run_case 'uninstall teardown stops the gateway and removes the .env block' case_agent_uninstall_cleans_up
 
 printf '1..%d\n' "$N"
 exit "$FAILED"

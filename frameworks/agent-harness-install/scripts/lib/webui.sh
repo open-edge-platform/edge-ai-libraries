@@ -11,6 +11,7 @@
 # State (all in the installer state dir, owner-only):
 #   webui-enabled      1 or 0; the installer re-applies Open WebUI on every run while 1
 #   webui-admin-email  the admin account's email (not a secret), for `webui show`
+#   webui-agent        the agent offered as a second connection (see webui-agent.sh), absent when off
 # The admin email, password and session signing key are chosen by the operator
 # (HARNESS_WEBUI_ADMIN_EMAIL, HARNESS_WEBUI_ADMIN_PASSWORD, HARNESS_WEBUI_SECRET_KEY):
 # nothing is defaulted or generated, and the password and key are never written to disk.
@@ -36,6 +37,13 @@ W_RESET_CONFIG=""
 W_DELETE_DATA=""
 W_OWNER=absent
 W_NEW_VOLUME=""
+# Set by webui-agent.sh: the agent connection's URL/host/key for this run, and whether the
+# requested agent differs from what was recorded.
+W_AGENT_URL=""
+W_AGENT_HOST=""
+W_AGENT_KEY=""
+W_AGENT_CHANGED=""
+W_OPENAI_API_KEYS=""
 
 webui_state_file() {
   printf '%s/%s' "$(harness_state_root)" "$1"
@@ -172,6 +180,7 @@ webui_run_container() {
   shift 2
   # Secrets are passed by name from the prefix assignments, so they stay out of argv.
   if ! out="$(WEBUI_SECRET_KEY="$HARNESS_WEBUI_SECRET_KEY" WEBUI_ADMIN_PASSWORD="$HARNESS_WEBUI_ADMIN_PASSWORD" \
+    OPENAI_API_KEYS="$W_OPENAI_API_KEYS" \
     docker run -d --name "$HARNESS_WEBUI_CONTAINER" --restart unless-stopped \
     --network "$HARNESS_BACKEND_NETWORK" \
     -p "${bind_host}:${HARNESS_WEBUI_PORT}:8080" \
@@ -221,16 +230,29 @@ Rename or remove it, or set HARNESS_WEBUI_CONTAINER to another name."
     error "A volume named ${HARNESS_WEBUI_VOLUME} exists but was not created by this installer, so it is not used.
 Set HARNESS_WEBUI_VOLUME to another name."
   fi
+  # Open WebUI keeps the connections it stored on first start, so adding or removing the agent needs a reset.
+  if [[ -n "$W_AGENT_CHANGED" && "$W_OWNER" == owned ]]; then
+    W_RESET_CONFIG=1
+    info "Resetting Open WebUI's stored connection settings so the agent change takes effect (chats and accounts are kept)."
+  fi
   ensure_backend_network
   webui_join_router_to_network
+  W_AGENT_URL="" W_AGENT_HOST="" W_OPENAI_API_KEYS=""
+  if webui_agent_enabled; then webui_agent_prepare; fi
 
   info "Configuring Open WebUI on port ${HARNESS_WEBUI_PORT}…"
   ir_url="http://${HARNESS_IR_CONTAINER}:8000/v1"
 
   # The credentials stay out of the hash: Open WebUI reads them only on the first
   # start of a fresh volume, so changing them never recreates a running container.
-  env_args=(
-    -e "OPENAI_API_BASE_URL=${ir_url}" -e "OPENAI_API_KEY=not-needed"
+  if [[ -n "$W_AGENT_URL" ]]; then
+    # The agent's key is passed by name, so it stays out of argv and the hash.
+    W_OPENAI_API_KEYS="not-needed;${W_AGENT_KEY}"
+    env_args=(-e "OPENAI_API_BASE_URLS=${ir_url};${W_AGENT_URL}" -e OPENAI_API_KEYS)
+  else
+    env_args=(-e "OPENAI_API_BASE_URL=${ir_url}" -e "OPENAI_API_KEY=not-needed")
+  fi
+  env_args+=(
     -e ENABLE_OLLAMA_API=false -e ENABLE_SIGNUP=false
     -e WEBUI_SECRET_KEY -e WEBUI_ADMIN_PASSWORD
   )
@@ -247,6 +269,7 @@ Set HARNESS_WEBUI_VOLUME to another name."
   no_proxy_combined="${NO_PROXY:-}"
   no_proxy_combined="${no_proxy_combined:+${no_proxy_combined},}${no_proxy:-}"
   no_proxy_combined="${no_proxy_combined:+${no_proxy_combined},}${HARNESS_IR_CONTAINER}"
+  no_proxy_combined="${no_proxy_combined}${W_AGENT_HOST:+,${W_AGENT_HOST}}"
   proxy_args+=(-e "NO_PROXY=${no_proxy_combined}" -e "no_proxy=${no_proxy_combined}")
 
   config_hash="$(webui_config_hash "$HARNESS_WEBUI_IMAGE" "$bind_host" "$HARNESS_WEBUI_PORT" \
@@ -376,6 +399,9 @@ webui_print_access() {
   printf '  URL:       %s\n' "$url"
   printf '  Admin:     %s\n' "${email:-not recorded (the account in the kept data volume was created earlier)}"
   printf '  Password:  the HARNESS_WEBUI_ADMIN_PASSWORD you set before deploying\n'
+  if webui_agent_enabled; then
+    printf '  Agent:     choose the "hermes-agent" model to use Hermes with its tools and skills (they run on this host)\n'
+  fi
   printf '\n'
 }
 
@@ -400,6 +426,7 @@ webui_status_line() {
   else
     warn "Open WebUI is enabled but its container is not running (${HARNESS_WEBUI_CONTAINER}); re-run ./install.sh webui enable"
   fi
+  webui_agent_status_line
 }
 
 webui_show() {
@@ -431,6 +458,7 @@ run_webui_command() {
   shift
   case "$verb" in
     enable | disable | show) ;;
+    agent) run_webui_agent_command "$@"; return 0 ;;
     *) usage; error "Unknown webui verb: ${verb}" ;;
   esac
   webui_parse_args "$verb" "$@"
@@ -446,6 +474,8 @@ run_webui_command() {
       webui_print_access ;;
     disable)
       webui_remove
+      # Nothing needs the agent's API server while the UI is off; enable starts it again.
+      webui_agent_stop_gateway
       webui_record_enabled 0
       if [[ -n "$W_DELETE_DATA" ]]; then webui_remove_data; fi
       ok "Open WebUI disabled" ;;

@@ -36,6 +36,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "${SCRIPT_DIR}/scripts/lib/openshell.sh"
 # shellcheck source=scripts/lib/webui.sh
 . "${SCRIPT_DIR}/scripts/lib/webui.sh"
+# shellcheck source=scripts/lib/webui-agent.sh
+. "${SCRIPT_DIR}/scripts/lib/webui-agent.sh"
 
 ASSUME_YES=""
 DELETE_MODELS=1
@@ -211,6 +213,8 @@ main() {
   openshell_remove_owned_runtime
   # Before the Router and the network: it is attached to the same network.
   webui_remove
+  # The gateway's API server (with its key) must not outlive the deployment.
+  webui_agent_teardown
   if [[ -z "$KEEP_WEBUI_DATA" ]]; then webui_remove_data; fi
   info "Removing Inference Router…"
   remove_deployment_container "$HARNESS_IR_CONTAINER"

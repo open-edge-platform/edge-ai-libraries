@@ -93,6 +93,54 @@ the password in Open WebUI itself. To start over with new credentials, run
 `./install.sh webui disable --delete-data` (it also clears the recorded email),
 export the new values and enable it again.
 
+## Use the Hermes agent from Open WebUI
+
+By default Open WebUI chats with the model through the Router. You can also offer
+Hermes as a second connection, so a chat can use Hermes's tools, skills and MCP
+servers. The Router connection stays; the extra model is called `hermes-agent`.
+
+```bash
+./install.sh --model <model> --harness hermes --with-webui-agent hermes   # install with it
+./install.sh webui agent enable hermes                                    # add it to an existing deployment
+./install.sh webui agent disable                                          # back to the Router only
+```
+
+It is off by default and needs Hermes installed on the host. How it works:
+
+- The installer writes one marked block (`API_SERVER_ENABLED`, `API_SERVER_HOST`,
+  `API_SERVER_PORT`, `API_SERVER_KEY`) into Hermes's `.env`
+  (`~/.hermes/.env`, or `$HERMES_HOME/.env`) and starts `hermes gateway run` in the
+  background. The key is generated once, kept in that file only, and passed to Open
+  WebUI by name. Everything else in `.env` is left alone; if `API_SERVER_*` is already
+  set outside the block, the command stops instead of overwriting it.
+- The API server listens on the private backend network's gateway address
+  (port `8642`, `HARNESS_WEBUI_AGENT_PORT`), which the Open WebUI container reaches
+  and the LAN does not. A host firewall that drops traffic from Docker networks
+  to the host must allow that port.
+- Open WebUI keeps the connections it stored on the first start, so adding or
+  removing the agent resets its stored connection settings once (your chats and
+  accounts are kept; admin-page settings are reset like with `--reset-config`).
+- `webui disable` stops the gateway this installer started and `webui enable`
+  starts it again. The installer only stops a gateway it started itself. If one you
+  started is already answering when the settings change, restart it yourself with
+  `hermes gateway restart`.
+- Hermes must already be pointed at the Router (see the Hermes steps printed by
+  `./install.sh onboard`). Its context window must be at least 64000 tokens: the
+  agent's own prompt is far larger than a plain chat.
+
+Security: every Open WebUI user who can pick `hermes-agent` runs Hermes's tools on this
+host as your user: shell commands, files, MCP servers. Treat the agent connection
+as access to this account.
+
+- It is refused while Open WebUI is published beyond `127.0.0.1`, unless you set
+  `HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1`. Prefer an SSH tunnel.
+- It is refused in `--runtime openshell`: the agent there lives in a sandbox, not on
+  the host.
+- Consider Hermes's sandboxed terminal: `hermes config set terminal.backend docker`.
+- `./uninstall.sh` stops the gateway and removes the `.env` block.
+
+Only Hermes is supported for now.
+
 ## What is configured
 
 | Setting | Value |
@@ -126,6 +174,8 @@ by name.
 | `HARNESS_WEBUI_CONTAINER` | `agent-harness-install-webui` |
 | `HARNESS_WEBUI_VOLUME` | `agent-harness-install-webui-data` |
 | `HARNESS_WEBUI_BACKGROUND_TASKS` | unset (background generation off) |
+| `HARNESS_WEBUI_AGENT_PORT` | `8642` (Hermes API server, agent connection only) |
+| `HARNESS_WEBUI_AGENT_ALLOW_REMOTE` | unset (agent connection refused when the UI is not on loopback) |
 
 A same-named container or volume that this installer did not create is never
 reused, changed or removed; the command stops and says so.

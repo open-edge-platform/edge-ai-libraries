@@ -91,7 +91,10 @@ chat front end on port 3000. It talks to the Inference Router over the private
 backend network. You supply the admin email, admin password and session signing
 key (`HARNESS_WEBUI_ADMIN_EMAIL`, `HARNESS_WEBUI_ADMIN_PASSWORD`,
 `HARNESS_WEBUI_SECRET_KEY`) before deploying; none is defaulted or generated, and
-the installer stops when one is missing. See
+the installer stops when one is missing. With `--with-webui-agent hermes` (or
+`./install.sh webui agent enable hermes`) Hermes is offered as a second connection
+so chats can use its tools and skills; that runs commands on the host for every
+Open WebUI user, so it is off by default. See
 [Open WebUI](./docs/user-guide/open-webui.md).
 
 ## Documentation
@@ -132,7 +135,8 @@ the installer stops when one is missing. See
 │       ├── agents.sh               # Agent Harness Installer's agent catalog: openclaw / deepagents-code (dcode) / hermes
 │       ├── harness-mcp.sh          # registers an arbitrary MCP endpoint URL with an agent (Hermes and OpenClaw built in; others via HARNESS_MCP_REGISTER_CMD)
 │       ├── metrics.sh              # observability commands for Router and Hermes telemetry
-│       └── webui.sh                # optional Open WebUI chat front end (--with-webui, webui enable|disable|show)
+│       ├── webui.sh                # optional Open WebUI chat front end (--with-webui, webui enable|disable|show)
+│       └── webui-agent.sh          # optional Hermes agent connection for Open WebUI (--with-webui-agent, webui agent enable|disable)
 ├── docs/
 │   └── user-guide/                 # usage documentation (see Documentation above)
 └── test/
