@@ -212,6 +212,35 @@ class TestNamedPipeline:
         assert response.status_code == 400
         manager.start.assert_not_called()
 
+    def test_inline_template_rendered_from_request(self, client, manager, monkeypatch):
+        monkeypatch.setattr(pipelines_router, "_legacy_config", _legacy_config(
+            {"name": "detect", "pipeline": "videotestsrc ! video/x-raw,width={{ parameters.width }} ! fakesink",
+             "parameters": {"type": "object", "properties": {"width": {"type": "integer", "default": 640}}}},
+        ))
+        manager.start.return_value = INSTANCE_ID
+
+        client.post("/pipelines/user_defined_pipelines/detect", json={})
+        assert manager.start.call_args.args[0] == "videotestsrc ! video/x-raw,width=640 ! fakesink"
+
+        client.post("/pipelines/user_defined_pipelines/detect", json={"parameters": {"width": 1280}})
+        assert manager.start.call_args.args[0] == "videotestsrc ! video/x-raw,width=1280 ! fakesink"
+
+    @pytest.mark.parametrize("pipeline, body", [
+        ("videotestsrc ! video/x-raw,width={{ parameters.width }} ! fakesink", {}),
+        ("videotestsrc ! gvadetect model={models[x][y][network]} ! fakesink", {}),
+        ("videotestsrc ! video/x-raw,width={{ parameters.width }} ! fakesink",
+         {"parameters": {"width": "1 ! filesink location=/tmp/x"}}),
+    ])
+    def test_unresolvable_template_returns_400(self, client, manager, monkeypatch, pipeline, body):
+        monkeypatch.setattr(pipelines_router, "_legacy_config", _legacy_config(
+            {"name": "detect", "pipeline": pipeline},
+        ))
+
+        response = client.post("/pipelines/user_defined_pipelines/detect", json=body)
+
+        assert response.status_code == 400
+        manager.start.assert_not_called()
+
 
 class TestAutostart:
 
