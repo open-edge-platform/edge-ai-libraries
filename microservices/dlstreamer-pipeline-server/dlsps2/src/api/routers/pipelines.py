@@ -18,7 +18,7 @@ from api.schema import (
     StopPipelineResponse,
 )
 from config.compat import apply_destination, apply_source
-from config.converter import build_pipeline_string
+from config.converter import build_pipeline_string, check_no_placeholders
 from config.models import LegacyConfig
 from config.path_validator import (
     restrict_file_destination_permissions,
@@ -89,9 +89,14 @@ def start_named_pipeline(
         raise ValueError(err)
     restrict_file_destination_permissions(request.destination, logger=logger)
 
-    pipeline_str = build_pipeline_string(pipeline_cfg, parameters=request.parameters)
+    pipeline_str = build_pipeline_string(
+        pipeline_cfg,
+        parameters=request.parameters,
+        request=request.model_dump(exclude_none=True, by_alias=True),
+    )
     pipeline_str = apply_source(pipeline_str, request.source)
     pipeline_str = apply_destination(pipeline_str, request.destination)
+    check_no_placeholders(pipeline_str)
     instance_id = _get_manager().start(
         pipeline_str,
         name=name,

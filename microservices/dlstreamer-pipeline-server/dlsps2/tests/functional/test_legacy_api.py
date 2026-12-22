@@ -3,7 +3,9 @@
 """Legacy named-pipeline API: GET /pipelines and POST /pipelines/{name}/{version}.
 
 Needs tests/functional/config/config.json as the server's config.json (docker/docker-compose.test.yml mounts it).
-It holds the pallet_defect_detection pipeline of configs/default/config.json, limited to about 300 frames.
+It holds the pallet_defect_detection pipeline of configs/default/config.json, limited to about 300 frames,
+plus templated_detection (inline {{ parameters.* }} templates and schema defaults) and legacy_model_alias
+(an unsupported 1.0 {models[...]} placeholder).
 """
 
 import os
@@ -23,16 +25,33 @@ REQUEST = {
     "source": {"uri": VIDEO_URI, "type": "uri"},
     "parameters": {"detection-properties": {"model": MODEL, "device": "CPU"}},
 }
+TEMPLATED = "templated_detection"
+LEGACY_ALIAS = "legacy_model_alias"
+TEMPLATED_REQUEST = {
+    "source": {"uri": VIDEO_URI, "type": "uri"},
+    "parameters": {"model": "pallet_defect_detection"},
+}
 
 
-@pytest.fixture(scope="module", autouse=True)
-def named_pipeline_loaded(client):
-    if not any(p["version"] == VERSION for p in client.get("/pipelines").json()):
-        message = f"{VERSION} is not in the server's config.json; start it with docker/docker-compose.test.yml"
+def _require_versions(client, *versions):
+    loaded = {p["version"] for p in client.get("/pipelines").json()}
+    missing = [v for v in versions if v not in loaded]
+    if missing:
+        message = f"{missing} not in the server's config.json; start it with docker/docker-compose.test.yml"
         # CI sets DLSPS_LEGACY_REQUIRED so a missing config fails the run instead of skipping.
         if os.environ.get("DLSPS_LEGACY_REQUIRED"):
             pytest.fail(message)
         pytest.skip(message)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def named_pipeline_loaded(client):
+    _require_versions(client, VERSION)
+
+
+@pytest.fixture
+def templated_pipelines_loaded(client):
+    _require_versions(client, TEMPLATED, LEGACY_ALIAS)
 
 
 @pytest.fixture
@@ -96,3 +115,53 @@ def test_path_outside_resources_rejected(start_named, body):
     response = start_named(body)
     assert response.status_code == 400
     assert "outside allowed resources directory" in response.json()["detail"]
+
+
+def _run_to_completion(client, start_named, pipeline_status, body):
+    response = start_named(body, version=TEMPLATED)
+    assert response.status_code == 200, response.text
+    instance_id = response.json()["instance_id"]
+    status = wait_for(lambda: pipeline_status(instance_id),
+                      lambda s: s["state"] in ("COMPLETED", "ERROR", "ABORTED"), timeout=120)
+    assert status["state"] == "COMPLETED", status["message"]
+    return status, client.get(f"/pipelines/{instance_id}").json()["launch_command"]
+
+
+@pytest.mark.usefixtures("templated_pipelines_loaded")
+def test_inline_template_uses_schema_defaults(client, start_named, pipeline_status):
+    status, launch = _run_to_completion(client, start_named, pipeline_status, TEMPLATED_REQUEST)
+
+    assert 100 <= status["frame_count"] < VIDEO_FRAMES
+    assert "identity eos-after=100 " in launch
+    assert "video/x-raw,width=640,height=360 " in launch
+    assert f"model={MODEL} " in launch
+    assert "threshold=0.4" in launch
+    assert "device=CPU" in launch  # default {env[DLSPS_TEST_DETECTION_DEVICE]}
+    assert "batch-size" not in launch  # default reads an unset variable, so it is dropped
+    assert "{{" not in launch and "{auto_source}" not in launch
+
+
+@pytest.mark.usefixtures("templated_pipelines_loaded")
+def test_inline_template_request_values_win(client, start_named, pipeline_status):
+    parameters = {"model": "pallet_defect_detection", "max_frames": 50, "width": 320, "height": 240,
+                  "threshold": 0.6}
+    status, launch = _run_to_completion(client, start_named, pipeline_status,
+                                        {**TEMPLATED_REQUEST, "parameters": parameters})
+
+    assert 50 <= status["frame_count"] < 100
+    assert "identity eos-after=50 " in launch
+    assert "video/x-raw,width=320,height=240 " in launch
+    assert "threshold=0.6" in launch and "threshold=0.4" not in launch
+
+
+@pytest.mark.usefixtures("templated_pipelines_loaded")
+@pytest.mark.parametrize("version, parameters, detail", [
+    (TEMPLATED, {}, "model"),
+    (TEMPLATED, {"model": "pallet_defect_detection", "width": "640 ! filesink location=/tmp/x"}, "inline"),
+    (TEMPLATED, {"model": "pallet_defect_detection", "width": [640]}, "inline"),
+    (LEGACY_ALIAS, {}, "placeholder"),
+], ids=["no-value-or-default", "unsafe-string", "non-scalar", "1.0-model-alias"])
+def test_unresolvable_template_rejected(start_named, version, parameters, detail):
+    response = start_named({**TEMPLATED_REQUEST, "parameters": parameters}, version=version)
+    assert response.status_code == 400
+    assert detail in response.json()["detail"]
