@@ -44,7 +44,7 @@ counts must not be added to the outer count as independent top-level results.
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
-| Open WebUI (`webui enable\|disable\|show\|agent`, `--with-webui`, `--with-webui-agent`) | `bash test/webui-test.sh` | 32 |
+| Open WebUI (`webui enable [router\|agent]\|disable\|show`, `--with-webui[=router\|agent]`) | `bash test/webui-test.sh` | 34 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
 The Bash runners execute their registered cases in order; they do not currently
@@ -306,7 +306,7 @@ real sandbox operations.
 
 ## Open WebUI (`webui`)
 
-Source and execution: [webui-test.sh](webui-test.sh), `bash test/webui-test.sh` (32 cases). It emits TAP and runs in the
+Source and execution: [webui-test.sh](webui-test.sh), `bash test/webui-test.sh` (34 cases). It emits TAP and runs in the
 `offline` job of `agent-harness-openshell.yml`, where `tap-summary.mjs` reports it as "Open WebUI".
 It runs the real `./install.sh webui ...` entry point as a subprocess against stateful fake `docker`,
 `curl`, `hermes`, `ss` and `flock` executables and a temporary HOME, so nothing touches the host. It checks the
@@ -330,10 +330,11 @@ reaches the Router, which needs a live deployment.
 | Failed container start | The leftover container and the empty volume created for it are removed, so the retry creates a fresh volume and records its own email. |
 | Failed recreate | A replacement that cannot start leaves no container behind but keeps the data volume and recorded email; the retry creates the container again. |
 | Backend network cleanup | Remove the network only once nothing is attached. |
-| Agent connection: enable | `webui agent enable hermes` writes the managed `API_SERVER_*` block (owner-only, other `.env` lines kept, 64-character generated key), starts the gateway (without the deployment lock held), recreates Open WebUI with both connections and one stored-settings reset, adds the gateway address to `NO_PROXY`, and keeps the key out of argv, the output and the state directory. |
-| Agent connection: idempotence and disable | A second `enable` changes nothing (no recreate, no second gateway, same key); `disable` removes the block, stops the gateway it started, returns to the Router-only connection with one reset, and is a no-op when already off. |
+| Agent connection: enable | `webui enable agent` writes the managed `API_SERVER_*` block (owner-only, other `.env` lines kept, 64-character generated key), starts the gateway (without the deployment lock held), recreates Open WebUI with both connections and one stored-settings reset, adds the gateway address to `NO_PROXY`, and keeps the key out of argv, the output and the state directory. A bare `webui enable` means the same. |
+| Agent connection: idempotence and router mode | A second `enable agent` changes nothing (no recreate, no second gateway, same key); `enable router` removes the block, stops the gateway it started, returns to the Router-only connection with one reset, and a second `enable router` changes nothing. |
 | Agent connection: foreign settings | `API_SERVER_*` set outside the managed block is never overwritten, and a gateway the installer did not start is never restarted. |
-| Agent connection: guards | Refused while Open WebUI is published beyond loopback (unless `HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1`), in OpenShell mode, without Hermes, without Open WebUI enabled, and for unsupported agents; `--with-webui-agent` is validated before any prerequisite setup. |
+| Agent connection: retry | A retry after a failed `enable agent` still resets Open WebUI's stored connections once, because the applied connection is recorded only after a successful start. |
+| Agent connection: guards | Agent mode is refused while Open WebUI is published beyond loopback (unless `HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1`), in OpenShell mode (both name `--with-webui=router`) and without Hermes; an unknown mode, the removed `webui agent` verb and `--with-webui-agent` fail; `--with-webui` is validated before any prerequisite setup. |
 | Agent connection: lifecycle | `webui disable` stops the API server and keeps the setting, `enable` starts it again without a reset; a changed API port restarts the gateway the installer started; the uninstall teardown stops it and removes the block. |
 
 ## Telemetry (`observability`)

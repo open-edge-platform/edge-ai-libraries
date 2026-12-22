@@ -50,7 +50,7 @@ TOTAL_STEPS=3
 NON_INTERACTIVE="${NON_INTERACTIVE:-}"
 SKIP_GPU_CHECK="${SKIP_GPU_CHECK:-}"
 HARNESS_WITH_WEBUI=""
-HARNESS_WITH_WEBUI_AGENT=""
+HARNESS_WITH_WEBUI_MODE=""
 
 usage() {
   cat <<EOF
@@ -64,7 +64,6 @@ usage() {
     ./install.sh skill <install|list|remove> [path|name]  Manage Hermes skills
     ./install.sh observability <enable|disable|show> [options]  Manage telemetry for the harness and the Inference Router
     ./install.sh webui <enable|disable|show> [options]  Manage the optional Open WebUI chat front end
-    ./install.sh webui agent <enable hermes|disable>     Offer the Hermes agent in Open WebUI as a second connection
     ./install.sh status                          Show agent-harness-install/OVMS/agent health
     ./install.sh onboard                         Re-run onboarding only
     ./install.sh inference --model <model>        Provision shared inference without installing an agent
@@ -93,20 +92,21 @@ usage() {
     --model-type <type>                Model type, e.g. llm (model-download exporter; hls needs 3d-pose|rppg|ai-ecg)
     --model-precision <int4|int8|fp16|fp32>  Weight precision (default: int8; model-download, docker-pull and export-model-py exporters)
     --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: CPU)
-    --with-webui                       Also run Open WebUI (chat UI on the Inference Router); stays enabled on later runs.
+    --with-webui[=router|agent]        Also run Open WebUI (chat UI); stays enabled on later runs. Bare --with-webui means agent.
+                                       agent   the Inference Router plus Hermes (model "hermes-agent": its tools, skills and MCP
+                                               servers). Hermes runs commands on this host for every Open WebUI user; host runtime
+                                               only, and Open WebUI must stay on 127.0.0.1
+                                       router  the Inference Router only (any runtime or bind address)
                                        Needs HARNESS_WEBUI_ADMIN_EMAIL, HARNESS_WEBUI_ADMIN_PASSWORD and HARNESS_WEBUI_SECRET_KEY
                                        (below); there are no defaults and none is generated
-    --with-webui-agent <hermes>        Implies --with-webui and also offers Hermes in Open WebUI (model "hermes-agent": its tools,
-                                       skills and MCP servers). Hermes runs commands on this host for every Open WebUI user; host
-                                       runtime only, and Open WebUI must stay on 127.0.0.1
     --help, -h                        Show this help message and exit
 
   Open WebUI options (./install.sh webui ...):
-    enable --reset-config              Start Open WebUI once with its stored connection settings reset to the installer's
+    enable [router|agent] [--reset-config]  Start Open WebUI (default: agent, i.e. Router + Hermes; router = Router only).
+                                       Switching modes resets Open WebUI's stored connection settings once (chats and accounts
+                                       are kept); --reset-config does that on demand. Agent mode needs Hermes installed;
+                                       router mode stops the gateway this installer started and cleans Hermes's .env
     disable --delete-data              Also delete Open WebUI's chat history and settings (default: kept)
-    agent enable hermes                Add the Hermes API server as a second connection (resets Open WebUI's stored connection
-                                       settings once; chats and accounts are kept). Hermes must be installed.
-    agent disable                      Remove it again, stop the gateway this installer started and clean Hermes's .env
     show                               Print the URL and the admin email
     The admin account is created on the first start of a fresh data volume from the credentials you export before
     deploying (see Environment); sign-up is disabled. The password and key are never stored by the installer.
@@ -503,10 +503,14 @@ main() {
     case "$1" in
       --non-interactive) NON_INTERACTIVE=1 ;;
       --skip-gpu-check) SKIP_GPU_CHECK=1 ;;
-      --with-webui) HARNESS_WITH_WEBUI=1 ;;
-      --with-webui-agent)
-        [[ -n "${2:-}" ]] || { usage; error "--with-webui-agent requires an agent name (hermes)."; }
-        HARNESS_WITH_WEBUI_AGENT="$2"; HARNESS_WITH_WEBUI=1; shift ;;
+      --with-webui | --with-webui=*)
+        HARNESS_WITH_WEBUI=1
+        HARNESS_WITH_WEBUI_MODE="${1#--with-webui}"
+        HARNESS_WITH_WEBUI_MODE="${HARNESS_WITH_WEBUI_MODE#=}"
+        case "$HARNESS_WITH_WEBUI_MODE" in
+          "" | router | agent) ;;
+          *) usage; error "--with-webui expects router or agent (got '${HARNESS_WITH_WEBUI_MODE}')." ;;
+        esac ;;
       --harness)
         [[ -n "${2:-}" ]] || { usage; error "--harness requires a value (openclaw|deepagents-code|hermes)."; }
         HARNESS_AGENT="$2"; shift ;;
@@ -564,11 +568,7 @@ main() {
       if [[ -n "$HARNESS_WITH_WEBUI" ]]; then
         webui_validate_settings
         webui_require_credentials
-      fi
-      if [[ -n "$HARNESS_WITH_WEBUI_AGENT" ]]; then
-        webui_agent_validate_name "$HARNESS_WITH_WEBUI_AGENT"
-        webui_agent_validate_settings
-        webui_agent_check_exposure
+        webui_check_mode "${HARNESS_WITH_WEBUI_MODE:-agent}"
       fi
       prepare_installer_prerequisites ;;
   esac
@@ -663,10 +663,10 @@ run_installer_command() {
   # Recorded before provisioning so the Router is created on the network Open WebUI uses.
   if [[ -n "${HARNESS_WITH_WEBUI:-}" ]]; then
     webui_validate_settings
+    # Again: an interactive runtime choice was not known to the early check.
+    webui_check_mode "${HARNESS_WITH_WEBUI_MODE:-agent}"
     webui_record_enabled 1
-  fi
-  if [[ -n "${HARNESS_WITH_WEBUI_AGENT:-}" ]]; then
-    webui_agent_record "$HARNESS_WITH_WEBUI_AGENT"
+    webui_record_mode "${HARNESS_WITH_WEBUI_MODE:-agent}"
   fi
 
   if [[ "${HARNESS_RUNTIME:-host}" == openshell ]]; then

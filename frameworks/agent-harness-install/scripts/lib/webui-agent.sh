@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # W_AGENT_* are read by webui.sh
-# Optional agent connection for Open WebUI (`--with-webui-agent hermes`,
-# `./install.sh webui agent <enable|disable>`).
+# Agent mode for Open WebUI (`--with-webui[=agent]`, `./install.sh webui enable [agent]`).
 #
 # Open WebUI keeps its Router connection and gains a second one: the Hermes API server
 # (OpenAI-compatible, model "hermes-agent"), so chats can use Hermes's tools, skills and MCP
@@ -21,8 +20,10 @@
 HARNESS_WEBUI_AGENT_PORT="${HARNESS_WEBUI_AGENT_PORT:-8642}"
 # Set to 1 to allow the agent connection while Open WebUI is published beyond loopback.
 HARNESS_WEBUI_AGENT_ALLOW_REMOTE="${HARNESS_WEBUI_AGENT_ALLOW_REMOTE:-}"
-WEBUI_AGENT_BLOCK_BEGIN="# >>> agent-harness-install: Open WebUI agent connection (managed; removed by 'webui agent disable')"
+WEBUI_AGENT_BLOCK_BEGIN="# >>> agent-harness-install: Open WebUI agent connection (managed; removed by 'webui enable router')"
 WEBUI_AGENT_BLOCK_END="# <<< agent-harness-install"
+# The only agent Open WebUI can offer.
+WEBUI_AGENT_NAME=hermes
 # Set by webui_agent_configure_env: the block was written or changed in this run.
 W_AGENT_ENV_CHANGED=""
 
@@ -34,16 +35,13 @@ webui_agent_enabled() {
   [[ -n "$(webui_agent_name)" ]]
 }
 
-webui_agent_validate_name() {
-  [[ "$1" == hermes ]] || error "Unsupported agent '${1}' for Open WebUI (supported: hermes)."
-}
-
 webui_agent_validate_settings() {
   if [[ ! "$HARNESS_WEBUI_AGENT_PORT" =~ ^[0-9]+$ ]] || (( HARNESS_WEBUI_AGENT_PORT < 1 || HARNESS_WEBUI_AGENT_PORT > 65535 )); then
     error "HARNESS_WEBUI_AGENT_PORT must be between 1 and 65535 (got '${HARNESS_WEBUI_AGENT_PORT}')."
   fi
   [[ "${HARNESS_RUNTIME:-host}" != openshell ]] \
-    || error "The Open WebUI agent connection supports the host runtime only (Hermes must run on this host, not in an OpenShell sandbox)."
+    || error "The Open WebUI agent mode supports the host runtime only (Hermes must run on this host, not in an OpenShell sandbox).
+Use the Router-only mode: --with-webui=router (or ./install.sh webui enable router)."
 }
 
 # webui_agent_record <name|""> -- records the requested agent and flags a change.
@@ -65,7 +63,7 @@ webui_agent_check_exposure() {
   if [[ "$bind_host" != 127.0.0.1 && "$HARNESS_WEBUI_AGENT_ALLOW_REMOTE" != 1 ]]; then
     error "The agent connection lets every Open WebUI user run Hermes's tools (including commands on this host),
 but Open WebUI is published on ${bind_host}. Keep it on 127.0.0.1 and use an SSH tunnel,
-or set HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1 to accept that exposure."
+set HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1 to accept that exposure, or use the Router-only mode (router)."
   fi
 }
 
@@ -282,13 +280,13 @@ Restart it so it reads the new API server settings ('hermes gateway restart'), t
 # W_AGENT_URL, W_AGENT_HOST and W_AGENT_KEY.
 webui_agent_prepare() {
   local ip
-  webui_agent_validate_name "$(webui_agent_name)"
   webui_agent_validate_settings
   webui_agent_check_exposure
   command_exists ss || error "ss (iproute2) is required to manage the Hermes gateway."
   command_exists curl || error "curl is required to check the Hermes API server."
   webui_agent_hermes_bin >/dev/null \
-    || error "Hermes is not installed, so Open WebUI cannot offer it. Install it first: ./install.sh --harness hermes ..."
+    || error "Hermes is not installed, so Open WebUI cannot offer it. Install it first: ./install.sh --harness hermes ...
+or use the Router-only mode: --with-webui=router (or ./install.sh webui enable router)."
   ip="$(webui_agent_bind_ip)" || exit 1
   webui_agent_configure_env "$ip"
   if [[ -n "$W_AGENT_CHANGED$W_AGENT_ENV_CHANGED" ]]; then
@@ -318,41 +316,7 @@ webui_agent_status_line() {
   elif webui_agent_healthy "$ip"; then
     ok "Open WebUI agent connection: $(webui_agent_name) API server on ${ip}:${HARNESS_WEBUI_AGENT_PORT}"
   else
-    warn "Open WebUI agent connection: the $(webui_agent_name) API server is not answering on ${ip}:${HARNESS_WEBUI_AGENT_PORT}; re-run ./install.sh webui enable"
+    warn "Open WebUI agent connection: the $(webui_agent_name) API server is not answering on ${ip}:${HARNESS_WEBUI_AGENT_PORT}; re-run ./install.sh webui enable agent"
   fi
 }
 
-# ./install.sh webui agent <enable <name>|disable>
-run_webui_agent_command() {
-  local sub="${1:-}" name="${2:-}"
-  case "$sub" in
-    enable)
-      [[ -n "$name" && $# -eq 2 ]] || { usage; error "Usage: webui agent enable <name> (supported: hermes)."; }
-      webui_agent_validate_name "$name"
-      webui_is_enabled \
-        || error "Open WebUI is not enabled. Enable it first with ./install.sh webui enable, or use ./install.sh --with-webui-agent ${name} ..."
-      webui_validate_settings
-      webui_agent_validate_settings
-      webui_require_credentials
-      webui_agent_record "$name"
-      webui_ensure
-      webui_print_access ;;
-    disable)
-      [[ $# -eq 1 ]] || { usage; error "Usage: webui agent disable"; }
-      if ! webui_agent_enabled; then
-        info "The Open WebUI agent connection is not enabled."
-        return 0
-      fi
-      if webui_is_enabled; then
-        webui_validate_settings
-        webui_require_credentials
-        webui_agent_record ""
-        webui_ensure
-      else
-        webui_agent_record ""
-      fi
-      webui_agent_teardown
-      ok "Open WebUI agent connection removed" ;;
-    *) usage; error "Unknown webui agent verb: '${sub}' (expected enable <name> or disable)." ;;
-  esac
-}

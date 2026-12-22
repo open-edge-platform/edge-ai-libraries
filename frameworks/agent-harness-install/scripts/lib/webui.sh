@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
-# Optional Open WebUI chat front end (`--with-webui`, `./install.sh webui <enable|disable|show>`).
+# Optional Open WebUI chat front end (`--with-webui[=router|agent]`, `./install.sh webui <enable|disable|show>`).
 #
 # One container on the private backend network, talking to the Inference Router
 # by container name (http://<router>:8000/v1) like the agents do, so every model
@@ -12,6 +12,7 @@
 #   webui-enabled      1 or 0; the installer re-applies Open WebUI on every run while 1
 #   webui-admin-email  the admin account's email (not a secret), for `webui show`
 #   webui-agent        the agent offered as a second connection (see webui-agent.sh), absent when off
+#   webui-agent-applied  hash of the agent connection Open WebUI last started with (not a secret)
 # The admin email, password and session signing key are chosen by the operator
 # (HARNESS_WEBUI_ADMIN_EMAIL, HARNESS_WEBUI_ADMIN_PASSWORD, HARNESS_WEBUI_SECRET_KEY):
 # nothing is defaulted or generated, and the password and key are never written to disk.
@@ -210,7 +211,7 @@ webui_run_container() {
 # webui_ensure -- idempotent: reuses the running container when its settings are
 # unchanged, otherwise recreates it (the data volume is kept either way).
 webui_ensure() {
-  local bind_host ir_url config_hash current no_proxy_combined
+  local bind_host ir_url config_hash current no_proxy_combined volume_owned="" agent_applied applied_prev
   local -a proxy_args=() env_args=() credential_args=()
   command_exists docker || error "Docker is required to run Open WebUI."
   webui_validate_settings
@@ -230,11 +231,7 @@ Rename or remove it, or set HARNESS_WEBUI_CONTAINER to another name."
     error "A volume named ${HARNESS_WEBUI_VOLUME} exists but was not created by this installer, so it is not used.
 Set HARNESS_WEBUI_VOLUME to another name."
   fi
-  # Open WebUI keeps the connections it stored on first start, so adding or removing the agent needs a reset.
-  if [[ -n "$W_AGENT_CHANGED" && "$W_OWNER" == owned ]]; then
-    W_RESET_CONFIG=1
-    info "Resetting Open WebUI's stored connection settings so the agent change takes effect (chats and accounts are kept)."
-  fi
+  if [[ "$W_OWNER" == owned ]]; then volume_owned=1; fi
   ensure_backend_network
   webui_join_router_to_network
   W_AGENT_URL="" W_AGENT_HOST="" W_OPENAI_API_KEYS=""
@@ -263,6 +260,18 @@ Set HARNESS_WEBUI_VOLUME to another name."
       -e ENABLE_FOLLOW_UP_GENERATION=false -e ENABLE_AUTOCOMPLETE_GENERATION=false
       -e ENABLE_RETRIEVAL_QUERY_GENERATION=false
     )
+  fi
+  # Open WebUI keeps the connections it stored on first start. The applied agent connection is
+  # recorded only after a successful start, so a failed attempt is reset again on the retry.
+  agent_applied=none
+  if [[ -n "$W_AGENT_URL" ]]; then
+    agent_applied="$(webui_config_hash "${W_AGENT_URL};${W_AGENT_KEY}")" \
+      || error "Could not compute the agent connection hash."
+  fi
+  applied_prev="$(webui_read_state webui-agent-applied)"
+  if [[ -n "$volume_owned" && -z "$W_RESET_CONFIG" && "${applied_prev:-none}" != "$agent_applied" ]]; then
+    W_RESET_CONFIG=1
+    info "Resetting Open WebUI's stored connection settings so the agent change takes effect (chats and accounts are kept)."
   fi
   docker_proxy_env_args_into proxy_args
   # The Router is reached by container name, so it must bypass a corporate proxy.
@@ -319,7 +328,7 @@ Set HARNESS_WEBUI_VOLUME to another name."
       "${env_args[@]}" "${credential_args[@]}" "${proxy_args[@]}" -e RESET_CONFIG_ON_START=True
     if ! { command_exists curl && webui_wait_ready; }; then
       warn "Open WebUI was not confirmed healthy after the settings reset, so it still carries the
-one-shot reset flag. Re-run ./install.sh webui enable to start it without it."
+one-shot reset flag. Re-run $(webui_enable_command) to start it without it."
       return 0
     fi
     docker rm -f "$HARNESS_WEBUI_CONTAINER" >/dev/null \
@@ -327,8 +336,38 @@ one-shot reset flag. Re-run ./install.sh webui enable to start it without it."
   fi
   webui_run_container "$config_hash" "$bind_host" \
     "${env_args[@]}" "${credential_args[@]}" "${proxy_args[@]}"
+  ensure_state_dir >/dev/null
+  atomic_write_file "$(webui_state_file webui-agent-applied)" "$agent_applied"
+  # Router mode: take down what an earlier agent mode left behind (the gateway and the .env block).
+  if ! webui_agent_enabled; then webui_agent_teardown; fi
   webui_wait_ready || true
   ok "Open WebUI is running on port ${HARNESS_WEBUI_PORT}"
+}
+
+# The command that restarts Open WebUI in the mode that is recorded.
+webui_enable_command() {
+  if webui_agent_enabled; then
+    printf './install.sh webui enable agent'
+  else
+    printf './install.sh webui enable router'
+  fi
+}
+
+# webui_check_mode <router|agent> -- fails early where the mode cannot work.
+webui_check_mode() {
+  case "$1" in
+    agent) webui_agent_validate_settings; webui_agent_check_exposure ;;
+    router) ;;
+    *) usage; error "Unknown Open WebUI mode '${1}' (expected router or agent)." ;;
+  esac
+}
+
+# webui_record_mode <router|agent> -- agent offers Hermes next to the Router; router does not.
+webui_record_mode() {
+  case "$1" in
+    agent) webui_agent_record "$WEBUI_AGENT_NAME" ;;
+    *) webui_agent_record "" ;;
+  esac
 }
 
 # Used by the install flows: a no-op unless Open WebUI was enabled.
@@ -362,7 +401,7 @@ webui_remove_data() {
       docker volume rm "$HARNESS_WEBUI_VOLUME" >/dev/null \
         || error "Could not remove the volume ${HARNESS_WEBUI_VOLUME}."
       # A fresh volume gets a fresh account, so the recorded email goes with the data.
-      rm -f -- "$(webui_state_file webui-admin-email)"
+      rm -f -- "$(webui_state_file webui-admin-email)" "$(webui_state_file webui-agent-applied)"
       ok "Open WebUI data removed" ;;
     foreign)
       warn "Not removing the volume ${HARNESS_WEBUI_VOLUME}: it was not created by this installer." ;;
@@ -424,7 +463,7 @@ webui_status_line() {
       warn "Open WebUI container is running, but its URL could not be resolved (see error above)."
     fi
   else
-    warn "Open WebUI is enabled but its container is not running (${HARNESS_WEBUI_CONTAINER}); re-run ./install.sh webui enable"
+    warn "Open WebUI is enabled but its container is not running (${HARNESS_WEBUI_CONTAINER}); re-run $(webui_enable_command)"
   fi
   webui_agent_status_line
 }
@@ -441,10 +480,11 @@ webui_show() {
 webui_parse_args() {
   local verb="$1"
   shift
-  W_RESET_CONFIG="" W_DELETE_DATA=""
+  W_RESET_CONFIG="" W_DELETE_DATA="" W_MODE=""
   while [[ $# -gt 0 ]]; do
     case "$verb:$1" in
       enable:--reset-config) W_RESET_CONFIG=1 ;;
+      enable:router | enable:agent) W_MODE="$1" ;;
       disable:--delete-data) W_DELETE_DATA=1 ;;
       *) usage; error "Unknown option for 'webui ${verb}': $1" ;;
     esac
@@ -458,7 +498,6 @@ run_webui_command() {
   shift
   case "$verb" in
     enable | disable | show) ;;
-    agent) run_webui_agent_command "$@"; return 0 ;;
     *) usage; error "Unknown webui verb: ${verb}" ;;
   esac
   webui_parse_args "$verb" "$@"
@@ -469,7 +508,9 @@ run_webui_command() {
       # Router recreated with an external upstream must still join the network.
       webui_validate_settings
       webui_require_credentials
+      webui_check_mode "${W_MODE:-agent}"
       webui_record_enabled 1
+      webui_record_mode "${W_MODE:-agent}"
       webui_ensure
       webui_print_access ;;
     disable)

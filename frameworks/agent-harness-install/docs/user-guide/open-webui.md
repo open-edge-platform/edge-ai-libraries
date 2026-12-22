@@ -3,25 +3,31 @@
 Open WebUI is an optional chat front end for the model AHI serves. It is off by
 default. It runs as one Docker container next to the Inference Router and sends
 every request to the Router, the same endpoint the agents use, so Router
-telemetry and routing apply to it as well.
+telemetry and routing apply to it as well. It has two modes:
+
+| Mode | What Open WebUI offers | Where it works |
+|---|---|---|
+| `agent` (default) | The Router model and the Hermes agent (`hermes-agent`) | Host runtime, Open WebUI on `127.0.0.1`, Hermes installed |
+| `router` | The Router model only | Any runtime and bind address |
 
 ## Enable and disable
 
 ```bash
-./install.sh --model <model> --with-webui    # install, plus Open WebUI
-./install.sh webui enable                    # add it to an existing deployment (needs the Router)
-./install.sh webui show                      # URL and admin email
-./install.sh webui disable [--delete-data]   # remove the container; keep or delete the chat data
+./install.sh --model <model> --with-webui[=router|agent]   # install, plus Open WebUI (bare flag = agent)
+./install.sh webui enable [router|agent]                   # add it to an existing deployment (needs the Router)
+./install.sh webui show                                    # URL and admin email
+./install.sh webui disable [--delete-data]                 # remove the container; keep or delete the chat data
 ```
 
-`--with-webui` and `webui enable` record the choice, so every later
+`--with-webui` and `webui enable` record the choice and the mode, so every later
 `./install.sh` run re-applies Open WebUI (and recreates it when a setting below
 changed). `webui disable` records the opposite. Export your
 [credentials](#credentials-you-provide) first.
 
 Open WebUI is published on port `3000` of the same address as the Router
 (loopback unless `HARNESS_BIND_HOST` or the advertised host says otherwise). With
-`--runtime openshell` it must stay on `127.0.0.1`.
+`--runtime openshell` it must stay on `127.0.0.1`, and only `router` mode works
+(`--with-webui=router`).
 
 ## Host and OpenShell modes
 
@@ -73,7 +79,7 @@ Keep them safe:
   `webui enable`, and on a later run that has to recreate the container. An
   unchanged container is reused without them.
 - Keep the same secret key for as long as the deployment lives. To change it, run
-  `./install.sh webui disable`, then `webui enable` with the new value (users
+  `./install.sh webui disable`, then `webui enable [router|agent]` with the new value (users
   must sign in again).
 
 ## Login
@@ -93,19 +99,19 @@ the password in Open WebUI itself. To start over with new credentials, run
 `./install.sh webui disable --delete-data` (it also clears the recorded email),
 export the new values and enable it again.
 
-## Use the Hermes agent from Open WebUI
+## Agent mode: the Hermes agent in Open WebUI
 
-By default Open WebUI chats with the model through the Router. You can also offer
-Hermes as a second connection, so a chat can use Hermes's tools, skills and MCP
-servers. The Router connection stays; the extra model is called `hermes-agent`.
+In `agent` mode (the default) Open WebUI keeps the Router connection and adds Hermes
+as a second one, so a chat can use Hermes's tools, skills and MCP servers. The extra
+model is called `hermes-agent`.
 
 ```bash
-./install.sh --model <model> --harness hermes --with-webui-agent hermes   # install with it
-./install.sh webui agent enable hermes                                    # add it to an existing deployment
-./install.sh webui agent disable                                          # back to the Router only
+./install.sh --model <model> --harness hermes --with-webui    # install with it
+./install.sh webui enable                                     # add it to an existing deployment
+./install.sh webui enable router                              # back to the Router only
 ```
 
-It is off by default and needs Hermes installed on the host. How it works:
+It needs Hermes installed on the host. How it works:
 
 - The installer writes one marked block (`API_SERVER_ENABLED`, `API_SERVER_HOST`,
   `API_SERVER_PORT`, `API_SERVER_KEY`) into Hermes's `.env`
@@ -118,7 +124,7 @@ It is off by default and needs Hermes installed on the host. How it works:
   and the LAN does not. A host firewall that drops traffic from Docker networks
   to the host must allow that port.
 - Open WebUI keeps the connections it stored on the first start, so adding or
-  removing the agent resets its stored connection settings once (your chats and
+  removing the agent (switching mode) resets its stored connection settings once (your chats and
   accounts are kept; admin-page settings are reset like with `--reset-config`).
 - `webui disable` stops the gateway this installer started and `webui enable`
   starts it again. The installer only stops a gateway it started itself. If one you
@@ -133,9 +139,10 @@ host as your user: shell commands, files, MCP servers. Treat the agent connectio
 as access to this account.
 
 - It is refused while Open WebUI is published beyond `127.0.0.1`, unless you set
-  `HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1`. Prefer an SSH tunnel.
+  `HARNESS_WEBUI_AGENT_ALLOW_REMOTE=1`. Prefer an SSH tunnel. Use `router` mode
+  to publish Open WebUI without the agent.
 - It is refused in `--runtime openshell`: the agent there lives in a sandbox, not on
-  the host.
+  the host. Use `--with-webui=router`.
 - Consider Hermes's sandboxed terminal: `hermes config set terminal.backend docker`.
 - `./uninstall.sh` stops the gateway and removes the `.env` block.
 
@@ -153,7 +160,7 @@ Only Hermes is supported for now.
 Open WebUI stores the connection and generation settings in its own database on
 the first start, and the database wins over the environment afterwards. To
 apply the installer's values again (for example after renaming
-`HARNESS_IR_CONTAINER`), run `./install.sh webui enable --reset-config` once:
+`HARNESS_IR_CONTAINER`), run `./install.sh webui enable [router|agent] --reset-config` once:
 the reset runs on one start, then the container is replaced by one without the
 flag, so later restarts keep your admin-page changes.
 Settings changed in the Open WebUI admin pages are otherwise kept.
