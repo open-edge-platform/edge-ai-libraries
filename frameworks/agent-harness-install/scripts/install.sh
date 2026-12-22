@@ -109,7 +109,8 @@ usage() {
     --forward-port <port>              forward only; local port on 127.0.0.1 (default: 18642)
     enable writes a generated key and 127.0.0.1-only settings to Hermes's .env and (re)starts the gateway (host: systemd
     user service via 'hermes gateway install'; sandbox: the sandbox is restarted and supervises the gateway). status shows
-    the state, key prints the API key, forward exposes the sandbox API server on the host until Ctrl-C.
+    the state, key shows where the API key is stored (key --show prints it), forward exposes the sandbox API server on the host
+    until Ctrl-C.
     A sandbox built before this option existed must be recreated.
 
   Environment:

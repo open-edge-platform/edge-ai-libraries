@@ -232,7 +232,8 @@ Hermes/OpenShell hardware and are not covered offline.
 `remove_hermes_api_gateway` and `remove_hermes_package` with stub `hermes` and
 `systemctl` binaries and a throwaway `HOME`: it stops the gateway and removes
 only the unit it started for the Hermes home (also after `disable`), and leaves
-symlinked, foreign or other-home units alone.
+symlinked, foreign or other-home units alone. It also checks that
+`hermes-api key` reads the key only with `--show`.
 
 ## Opt-in prepared-runner gate
 

@@ -177,7 +177,7 @@ generated API key.
 | --- | --- |
 | `./install.sh hermes-api enable [--api-port <port>]` | Turn the server on (default port `8642`). |
 | `./install.sh hermes-api status` | Show the settings and check that the server answers. |
-| `./install.sh hermes-api key` | Print the API key. |
+| `./install.sh hermes-api key` | Show where the API key is stored. Add `--show` to print it. |
 | `./install.sh hermes-api disable` | Turn the server off. |
 | `./install.sh hermes-api forward --runtime openshell [--forward-port <port>]` | Forward the sandbox server to the host (default `127.0.0.1:18642`) until Ctrl-C. |
 
@@ -208,7 +208,7 @@ feature must be recreated with `./install.sh --runtime openshell --harness herme
 | --- | --- |
 | Base URL | `http://127.0.0.1:<port>/v1` |
 | Model | `hermes-agent` |
-| API key | Output of `./install.sh hermes-api key` |
+| API key | Output of `./install.sh hermes-api key --show` |
 
 `GET /health` needs no key. The API gives full Hermes tool access, so it is never
 bound to a LAN interface. For another machine, use an SSH tunnel.

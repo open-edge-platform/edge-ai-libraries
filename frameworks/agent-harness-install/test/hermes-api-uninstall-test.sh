@@ -122,3 +122,17 @@ if (ACTIVE_STATE=active RESTART_FAILS=1 hermes_api_disable_host) >/dev/null 2>&1
   fail "disable: a failed restart was not reported"
 fi
 echo "hermes_api_disable_host: all cases passed"
+
+# 'key' reads the secret only with --show; run_hermes_api_command needs these install.sh helpers.
+ensure_node_on_path() { :; }
+usage() { :; }
+fixture key-hidden no
+run_hermes_api_command key >"$ROOT/key.out" 2>&1
+! grep -q ' key$' "$CALLS" || fail "key: read the key without --show"
+grep -q 'hermes-api.*key\|API key is stored' "$ROOT/key.out" || fail "key: did not say where the key is stored"
+run_hermes_api_command key --show >/dev/null 2>&1
+grep -q 'hermes-api-config.mjs key$' "$CALLS" || fail "key --show: did not read the key"
+if (run_hermes_api_command key --bogus) >/dev/null 2>&1; then
+  fail "key: an unknown option was accepted"
+fi
+echo "hermes_api key: all cases passed"

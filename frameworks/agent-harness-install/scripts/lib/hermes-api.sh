@@ -47,12 +47,25 @@ hermes_api_config() {
   fi
 }
 
+hermes_api_key_location() {
+  if [[ "${HARNESS_RUNTIME:-host}" == openshell ]]; then
+    printf '%s/.env inside sandbox %s' "$HERMES_API_SANDBOX_HOME" "$OPENSHELL_NAME"
+  else
+    printf '%s/.env' "${HERMES_HOME:-$HOME/.hermes}"
+  fi
+}
+
+hermes_api_print_key_location() {
+  info "The API key is stored in $(hermes_api_key_location) (mode 0600); it is not printed by default."
+  info "Print it with: ./install.sh hermes-api key --show"
+}
+
 hermes_api_print_access() {
-  local port="$1" location="${HERMES_HOME:-$HOME/.hermes}/.env"
-  [[ "${HARNESS_RUNTIME:-host}" == openshell ]] && location="${HERMES_API_SANDBOX_HOME}/.env inside sandbox ${OPENSHELL_NAME}"
+  local port="$1" location
+  location="$(hermes_api_key_location)"
   printf '\n'
   info "Endpoint:  http://127.0.0.1:${port}/v1  (model name 'hermes-agent'; GET /health is unauthenticated)"
-  info "API key:   stored in ${location}; print it with './install.sh hermes-api key' (add --runtime openshell for the sandbox)."
+  info "API key:   stored in ${location}; print it with './install.sh hermes-api key --show' (add --runtime openshell for the sandbox)."
   info "The API gives full Hermes tool access: it stays on loopback. Use an SSH tunnel for remote clients."
 }
 
@@ -175,8 +188,15 @@ run_hermes_api_command() {
       ;;
     status) hermes_api_status ;;
     key)
+      [[ -z "${2:-}" || "$2" == --show ]] || { usage; error "Unknown option for hermes-api key: $2"; }
       [[ "${HARNESS_RUNTIME:-host}" != openshell ]] || hermes_api_prepare_openshell
-      hermes_api_config key || error "The Hermes API server is not enabled."
+      hermes_api_config enabled || error "The Hermes API server is not enabled."
+      if [[ "${2:-}" == --show ]]; then
+        warn "The key grants full Hermes tool access; keep it out of logs and shared terminals." >&2
+        hermes_api_config key || error "Could not read the API key."
+      else
+        hermes_api_print_key_location
+      fi
       ;;
     forward) hermes_api_forward ;;
     *) usage; error "Unknown hermes-api verb: ${verb}" ;;
