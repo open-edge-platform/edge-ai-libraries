@@ -49,6 +49,11 @@ To authorize a camera:
 
 ![Camera Authentication](../../_assets/ViPPET-UI-Cameras-Auth-light.png)
 
+The credentials are stored in memory by the `sensor-manager` service, not by ViPPET, so the
+authorization survives a ViPPET restart. It is lost when `sensor-manager` restarts or the camera stops
+answering ONVIF discovery; authorize the camera again in that case. A pipeline that uses a camera
+that is no longer authorized fails to start with a message asking you to authorize it again.
+
 > [!NOTE]
 > If authorization fails, verify that the username and password are correct, and ensure that
 > the clock on the camera is synchronized with the clock on the host machine. Time skew between the

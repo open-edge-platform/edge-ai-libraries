@@ -742,7 +742,8 @@ class Graph:
         Apply connection settings to all rtspsrc nodes in the pipeline.
 
         Settings applied to each rtspsrc node:
-        - user-id / user-pw: credentials looked up from CameraManager by RTSP URL.
+        - user-id / user-pw: credentials of the ONVIF camera profile with this RTSP URL,
+          fetched from sensor-manager through CameraManager (``location`` is left unchanged).
         - latency: set to RTSPSRC_DEFAULT_LATENCY_MS if not already explicitly configured.
 
         If no rtspsrc node is found, the graph is returned unchanged.
@@ -750,10 +751,13 @@ class Graph:
         Returns:
             Modified Graph object with connection settings applied to rtspsrc nodes.
 
+        Raises:
+            ValueError: If the credentials of an authorized camera cannot be obtained.
+
         Note:
             This creates a deep copy of the graph to avoid modifying the original.
         """
-        from managers.camera_manager import CameraManager
+        from managers.camera_manager import CameraManager, CameraServiceError
         # TODO: temporary, to avoid circular import. In the near future, this file will be refactored to not depend on managers at all.
 
         modified_graph = copy.deepcopy(self)
@@ -766,12 +770,14 @@ class Graph:
             if not location:
                 continue
 
-            details = CameraManager().get_network_camera_details_by_rtsp_url(location)
-            if details is not None:
-                if details.username is not None:
-                    node.data["user-id"] = details.username
-                if details.password is not None:
-                    node.data["user-pw"] = details.password
+            try:
+                credentials = CameraManager().get_rtsp_credentials(location)
+            except CameraServiceError as e:
+                raise ValueError(
+                    f"Cannot get credentials for rtspsrc element '{node.id}': {e.detail}"
+                ) from None
+            if credentials is not None:
+                node.data["user-id"], node.data["user-pw"] = credentials
 
             node.data.setdefault("latency", str(RTSPSRC_DEFAULT_LATENCY_MS))
             logger.debug(f"Applied RTSP connection settings to rtspsrc node {node.id}")

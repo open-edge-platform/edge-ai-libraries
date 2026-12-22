@@ -186,8 +186,11 @@ custom models, and computes the `used_by_pipelines` field shown in the UI. Key m
 
 Provides media input sources discovered by the `sensor-manager` microservice: local USB cameras under
 `/dev/video*` and ONVIF network cameras. Caches the camera list for pipeline graph lookups (device path or
-RTSP URL to capture format, encoding and credentials) and keeps ONVIF credentials entered by the user in
-memory only. Key methods: `discover_all_cameras()`, `get_camera_by_id()`, `load_camera_profiles()`,
+RTSP URL to capture format and encoding). ONVIF credentials entered by the user are passed to
+`sensor-manager`, which keeps them in memory while the camera stays discovered; `get_rtsp_credentials()`
+fetches them (`GET /api/v1/sensors/{id}/rtsp-url`) when a pipeline starts, so that they are injected into
+`rtspsrc` as `user-id` / `user-pw` and never cached by ViPPET. Key methods: `discover_all_cameras()`,
+`get_camera_by_id()`, `load_camera_profiles()`, `get_rtsp_credentials()`,
 `get_usb_camera_details_by_device_path()`, `get_network_camera_details_by_rtsp_url()`,
 `get_encoding_for_rtsp_url()`.
 

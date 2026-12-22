@@ -80,7 +80,9 @@ Returns a single sensor. If the sensor is not cached yet, discovery is refreshed
 
 ## POST /sensors/{sensor_id}/profiles
 
-Connects to an ONVIF camera and reads its media profiles.
+Connects to an ONVIF camera and reads its media profiles. On success, the credentials are kept in
+memory for as long as the camera stays discovered (see `GET /sensors/{sensor_id}/rtsp-url`). A
+failed request leaves previously loaded profiles and credentials unchanged.
 
 Request body (`username` and `password` up to 256 characters each):
 
@@ -130,3 +132,29 @@ Response:
 | 404  | Camera not reachable                                                          |
 | 422  | Invalid request body                                                          |
 | 500  | Unexpected ONVIF error                                                        |
+
+## GET /sensors/{sensor_id}/rtsp-url
+
+Returns the RTSP URL of an ONVIF profile with the credentials stored by
+`POST /sensors/{sensor_id}/profiles` embedded as percent-encoded `user:password@`. Any userinfo
+reported by the camera is replaced. The optional `profile` query parameter (up to 256 characters)
+selects a profile by name; the best profile is used when it is omitted.
+
+```json
+{
+  "profile": "MainStream",
+  "rtsp_url": "rtsp://<user>:<password>@192.168.1.100:554/stream1"
+}
+```
+
+The response contains a secret and is sent with `Cache-Control: no-store`. The API has no
+authentication, so do not expose the service to untrusted networks.
+
+| Code | Description                                                         |
+| ---- | ------------------------------------------------------------------- |
+| 200  | Authenticated RTSP URL                                              |
+| 400  | `sensor_id` is not a network camera identifier                      |
+| 404  | Camera not discovered, profile not found or profile has no RTSP URL |
+| 409  | Profiles (and credentials) of the camera were not loaded            |
+| 422  | Invalid `sensor_id` or `profile`                                    |
+| 500  | Unexpected error                                                    |
