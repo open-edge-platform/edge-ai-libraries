@@ -276,10 +276,11 @@ OpenCLMatcher::match(const std::vector<SiftFeature> &query,
       clSetKernelArg(impl_->kernel, 9, sizeof(train_count), &train_count),
       "set train_count");
 
-  constexpr size_t tile = 16;
-  const size_t local = tile;
-  const size_t groups = (static_cast<size_t>(query_count) + tile - 1u) / tile;
-  const size_t global = groups * tile;
+  // WG=16 matches SYCL MatchSiftDataSoAGlobal launch; kernel uses no local mem.
+  constexpr size_t wg = 16;
+  const size_t local = wg;
+  const size_t groups = (static_cast<size_t>(query_count) + wg - 1u) / wg;
+  const size_t global = groups * wg;
   check_opencl(clEnqueueNDRangeKernel(impl_->queue, impl_->kernel, 1, nullptr,
                                       &global, &local, 0, nullptr, nullptr),
                "clEnqueueNDRangeKernel(match)");
