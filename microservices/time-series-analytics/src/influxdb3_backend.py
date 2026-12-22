@@ -165,6 +165,8 @@ class InfluxDB3Backend:
             )
 
         trigger_arguments = {}
+        if is_batch:
+            trigger_arguments["batch_window"] = batch_window
         model_name = plugin_config.get("models")
         if model_name:
             trigger_arguments["model_path"] = str(plugin_root / "models" / model_name)

@@ -118,6 +118,7 @@ class InfluxDB3BackendTests(unittest.TestCase):
             if item.args[0] == "POST" and item.args[1].endswith("processing_engine_trigger")
         )
         self.assertEqual(create_call.kwargs["json"]["trigger_specification"], "every:7m")
+        self.assertEqual(create_call.kwargs["json"]["trigger_arguments"]["batch_window"], "7m")
 
     @patch("influxdb3_backend.requests.request")
     def test_replacing_plugin_removes_previous_trigger_after_enabling_new(self, request):
