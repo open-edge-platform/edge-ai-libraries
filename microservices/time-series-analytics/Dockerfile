@@ -69,7 +69,7 @@ RUN python3 -m venv /opt/tsam-venv && \
     rm -rf /opt/tsam-venv/lib/__pycache__
 ENV PATH="/opt/tsam-venv/bin:${PATH}"
 
-COPY ./src/opcua_alerts.py ./src/influxdb3_backend.py ./src/common_utils.py ./src/main.py /app/
+COPY ./src/opcua_alerts.py ./src/mqtt_alerts.py ./src/influxdb3_backend.py ./src/common_utils.py ./src/main.py /app/
 
 #Copying for Core Pinning
 COPY ./docker/run.sh /app/

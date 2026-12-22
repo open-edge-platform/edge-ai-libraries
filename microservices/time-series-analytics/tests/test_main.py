@@ -376,6 +376,42 @@ def test_receive_alert_send_alert_fails(monkeypatch):
     assert_condition(resp.status_code == 500)
     assert_condition("Failed to send alert" in resp.json()["detail"])
 
+def test_receive_mqtt_alert_success(monkeypatch):
+    main.config["alerts"] = {"mqtt": {"mqtt_broker_host": "broker"}}
+    configure = mock.Mock()
+    publish_alerts = mock.Mock()
+    monkeypatch.setattr(main.MQTT_SEND_ALERT, "configure", configure)
+    monkeypatch.setattr(main.MQTT_SEND_ALERT, "publish_alerts", publish_alerts)
+
+    resp = client.post("/mqtt_alerts", json={"messages": ["alert one", "alert two"]})
+
+    assert_condition(resp.status_code == 200)
+    assert_condition(resp.json()["status"] == "success")
+    configure.assert_called_once_with(main.config["alerts"]["mqtt"])
+    publish_alerts.assert_called_once_with(["alert one", "alert two"])
+
+def test_receive_mqtt_alert_requires_configuration():
+    main.config["alerts"] = {}
+
+    resp = client.post("/mqtt_alerts", json={"messages": ["alert"]})
+
+    assert_condition(resp.status_code == 400)
+    assert_condition("MQTT alerts are not configured" in resp.json()["detail"])
+
+def test_receive_mqtt_alert_reports_publish_failure(monkeypatch):
+    main.config["alerts"] = {"mqtt": {"mqtt_broker_host": "broker"}}
+    monkeypatch.setattr(main.MQTT_SEND_ALERT, "configure", mock.Mock())
+    monkeypatch.setattr(
+        main.MQTT_SEND_ALERT,
+        "publish_alerts",
+        mock.Mock(side_effect=RuntimeError("broker unavailable")),
+    )
+
+    resp = client.post("/mqtt_alerts", json={"messages": ["alert"]})
+
+    assert_condition(resp.status_code == 500)
+    assert_condition("broker unavailable" in resp.json()["detail"])
+
 def test_post_config_applies_and_persists_before_success(monkeypatch):
     monkeypatch.setattr(main, "check_plugin_package", lambda *args: True)
     backend = mock_backend(monkeypatch)

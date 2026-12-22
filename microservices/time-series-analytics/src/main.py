@@ -33,6 +33,7 @@ from starlette.responses import HTMLResponse, JSONResponse
 import uvicorn
 from influxdb3_backend import InfluxDB3Backend, InfluxDB3Error
 from opcua_alerts import OpcuaAlerts
+from mqtt_alerts import MqttAlerts
 from common_utils import exec_command
 
 log_level = os.getenv('LOG_LEVEL', 'INFO').upper()
@@ -70,6 +71,7 @@ MAX_UPLOAD_SIZE = int(os.getenv('PLUGIN_MAX_FILE_SIZE_MB', 100)) * 1024 * 1024  
 
 config = {}
 OPCUA_SEND_ALERT = None
+MQTT_SEND_ALERT = MqttAlerts()
 influxdb3_backend = None
 processing_ready = False
 CONFIG_FILE_PATH = Path(os.getenv("TSAM_CONFIG_FILE", "/var/lib/influxdb3/data/tsam-config.json"))
@@ -102,6 +104,11 @@ class OpcuaAlertsMessage(BaseModel):
     class Config:
         """Pydantic configuration."""
         extra = 'allow'
+
+
+class MqttAlertsMessage(BaseModel):
+    """Batch of messages to publish to the configured MQTT topic."""
+    messages: list[str]
 
 def json_to_line_protocol(data_point: DataPoint):
     """
@@ -195,6 +202,7 @@ def apply_configuration(config_data):
             os.getenv("SAMPLE_APP"),
             previous_config=previous_config,
         )
+        MQTT_SEND_ALERT.configure((config_data.get("alerts") or {}).get("mqtt"))
     except Exception:
         if previous_file is None:
             CONFIG_FILE_PATH.unlink(missing_ok=True)
@@ -220,6 +228,7 @@ def restore_saved_configuration():
             raise ValueError("Persisted configuration must contain a plugin object")
         config.clear()
         config.update(saved_config)
+        MQTT_SEND_ALERT.configure((saved_config.get("alerts") or {}).get("mqtt"))
         restart_influxdb3()
     except Exception:
         logger.exception("Failed to restore persisted InfluxDB 3 configuration")
@@ -331,6 +340,35 @@ async def receive_alert(
             }
         )
     return {"status_code": 200, "status": "success", "message": "Alert received"}
+
+
+@app.post("/mqtt_alerts")
+def receive_mqtt_alert(alert: MqttAlertsMessage):
+    """Publish alert messages through the service's configured MQTT client."""
+    mqtt_config = (config.get("alerts") or {}).get("mqtt")
+    if not mqtt_config:
+        raise HTTPException(
+            status_code=400,
+            detail="MQTT alerts are not configured in the service",
+        )
+
+    try:
+        MQTT_SEND_ALERT.configure(mqtt_config)
+        MQTT_SEND_ALERT.publish_alerts(alert.messages)
+    except Exception as error:
+        logger.exception("Failed to publish MQTT alert")
+        raise HTTPException(status_code=500, detail=f"Failed to publish MQTT alert: {error}") from error
+
+    return {
+        "status_code": 200,
+        "status": "success",
+        "message": f"Published {len(alert.messages)} alert(s)",
+    }
+
+
+@app.on_event("shutdown")
+def close_mqtt_alert_client():
+    MQTT_SEND_ALERT.close()
 
 @app.post("/input")
 async def receive_data(data_point: DataPoint):

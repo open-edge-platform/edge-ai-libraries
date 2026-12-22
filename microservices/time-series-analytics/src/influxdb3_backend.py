@@ -176,14 +176,10 @@ class InfluxDB3Backend:
             trigger_arguments["device"] = "auto" if device_value == "cpu" else device_value
         mqtt_config = (config.get("alerts") or {}).get("mqtt") or {}
         if mqtt_config:
-            trigger_arguments.update({
-                "mqtt_host": str(mqtt_config.get("mqtt_broker_host", "ia-mqtt-broker")),
-                "mqtt_port": str(mqtt_config.get("mqtt_broker_port", 1883)),
-                "mqtt_topic": str(mqtt_config.get("mqtt_topic") or "alerts/wind_turbine"),
-                "mqtt_qos": "1",
-            })
-            if mqtt_config.get("tls_ca"):
-                trigger_arguments["mqtt_tls_ca"] = str(mqtt_config["tls_ca"])
+            trigger_arguments["mqtt_url"] = os.getenv(
+                "INFLUXDB3_MQTT_ALERT_URL",
+                "http://ia-time-series-analytics-microservice:5000/mqtt_alerts",
+            )
         opcua_config = (config.get("alerts") or {}).get("opcua") or {}
         if opcua_config:
             trigger_arguments["opcua_url"] = os.getenv(

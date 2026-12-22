@@ -194,14 +194,13 @@ class InfluxDB3BackendTests(unittest.TestCase):
             create_call.kwargs["json"]["plugin_filename"],
             "wind-turbine-anomaly-detection/plugin",
         )
+        trigger_arguments = create_call.kwargs["json"]["trigger_arguments"]
         self.assertEqual(
-            create_call.kwargs["json"]["trigger_arguments"]["mqtt_tls_ca"],
-            "/run/secrets/ca_certificate.pem",
+            trigger_arguments["mqtt_url"],
+            "http://ia-time-series-analytics-microservice:5000/mqtt_alerts",
         )
-        self.assertEqual(
-            create_call.kwargs["json"]["trigger_arguments"]["mqtt_topic"],
-            "factory/temperature/alerts",
-        )
+        self.assertNotIn("mqtt_tls_ca", trigger_arguments)
+        self.assertNotIn("mqtt_broker_host", trigger_arguments)
 
 
 if __name__ == "__main__":

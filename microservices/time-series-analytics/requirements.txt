@@ -2,6 +2,7 @@ scikit-learn-intelex==2026.3.0
 scikit-learn-intelex-gpu==2026.3.0
 scikit-learn==1.10.0
 asyncua==2.2.0
+paho-mqtt==2.1.0
 fastapi==0.166.0
 uvicorn==0.56.0
 protobuf==7.37.0
