@@ -365,6 +365,7 @@ echo ""
 echo -e "${CYAN}[9] Selector targets${NC}"
 CONFIG_JS="${DOCS_DIR}/oep-sdk-manager-files/config.js"
 INSTALL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/main/tools/oep-sdk-manager/scripts/"
+RELEASE_INSTALL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/tools/oep-sdk-manager/scripts/"
 EXPECTED_INSTALLERS=(
   "metro-gen-ai-sdk.sh"
   "metro-vision-ai-sdk.sh"
@@ -389,14 +390,16 @@ else
     installer="${url##*/}"
     if [[ "${url}" == "${INSTALL_BASE}${installer}" ]] && [[ -f "${REPO_ROOT}/scripts/${installer}" ]]; then
       pass "Installer URL resolves locally: ${installer}"
-    elif [[ "${url}" =~ ^https://raw\.githubusercontent\.com/open-edge-platform/edge-ai-suites/refs/heads/release-2026\.[12]\.0/metro-ai-suite/metro-sdk-manager/scripts/(oep-vision-ai-sdk|oep-gen-ai-sdk|visual-ai-demo-kit|uav-mission-compute-sdk)\.sh$ ]]; then
+    elif [[ "${url}" == "${RELEASE_INSTALL_BASE}${installer}" ]] && [[ -f "${REPO_ROOT}/scripts/${installer}" ]]; then
+      pass "Versioned installer URL uses the 2026.3.0 release path: ${installer}"
+    elif [[ "${url}" =~ ^https://raw\.githubusercontent\.com/open-edge-platform/edge-ai-suites/refs/heads/release-2026\.2\.0/metro-ai-suite/metro-sdk-manager/scripts/(oep-vision-ai-sdk|oep-gen-ai-sdk|visual-ai-demo-kit|uav-mission-compute-sdk)\.sh$ ]]; then
       pass "Versioned installer URL uses its original release path: ${installer}"
     else
-      fail "Installer URL must use a current main installer or an original 2026.1/2026.2 release path: ${url}"
+      fail "Installer URL must use a current main installer or a 2026.2/2026.3.0 release path: ${url}"
     fi
   done < <(grep -oE 'https://raw\.githubusercontent\.com/[^`" ]+\.sh' "${CONFIG_JS}" || true)
-  if [[ "${install_count}" -ne 11 ]]; then
-    fail "Expected 11 selector installer URLs, found ${install_count}"
+  if [[ "${install_count}" -ne 12 ]]; then
+    fail "Expected 12 selector installer URLs, found ${install_count}"
   fi
 
   while IFS= read -r target; do

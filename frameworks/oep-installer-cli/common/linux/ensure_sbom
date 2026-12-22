@@ -2,12 +2,16 @@
 ensure_sbom_format () {
   local key=$1; shift
   case "$key" in
-  pkg-list|apt-pref|yum-repo-conf|kernel-cmdline|module-list|install-cmdline)
+  pkg-list|apt-pref|yum-repo-conf|kernel-cmdline|module-list|install-cmdline|apt-source)
     local IFS=$'|'
     local pkg_str="$*"
-    echo "\"$key\": [\"${pkg_str//'|'/\",\"}\"]"
+    if [[ "$key" = "apt-source" && ${#@} -eq 1 ]]; then
+      echo "\"$key\": \"$*\""
+    else
+      echo "\"$key\": [\"${pkg_str//'|'/\",\"}\"]"
+    fi
     ;;
-  component|repo-name|gpg-key|gpg-key-fingerprint|key-file|apt-source|apt-src-source|apt-list-file|apt-pref-file|apt-repository|yum-repo-file|schema-version|cli-version|cli-url|cli-sha256)
+  component|repo-name|gpg-key|gpg-key-fingerprint|key-file|apt-list-file|apt-source-file|apt-pref-file|apt-repository|yum-repo-file|schema-version|cli-version|cli-url|cli-sha256)
     echo "\"$key\": \"$*\""
     ;;
   *)

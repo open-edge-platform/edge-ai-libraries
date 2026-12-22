@@ -19,7 +19,11 @@ ENV NPM_CONFIG_PREFIX=/home/node/.local
 ENV PATH=/home/node/.local/bin:/usr/local/bin:/usr/bin:/bin
 # Reuse host-mode version pins and installer verification instead of maintaining separate pins.
 RUN bash -euc 'for lib in colors verify state sudo shim nodejs agents; do source /opt/harness/lib/$lib.sh; done; \
-    case "$1" in openclaw) install_openclaw ;; deepagents-code) install_dcode ;; hermes) install_hermes ;; *) error "Unsupported sandbox agent" ;; esac' \
+        if [[ "$1" == deepagents-code ]]; then \
+            printf "langgraph-api==0.19.0\n" >/tmp/harness-dcode-constraints.txt; \
+            export UV_CONSTRAINT=/tmp/harness-dcode-constraints.txt; fi; \
+        case "$1" in openclaw) install_openclaw ;; deepagents-code) install_dcode ;; hermes) install_hermes ;; *) error "Unsupported sandbox agent" ;; esac; \
+        if [[ "$1" == deepagents-code ]]; then rm -f /tmp/harness-dcode-constraints.txt; fi' \
     _ "$HARNESS_AGENT"
 # The default sandbox policy denies registry egress, so OpenClaw's exporter plugin is fetched at build time; agent-start.sh links it into the sandbox home.
 RUN if [ "$HARNESS_AGENT" = openclaw ]; then bash -euc 'for lib in colors verify state sudo shim nodejs agents; do source /opt/harness/lib/$lib.sh; done; \

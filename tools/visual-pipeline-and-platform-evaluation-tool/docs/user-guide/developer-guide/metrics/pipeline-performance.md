@@ -109,6 +109,78 @@ Browser (EventSource) → Redux store → Latency chart components
 1. **UI (browser)** — an `EventSource` connection to `/metrics/stream` dispatches incoming messages to
    the Redux store. The latency chart components render avg / min / max over time.
 
+### Latency in benchmark suites
+
+Benchmark suites do not show a live latency chart. Instead, each test case stores a fixed set of latency
+statistics computed from all `pipeline_latency` samples of its run.
+
+**Enabling.** `BenchmarkManager` (`vippet/managers/benchmark_manager.py`) runs every test case as a performance test
+with `enable_latency_metrics` set from the `BENCHMARK_ENABLE_LATENCY_METRICS` environment variable of the `vippet`
+service (`compose.yml`, default `true`; any value other than `true`, case-insensitive, turns it off). The flag only
+makes the runner read and republish latency samples; whether the server produces them still depends on `DLSPS2_OTEL`
+and `DLSPS2_GST_TRACERS`, as described in [How latency_tracer is activated](#how-latency_tracer-is-activated).
+
+**Collecting.** `TestsManager.test_performance_sync()` is called with `collect_metrics=True`. For the duration of the
+job, `_MetricsSSECollector` (`vippet/managers/tests_manager.py`) subscribes to the metrics-manager SSE stream
+(`/metrics/stream`) and records every event; the result carries them as JSON text in `metrics`. Test cases run
+sequentially within a suite, but the stream polls all exposed Prometheus series. Collection and aggregation do not
+filter by `job_id` or deduplicate samples, so retained samples from earlier jobs, samples from overlapping runs, and
+repeated values across polls can contribute to the statistics. Disabling latency collection or the server's tracer
+stops new latency samples but does not exclude retained series from benchmark results. The latency fields appear as
+`pipeline_latency_avg_ms`, `pipeline_latency_min_ms`, and `pipeline_latency_max_ms` in these snapshots.
+
+**Aggregating.** `BenchmarkManager._persist_test_case_result()` parses the events with
+`benchmark_metrics.parse_metrics_text()` and computes six values with the functions of
+`vippet/managers/benchmark_metrics.py`. Samples of all streams of the test case are pooled:
+
+| Column (`BenchmarkTestCaseRun`) | Source metric             | Aggregation                                                                                 |
+|---------------------------------|---------------------------|---------------------------------------------------------------------------------------------|
+| `latency_max_ms`                | `pipeline_latency_max_ms` | `max()` of all samples                                                                      |
+| `latency_max_stddev_ms`         | `pipeline_latency_max_ms` | Population standard deviation (`statistics.pstdev`) of all samples                          |
+| `latency_avg_ms`                | `pipeline_latency_avg_ms` | Mean after dropping the first and last `TRIM_FRACTION` (10%) of samples in order of arrival |
+| `latency_avg_stddev_ms`         | `pipeline_latency_avg_ms` | Population standard deviation of all samples (not trimmed)                                  |
+| `latency_min_ms`                | `pipeline_latency_min_ms` | `min()` of all samples                                                                      |
+| `latency_min_stddev_ms`         | `pipeline_latency_min_ms` | Population standard deviation of all samples                                                |
+
+Each value is `None` when no sample of its metric was recorded. The trimming of `latency_avg_ms` is the same as for
+the averaged utilization metrics (CPU, GPU, memory, power) and drops warm-up and shutdown samples; it is skipped when
+there are too few samples to trim. The raw events stay in the `metrics` column of the test case run.
+
+**Storing and exposing.** The six values are nullable `Float` columns of the `BenchmarkTestCaseRun` ORM model
+(`vippet/orm_models.py`) and fields of the `BenchmarkTestCaseRun` API schema (`vippet/api/api_schemas.py`). They are
+returned by:
+
+- `GET /api/v1/benchmarks/{suite_slug}/run/{run_id}` — every test case run of the suite run.
+- `GET /api/v1/benchmarks/{suite_slug}/run/{run_id}/test/{test_run_id}` — a single test case run.
+- `GET /api/v1/benchmarks/{suite_slug}/run/{run_id}/csv` — as the `latency_avg_ms`, `latency_avg_stddev_ms`,
+  `latency_max_ms`, `latency_max_stddev_ms`, `latency_min_ms` and `latency_min_stddev_ms` columns of the test-case
+  rows, empty when `None`.
+
+Latency does not take part in the performance, efficiency or overall scores.
+
+**Displaying.** In the UI, `BenchmarkSuiteRunDetailsTable.tsx` (`ui/src/features/benchmarks/`) renders the
+**Latency** column of the test-case table with the `LatencyMetrics` component (`LatencyMetrics.tsx`). It shows
+`latency_max_ms` and, in a `HoverCard` (`ui/src/components/ui/hover-card.tsx`, shadcn), the max / avg / min values
+with their standard deviations. The column shows a spinner while the test case runs and `-` when `latency_max_ms` is
+not a number. `BenchmarkWorkloadSummary.tsx` draws `latency_max_ms` per variant and stream count in the **Latency**
+summary chart of a workload, with missing values drawn as `0`.
+
+```text
+BenchmarkManager ── enable_latency_metrics=BENCHMARK_ENABLE_LATENCY_METRICS ──▶ TestsManager (performance test)
+                                                                                   │
+metrics-manager /metrics/stream ──▶ _MetricsSSECollector ──▶ metrics (JSON text) ◀─┘
+                                                                │
+                                                                ▼
+                         benchmark_metrics.latency_*() ──▶ BenchmarkTestCaseRun.latency_* (DB)
+                                                                │
+                                         ┌──────────────────────┼──────────────────────┐
+                                         ▼                      ▼                      ▼
+                              GET .../run/{run_id}    GET .../test/{test_run_id}   GET .../csv
+                                         │
+                                         ▼
+                     UI: LatencyMetrics (column + hover card), Latency summary chart
+```
+
 ## VLM generation metrics
 
 Pipelines with a `gvagenai` element that runs with `metrics=true` report the performance of generation requests.

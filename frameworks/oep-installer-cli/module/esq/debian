@@ -1,7 +1,7 @@
 
 configure_esq () {
   workspace="$(ensure_project_path)/esq"
-  version="$(ensure_parse_value_option version --version=main "$@")"
+  version="$(ensure_parse_value_option version --version=a7656e81c727d1b7061db5f8f1131d5c176a8211 "$@")"
   repository=https://github.com/open-edge-platform/edge-system-qualification.git
 }
 

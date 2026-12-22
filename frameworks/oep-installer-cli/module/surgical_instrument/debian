@@ -61,6 +61,7 @@ debian_90_start_surgical_instrument () {
 
   cd "$workspace"/surgical-instrument
   make doctor
+  echo "@@STEP Starting Surgical Instrument"
   make up LOWLATENCY=1 CAMERA_TRIGGER=vsync VSYNC_DIVISOR=2 SERIAL=1234567890
 
   ensure_container_cleanup $(ensure_container_parse_yaml docker/*.yaml)

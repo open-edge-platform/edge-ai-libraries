@@ -122,3 +122,10 @@ All values are reported in **milliseconds (ms)**.
 When running multiple streams, latency is reported per stream (identified by source → sink element pair).
 The chart displays all streams simultaneously so you can compare their behavior and detect uneven resource
 allocation.
+
+### Latency in benchmark suites
+
+Performance tests started by a [benchmark suite](./benchmark-suites.md) collect latency metrics by default; there is no
+toggle to set. Instead of a chart, each test case in the benchmark results shows a single **Latency** value (the
+maximum latency) with the average, minimum, and standard deviations available on hover. See
+[Latency in benchmark results](./benchmark-suites.md#latency-in-benchmark-results).

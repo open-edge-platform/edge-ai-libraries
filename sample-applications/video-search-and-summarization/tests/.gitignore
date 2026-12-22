@@ -1,0 +1,9 @@
+.venv/
+logs/
+reports/
+__pycache__/
+.pytest_cache/
+ui/fixtures/files/parking-60s.mp4
+ui/fixtures/files/ParkingVideo.mp4
+ui/fixtures/files/war-trailer-audio.mp4
+.cache/

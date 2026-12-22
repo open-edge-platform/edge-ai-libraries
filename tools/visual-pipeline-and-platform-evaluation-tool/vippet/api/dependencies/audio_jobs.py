@@ -11,7 +11,6 @@ from managers.audio_pipeline_job_manager import AudioPipelineJobManager
 AudioJobManagerFactory = Callable[[], AudioPipelineJobManager]
 
 _factory: AudioJobManagerFactory | None = None
-_manager: AudioPipelineJobManager | None = None
 
 
 def configure_audio_pipeline_job_manager_factory(
@@ -32,20 +31,19 @@ async def require_voice_available(request: Request) -> None:
 def get_audio_pipeline_job_manager(
     _available: Annotated[None, Depends(require_voice_available)] = None,
 ) -> AudioPipelineJobManager:
-    global _manager
-    if _manager is None:
-        if _factory is None:
-            raise RuntimeError("Audio pipeline job manager is not configured")
-        _manager = _factory()
-    return _manager
+    if _factory is None:
+        raise RuntimeError("Audio pipeline job manager is not configured")
+    return _factory()
 
 
 async def shutdown_audio_pipeline_job_manager() -> None:
-    if _manager is not None:
-        await _manager.shutdown()
+    manager = AudioPipelineJobManager._instance
+    if manager is not None and getattr(manager, "_initialized", False):
+        await manager.shutdown()
 
 
 def _reset_audio_pipeline_job_manager_for_tests() -> None:
-    global _factory, _manager
-    _factory = None
-    _manager = None
+    global _factory
+    with AudioPipelineJobManager._instance_lock:
+        _factory = None
+        AudioPipelineJobManager._instance = None

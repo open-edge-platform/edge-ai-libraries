@@ -1,0 +1,16 @@
+{
+  "name": "vss-ui-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright UI smoke tests for Video Search and Summarization",
+  "scripts": {
+    "test": "playwright test --project=chromium",
+    "type-check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^20.0.0",
+    "dotenv": "^16.0.0",
+    "typescript": "^5.0.0"
+  }
+}
