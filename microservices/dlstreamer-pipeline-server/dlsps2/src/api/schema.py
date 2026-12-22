@@ -12,10 +12,16 @@ _OVERLAY_KEY_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 _OVERLAY_VALUE_FORBIDDEN_RE = re.compile(r"[,=]")
 
 
+def _allowed_cpus() -> set:
+    if hasattr(os, "sched_getaffinity"):
+        return set(os.sched_getaffinity(0))
+    return set(range(os.cpu_count() or 1))
+
+
 def _validate_cpu_cores(value: Optional[List[int]]) -> Optional[List[int]]:
     if not value:
         return None
-    allowed = os.sched_getaffinity(0)
+    allowed = _allowed_cpus()
     invalid = sorted(set(value) - allowed)
     if invalid:
         raise ValueError(f"cpu_cores {invalid} not available; allowed cores: {sorted(allowed)}")
