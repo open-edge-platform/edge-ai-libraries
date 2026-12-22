@@ -757,6 +757,40 @@ def cmd_registry_remove(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pack_ids(args: argparse.Namespace) -> int:
+    for pid in reg_load(args.registry)["packs"]:
+        print(pid)
+    return 0
+
+
+def cmd_check_skills_lock(args: argparse.Namespace) -> int:
+    """Checks the skills CLI's lock file: every installed skill is tracked and pinned to the requested commit."""
+    lock = Path(args.lock)
+    if not lock.is_file() or lock.is_symlink() or lock.stat().st_size > MAX_MANIFEST_BYTES:
+        raise PackError("the skills CLI did not write a usable skills-lock.json")
+    try:
+        data = json.loads(lock.read_text(encoding="utf-8-sig"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise PackError(f"skills-lock.json is not valid JSON: {exc}")
+    tracked = data.get("skills") if isinstance(data, dict) else None
+    if not isinstance(tracked, dict) or not tracked:
+        raise PackError("the skills CLI installed no skills (check the repository and --skill names)")
+    for name, entry in sorted(tracked.items()):
+        commit = entry.get("commit") if isinstance(entry, dict) else None
+        if commit != args.commit:
+            raise PackError(f"skill {name!r} was installed from commit {commit!r}, not the pinned {args.commit}")
+    skills_dir = Path(args.skills_dir)
+    on_disk = sorted(p.name for p in skills_dir.iterdir()) if skills_dir.is_dir() else []
+    if on_disk != sorted(tracked):
+        raise PackError(f"installed skills {on_disk} do not match the lock file {sorted(tracked)}")
+    wanted = [n for n in args.expect.split(",") if n]
+    missing = [n for n in wanted if n not in tracked]
+    if missing:
+        raise PackError(f"the repository has no skill named {', '.join(missing)}")
+    print("\n".join(sorted(tracked)))
+    return 0
+
+
 def cmd_registry_get(args: argparse.Namespace) -> int:
     """Print a field of the registry (dotted path); empty output when absent."""
     node: Any = reg_load(args.registry)
@@ -1299,8 +1333,15 @@ def cmd_dropins(args: argparse.Namespace) -> int:
             if not isinstance(sha, str) or not SHA256_RE.match(sha.lower()):
                 raise PackError(f"{path}: source.sha256 (64 hex characters) is required for URL sources")
             sha = sha.lower()
+        elif stype == "skills":
+            repo, commit, names = source.get("repo"), source.get("commit"), source.get("skills", [])
+            if not isinstance(repo, str) or not isinstance(commit, str) or not repo or not commit:
+                raise PackError(f"{path}: source.repo and source.commit (a full 40-character commit SHA) are required")
+            if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+                raise PackError(f"{path}: source.skills must be a list of skill names")
+            ref = f"{repo}@{commit}" + (f"#skill={','.join(names)}" if names else "")
         else:
-            raise PackError(f"{path}: source.type must be 'dir' or 'url'")
+            raise PackError(f"{path}: source.type must be 'dir', 'url' or 'skills'")
         if any(ord(c) < 32 for c in ref):
             raise PackError(f"{path}: source contains control characters")
         print("\t".join([pack_id, stype, ref, sha or "-", str(path)]))
@@ -1455,7 +1496,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("registry-add", cmd_registry_add)
     p.add_argument("--registry", required=True)
     p.add_argument("--meta", required=True)
-    p.add_argument("--source-type", required=True, choices=("dir", "file", "url"))
+    p.add_argument("--source-type", required=True, choices=("dir", "file", "url", "skills"))
     p.add_argument("--source-ref", required=True)
     p.add_argument("--source-sha256", default="")
     p.add_argument("--dir", required=True)
@@ -1468,6 +1509,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("registry-get", cmd_registry_get)
     p.add_argument("--registry", required=True)
     p.add_argument("--field", required=True)
+
+    p = add("pack-ids", cmd_pack_ids)
+    p.add_argument("--registry", required=True)
+
+    p = add("check-skills-lock", cmd_check_skills_lock)
+    p.add_argument("--lock", required=True)
+    p.add_argument("--skills-dir", required=True)
+    p.add_argument("--commit", required=True)
+    p.add_argument("--expect", default="")
 
     p = add("registry-set-defaults", cmd_registry_set_defaults)
     p.add_argument("--registry", required=True)

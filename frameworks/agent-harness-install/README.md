@@ -122,7 +122,7 @@ for details.
 │       ├── inference-router.sh     # Inference Router (always run in front of OVMS or an external endpoint; agents are wired to it, not to the model server directly)
 │       ├── agents.sh               # Agent Harness Installer's agent catalog: openclaw / deepagents-code (dcode) / hermes
 │       ├── harness-mcp.sh          # registers an arbitrary MCP endpoint URL with an agent (Hermes and OpenClaw built in; others via HARNESS_MCP_REGISTER_CMD)
-│       ├── skill-packs.sh          # Hermes skill packs: CLI, sources (directory/archive/URL+digest/drop-in), OpenShell image hooks
+│       ├── skill-packs.sh          # Hermes skill packs: CLI, sources (directory/archive/URL+digest/skills CLI at a commit/drop-in), OpenShell image hooks
 │       ├── skill-packs.py          # skill-pack validation, safe extraction, registry, config merge, default-skill retirement
 │       └── metrics.sh              # observability commands for Router and Hermes telemetry
 ├── docs/

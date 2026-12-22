@@ -15,13 +15,17 @@
 # retired ones are backed up and can be restored.
 #
 # The structural logic lives in skill-packs.py; this file is the CLI layer,
-# source resolution (directory/URL+digest/drop-in) and the Hermes adapter.
+# source resolution (directory/URL+digest/skills CLI at a pinned commit/drop-in)
+# and the Hermes adapter.
 # Hermes only, on the host and in OpenShell (where packs are baked into the
 # sandbox image).
 
 # Repeatable --skills-pack values collected by main(): id=src[#sha256=hex].
 SKILL_PACK_SPECS=()
 SKILLS_DROPIN_DIRNAME="skill-packs.d"
+# npm `skills` CLI (vercel-labs/skills) behind `skills:` sources, pinned to an exact version.
+SKILLS_CLI_VERSION="${HARNESS_SKILLS_CLI_VERSION:-1.12.2}"
+SKILLS_CLI_MIN_NODE="22.20.0"
 
 # Install-flow bookkeeping (see skills_pre_agent_install).
 SKILLS_REQ_ID=()
@@ -111,7 +115,7 @@ skills_effective_policy() {
 skills_parse_spec() {
   local spec="$1" rest
   [[ "$spec" == *=* ]] \
-    || error "Invalid --skills-pack '${spec}': expected <id>=<directory|https-url>[#sha256=<hex>]"
+    || error "Invalid --skills-pack '${spec}': expected <id>=<directory|https-url|skills:repo@commit>[#sha256=<hex>]"
   SKILLS_SPEC_ID="${spec%%=*}"
   rest="${spec#*=}"
   SKILLS_SPEC_SHA=""
@@ -124,6 +128,31 @@ skills_parse_spec() {
   [[ -n "$SKILLS_SPEC_SRC" ]] || error "Invalid --skills-pack '${spec}': empty source."
 }
 
+# skills_parse_skills_ref 'repo@commit[#skill=a,b]' -> SKILLS_GIT_{REPO,COMMIT,SELECT,CANON}
+# repo is owner/repo (GitHub) or an https:// git URL; the commit must be a full SHA.
+skills_parse_skills_ref() {
+  local ref="$1" repo commit select=""
+  if [[ "$ref" == *"#skill="* ]]; then
+    select="${ref#*#skill=}"
+    ref="${ref%%#skill=*}"
+  fi
+  [[ "$ref" == *@* ]] \
+    || error "skills: sources must be pinned to a commit: skills:<owner/repo|https-git-url>@<40-hex-commit>[#skill=<name>[,<name>…]]"
+  repo="${ref%@*}"
+  commit="$(printf '%s' "${ref##*@}" | tr '[:upper:]' '[:lower:]')"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] \
+    || error "skills: sources need a full 40-character commit SHA, not a branch or tag (got '${ref##*@}')."
+  [[ "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$ \
+    || "$repo" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]+)?/[A-Za-z0-9._~/-]+$ ]] \
+    || error "Unsupported skills: repository '${repo}': use owner/repo or an https:// git URL without credentials."
+  [[ -z "$select" || "$select" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(,[A-Za-z0-9][A-Za-z0-9._-]*)*$ ]] \
+    || error "Invalid skill selection '${select}': use comma-separated skill names."
+  SKILLS_GIT_REPO="$repo"
+  SKILLS_GIT_COMMIT="$commit"
+  SKILLS_GIT_SELECT="$select"
+  SKILLS_GIT_CANON="${repo}@${commit}${select:+#skill=${select}}"
+}
+
 # skills_classify_source src sha -> SKILLS_SRC_{TYPE,REF,SHA}
 skills_classify_source() {
   local src="$1" sha="${2:-}"
@@ -134,6 +163,11 @@ skills_classify_source() {
   sha="$(printf '%s' "$sha" | tr '[:upper:]' '[:lower:]')"
   [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{64}$ ]] || error "--sha256 must be 64 hexadecimal characters."
   case "$src" in
+    skills:*)
+      SKILLS_SRC_TYPE=skills
+      [[ -z "$sha" ]] || error "--sha256 does not apply to skills: sources; they are pinned by commit."
+      skills_parse_skills_ref "${src#skills:}"
+      SKILLS_SRC_REF="$SKILLS_GIT_CANON" ;;
     https://*)
       SKILLS_SRC_TYPE=url
       [[ -n "$sha" ]] || error "A SHA-256 digest is required for URL pack sources (--sha256 <hex> or ...#sha256=<hex>)."
@@ -180,10 +214,59 @@ skills_fetch_archive() {
   SKILLS_FETCHED_ARCHIVE="$dest"
 }
 
-# True when a URL/archive pack with this exact digest is already installed.
+# skills_fetch_cli_pack id ref -> SKILLS_FETCHED_PACK_DIR
+# Installs skills from a git repository at a pinned commit with the npm `skills`
+# CLI into a scratch project, then wraps them as a pack. Nothing outside
+# .staging/ is written, and the CLI's own telemetry, audit calls and config are off.
+skills_fetch_cli_pack() {
+  local id="$1" ref="$2" root work node_ver name
+  local -a select=(--skill '*') names=()
+  skills_parse_skills_ref "$ref"
+  [[ "$SKILLS_CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || error "HARNESS_SKILLS_CLI_VERSION must be an exact version such as 1.12.2 (got '${SKILLS_CLI_VERSION}')."
+  for name in node npx git; do
+    command_exists "$name" || error "skills: sources need node (>= ${SKILLS_CLI_MIN_NODE}), npx and git on the host (missing: ${name})."
+  done
+  node_ver="$(node --version 2>/dev/null)"
+  node_ver="${node_ver#v}"
+  version_gte "$node_ver" "$SKILLS_CLI_MIN_NODE" \
+    || error "skills: sources need Node.js >= ${SKILLS_CLI_MIN_NODE} (found ${node_ver:-none})."
+  root="$(skills_prepare_root)"
+  work="${root}/.staging/${id}.cli"
+  assert_state_path_safe "${root}/.staging"
+  (umask 077 && mkdir -p "${root}/.staging")
+  rm -rf -- "$work"
+  (umask 077 && mkdir -p "${work}/run")
+  if [[ -n "$SKILLS_GIT_SELECT" ]]; then
+    select=()
+    IFS=, read -r -a names <<<"$SKILLS_GIT_SELECT"
+    for name in "${names[@]}"; do select+=(--skill "$name"); done
+  fi
+  info "Fetching skills from ${SKILLS_GIT_REPO} at ${SKILLS_GIT_COMMIT:0:12} (skills CLI ${SKILLS_CLI_VERSION})…"
+  if ! (
+    cd "${work}/run" \
+      && DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 SKILLS_NO_CONFIG=1 GIT_TERMINAL_PROMPT=0 npm_config_update_notifier=false \
+        npx --yes "skills@${SKILLS_CLI_VERSION}" add "${SKILLS_GIT_REPO}@${SKILLS_GIT_COMMIT}" \
+        "${select[@]}" --agent hermes-agent --copy --yes </dev/null
+  ) >"${work}/cli.log" 2>&1; then
+    tail -n 15 "${work}/cli.log" >&2 || true
+    rm -rf -- "$work"
+    error "The skills CLI could not install ${SKILLS_GIT_REPO}@${SKILLS_GIT_COMMIT:0:12}."
+  fi
+  skills_py check-skills-lock --lock "${work}/run/skills-lock.json" --skills-dir "${work}/run/.agents/skills" \
+    --commit "$SKILLS_GIT_COMMIT" --expect "$SKILLS_GIT_SELECT" >/dev/null \
+    || { rm -rf -- "$work"; error "Skills fetched for '${id}' did not match the pinned commit."; }
+  mkdir -p "${work}/pack"
+  cp -R "${work}/run/.agents/skills" "${work}/pack/skills"
+  printf '{"schema":1,"id":"%s","version":"%s","description":"Skills from %s at %s (skills CLI %s)","agents":["hermes"],"defaults":"keep"}\n' \
+    "$id" "$SKILLS_GIT_COMMIT" "$SKILLS_GIT_REPO" "${SKILLS_GIT_COMMIT:0:12}" "$SKILLS_CLI_VERSION" >"${work}/pack/pack.json"
+  SKILLS_FETCHED_PACK_DIR="${work}/pack"
+}
+
+# True when a URL/archive/skills pack with this exact source is already installed.
 skills_pack_unchanged() {
   local id="$1" stype="$2" ref="$3" sha="$4" registry
-  [[ "$stype" == url || ( "$stype" == file && -n "$sha" ) ]] || return 1
+  [[ "$stype" == url || "$stype" == skills || ( "$stype" == file && -n "$sha" ) ]] || return 1
   registry="$(skills_registry)"
   [[ "$(skills_py registry-get --registry "$registry" --field "packs.${id}.source.sha256")" == "$sha" ]] || return 1
   [[ "$(skills_py registry-get --registry "$registry" --field "packs.${id}.source.ref")" == "$ref" ]] || return 1
@@ -207,13 +290,15 @@ skills_stage_pack() {
     dir) src="$ref"; sha="" ;;
     file) src="$ref" ;;
     url) skills_fetch_archive "$ref" "$sha"; src="$SKILLS_FETCHED_ARCHIVE" ;;
+    skills) skills_fetch_cli_pack "$id" "$ref"; src="$SKILLS_FETCHED_PACK_DIR"; sha="" ;;
     *) error "Unknown skill pack source type: ${stype}" ;;
   esac
   mkdir -p "$stage"
   if ! skills_py materialize --source "$src" --out "${stage}/pack" ${sha:+--sha256 "$sha"} >"${stage}.meta.json"; then
-    rm -rf -- "$stage" "${stage}.meta.json"
+    rm -rf -- "$stage" "${stage}.meta.json" "${root}/.staging/${id}.cli"
     error "Skill pack '${id}' did not pass validation (see the message above)."
   fi
+  rm -rf -- "${root}/.staging/${id}.cli"
   got="$(skills_py meta-field --meta "${stage}.meta.json" --field id)"
   [[ "$got" == "$id" ]] || error "Skill pack id mismatch: requested '${id}' but pack.json declares '${got}'."
   agents="$(skills_py meta-field --meta "${stage}.meta.json" --field agents)"
@@ -430,28 +515,72 @@ skills_cmd_add() {
     esac
     shift
   done
-  [[ -n "$id" && -n "$src" ]] || error "Usage: ./install.sh skills add <id> <directory|https-url> [--sha256 <hex>]"
+  [[ -n "$id" && -n "$src" ]] || error "Usage: ./install.sh skills add <id> <directory|https-url|skills:repo@commit> [--sha256 <hex>]"
   skills_validate_id "$id"
   skills_classify_source "$src" "$sha"
   skills_add_pack "$id" "$SKILLS_SRC_TYPE" "$SKILLS_SRC_REF" "$SKILLS_SRC_SHA" cli
 }
 
-skills_cmd_remove() {
-  local id="${1:-}" registry dir cfg
-  [[ -n "$id" ]] || error "Usage: ./install.sh skills remove <id>"
-  skills_validate_id "$id"
+# skills_remove_packs id... — unwires the packs from Hermes (one config write), then deletes them.
+skills_remove_packs() {
+  local id dir registry cfg
+  local -a dirs=()
   registry="$(skills_registry)"
-  dir="$(skills_py registry-get --registry "$registry" --field "packs.${id}.dir")"
-  [[ -n "$dir" ]] || error "Skill pack '${id}' is not registered."
+  for id in "$@"; do
+    dir="$(skills_py registry-get --registry "$registry" --field "packs.${id}.dir")"
+    [[ -n "$dir" ]] || error "Skill pack '${id}' is not registered."
+    dirs+=("${dir}/skills")
+  done
   cfg="$(skills_hermes_config)"
   if skills_host_apply && [[ -f "$cfg" ]]; then
-    with_state_lock hermes-config skills_py merge-config --config "$cfg" --remove "${dir}/skills" >/dev/null \
-      || error "Could not update skills.external_dirs in ${cfg}; the pack was not removed."
+    with_state_lock hermes-config skills_py merge-config --config "$cfg" --remove "${dirs[@]}" >/dev/null \
+      || error "Could not update skills.external_dirs in ${cfg}; nothing was removed."
   fi
-  skills_py registry-remove --registry "$registry" --id "$id"
-  skills_py remove-dir --path "$dir" --within "$(skills_root)" || warn "Could not delete ${dir}; remove it manually."
-  ok "Skill pack '${id}' removed."
-  if [[ "$(skills_py registry-get --registry "$registry" --field defaults.marker_created)" == true \
+  for id in "$@"; do
+    dir="$(skills_py registry-get --registry "$registry" --field "packs.${id}.dir")"
+    skills_py registry-remove --registry "$registry" --id "$id"
+    skills_py remove-dir --path "$dir" --within "$(skills_root)" || warn "Could not delete ${dir}; remove it manually."
+    ok "Skill pack '${id}' removed."
+  done
+}
+
+skills_cmd_remove() {
+  local id="" all="" restore="" registry
+  local -a ids=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --all) all=1 ;;
+      --restore-defaults) restore=1 ;;
+      -*) error "Unknown option for 'skills remove': $1" ;;
+      *) [[ -z "$id" ]] || error "Too many arguments for 'skills remove'."; id="$1" ;;
+    esac
+    shift
+  done
+  [[ -z "$restore" || -n "$all" ]] || error "--restore-defaults is only valid with 'skills remove --all'."
+  [[ -z "$all" || -z "$id" ]] || error "Use either a pack id or --all, not both."
+  [[ -n "$all" || -n "$id" ]] || error "Usage: ./install.sh skills remove <id> | --all [--restore-defaults]"
+  registry="$(skills_registry)"
+  if [[ -n "$all" ]]; then
+    mapfile -t ids < <(skills_py pack-ids --registry "$registry")
+    if ((${#ids[@]} == 0)); then
+      info "No skill packs are registered."
+    else
+      skills_remove_packs "${ids[@]}"
+    fi
+    skills_read_dropins
+    ((${#SKILLS_DROPIN_LINES[@]} == 0)) \
+      || warn "${#SKILLS_DROPIN_LINES[@]} drop-in definition(s) in $(skills_dropin_dir) would reinstall their packs on the next install or 'skills sync'; delete those files to keep the packs removed."
+  else
+    skills_validate_id "$id"
+    skills_remove_packs "$id"
+  fi
+  if [[ -n "$restore" ]]; then
+    if skills_host_apply && [[ -d "$(skills_hermes_home)/skills" ]]; then
+      skills_cmd_restore_defaults
+    else
+      info "No Hermes skills directory to restore into; nothing to restore."
+    fi
+  elif [[ "$(skills_py registry-get --registry "$registry" --field defaults.marker_created)" == true \
     && "$(skills_effective_policy)" != none ]]; then
     info "Hermes's default skills stay retired. Run './install.sh skills restore-defaults' to bring them back."
   fi

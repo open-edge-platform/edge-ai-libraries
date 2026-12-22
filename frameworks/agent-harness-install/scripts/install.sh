@@ -58,7 +58,7 @@ usage() {
     ./install.sh models <list|remove> [name]     List or delete exported OpenVINO models
     ./install.sh mcp register <name> <url> [agent]  Register an arbitrary MCP endpoint URL
     ./install.sh skill <install|list|remove> [path|name]  Manage Hermes skills
-    ./install.sh skills <add|remove|list|verify|sync|restore-defaults> [id] [source]  Manage Hermes skill packs
+    ./install.sh skills <add|remove|list|verify|sync|restore-defaults> [id] [source]  Manage Hermes skill packs (remove accepts --all [--restore-defaults])
     ./install.sh observability <enable|disable|show> [options]  Manage telemetry for the harness and the Inference Router
     ./install.sh status                          Show agent-harness-install/OVMS/agent health
     ./install.sh onboard                         Re-run onboarding only
@@ -92,7 +92,9 @@ usage() {
 
   Skill pack options (Hermes only; host and OpenShell). A pack is a directory or .tar.gz/.zip with pack.json and
   skills/<name>/SKILL.md; it is installed read-only and added to Hermes's skills.external_dirs, never mixed with Hermes's own skills:
-    --skills-pack <id>=<dir|https-url>[#sha256=<hex>]  Install a pack during the install (repeatable; URL sources require the SHA-256 digest)
+    --skills-pack <id>=<dir|https-url|skills:repo@commit>[#sha256=<hex>]  Install a pack during the install (repeatable; URL sources require the SHA-256 digest)
+                                       skills:<owner/repo|https-git-url>@<40-hex-commit>[#skill=<name>,...] installs skills with the npm skills CLI
+                                       (Node >= 22.20, exact CLI version HARNESS_SKILLS_CLI_VERSION); the commit pin is mandatory
     --skills-defaults <auto|keep|none>  Hermes's bundled default skills: auto (default) follows the packs' "defaults" setting;
                                        none keeps only the essential skills (the rest are backed up and can be restored); keep leaves them
                                        (sets HARNESS_HERMES_DEFAULT_SKILLS)
@@ -100,6 +102,7 @@ usage() {
     Packs can also be declared as drop-in files in ~/.agent-harness-install/skill-packs.d/<id>.json, e.g.
     {"id":"vss","source":{"type":"dir","path":"/opt/vss/skills"}} or {"id":"vss","source":{"type":"url","url":"https://…/vss.tar.gz","sha256":"…"}};
     install and 'skills sync' apply them. With --runtime openshell the registered packs are baked into the sandbox image.
+    A skills CLI source is {"id":"web","source":{"type":"skills","repo":"owner/repo","commit":"<40-hex>","skills":["name"]}}.
 
   Observability options (./install.sh observability ...):
     --backend <sqlite|jaeger>          enable only; where the harness (Hermes or OpenClaw) sends telemetry. sqlite = local store
@@ -176,6 +179,7 @@ usage() {
     HARNESS_HERMES_DEFAULT_SKILLS  Same as --skills-defaults: auto (default) | keep | none
     HARNESS_SKILLS_STRICT_NAMES    1 = reject packs whose skills do not start with '<pack-id>-' (default: warn only)
     HARNESS_SKILLS_PURGE           1 = same as --skills-purge
+    HARNESS_SKILLS_CLI_VERSION     Exact npm 'skills' CLI version used by skills: pack sources (default: 1.12.2)
     HARNESS_SKILLS_MAX_BYTES, HARNESS_SKILLS_MAX_FILES, HARNESS_SKILLS_MAX_ARCHIVE_BYTES  Size limits for a skill pack (default: 64 MiB, 5000 files, 128 MiB archive)
     HARNESS_ADVERTISED_HOST       Host/IP printed in endpoint URLs (default: 127.0.0.1)
     HARNESS_BIND_HOST             Address Docker binds published ports to (default: same as HARNESS_ADVERTISED_HOST)
@@ -519,7 +523,7 @@ main() {
         HARNESS_MODEL_DEVICE="$2"; HARNESS_MODEL_OPTS_GIVEN+=" device"; shift ;;
       --agent) usage; error "--agent was renamed to --harness." ;;
       --skills-pack)
-        [[ -n "${2:-}" ]] || { usage; error "--skills-pack requires <id>=<directory|https-url>[#sha256=<hex>]."; }
+        [[ -n "${2:-}" ]] || { usage; error "--skills-pack requires <id>=<directory|https-url|skills:repo@commit>[#sha256=<hex>]."; }
         SKILL_PACK_SPECS+=("$2"); shift ;;
       --skills-defaults)
         case "${2:-}" in

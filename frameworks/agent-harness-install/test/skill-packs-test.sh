@@ -658,6 +658,178 @@ uninstall_keeps_skill_state_with_agent_data() {
   [[ ! -e "$(harness_state_root)" ]]
 }
 
+remove_all_removes_every_pack() {
+  fixture
+  make_pack "$HOME/src-a" aa keep aa-one
+  make_pack "$HOME/src-b" bb keep bb-one
+  skills_cmd_add aa "$(native_path "$HOME/src-a")" >/dev/null 2>&1
+  skills_cmd_add bb "$(native_path "$HOME/src-b")" >/dev/null 2>&1
+  skills_cmd_remove --all >/dev/null 2>&1
+  [[ ! -e "$(skills_root)/aa" && ! -e "$(skills_root)/bb" ]]
+  ! config_lists 'skill-packs.aa.skills'
+  ! config_lists 'skill-packs.bb.skills'
+  config_lists '/opt/other-skills'
+  grep -Fq 'default: fixture-model' "$HERMES_HOME/config.yaml"
+  [[ -z "$(skills_py pack-ids --registry "$(skills_registry)")" ]]
+  # Nothing left to remove is not an error.
+  skills_cmd_remove --all >/dev/null 2>&1
+  # Drop-in definitions are kept, with a warning that sync would reinstall them.
+  local dir="$(harness_state_root)/skill-packs.d"
+  mkdir -p "$dir"
+  chmod 700 "$(harness_state_root)" "$dir"
+  printf '{"id":"aa","source":{"type":"dir","path":"%s"}}\n' "$(native_path "$HOME/src-a")" >"$dir/aa.json"
+  chmod 600 "$dir/aa.json"
+  skills_cmd_sync >/dev/null 2>&1
+  skills_cmd_remove --all >"$HOME/remove.out" 2>&1
+  [[ ! -e "$(skills_root)/aa" && -f "$dir/aa.json" ]]
+  grep -Fq 'drop-in' "$HOME/remove.out"
+}
+
+remove_all_restores_defaults() {
+  fixture
+  seed_hermes_skills
+  make_pack "$HOME/src" nn none nn-one
+  skills_cmd_add nn "$(native_path "$HOME/src")" >/dev/null 2>&1
+  [[ ! -e "$HERMES_HOME/skills/cat/alpha" ]]
+  # Without --restore-defaults the bundled skills stay retired.
+  skills_cmd_remove --all >"$HOME/remove.out" 2>&1
+  [[ ! -e "$HERMES_HOME/skills/cat/alpha" ]]
+  grep -Fq 'restore-defaults' "$HOME/remove.out"
+  skills_cmd_add nn "$(native_path "$HOME/src")" >/dev/null 2>&1
+  skills_cmd_remove --all --restore-defaults >/dev/null 2>&1
+  [[ -f "$HERMES_HOME/skills/cat/alpha/SKILL.md" && -f "$HERMES_HOME/skills/cat/beta/SKILL.md" ]]
+  [[ ! -e "$HERMES_HOME/.no-bundled-skills" && ! -e "$(skills_root)/nn" ]]
+  # The choice is remembered: nothing retires them again.
+  skills_cmd_sync >/dev/null 2>&1
+  [[ -d "$HERMES_HOME/skills/cat/alpha" ]]
+}
+
+remove_rejects_conflicting_arguments() {
+  fixture
+  make_pack "$HOME/src" nn keep nn-one
+  skills_cmd_add nn "$(native_path "$HOME/src")" >/dev/null 2>&1
+  expect_failure 'either a pack id or --all' skills_cmd_remove nn --all
+  expect_failure 'only valid with' skills_cmd_remove nn --restore-defaults
+  expect_failure 'Usage' skills_cmd_remove
+  expect_failure 'Unknown option' skills_cmd_remove --everything
+  expect_failure 'not registered' skills_cmd_remove missing
+  [[ -d "$(skills_root)/nn/skills/nn-one" ]]
+}
+
+# Stand-ins for node/git/npx: the stub npx behaves like `skills add` (writes
+# .agents/skills/<name> and skills-lock.json in the cwd) and records its argv.
+stub_skills_cli() {
+  node() { echo v24.16.0; }
+  git() { :; }
+  npx() {
+    printf '%s\n' "$*" >>"$HOME/npx.args"
+    printf '%s %s %s\n' "${DISABLE_TELEMETRY:-}" "${DO_NOT_TRACK:-}" "${SKILLS_NO_CONFIG:-}" >>"$HOME/npx.env"
+    local spec="$4" name lock="" sep=""
+    local -a names=()
+    shift 4
+    while [[ $# -gt 0 ]]; do
+      [[ "$1" == --skill ]] && names+=("$2")
+      shift
+    done
+    [[ "${names[0]:-*}" != '*' ]] || names=(web-guide api-guide)
+    for name in "${names[@]}"; do
+      [[ "$name" != missing ]] || continue
+      mkdir -p ".agents/skills/${name}"
+      printf -- '---\nname: %s\ndescription: fixture\n---\n# %s\n' "$name" "$name" >".agents/skills/${name}/SKILL.md"
+      lock="${lock}${sep}\"${name}\":{\"commit\":\"${STUB_LOCK_COMMIT:-${spec##*@}}\",\"installMode\":\"copy\"}"
+      sep=,
+    done
+    printf '{"skills":{%s},"version":2}\n' "$lock" >skills-lock.json
+  }
+}
+
+SKILLS_TEST_COMMIT=18e8440f8e9eebe072fe1617bf19af957e942a97
+
+skills_source_requires_a_pin() {
+  fixture
+  expect_failure 'pinned to a commit' skills_classify_source 'skills:vercel-labs/agent-skills'
+  expect_failure '40-character commit SHA' skills_classify_source 'skills:vercel-labs/agent-skills@main'
+  expect_failure '40-character commit SHA' skills_classify_source 'skills:vercel-labs/agent-skills@v1.0.0'
+  expect_failure '40-character commit SHA' skills_classify_source 'skills:vercel-labs/agent-skills@18e8440'
+  expect_failure 'Unsupported skills: repository' skills_classify_source "skills:../evil@${SKILLS_TEST_COMMIT}"
+  expect_failure 'Unsupported skills: repository' skills_classify_source "skills:http://example.invalid/r@${SKILLS_TEST_COMMIT}"
+  expect_failure 'Unsupported skills: repository' skills_classify_source "skills:https://user:pw@example.invalid/r@${SKILLS_TEST_COMMIT}"
+  expect_failure 'Invalid skill selection' skills_classify_source "skills:a/b@${SKILLS_TEST_COMMIT}#skill=x;y"
+  expect_failure 'do not apply|pinned by commit' skills_classify_source "skills:a/b@${SKILLS_TEST_COMMIT}#sha256=$(printf '0%.0s' {1..64})"
+  skills_classify_source "skills:Vercel-Labs/Agent-Skills@$(printf '%s' "$SKILLS_TEST_COMMIT" | tr '[:lower:]' '[:upper:]')#skill=web,api"
+  [[ "$SKILLS_SRC_TYPE" == skills && -z "$SKILLS_SRC_SHA" ]]
+  [[ "$SKILLS_SRC_REF" == "Vercel-Labs/Agent-Skills@${SKILLS_TEST_COMMIT}#skill=web,api" ]]
+  # The CLI is never started for a rejected source.
+  stub_skills_cli
+  expect_failure '40-character commit SHA' skills_cmd_add web skills:a/b@main
+  [[ ! -e "$HOME/npx.args" ]]
+}
+
+skills_source_installs_via_cli() {
+  fixture
+  stub_skills_cli
+  skills_cmd_add web "skills:vercel-labs/agent-skills@${SKILLS_TEST_COMMIT}#skill=web-guide" >/dev/null 2>&1
+  [[ -f "$(skills_root)/web/skills/web-guide/SKILL.md" && -f "$(skills_root)/web/pack.json" ]]
+  [[ ! -e "$(skills_root)/web/skills/api-guide" ]]
+  config_lists 'skill-packs.web.skills'
+  grep -Fq "add vercel-labs/agent-skills@${SKILLS_TEST_COMMIT} --skill web-guide --agent hermes-agent --copy --yes" "$HOME/npx.args"
+  grep -Fq 'skills@1.12.2' "$HOME/npx.args"
+  grep -Fxq '1 1 1' "$HOME/npx.env"
+  [[ ! -e "$(skills_root)/.staging/web.cli" && ! -e "$(skills_root)/.staging/web" ]]
+  grep -Fq "$SKILLS_TEST_COMMIT" "$(skills_root)/web/pack.json"
+  skills_cmd_verify
+  # All skills of the repository when none are selected (pack skill names must be unique, so replace the first pack).
+  skills_cmd_remove web >/dev/null 2>&1
+  : >"$HOME/npx.args"
+  skills_cmd_add all "skills:vercel-labs/agent-skills@${SKILLS_TEST_COMMIT}" >/dev/null 2>&1
+  [[ -d "$(skills_root)/all/skills/web-guide" && -d "$(skills_root)/all/skills/api-guide" ]]
+  grep -Fq -- "--skill * " "$HOME/npx.args"
+  # An unchanged skills: source is not fetched again.
+  : >"$HOME/npx.args"
+  skills_cmd_add all "skills:vercel-labs/agent-skills@${SKILLS_TEST_COMMIT}" >/dev/null 2>&1
+  [[ ! -s "$HOME/npx.args" ]]
+  skills_cmd_remove --all >/dev/null 2>&1
+  [[ ! -e "$(skills_root)/web" && ! -e "$(skills_root)/all" ]]
+}
+
+skills_source_rejects_unpinned_result() {
+  fixture
+  stub_skills_cli
+  local src="skills:vercel-labs/agent-skills@${SKILLS_TEST_COMMIT}"
+  STUB_LOCK_COMMIT=$(printf 'b%.0s' {1..40}) expect_failure 'did not match the pinned commit' skills_cmd_add web "$src"
+  expect_failure 'no skill named missing' skills_cmd_add web "${src}#skill=web-guide,missing"
+  [[ ! -e "$(skills_root)/web" && ! -e "$(skills_root)/.staging/web.cli" ]]
+  ! config_lists 'skill-packs.web.skills'
+  # The CLI itself failing leaves nothing behind either.
+  npx() { echo 'boom' >&2; return 1; }
+  expect_failure 'could not install' skills_cmd_add web "$src"
+  [[ ! -e "$(skills_root)/web" ]]
+  # An old Node.js is refused before the CLI is started.
+  node() { echo v20.0.0; }
+  expect_failure 'Node.js >= 22.20.0' skills_cmd_add web "$src"
+  # An unpinned CLI version is refused.
+  node() { echo v24.16.0; }
+  SKILLS_CLI_VERSION=latest expect_failure 'exact version' skills_fetch_cli_pack web "vercel-labs/agent-skills@${SKILLS_TEST_COMMIT}"
+}
+
+skills_dropin_is_applied() {
+  fixture
+  stub_skills_cli
+  local dir="$(harness_state_root)/skill-packs.d"
+  mkdir -p "$dir"
+  chmod 700 "$(harness_state_root)" "$dir"
+  printf '{"id":"web","source":{"type":"skills","repo":"vercel-labs/agent-skills","commit":"%s","skills":["web-guide"]}}\n' "$SKILLS_TEST_COMMIT" >"$dir/web.json"
+  chmod 600 "$dir/web.json"
+  skills_cmd_sync >/dev/null 2>&1
+  [[ -d "$(skills_root)/web/skills/web-guide" ]]
+  config_lists 'skill-packs.web.skills'
+  # A drop-in without a commit pin is rejected.
+  printf '{"id":"bad","source":{"type":"skills","repo":"vercel-labs/agent-skills"}}\n' >"$dir/bad.json"
+  expect_failure 'source.commit' skills_cmd_sync
+  printf '{"id":"bad","source":{"type":"skills","repo":"vercel-labs/agent-skills","commit":"main"}}\n' >"$dir/bad.json"
+  expect_failure '40-character commit SHA' skills_cmd_sync
+}
+
 run_case 'two packs coexist and removing one leaves the other' two_packs_coexist
 run_case 'installed packs are read-only' installed_pack_is_read_only
 run_case 're-adding a pack repairs a modified installed copy' reinstall_repairs_a_modified_pack
@@ -693,4 +865,11 @@ run_case 're-adding an unchanged URL/archive pack still verifies its content' un
 run_case 'all requested packs are checked together before any host change' requested_packs_are_checked_together_before_any_change
 run_case 'OpenShell skills verbs default to the Hermes profile' openshell_skills_verbs_default_to_hermes
 run_case 'uninstall --keep-agent-data keeps the skill pack state' uninstall_keeps_skill_state_with_agent_data
+run_case 'skills remove --all removes every pack and nothing else' remove_all_removes_every_pack
+run_case 'skills remove --all --restore-defaults brings the bundled skills back' remove_all_restores_defaults
+run_case 'skills remove rejects conflicting arguments' remove_rejects_conflicting_arguments
+run_case 'skills: sources must be pinned to a full commit and a safe repository' skills_source_requires_a_pin
+run_case 'skills: sources install through the skills CLI at the pinned commit' skills_source_installs_via_cli
+run_case 'skills: sources reject a CLI result from another commit or missing skills' skills_source_rejects_unpinned_result
+run_case 'skills: drop-ins are applied by sync' skills_dropin_is_applied
 finish_tests

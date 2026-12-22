@@ -62,13 +62,15 @@ modified in `~/.hermes/skills`, is always rejected before any change is made.
 
 ## Install a pack
 
-Install from a directory, an archive or an HTTPS URL. A URL source requires the
-SHA-256 digest of the archive.
+Install from a directory, an archive, an HTTPS URL or a git repository of
+skills (through the npm `skills` CLI). A URL source requires the SHA-256 digest
+of the archive; a `skills:` source requires a full commit SHA.
 
 ```bash
 ./install.sh skills add vss /opt/vss/skills
 ./install.sh skills add vss ./vss-skills.tar.gz --sha256 <hex>
 ./install.sh skills add vss https://example.com/vss-skills.tar.gz --sha256 <hex>
+./install.sh skills add web 'skills:vercel-labs/agent-skills@<40-hex-commit>#skill=web-design-guidelines'
 ```
 
 Packs can also be requested during an AHI install:
@@ -76,7 +78,29 @@ Packs can also be requested during an AHI install:
 ```bash
 ./install.sh --harness hermes --skills-pack 'vss=/opt/vss/skills'
 ./install.sh --harness hermes --skills-pack 'vss=https://example.com/vss-skills.tar.gz#sha256=<hex>'
+./install.sh --harness hermes --skills-pack 'web=skills:vercel-labs/agent-skills@<40-hex-commit>'
 ```
+
+### Skills from a git repository (`skills:`)
+
+`skills:<owner/repo | https-git-url>@<40-hex-commit>[#skill=<name>[,<name>...]]`
+lets AHI use the [`skills`](https://www.npmjs.com/package/skills) CLI to fetch
+skills from a repository. AHI runs the CLI into a scratch directory, then treats
+the result like any other pack: it validates it, installs it read-only and adds
+it to Hermes through `skills.external_dirs`. Nothing is installed into
+`~/.hermes/skills` or `~/.agents`.
+
+- **Pinned:** the source must name a full 40-character commit SHA. Branches and
+  tags are rejected, and AHI checks that the CLI installed exactly that commit.
+  To update, change the commit and run the command again.
+- **Selection:** without `#skill=`, every skill in the repository is installed.
+  Pack rules still apply (skill names, allowed subdirectories, size limits).
+- **Pinned CLI:** AHI runs `skills@1.12.2` (override with
+  `HARNESS_SKILLS_CLI_VERSION=<exact version>`), with the CLI's telemetry and
+  config files disabled.
+- **Requirements:** `node` >= 22.20, `npx`, `git` and network access to the
+  repository on the host. The pack is staged on the host, so it also works with
+  `--runtime openshell`, where the staged pack is baked into the sandbox image.
 
 ### Drop-in files
 
@@ -89,6 +113,10 @@ file at `~/.agent-harness-install/skill-packs.d/<id>.json`:
 
 ```json
 {"id": "vss", "source": {"type": "url", "url": "https://example.com/vss-skills.tar.gz", "sha256": "<hex>"}}
+```
+
+```json
+{"id": "web", "source": {"type": "skills", "repo": "vercel-labs/agent-skills", "commit": "<40-hex-commit>", "skills": ["web-design-guidelines"]}}
 ```
 
 `./install.sh` and `./install.sh skills sync` apply every drop-in file. AHI
@@ -125,8 +153,16 @@ devices and encrypted entries are rejected. Size limits can be adjusted with:
 ./install.sh skills verify [id]        # check content and Hermes config; non-zero on problems
 ./install.sh skills sync               # apply drop-ins and re-wire config.yaml
 ./install.sh skills remove <id>
+./install.sh skills remove --all       # every registered pack, one config.yaml update
+./install.sh skills remove --all --restore-defaults   # also restore retired default skills
 ./install.sh skills restore-defaults   # restore retired default skills
 ```
+
+`remove --all` removes only packs that AHI registered. It never touches
+Hermes's own skills, skills you wrote, or skills installed from a hub. Drop-in
+files are kept (AHI never deletes them), so delete them too, or the next
+install or `skills sync` reinstalls their packs; the command warns when any
+exist. To remove a single Hermes skill, use `./install.sh skill remove <name>`.
 
 `list` and `verify` do not take the deployment lock and can run during an
 install.
