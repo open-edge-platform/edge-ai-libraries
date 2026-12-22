@@ -3153,10 +3153,11 @@ struct OpenCLDoGExtrema::Impl {
                  "resident match query count");
     check_opencl(clSetKernelArg(match_kernel, 9, sizeof(count), &count),
                  "resident match train count");
-    constexpr size_t tile = 16;
-    const size_t groups = (resident_match_count + tile - 1) / tile;
-    const size_t global = groups * tile;
-    check_opencl(clEnqueueNDRangeKernel(queue, match_kernel, 1, nullptr, &global, &tile,
+    // WG=16 matches SYCL MatchSiftDataSoAGlobal; kernel streams global SoA.
+    constexpr size_t wg = 16;
+    const size_t groups = (resident_match_count + wg - 1) / wg;
+    const size_t global = groups * wg;
+    check_opencl(clEnqueueNDRangeKernel(queue, match_kernel, 1, nullptr, &global, &wg,
                                         0, nullptr, nullptr),
                  "resident match launch");
     std::vector<cl_int> indices(resident_match_count);

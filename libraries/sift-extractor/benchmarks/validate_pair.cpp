@@ -86,8 +86,8 @@ Configuration load_configuration(const char *path) {
   config.sigma = number("sigma", 1.6, 0.5, 3.0);
   config.cpu_threads = static_cast<int>(number("cpuThreads", 1, 1, 128, true));
   config.octaves = static_cast<int>(number("octaves", 4, 1, 6, true));
-  config.opencl_contrast = number("openclContrast", 1.0, 0.01, 20.0);
-  config.sycl_contrast = number("syclContrast", 3.0, 0.01, 20.0);
+  config.opencl_contrast = number("openclContrast", 1.2, 0.01, 20.0);
+  config.sycl_contrast = number("syclContrast", 1.3, 0.01, 20.0);
   config.sycl_init_blur = number("syclInitBlur", 1.0, 0.2, 3.0);
   config.rotation = number("rotationDegrees", 30.0, -180.0, 180.0);
   config.scale = number("scaleFactor", 0.85, 0.25, 2.0);

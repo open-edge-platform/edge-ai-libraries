@@ -17,7 +17,9 @@ struct OpenCLExtractorOptions {
   int octaves = 4;
   int intervals = 3;
   float base_sigma = 1.6f;
-  float contrast_threshold = 1.0f;
+  // With cudasift_scale_space + intervals=5, 1.2 matches OpenCV (layers=5,
+  // contrastThreshold=0.04) feature density at 1080p on Arc img1.
+  float contrast_threshold = 1.2f;
   float edge_limit = 10.0f;
   int max_features = 0;
   // When false, GPU descriptors stay device-resident for match_last_self() and

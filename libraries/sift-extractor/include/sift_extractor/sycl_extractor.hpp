@@ -14,7 +14,9 @@ struct SyclExtractorOptions {
   int octaves = 4;
   int capacity = 32768;
   double initial_blur = 1.0;
-  float contrast_threshold = 3.0f;
+  // Aligned with resolution_ladder_bench OpenCV nOctaveLayers=5 / contrast=0.04
+  // feature density on Arc (1080p img1).
+  float contrast_threshold = 1.3f;
 };
 
 class SyclExtractor {

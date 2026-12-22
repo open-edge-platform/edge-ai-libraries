@@ -129,9 +129,10 @@ Row bench_opencv(const cv::Mat &src, int width, int height, int octaves,
     cv::Mat f32 = resize_f32(src, width, height);
     f32.convertTo(gray_u8, CV_8U);
     // OpenCV nOctaveLayers is intervals; octave count is automatic from size.
+    // Use 5 layers to match CudaSift/SYCL NUM_SCALES and OpenCL cudasift path.
     // Keep contrastThreshold as OpenCV's native knob (not SYCL thresh scale).
     (void)octaves;
-    auto sift = cv::SIFT::create(0, 3, contrast, 10.0, 1.6);
+    auto sift = cv::SIFT::create(0, 5, contrast, 10.0, 1.6);
 
     for (int i = 0; i < warmup; ++i) {
       std::vector<cv::KeyPoint> kps;
@@ -862,10 +863,11 @@ int main(int argc, char **argv) {
   const bool run_sycl = !opencl_only;
 
   const int octaves = 5;
-  const float sycl_contrast = 3.0f;
-  // CudaSift/SYCL-style DoG uses the same response scale as SYCL thresh; keep
-  // OpenCL contrast aligned so feature density (and Total) stay comparable.
-  const float opencl_contrast = 3.0f;
+  // Tuned so 1080p feature counts track OpenCV (nOctaveLayers=5, contrast=0.04):
+  // OpenCL≈6606 / SYCL≈6688 / OpenCV≈6603 on img1. One contrast cannot match
+  // every resolution; 1080p is the SoR size.
+  const float sycl_contrast = 1.3f;
+  const float opencl_contrast = 1.2f;
   const double opencv_contrast = 0.04;
   const double sycl_init_blur = 1.0;
 
@@ -917,7 +919,7 @@ int main(int argc, char **argv) {
   }
   if (run_opencl) {
     std::cout << "OpenCL Match = extract→match residency (same context; no host "
-                 "descriptor re-upload → tiled kernel → readback).\n";
+                 "descriptor re-upload → global-SoA kernel → readback).\n";
   }
   if (run_opencv || (run_opencl && run_sycl)) {
     std::cout
@@ -956,7 +958,8 @@ int main(int argc, char **argv) {
         opencv_rows);
   if (opencl_only) {
     print_classic_ladder_table(
-        "OpenCL extract + OpenCLMatcher (5 octaves, contrast=1.0)", opencl_rows);
+        "OpenCL extract + OpenCLMatcher (5 octaves, cudasift contrast)",
+        opencl_rows);
   } else if (run_opencl) {
     print_resolution_table("OpenCL extract + OpenCLMatcher self-match",
                            opencl_rows);
@@ -995,7 +998,7 @@ int main(int argc, char **argv) {
       }
     }
     if (run_opencl)
-      print_sweep_table("Octave Comparison — OpenCL (1080p, contrast=1.0)",
+      print_sweep_table("Octave Comparison — OpenCL (1080p, ladder contrast)",
                         "Octaves", ocl_oct);
     if (run_sycl)
       print_sweep_table("Octave Comparison — SYCL (1080p, threshold=3.0)",
