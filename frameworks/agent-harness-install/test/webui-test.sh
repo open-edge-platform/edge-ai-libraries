@@ -558,6 +558,7 @@ case_agent_disable_restores_router_only() {
   check 'container recreated with the Router connection only' env_arg_has 'OPENAI_API_BASE_URL=http://agent-harness-install-ir:8000/v1'
   check 'no plural connection list' env_arg_lacks 'OPENAI_API_KEYS'
   check 'stored connections reset once' log_count 'RESET_CONFIG_ON_START=True' 1
+  : >"$FAKE/docker.log"
   cli webui enable router
   check 'enabling router mode twice is fine' rc_is 0
   check 'and leaves the container alone' log_lacks 'docker run'
