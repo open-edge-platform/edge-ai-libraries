@@ -93,6 +93,8 @@ class PipelineParameterProperty(BaseModel):
     """
 
     element: PipelineParameterElement | list[PipelineParameterElement] | None = None
+    # Used when the request omits the parameter; a string may reference {env[NAME]}.
+    default: Any = None
 
     model_config = {"extra": "allow"}
 

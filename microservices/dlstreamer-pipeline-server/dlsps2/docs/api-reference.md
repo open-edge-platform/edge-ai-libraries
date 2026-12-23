@@ -282,6 +282,16 @@ In DLSPS 2.0, this endpoint returns a
 [StartPipelineResponse](#startpipelineresponse) object:
 `{"instance_id": "<uuid>"}`.
 
+As in 1.0, a pipeline in `config.json` can use request values inline as
+`{{ parameters.<name> }}` (the rest of the request is available too, for
+example `{{ tags.camera }}`), and a parameter's schema `default` is used when
+the request omits it. A string default can read an environment variable as
+`{env[NAME]}`; it is ignored if the variable is not set. An inline value must
+be a number, a boolean, or a string without whitespace, `!`, quotes or
+backslashes. The request is rejected with `400` if a placeholder has no value,
+a value is not allowed inline, or the final pipeline still contains an
+unresolved placeholder such as `{models[...]}`.
+
 ---
 
 ## `GET` /pipelines/status

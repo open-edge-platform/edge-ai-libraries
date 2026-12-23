@@ -25,6 +25,8 @@ services:
       - GST_DEBUG=3
       - APP_LOG_LEVEL=DEBUG
       - WEB_SERVER_LOG_LEVEL=DEBUG
+      # Read by a {env[...]} schema default in tests/functional/config/config.json
+      - DLSPS_TEST_DETECTION_DEVICE=CPU
     healthcheck:
       test: ["CMD", "curl", "-sf", "--noproxy", "*", "-o", "/dev/null", "http://localhost:8080/openapi.json"]
       interval: 5s
