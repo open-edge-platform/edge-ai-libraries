@@ -10,7 +10,7 @@ export function inspectGateway(info, procRoot = '/proc') {
   const table = fs.readFileSync(`${procRoot}/net/tcp`, 'utf8').trim().split('\n').slice(1);
   const inodes = new Set(table.map(line => line.trim().split(/\s+/)).filter(fields => {
     const [address, value] = fields[1].split(':');
-    return fields[3] === '0A' && parseInt(value, 16) === port && ['0100007F', '00000000'].includes(address);
+    return fields[3] === '0A' && parseInt(value, 16) === port && address === '0100007F';
   }).map(fields => fields[9]));
   if (!inodes.size) throw new Error('No matching local gateway listener');
   const gateways = [];

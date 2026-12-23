@@ -943,6 +943,23 @@ openshell_verify_effective_pid_limit() (
   cleanup_pid_probe
 )
 
+openshell_verify_existing_pid_limit() (
+  local gateway="$1" name="$2" record sandbox_id container limit
+  record="$(openshell sandbox get "$name" -g "$gateway" -o json < /dev/null)" \
+    || error "Could not inspect existing OpenShell sandbox ${name}."
+  sandbox_id="$(node -e 'const d=JSON.parse(process.argv[1]); if (typeof d.id !== "string" || !/^[0-9a-f-]+$/.test(d.id)) throw Error("Invalid sandbox ID"); console.log(d.id)' "$record")" \
+    || error "Could not identify existing OpenShell sandbox ${name}."
+  container="$(docker ps -aq --filter "label=openshell.ai/sandbox-id=$sandbox_id" \
+    --filter 'label=openshell.ai/isolation-role=sandbox')" \
+    || error "Could not locate existing OpenShell sandbox container."
+  [[ "$container" =~ ^[0-9a-f]+$ ]] \
+    || error "Expected exactly one existing OpenShell sandbox container."
+  limit="$(docker inspect "$container" --format '{{.HostConfig.PidsLimit}}')" \
+    || error "Could not inspect existing OpenShell sandbox PID limit."
+  [[ "$limit" == 256 ]] \
+    || error "Existing sandbox PID limit is ${limit}, expected 256; back up and recreate this sandbox."
+)
+
 install_openshell_agent() {
   # Serialize one agent's provisioning without blocking installation of the other agent.
   with_state_lock "openshell-$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" _install_openshell_agent
@@ -967,7 +984,7 @@ _install_openshell_agent() {
       || error "This profile uses model '${OPENSHELL_MODEL}'; refusing to change it implicitly."
     if openshell_resource_exists sandbox; then
       openshell_assert_owned
-      openshell_verify_effective_pid_limit "$OPENSHELL_GATEWAY" "$image" "$(openshell_policy_path "$agent")"
+      openshell_verify_existing_pid_limit "$OPENSHELL_GATEWAY" "$OPENSHELL_NAME"
       ok "Owned OpenShell sandbox already exists: ${OPENSHELL_NAME}; not replacing its state."
       return
     fi

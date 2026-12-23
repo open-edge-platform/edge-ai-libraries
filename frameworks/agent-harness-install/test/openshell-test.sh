@@ -1017,6 +1017,9 @@ run_case 'local gateway identity check rejects invalid identities and capabiliti
   writeStatus({}, `${root}/123/task/123/status`);
   writeStatus({}, `${root}/123/task/124/status`);
   assert.deepEqual(inspectGateway(info, root), {uid: "1000", bounding: "ff", noNewPrivileges: "0"});
+  fs.writeFileSync(`${root}/net/tcp`, "header\n0: 00000000:4506 00000000:0000 0A 0 0 0 1000 0 12345\n");
+  assert.throws(() => inspectGateway(info, root), /No matching local gateway listener/);
+  fs.writeFileSync(`${root}/net/tcp`, "header\n0: 0100007F:4506 00000000:0000 0A 0 0 0 1000 0 12345\n");
   for (const bad of [{uid: "0"}, {uid: "1500"}, {uid: "bad"}, {effective: "1"}, {permitted: "1"}, {inheritable: "1"}, {bounding: ""}, {noNewPrivileges: ""}]) {
     writeStatus(bad); assert.throws(() => inspectGateway(info, root));
   }
@@ -1255,6 +1258,22 @@ effective_gateway_pid_limit() (
     openshell_verify_effective_pid_limit openshell test-image test-policy
   [[ "$(grep -c '^delete$' "$actions")" == 2 ]]
 )
+existing_sandbox_pid_limit() (
+  openshell() {
+    [[ "$1 ${2:-}" == 'sandbox get' ]] || return 1
+    printf '{"id":"abc123"}'
+  }
+  docker() {
+    case "$1" in
+      ps) printf 'abc123\n' ;;
+      inspect) printf '%s\n' "${MOCK_EXISTING_PID_LIMIT:-256}" ;;
+      *) return 1 ;;
+    esac
+  }
+  openshell_verify_existing_pid_limit openshell existing
+  MOCK_EXISTING_PID_LIMIT=0 expect_failure 'Existing sandbox PID limit is 0, expected 256' \
+    openshell_verify_existing_pid_limit openshell existing
+)
 shared_gateway_pid_limit_verification() (
   local fixture config_dir config_path
   fixture="$(mktemp -d "$TEST_ROOT/shared-gateway.XXXXXX")"
@@ -1327,6 +1346,7 @@ owned_uninstall_rejects_custom_xdg_paths() (
 run_case 'managed gateway receives the 256-task default before sandboxes exist' managed_gateway_pid_limit
 run_case 'existing owned gateway reaches guard before config creation' existing_owned_gateway_uses_guarded_configuration
 run_case 'running gateway PID limit is checked using an owned disposable sandbox' effective_gateway_pid_limit
+run_case 'existing sandbox PID limit is checked without a local image' existing_sandbox_pid_limit
 run_case 'preconfigured local unowned gateway is verified without adoption or mutation' shared_gateway_pid_limit_verification
 run_case 'owned uninstall refuses custom XDG paths instead of deleting defaults' owned_uninstall_rejects_custom_xdg_paths
 run_case 'agent identity retries only missing tool calls and rejects privilege failures' uid_tool_retry_regression
