@@ -91,7 +91,7 @@ describe('RabbitmqService', () => {
 
       // Verify connection was created with correct URL
       expect(Connection).toHaveBeenCalledWith(
-        `amqp://${mockConfig['rmq.username']}:${mockConfig['rmq.password']}@${mockConfig['rmq.host']}:${mockConfig['rmq.amqpPort']}`,
+        `amqp://${encodeURIComponent(mockConfig['rmq.username'])}:${encodeURIComponent(mockConfig['rmq.password'])}@${mockConfig['rmq.host']}:${mockConfig['rmq.amqpPort']}`,
       );
 
       // Verify event listener was added

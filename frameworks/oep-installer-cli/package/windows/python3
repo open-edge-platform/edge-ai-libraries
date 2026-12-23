@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function GetPython3Executable {
+    foreach ($registryRoot in @('HKCU:', 'HKLM:')) {
+        $registryPath = '{0}\Software\Python\PythonCore\3.12\InstallPath' -f $registryRoot
+        $installation = Get-ItemProperty -LiteralPath $registryPath -Name ExecutablePath -ErrorAction SilentlyContinue
+        if ($null -eq $installation) { continue }
+        $executable = [string]$installation.ExecutablePath
+        if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { continue }
+        $details = @(& $executable -I -c "import struct, sys; print('%d.%d.%d %d' % (*sys.version_info[:3], struct.calcsize('P') * 8))" 2>&1)
+        if ($LASTEXITCODE -eq 0 -and ($details -join '').Trim() -match '^3\.12\.\d+ 64$') {
+            return $executable
+        }
+    }
+    return $null
+}
+
+function Windows05InstallPython3 {
+    param(
+        [string[]]$Arguments
+    )
+
+    $executable = GetPython3Executable
+    $wasInstalled = -not [string]::IsNullOrWhiteSpace($executable)
+    $reinstall = EnsureParseReinstall -Arguments $Arguments
+    if ($wasInstalled -and -not $reinstall) {
+        Write-Output 'Python 3.12 (64-bit) is already installed. Skipping...'
+    }
+    else {
+        if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            throw 'winget is not available. Install or update Windows App Installer and retry installing python3.'
+        }
+        Write-Output '@@HIGHLIGHT Installing Python 3.12.10 (64-bit)'
+        $wingetArguments = @('install', '--id', 'Python.Python.3.12', '--exact', '--version', '3.12.10', '--architecture', 'x64', '--scope', 'user', '--source', 'winget', '--silent', '--override', '/quiet InstallAllUsers=0 Include_launcher=0', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        if ($reinstall) { $wingetArguments += '--force' }
+        if (-not $wasInstalled) {
+            EnsureProp -Operation Set -Key 'installed/python3/owned' -Value 'true'
+        }
+        $result = EnsureWinget -ArgumentList $wingetArguments
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        if ($result.ExitCode -ne 0) {
+            throw ('winget failed to install Python 3.12.10 with exit code {0}.' -f $result.ExitCode)
+        }
+        $executable = GetPython3Executable
+        if ([string]::IsNullOrWhiteSpace($executable)) {
+            throw 'winget completed but Python 3.12 (64-bit) was not detected.'
+        }
+    }
+    $pythonDirectory = Split-Path -Parent $executable
+    $entries = @($pythonDirectory, (Join-Path $pythonDirectory 'Scripts'))
+    $env:Path = (@($entries) + @($env:Path -split ';' | Where-Object { $_ -and $_ -notin $entries })) -join ';'
+}
+
+function Windows05RemovePython3 {
+    param(
+        [string[]]$Arguments
+    )
+
+    if ((EnsureProp -Operation Get -Key 'installed/python3/owned') -ne 'true') {
+        Write-Output 'Python 3.12 was not installed by python3. Leaving it unchanged.'
+        return
+    }
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        throw 'winget is not available; cannot remove Python installed by python3.'
+    }
+    $scope = EnsureWingetGetInstalledScope -Id 'Python.Python.3.12'
+    $result = EnsureWinget -Elevated:($scope -eq 'machine') -ArgumentList @('uninstall', '--id', 'Python.Python.3.12', '--exact', '--scope', $scope, '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
+    foreach ($line in $result.Output) { Write-Output ([string]$line) }
+    if ($result.ExitCode -ne 0) {
+        throw ('winget failed to remove Python 3.12 with exit code {0}.' -f $result.ExitCode)
+    }
+    EnsureProp -Operation Remove -Key 'installed/python3/owned'
+}
+
+function Windows05SbomPython3 {
+    param(
+        [string[]]$Arguments
+    )
+
+    EnsureSbomFormat -Key 'component' -Values @('python3')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('Python.Python.3.12')
+}

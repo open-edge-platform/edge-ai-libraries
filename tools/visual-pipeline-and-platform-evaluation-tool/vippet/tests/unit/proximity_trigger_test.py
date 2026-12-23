@@ -82,6 +82,16 @@ class TestGetCenter(unittest.TestCase):
 
 
 @unittest.skipUnless(_GST_AVAILABLE, "GStreamer + GstAnalytics bindings required")
+class TestProximityTriggerDefaults(unittest.TestCase):
+    """Tests for the public defaults of the custom GStreamer element."""
+
+    def test_distance_and_frames_match_element_defaults(self) -> None:
+        trigger = proximity_trigger.ProximityTrigger()
+        self.assertEqual(trigger.get_property("distance"), 600)
+        self.assertEqual(trigger.get_property("frames"), 2)
+
+
+@unittest.skipUnless(_GST_AVAILABLE, "GStreamer + GstAnalytics bindings required")
 class TestCheckProximity(unittest.TestCase):
     """Tests for the core proximity-detection logic."""
 

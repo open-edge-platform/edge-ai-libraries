@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: yolo26n
-display_name: YOLO 26n
+display_name: Ultralytics YOLO 26n
 description: "YOLO26 nano object detector for fast, lightweight real-time detection of the 80 COCO object categories."
 source: public
 hub: ultralytics
+license: AGPL-3.0
 type: object_detection
 precisions:
   - precision: INT8

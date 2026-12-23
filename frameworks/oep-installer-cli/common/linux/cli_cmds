@@ -162,6 +162,7 @@ subcommand_list () {
   fi
 
   if [ $sbom -eq 1 ]; then
+    local -a _option_scope_args=("$@")
     # scan for dependencies
     local handles=($(act_find_deps install "$@"))
     if [ ${#handles[*]} -eq 0 ]; then
@@ -521,6 +522,7 @@ subcommand_resume () {
     echo "Failed to find $installer_name" >&2
     return 3
   }
+  if [[ -n ${_run_lock_fd:-} ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
   exec "$installer_bin" "${args[@]}"
 }
 

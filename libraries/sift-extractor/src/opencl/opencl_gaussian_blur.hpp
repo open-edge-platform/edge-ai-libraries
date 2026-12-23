@@ -35,6 +35,14 @@ public:
 
 private:
   friend class OpenCLGaussianPyramid;
+  void build_pyramid(const float *image, std::size_t image_floats,
+                     std::vector<GaussianLevel> &gaussian,
+                     std::vector<DoGLevel> &differences,
+                     const std::vector<std::vector<float>> &kernels,
+                     int intervals,
+                     std::vector<_cl_mem *> *device_differences = nullptr,
+                     std::vector<_cl_mem *> *device_gaussian = nullptr,
+                     bool wait_for_completion = true);
   void build_pyramid(const std::vector<float> &image,
                      std::vector<GaussianLevel> &gaussian,
                      std::vector<DoGLevel> &differences,

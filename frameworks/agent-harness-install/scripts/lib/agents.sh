@@ -159,6 +159,8 @@ stop it first ('openclaw gateway stop'), then re-run: ./install.sh onboard."; re
 # Default dcode installer: libs/code/scripts/install.sh at the commit tagged
 # deepagents-code==0.1.86 (byte-identical to what https://langch.in/dcode
 # served for that release), with its SHA-256. Bump all three together.
+# OpenShell's dcode environment workaround was validated with 0.1.86 and
+# LangGraph API 0.19.0; revalidate live sandbox inference when updating this pin.
 DCODE_PINNED_VERSION="0.1.86"
 DCODE_PINNED_COMMIT="577e3f1f2376f8522c47aedc9423de3805e9deb8"
 DCODE_PINNED_SHA256="1961f5eb8d338e668b3f5afc34ad15e87e6602bdec56cfe261265462228d8639"
