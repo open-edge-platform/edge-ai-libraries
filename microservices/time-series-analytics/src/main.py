@@ -10,18 +10,20 @@ Time Series Analytics Microservice's main module
 This module exposes FastAPI server providing capabilities for data ingestion,
 configuration management, and OPC UA alerts.
 """
+import gzip
 import io
 import os
+import posixpath
 import logging
 import shutil
 import time
 import json
-import signal
-import subprocess  # nosec B404 # used only for subprocess exception handling
-import threading
+import copy
 import tarfile
+import tempfile
+from pathlib import Path
 from typing import Optional
-from urllib.parse import quote
+import zlib
 import requests
 
 from fastapi import FastAPI, File, HTTPException, Response, status, Request, Query, BackgroundTasks, UploadFile
@@ -29,11 +31,12 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from pydantic import BaseModel
 from starlette.responses import HTMLResponse, JSONResponse
 import uvicorn
-import classifier_startup
+from influxdb3_backend import InfluxDB3Backend, InfluxDB3Error
 from opcua_alerts import OpcuaAlerts
+from mqtt_alerts import MqttAlerts
 from common_utils import exec_command
 
-log_level = os.getenv('KAPACITOR_LOGGING_LEVEL', 'INFO').upper()
+log_level = os.getenv('LOG_LEVEL', 'INFO').upper()
 logging_level = getattr(logging, log_level, logging.INFO)
 
 # Configure logging
@@ -63,14 +66,22 @@ async def swagger_ui(request: Request):
     html = docs.body.decode("utf-8").replace("</head>", f"{css}</head>", 1)
     return HTMLResponse(html)
 
-KAPACITOR_URL = os.getenv('KAPACITOR_URL', 'http://localhost:9092').rstrip('/')
-CONFIG_FILE = "/app/config.json"
 MAX_SIZE = 5 * 1024  # 5 KB
-MAX_UPLOAD_SIZE = int(os.getenv('UDF_MAX_FILE_SIZE_MB', 100)) * 1024 * 1024  # 100 MB — max allowed tar upload
+MAX_UPLOAD_SIZE = int(os.getenv('PLUGIN_MAX_FILE_SIZE_MB', 100)) * 1024 * 1024  # 100 MB — max plugin tar upload
 
 config = {}
 OPCUA_SEND_ALERT = None
-config_updated_event = threading.Event()
+MQTT_SEND_ALERT = MqttAlerts()
+influxdb3_backend = None
+processing_ready = False
+CONFIG_FILE_PATH = Path(os.getenv("TSAM_CONFIG_FILE", "/var/lib/influxdb3/data/tsam-config.json"))
+
+
+def get_influxdb3_backend():
+    global influxdb3_backend
+    if influxdb3_backend is None:
+        influxdb3_backend = InfluxDB3Backend()
+    return influxdb3_backend
 
 
 class DataPoint(BaseModel):
@@ -83,7 +94,7 @@ class DataPoint(BaseModel):
 
 class Config(BaseModel):
     """Configuration model for the service."""
-    udfs: dict = {"name": "udf_name", "device": "CPU"}
+    plugin: dict
     alerts: Optional[dict] = {}
 
 
@@ -93,6 +104,11 @@ class OpcuaAlertsMessage(BaseModel):
     class Config:
         """Pydantic configuration."""
         extra = 'allow'
+
+
+class MqttAlertsMessage(BaseModel):
+    """Batch of messages to publish to the configured MQTT topic."""
+    messages: list[str]
 
 def json_to_line_protocol(data_point: DataPoint):
     """
@@ -122,165 +138,120 @@ def json_to_line_protocol(data_point: DataPoint):
     return line_protocol
 
 
-def start_kapacitor_service(service_config):
-    """
-    Start the Kapacitor service with the given configuration.
-    
-    Args:
-        service_config: Configuration dictionary for the service
-    """
-    classifier_startup.classifier_startup(service_config)
+def check_plugin_package(service_config, dir_name):
+    plugin_config = service_config.get("plugin")
+    if not isinstance(plugin_config, dict):
+        return False
+    plugin_name = plugin_config.get("name")
+    if not isinstance(plugin_name, str) or not plugin_name:
+        return False
+    base_dir = os.path.realpath(tempfile.gettempdir())
+    root = os.path.realpath(os.path.join(base_dir, dir_name))
+    if root == base_dir or os.path.commonpath((base_dir, root)) != base_dir:
+        return False
+    plugin_dir = os.path.realpath(os.path.join(root, "plugin"))
+    if os.path.commonpath((root, plugin_dir)) != root:
+        return False
+    if not os.path.isfile(os.path.join(plugin_dir, "__init__.py")):
+        return False
+    requirements_path = os.path.join(plugin_dir, "requirements.txt")
+    if os.path.exists(requirements_path) and not os.path.isfile(requirements_path):
+        return False
+    model_name = plugin_config.get("models")
+    if model_name:
+        model_path = os.path.realpath(os.path.join(root, "models", model_name))
+        if os.path.commonpath((root, model_path)) != root or not os.path.isfile(model_path):
+            return False
+    return True
 
 
-def _kill_processes_by_name(process_name: str) -> int:
-    """Kill processes by name without relying on pkill/killall binaries."""
-    killed = 0
-    my_pid = os.getpid()
-    proc_dir = "/proc"
-
-    if not os.path.isdir(proc_dir):
-        logger.warning("/proc is not available; cannot kill process '%s' by name", process_name)
-        return 0
-
-    for pid_dir in os.listdir(proc_dir):
-        if not pid_dir.isdigit():
-            continue
-
-        pid = int(pid_dir)
-        if pid == my_pid:
-            continue
-
-        comm_path = os.path.join(proc_dir, pid_dir, "comm")
-        cmdline_path = os.path.join(proc_dir, pid_dir, "cmdline")
-
-        try:
-            with open(comm_path, "r", encoding="utf-8", errors="ignore") as file:
-                comm = file.read().strip()
-
-            with open(cmdline_path, "rb") as file:
-                argv0 = file.read().split(b"\x00")[0].decode("utf-8", errors="ignore")
-            argv0_basename = os.path.basename(argv0)
-
-            if comm == process_name or argv0_basename == process_name:
-                os.kill(pid, signal.SIGKILL)
-                killed += 1
-        except FileNotFoundError:
-            continue
-        except ProcessLookupError:
-            continue
-        except PermissionError:
-            logger.warning("Permission denied while killing pid=%d for process '%s'", pid, process_name)
-        except Exception as error:
-            logger.warning("Failed to inspect/kill pid=%d for process '%s': %s", pid, process_name, error)
-
-    return killed
+def restart_influxdb3():
+    global processing_ready
+    if not config:
+        return None
+    try:
+        processing_ready = False
+        result = get_influxdb3_backend().configure_plugin(config, os.getenv("SAMPLE_APP"))
+    except InfluxDB3Error:
+        processing_ready = False
+        logger.exception("Failed to configure InfluxDB 3 processing trigger")
+        raise
+    processing_ready = True
+    return result
 
 
-def stop_kapacitor_service():
-    """Stop the Kapacitor service and all running tasks."""
-    response = Response()
-    result = health_check(response)
-    if result["status"] != "Kapacitor daemon is running":
-        logger.info("Kapacitor daemon is not running.")
+def store_config(config_data):
+    CONFIG_FILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = CONFIG_FILE_PATH.with_name(CONFIG_FILE_PATH.name + ".tmp")
+    with temporary_path.open("w", encoding="utf-8") as config_file:
+        json.dump(config_data, config_file)
+        config_file.flush()
+        os.fsync(config_file.fileno())
+    os.replace(temporary_path, CONFIG_FILE_PATH)
+
+
+def apply_configuration(config_data):
+    global processing_ready
+    previous_config = copy.deepcopy(config)
+    previous_file = CONFIG_FILE_PATH.read_bytes() if CONFIG_FILE_PATH.is_file() else None
+    processing_ready = False
+    try:
+        store_config(config_data)
+        get_influxdb3_backend().configure_plugin(
+            config_data,
+            os.getenv("SAMPLE_APP"),
+            previous_config=previous_config,
+        )
+        MQTT_SEND_ALERT.configure((config_data.get("alerts") or {}).get("mqtt"))
+    except Exception:
+        if previous_file is None:
+            CONFIG_FILE_PATH.unlink(missing_ok=True)
+        else:
+            restore_path = CONFIG_FILE_PATH.with_name(CONFIG_FILE_PATH.name + ".restore")
+            restore_path.write_bytes(previous_file)
+            os.replace(restore_path, CONFIG_FILE_PATH)
+        processing_ready = False
+        raise
+    config.clear()
+    config.update(copy.deepcopy(config_data))
+    processing_ready = True
+
+
+@app.on_event("startup")
+def restore_saved_configuration():
+    if not CONFIG_FILE_PATH.is_file():
         return
     try:
-        response = requests.get(f"{KAPACITOR_URL}/kapacitor/v1/tasks", timeout=30)
-        tasks = response.json().get('tasks', [])
-        if len(tasks) > 0:
-            task_id = tasks[0].get('id')
-            print("Stopping Kapacitor tasks:", task_id)
-            logger.info("Stopping Kapacitor tasks: %s", task_id)
-            exec_command(["kapacitor", "disable", task_id], check=False)
-        _kill_processes_by_name("kapacitord")
-    except subprocess.CalledProcessError as error:
-        logger.error("Error stopping Kapacitor service: %s", error)
-
-
-def restart_kapacitor():
-    """Restart the Kapacitor service."""
-    stop_kapacitor_service()
-    start_kapacitor_service(config)
-
-
-@app.post("/stop_pipeline", responses={
-    409: {"description": "No UDF task is configured or the expected task does not match"},
-    502: {"description": "Kapacitor daemon failed to stop"},
-    503: {"description": "Kapacitor is unavailable"},
-})
-def stop_pipeline(expected_task_id: Optional[str] = None):
-    """Stop the Kapacitor daemon while retaining the configured UDF assets."""
-    task_id = config.get("udfs", {}).get("name")
-    if not isinstance(task_id, str) or not task_id:
-        raise HTTPException(status_code=409, detail="No UDF task is configured")
-    if expected_task_id is not None and expected_task_id != task_id:
-        raise HTTPException(status_code=409, detail="Configured UDF task does not match the requested task")
-
-    try:
-        stop_kapacitor_service()
-        deadline = time.monotonic() + 10
-        while True:
-            health = health_check(Response())
-            if health["status"] == "Kapacitor daemon is not running":
-                break
-            if time.monotonic() >= deadline:
-                raise HTTPException(status_code=502, detail="Kapacitor daemon did not stop")
-            time.sleep(0.1)
-    except requests.exceptions.RequestException as error:
-        raise HTTPException(status_code=503, detail="Kapacitor is unavailable") from error
-
-    return {"status": "success", "task_id": task_id}
-
-
-@app.get("/pipeline_status", responses={
-    409: {"description": "No UDF task is configured or the expected task does not match"},
-    502: {"description": "Kapacitor failed to retrieve the task"},
-    503: {"description": "Kapacitor is unavailable"},
-})
-def pipeline_status(expected_task_id: Optional[str] = None):
-    """Return the status of the configured UDF task."""
-    task_id = config.get("udfs", {}).get("name")
-    if not isinstance(task_id, str) or not task_id:
-        raise HTTPException(status_code=409, detail="No UDF task is configured")
-    if expected_task_id is not None and expected_task_id != task_id:
-        raise HTTPException(status_code=409, detail="Configured UDF task does not match the requested task")
-
-    try:
-        response = requests.get(
-            f"{KAPACITOR_URL}/kapacitor/v1/tasks/{quote(task_id, safe='')}", timeout=30,
-        )
-        response.raise_for_status()
-    except requests.exceptions.HTTPError as error:
+        with CONFIG_FILE_PATH.open("r", encoding="utf-8") as config_file:
+            saved_config = json.load(config_file)
+        if not isinstance(saved_config, dict) or not isinstance(saved_config.get("plugin"), dict):
+            raise ValueError("Persisted configuration must contain a plugin object")
+        config.clear()
+        config.update(saved_config)
+        MQTT_SEND_ALERT.configure((saved_config.get("alerts") or {}).get("mqtt"))
+        restart_influxdb3()
+    except Exception:
+        logger.exception("Failed to restore persisted InfluxDB 3 configuration")
         raise HTTPException(
-            status_code=502,
-            detail=f"Kapacitor failed to retrieve the task: HTTP {error.response.status_code}",
-        ) from error
-    except requests.exceptions.RequestException as error:
-        raise HTTPException(status_code=503, detail="Kapacitor is unavailable") from error
-
-    return {"task_id": task_id, "status": response.json()["status"]}
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to restore persisted InfluxDB 3 configuration"
+        )
 
 
 @app.get("/health")
 def health_check(response: Response):
-    """Get the health status of the Kapacitor daemon."""
-    url = f"{KAPACITOR_URL}/kapacitor/v1/ping"
+    """Get the health status of InfluxDB 3 Core."""
     try:
-        # Make an HTTP GET request to the service
-        request_response = requests.get(url, timeout=1)
-        if request_response.status_code in (200, 204):
-            return {"status": "Kapacitor daemon is running"}
-
+        get_influxdb3_backend().check_health()
+        return {"status": "InfluxDB 3 Core is running"}
+    except (InfluxDB3Error, requests.exceptions.RequestException):
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        return {"status": "Kapacitor daemon is not running"}
-    except requests.exceptions.ConnectionError:
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        return {"status": "Kapacitor daemon is not running"}
-    except requests.exceptions.RequestException:
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        return {"status": "An error occurred while checking the service"}
+        return {"status": "InfluxDB 3 Core is not running"}
 
 @app.post("/opcua_alerts")
-async def receive_alert(alert: OpcuaAlertsMessage):
+async def receive_alert(
+    alert: OpcuaAlertsMessage,
+):
     """
     Receive and process OPC UA alerts.
 
@@ -370,11 +341,40 @@ async def receive_alert(alert: OpcuaAlertsMessage):
         )
     return {"status_code": 200, "status": "success", "message": "Alert received"}
 
+
+@app.post("/mqtt_alerts")
+def receive_mqtt_alert(alert: MqttAlertsMessage):
+    """Publish alert messages through the service's configured MQTT client."""
+    mqtt_config = (config.get("alerts") or {}).get("mqtt")
+    if not mqtt_config:
+        raise HTTPException(
+            status_code=400,
+            detail="MQTT alerts are not configured in the service",
+        )
+
+    try:
+        MQTT_SEND_ALERT.configure(mqtt_config)
+        MQTT_SEND_ALERT.publish_alerts(alert.messages)
+    except Exception as error:
+        logger.exception("Failed to publish MQTT alert")
+        raise HTTPException(status_code=500, detail=f"Failed to publish MQTT alert: {error}") from error
+
+    return {
+        "status_code": 200,
+        "status": "success",
+        "message": f"Published {len(alert.messages)} alert(s)",
+    }
+
+
+@app.on_event("shutdown")
+def close_mqtt_alert_client():
+    MQTT_SEND_ALERT.close()
+
 @app.post("/input")
 async def receive_data(data_point: DataPoint):
     """
     Receives a data point in JSON format, converts it to InfluxDB line protocol, 
-    and sends it to the Kapacitor service.
+    and writes it to InfluxDB 3 Core.
 
     The input JSON must include:
         - topic (str): The topic name.
@@ -395,7 +395,7 @@ async def receive_data(data_point: DataPoint):
     Returns:
         dict: A status message indicating success or failure.
     Raises:
-        HTTPException: If the Kapacitor service returns an error or if any exception 
+        HTTPException: If InfluxDB 3 Core returns an error or if any exception
         occurs during processing.
 
     responses:
@@ -411,9 +411,9 @@ async def receive_data(data_point: DataPoint):
                     example: success
                 message:
                     type: string
-                    example: Data sent to Time series Analytics microservice
+                    example: Data sent to Time Series Analytics microservice
         '503':
-            description: Kapacitor daemon is not running
+            description: InfluxDB 3 Core is not running
             content:
                 application/json:
                     schema:
@@ -421,9 +421,9 @@ async def receive_data(data_point: DataPoint):
                         properties:
                             detail:
                                 type: string
-                                example: "Kapacitor daemon is not running"
+                                example: "InfluxDB 3 Core is not running"
         '4XX':
-        description: Client error (e.g., invalid input or Kapacitor error)
+        description: Client error (e.g., invalid input or InfluxDB 3 error)
         content:
             application/json:
             schema:
@@ -439,30 +439,77 @@ async def receive_data(data_point: DataPoint):
                     type: string
     """
     try:
+        if not processing_ready:
+            raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
         # Convert JSON to line protocol
         line_protocol = json_to_line_protocol(data_point)
         logger.debug("Received data point: %s", line_protocol)
         response = Response()
         result = health_check(response)
-        if result["status"] != "Kapacitor daemon is running":
-            logger.warning("Kapacitor daemon is not running.")
-            raise HTTPException(status_code=503, detail="Kapacitor daemon is not running")  
-        url = f"{KAPACITOR_URL}/kapacitor/v1/write?db=datain&rp=autogen"
-        # Send data to Kapacitor
-        kapacitor_response = requests.post(url, data=line_protocol,
-                                         headers={"Content-Type": "text/plain"}, timeout=30)
-
-        if kapacitor_response.status_code == 204:
-            return {"status": "success",
-                   "message": "Data sent to Time Series Analytics microservice"}
-
-        raise HTTPException(status_code=kapacitor_response.status_code,
-                          detail=kapacitor_response.text)
+        if result["status"] != "InfluxDB 3 Core is running":
+            raise HTTPException(status_code=503, detail="InfluxDB 3 Core is not running")
+        get_influxdb3_backend().write_line_protocol(
+            line_protocol,
+            precision="nanosecond",
+        )
+        return {"status": "success", "message": "Data sent to Time Series Analytics microservice"}
     except HTTPException:
         raise
+    except InfluxDB3Error as error:
+        logger.error("InfluxDB 3 write failed: %s", error)
+        status_code = error.status_code if error.status_code and 400 <= error.status_code < 500 else 502
+        raise HTTPException(status_code=status_code, detail=str(error)) from error
     except Exception as error:
         logger.error("Unexpected error in receive_data: %s", error)
         raise HTTPException(status_code=500, detail=str(error)) from error
+
+@app.post("/api/v3/write_lp")
+async def receive_line_protocol(
+    request: Request,
+    db: str = Query(...),
+    precision: str = Query("auto"),
+    accept_partial: bool = Query(True),
+    no_sync: bool = Query(False),
+):
+    """Accept native InfluxDB 3 line protocol writes and forward them to Core."""
+    try:
+        if not processing_ready:
+            raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
+        backend = get_influxdb3_backend()
+        configured_database = backend.database
+        if db != configured_database:
+            raise HTTPException(status_code=400, detail=f"Writes are only accepted for database '{configured_database}'")
+        body = await request.body()
+        content_encoding = request.headers.get("content-encoding", "identity").lower()
+        if content_encoding == "gzip":
+            try:
+                body = gzip.decompress(body)
+            except (OSError, EOFError, zlib.error) as error:
+                raise HTTPException(status_code=400, detail="Request body is not valid gzip data") from error
+        elif content_encoding not in ("", "identity"):
+            raise HTTPException(status_code=415, detail=f"Unsupported Content-Encoding: {content_encoding}")
+        try:
+            line_protocol = body.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise HTTPException(status_code=400, detail="Line protocol body must be UTF-8") from error
+        if not line_protocol:
+            raise HTTPException(status_code=400, detail="Line protocol body is empty")
+        if not processing_ready:
+            raise HTTPException(status_code=503, detail="InfluxDB 3 processing plugin is not ready")
+        backend.write_line_protocol(
+            line_protocol,
+            database=db,
+            precision=precision,
+            accept_partial=accept_partial,
+            no_sync=no_sync,
+        )
+        return Response(status_code=204)
+    except HTTPException:
+        raise
+    except InfluxDB3Error as error:
+        logger.error("InfluxDB 3 line protocol write failed: %s", error)
+        status_code = error.status_code if error.status_code and 400 <= error.status_code < 500 else 502
+        raise HTTPException(status_code=status_code, detail=str(error)) from error
 
 @app.get("/config")
 async def get_config(
@@ -496,7 +543,7 @@ async def get_config(
                         additionalProperties: true
                         example:
                             {
-                                "udfs": { "name": "udf_name", "model": "model_name" },
+                                "plugin": { "name": "plugin_name", "models": "model_name" },
                                 "alerts": {}
                             }
         500:
@@ -514,7 +561,7 @@ async def get_config(
         if restart:
 
             if background_tasks is not None:
-                background_tasks.add_task(restart_kapacitor)
+                background_tasks.add_task(restart_influxdb3)
         params = dict(request.query_params)
         # Remove 'restart' from params to avoid filtering config by it
         params.pop('restart', None)
@@ -530,12 +577,15 @@ async def get_config(
     413: {"description": "Request payload exceeds the maximum allowed size of 5 KB",
           "content": {"application/json": {"example": {"error": "Request exceeds the maximum allowed payload size of 5 KB."}}}},
     422: {"description": "Unprocessable request - invalid or missing fields, invalid device value, "
-                         "or UDF deployment package files are missing from the server",
-          "content": {"application/json": {"example": {"detail": "UDF deployment package validation failed for <udf_name>."}}}},
+                         "or plugin package files are missing from the server",
+          "content": {"application/json": {"example": {"detail": "Plugin package validation failed for <plugin_name>."}}}},
     500: {"description": "Failed to write configuration to file",
           "content": {"application/json": {"example": {"detail": "Failed to write configuration to file"}}}},
 })
-async def config_file_change(config_data: Config, background_tasks: BackgroundTasks):
+async def config_file_change(
+    config_data: Config,
+    background_tasks: BackgroundTasks,
+):
     """
     Endpoint to handle configuration changes.
     This endpoint can be used to update the configuration of the input service.
@@ -551,9 +601,9 @@ async def config_file_change(config_data: Config, background_tasks: BackgroundTa
                     additionalProperties: true
                 example:
                     {
-                    "udfs": {
-                        "name": "udf_name",
-                        "model": "model_name",
+                    "plugin": {
+                        "name": "plugin_name",
+                        "models": "model_name",
                         "device": "CPU/cpu or GPU/gpu"},
                     "alerts": {
                     }
@@ -585,7 +635,7 @@ async def config_file_change(config_data: Config, background_tasks: BackgroundTa
         422:
             description: >
                 Unprocessable request - invalid or missing fields, invalid device value,
-                or UDF deployment package files are missing from the server
+                or plugin package files are missing from the server
             content:
                 application/json:
                     schema:
@@ -593,7 +643,7 @@ async def config_file_change(config_data: Config, background_tasks: BackgroundTa
                         properties:
                             detail:
                                 type: string
-                                example: "UDF deployment package validation failed for <udf_name>."
+                                example: "Plugin package validation failed for <plugin_name>."
         500:
             description: Failed to write configuration to file
             content:
@@ -610,45 +660,41 @@ async def config_file_change(config_data: Config, background_tasks: BackgroundTa
             return JSONResponse(
                 status_code=413,
                 content={"error": "Request exceeds the maximum allowed payload size of 5 KB."})
-        udfs = config_data.udfs
-        if "name" not in udfs:
-            logger.error("Missing key 'name' in udfs")
+        plugin_config = config_data.plugin
+        if "name" not in plugin_config:
+            logger.error("Missing key 'name' in plugin")
             raise HTTPException(
             status_code=422,
-            detail="Missing key 'name' in udfs"
+            detail="Missing key 'name' in plugin"
             )
-        if "device" in udfs:
-            device_value = udfs["device"].lower()
+        if "device" in plugin_config:
+            device_value = plugin_config["device"].lower()
             is_valid = (device_value == "cpu" or 
                        device_value == "gpu" or 
                        (device_value.startswith("gpu:") and device_value.split(":")[1].isdigit()))
             
             if not is_valid:
-                error_msg = "Invalid value for 'device' in udfs: {}, must be 'CPU/cpu', 'GPU/gpu', or 'GPU:N/gpu:N' (e.g., 'GPU:0')".format(udfs["device"])
+                error_msg = "Invalid value for 'device' in plugin: {}, must be 'CPU/cpu', 'GPU/gpu', or 'GPU:N/gpu:N' (e.g., 'GPU:0')".format(plugin_config["device"])
                 logger.error(error_msg)
                 raise HTTPException(status_code=422, detail=error_msg)
 
         if os.getenv("SAMPLE_APP") is not None:
             dir_name = os.getenv("SAMPLE_APP")
         else:
-            dir_name = config_data.udfs["name"]
-        if not classifier_startup.kapacitor_classifier.check_udf_package(config_data.model_dump(), dir_name):
+            dir_name = plugin_config["name"]
+        if not check_plugin_package(config_data.model_dump(), dir_name):
             error_msg = (
-                f"UDF deployment package validation failed for {config_data.udfs['name']}. "
-                "Please check and upload/copy the UDF deployment package with correct structure and files."
+                f"Plugin package validation failed for {plugin_config['name']}. "
+                "Please check and upload/copy the plugin package with correct structure and files."
             )
             logger.error(error_msg)
             raise HTTPException(status_code=422, detail=error_msg)
-        logger.info("UDF deployment package %s validated successfully.", config_data.udfs["name"])        
+        logger.info("Plugin package %s validated successfully.", plugin_config["name"])
 
-        config["udfs"] = {}
-        config["alerts"] = {}
-        config["udfs"] = config_data.udfs
+        new_config = {"plugin": plugin_config}
         if config_data.alerts:
-            config["alerts"] = config_data.alerts
-        else:
-            config.pop("alerts")
-        logger.info("Received configuration data: %s", config)
+            new_config["alerts"] = config_data.alerts
+        logger.info("Received configuration data: %s", new_config)
     except json.JSONDecodeError as error:
         logger.error("Invalid JSON format in configuration data: %s", error)
         raise HTTPException(status_code=422,
@@ -658,7 +704,14 @@ async def config_file_change(config_data: Config, background_tasks: BackgroundTa
         raise HTTPException(status_code=422,
                   detail=f"Missing required key: {error}") from error
 
-    background_tasks.add_task(restart_kapacitor)
+    try:
+        apply_configuration(new_config)
+    except InfluxDB3Error as error:
+        logger.error("Failed to apply InfluxDB 3 configuration: %s", error)
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    except Exception as error:
+        logger.exception("Failed to persist or apply InfluxDB 3 configuration")
+        raise HTTPException(status_code=500, detail=str(error)) from error
     return {"status": "success", "message": "Configuration updated successfully"}
 
 
@@ -667,16 +720,16 @@ def _scan_tar(tf: tarfile.TarFile, archive_size_bytes: int) -> None:
 
     Raises HTTPException(400) for any detected threat.
     """
-    # Security limits for uploaded UDF tar files
-    max_file_size = int(os.getenv("UDF_MAX_FILE_SIZE_MB", 100))  # Max size for a single UDF file in MB
+    # Security limits for uploaded plugin tar files
+    max_file_size = int(os.getenv("PLUGIN_MAX_FILE_SIZE_MB", 100))
     _TAR_MAX_TOTAL_BYTES       = max_file_size * 1024 * 1024   # 100 MB total
     _TAR_MAX_SINGLE_FILE_BYTES = max_file_size * 1024 * 1024   # 100 MB per entry
     _TAR_MAX_FILE_COUNT        = 100
     _TAR_MAX_EXPANSION_RATIO   = 100
     _TAR_ENCRYPTED_EXTENSIONS  = {".enc", ".gpg", ".pgp", ".age", ".aes"}
     _TAR_ALLOWED_EXTENSIONS    = {
-        ".py", ".tick", ".txt", ".cb",
-        ".pkl", ".joblib", ".xml", ".bin", ".onnx", ".pt", ".pth", ".json",
+        ".py", ".txt", ".cb",
+                ".pkl", ".joblib", ".xml", ".bin", ".onnx", ".pt", ".pth", ".json",
     }
     entries = tf.getmembers()
 
@@ -716,7 +769,7 @@ def _scan_tar(tf: tarfile.TarFile, archive_size_bytes: int) -> None:
         if ext in _TAR_ENCRYPTED_EXTENSIONS:
             raise HTTPException(
                 status_code=400,
-                detail=f"Encrypted file '{name}' is not allowed in the UDF deployment package."
+                detail=f"Encrypted file '{name}' is not allowed in the plugin package."
             )
 
         # 6. Allowed file extensions
@@ -724,14 +777,14 @@ def _scan_tar(tf: tarfile.TarFile, archive_size_bytes: int) -> None:
         if ext not in _TAR_ALLOWED_EXTENSIONS:
             raise HTTPException(
                 status_code=400,
-                detail=f"File type '{ext}' is not allowed in the UDF deployment package: {name}"
+                detail=f"File type '{ext}' is not allowed in the plugin package: {name}"
             )
 
         # 7. Reject sparse files to prevent low-size/high-expansion tar-bomb payloads.
         if getattr(info, "sparse", None):
             raise HTTPException(
                 status_code=400,
-                detail=f"Sparse file '{name}' is not allowed in the UDF deployment package."
+                detail=f"Sparse file '{name}' is not allowed in the plugin package."
             )
 
         # 8. Single-file size limit
@@ -764,7 +817,7 @@ def _scan_tar(tf: tarfile.TarFile, archive_size_bytes: int) -> None:
 
     # 11. Required folder structure validation
     # Collect normalized paths of file entries only (not directories)
-    file_names = [e.name.replace("\\", "/") for e in entries if not e.isdir()]
+    file_names = [posixpath.normpath(e.name.replace("\\", "/")) for e in entries if not e.isdir()]
 
     def _has_file_in_folder(file_list, folder_segment, extension=None):
         """Return True if any file has `folder_segment` as an exact path segment."""
@@ -776,18 +829,14 @@ def _scan_tar(tf: tarfile.TarFile, archive_size_bytes: int) -> None:
                     return True
         return False
 
-    # udfs/ must contain at least one .py file
-    if not _has_file_in_folder(file_names, "udfs", ".py"):
+    plugin_entries = [
+        name for name in file_names
+        if name == "plugin/__init__.py"
+    ]
+    if len(plugin_entries) != 1:
         raise HTTPException(
             status_code=400,
-            detail="Tar archive must contain a 'udfs/' folder with at least one .py file."
-        )
-
-    # tick_scripts/ must contain at least one .tick file
-    if not _has_file_in_folder(file_names, "tick_scripts", ".tick"):
-        raise HTTPException(
-            status_code=400,
-            detail="Tar archive must contain a 'tick_scripts/' folder with at least one .tick file."
+            detail="Tar archive must contain the InfluxDB 3 plugin entry 'plugin/__init__.py'."
         )
 
     # models/ is optional — log a notice if absent
@@ -795,17 +844,19 @@ def _scan_tar(tf: tarfile.TarFile, archive_size_bytes: int) -> None:
         logger.info("Tar archive does not contain a 'models/' folder (optional, skipping).")
 
 
-@app.post("/udfs/package", responses={
+@app.post("/plugin/package", responses={
     400: {"description": "Invalid file — not a .tar, corrupt archive, failed security scan (path traversal, symlink, encrypted payload, tar-bomb expansion), or missing required folders",
-          "content": {"application/json": {"example": {"detail": "Tar archive must contain a 'udfs/' folder with at least one .py file."}}}},
+          "content": {"application/json": {"example": {"detail": "Tar archive must contain the InfluxDB 3 plugin entry 'plugin/__init__.py'."}}}},
     413: {"description": "Uploaded file exceeds the maximum allowed size",
           "content": {"application/json": {"example": {"detail": "Uploaded file exceeds the maximum allowed size of 100 MB."}}}},
-    500: {"description": "Failed to extract the UDF deployment package on the server",
-          "content": {"application/json": {"example": {"detail": "Failed to extract UDF deployment package."}}}},
+    500: {"description": "Failed to extract the plugin package on the server",
+          "content": {"application/json": {"example": {"detail": "Failed to extract plugin package."}}}},
 })
-async def adds_udf_deployment_package(file: UploadFile = File(...)):
+async def adds_plugin_package(
+    file: UploadFile = File(...),
+):
     """
-    Adds UDF deployment package.
+    Adds an InfluxDB 3 Core plugin package.
 
     **Request body**: multipart/form-data with a single field named `file` containing the tar archive.
 
@@ -813,25 +864,24 @@ async def adds_udf_deployment_package(file: UploadFile = File(...)):
 
     .. code-block:: text
 
-        udfs/
-            <udf_name>.py          (required)
-            requirements.txt       (optional)
-        tick_scripts/
-            <udf_name>.tick        (required)
+        plugin/
+            __init__.py             (required Core trigger entry point)
+            requirements.txt        (optional)
         models/                    (optional)
             <model_files>
 
     **Extraction destination**:
 
-    - If `SAMPLE_APP` env var is set → `/tmp/<SAMPLE_APP>/`
-    - Otherwise → `/tmp/<tar_filename_without_extension>/`
+        - If `SAMPLE_APP` env var is set → `<TMPDIR>/<SAMPLE_APP>/`
+        - Otherwise → `<TMPDIR>/<tar_filename_without_extension>/`
+            (`TMPDIR` defaults to `/tmp`)
 
-    **Allowed file extensions**: `.py`, `.tick`, `.txt`, `.cb`, `.pkl`, `.json`,
+    **Allowed file extensions**: `.py`, `.txt`, `.cb`, `.pkl`, `.json`,
     `.joblib`, `.xml`, `.bin`, `.onnx`, `.pt`, `.pth`
 
     responses:
         200:
-            description: UDF deployment package uploaded and extracted successfully
+            description: Plugin package uploaded and extracted successfully
             content:
                 application/json:
                     schema:
@@ -842,7 +892,7 @@ async def adds_udf_deployment_package(file: UploadFile = File(...)):
                                 example: "success"
                             message:
                                 type: string
-                                example: "UDF deployment package 'my_udf.tar' uploaded successfully."
+                                example: "Plugin package 'my_plugin.tar' uploaded successfully."
         400:
             description: >
                 Invalid upload — file is not a .tar, archive is corrupt, failed security
@@ -856,7 +906,7 @@ async def adds_udf_deployment_package(file: UploadFile = File(...)):
                         properties:
                             detail:
                                 type: string
-                                example: "Tar archive must contain a 'udfs/' folder with at least one .py file."
+                                example: "Tar archive must contain the InfluxDB 3 plugin entry 'plugin/__init__.py'."
         413:
             description: Uploaded file exceeds the maximum allowed size
             content:
@@ -868,7 +918,7 @@ async def adds_udf_deployment_package(file: UploadFile = File(...)):
                                 type: string
                                 example: "Uploaded file exceeds the maximum allowed size of 100 MB."
         500:
-            description: Server failed to extract the UDF deployment package
+            description: Server failed to extract the plugin package
             content:
                 application/json:
                     schema:
@@ -876,7 +926,7 @@ async def adds_udf_deployment_package(file: UploadFile = File(...)):
                         properties:
                             detail:
                                 type: string
-                                example: "Failed to extract UDF deployment package."
+                                example: "Failed to extract plugin package."
     """
     if not file.filename.endswith(".tar"):
         raise HTTPException(status_code=400, detail="Uploaded file must be a .tar archive.")
@@ -911,11 +961,8 @@ async def adds_udf_deployment_package(file: UploadFile = File(...)):
         _scan_tar(tf, archive_size_bytes=received)
 
         # Reserved names that must not be used as extraction directory names
-        # to avoid colliding with service-critical paths under SECURE_TEMP_DIR.
-        _RESERVED_DIR_NAMES = {
-            "tmp", "log", "kapacitor", "py_package", "udfs",
-            "tick_scripts", "models", ".", "..",
-        }
+        # to avoid colliding with service-critical paths under /tmp.
+        _RESERVED_DIR_NAMES = {"tmp", "log", "plugin", "models", ".venv",".", ".."}
 
         def _safe_dir_name(name: str) -> str:
             """Validate and return a safe directory name, or raise HTTPException."""
@@ -939,7 +986,7 @@ async def adds_udf_deployment_package(file: UploadFile = File(...)):
                 )
             return name
 
-        base_dir = classifier_startup.SECURE_TEMP_DIR
+        base_dir = tempfile.gettempdir()
 
         tar_stem = _safe_dir_name(os.path.splitext(os.path.basename(file.filename))[0])
         sample_app = os.environ.get("SAMPLE_APP")
@@ -958,9 +1005,9 @@ async def adds_udf_deployment_package(file: UploadFile = File(...)):
         try:
             tf.extractall(staging_dir, filter='data')
         except Exception as exc:
-            logger.error("Failed to extract UDF deployment package: %s", exc)
+            logger.error("Failed to extract plugin package: %s", exc)
             shutil.rmtree(staging_dir, ignore_errors=True)
-            raise HTTPException(status_code=500, detail="Failed to extract UDF deployment package.") from exc
+            raise HTTPException(status_code=500, detail="Failed to extract plugin package.") from exc
 
     if os.path.exists(dest_dir):
         old_dir = dest_dir + ".old"
@@ -971,31 +1018,14 @@ async def adds_udf_deployment_package(file: UploadFile = File(...)):
             # Roll back: restore previous deployment
             os.rename(old_dir, dest_dir)
             shutil.rmtree(staging_dir, ignore_errors=True)
-            logger.error("Failed to replace UDF deployment directory: %s", exc)
-            raise HTTPException(status_code=500, detail="Failed to extract UDF deployment package.") from exc
+            logger.error("Failed to replace plugin directory: %s", exc)
+            raise HTTPException(status_code=500, detail="Failed to extract plugin package.") from exc
         shutil.rmtree(old_dir, ignore_errors=True)
     else:
         os.rename(staging_dir, dest_dir)
 
-    logger.info("UDF deployment package '%s' uploaded and extracted to %s.", file.filename, dest_dir)
-    return {"status": "success", "message": f"UDF deployment package '{file.filename}' uploaded successfully."}
+    logger.info("Plugin package '%s' uploaded and extracted to %s.", file.filename, dest_dir)
+    return {"status": "success", "message": f"Plugin package '{file.filename}' uploaded successfully."}
 
 if __name__ == "__main__":  # pragma: no cover
-    # Start the FastAPI server
-    def run_server():
-        """Run the FastAPI server."""
-        uvicorn.run(app, host="0.0.0.0", port=5000)  # nosec B104 # container API must listen on its network interface
-
-    server_thread = threading.Thread(target=run_server)
-    server_thread.start()
-    try:
-        with open(CONFIG_FILE, 'r', encoding='utf-8') as file:
-            config = json.load(file)
-        logger.info("App configuration loaded successfully from config.json file")
-        start_kapacitor_service(config)
-        while True:
-            time.sleep(1)
-    except FileNotFoundError:
-        logger.warning("config.json file not found, waiting for the configuration")
-    except Exception as error:
-        logger.error("Time Series Analytics Microservice failure - %s", error)
+    uvicorn.run(app, host="0.0.0.0", port=5000) # nosec B104 # container API must listen on its network interface

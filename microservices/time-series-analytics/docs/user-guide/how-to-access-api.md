@@ -67,4 +67,4 @@ The service will use the input for processing data.
 1. Open the Swagger UI in your browser.
 2. Locate the `GET /health` endpoint.
 3. Expand the endpoint and click **Execute**.
-The response displays the current status of Kapacitor daemon of the Time Series Analytics Microservice.
+The response reports whether InfluxDB 3 Core is reachable.

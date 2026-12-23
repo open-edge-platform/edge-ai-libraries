@@ -15,6 +15,7 @@ SPDX-License-Identifier: Apache-2.0
 | `POST /config` | Handler `config_file_change`: validates payload (5 KB cap), checks the named UDF package's files exist on disk, writes `config.json`, (re)starts the classifier |
 | `POST /udfs/package` | Handler `adds_udf_deployment_package`: multipart tar upload; `_scan_tar` checks for path traversal/symlink/tar-bomb/disallowed extensions, then extracts to `/tmp/<name>/` or `/tmp/$SAMPLE_APP/` |
 | `POST /opcua_alerts` | Forwards an arbitrary message to the OPC UA server named in `config["alerts"]["opcua"]`, lazily (re)initializing `OpcuaAlerts` if the target changed |
+| `POST /mqtt_alerts` | Publishes messages to the broker configured in `config["alerts"]["mqtt"]` using the reusable `MqttAlerts` client |
 
 The module-level `config` dict is the single source of truth the other two
 files read from; `POST /config` is the only writer at runtime.
@@ -53,6 +54,12 @@ else raises `ValueError`.
 `node_id`/`namespace`. `main.py`'s `/opcua_alerts` route owns the
 lazy-(re)initialization logic when the target server/node changes between
 calls — that logic lives in the route handler, not in this class.
+
+## `src/mqtt_alerts.py` — MQTT alert client
+
+`MqttAlerts` owns a reusable Paho MQTT connection for `POST /mqtt_alerts`.
+The InfluxDB 3 plugin sends alert messages to the TSAM endpoint; broker,
+topic, QoS, and optional TLS CA settings remain in `config["alerts"]["mqtt"]`.
 
 ## Kapacitor itself
 

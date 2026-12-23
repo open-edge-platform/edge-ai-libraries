@@ -53,6 +53,7 @@ agent-facing map.
 | POST | `/udfs/package` | Upload a `.tar` UDF deployment package (multipart `file` field) |
 | POST | `/stop_pipeline` | Stop the Kapacitor daemon, retaining configuration; optional `expected_task_id` guards task identity |
 | POST | `/opcua_alerts` | Forward an alert message to the configured OPC UA server |
+| POST | `/mqtt_alerts` | Publish a batch of messages to the configured MQTT broker |
 
 Full schema: [`docs/user-guide/api-reference.md`](../docs/user-guide/api-reference.md)
 and [`_assets/openapi.json`](../docs/user-guide/_assets/openapi.json).
@@ -61,9 +62,10 @@ and [`_assets/openapi.json`](../docs/user-guide/_assets/openapi.json).
 
 | Path | Contents |
 |---|---|
-| `src/main.py` | FastAPI app + all routes (~900 lines): ingestion, config, UDF package upload, OPC UA. |
+| `src/main.py` | FastAPI app + all routes (~900 lines): ingestion, config, UDF package upload, OPC UA, MQTT. |
 | `src/classifier_startup.py` | Kapacitor UDF task lifecycle: start/stop/deploy TICKscripts. |
 | `src/opcua_alerts.py` | OPC UA client used to forward alerts (`asyncua`). |
+| `src/mqtt_alerts.py` | Reusable MQTT client used to publish configured alert messages (`paho-mqtt`). |
 | `udfs/temperature_classifier.py` | Sample UDF (Kapacitor Python UDF agent) — anomaly classification example. |
 | `tick_scripts/temperature_classifier.tick` | Sample TICKscript wiring the UDF into a Kapacitor stream task. |
 | `config.json` | Active UDF/alert configuration loaded at startup. |
