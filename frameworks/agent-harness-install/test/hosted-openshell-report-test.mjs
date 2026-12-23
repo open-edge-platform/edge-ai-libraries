@@ -227,6 +227,52 @@ test("upgrade publisher CLI uses separate credentials for upstream branch and PR
   assert.match(result.stdout, /Created upgrade PR: https:\/\/github\.com\/example\/repo\/pull\/12/);
 });
 
+test("test publisher CLI retains the branch credential for stale cleanup", context => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "openshell-test-cleanup-"));
+  context.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const script = fileURLToPath(new URL("./hosted-openshell-report.mjs", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/lib/openshell.sh", import.meta.url));
+  const output = path.join(directory, "git-args");
+  const auth = Buffer.from("x-access-token:fixture-branch-token").toString("base64");
+  fs.writeFileSync(path.join(directory, "git"), `#!/bin/sh\ntest "$GIT_CONFIG_VALUE_0" = "AUTHORIZATION: basic ${auth}" || exit 9\nprintf '%s\\n' "$@" > "$CLEANUP_ARGS_FILE"\n`, {mode: 0o755});
+  const mock = `
+    import {pathToFileURL} from "node:url";
+    const script = process.argv[1], source = process.argv[2];
+    let mainReads = 0;
+    globalThis.fetch = async (url, options) => {
+      const request = new URL(url);
+      const path = request.pathname;
+      if (process.env.BRANCH_GH_TOKEN !== undefined) throw Error("Branch token remains in process environment");
+      if (path.endsWith("/pulls") && options.method === "GET") return Response.json([]);
+      if (path.endsWith("/git/ref/heads/main"))
+        return Response.json({object: {sha: (++mainReads === 1 ? "a" : "e").repeat(40)}});
+      if (path.includes("/git/ref/heads/automation/")) return new Response(null, {status: 404});
+      if (path.includes("/compare/")) return Response.json({status: "ahead", merge_base_commit: {sha: "a".repeat(40)},
+        files: [{filename: "frameworks/agent-harness-install/scripts/lib/openshell.sh"}]});
+      if (path.endsWith("/git/commits/" + "a".repeat(40))) return Response.json({tree: {sha: "b".repeat(40)}});
+      if (path.endsWith("/git/trees")) return Response.json({sha: "c".repeat(40)});
+      if (path.endsWith("/git/commits")) return Response.json({sha: "d".repeat(40)});
+      if (path.endsWith("/git/refs")) return Response.json({});
+      throw Error("Unexpected request: " + options.method + " " + path);
+    };
+    process.argv = [process.execPath, script, "open-pr-test", source, "f".repeat(40)];
+    await import(pathToFileURL(script).href);
+  `;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", mock, script, source], {
+    env: {...process.env, PATH: `${directory}${path.delimiter}${process.env.PATH}`, CLEANUP_ARGS_FILE: output,
+      GITHUB_REPOSITORY: "example/repo", GITHUB_SHA: "a".repeat(40), GITHUB_RUN_ID: "123",
+      CANDIDATE_VERSION: "0.1.10", CANDIDATE_CHECKSUM: "c".repeat(64),
+      CANDIDATE_RELEASE_COMMIT: "b".repeat(40), UPSTREAM_GH_TOKEN: "fixture-upstream-token",
+      BRANCH_GH_TOKEN: "fixture-branch-token"}, encoding: "utf8", timeout: 5000
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Acceptance is stale/);
+  assert.doesNotMatch(result.stderr, /Invalid upgrade branch cleanup metadata|fixture-branch-token/);
+  const args = fs.readFileSync(output, "utf8");
+  assert.match(args, new RegExp(`--force-with-lease=refs/heads/automation/openshell-test-123:${"d".repeat(40)}`));
+  assert.doesNotMatch(args, /fixture-branch-token/);
+});
+
 test("upgrade publisher rejects upstream as an explicitly configured fork", async () => {
   for (const forkRepository of ["example/repo", "EXAMPLE/REPO"]) {
     const calls = [];
@@ -444,6 +490,34 @@ test("upgrade publisher reconciles an ambiguous PR creation response", async () 
     return {};
   });
   assert.deepEqual(result, {existing: true, url: "https://github.com/example/repo/pull/12"});
+});
+
+test("publisher test mode creates a unique draft PR without acceptance claims or retries", async () => {
+  const input = {...upgradeFixture(), testMode: true, candidateCommit: "f".repeat(40)};
+  const calls = [], pinCommit = "c".repeat(40);
+  const result = await publishOpenShellUpgrade(input, async (method, resource, body) => {
+    calls.push({method, resource, body});
+    if (resource.includes("/pulls?")) return [];
+    if (resource.endsWith("/git/ref/heads/main")) return {object: {sha: input.baseCommit}};
+    const atomic = atomicGitFixture(method, resource, calls, pinCommit);
+    if (atomic !== undefined) return atomic;
+    if (method === "POST" && resource.endsWith("/pulls")) {
+      assert.equal(body.title, "[test] OpenShell publication check 123");
+      assert.equal(body.head, "example:automation/openshell-test-123");
+      assert.equal(body.draft, true);
+      assert.match(body.body, /Publisher candidate commit: f{40}/);
+      assert.match(body.body, /draft publication test only/);
+      assert.doesNotMatch(body.body, /Passing live acceptance/);
+      return {html_url: "https://github.com/example/repo/pull/12", head: {sha: pinCommit}, draft: true};
+    }
+    throw Error(`Unexpected request: ${method} ${resource}`);
+  });
+  assert.deepEqual(result, {existing: false, url: "https://github.com/example/repo/pull/12"});
+  assert.equal(calls.some(call => call.method === "POST" && call.resource.endsWith("/dispatches")), false);
+  const branch = calls.find(call => call.method === "POST" && call.resource.endsWith("/git/refs"));
+  assert.equal(branch.body.ref, "refs/heads/automation/openshell-test-123");
+  await assert.rejects(publishOpenShellUpgrade({...input, candidateCommit: "bad"}, async () =>
+    assert.fail("Invalid candidate SHA must be rejected before network access")), /Invalid publication test candidate commit/);
 });
 
 test("upgrade publisher creates a pin commit and PR with acceptance evidence", async () => {
