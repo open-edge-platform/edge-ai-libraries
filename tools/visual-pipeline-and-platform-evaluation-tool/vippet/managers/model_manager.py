@@ -425,6 +425,7 @@ class ModelManager:
                         description=db_model.description,
                         link=db_model.link,
                         gated=db_model.gated,
+                        license=db_model.license,
                     )
                 )
 
@@ -548,6 +549,7 @@ class ModelManager:
         hub: str | None = None,
         category: InternalModelCategory | None = None,
         gated: str | None = None,
+        license: str | None = None,
     ) -> tuple[str | None, int, str]:
         """Start a download job for the given supported model.
 
@@ -556,7 +558,8 @@ class ModelManager:
         ``category`` is required for hubs that have no naming convention to
         derive it from (currently: ``huggingface`` and ``geti``); it is
         ignored for ``ultralytics`` (derived from the name suffix instead).
-        ``gated`` is stored on the registered hub model as-is.
+        ``gated`` and ``license`` are stored on the registered hub model
+        as-is.
 
         Returns a tuple ``(job_id, http_status, message)`` where
         ``job_id`` is ``None`` for error responses. ``http_status`` is
@@ -576,7 +579,9 @@ class ModelManager:
             )
         if db_model is None:
             if hub is not None:
-                return self._start_hub_download(hub, model_name, category, gated)
+                return self._start_hub_download(
+                    hub, model_name, category, gated, license
+                )
             return None, 404, f"Model '{model_name}' is not supported"
 
         source = self._to_internal_source(db_model.hub)
@@ -645,6 +650,7 @@ class ModelManager:
         name: str,
         category: InternalModelCategory | None,
         gated: str | None = None,
+        license: str | None = None,
     ) -> tuple[str | None, int, str]:
         """Start a download of a non-catalog model picked from a hub listing.
 
@@ -659,6 +665,8 @@ class ModelManager:
             gated: Gating mode reported by the hub listing, persisted on
                 the registered model. ``None`` when the hub has no such
                 notion.
+            license: License reported by the hub listing, persisted on
+                the registered model. ``None`` when unknown.
 
         Returns:
             tuple[str | None, int, str]: ``(job_id, http_status, message)``.
@@ -723,7 +731,14 @@ class ModelManager:
             self._jobs[job_id] = job
 
         def on_success(job_id: str, model_name: str) -> None:
-            finalize(job_id, model_name, resolved_category, download_request, gated)
+            finalize(
+                job_id,
+                model_name,
+                resolved_category,
+                download_request,
+                gated,
+                license,
+            )
 
         threading.Thread(
             target=self._execute_remote_download,
@@ -741,6 +756,7 @@ class ModelManager:
         category: InternalModelCategory,
         download_request: dict[str, Any],
         gated: str | None = None,
+        license: str | None = None,
     ) -> None:
         """Register a freshly downloaded Ultralytics model in the DB."""
         variants = scan_ultralytics_variants(model_name)
@@ -760,6 +776,7 @@ class ModelManager:
             InternalModelSource.ULTRALYTICS,
             ULTRALYTICS_SOURCE_DIR,
             gated,
+            license,
         )
 
     def _finalize_huggingface_install(
@@ -769,6 +786,7 @@ class ModelManager:
         category: InternalModelCategory,
         download_request: dict[str, Any],
         gated: str | None = None,
+        license: str | None = None,
     ) -> None:
         """Register a freshly downloaded HuggingFace hub model in the DB."""
         variant = scan_huggingface_variant(model_name, category)
@@ -788,6 +806,7 @@ class ModelManager:
             InternalModelSource.HUGGINGFACE,
             "huggingface",
             gated,
+            license,
         )
 
     def _finalize_geti_install(
@@ -797,6 +816,7 @@ class ModelManager:
         category: InternalModelCategory,
         download_request: dict[str, Any],
         gated: str | None = None,
+        license: str | None = None,
     ) -> None:
         """Register a freshly downloaded Geti model in the DB."""
         variants = scan_geti_variants(model_name)
@@ -816,6 +836,7 @@ class ModelManager:
             InternalModelSource.GETI,
             GETI_SOURCE_DIR,
             gated,
+            license,
         )
 
     def _persist_and_complete_hub_job(
@@ -828,12 +849,20 @@ class ModelManager:
         hub: InternalModelSource,
         source: str,
         gated: str | None = None,
+        license: str | None = None,
     ) -> None:
         """Persist a hub-installed model's variants and complete its job."""
         try:
             asyncio.run(
                 self._persist_hub_model(
-                    model_name, category, download_request, variants, hub, source, gated
+                    model_name,
+                    category,
+                    download_request,
+                    variants,
+                    hub,
+                    source,
+                    gated,
+                    license,
                 )
             )
         except Exception as exc:
@@ -869,6 +898,7 @@ class ModelManager:
         hub: InternalModelSource,
         source: str,
         gated: str | None = None,
+        license: str | None = None,
     ) -> None:
         """Insert a hub-installed model and its precisions into the DB."""
         from database import async_session_maker
@@ -889,6 +919,7 @@ class ModelManager:
                 hub=hub.value,
                 unsupported_devices=None,
                 gated=gated,
+                license=license,
                 is_custom=False,
                 install_status=InternalModelInstallStatus.INSTALLED.value,
                 installed_at=now,
@@ -1337,6 +1368,7 @@ class ModelManager:
                 name=spec.model_name,
                 display_name=spec.model_name,
                 description=spec.description,
+                license=spec.license,
                 category=spec.category.value,
                 source=InternalModelSource.CUSTOM.value,
                 hub=InternalModelSource.CUSTOM.value,
@@ -1390,6 +1422,7 @@ class ModelManager:
             unsupported_devices=None,
             download_request=None,
             description=spec.description,
+            license=spec.license,
         )
         return model, 201, "Model uploaded successfully"
 

@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 //
-// Resolution-ladder / octave / threshold benchmarks for OpenCV CPU SIFT,
-// Intel OpenCL extract, and SYCL extract+match. One authoritative markdown
-// schema merges CudaSift (Features/Extract/Match/Total/FPS) with
-// complete-gpu-sift Detect/Match/Total FPS; side-by-side @ SXGA/1080p is the
-// cross-backend detail view (no separate pipeline-summary block).
+// Resolution-ladder + matched feature-density benchmarks for OpenCV CPU SIFT,
+// Intel OpenCL extract, and SYCL extract+match. Resolution tables use ladder
+// defaults. Matched scaling: OpenCV contrastThreshold sets target n; OpenCL/
+// SYCL contrast is calibrated per octave so extract/match compare at matched
+// feature counts (Ext ms/kfeat, Match ns/pair). Side-by-side @ SXGA/1080p is
+// the cross-backend detail view.
 
 #include "sift_extractor/opencl_extractor.hpp"
 #include "sift_extractor/opencl_matcher.hpp"
@@ -26,9 +27,11 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <sstream>
 #include <string>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
@@ -128,9 +131,10 @@ Row bench_opencv(const cv::Mat &src, int width, int height, int octaves,
     cv::Mat f32 = resize_f32(src, width, height);
     f32.convertTo(gray_u8, CV_8U);
     // OpenCV nOctaveLayers is intervals; octave count is automatic from size.
+    // Use 5 layers to match CudaSift/SYCL NUM_SCALES and OpenCL cudasift path.
     // Keep contrastThreshold as OpenCV's native knob (not SYCL thresh scale).
     (void)octaves;
-    auto sift = cv::SIFT::create(0, 3, contrast, 10.0, 1.6);
+    auto sift = cv::SIFT::create(0, 5, contrast, 10.0, 1.6);
 
     for (int i = 0; i < warmup; ++i) {
       std::vector<cv::KeyPoint> kps;
@@ -188,11 +192,17 @@ Row bench_opencl(const cv::Mat &src, int width, int height, int octaves,
     sift_extractor::OpenCLExtractor extractor;
     sift_extractor::OpenCLExtractorOptions options;
     options.octaves = octaves;
-    options.intervals = 3;
+    // CudaSift/SYCL NUM_SCALES=5 LowPass+LaplaceMulti path.
+    options.intervals = 5;
     options.base_sigma = 1.6f;
     options.contrast_threshold = contrast;
     options.edge_limit = 10.0f;
     options.max_features = 0;
+    // Ladder Match uses match_last_self(); skip host descriptor materialization
+    // so extract timing matches the device-resident SYCL extract path.
+    options.materialize_descriptors = false;
+    options.cudasift_scale_space = true;
+    options.init_blur = 1.0f;
 
     std::vector<sift_extractor::SiftFeature> features;
     for (int i = 0; i < warmup; ++i) {
@@ -258,7 +268,9 @@ Row bench_sycl(const cv::Mat &src, int width, int height, int octaves,
                 packed.size() * sizeof(float));
 
     SiftData data{};
-    InitSiftData(data, 32768, true, true);
+    // Device-only SiftData: ExtractSift skips host SiftPoint download; Match
+    // uses d_data. Aligns timed extract with OpenCL materialize_descriptors=false.
+    InitSiftData(data, 32768, false, true);
     float *scratch = AllocSiftTempMemory(width, height, octaves, false);
     if (!image.d_data || !data.d_data || !scratch)
       throw std::runtime_error("SYCL allocation failed");
@@ -471,19 +483,215 @@ void print_side_by_side(const std::vector<Row> &opencv_rows,
   }
 }
 
-void print_sweep_table(const std::string &title, const char *key_header,
-                       const std::vector<std::pair<std::string, Row>> &rows) {
-  std::cout << "\n### " << title << "\n\n";
-  std::cout << "| " << key_header << " | Features | Extract (ms) |\n";
-  std::cout << "| --- | ---: | ---: |\n";
-  for (const auto &entry : rows) {
-    const auto &row = entry.second;
-    if (!row.ok) {
-      std::cout << "| " << entry.first << " | ERR | ERR |\n";
+struct MatchedScalePoint {
+  int octaves = 5;
+  double opencv_contrast = 0.0;
+  float opencl_contrast = 0.0f;
+  float sycl_contrast = 0.0f;
+  int target_features = 0;
+  Row opencv;
+  Row opencl;
+  Row sycl;
+};
+
+// Higher CudaSift/OpenCL contrast → fewer features. Binary-search contrast so
+// feature count lands near target (probe uses 1 extract; no match timing).
+float calibrate_opencl_contrast(const cv::Mat &src, int width, int height,
+                                int octaves, int target, float lo, float hi,
+                                int *out_features) {
+  float best_c = lo;
+  int best_n = -1;
+  int best_err = std::numeric_limits<int>::max();
+  for (int iter = 0; iter < 10; ++iter) {
+    const float mid = 0.5f * (lo + hi);
+    Row probe = bench_opencl(src, width, height, octaves, mid, /*warmup=*/0,
+                             /*runs=*/1);
+    if (!probe.ok) {
+      hi = mid;
       continue;
     }
-    std::cout << "| " << entry.first << " | " << row.features << " | "
-              << std::fixed << std::setprecision(2) << row.extract_ms << " |\n";
+    const int err = std::abs(probe.features - target);
+    if (err < best_err) {
+      best_err = err;
+      best_c = mid;
+      best_n = probe.features;
+    }
+    // Higher contrast → fewer feats.
+    if (probe.features > target)
+      lo = mid;
+    else
+      hi = mid;
+  }
+  if (out_features)
+    *out_features = best_n;
+  return best_c;
+}
+
+float calibrate_sycl_contrast(const cv::Mat &src, int width, int height,
+                              int octaves, double init_blur, int target,
+                              float lo, float hi, int *out_features) {
+  float best_c = lo;
+  int best_n = -1;
+  int best_err = std::numeric_limits<int>::max();
+  for (int iter = 0; iter < 10; ++iter) {
+    const float mid = 0.5f * (lo + hi);
+    Row probe = bench_sycl(src, width, height, octaves, mid, init_blur,
+                           /*warmup=*/0, /*runs=*/1);
+    if (!probe.ok) {
+      hi = mid;
+      continue;
+    }
+    const int err = std::abs(probe.features - target);
+    if (err < best_err) {
+      best_err = err;
+      best_c = mid;
+      best_n = probe.features;
+    }
+    if (probe.features > target)
+      lo = mid;
+    else
+      hi = mid;
+  }
+  if (out_features)
+    *out_features = best_n;
+  return best_c;
+}
+
+void print_matched_scaling_table(const std::vector<MatchedScalePoint> &points) {
+  std::cout << "\n### Matched feature scaling — OpenCV vs OpenCL vs SYCL "
+               "(1080p)\n\n";
+  std::cout
+      << "OpenCV `contrastThreshold` sets the target feature count. OpenCL and "
+         "SYCL contrast are calibrated per octave so **n is matched** before "
+         "timing. Extract and match are compared at that density; Ext ms/kfeat "
+         "and Match ns/pair show how cost scales with n.\n\n";
+
+  std::cout << "#### Extract (matched n)\n\n";
+  std::cout << "| Oct | OCV thr | Target n | OCV n | OCL n | SYCL n | Δn% "
+               "OCL/SYCL | OCL thr | SYCL thr | OCV ms | OCL ms | SYCL ms | "
+               "Ext ms/kfeat O/OCL/S | OCL/OCV | SYCL/OCV | SYCL/OCL |\n";
+  std::cout << "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | "
+               "---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
+  for (const auto &p : points) {
+    const auto &a = p.opencv;
+    const auto &b = p.opencl;
+    const auto &c = p.sycl;
+    if (!a.ok || !b.ok || !c.ok) {
+      std::cout << "| " << p.octaves << " | " << std::fixed
+                << std::setprecision(2) << p.opencv_contrast
+                << " | ERR | — | — | — | — | — | — | — | — | — | — | — | — | "
+                   "— |\n";
+      continue;
+    }
+    auto per_k = [](const Row &r) {
+      return r.features > 0 ? r.extract_ms * 1000.0 / r.features : 0.0;
+    };
+    auto dnpct = [&](int n) -> double {
+      return p.target_features > 0
+                 ? 100.0 * (n - p.target_features) / p.target_features
+                 : 0.0;
+    };
+    std::ostringstream perk;
+    perk << std::fixed << std::setprecision(2) << per_k(a) << "/" << per_k(b)
+         << "/" << per_k(c);
+    std::ostringstream dn;
+    dn << std::fixed << std::setprecision(1) << dnpct(b.features) << "/"
+       << dnpct(c.features);
+    const double ocl_ocv =
+        a.extract_ms > 0.0 ? b.extract_ms / a.extract_ms : 0.0;
+    const double sy_ocv =
+        a.extract_ms > 0.0 ? c.extract_ms / a.extract_ms : 0.0;
+    const double sy_ocl =
+        b.extract_ms > 0.0 ? c.extract_ms / b.extract_ms : 0.0;
+    std::cout << "| " << p.octaves << " | " << std::fixed << std::setprecision(2)
+              << p.opencv_contrast << " | " << p.target_features << " | "
+              << a.features << " | " << b.features << " | " << c.features
+              << " | " << dn.str() << " | " << std::setprecision(2)
+              << p.opencl_contrast << " | " << p.sycl_contrast << " | "
+              << a.extract_ms << " | " << b.extract_ms << " | " << c.extract_ms
+              << " | " << perk.str() << " | " << std::setprecision(3) << ocl_ocv
+              << " | " << sy_ocv << " | " << sy_ocl << " |\n";
+  }
+
+  std::cout << "\n#### Match (matched n)\n\n";
+  std::cout << "| Oct | OCV thr | Target n | OCV n | OCL n | SYCL n | OCV ms | "
+               "OCL ms | SYCL ms | Match ns/pair O/OCL/S | OCL/OCV | SYCL/OCV | "
+               "SYCL/OCL |\n";
+  std::cout << "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | "
+               "---: | ---: | ---: | ---: |\n";
+  for (const auto &p : points) {
+    const auto &a = p.opencv;
+    const auto &b = p.opencl;
+    const auto &c = p.sycl;
+    if (!a.ok || !b.ok || !c.ok) {
+      std::cout << "| " << p.octaves << " | " << std::fixed
+                << std::setprecision(2) << p.opencv_contrast
+                << " | ERR | — | — | — | — | — | — | — | — | — | — |\n";
+      continue;
+    }
+    auto ns_pair = [](const Row &r) -> double {
+      if (r.match_ms < 0.0 || r.features <= 0)
+        return -1.0;
+      return r.match_ms * 1.0e6 /
+             (static_cast<double>(r.features) * r.features);
+    };
+    const double na = ns_pair(a), nb = ns_pair(b), nc = ns_pair(c);
+    std::ostringstream perk;
+    perk << std::fixed << std::setprecision(2);
+    if (na >= 0.0)
+      perk << na;
+    else
+      perk << "—";
+    perk << "/";
+    if (nb >= 0.0)
+      perk << nb;
+    else
+      perk << "—";
+    perk << "/";
+    if (nc >= 0.0)
+      perk << nc;
+    else
+      perk << "—";
+    auto ratio = [](double num, double den) -> double {
+      return (den > 0.0 && num >= 0.0) ? num / den : -1.0;
+    };
+    const double ocl_ocv = ratio(b.match_ms, a.match_ms);
+    const double sy_ocv = ratio(c.match_ms, a.match_ms);
+    const double sy_ocl = ratio(c.match_ms, b.match_ms);
+    std::cout << "| " << p.octaves << " | " << std::fixed << std::setprecision(2)
+              << p.opencv_contrast << " | " << p.target_features << " | "
+              << a.features << " | " << b.features << " | " << c.features
+              << " | ";
+    if (a.match_ms >= 0.0)
+      std::cout << a.match_ms;
+    else
+      std::cout << "—";
+    std::cout << " | ";
+    if (b.match_ms >= 0.0)
+      std::cout << b.match_ms;
+    else
+      std::cout << "—";
+    std::cout << " | ";
+    if (c.match_ms >= 0.0)
+      std::cout << c.match_ms;
+    else
+      std::cout << "—";
+    std::cout << " | " << perk.str() << " | ";
+    if (ocl_ocv >= 0.0)
+      std::cout << std::setprecision(3) << ocl_ocv;
+    else
+      std::cout << "—";
+    std::cout << " | ";
+    if (sy_ocv >= 0.0)
+      std::cout << sy_ocv;
+    else
+      std::cout << "—";
+    std::cout << " | ";
+    if (sy_ocl >= 0.0)
+      std::cout << sy_ocl;
+    else
+      std::cout << "—";
+    std::cout << " |\n";
   }
 }
 
@@ -508,14 +716,376 @@ void append_row_json(std::ostream &out, const Row &row, bool comma) {
       << json_escape(row.error) << "\"}";
 }
 
+struct MatrixRow {
+  std::string combo; // C1..C4
+  std::string label;
+  int features = 0;
+  double extract_ms = 0.0;
+  double match_ms = -1.0;
+  double total_ms = 0.0;
+  bool ok = true;
+};
+
+std::string getenv_str(const char *key) {
+  const char *value = std::getenv(key);
+  return value ? std::string(value) : std::string();
+}
+
+std::string strip_staging_ld_path(std::string path) {
+  std::string out;
+  std::stringstream ss(path);
+  std::string part;
+  while (std::getline(ss, part, ':')) {
+    if (part.empty() || part.find("sift-extractor-staging") != std::string::npos)
+      continue;
+    if (!out.empty())
+      out.push_back(':');
+    out += part;
+  }
+  return out;
+}
+
+std::string default_qm_stage() {
+  const std::string override_path = getenv_str("SIFT_QM_STAGE");
+  if (!override_path.empty())
+    return override_path;
+  const char *home = std::getenv("HOME");
+  if (!home)
+    return {};
+  return std::string(home) +
+         "/.local/share/sift-extractor-staging/arc-quality-matched-20261103";
+}
+
+bool parse_json_number_after(const std::string &text, const std::string &key,
+                             double *out) {
+  const std::string needle = "\"" + key + "\":";
+  const auto pos = text.find(needle);
+  if (pos == std::string::npos)
+    return false;
+  *out = std::atof(text.c_str() + pos + needle.size());
+  return true;
+}
+
+bool parse_json_int_after(const std::string &text, const std::string &key,
+                          int *out) {
+  double value = 0.0;
+  if (!parse_json_number_after(text, key, &value))
+    return false;
+  *out = static_cast<int>(value);
+  return true;
+}
+
+std::vector<MatrixRow> load_matrix_rows_from_json(const std::string &path,
+                                                 const std::string &combo,
+                                                 const std::string &backend) {
+  std::ifstream in(path);
+  if (!in)
+    return {};
+  const std::string text((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+  std::vector<MatrixRow> rows;
+  const std::string marker = "\"backend\":\"" + backend + "\"";
+  for (size_t pos = 0;;) {
+    pos = text.find(marker, pos);
+    if (pos == std::string::npos)
+      break;
+    const size_t obj_end = text.find('}', pos);
+    if (obj_end == std::string::npos)
+      break;
+    const std::string obj = text.substr(pos, obj_end - pos);
+    MatrixRow row;
+    row.combo = combo;
+    const auto label_pos = obj.find("\"label\":\"");
+    if (label_pos == std::string::npos) {
+      pos = obj_end;
+      continue;
+    }
+    const size_t label_start = label_pos + 9;
+    const size_t label_end = obj.find('"', label_start);
+    row.label = obj.substr(label_start, label_end - label_start);
+    parse_json_int_after(obj, "features", &row.features);
+    parse_json_number_after(obj, "extract_ms", &row.extract_ms);
+    parse_json_number_after(obj, "match_ms", &row.match_ms);
+    if (!parse_json_number_after(obj, "total_ms", &row.total_ms)) {
+      row.total_ms = row.extract_ms;
+      if (row.match_ms >= 0.0)
+        row.total_ms += row.match_ms;
+    }
+    row.ok = obj.find("\"ok\":false") == std::string::npos;
+    rows.push_back(row);
+    pos = obj_end;
+  }
+  return rows;
+}
+
+int run_matrix_cell_subprocess(const char *exe, const std::string &image_path,
+                               int warmup, int runs, const std::string &combo,
+                               const std::string &json_path, bool opencl_only,
+                               bool use_staged_l0, bool level_zero_selector) {
+  const pid_t pid = fork();
+  if (pid < 0) {
+    std::perror("fork");
+    return 1;
+  }
+  if (pid == 0) {
+    std::string ld = getenv_str("LD_LIBRARY_PATH");
+    if (use_staged_l0) {
+      const std::string qm = default_qm_stage();
+      const std::string staged =
+          qm + "/sycl-runtime/lib:" + qm + "/runtime-lib-clean";
+      ld = staged + (ld.empty() ? "" : (":" + strip_staging_ld_path(ld)));
+    } else {
+      ld = strip_staging_ld_path(ld);
+    }
+    setenv("LD_LIBRARY_PATH", ld.c_str(), 1);
+    setenv("ZE_ENABLE_TRACING_LAYER", "0", 1);
+    setenv("ONEAPI_DEVICE_SELECTOR",
+           level_zero_selector ? "level_zero:gpu" : "opencl:gpu", 1);
+    setenv("SIFT_MATRIX_CELL", combo.c_str(), 1);
+
+    // Keep cell progress on stderr; silence markdown so the parent report is
+    // only the C1–C4 extract/match/total tables.
+    const int devnull = open("/dev/null", O_WRONLY);
+    if (devnull >= 0) {
+      dup2(devnull, STDOUT_FILENO);
+      close(devnull);
+    }
+
+    const std::string warmup_s = std::to_string(warmup);
+    const std::string runs_s = std::to_string(runs);
+    std::vector<const char *> args = {
+        exe,
+        image_path.c_str(),
+        warmup_s.c_str(),
+        runs_s.c_str(),
+        json_path.c_str(),
+        opencl_only ? "--opencl-only" : "--sycl-only",
+        "--no-sweep",
+        "--no-feature-scale",
+        "--core-sizes",
+        nullptr};
+    // execvp searches PATH when argv[0] is a bare name (e.g. launched via PATH).
+    execvp(exe, const_cast<char *const *>(args.data()));
+    std::perror("execvp");
+    _exit(127);
+  }
+  int status = 0;
+  if (waitpid(pid, &status, 0) < 0) {
+    std::perror("waitpid");
+    return 1;
+  }
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    std::fprintf(stderr, "matrix cell %s failed (status=%d)\n", combo.c_str(),
+                 status);
+    return 1;
+  }
+  return 0;
+}
+
+void print_matrix_metric_table(const char *metric,
+                               const std::vector<MatrixRow> &rows,
+                               double (*getter)(const MatrixRow &)) {
+  const char *sizes[] = {"VGA", "SXGA", "1080p"};
+  const char *combos[] = {"C1", "C2", "C3", "C4"};
+  std::cout << "\n### " << metric << "\n\n";
+  std::cout << "| Size | C1 OpenCL/NEO | C2 SYCL/L0 | C3 SYCL→OpenCL | "
+               "C4 OpenCL+L0 libs |\n";
+  std::cout << "| --- | ---: | ---: | ---: | ---: |\n";
+  for (const char *size : sizes) {
+    std::cout << "| " << size;
+    for (const char *combo : combos) {
+      const MatrixRow *found = nullptr;
+      for (const auto &row : rows) {
+        if (row.combo == combo && row.label == size) {
+          found = &row;
+          break;
+        }
+      }
+      if (!found || !found->ok) {
+        std::cout << " | —";
+        continue;
+      }
+      const double value = getter(*found);
+      if (value < 0.0)
+        std::cout << " | —";
+      else
+        std::cout << " | " << std::fixed << std::setprecision(2) << value;
+    }
+    std::cout << " |\n";
+  }
+}
+
+int run_backend_matrix(const char *exe, const std::string &image_path,
+                       int warmup, int runs, const char *json_out) {
+  struct Cell {
+    const char *id;
+    const char *title;
+    bool opencl_only;
+    bool staged_l0;
+    bool level_zero;
+    const char *backend;
+  };
+  const Cell cells[] = {
+      {"C1", "OpenCL extract+match / NEO", true, false, false, "opencl"},
+      {"C2", "SYCL extract+match / Level Zero", false, true, true, "sycl"},
+      {"C3", "SYCL extract+match / SYCL→OpenCL", false, false, false, "sycl"},
+      {"C4", "OpenCL extract+match / staged L0 libs", true, true, false,
+       "opencl"},
+  };
+
+  std::cout << "# Backend matrix (C1–C4)\n\n";
+  std::cout << "Fixture: `" << image_path << "` warmup=" << warmup
+            << " runs=" << runs << " (median). Core sizes VGA/SXGA/1080p.\n\n";
+  std::cout << "| Id | Pipeline |\n| --- | --- |\n";
+  for (const Cell &cell : cells)
+    std::cout << "| " << cell.id << " | " << cell.title << " |\n";
+
+  std::vector<MatrixRow> all;
+  char tmp_template[] = "/tmp/sift-matrix-XXXXXX";
+  const int tmp_fd = mkstemp(tmp_template);
+  if (tmp_fd < 0) {
+    std::perror("mkstemp");
+    return 1;
+  }
+  close(tmp_fd);
+  unlink(tmp_template);
+  const std::string tmp_root = tmp_template;
+
+  int failures = 0;
+  for (const Cell &cell : cells) {
+    const std::string json_path = tmp_root + "-" + cell.id + ".json";
+    std::cerr << "matrix cell " << cell.id << " …\n";
+    if (run_matrix_cell_subprocess(exe, image_path, warmup, runs, cell.id,
+                                   json_path, cell.opencl_only, cell.staged_l0,
+                                   cell.level_zero) != 0) {
+      ++failures;
+      continue;
+    }
+    auto rows = load_matrix_rows_from_json(json_path, cell.id, cell.backend);
+    all.insert(all.end(), rows.begin(), rows.end());
+  }
+
+  print_matrix_metric_table("Extract (ms)", all,
+                            [](const MatrixRow &r) { return r.extract_ms; });
+  print_matrix_metric_table("Match (ms)", all,
+                            [](const MatrixRow &r) { return r.match_ms; });
+  print_matrix_metric_table("Total (ms)", all,
+                            [](const MatrixRow &r) { return r.total_ms; });
+
+  std::cout << "\n### Features\n\n";
+  std::cout << "| Size | C1 | C2 | C3 | C4 |\n| --- | ---: | ---: | ---: | ---: |\n";
+  for (const char *size : {"VGA", "SXGA", "1080p"}) {
+    std::cout << "| " << size;
+    for (const char *combo : {"C1", "C2", "C3", "C4"}) {
+      const MatrixRow *found = nullptr;
+      for (const auto &row : all) {
+        if (row.combo == combo && row.label == size) {
+          found = &row;
+          break;
+        }
+      }
+      if (!found || !found->ok)
+        std::cout << " | —";
+      else
+        std::cout << " | " << found->features;
+    }
+    std::cout << " |\n";
+  }
+
+  // Sanity gate: every combo × core size must report a successful timed row.
+  for (const char *combo : {"C1", "C2", "C3", "C4"}) {
+    for (const char *size : {"VGA", "SXGA", "1080p"}) {
+      const MatrixRow *found = nullptr;
+      for (const auto &row : all) {
+        if (row.combo == combo && row.label == size) {
+          found = &row;
+          break;
+        }
+      }
+      if (!found || !found->ok || found->features <= 0 ||
+          found->extract_ms <= 0.0) {
+        std::fprintf(stderr,
+                     "matrix gate failed: %s/%s missing or invalid "
+                     "(ok=%d feats=%d extract_ms=%.3f)\n",
+                     combo, size, found && found->ok,
+                     found ? found->features : 0,
+                     found ? found->extract_ms : 0.0);
+        ++failures;
+      }
+    }
+  }
+
+  if (json_out) {
+    std::ofstream out(json_out);
+    out << std::fixed << std::setprecision(6);
+    out << "{\n  \"fixture\":\"" << json_escape(image_path)
+        << "\",\n  \"warmup\":" << warmup << ",\"runs\":" << runs
+        << ",\n  \"matrix\":[\n";
+    for (size_t i = 0; i < all.size(); ++i) {
+      const auto &row = all[i];
+      if (i)
+        out << ",\n";
+      out << "    {\"combo\":\"" << row.combo << "\",\"label\":\"" << row.label
+          << "\",\"features\":" << row.features
+          << ",\"extract_ms\":" << row.extract_ms
+          << ",\"match_ms\":" << row.match_ms
+          << ",\"total_ms\":" << row.total_ms
+          << ",\"ok\":" << (row.ok ? "true" : "false") << "}";
+    }
+    out << "\n  ]\n}\n";
+  }
+
+  return failures == 0 ? 0 : 1;
+}
+
+bool matched_scale_gate(const std::vector<MatchedScalePoint> &points) {
+  // Mid-density bands (1k–9k) must calibrate within 15%; denser OpenCV targets
+  // can hit the CudaSift contrast floor and are logged but not hard-failed.
+  constexpr double kMaxAbsDeltaPct = 15.0;
+  int failures = 0;
+  for (const auto &pt : points) {
+    if (!pt.opencv.ok || !pt.opencl.ok || !pt.sycl.ok ||
+        pt.target_features <= 0) {
+      std::fprintf(stderr,
+                   "matched-scale gate: invalid point oct=%d ocv_thr=%.2f\n",
+                   pt.octaves, pt.opencv_contrast);
+      ++failures;
+      continue;
+    }
+    if (pt.target_features < 1000 || pt.target_features > 9000)
+      continue;
+    const double ocl_pct =
+        100.0 * (pt.opencl.features - pt.target_features) / pt.target_features;
+    const double sy_pct =
+        100.0 * (pt.sycl.features - pt.target_features) / pt.target_features;
+    if (std::fabs(ocl_pct) > kMaxAbsDeltaPct ||
+        std::fabs(sy_pct) > kMaxAbsDeltaPct) {
+      std::fprintf(stderr,
+                   "matched-scale gate: Δn%% out of band oct=%d target=%d "
+                   "ocl=%d (%.1f%%) sycl=%d (%.1f%%)\n",
+                   pt.octaves, pt.target_features, pt.opencl.features, ocl_pct,
+                   pt.sycl.features, sy_pct);
+      ++failures;
+    }
+  }
+  return failures == 0;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
   if (argc < 2) {
     std::fprintf(
         stderr,
-        "Usage: %s IMAGE [warmup] [runs] [json_out] [--sycl-only|--opencl-only] "
+        "Usage: %s IMAGE [warmup] [runs] [json_out]\n"
+        "          [--sycl-only|--opencl-only|--matrix]\n"
+        "          [--no-sweep] [--no-feature-scale] [--core-sizes] "
         "[--sxga-1080]\n"
+        "  --matrix: run C1–C4 (API × device path) and print extract/match/total\n"
+        "  --no-sweep: matched scaling uses octave=5 only (skip 3..6)\n"
+        "  --no-feature-scale: skip matched OpenCV/OpenCL/SYCL feature scaling\n"
+        "  --core-sizes: VGA / SXGA / 1080p only\n"
+        "  --sxga-1080: SXGA / 1080p only\n"
         "  IMAGE: grayscale fixture (e.g. data/img1.png)\n"
         "  Env overrides: SIFT_OPENCL_CONTRAST SIFT_SYCL_CONTRAST "
         "SIFT_OPENCV_CONTRAST\n",
@@ -528,26 +1098,43 @@ int main(int argc, char **argv) {
   const char *json_out = nullptr;
   bool sycl_only = false;
   bool opencl_only = false;
+  bool matrix = false;
+  bool no_sweep = false;
+  bool no_feature_scale = false;
+  bool core_sizes = false;
   bool sxga_1080_only = false;
   for (int i = 4; i < argc; ++i) {
     if (std::strcmp(argv[i], "--sycl-only") == 0)
       sycl_only = true;
     else if (std::strcmp(argv[i], "--opencl-only") == 0)
       opencl_only = true;
+    else if (std::strcmp(argv[i], "--matrix") == 0)
+      matrix = true;
+    else if (std::strcmp(argv[i], "--no-sweep") == 0)
+      no_sweep = true;
+    else if (std::strcmp(argv[i], "--no-feature-scale") == 0)
+      no_feature_scale = true;
+    else if (std::strcmp(argv[i], "--core-sizes") == 0)
+      core_sizes = true;
     else if (std::strcmp(argv[i], "--sxga-1080") == 0)
       sxga_1080_only = true;
     else if (!json_out && argv[i][0] != '-')
       json_out = argv[i];
   }
+  if (matrix && std::getenv("SIFT_MATRIX_CELL") == nullptr)
+    return run_backend_matrix(argv[0], image_path, warmup, runs, json_out);
   if (sycl_only && opencl_only) {
     std::fprintf(stderr, "Choose at most one of --sycl-only / --opencl-only\n");
     return 2;
   }
-  const bool run_opencv = !sycl_only && !opencl_only;
+  const bool run_opencv = !sycl_only && !opencl_only && !matrix;
   const bool run_opencl = !sycl_only;
   const bool run_sycl = !opencl_only;
 
   const int octaves = 5;
+  // Ladder defaults tuned so 1080p feature counts track OpenCV
+  // (nOctaveLayers=5, contrast=0.04): OpenCL≈6606 / SYCL≈6688 / OpenCV≈6603
+  // on img1. Override via SIFT_*_CONTRAST env vars.
   const auto env_float = [](const char *name, float fallback) {
     const char *raw = std::getenv(name);
     if (!raw || !*raw) return fallback;
@@ -566,9 +1153,8 @@ int main(int argc, char **argv) {
       return fallback;
     return value;
   };
-  const float sycl_contrast = env_float("SIFT_SYCL_CONTRAST", 3.0f);
-  const float opencl_contrast =
-      env_float("SIFT_OPENCL_CONTRAST", 1.0f); // OpenCL diagnostic scale (≠ SYCL)
+  const float sycl_contrast = env_float("SIFT_SYCL_CONTRAST", 1.3f);
+  const float opencl_contrast = env_float("SIFT_OPENCL_CONTRAST", 1.2f);
   const double opencv_contrast = env_double("SIFT_OPENCV_CONTRAST", 0.04);
   const double sycl_init_blur = 1.0;
 
@@ -579,14 +1165,22 @@ int main(int argc, char **argv) {
     int h;
     const char *name;
   };
-  const std::vector<Resolution> resolutions =
-      sxga_1080_only
-          ? std::vector<Resolution>{{1280, 960, "SXGA"}, {1920, 1080, "1080p"}}
-          : std::vector<Resolution>{
-                {640, 480, "VGA"},      {1280, 720, "720p"},
-                {1280, 960, "SXGA"},    {1920, 1080, "1080p"},
-                {2560, 1440, "1440p"},  {3840, 2160, "4K UHD"},
-            };
+  std::vector<Resolution> resolutions = {
+      {640, 480, "VGA"},      {1280, 720, "720p"},  {1280, 960, "SXGA"},
+      {1920, 1080, "1080p"},  {2560, 1440, "1440p"}, {3840, 2160, "4K UHD"},
+  };
+  if (sxga_1080_only) {
+    resolutions = {
+        {1280, 960, "SXGA"},
+        {1920, 1080, "1080p"},
+    };
+  } else if (core_sizes) {
+    resolutions = {
+        {640, 480, "VGA"},
+        {1280, 960, "SXGA"},
+        {1920, 1080, "1080p"},
+    };
+  }
 
   if (sycl_only)
     std::cout << "# SYCL resolution-ladder comparison\n";
@@ -617,7 +1211,7 @@ int main(int argc, char **argv) {
   }
   if (run_opencl) {
     std::cout << "OpenCL Match = extract→match residency (same context; no host "
-                 "descriptor re-upload → tiled kernel → readback).\n";
+                 "descriptor re-upload → global-SoA kernel → readback).\n";
   }
   if (run_opencv || (run_opencl && run_sycl)) {
     std::cout
@@ -656,122 +1250,94 @@ int main(int argc, char **argv) {
         opencv_rows);
   if (opencl_only) {
     print_classic_ladder_table(
-        "OpenCL extract + OpenCLMatcher (5 octaves, contrast=1.0)", opencl_rows);
+        "OpenCL extract + OpenCLMatcher (5 octaves, cudasift contrast)",
+        opencl_rows);
   } else if (run_opencl) {
     print_resolution_table("OpenCL extract + OpenCLMatcher self-match",
                            opencl_rows);
   }
   if (sycl_only) {
     print_classic_ladder_table(
-        "SYCL extract + MatchSiftData (5 octaves, threshold=3.0)", sycl_rows);
+        "SYCL extract + MatchSiftData (5 octaves, ladder contrast)", sycl_rows);
   } else if (run_sycl) {
     print_resolution_table(
-        "SYCL extract + MatchSiftData (5 octaves, threshold=3.0)", sycl_rows);
+        "SYCL extract + MatchSiftData (5 octaves, ladder contrast)", sycl_rows);
   }
 
   if (!opencl_only && !sycl_only)
     print_side_by_side(opencv_rows, opencl_rows, sycl_rows, run_opencv,
                        run_opencl, run_sycl);
 
-  if (sxga_1080_only) {
-    if (json_out) {
-      std::ofstream out(json_out);
-      out << std::setprecision(9);
-      out << "{\n  \"fixture\":\"" << json_escape(image_path)
-          << "\",\n  \"warmup\":" << warmup << ",\"runs\":" << runs
-          << ",\"octaves\":" << octaves
-          << ",\"opencl_contrast\":" << opencl_contrast
-          << ",\"sycl_contrast\":" << sycl_contrast
-          << ",\"opencv_contrast\":" << opencv_contrast
-          << ",\n  \"rows\":[";
-      bool comma = false;
-      for (const auto &row : opencv_rows) {
-        append_row_json(out, row, comma);
-        comma = true;
-      }
-      for (const auto &row : opencl_rows) {
-        append_row_json(out, row, comma);
-        comma = true;
-      }
-      for (const auto &row : sycl_rows) {
-        append_row_json(out, row, comma);
-        comma = true;
-      }
-      out << "\n  ]\n}\n";
-    }
-    return 0;
-  }
+  // Matched feature scaling @ 1080p: OpenCV contrastThreshold → target n;
+  // calibrate OpenCL/SYCL contrast per octave so extract/match compare at
+  // matched feature counts. --no-sweep → octave 5 only; else octaves 3..6.
+  std::vector<MatchedScalePoint> matched;
+  if (!no_feature_scale && run_opencv && run_opencl && run_sycl) {
+    const double ocv_thresholds[] = {0.10, 0.06, 0.04, 0.02, 0.01};
+    std::vector<int> octave_list;
+    if (no_sweep)
+      octave_list = {5};
+    else
+      octave_list = {3, 4, 5, 6};
 
-  // Octave sweep @ 1080p (CudaSift-style Features / Extract)
-  std::vector<std::pair<std::string, Row>> ocv_oct, ocl_oct, sy_oct;
-  for (int oct = 3; oct <= 6; ++oct) {
-    std::cerr << "octave sweep " << oct << std::endl;
-    if (run_opencv) {
-      auto ocv =
-          bench_opencv(src, 1920, 1080, oct, opencv_contrast, warmup, runs);
-      ocv_oct.push_back({std::to_string(oct), ocv});
-    }
-    if (run_opencl) {
-      auto ocl =
-          bench_opencl(src, 1920, 1080, oct, opencl_contrast, warmup, runs);
-      ocl_oct.push_back({std::to_string(oct), ocl});
-    }
-    if (run_sycl) {
-      auto sy = bench_sycl(src, 1920, 1080, oct, sycl_contrast, sycl_init_blur,
-                           warmup, runs);
-      sy_oct.push_back({std::to_string(oct), sy});
-    }
-  }
-  if (run_opencl)
-    print_sweep_table("Octave Comparison — OpenCL (1080p, contrast=1.0)",
-                      "Octaves", ocl_oct);
-  if (run_sycl)
-    print_sweep_table("Octave Comparison — SYCL (1080p, threshold=3.0)",
-                      "Octaves", sy_oct);
-  if (run_opencv)
-    print_sweep_table(
-        "Octave comparison — OpenCV (1080p; octave count automatic; "
-        "column is unused request)",
-        "Requested octaves", ocv_oct);
-
-  // Threshold / contrast sweep @ 1080p, 5 octaves
-  std::vector<std::pair<std::string, Row>> ocl_thr, sy_thr, ocv_thr;
-  const float gpu_thresholds[] = {1.0f, 2.0f, 3.0f, 5.0f, 10.0f};
-  for (float thr : gpu_thresholds) {
-    std::cerr << "threshold sweep gpu " << thr << std::endl;
-    if (run_opencl) {
-      auto ocl = bench_opencl(src, 1920, 1080, 5, thr, warmup, runs);
-      std::ostringstream key;
-      key << std::fixed << std::setprecision(1) << thr;
-      ocl_thr.push_back({key.str(), ocl});
-    }
-    if (run_sycl) {
-      auto sy =
-          bench_sycl(src, 1920, 1080, 5, thr, sycl_init_blur, warmup, runs);
-      std::ostringstream key;
-      key << std::fixed << std::setprecision(1) << thr;
-      sy_thr.push_back({key.str(), sy});
-    }
-  }
-  if (run_opencv) {
-    const double ocv_thresholds[] = {0.01, 0.02, 0.04, 0.06, 0.10};
+    // Time OpenCV once per contrast (octave count is size-driven).
+    std::vector<Row> ocv_refs;
+    ocv_refs.reserve(sizeof(ocv_thresholds) / sizeof(ocv_thresholds[0]));
     for (double thr : ocv_thresholds) {
-      std::cerr << "threshold sweep opencv " << thr << std::endl;
+      std::cerr << "matched-scale opencv contrastThreshold " << thr
+                << std::endl;
       auto ocv = bench_opencv(src, 1920, 1080, 5, thr, warmup, runs);
-      std::ostringstream key;
-      key << std::fixed << std::setprecision(2) << thr;
-      ocv_thr.push_back({key.str(), ocv});
+      ocv.label = "ocv";
+      ocv_refs.push_back(ocv);
     }
+
+    for (int oct : octave_list) {
+      for (size_t i = 0; i < ocv_refs.size(); ++i) {
+        const Row &ocv = ocv_refs[i];
+        const double thr = ocv_thresholds[i];
+        MatchedScalePoint pt;
+        pt.octaves = oct;
+        pt.opencv_contrast = thr;
+        pt.opencv = ocv;
+        pt.target_features = ocv.ok ? ocv.features : 0;
+        if (!ocv.ok || pt.target_features <= 0) {
+          pt.opencl.ok = false;
+          pt.sycl.ok = false;
+          matched.push_back(pt);
+          continue;
+        }
+        std::cerr << "matched-scale calibrate oct=" << oct
+                  << " target_n=" << pt.target_features << " ocv_thr=" << thr
+                  << std::endl;
+        int ocl_probe_n = 0, sy_probe_n = 0;
+        // Contrast floor 0.15: below that CudaSift rarely adds more feats on
+        // this fixture; Δn% in the table flags residual mismatch.
+        pt.opencl_contrast = calibrate_opencl_contrast(
+            src, 1920, 1080, oct, pt.target_features, 0.15f, 20.0f, &ocl_probe_n);
+        pt.sycl_contrast = calibrate_sycl_contrast(
+            src, 1920, 1080, oct, sycl_init_blur, pt.target_features, 0.15f,
+            20.0f, &sy_probe_n);
+        std::cerr << "  ocl_thr=" << pt.opencl_contrast << " (~" << ocl_probe_n
+                  << ") sycl_thr=" << pt.sycl_contrast << " (~" << sy_probe_n
+                  << ")" << std::endl;
+        pt.opencl = bench_opencl(src, 1920, 1080, oct, pt.opencl_contrast,
+                                 warmup, runs);
+        pt.sycl = bench_sycl(src, 1920, 1080, oct, pt.sycl_contrast,
+                             sycl_init_blur, warmup, runs);
+        pt.opencl.label = "ocl";
+        pt.sycl.label = "sycl";
+        matched.push_back(pt);
+      }
+    }
+    print_matched_scaling_table(matched);
+    if (!matched_scale_gate(matched)) {
+      std::fprintf(stderr, "matched feature scaling gate failed\n");
+      return 1;
+    }
+  } else if (!no_feature_scale && (run_opencl || run_sycl) && !run_opencv) {
+    std::cerr << "matched feature scaling requires OpenCV + OpenCL + SYCL "
+                 "(omit --sycl-only/--opencl-only)\n";
   }
-  if (run_opencl)
-    print_sweep_table("Threshold Comparison — OpenCL (1080p, 5 octaves)",
-                      "Contrast", ocl_thr);
-  if (run_sycl)
-    print_sweep_table("Threshold Comparison — SYCL (1080p, 5 octaves)",
-                      "Threshold", sy_thr);
-  if (run_opencv)
-    print_sweep_table("Threshold comparison — OpenCV (1080p; contrastThreshold)",
-                      "contrastThreshold", ocv_thr);
 
   if (json_out) {
     std::ofstream out(json_out);
@@ -791,10 +1357,41 @@ int main(int argc, char **argv) {
       append_row_json(out, row, !first);
       first = false;
     }
-    for (const auto &row : opencl_rows)
-      append_row_json(out, row, true);
-    for (const auto &row : sycl_rows)
-      append_row_json(out, row, true);
+    for (const auto &row : opencl_rows) {
+      append_row_json(out, row, !first);
+      first = false;
+    }
+    for (const auto &row : sycl_rows) {
+      append_row_json(out, row, !first);
+      first = false;
+    }
+    out << "\n  ],\n  \"matched_scale\":[";
+    first = true;
+    for (const auto &pt : matched) {
+      out << (first ? "\n" : ",\n");
+      first = false;
+      out << "    {\"octaves\":" << pt.octaves
+          << ",\"opencv_contrast\":" << pt.opencv_contrast
+          << ",\"opencl_contrast\":" << pt.opencl_contrast
+          << ",\"sycl_contrast\":" << pt.sycl_contrast
+          << ",\"target_features\":" << pt.target_features;
+      out << ",\"opencv\":{\"features\":" << pt.opencv.features
+          << ",\"extract_ms\":" << pt.opencv.extract_ms
+          << ",\"match_ms\":" << pt.opencv.match_ms
+          << ",\"total_ms\":" << total_ms(pt.opencv)
+          << ",\"ok\":" << (pt.opencv.ok ? "true" : "false") << "}";
+      out << ",\"opencl\":{\"features\":" << pt.opencl.features
+          << ",\"extract_ms\":" << pt.opencl.extract_ms
+          << ",\"match_ms\":" << pt.opencl.match_ms
+          << ",\"total_ms\":" << total_ms(pt.opencl)
+          << ",\"ok\":" << (pt.opencl.ok ? "true" : "false") << "}";
+      out << ",\"sycl\":{\"features\":" << pt.sycl.features
+          << ",\"extract_ms\":" << pt.sycl.extract_ms
+          << ",\"match_ms\":" << pt.sycl.match_ms
+          << ",\"total_ms\":" << total_ms(pt.sycl)
+          << ",\"ok\":" << (pt.sycl.ok ? "true" : "false") << "}";
+      out << "}";
+    }
     out << "\n  ]\n}\n";
   }
   return 0;

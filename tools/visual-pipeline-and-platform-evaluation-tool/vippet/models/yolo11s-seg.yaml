@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: yolo11s-seg
-display_name: YOLO 11s Segmentation
+display_name: Ultralytics YOLO 11s Segmentation
 description: "YOLO11 small instance-segmentation model that detects objects and outputs a pixel-level mask for each of the 80 COCO categories."
 source: public
 hub: ultralytics
+license: AGPL-3.0
 type: image_segmentation
 precisions:
   - precision: FP32

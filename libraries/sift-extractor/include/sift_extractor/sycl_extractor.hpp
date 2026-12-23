@@ -14,7 +14,10 @@ struct SyclExtractorOptions {
   int octaves = 4;
   int capacity = 32768;
   double initial_blur = 1.0;
-  float contrast_threshold = 3.0f;
+  // CudaSift-scaled contrast calibrated so default extract density tracks
+  // OpenCV SIFT::create() (nOctaveLayers=3, contrastThreshold=0.04) at 1080p
+  // on Arc img1. NUM_SCALES is fixed at 5 in the SYCL path.
+  float contrast_threshold = 1.72f;
 };
 
 class SyclExtractor {

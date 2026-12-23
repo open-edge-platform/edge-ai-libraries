@@ -2802,7 +2802,8 @@ configure_intel_edge_graphics_driver ()
     version=demo/carousel-installer;
     repository="https://github.com/astead/drivers.gpu.iegd.git";
     signing_conf=.iegd_install/signing;
-    packages=(ninja-build glslang-dev glslang-tools libllvmspirvlib-18-dev llvm-18-dev clang libclang-18-dev libclang-cpp18-dev bison flex byacc libxcb-glx0-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-dri3-dev libxcb-present-dev libxshmfence-dev libglvnd-dev libclc-18-dev libdrm-dev libwayland-dev libwayland-bin wayland-protocols libwayland-egl-backend-dev libxext-dev libx11-xcb-dev libxxf86vm-dev libxrandr-dev);
+    local llmver=$(apt-cache depends llvm-dev 2> /dev/null | grep -oP 'Depends: llvm-\K[0-9]+(?=-dev)' | head -n1);
+    packages=(ninja-build glslang-dev glslang-tools libllvmspirvlib-${llmver}-dev llvm-${llmver}-dev libclang-${llmver}-dev libclang-cpp${llmver}-dev libclc-${llmver}-dev clang bison flex byacc libxcb-glx0-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-dri3-dev libxcb-present-dev libxshmfence-dev libglvnd-dev libdrm-dev libwayland-dev libwayland-bin wayland-protocols libwayland-egl-backend-dev libxext-dev libx11-xcb-dev libxxf86vm-dev libxrandr-dev);
     packages_python3=(meson mako packaging pyyaml)
 }
 configure_intel_lpmd () 

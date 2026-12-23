@@ -14,6 +14,7 @@ README.md           @xwu2intel @open-edge-platform/open-edge-platform-docs-write
 /.github/workflows/agent-harness-openshell.yml @vinayg-intel @bharagha @shahmitu
 /.github/workflows/agent-harness-openshell-upgrade.yml @vinayg-intel @bharagha @shahmitu
 /.github/workflows/agent-harness-openshell-hosted.yml @vinayg-intel @bharagha @shahmitu
+/.github/workflows/agent-harness-openshell-publisher-test.yml @pankajgoyal2
 /.github/scripts/agent-harness-required-gate.mjs @vinayg-intel @bharagha @shahmitu
 
 # ============================================================================
