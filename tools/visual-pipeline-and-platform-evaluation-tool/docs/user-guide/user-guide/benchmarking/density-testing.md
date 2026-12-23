@@ -44,14 +44,14 @@ After every run it estimates the capacity as `total FPS / fps_floor` and tests t
   instead.
 - When an earlier run contradicts the estimate (it is above a value that failed, or below a
   value that passed), test the middle of the remaining range instead.
-- Only test values between the highest passing and the lowest failing value, and never exceed
-  `VIPPET_DENSITY_MAX_STREAMS`.
+- Increase the stream count until a run misses the FPS floor. Then search between the
+  highest count that passed and the lowest count that failed.
 - Track the best configuration that still meets the performance requirements.
 
 ### Stop Condition
 
 - The search ends when one value passes and the next higher value fails.
-- If that failing run missed `fps_floor` by less than 10%, it is repeated once. If the repeated
+- If that failing run reached at least 90% of `fps_floor`, ViPPET repeats it once. If the repeated
   run passes, the search continues upwards. At most one run is repeated per test.
 
 The meaning of `search_value` depends on the mode:
@@ -161,14 +161,10 @@ What happens during execution:
   value).
 - After every run ViPPET estimates the capacity from the total FPS and tests that value next.
   While streams still run at close to single-stream speed, it doubles the value instead.
-- The search ends when one value passes and the next higher value fails. A failing run that
-  misses `fps_floor` by less than 10% is repeated once, so a single noisy run does not decide
-  the result.
-- The search never runs more than `VIPPET_DENSITY_MAX_STREAMS` total streams, including fixed
-  streams in mixed mode. Configure this positive integer for the platform via Compose; its
-  default is `100`. This is a stream-count limit, not a guarantee against memory exhaustion.
-- If a configuration at the limit passes, job details report that capacity may be higher.
-  The reported result is the best configuration found within the limit, not a proven maximum.
+- The search ends when one value passes and the next higher value fails. ViPPET can repeat
+  that failing run once if it reached at least 90% of `fps_floor`.
+- The search has no fixed stream-count limit in either mode. The platform can run out of
+  memory before ViPPET finds a count that misses the FPS floor.
 - The search compares the mean FPS across all streams with the FPS floor, including fixed
   streams in mixed mode. It reports the slowest stream separately.
 - While the test runs, the page lists every run of the search: its stream count, the measured

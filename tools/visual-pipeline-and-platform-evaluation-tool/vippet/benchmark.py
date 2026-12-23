@@ -6,7 +6,6 @@ based on configurable parameters and stream counts.
 
 import logging
 import math
-import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -62,8 +61,6 @@ class BenchmarkResult:
               best-configuration run produced no samples.
         min_stream_fps: FPS of the slowest stream in the same run, or
             ``None`` when the runner reports totals only.
-        stream_limit_reached: Whether the configured stream limit was reached
-            while it still met the FPS floor.
     """
 
     n_streams: int
@@ -72,7 +69,6 @@ class BenchmarkResult:
     video_output_paths: dict[str, str]
     latency_tracer_metrics: dict[str, LatencyTracerSample] | None = None
     min_stream_fps: float | None = None
-    stream_limit_reached: bool = False
 
     def __repr__(self):
         return (
@@ -150,12 +146,6 @@ class Benchmark:
             slow_start_warmup_seconds=SLOW_START_WARMUP_S,
             warmup_extends_run=True,
         )
-        try:
-            self.max_streams = int(os.environ.get("VIPPET_DENSITY_MAX_STREAMS", "100"))
-        except ValueError:
-            self.max_streams = 0
-        if self.max_streams < 1:
-            raise ValueError("VIPPET_DENSITY_MAX_STREAMS must be a positive integer")
         self.logger = logging.getLogger(__name__)
 
     @staticmethod
@@ -261,8 +251,7 @@ class Benchmark:
         Both modes re-estimate the capacity from the total FPS of every run
         and test that value next. A run that fails just above the best result
         and narrowly misses ``fps_floor`` is repeated once.
-        ``VIPPET_DENSITY_MAX_STREAMS`` limits the total number of streams,
-        including the fixed streams in mixed mode. A configuration passes when
+        A configuration passes when
         its mean FPS per stream reaches ``fps_floor``. The slowest stream's
         FPS is reported separately for diagnostics.
 
@@ -309,25 +298,17 @@ class Benchmark:
         # counts, so the same loop body works for both modes.
         mixed_mode = self._is_mixed_mode(pipeline_density_specs)
         pinned_streams = sum(spec.streams or 0 for spec in pipeline_density_specs)
-        max_search_value = (
-            self.max_streams - pinned_streams if mixed_mode else self.max_streams
-        )
-        if max_search_value < 1:
-            raise ValueError(
-                "Fixed streams leave no room within VIPPET_DENSITY_MAX_STREAMS"
-            )
 
         search_value = 1
         n_streams = 1
         per_stream_fps = 0.0
         min_stream_fps: float | None = None
         lower_bound = 1
-        higher_bound = max_search_value
+        higher_bound: int | None = None
         # Snapshot of the best-performing iteration observed so far.
         # `n_streams=0` marks "nothing has met fps_floor yet".
         best_config = _BestConfig()
         last_passed = 0
-        stream_limit_reached = False
         failed_fps: dict[int, float] = {}
         boundary_retested = False
         baseline_fps: float | None = None
@@ -460,16 +441,13 @@ class Benchmark:
                 )
                 last_passed = search_value
                 failed_fps.pop(search_value, None)
-                if search_value == max_search_value:
-                    stream_limit_reached = True
-                    break
             else:
                 failed_fps[search_value] = per_stream_fps
 
             lower_bound = last_passed + 1
-            higher_bound = min(failed_fps, default=max_search_value + 1) - 1
+            higher_bound = min(failed_fps) - 1 if failed_fps else None
 
-            if lower_bound > higher_bound:
+            if higher_bound is not None and lower_bound > higher_bound:
                 # One noisy run just above the best result must not decide it.
                 if (
                     not boundary_retested
@@ -505,11 +483,13 @@ class Benchmark:
                 up_step = 1
             # An estimate that an earlier run contradicts is dropped: halve the
             # open range instead of testing its edge.
-            if (passed and failed_fps and target > higher_bound) or (
-                not passed and last_passed and target < last_passed
-            ):
-                target = (lower_bound + higher_bound) // 2
-            search_value = max(lower_bound, min(higher_bound, target))
+            if higher_bound is not None:
+                if (passed and target > higher_bound) or (
+                    not passed and target < last_passed
+                ):
+                    target = (lower_bound + higher_bound) // 2
+                target = min(higher_bound, target)
+            search_value = max(lower_bound, target)
 
         if best_config.n_streams > 0:
             # Use the best configuration found
@@ -520,7 +500,6 @@ class Benchmark:
                 video_output_paths=best_config.video_output_paths,
                 latency_tracer_metrics=best_config.latency_tracer_metrics,
                 min_stream_fps=best_config.min_stream_fps,
-                stream_limit_reached=stream_limit_reached,
             )
         else:
             # Fallback to last attempt - build streams_per_pipeline from last run.

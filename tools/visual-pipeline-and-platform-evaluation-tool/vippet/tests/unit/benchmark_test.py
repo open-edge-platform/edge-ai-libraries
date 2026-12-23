@@ -1,5 +1,4 @@
 import json
-import os
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -989,7 +988,6 @@ class TestBenchmarkMixedDensity(unittest.TestCase):
 
         Best = iteration 4 → n_streams=8, [5, 3], per_stream_fps=31.
         """
-        self.benchmark.max_streams = 16
         mock_manager_instance = MagicMock()
         mock_manager_instance.build_pipeline_command.return_value = PipelineCommand(
             command="",
@@ -1122,9 +1120,8 @@ class TestBenchmarkMixedDensity(unittest.TestCase):
 
 
 class TestDensitySearch(unittest.TestCase):
-    def _run_search(self, specs, limit, fps_floor, fps_for_streams, on_iterations=None):
+    def _run_search(self, specs, fps_floor, fps_for_streams, on_iterations=None):
         benchmark = Benchmark()
-        benchmark.max_streams = limit
         counts = []
 
         def fake_run(command, n_streams, **kwargs):
@@ -1152,9 +1149,7 @@ class TestDensitySearch(unittest.TestCase):
         specs = [create_internal_density_spec("pipeline", "pipeline")]
         reported = []
 
-        self._run_search(
-            specs, 16, 20, lambda n_streams: 100 / n_streams, reported.append
-        )
+        self._run_search(specs, 20, lambda n_streams: 100 / n_streams, reported.append)
 
         self.assertEqual(
             [
@@ -1174,11 +1169,10 @@ class TestDensitySearch(unittest.TestCase):
     def test_estimates_capacity_after_first_stream(self):
         specs = [create_internal_density_spec("pipeline", "pipeline")]
         benchmark, result, counts = self._run_search(
-            specs, 16, 20, lambda n_streams: 100 / n_streams
+            specs, 20, lambda n_streams: 100 / n_streams
         )
         self.assertEqual(counts, [1, 5, 6])
         self.assertEqual(result.n_streams, 5)
-        self.assertFalse(result.stream_limit_reached)
         self.assertEqual(benchmark.runner.warmup_seconds, 2)
         self.assertEqual(benchmark.runner.slow_start_warmup_seconds, 5)
         self.assertTrue(benchmark.runner.warmup_extends_run)
@@ -1187,7 +1181,7 @@ class TestDensitySearch(unittest.TestCase):
         specs = [create_internal_density_spec("pipeline", "pipeline")]
         totals = {1: 1408, 46: 1010}
         _, result, counts = self._run_search(
-            specs, 100, 30, lambda n_streams: totals.get(n_streams, 1030) / n_streams
+            specs, 30, lambda n_streams: totals.get(n_streams, 1030) / n_streams
         )
         self.assertEqual(counts, [1, 46, 33, 34, 35, 35])
         self.assertEqual(result.n_streams, 34)
@@ -1203,70 +1197,56 @@ class TestDensitySearch(unittest.TestCase):
                 total = next(noisy_totals, total)
             return total / n_streams
 
-        _, result, counts = self._run_search(specs, 100, 30, fps_for_streams)
+        _, result, counts = self._run_search(specs, 30, fps_for_streams)
         self.assertEqual(counts, [1, 46, 33, 34, 34, 35])
         self.assertEqual(result.n_streams, 34)
 
     def test_uncontended_streams_double_until_fps_drops(self):
         specs = [create_internal_density_spec("pipeline", "pipeline")]
         _, result, counts = self._run_search(
-            specs, 100, 25, lambda n_streams: min(30, 1200 / n_streams)
+            specs, 25, lambda n_streams: min(30, 1200 / n_streams)
         )
         self.assertEqual(counts, [1, 2, 4, 8, 16, 32, 64, 48, 49, 49])
         self.assertEqual(result.n_streams, 48)
 
-    def test_large_estimate_is_bounded_by_stream_limit(self):
+    def test_classic_density_finds_capacity_above_100_streams(self) -> None:
         specs = [create_internal_density_spec("pipeline", "pipeline")]
         _, result, counts = self._run_search(
-            specs, 12, 20, lambda n_streams: 1400 / n_streams
+            specs, 20, lambda n_streams: 2600 / n_streams
         )
-        self.assertEqual(counts, [1, 12])
-        self.assertEqual(result.n_streams, 12)
-        self.assertTrue(result.stream_limit_reached)
+        self.assertEqual(result.n_streams, 130)
+        self.assertIn(131, counts)
 
     def test_failed_first_stream_is_not_repeated(self):
         specs = [create_internal_density_spec("pipeline", "pipeline")]
-        _, result, counts = self._run_search(specs, 8, 20, lambda _: 10)
+        _, result, counts = self._run_search(specs, 20, lambda _: 10)
         self.assertEqual(counts, [1])
         self.assertEqual(result.n_streams, 1)
-        self.assertFalse(result.stream_limit_reached)
 
     def test_failed_endpoint_is_not_repeated(self):
         specs = [create_internal_density_spec("pipeline", "pipeline")]
         _, result, counts = self._run_search(
-            specs, 8, 20, lambda n_streams: 25 if n_streams < 4 else 10
+            specs, 20, lambda n_streams: 25 if n_streams < 4 else 10
         )
         self.assertEqual(counts, [1, 2, 4, 3])
         self.assertEqual(result.n_streams, 3)
 
-    def test_stream_limit_can_be_configured(self):
-        with patch.dict("os.environ", {"VIPPET_DENSITY_MAX_STREAMS": "4"}):
-            self.assertEqual(Benchmark().max_streams, 4)
-        for invalid in ("0", "many"):
-            with patch.dict("os.environ", {"VIPPET_DENSITY_MAX_STREAMS": invalid}):
-                with self.assertRaisesRegex(ValueError, "positive integer"):
-                    Benchmark()
-        with patch.dict("os.environ"):
-            os.environ.pop("VIPPET_DENSITY_MAX_STREAMS", None)
-            self.assertEqual(Benchmark().max_streams, 100)
-
-    def test_mixed_mode_limit_includes_fixed_streams(self):
+    def test_mixed_density_finds_capacity_with_more_than_100_fixed_streams(
+        self,
+    ) -> None:
         specs = [
-            create_internal_density_spec("fixed", "fixed", streams=5),
+            create_internal_density_spec("fixed", "fixed", streams=110),
             create_internal_density_spec("variable", "variable"),
         ]
-        _, result, counts = self._run_search(specs, 8, 20, lambda _: 30)
-        self.assertEqual(counts, [6, 8])
-        self.assertEqual(result.n_streams, 8)
-        self.assertTrue(result.stream_limit_reached)
-
-    def test_fixed_streams_cannot_exhaust_limit(self):
-        specs = [
-            create_internal_density_spec("fixed", "fixed", streams=8),
-            create_internal_density_spec("variable", "variable"),
-        ]
-        with self.assertRaisesRegex(ValueError, "leave no room"):
-            self._run_search(specs, 8, 20, lambda _: 30)
+        _, result, counts = self._run_search(
+            specs, 20, lambda n_streams: 2600 / n_streams
+        )
+        self.assertEqual(counts[0], 111)
+        self.assertIn(131, counts)
+        self.assertEqual(result.n_streams, 130)
+        self.assertEqual(
+            [spec.streams for spec in result.streams_per_pipeline], [110, 20]
+        )
 
     def test_monotonic_capacity_is_found_without_repeated_counts(self):
         specs = [create_internal_density_spec("pipeline", "pipeline")]
@@ -1274,28 +1254,25 @@ class TestDensitySearch(unittest.TestCase):
             with self.subTest(capacity=capacity):
                 _, result, counts = self._run_search(
                     specs,
-                    12,
                     20,
                     lambda n_streams: 30 if n_streams <= capacity else 10,
                 )
                 self.assertEqual(result.n_streams, capacity)
                 self.assertEqual(len(counts), len(set(counts)))
-                self.assertLessEqual(max(counts), 12)
-                self.assertEqual(result.stream_limit_reached, capacity == 12)
+                self.assertIn(capacity + 1, counts)
 
     def test_capacity_cliff_is_found_in_few_runs(self):
         # Total FPS collapses above the capacity, so every estimate is off.
         specs = [create_internal_density_spec("pipeline", "pipeline")]
-        for capacity in range(1, 101):
+        for capacity in range(1, 131):
             with self.subTest(capacity=capacity):
                 _, result, counts = self._run_search(
                     specs,
-                    100,
                     20,
                     lambda n_streams: 30 if n_streams <= capacity else 10,
                 )
                 self.assertEqual(result.n_streams, capacity)
-                self.assertLessEqual(len(counts), 14)
+                self.assertLessEqual(len(counts), 2 * capacity.bit_length() + 1)
 
 
 class TestBenchmarkMeanStream(unittest.TestCase):
@@ -1339,7 +1316,6 @@ class TestBenchmarkMeanStream(unittest.TestCase):
 
     def test_estimate_uses_mean_instead_of_slowest_stream(self):
         benchmark = Benchmark()
-        benchmark.max_streams = 100
         self.results = [
             PipelineResult(total_fps=60, per_stream_fps=60, stream_fps={"s0": 60}),
             PipelineResult(

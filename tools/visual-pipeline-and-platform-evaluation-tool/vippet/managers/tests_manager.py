@@ -1100,11 +1100,6 @@ class TestsManager:
                                 "No configuration met the FPS floor; the result "
                                 "shows the last run."
                             )
-                        if results.stream_limit_reached:
-                            job.details.append(
-                                "Density search reached VIPPET_DENSITY_MAX_STREAMS; "
-                                "the maximum capacity may be higher."
-                            )
                         if latency_requested and not enable_latency_metrics:
                             job.details.append(LATENCY_NOT_COLLECTED_DETAIL)
 

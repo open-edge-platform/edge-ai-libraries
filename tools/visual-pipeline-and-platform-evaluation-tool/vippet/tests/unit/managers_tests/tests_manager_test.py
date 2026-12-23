@@ -928,22 +928,21 @@ class TestTestsManager(unittest.TestCase):
 
     @patch("managers.tests_manager.Benchmark")
     @patch("managers.tests_manager.PipelineManager")
-    def test_density_reports_when_passing_limit_is_reached(
+    def test_density_reports_success_above_100_streams(
         self, mock_pipeline_manager_cls, mock_benchmark_cls
     ):
         mock_pipeline_manager_cls.return_value = MagicMock()
         benchmark = mock_benchmark_cls.return_value
         benchmark.runner.is_cancelled.return_value = False
         benchmark.run.return_value = BenchmarkResult(
-            n_streams=8,
+            n_streams=130,
             streams_per_pipeline=[],
             per_stream_fps=30.0,
             video_output_paths={},
-            stream_limit_reached=True,
         )
         manager = TestsManager()
         spec = create_internal_density_test_spec()
-        job_id = "test-density-limit"
+        job_id = "test-density-high-capacity"
         manager.jobs[job_id] = InternalDensityJobStatus(
             id=job_id,
             request=spec.original_request,
@@ -955,7 +954,10 @@ class TestTestsManager(unittest.TestCase):
         ):
             manager._execute_density_test(job_id, spec)
         self.assertEqual(manager.jobs[job_id].state, InternalTestJobState.COMPLETED)
-        self.assertIn("VIPPET_DENSITY_MAX_STREAMS", manager.jobs[job_id].details[1])
+        self.assertEqual(manager.jobs[job_id].total_streams, 130)
+        self.assertEqual(
+            manager.jobs[job_id].details, ["Density test completed successfully"]
+        )
 
     @patch("managers.tests_manager.Benchmark")
     @patch("managers.tests_manager.PipelineManager")
