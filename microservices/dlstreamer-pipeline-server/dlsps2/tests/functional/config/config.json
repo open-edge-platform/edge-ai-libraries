@@ -18,6 +18,63 @@
                     }
                 },
                 "auto_start": false
+            },
+            {
+                "name": "templated_detection",
+                "source": "gstreamer",
+                "queue_maxsize": 50,
+                "pipeline": "{auto_source} ! decodebin3 ! identity eos-after={{ parameters.max_frames }} ! videoconvert ! videoscale ! video/x-raw,width={{ parameters.width }},height={{ parameters.height }} ! gvadetect name=detection model=/home/pipeline-server/resources/models/geti/{{ parameters.model }}/deployment/Detection/model/model.xml model-instance-id=inst1 ! queue ! gvafpscounter ! gvametaconvert name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! appsink name=appsink",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "model": {
+                            "type": "string"
+                        },
+                        "max_frames": {
+                            "type": "integer",
+                            "default": 100
+                        },
+                        "width": {
+                            "type": "integer",
+                            "default": 640
+                        },
+                        "height": {
+                            "type": "integer",
+                            "default": 360
+                        },
+                        "threshold": {
+                            "type": "number",
+                            "default": 0.4,
+                            "element": {
+                                "name": "detection",
+                                "property": "threshold"
+                            }
+                        },
+                        "detection-device": {
+                            "type": "string",
+                            "default": "{env[DLSPS_TEST_DETECTION_DEVICE]}",
+                            "element": {
+                                "name": "detection",
+                                "property": "device"
+                            }
+                        },
+                        "batch-size": {
+                            "type": "integer",
+                            "default": "{env[DLSPS_TEST_UNSET_VARIABLE]}",
+                            "element": {
+                                "name": "detection",
+                                "property": "batch-size"
+                            }
+                        }
+                    }
+                },
+                "auto_start": false
+            },
+            {
+                "name": "legacy_model_alias",
+                "source": "gstreamer",
+                "pipeline": "{auto_source} ! decodebin3 ! gvadetect model={models[object_detection][pallet][network]} ! fakesink",
+                "auto_start": false
             }
         ]
     }

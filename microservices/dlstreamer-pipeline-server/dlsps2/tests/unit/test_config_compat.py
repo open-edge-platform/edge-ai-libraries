@@ -109,10 +109,38 @@ class TestChainBuilders:
         """Test RTSP chain construction."""
         chain = _rtsp_chain("mystream")
         assert "videoconvert" in chain
-        assert "openh264enc" in chain
+        assert "openh264enc bitrate=4000000 !" in chain  # 1.0 encode-bitrate default
+        assert "gvawatermark ! " in chain  # overlay defaults to true, as in 1.0
         assert "rtspclientsink" in chain
         assert "mystream" in chain
-    
+
+    def test_rtsp_chain_encoder_and_overlay_options(self):
+        chain = _rtsp_chain(
+            "cam1",
+            overlay_properties={"font-scale": 1.5, "draw-txt-bg": False, "thickness": 3},
+            bitrate=8000000,
+            gop_size=30,
+        )
+        assert "gvawatermark displ-cfg=font-scale=1.5,draw-txt-bg=false,thickness=3 ! " in chain
+        assert "openh264enc bitrate=8000000 gop-size=30 !" in chain
+
+    def test_rtsp_chain_without_overlay_ignores_properties(self):
+        chain = _rtsp_chain("cam1", overlay=False, overlay_properties={"thickness": 3})
+        assert "gvawatermark" not in chain
+
+    def test_overlay_property_with_spaces_is_quoted(self):
+        chain = _rtsp_chain("cam1", overlay_properties={"ff-custom-txt": "UAV 1"})
+        assert 'gvawatermark displ-cfg="ff-custom-txt=UAV 1" ! ' in chain
+
+    @pytest.mark.parametrize("path", ["a ! filesink location=/tmp/x", "-bad", "bad/", "a b"])
+    def test_rtsp_chain_rejects_invalid_path(self, path):
+        with pytest.raises(ValueError):
+            _rtsp_chain(path)
+
+    def test_webrtc_chain_rejects_invalid_peer_id(self):
+        with pytest.raises(ValueError):
+            _webrtc_chain("p1 ! fakesink")
+
     def test_webrtc_chain_with_overlay(self):
         """Test WebRTC chain with overlay enabled."""
         chain = _webrtc_chain("peer1", overlay=True, bitrate=1024)
@@ -121,7 +149,11 @@ class TestChainBuilders:
         assert "openh264enc" in chain
         assert "whipclientsink" in chain
         assert "peer1" in chain
-        assert "bitrate=1024" not in chain  # bitrate not in webrtc chain builder
+        assert "bitrate=1024000 " in chain  # kbit/s -> bit/s for openh264enc
+
+    def test_webrtc_chain_overlay_properties(self):
+        chain = _webrtc_chain("peer1", overlay_properties={"show-labels": False})
+        assert "gvawatermark displ-cfg=show-labels=false ! " in chain
     
     def test_webrtc_chain_without_overlay(self):
         """Test WebRTC chain with overlay disabled."""
@@ -179,17 +211,17 @@ class TestReplaceAppSinkWithChains:
         assert "dest_tee. ! queue ! sink3" in result
     
     def test_no_appsink_found(self):
-        """Test when appsink is not found in pipeline."""
+        """A requested destination that cannot be attached is rejected, not dropped."""
         pipeline = "videotestsrc ! fakesink"
         chains = ["mqtt_sink"]
-        result = _replace_appsink_with_chains(pipeline, chains)
-        assert result == pipeline  # unchanged
+        with pytest.raises(ValueError, match="appsink"):
+            _replace_appsink_with_chains(pipeline, chains)
     
     def test_complex_pipeline_with_properties(self):
         """Test complex pipeline with multiple elements before appsink."""
         pipeline = (
             "urisourcebin uri=rtsp://example.com ! "
-            "decodebin ! videoconvert ! "
+            "decodebin3 ! videoconvert ! "
             "gvametaconvert name=meta ! "
             "queue ! appsink name=destination"
         )
@@ -241,6 +273,12 @@ class TestApplyDestination:
         assert "mqttsinkpy" in result
         assert "topic=results" in result
         assert "tee" not in result  # single destination, no tee
+
+    def test_mqtt_topic_cannot_add_elements(self):
+        pipeline = "videotestsrc ! appsink name=appsink"
+        meta = MetadataDestinationConfig(type="mqtt", topic="t ! filesink location=/tmp/x")
+        result = apply_destination(pipeline, DestinationConfig(metadata=meta))
+        assert result == 'videotestsrc ! mqttsinkpy topic="t ! filesink location=/tmp/x" publish-frame=false qos=0'
     
     def test_frame_webrtc_only(self):
         """Test WebRTC frame destination only."""
@@ -300,6 +338,39 @@ class TestApplyDestination:
         result = apply_destination(pipeline, dest)
         assert "rtspclientsink" in result
         assert "stream" in result
+
+    def test_rtsp_destination_request_options(self):
+        """1.0-style hyphenated request keys reach the RTSP chain."""
+        pipeline = "videotestsrc ! appsink name=appsink"
+        frame = FrameDestinationConfig.model_validate({
+            "type": "rtsp",
+            "path": "uav/cam1",
+            "overlay-properties": {"thickness": 4},
+            "encode-bitrate": 6000000,
+            "encode-gop-size": 25,
+        })
+        result = apply_destination(pipeline, DestinationConfig(frame=frame))
+        assert "gvawatermark displ-cfg=thickness=4 ! " in result
+        assert "openh264enc bitrate=6000000 gop-size=25 !" in result
+        assert result.endswith("/uav/cam1")
+
+    def test_frame_gvawatermark_alias(self):
+        frame = FrameDestinationConfig.model_validate(
+            {"type": "webrtc", "peer-id": "p1", "gvawatermark": {"thickness": 2}}
+        )
+        assert frame.overlay_properties == {"thickness": 2}
+
+    @pytest.mark.parametrize("props", [{"Bad Key": 1}, {"show-roi": "a,b"}, {"text-y": "1=2"}])
+    def test_frame_rejects_invalid_overlay_properties(self, props):
+        with pytest.raises(ValueError):
+            FrameDestinationConfig.model_validate(
+                {"type": "rtsp", "path": "s", "overlay-properties": props}
+            )
+
+    @pytest.mark.parametrize("field", ["encode-bitrate", "encode-gop-size", "bitrate"])
+    def test_frame_rejects_non_positive_encoder_values(self, field):
+        with pytest.raises(ValueError):
+            FrameDestinationConfig.model_validate({"type": "rtsp", "path": "s", field: 0})
     
     def test_opcua_metadata_destination(self):
         """Test OPC-UA metadata destination."""
@@ -309,6 +380,43 @@ class TestApplyDestination:
         result = apply_destination(pipeline, dest)
         assert "opcuasinkpy" in result
         assert "ns=2;s=Var1" in result
+
+    def test_file_destination_overrides_baked_path(self):
+        pipeline = (
+            "videotestsrc ! gvametapublish name=destination method=file "
+            "file-path=/tmp/baked.json ! appsink name=appsink"
+        )
+        meta = MetadataDestinationConfig(type="file", path="/tmp/request.json")
+        result = apply_destination(pipeline, DestinationConfig(metadata=meta))
+        assert "/tmp/baked.json" not in result
+        assert result.count("method=") == 1
+        assert "file-path=/tmp/request.json" in result
+
+    @pytest.mark.parametrize("dest_type", ["file", "kafka"])
+    def test_metapublish_destination_without_element_is_rejected(self, dest_type):
+        meta = MetadataDestinationConfig(type=dest_type, path="/tmp/x.json", host="k:9092", topic="t")
+        with pytest.raises(ValueError, match="gvametapublish"):
+            apply_destination("videotestsrc ! appsink name=appsink", DestinationConfig(metadata=meta))
+
+    def test_frame_destination_without_appsink_is_rejected(self):
+        pipeline = "videotestsrc ! videoconvert ! openh264enc ! rtspclientsink location=rtsp://h/s"
+        frame = FrameDestinationConfig(type="rtsp", path="stream")
+        with pytest.raises(ValueError, match="appsink"):
+            apply_destination(pipeline, DestinationConfig(frame=frame))
+
+    def test_kafka_metadata_destination(self):
+        pipeline = "videotestsrc ! gvametapublish name=destination ! appsink name=appsink"
+        meta = MetadataDestinationConfig(type="kafka", host="kafka:9092", topic="dlstreamer")
+        result = apply_destination(pipeline, DestinationConfig(metadata=meta))
+        assert "gvametapublish name=destination method=kafka address=kafka:9092 topic=dlstreamer !" in result
+        assert "kafka-address" not in result
+
+    @pytest.mark.parametrize("fields", [{"host": "kafka:9092"}, {"topic": "dlstreamer"}])
+    def test_kafka_requires_host_and_topic(self, fields):
+        pipeline = "videotestsrc ! gvametapublish name=destination ! appsink name=appsink"
+        meta = MetadataDestinationConfig(type="kafka", **fields)
+        with pytest.raises(ValueError):
+            apply_destination(pipeline, DestinationConfig(metadata=meta))
     
     def test_influx_metadata_destination(self):
         """Test InfluxDB metadata destination."""
