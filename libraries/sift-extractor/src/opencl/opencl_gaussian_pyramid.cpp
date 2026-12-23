@@ -135,17 +135,30 @@ std::vector<DoGLevel> OpenCLGaussianPyramid::difference_levels(
 
 GaussianDoGPyramid OpenCLGaussianPyramid::build_with_differences(
     const std::vector<float> &image, int width, int height, int octave_count,
-  int intervals, float base_sigma, bool keep_on_device, bool wait_for_completion) {
+    int intervals, float base_sigma, bool keep_on_device,
+    bool wait_for_completion, bool assume_finite) {
+  return build_with_differences(image.data(), image.size(), width, height,
+                                octave_count, intervals, base_sigma,
+                                keep_on_device, wait_for_completion,
+                                assume_finite);
+}
+
+GaussianDoGPyramid OpenCLGaussianPyramid::build_with_differences(
+    const float *image, size_t image_floats, int width, int height,
+    int octave_count, int intervals, float base_sigma, bool keep_on_device,
+    bool wait_for_completion, bool assume_finite) {
   if (width <= 0 || height <= 0 || octave_count <= 0 || octave_count > 30 ||
       intervals <= 0 || intervals > 32 || !std::isfinite(base_sigma) ||
       base_sigma < 0.1f || base_sigma > 16.0f)
     throw std::invalid_argument("Invalid Gaussian pyramid parameters");
-  if (image.size() != static_cast<size_t>(width) * height)
+  if (!image || image_floats != static_cast<size_t>(width) * height)
     throw std::invalid_argument("Image buffer size does not match dimensions");
-  bool finite_input = true;
-  for (float value : image) finite_input &= std::isfinite(value);
-  if (!finite_input)
-    throw std::invalid_argument("Pyramid input must contain finite values");
+  if (!assume_finite) {
+    bool finite_input = true;
+    for (size_t i = 0; i < image_floats; ++i) finite_input &= std::isfinite(image[i]);
+    if (!finite_input)
+      throw std::invalid_argument("Pyramid input must contain finite values");
+  }
 
   const int levels_per_octave = intervals + 3;
   const float scale_step = std::pow(2.0f, 1.0f / intervals);
@@ -173,8 +186,9 @@ GaussianDoGPyramid OpenCLGaussianPyramid::build_with_differences(
     width = width / 2 + width % 2;
     height = height / 2 + height % 2;
   }
-  primitives_.build_pyramid(image, result.gaussian, result.differences, kernels,
-                intervals, keep_on_device ? &result.device_differences : nullptr,
+  primitives_.build_pyramid(image, image_floats, result.gaussian, result.differences,
+                kernels, intervals,
+                keep_on_device ? &result.device_differences : nullptr,
                 keep_on_device ? &result.device_gaussian : nullptr, wait_for_completion);
   return result;
 }

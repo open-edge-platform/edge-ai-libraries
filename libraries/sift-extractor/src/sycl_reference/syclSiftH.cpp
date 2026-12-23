@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <algorithm>
@@ -60,21 +61,62 @@ void LaunchRescalePositions(sycl::queue &q, SiftPoint *d_sift, int numPts,
 static float *g_d_ScaleDownKernel = nullptr;
 static float *g_d_LowPassKernel = nullptr;
 static float *g_d_LaplaceKernel = nullptr;
+static int g_cached_laplace_octaves = -1;
 static unsigned int *g_d_PointCounter = nullptr;
 static float g_lastScaleDownVariance = -1.0f;
 static float g_lastLowPassScale = -1.0f;
 
+static thread_local double g_stage_ms[8] = {};
+static thread_local int g_stage_counts[8] = {};
+static int StageIndex(const char *stage) {
+  if (!std::strcmp(stage, "dog"))
+    return 0;
+  if (!std::strcmp(stage, "extrema"))
+    return 1;
+  if (!std::strcmp(stage, "orientation"))
+    return 2;
+  if (!std::strcmp(stage, "descriptors"))
+    return 3;
+  if (!std::strcmp(stage, "scaledown"))
+    return 4;
+  if (!std::strcmp(stage, "lowpass"))
+    return 5;
+  return 6;
+}
 static void WaitForStageIfRequested(sycl::queue &q, const char *stage) {
-  if (!std::getenv("SIFT_SYCL_SYNC_EACH_STAGE"))
+  if (!std::getenv("SIFT_SYCL_EXTRACT_PROFILE") &&
+      !std::getenv("SIFT_SYCL_SYNC_EACH_STAGE"))
     return;
-
   try {
+    const auto t0 = std::chrono::steady_clock::now();
     q.wait_and_throw();
-    std::fprintf(stderr, "SYCL stage complete: %s\n", stage);
+    const auto t1 = std::chrono::steady_clock::now();
+    const double ms =
+        std::chrono::duration<double, std::milli>(t1 - t0).count();
+    const int idx = StageIndex(stage);
+    g_stage_ms[idx] += ms;
+    g_stage_counts[idx] += 1;
+    if (std::getenv("SIFT_SYCL_SYNC_EACH_STAGE"))
+      std::fprintf(stderr, "SYCL stage complete: %s %.3f ms\n", stage, ms);
   } catch (const sycl::exception &ex) {
     std::fprintf(stderr, "SYCL stage failed: %s: %s\n", stage, ex.what());
     throw;
   }
+}
+static void ResetExtractProfile() {
+  for (int i = 0; i < 8; ++i) {
+    g_stage_ms[i] = 0.0;
+    g_stage_counts[i] = 0;
+  }
+}
+static void PrintExtractProfile(int feats) {
+  if (!std::getenv("SIFT_SYCL_EXTRACT_PROFILE"))
+    return;
+  std::fprintf(stderr,
+               "SYCL_EXTRACT_PROFILE dog_ms=%.3f extrema_ms=%.3f ori_ms=%.3f "
+               "desc_ms=%.3f scaledown_ms=%.3f lowpass_ms=%.3f feats=%d\n",
+               g_stage_ms[0], g_stage_ms[1], g_stage_ms[2], g_stage_ms[3],
+               g_stage_ms[4], g_stage_ms[5], feats);
 }
 
 static void EnsureDeviceBuffers() {
@@ -82,7 +124,8 @@ static void EnsureDeviceBuffers() {
   if (!g_d_ScaleDownKernel) {
     g_d_ScaleDownKernel = sycl::malloc_device<float>(5, q);
     g_d_LowPassKernel = sycl::malloc_device<float>(2 * LOWPASS_R + 1, q);
-    g_d_LaplaceKernel = sycl::malloc_device<float>(8 * 12 * 16, q);
+    // PrepareLaplaceKernels indexes slots 1..numOctaves; max octaves is 8.
+    g_d_LaplaceKernel = sycl::malloc_device<float>(9 * 12 * 16, q);
     g_d_PointCounter =
         sycl::malloc_device<unsigned int>(POINT_COUNTER_SIZE, q);
   }
@@ -143,6 +186,7 @@ void ExtractSift(SiftData &siftData, SyclImage &img, int numOctaves,
                  double initBlur, float thresh, float lowestScale,
                  bool scaleUp, float *tempMemory) {
   TimerGPU timer;
+  ResetExtractProfile();
   EnsureDeviceBuffers();
   auto &q = GetSyclQueue();
 
@@ -157,9 +201,8 @@ void ExtractSift(SiftData &siftData, SyclImage &img, int numOctaves,
     return;
   }
 
-  // Reset point counter and upload maxPts
-  q.memset(g_d_PointCounter, 0, POINT_COUNTER_SIZE * sizeof(unsigned int))
-      .wait();
+  // Reset point counter (in-order queue; no host drain before first kernel).
+  q.memset(g_d_PointCounter, 0, POINT_COUNTER_SIZE * sizeof(unsigned int));
 
   const int nd = NUM_SCALES + 3;
   int w = img.width * (scaleUp ? 2 : 1);
@@ -185,11 +228,19 @@ void ExtractSift(SiftData &siftData, SyclImage &img, int numOctaves,
   SyclImage lowImg;
   lowImg.Allocate(width, height, iAlignUp(width, 128), false, memorySub);
 
-  if (!scaleUp) {
-    float kernel[8 * 12 * 16];
+  auto upload_laplace_kernels = [&]() {
+    if (g_cached_laplace_octaves == numOctaves)
+      return;
+    float kernel[9 * 12 * 16];
     PrepareLaplaceKernels(numOctaves, 0.0f, kernel);
-    q.memcpy(g_d_LaplaceKernel, kernel, 8 * 12 * 16 * sizeof(float)).wait();
+    q.memcpy(g_d_LaplaceKernel, kernel, 9 * 12 * 16 * sizeof(float)).wait();
+    g_cached_laplace_octaves = numOctaves;
+  };
+
+  if (!scaleUp) {
+    upload_laplace_kernels();
     LowPass(lowImg, img, std::max(initBlur, 0.001));
+    WaitForStageIfRequested(q, "lowpass");
     TimerGPU timer1;
     ExtractSiftLoop(siftData, lowImg, numOctaves, 0.0f, thresh, lowestScale,
                     1.0f, memoryTmp,
@@ -212,9 +263,7 @@ void ExtractSift(SiftData &siftData, SyclImage &img, int numOctaves,
     TimerGPU timer1;
     ScaleUp(upImg, img);
     LowPass(lowImg, upImg, std::max(initBlur, 0.001));
-    float kernel[8 * 12 * 16];
-    PrepareLaplaceKernels(numOctaves, 0.0f, kernel);
-    q.memcpy(g_d_LaplaceKernel, kernel, 8 * 12 * 16 * sizeof(float)).wait();
+    upload_laplace_kernels();
     ExtractSiftLoop(siftData, lowImg, numOctaves, 0.0f, thresh,
                     lowestScale * 2.0f, 1.0f, memoryTmp,
                     memorySub + height * iAlignUp(width, 128));
@@ -241,6 +290,7 @@ void ExtractSift(SiftData &siftData, SyclImage &img, int numOctaves,
   double totTime = timer.read();
   printf("Incl prefiltering & memcpy =  %.2f ms %d\n\n", totTime,
          siftData.numPts);
+  PrintExtractProfile(siftData.numPts);
 }
 
 int ExtractSiftLoop(SiftData &siftData, SyclImage &img, int numOctaves,
@@ -256,6 +306,7 @@ int ExtractSiftLoop(SiftData &siftData, SyclImage &img, int numOctaves,
     int pp = iAlignUp(w / 2, 128);
     subImg.Allocate(w / 2, h / 2, pp, false, memorySub);
     ScaleDown(subImg, img, 0.5f);
+    WaitForStageIfRequested(GetSyclQueue(), "scaledown");
     float totInitBlur =
         (float)std::sqrt(initBlur * initBlur + 0.5 * 0.5) / 2.0f;
     ExtractSiftLoop(siftData, subImg, numOctaves - 1, totInitBlur, thresh,
@@ -313,7 +364,9 @@ void ExtractSiftOctave(SiftData &siftData, SyclImage &img, int octave,
   ExtractSiftDescriptors(img, siftData, subsampling, octave);
   WaitForStageIfRequested(q, "descriptors");
 
-  q.wait();
+  // In-order queue serializes kernels; optional drain for debugging only.
+  if (std::getenv("SIFT_SYCL_SYNC_EACH_OCTAVE"))
+    q.wait();
 
 #ifdef VERBOSE
   double gpuTimeSift = timer4.read();
