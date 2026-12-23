@@ -20,8 +20,9 @@ HARNESS_HERMES_API_LOCAL_PORT="${HARNESS_HERMES_API_LOCAL_PORT:-18642}"
 
 hermes_api_validate_port() {
   local value="$1" label="$2"
-  [[ "$value" =~ ^[1-9][0-9]{0,4}$ ]] && (( value <= 65535 )) \
-    || error "${label} must be a port between 1 and 65535 (got '${value}')."
+  if [[ ! "$value" =~ ^[1-9][0-9]{0,4}$ ]] || (( value > 65535 )); then
+    error "${label} must be a port between 1 and 65535 (got '${value}')."
+  fi
 }
 
 hermes_api_enable_args() {
