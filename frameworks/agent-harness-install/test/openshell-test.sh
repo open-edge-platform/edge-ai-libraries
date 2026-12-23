@@ -476,7 +476,7 @@ JS
   [[ "$OPENSHELL_WORKSPACE" == team-a ]]
   if [[ "$HARNESS_AGENT" == deepagents-code ]]; then
     grep -Fxq 'FF_INMEM_CORE=false' "$TEST_ROOT/sandbox-create-args"
-    grep -Fxq 'PYTHON_GRPC_BIND_HOST=::1' "$TEST_ROOT/sandbox-create-args"
+    grep -Fxq 'PYTHON_GRPC_BIND_HOST=127.0.0.1' "$TEST_ROOT/sandbox-create-args"
   else
     ! grep -Fq 'FF_INMEM_CORE=' "$TEST_ROOT/sandbox-create-args"
     ! grep -Fq 'PYTHON_GRPC_BIND_HOST=' "$TEST_ROOT/sandbox-create-args"
