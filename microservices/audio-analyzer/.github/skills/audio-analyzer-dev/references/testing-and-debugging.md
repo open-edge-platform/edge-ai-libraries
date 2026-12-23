@@ -178,6 +178,27 @@ before escalating to GPU/NPU troubleshooting) rather than relying on
 wall-clock timing from the client side, which also includes upload and
 network time.
 
+### `GET /metrics`
+
+Scrape the service directly; no collector or metric storage is needed for
+transcription. `/v1/performance` is unchanged. Do not mix per-upload RTFx with the native per-call ratio.
+
+```bash
+curl --noproxy '*' -fsS http://127.0.0.1:8010/metrics | grep '^audio_analyzer_'
+```
+
+Use `operations_total` for terminal outcomes, `operations_in_flight` for
+active work, `operation_seconds` for completion and `first_text_seconds`
+for the first nonempty SSE/NDJSON text sent. Uploads are grouped by mode,
+VSS by `file`/`minio`, and Realtime by operation and mode. `stage_seconds`
+times MinIO download/upload, preview join, diarization and sentiment calls.
+`native_decode_attempts_total` with the paired `native_audio_seconds` and
+`native_inference_seconds` histograms covers native recognition; unsupported
+measurements are absent, not zero. See
+`docs/user-guide/api-reference.md#get-metrics`. Tests: `tests/test_metrics.py`
+(upload/VSS paths, `/metrics` series) and `tests/test_streaming_endpoints.py`
+(Realtime).
+
 ---
 
 ## Diagnosing Startup Failures

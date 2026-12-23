@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from api.operation_metrics import accept_upload, fail_operation, http_stage, mark_stream_frame, select_mode
 from dto.audiosource import AudioSource
 from dto.transcription_dto import validate_transcription_options
 from dto.vss_dto import (
@@ -121,11 +122,13 @@ def stream_transcribe_audio(
         session_id, continue_session = resolve_requested_session_id(session_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    metrics_operation = accept_upload()
     _, filepath = save_audio_file(file, session_id=session_id)
     if not os.path.isfile(filepath):
         raise HTTPException(status_code=400, detail=f"Audio file not found: {filepath}")
 
-    pipeline = Pipeline(session_id=session_id, temperature=temperature, append_to_session=continue_session)
+    pipeline = Pipeline(session_id=session_id, temperature=temperature, append_to_session=continue_session,
+                        metrics_operation=metrics_operation)
 
     def iter_stream():
         request = SimpleNamespace(
@@ -133,6 +136,12 @@ def stream_transcribe_audio(
             source_type=AudioSource.AUDIO_FILE,
         )
         for chunk in pipeline.stream_transcribe(request, language=language):
+            event = chunk.get("event")
+            text = chunk.get("text")
+            mark_stream_frame(
+                text=event == "transcription.chunk" and isinstance(text, str) and bool(text.strip()),
+                completed=event == "transcription.completed",
+            )
             yield json.dumps(chunk) + "\n"
 
     response = StreamingResponse(iter_stream(), media_type="application/x-ndjson")
@@ -220,6 +229,7 @@ async def vss_transcribe(
             detail="Provide 'file' or all of 'minio_bucket', 'video_id' and 'video_name'",
         )
 
+    select_mode("minio" if has_minio_source else "file")
     # device: reject unsupported literal values outright, then reject
     # literal-valid-but-provider-incompatible combinations (e.g. GPU with
     # the openai provider) before any source ingestion happens below —
@@ -258,6 +268,7 @@ async def vss_transcribe(
         )
 
     job_id = generate_session_id()
+    metrics_operation = accept_upload()
 
     if has_minio_source:
         if not MinioHandler.is_configured():
@@ -273,10 +284,14 @@ async def vss_transcribe(
             raise HTTPException(status_code=400, detail="Invalid video_id")
         if safe_video_name != request.video_name or safe_video_name in {"", ".", ".."}:
             raise HTTPException(status_code=400, detail="Invalid video_name")
-        video_path, error = await MinioHandler.get_video_from_minio(
-            request.minio_bucket, safe_video_id, safe_video_name
-        )
+        with http_stage("minio_download") as stage:
+            video_path, error = await MinioHandler.get_video_from_minio(
+                request.minio_bucket, safe_video_id, safe_video_name
+            )
+            if stage is not None and (error or not video_path):
+                stage.fail()
         if error or not video_path:
+            fail_operation()
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Source video not found: {error}",
@@ -291,7 +306,8 @@ async def vss_transcribe(
 
     try:
         pipeline = await run_in_threadpool(
-            Pipeline, session_id=job_id, append_to_session=False, device=requested_device
+            Pipeline, session_id=job_id, append_to_session=False, device=requested_device,
+            metrics_operation=metrics_operation,
         )
         result = await run_in_threadpool(
             pipeline.transcribe,
@@ -321,12 +337,15 @@ async def vss_transcribe(
 
     if has_minio_source:
         object_name = f"{safe_video_id}/{Path(filename).stem}{Path(transcript_path).suffix}"
-        uploaded, upload_error = await run_in_threadpool(
-            MinioHandler.save_transcript_to_minio,
-            Path(transcript_path),
-            request.minio_bucket,
-            object_name,
-        )
+        with http_stage("minio_upload") as stage:
+            uploaded, upload_error = await run_in_threadpool(
+                MinioHandler.save_transcript_to_minio,
+                Path(transcript_path),
+                request.minio_bucket,
+                object_name,
+            )
+            if stage is not None and not uploaded:
+                stage.fail()
         if not uploaded:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,

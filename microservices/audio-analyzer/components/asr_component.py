@@ -5,6 +5,7 @@ from components.base_component import PipelineComponent
 import os
 from utils.config_loader import config
 from utils.latency_store import asr_latency
+from utils.service_metrics import decode_context, measure_stage, native_labels
 from utils.storage_manager import StorageManager
 from utils.app_paths import get_session_dir
 import logging
@@ -130,6 +131,11 @@ class ASRComponent(PipelineComponent):
     # key space stops being enumerable from config.
     _models: dict[tuple, object] = {}
     _models_lock = threading.Lock()
+    # Optional telemetry; None means untracked. Class-level defaults keep
+    # components built without __init__ (e.g. test fixtures) working.
+    request_stats = None
+    metrics_operation = None
+    decode_labels = None
     # Shared across all ASRComponent instances/sessions — keyed by session_id
     # internally — so primary-speaker identity persists across chunk calls
     # for the same session regardless of which ASRComponent instance handles
@@ -243,9 +249,14 @@ class ASRComponent(PipelineComponent):
 
     def __init__(self, session_id, provider="openai", model_name="whisper-small", device="CPU", temperature=0.0,
                  speaker_scope_id=None, diarization: bool | None = None, pool: str = "final",
-                 speaker_options=None):
+                 speaker_options=None, request_stats=None, metrics_operation=None, weight_format=None):
 
         self.session_id = session_id
+        # Per-request timing accumulator (utils.metrics.RequestStats), passed
+        # explicitly by Pipeline for upload KPIs only.
+        self.request_stats = request_stats
+        self.metrics_operation = metrics_operation
+        self.decode_labels = None
         # Opt-in per-request speaker options (components.asr.diarization.speaker_profiles);
         # None keeps per-chunk diarization with primary-speaker lock-on.
         self.speaker_options = speaker_options
@@ -291,6 +302,13 @@ class ASRComponent(PipelineComponent):
         self.repetition_penalty = float(getattr(_asr_cfg, "repetition_penalty", 1.0) or 1.0)
 
         backend_cls, model_config_key, resolved_device = self._resolve_backend(provider, model_name, device)
+        if metrics_operation is not None:
+            normalized_provider = model_config_key[0]
+            runtime = ("openvino_genai" if normalized_provider == "openvino" and model_config_key[-1] is True
+                       else normalized_provider)
+            self.decode_labels = native_labels(
+                metrics_operation, pool, normalized_provider, runtime, model_name, resolved_device, weight_format,
+            )
         cache_key = (self.pool_key, model_config_key)
 
         with ASRComponent._models_lock:
@@ -377,12 +395,13 @@ class ASRComponent(PipelineComponent):
             session_id=self.session_id, full_file=True,
         )
         try:
-            return self.pyannote_diarizer.diarize_file(
-                prepared["chunk_path"],
-                num_speakers=options.num_speakers,
-                min_speakers=options.min_speakers,
-                max_speakers=options.max_speakers,
-            )
+            with measure_stage(self.metrics_operation, "diarization"):
+                return self.pyannote_diarizer.diarize_file(
+                    prepared["chunk_path"],
+                    num_speakers=options.num_speakers,
+                    min_speakers=options.min_speakers,
+                    max_speakers=options.max_speakers,
+                )
         finally:
             if not prepared.get("passthrough") and os.path.exists(prepared["chunk_path"]):
                 os.remove(prepared["chunk_path"])
@@ -433,13 +452,28 @@ class ASRComponent(PipelineComponent):
         so transcription overlaps the whole-file diarization pass.
         """
         def transcribe(chunk_data):
-            _t0 = time.monotonic()
-            transcription = self.asr.transcribe(
-                chunk_data["chunk_path"],
-                temperature=self.temperature,
-                language=language,
-            )
-            asr_latency.record((time.monotonic() - _t0) * 1000)
+            chunk_path = chunk_data["chunk_path"]
+            with decode_context(self.decode_labels, chunk_path):
+                _t0 = time.monotonic()
+                transcription = self.asr.transcribe(
+                    chunk_path,
+                    temperature=self.temperature,
+                    language=language,
+                )
+                _wall_s = time.monotonic() - _t0
+            asr_latency.record(_wall_s * 1000)
+            # Backends may report their own timings (model, lock wait,
+            # decoded audio). Always remove them from the result; record
+            # them only for a counted request. Backends without timings
+            # fall back to wall time and the chunk's start/end.
+            _timings = transcription.pop("timings", None) if isinstance(transcription, dict) else None
+            if self.request_stats is not None:
+                self.request_stats.add_chunk(
+                    _timings,
+                    _wall_s,
+                    chunk_data.get("start_time"),
+                    chunk_data.get("end_time"),
+                )
             return chunk_data, transcription
 
         if self._file_diarization is None:
@@ -466,6 +500,20 @@ class ASRComponent(PipelineComponent):
                 ui_segments = []
                 transcribed_text = ""
 
+                if (
+                    not transcription.get("segments")
+                    and (transcription.get("text") or "").strip()
+                    and self.provider.lower() == "funasr"
+                ):
+                    # The English BPE model (paraformer-en) predicts no
+                    # timestamps: give its text one segment spanning the chunk,
+                    # so subtitles, the timestamped transcript and diarization
+                    # get the text instead of silently dropping it.
+                    chunk_s = float(chunk_data.get("end_time", 0.0)) - float(chunk_data.get("start_time", 0.0))
+                    transcription["segments"] = [
+                        {"start": 0.0, "end": max(0.0, chunk_s), "text": transcription["text"].strip()}
+                    ]
+
                 if self.enable_diarization and transcription.get("segments"):
                     file_mode = self._file_diarization is not None
                     # Prefer per-whisper-segment enrollment labeling when
@@ -488,11 +536,12 @@ class ASRComponent(PipelineComponent):
                     source_segments: list[dict] = transcription["segments"]
 
                     if use_per_segment_enrollment:
-                        labelled_segments = self.pyannote_diarizer.split_and_label_segments(
-                            chunk_path,
-                            transcription["segments"],
-                            session_id=self.speaker_scope_id,
-                        )
+                        with measure_stage(self.metrics_operation, "diarization"):
+                            labelled_segments = self.pyannote_diarizer.split_and_label_segments(
+                                chunk_path,
+                                transcription["segments"],
+                                session_id=self.speaker_scope_id,
+                            )
                         # Sub-segments rebuilt from word timings bypassed the
                         # provider's repetition filter — re-apply it.
                         for seg in labelled_segments:
@@ -527,9 +576,10 @@ class ASRComponent(PipelineComponent):
                             for speaker, (label, _) in label_matches.items()
                         }
                     else:
-                        speaker_turns, label_embeddings = self.pyannote_diarizer.diarize(
-                            chunk_path, session_id=self.session_id
-                        )
+                        with measure_stage(self.metrics_operation, "diarization"):
+                            speaker_turns, label_embeddings = self.pyannote_diarizer.diarize(
+                                chunk_path, session_id=self.session_id
+                            )
                         logger.info(
                             "[DIARIZATION] session=%s chunk=%s | pyannote detected %d speaker turn(s): %s",
                             self.session_id,

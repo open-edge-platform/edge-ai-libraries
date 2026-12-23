@@ -71,3 +71,5 @@ numba==0.61.2
 llvmlite==0.44.0
 soundfile==0.13.1
 minio==7.2.9
+# Prometheus text exposition for GET /metrics (utils/metrics.py).
+prometheus-client==0.26.0

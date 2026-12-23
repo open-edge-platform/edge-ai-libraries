@@ -61,6 +61,7 @@ import json
 import logging
 import os
 import uuid
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
@@ -84,6 +85,7 @@ from utils.pcm_audio import (
     write_wav,
 )
 from utils.session_manager import resolve_requested_session_id
+from utils.service_metrics import Operation, measure_stage
 
 logger = logging.getLogger(__name__)
 
@@ -340,7 +342,7 @@ def _apply_session_update(session: RealtimeSession, patch: dict) -> None:
 def _transcribe_pcm(session_id: str, pcm: bytes, sample_rate: int, language: str | None,
                     label: str, speaker_scope_id: str | None,
                     diarization: bool | None, append_to_session: bool = True,
-                    pool: str = Pipeline.POOL_FINAL, persist: bool = True) -> dict:
+                    pool: str = Pipeline.POOL_FINAL, persist: bool = True, metrics_operation=None) -> dict:
     """Blocking: persist the utterance as WAV and run it through the Pipeline.
 
     The preview pool (``pool=Pipeline.POOL_PREVIEW``) runs a throwaway
@@ -361,6 +363,7 @@ def _transcribe_pcm(session_id: str, pcm: bytes, sample_rate: int, language: str
         append_to_session: Accumulate into the session transcript.
         pool: Which ASR model pool to run on.
         persist: Write the result to the session state (final pool only).
+        metrics_operation: Fixed operation and mode for any native decode.
 
     Returns:
         The pipeline's transcription result dict.
@@ -381,6 +384,7 @@ def _transcribe_pcm(session_id: str, pcm: bytes, sample_rate: int, language: str
             diarization=diarization,
             pool=pool,
             persist=persist,
+            metrics_operation=metrics_operation,
         )
         return pipeline.transcribe(
             SimpleNamespace(audio_filename=wav_path, source_type=AudioSource.AUDIO_FILE),
@@ -481,13 +485,13 @@ def _empty_result() -> dict:
     return {"task": "transcribe", "language": None, "duration": 0.0, "text": "", "segments": []}
 
 
-async def _emit_completed(ws: WebSocket, session: RealtimeSession, item_id: str, result: dict) -> None:
+async def _emit_completed(ws: WebSocket, session: RealtimeSession, item_id: str, result: dict) -> bool:
     """Send the delta and completed events for a committed utterance."""
     text = (result.get("text") or "").strip()
     if not text:
         # Stay silent rather than emitting an empty transcript the client
         # would have to filter out.
-        return
+        return False
     await _send(ws, {
         "type": "conversation.item.input_audio_transcription.delta",
         "item_id": item_id,
@@ -509,10 +513,30 @@ async def _emit_completed(ws: WebSocket, session: RealtimeSession, item_id: str,
     if "sentiment_summary" in result:
         completed["sentiment_summary"] = result["sentiment_summary"]
     await _send(ws, completed, send_lock=session.send_lock)
+    return True
+
+
+@contextmanager
+def _track_outcome(operation):
+    try:
+        yield
+    except asyncio.CancelledError:
+        operation.finish("cancelled", "task_cancelled", observe_duration=False)
+        raise
+    except (WebSocketDisconnect, OSError):
+        operation.finish("cancelled", "disconnect", observe_duration=False)
+        raise
+    finally:
+        operation.finish("error", "internal", observe_duration=False)
+
+
+def _finish_text(operation, delivered, source):
+    outcome = "reused" if source in ("cached_preview", "joined_preview") else ("ok" if delivered else "empty")
+    operation.finish(outcome, source, observe_duration=delivered)
 
 
 async def _commit_low_latency(ws: WebSocket, session: RealtimeSession, reason: str,
-                              trailing_silence_ms) -> None:
+                              trailing_silence_ms, operation: Operation) -> None:
     """Low-latency commit: reuse a full preview that covers the clip (see ``_reusable``), else decode the clip.
 
     Caller holds ``session.lock``.
@@ -523,6 +547,7 @@ async def _commit_low_latency(ws: WebSocket, session: RealtimeSession, reason: s
     session.start_new_audio_generation()
     duration = pcm_duration_sec(pcm, session.sample_rate)
     if not pcm or duration < MIN_UTTERANCE_SECONDS:
+        operation.finish("skipped", "short_audio", observe_duration=False)
         return
     speech_end, clip_end = _clip_bounds(session, pcm, trailing_silence_ms)
 
@@ -539,13 +564,14 @@ async def _commit_low_latency(ws: WebSocket, session: RealtimeSession, reason: s
     source = "decode"
     if clip_end == 0:
         # Only reachable with a client hint that the whole buffer is silence.
-        utterance, source = _empty_result(), "no_speech"
+        utterance, source = _empty_result(), "silence"
     elif _reusable(cached, generation, speech_end, clip_end):
-        utterance, source = cached["result"], "preview"
+        utterance, source = cached["result"], "cached_preview"
     elif _reusable(inflight, generation, speech_end, clip_end):
         try:
-            utterance = await asyncio.shield(inflight["result"])
-            source = "preview_wait"
+            with measure_stage(operation.labels, "preview_join"):
+                utterance = await asyncio.shield(inflight["result"])
+            source = "joined_preview"
         except Exception:
             utterance = None
     try:
@@ -562,10 +588,12 @@ async def _commit_low_latency(ws: WebSocket, session: RealtimeSession, reason: s
                 False,  # append_to_session -- decode this utterance alone
                 Pipeline.POOL_FINAL,
                 False,  # persist -- appended below with the full buffer's duration
+                operation.labels,
             )
         result = await run_in_threadpool(Pipeline.append_precomputed, session.session_id, utterance, duration)
     except Exception:
         logger.exception("Realtime transcription failed for session %s", session.session_id)
+        operation.finish("error", "transcription", observe_duration=False)
         await _send_error(ws, "Transcription failed for the committed audio buffer", "server_error",
                           send_lock=session.send_lock)
         return
@@ -574,16 +602,30 @@ async def _commit_low_latency(ws: WebSocket, session: RealtimeSession, reason: s
         session.session_id, source, clip_end / (BYTES_PER_SAMPLE * session.sample_rate), duration,
         (asyncio.get_running_loop().time() - t0) * 1000,
     )
-    await _emit_completed(ws, session, item_id, result)
+    # The completed event carries the cumulative session text: outcome and
+    # latency follow this utterance's own text, so a silent commit is "empty".
+    emitted = await _emit_completed(ws, session, item_id, result)
+    _finish_text(operation, emitted and bool((utterance.get("text") or "").strip()), source)
 
 
 async def _commit_utterance(ws: WebSocket, session: RealtimeSession, reason: str,
                             trailing_silence_ms=None) -> None:
     """Transcribe buffered audio and emit delta/completed events."""
-    if _low_latency_active(session):
-        async with session.lock:
-            await _commit_low_latency(ws, session, reason, trailing_silence_ms)
-        return
+    mode = {"client_commit": "manual", "server_vad": "vad", "max_duration": "max_duration",
+            "session_close": "session_close"}[reason]
+    operation = Operation("realtime_commit", mode)
+    with _track_outcome(operation):
+        if reason == "server_vad":
+            await _send(ws, {"type": "input_audio_buffer.speech_stopped"}, send_lock=session.send_lock)
+        if _low_latency_active(session):
+            operation.set_mode(mode + "_low_latency")
+            async with session.lock:
+                await _commit_low_latency(ws, session, reason, trailing_silence_ms, operation)
+        else:
+            await _commit_normal(ws, session, reason, operation)
+
+
+async def _commit_normal(ws: WebSocket, session: RealtimeSession, reason: str, operation: Operation) -> None:
     async with session.lock:
         pcm = session.buffer.take()
         session.start_new_audio_generation()
@@ -591,6 +633,7 @@ async def _commit_utterance(ws: WebSocket, session: RealtimeSession, reason: str
         if not pcm or duration < MIN_UTTERANCE_SECONDS:
             # Nothing meaningful captured; stay silent rather than emitting an
             # empty transcript the client would have to filter out.
+            operation.finish("skipped", "short_audio", observe_duration=False)
             return
 
         session.utterance_index += 1
@@ -603,6 +646,9 @@ async def _commit_utterance(ws: WebSocket, session: RealtimeSession, reason: str
         }, send_lock=session.send_lock)
 
         try:
+            # The result is cumulative; compared with this to tell whether
+            # this utterance added text (see _finish_text below).
+            previous_text = await run_in_threadpool(Pipeline.persisted_text, session.session_id)
             result = await run_in_threadpool(
                 _transcribe_pcm,
                 session.session_id,
@@ -616,16 +662,27 @@ async def _commit_utterance(ws: WebSocket, session: RealtimeSession, reason: str
                 session.diarization,
                 True,  # append_to_session -- real commit, persists session state
                 Pipeline.POOL_FINAL,
+                True,  # persist
+                operation.labels,
             )
         except Exception:
             logger.exception("Realtime transcription failed for session %s", session.session_id)
+            operation.finish("error", "transcription", observe_duration=False)
             await _send_error(ws, "Transcription failed for the committed audio buffer", "server_error", send_lock=session.send_lock)
             return
 
-        await _emit_completed(ws, session, item_id, result)
+        emitted = await _emit_completed(ws, session, item_id, result)
+        added_text = (result.get("text") or "").strip() != previous_text
+        _finish_text(operation, emitted and added_text, "decode")
 
 
-async def _preview_utterance(ws: WebSocket, session: RealtimeSession) -> None:
+async def _preview_utterance(ws: WebSocket, session: RealtimeSession, operation=None) -> None:
+    operation = operation or Operation("realtime_preview", "trailing")
+    with _track_outcome(operation):
+        await _run_trailing_preview(ws, session, operation)
+
+
+async def _run_trailing_preview(ws: WebSocket, session: RealtimeSession, operation: Operation) -> None:
     """Non-destructively transcribe recent buffered audio.
 
     Emits a ``conversation.item.input_audio_transcription.preview`` event for
@@ -657,6 +714,7 @@ async def _preview_utterance(ws: WebSocket, session: RealtimeSession) -> None:
         # Previews are best-effort progress ticks, so dropping this one is
         # strictly better than piling work onto the ASR backend.
         logger.debug("Skipping preview for session %s: decode already in flight", session.session_id)
+        operation.finish("skipped", "busy", observe_duration=False)
         return
 
     # Snapshot under the lock, decode outside it. peek_tail() returns an
@@ -666,6 +724,7 @@ async def _preview_utterance(ws: WebSocket, session: RealtimeSession) -> None:
         pcm = session.buffer.peek_tail(PREVIEW_MAX_WINDOW_SECONDS)
         duration = pcm_duration_sec(pcm, session.sample_rate)
         if not pcm or duration < MIN_PREVIEW_SECONDS:
+            operation.finish("skipped", "short_audio", observe_duration=False)
             return
 
         session.preview_index += 1
@@ -697,9 +756,12 @@ async def _preview_utterance(ws: WebSocket, session: RealtimeSession) -> None:
             False,
             False,  # append_to_session -- scratch, never persisted
             Pipeline.POOL_PREVIEW,
+            True,  # preserve existing Pipeline persist setting; preview pool is scratch
+            operation.labels,
         )
     except Exception:
         logger.exception("Realtime preview transcription failed for session %s", session.session_id)
+        operation.finish("error", "transcription", observe_duration=False)
         return
     finally:
         session.preview_active = False
@@ -709,6 +771,7 @@ async def _preview_utterance(ws: WebSocket, session: RealtimeSession) -> None:
             "Dropping stale preview %d for session %s: commit landed mid-decode",
             preview_index, session.session_id,
         )
+        operation.finish("superseded", "stale", observe_duration=False)
         return
 
     text = (result.get("text") or "").strip()
@@ -718,9 +781,16 @@ async def _preview_utterance(ws: WebSocket, session: RealtimeSession) -> None:
         "transcript": text,
         "segments": result.get("segments") or [],
     }, send_lock=session.send_lock)
+    _finish_text(operation, bool(text), "decode")
 
 
-async def _preview_full(ws: WebSocket, session: RealtimeSession, trailing_silence_ms) -> None:
+async def _preview_full(ws: WebSocket, session: RealtimeSession, trailing_silence_ms, operation=None) -> None:
+    operation = operation or Operation("realtime_preview", "full")
+    with _track_outcome(operation):
+        await _run_full_preview(ws, session, trailing_silence_ms, operation)
+
+
+async def _run_full_preview(ws: WebSocket, session: RealtimeSession, trailing_silence_ms, operation: Operation) -> None:
     """Low-latency preview of the whole buffer since the last commit.
 
     Trailing silence is trimmed only with a ``trailing_silence_ms`` hint (see
@@ -733,11 +803,13 @@ async def _preview_full(ws: WebSocket, session: RealtimeSession, trailing_silenc
     """
     if session.lock.locked() or session.preview_active:
         logger.debug("Skipping full preview for session %s: decode already in flight", session.session_id)
+        operation.finish("skipped", "busy", observe_duration=False)
         return
 
     async with session.lock:
         pcm = session.buffer.peek()
         if not pcm or pcm_duration_sec(pcm, session.sample_rate) < MIN_PREVIEW_SECONDS:
+            operation.finish("skipped", "short_audio", observe_duration=False)
             return
         speech_end, clip_end = _clip_bounds(session, pcm, trailing_silence_ms)
         generation = session.audio_generation
@@ -772,6 +844,8 @@ async def _preview_full(ws: WebSocket, session: RealtimeSession, trailing_silenc
                 False,  # diarization -- the mode is off when diarization is on
                 False,  # append_to_session -- scratch, persisted only by a commit
                 Pipeline.POOL_PREVIEW,
+                True,  # preserve existing Pipeline persist setting; preview pool is scratch
+                operation.labels,
             )
         except Exception:
             logger.exception("Realtime full preview failed for session %s", session.session_id)
@@ -788,6 +862,7 @@ async def _preview_full(ws: WebSocket, session: RealtimeSession, trailing_silenc
                 else:
                     future.set_result(result)
         if result is None:
+            operation.finish("error", "transcription", observe_duration=False)
             return
         if session.audio_generation == generation:
             session.full_preview = {"generation": generation, "speech_end": speech_end, "clip_end": clip_end,
@@ -795,14 +870,18 @@ async def _preview_full(ws: WebSocket, session: RealtimeSession, trailing_silenc
 
     if session.audio_generation != generation:
         logger.debug("Dropping stale full preview %d for session %s", preview_index, session.session_id)
+        operation.finish("superseded", "stale", observe_duration=False)
         return
+    text = (result.get("text") or "").strip()
     await _send(ws, {
         "type": "conversation.item.input_audio_transcription.preview",
         "sequence": preview_index,
-        "transcript": (result.get("text") or "").strip(),
+        "transcript": text,
         "segments": result.get("segments") or [],
         "full": True,
     }, send_lock=session.send_lock)
+    source = "silence" if clip_end == 0 else ("cached_preview" if reuse is not None else "decode")
+    _finish_text(operation, bool(text), source)
 
 
 async def _handle_append(ws: WebSocket, session: RealtimeSession, message: dict) -> None:
@@ -828,7 +907,6 @@ async def _handle_append(ws: WebSocket, session: RealtimeSession, message: dict)
             if event == "speech_started":
                 await _send(ws, {"type": "input_audio_buffer.speech_started"}, send_lock=session.send_lock)
             elif event == "speech_stopped":
-                await _send(ws, {"type": "input_audio_buffer.speech_stopped"}, send_lock=session.send_lock)
                 await _commit_utterance(ws, session, reason="server_vad")
 
     # Safety valve: never let a single utterance grow without bound.
@@ -845,11 +923,23 @@ async def realtime_transcription(
 ):
     """Continuous audio streaming transcription over WebSocket."""
     await websocket.accept()
+    connection = Operation("realtime_connection", "websocket")
+    try:
+        outcome, reason = await _serve_realtime(websocket, intent, session_id, language)
+        connection.finish(outcome, reason)
+    except (WebSocketDisconnect, OSError, asyncio.CancelledError):
+        connection.finish("cancelled", "disconnect")
+        raise
+    finally:
+        connection.finish("error", "internal")
+
+
+async def _serve_realtime(websocket, intent, session_id, language):
 
     if intent != "transcription":
         await _send_error(websocket, "Only intent='transcription' is supported", "invalid_request_error")
         await websocket.close(code=1008)
-        return
+        return "rejected", "validation"
 
     try:
         # Mirrors the HTTP endpoints' validation so a client-supplied session_id
@@ -858,7 +948,7 @@ async def realtime_transcription(
     except ValueError as exc:
         await _send_error(websocket, str(exc), "invalid_request_error")
         await websocket.close(code=1008)
-        return
+        return "rejected", "validation"
 
     session = RealtimeSession(
         session_id=resolved_session_id,
@@ -899,9 +989,17 @@ async def realtime_transcription(
                 # the decode is not sufficient on its own: the delay simply
                 # moves from the lock to this loop.
                 if message.get("full") and _low_latency_active(session):
-                    session.spawn(_preview_full(websocket, session, message.get("trailing_silence_ms")))
+                    operation = Operation("realtime_preview", "full")
+                    task = session.spawn(_preview_full(websocket, session, message.get("trailing_silence_ms"), operation))
                 else:
-                    session.spawn(_preview_utterance(websocket, session))
+                    operation = Operation("realtime_preview", "trailing")
+                    task = session.spawn(_preview_utterance(websocket, session, operation))
+                # Cancellation may arrive before the coroutine starts.
+                def finish_unstarted(completed, op=operation):
+                    if completed.cancelled():
+                        op.finish("cancelled", "task_cancelled", observe_duration=False)
+
+                task.add_done_callback(finish_unstarted)
 
             elif event_type == "input_audio_buffer.clear":
                 session.buffer.clear()
@@ -930,20 +1028,22 @@ async def realtime_transcription(
                 await session.drain_background_tasks()
                 await _commit_utterance(websocket, session, reason="session_close")
                 await websocket.close(code=1000)
-                return
+                return "ok", "session_close"
 
             else:
                 await _send_error(websocket, f"Unsupported event type: {event_type!r}", send_lock=session.send_lock)
 
-    except WebSocketDisconnect:
+    except WebSocketDisconnect as exc:
         # Flush whatever speech was captured before the client vanished.
         logger.info("Realtime client disconnected (session %s)", session.session_id)
+        return ("ok" if exc.code in (1000, 1001) else "cancelled"), "disconnect"
     except Exception:
         logger.exception("Realtime socket failure (session %s)", session.session_id)
         try:
             await websocket.close(code=1011)
         except RuntimeError:
             pass
+        return "error", "internal"
     finally:
         # Covers every exit path, including the `return` above and an
         # exception mid-loop: no preview task may outlive the connection.

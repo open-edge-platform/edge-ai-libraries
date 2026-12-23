@@ -9,9 +9,10 @@ description: >
   running root-level or tiered tests including Tier-3 Docker build validation,
   inspecting /v1/model-info or /v1/performance, or debugging startup, permission,
   GPU/NPU visibility, whisper-large NPU, stuck-model, or ASR latency issues.
-argument-hint: >
-  Describe what you want to deploy or debug (e.g. "deploy audio-analyzer with
-  GPU acceleration" or "enable speaker diarization with my HF token")
+metadata:
+  argument-hint: >
+    Describe what you want to deploy or debug (e.g. "deploy audio-analyzer with
+    GPU acceleration" or "enable speaker diarization with my HF token")
 ---
 
 # Audio Analyzer Developer Skill
@@ -49,6 +50,7 @@ Audio Analyzer microservice.
 | ASR provider/device matrix | `openai`: CPU only · `whispercpp`: CPU only · `openvino`: CPU \| GPU \| NPU |
 | Health check | `GET /health` → `{"status": "ok"}` |
 | Debug endpoints | `GET /v1/model-info` (active model/provider/device), `GET /v1/performance` (last ASR call latency) — not in the published API reference |
+| Metrics | `GET /metrics` — upload KPIs plus separate HTTP, VSS and Realtime operations, stages and native compute; see the API reference |
 | Test suites | Root-level `tests/*.py` (unmarked, no model weights/GPU needed) **and** tiered `tests/functional/` (`tier1`/`tier2`/`tier3`) — different invocations, see below |
 
 ## Reference Lookup
@@ -64,10 +66,10 @@ Audio Analyzer microservice.
 
 | File | Covers |
 |------|--------|
-| [examples-prompts/docker-compose-deploy.md](./examples-prompts/docker-compose-deploy.md) | Standing up the service with Docker Compose and verifying health |
-| [examples-prompts/enable-gpu-npu-acceleration.md](./examples-prompts/enable-gpu-npu-acceleration.md) | Configuring OpenVINO GPU/NPU device passthrough end-to-end |
-| [examples-prompts/enable-diarization-and-sentiment.md](./examples-prompts/enable-diarization-and-sentiment.md) | Turning on speaker diarization and voice sentiment analysis |
-| [examples-prompts/run-tests-and-debug.md](./examples-prompts/run-tests-and-debug.md) | Running the correct test suite and diagnosing a failing deployment |
+| [example-prompts/docker-compose-deploy.md](./example-prompts/docker-compose-deploy.md) | Standing up the service with Docker Compose and verifying health |
+| [example-prompts/enable-gpu-npu-acceleration.md](./example-prompts/enable-gpu-npu-acceleration.md) | Configuring OpenVINO GPU/NPU device passthrough end-to-end |
+| [example-prompts/enable-diarization-and-sentiment.md](./example-prompts/enable-diarization-and-sentiment.md) | Turning on speaker diarization and voice sentiment analysis |
+| [example-prompts/run-tests-and-debug.md](./example-prompts/run-tests-and-debug.md) | Running the correct test suite and diagnosing a failing deployment |
 
 ---
 
@@ -89,6 +91,8 @@ audio-analyzer/
 │   ├── config_loader.py        ← config.yaml + AUDIO_ANALYZER__ env merge
 │   ├── openvino_runtime_validation.py ← provider/device validation, NPU checks
 │   ├── latency_store.py        ← thread-safe last-call latency, backs /v1/performance
+│   ├── metrics.py              ← per-upload KPIs
+│   ├── service_metrics.py      ← operation, stage and native decode metrics
 │   ├── ensure_model.py / preload_models.py
 │   └── session_manager.py / storage_manager.py / session_state_manager.py
 ├── config.yaml                 ← single source of truth for runtime behavior

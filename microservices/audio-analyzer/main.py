@@ -3,19 +3,24 @@ setup_logger()
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, generate_latest
 from api.custom_endpoints import router as custom_router, vss_router
 from api.error_responses import build_openai_error, openai_error_response
 from api.openai_endpoints import router as openai_router
+from api.operation_metrics import OperationMetricsMiddleware
 from api.realtime_endpoints import router as realtime_router
 from utils.config_loader import config
 from utils.ensure_model import ensure_model
 from utils.model_download_client import provision_at_startup
 from utils.openvino_runtime_validation import validate_runtime_configuration
 from utils.preload_models import preload_models
+import utils.metrics  # noqa: F401 - registers the transcription metrics
+import asyncio
 import logging
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from fastapi.middleware.cors import CORSMiddleware
 
 
@@ -26,6 +31,7 @@ VSS_API_PREFIX = "/api/v1"
 
 app = FastAPI()
 
+app.add_middleware(OperationMetricsMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],   # For Testing ["*"]
@@ -86,6 +92,23 @@ async def startup_event():
             exc,
         )
         raise
+
+
+_METRICS_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="metrics-scrape")
+
+
+@app.get("/metrics", include_in_schema=False)
+async def prometheus_metrics():
+    """Expose upload and whole-service metrics without counting the scrape."""
+    try:
+        # On a dedicated thread: Starlette's worker pool (uploads waiting for
+        # the ASR lock) and the default executor (MinIO downloads) can both be
+        # saturated by the workload the scrape monitors.
+        payload = await asyncio.get_running_loop().run_in_executor(_METRICS_EXECUTOR, generate_latest, REGISTRY)
+    except Exception as exc:  # noqa: BLE001 - a broken collector must not affect service operations
+        logger.warning("Prometheus exposition unavailable: %s", exc)
+        return Response(status_code=503)
+    return Response(content=payload, media_type=CONTENT_TYPE_LATEST)
 
 
 app.include_router(openai_router)

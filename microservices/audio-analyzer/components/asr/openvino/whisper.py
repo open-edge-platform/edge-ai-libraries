@@ -8,6 +8,7 @@ import whisper
 from openvino import Core
 import logging
 from utils.ensure_model import get_asr_model_path
+from utils.service_metrics import NativeDecode
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,8 @@ class Whisper(BaseASR):
         logger.info(f"Loading Model: model name={model_name}, device={device}")
         
         self.model_name = model_name
-        self.model_path = get_asr_model_path()
+        # The requested model: the preview pool may run a different one.
+        self.model_path = get_asr_model_path(model_name)
         self.device = device
 
         # --- Tokenizer ---
@@ -68,52 +70,63 @@ class Whisper(BaseASR):
 
         # --- Load audio ---
         audio, sr = self._load_wav_mono_16k(audio_path)
+        audio_duration_s = (len(audio) / float(sr)) if sr else None
 
         # --- Whisper preprocessing ---
         audio = whisper.pad_or_trim(audio)
+        processed_audio_s = min(audio_duration_s, len(audio) / sr) if sr else None
         audio = audio.astype(np.float32)
         mel = whisper.log_mel_spectrogram(audio).numpy()[None, :]
 
+        wait_start = time.perf_counter()
         with _TRANSCRIBE_LOCK:
-            # --- Encoder ---
-            encoder_output = self.encoder([mel])[0]
+            with NativeDecode(audio=processed_audio_s, wait_start=wait_start) as decode:
+                # --- Encoder ---
+                encoder_output = self.encoder([mel])[0]
 
-            # --- Decode ---
-            tokens = [
-                self.SOT,
-                self._tok(f"<|{language or 'en'}|>"),
-                self._tok("<|transcribe|>"),
-                self.TIMESTAMP_BEGIN
-            ]
+                # --- Decode ---
+                tokens = [
+                    self.SOT,
+                    self._tok(f"<|{language or 'en'}|>"),
+                    self._tok("<|transcribe|>"),
+                    self.TIMESTAMP_BEGIN
+                ]
 
-            for step in range(448):
-                inp = np.array(tokens, dtype=np.int64)[None, :]
-                seq_len = inp.shape[1]
+                for step in range(448):
+                    inp = np.array(tokens, dtype=np.int64)[None, :]
+                    seq_len = inp.shape[1]
 
-                # Prepare all possible inputs
-                possible_inputs = {
-                    "input_ids": inp,
-                    "encoder_hidden_states": encoder_output,
-                    "cache_position": np.arange(seq_len, dtype=np.int64),
-                    "beam_idx": np.zeros((1,), dtype=np.int32),
-                }
-                # Only include those supported by the model
-                inputs_map = {k: v for k, v in possible_inputs.items() if k in self.decoder_input_names}
+                    # Prepare all possible inputs
+                    possible_inputs = {
+                        "input_ids": inp,
+                        "encoder_hidden_states": encoder_output,
+                        "cache_position": np.arange(seq_len, dtype=np.int64),
+                        "beam_idx": np.zeros((1,), dtype=np.int32),
+                    }
+                    # Only include those supported by the model
+                    inputs_map = {k: v for k, v in possible_inputs.items() if k in self.decoder_input_names}
 
-                req = self.decoder.create_infer_request()
-                req.infer(inputs_map)
+                    req = self.decoder.create_infer_request()
+                    req.infer(inputs_map)
 
-                logits = req.get_output_tensor(0).data
-                next_logits = logits[0, -1] if logits.ndim == 3 else logits[-1]
+                    logits = req.get_output_tensor(0).data
+                    next_logits = logits[0, -1] if logits.ndim == 3 else logits[-1]
 
-                next_token = int(np.argmax(next_logits))
-                tokens.append(next_token)
+                    next_token = int(np.argmax(next_logits))
+                    tokens.append(next_token)
 
-                if next_token == self.EOT:
-                    break
+                    if next_token == self.EOT:
+                        break
 
         # --- Clean output ---
-        return self._clean_and_segment(tokens)
+        result = self._clean_and_segment(tokens)
+        # Per-call timings for the request metrics (utils/metrics.py).
+        result["timings"] = {
+            "inference_s": decode.inference_s,
+            "queue_wait_s": decode.queue_wait_s,
+            "audio_duration_s": audio_duration_s,
+        }
+        return result
 
     def _clean_and_segment(self, tokens):
         segments = []
