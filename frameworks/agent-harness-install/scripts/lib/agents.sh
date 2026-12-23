@@ -696,9 +696,10 @@ hermes_apply_tool_restrictions() {
     && "$cli_bin" config set platform_toolsets.cli "[${allowed}]" >/dev/null 2>&1; then
     ok "Hermes tools restricted to: ${allowed//,/, } (widen with HARNESS_HERMES_TOOLSETS=all or 'hermes tools')"
   else
+    local manual="  hermes config set platform_toolsets.cli '[${allowed}]'"
+    [[ -z "$disabled" ]] || manual+=$'\n'"  hermes config set agent.disabled_toolsets '[${disabled}]'"
     error "Could not restrict Hermes tools. Set them manually, or opt out with HARNESS_HERMES_TOOLSETS=all:
-  hermes config set platform_toolsets.cli '[${allowed}]'${disabled:+
-  hermes config set agent.disabled_toolsets '[${disabled}]'}"
+${manual}"
   fi
 }
 
