@@ -51,6 +51,28 @@ test("re-enable keeps the key and port unless a new port is given", (t) => {
   assert.equal(fs.readFileSync(file, "utf8").split("\n").filter((line) => line.startsWith("# BEGIN")).length, 1);
 });
 
+test("--bind sets the address, is not kept on re-enable, and status reports it", (t) => {
+  const {file, run} = fixture(t);
+  const result = run("enable", "--bind", "0.0.0.0");
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {enabled: true, host: "0.0.0.0", port: 8642});
+  assert.equal(settings(file).API_SERVER_HOST, "0.0.0.0");
+  const key = settings(file).API_SERVER_KEY;
+  assert.equal(run("enable").status, 0);
+  assert.equal(settings(file).API_SERVER_HOST, "127.0.0.1");
+  assert.equal(settings(file).API_SERVER_KEY, key);
+});
+
+test("an invalid bind address is rejected and a hand-edited host is not enabled", (t) => {
+  const {file, run} = fixture(t);
+  for (const bind of ["localhost", "::", "1.2.3", "0.0.0.0/0", "224.0.0.1", "255.255.255.255", "0.1.2.3"])
+    assert.equal(run("enable", "--bind", bind).status, 2, bind);
+  assert.equal(fs.existsSync(file), false);
+  run("enable");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("API_SERVER_HOST=127.0.0.1", "API_SERVER_HOST=example.com"));
+  assert.equal(run("enabled").status, 1);
+});
+
 test("disable removes only the managed block", (t) => {
   const {file, run} = fixture(t, "A=1\n# note\n");
   run("enable");

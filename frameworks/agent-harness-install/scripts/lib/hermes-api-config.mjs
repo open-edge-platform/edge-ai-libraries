@@ -5,7 +5,8 @@
 // Owns the installer-managed Hermes API server block in $HERMES_HOME/.env.
 // Runs on the host and, copied into the image, inside the OpenShell sandbox.
 //
-//   enable [--port N]   write the block (loopback only, generated key reused on re-run)
+//   enable [--port N] [--bind IPv4]   write the block (default bind 127.0.0.1; the bind is not kept on re-run;
+//                       generated key reused on re-run)
 //   disable             remove the block
 //   status              print {"enabled","host","port"} as JSON (never the key)
 //   enabled             exit 0 when enabled, 1 when not, 2 on error
@@ -15,11 +16,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 
 const BEGIN = "# BEGIN agent-harness-install hermes-api -- do not edit between markers";
 const END = "# END agent-harness-install hermes-api";
-const HOST = "127.0.0.1";
+const LOOPBACK = "127.0.0.1";
 const DEFAULT_PORT = 8642;
 const hermesHome = process.env.HERMES_HOME || path.join(process.env.HOME ?? "", ".hermes");
 const envFile = path.join(hermesHome, ".env");
@@ -29,6 +31,13 @@ class Fail extends Error {}
 
 function validPort(value) {
   return /^[1-9][0-9]{0,4}$/.test(String(value)) && Number(value) <= 65535;
+}
+
+// IPv4 unicast only (or 0.0.0.0): multicast, broadcast and other 0.x.x.x addresses cannot be bound.
+function validBind(value) {
+  if (!net.isIPv4(value)) return false;
+  const first = Number(value.split(".")[0]);
+  return value === "0.0.0.0" ? true : first !== 0 && first < 224;
 }
 
 function readEnv() {
@@ -67,9 +76,10 @@ function current() {
   }
   const key = /^[0-9a-f]{64}$/.test(values.API_SERVER_KEY ?? "") ? values.API_SERVER_KEY : undefined;
   const port = validPort(values.API_SERVER_PORT) ? Number(values.API_SERVER_PORT) : undefined;
-  const enabled = values.API_SERVER_ENABLED === "true" && values.API_SERVER_HOST === HOST &&
+  const host = validBind(values.API_SERVER_HOST ?? "") ? values.API_SERVER_HOST : undefined;
+  const enabled = values.API_SERVER_ENABLED === "true" && host !== undefined &&
     key !== undefined && port !== undefined;
-  return {text, rest, enabled, key, port};
+  return {text, rest, enabled, host, key, port};
 }
 
 function writeEnv(text, before) {
@@ -99,8 +109,8 @@ function compose(rest, block) {
 }
 
 function status() {
-  const {enabled, port} = current();
-  return {enabled, host: HOST, port: enabled ? port : null};
+  const {enabled, host, port} = current();
+  return {enabled, host: enabled ? host : LOOPBACK, port: enabled ? port : null};
 }
 
 function options(args) {
@@ -108,11 +118,14 @@ function options(args) {
   for (let i = 0; i < args.length; i += 2) {
     const name = args[i];
     const value = args[i + 1];
-    if ((name !== "--port" && name !== "--wait") || value === undefined)
+    if ((name !== "--port" && name !== "--wait" && name !== "--bind") || value === undefined)
       throw new Fail(`unknown or incomplete option: ${name}`);
     if (name === "--port") {
       if (!validPort(value)) throw new Fail(`invalid port: ${value}`);
       out.port = Number(value);
+    } else if (name === "--bind") {
+      if (!validBind(value)) throw new Fail(`invalid bind address: ${value} (expected a unicast IPv4 address or 0.0.0.0)`);
+      out.bind = value;
     } else {
       if (!/^[0-9]{1,4}$/.test(value)) throw new Fail(`invalid wait: ${value}`);
       out.wait = Number(value);
@@ -126,7 +139,7 @@ function enable(opts) {
   const port = opts.port ?? state.port ?? DEFAULT_PORT;
   const key = state.key ?? crypto.randomBytes(32).toString("hex");
   writeEnv(compose(state.rest, [
-    BEGIN, "API_SERVER_ENABLED=true", `API_SERVER_HOST=${HOST}`, `API_SERVER_PORT=${port}`,
+    BEGIN, "API_SERVER_ENABLED=true", `API_SERVER_HOST=${opts.bind ?? LOOPBACK}`, `API_SERVER_PORT=${port}`,
     `API_SERVER_KEY=${key}`, END
   ]), state.text);
   console.log(JSON.stringify(status()));
@@ -155,7 +168,7 @@ function get(url, headers = {}) {
 async function probe(opts) {
   const state = current();
   if (!state.enabled) throw new Fail("the Hermes API server is not enabled");
-  const base = `http://${HOST}:${state.port}`;
+  const base = `http://${state.host === "0.0.0.0" ? LOOPBACK : state.host}:${state.port}`;
   const deadline = Date.now() + (opts.wait ?? 0) * 1000;
   let last = "";
   for (;;) {

@@ -4,8 +4,9 @@
 #
 # './install.sh hermes-api <enable|disable|status|key|forward>': turns the Hermes
 # OpenAI-compatible API server (served by the Hermes gateway) on or off, on the
-# host or inside the OpenShell sandbox. The server stays on loopback and is
-# protected by a generated key kept in Hermes's .env (0600).
+# host or inside the OpenShell sandbox. It is protected by a generated key kept in
+# Hermes's .env (0600) and listens on loopback unless 'enable --bind <addr>' is
+# given (host runtime only).
 #
 # Sourced by install.sh; relies on colors.sh, agents.sh, openshell.sh and
 # install.sh helpers (usage, ensure_node_on_path).
@@ -14,6 +15,7 @@ HERMES_API_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermes-api-conf
 HERMES_API_SANDBOX_SCRIPT=/opt/harness/hermes-api-config.mjs
 HERMES_API_SANDBOX_HOME=/home/node/.hermes
 HARNESS_HERMES_API_PORT="${HARNESS_HERMES_API_PORT:-}"
+HARNESS_HERMES_API_BIND="${HARNESS_HERMES_API_BIND:-}"
 HARNESS_HERMES_API_LOCAL_PORT="${HARNESS_HERMES_API_LOCAL_PORT:-18642}"
 
 hermes_api_validate_port() {
@@ -22,8 +24,9 @@ hermes_api_validate_port() {
     || error "${label} must be a port between 1 and 65535 (got '${value}')."
 }
 
-hermes_api_port_args() {
+hermes_api_enable_args() {
   [[ -z "$HARNESS_HERMES_API_PORT" ]] || printf '%s\n' --port "$HARNESS_HERMES_API_PORT"
+  [[ -z "$HARNESS_HERMES_API_BIND" ]] || printf '%s\n' --bind "$HARNESS_HERMES_API_BIND"
 }
 
 # A freshly restarted sandbox can be Ready before it accepts exec, so retry the whole probe.
@@ -61,23 +64,32 @@ hermes_api_print_key_location() {
 }
 
 hermes_api_print_access() {
-  local port="$1" location
+  local port="$1" host="${2:-127.0.0.1}" location
   location="$(hermes_api_key_location)"
   printf '\n'
-  info "Endpoint:  http://127.0.0.1:${port}/v1  (model name 'hermes-agent'; GET /health is unauthenticated)"
+  if [[ "$host" == 127.0.0.1 ]]; then
+    info "Endpoint:  http://127.0.0.1:${port}/v1  (model name 'hermes-agent'; GET /health is unauthenticated)"
+  else
+    info "Endpoint:  http://${host}:${port}/v1  (model name 'hermes-agent'; GET /health is unauthenticated)"
+  fi
   info "API key:   stored in ${location}; print it with './install.sh hermes-api key --show' (add --runtime openshell for the sandbox)."
-  info "The API gives full Hermes tool access: it stays on loopback. Use an SSH tunnel for remote clients."
+  if [[ "$host" == 127.0.0.1 ]]; then
+    info "The API gives full Hermes tool access: it stays on loopback. Use an SSH tunnel for remote clients."
+  else
+    warn "Bound to ${host}: any machine that can reach port ${port} and holds the key gets full Hermes tool access over plain HTTP."
+    warn "Restrict the port with a firewall and prefer an SSH tunnel; re-run 'hermes-api enable' without --bind to return to loopback."
+  fi
 }
 
 hermes_api_enable_host() {
   local port
-  local -a port_args
+  local -a enable_args
   command_exists hermes || error "The hermes CLI is not on PATH. Install it first: ./install.sh --harness hermes"
   if [[ -z "$(hermes_model_setting base_url 2>/dev/null || true)" ]]; then
     warn "Hermes has no custom model endpoint configured; run './install.sh onboard --harness hermes' so the API serves the local model."
   fi
-  mapfile -t port_args < <(hermes_api_port_args)
-  hermes_api_config enable "${port_args[@]}" >/dev/null \
+  mapfile -t enable_args < <(hermes_api_enable_args)
+  hermes_api_config enable "${enable_args[@]}" >/dev/null \
     || error "Could not write the API server settings."
   port="$(hermes_api_config port)" || error "Could not read back the API server port."
   : > "$(hermes_gateway_marker)" || error "Could not record the gateway for uninstall."
@@ -92,8 +104,8 @@ hermes_api_enable_host() {
   hermes_api_config probe --wait 60 \
     || error "The API server did not become ready. Check 'hermes gateway status' and ${HERMES_HOME:-$HOME/.hermes}/logs."
   ok "Hermes API server enabled."
-  hermes_api_print_access "$port"
-  info "To keep the gateway running after you log out: sudo loginctl enable-linger \"\$USER\" (the installer never runs sudo)."
+  hermes_api_print_access "$port" "${HARNESS_HERMES_API_BIND:-127.0.0.1}"
+  info "'hermes gateway install' tries to enable linger so the gateway survives logout; if 'loginctl show-user \"\$USER\" -p Linger' says no, run: sudo loginctl enable-linger \"\$USER\" (the installer never runs sudo)."
 }
 
 hermes_api_disable_host() {
@@ -126,10 +138,12 @@ hermes_api_prepare_openshell() {
 
 hermes_api_enable_openshell() {
   local port
-  local -a port_args
+  local -a enable_args
+  [[ -z "$HARNESS_HERMES_API_BIND" ]] \
+    || error "--bind is not supported with --runtime openshell; reach the sandbox with 'hermes-api forward'."
   hermes_api_prepare_openshell
-  mapfile -t port_args < <(hermes_api_port_args)
-  hermes_api_config enable "${port_args[@]}" >/dev/null \
+  mapfile -t enable_args < <(hermes_api_enable_args)
+  hermes_api_config enable "${enable_args[@]}" >/dev/null \
     || error "Could not write the API server settings in the sandbox."
   port="$(hermes_api_config port)" || error "Could not read back the API server port."
   warn "Restarting sandbox ${OPENSHELL_NAME}; open Hermes sessions in it will end."
@@ -167,6 +181,9 @@ hermes_api_status() {
   state="$(hermes_api_config status)" || error "Could not read the API server settings."
   printf '%s\n' "$state"
   if [[ "$state" == *'"enabled":true'* ]]; then
+    if [[ "$state" != *'"host":"127.0.0.1"'* ]]; then
+      warn "The API server is not bound to loopback: anyone who can reach the port and has the key gets full Hermes tool access."
+    fi
     hermes_api_config probe || warn "The API server is configured but not answering; the gateway may be stopped."
   fi
 }

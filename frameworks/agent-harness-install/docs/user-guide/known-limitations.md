@@ -48,7 +48,9 @@ For sandbox setup, architecture and lifecycle guidance, see
   PTY access; back up needed data first.
 - The Hermes API server (`./install.sh hermes-api enable`) is the only supported
   way to start the gateway, and no messaging platform is configured. Its key
-  grants full Hermes tool access, so the server stays on loopback.
+  grants full Hermes tool access, so the server stays on loopback unless you
+  opt in with `enable --bind <addr>` (host only; see the Hermes API server section
+  of the getting-started guide for the risks).
   - Host: the gateway runs as a systemd user service, so `enable` needs a user
     systemd session (not available over a plain SSH login without D-Bus, in
     containers, or in WSL without systemd). Without `enable-linger` the service

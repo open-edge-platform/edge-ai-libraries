@@ -106,8 +106,10 @@ usage() {
 
   Hermes API server options (./install.sh hermes-api ...; add --runtime openshell for the sandbox):
     --api-port <port>                  enable only; API server port (default: 8642, or the port already configured)
+    --bind <addr>                      enable only, host runtime; IPv4 address to listen on (default: 127.0.0.1, not kept on re-run).
+                                       Anything else exposes full Hermes tool access over plain HTTP to the network: see the user guide.
     --forward-port <port>              forward only; local port on 127.0.0.1 (default: 18642)
-    enable writes a generated key and 127.0.0.1-only settings to Hermes's .env and (re)starts the gateway (host: systemd
+    enable writes a generated key and settings (127.0.0.1 unless --bind is given) to Hermes's .env and (re)starts the gateway (host: systemd
     user service via 'hermes gateway install'; sandbox: the sandbox is restarted and supervises the gateway). status shows
     the state, key shows where the API key is stored (key --show prints it), forward exposes the sandbox API server on the host
     until Ctrl-C.
@@ -115,7 +117,7 @@ usage() {
 
   Environment:
     HARNESS_AGENT               openclaw | deepagents-code | hermes (default: openclaw)
-    HARNESS_HERMES_API_PORT, HARNESS_HERMES_API_LOCAL_PORT  Same as --api-port / --forward-port
+    HARNESS_HERMES_API_PORT, HARNESS_HERMES_API_LOCAL_PORT, HARNESS_HERMES_API_BIND  Same as --api-port / --forward-port / --bind
     HARNESS_RUNTIME             host (default) | openshell
     HARNESS_OPENSHELL_GATEWAY   OpenShell gateway name (default: openshell); profile records it
     HERMES_INSTALL_URL            Custom Hermes installer URL (default: scripts/install.sh at a pinned hermes-agent commit, checksum built in)
@@ -515,6 +517,9 @@ main() {
       --api-port)
         [[ -n "${2:-}" ]] || { usage; error "--api-port requires a port number."; }
         HARNESS_HERMES_API_PORT="$2"; shift ;;
+      --bind)
+        [[ -n "${2:-}" ]] || { usage; error "--bind requires an IPv4 address."; }
+        HARNESS_HERMES_API_BIND="$2"; shift ;;
       --forward-port)
         [[ -n "${2:-}" ]] || { usage; error "--forward-port requires a port number."; }
         HARNESS_HERMES_API_LOCAL_PORT="$2"; shift ;;

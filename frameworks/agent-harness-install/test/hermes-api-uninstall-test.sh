@@ -123,6 +123,21 @@ if (ACTIVE_STATE=active RESTART_FAILS=1 hermes_api_disable_host) >/dev/null 2>&1
 fi
 echo "hermes_api_disable_host: all cases passed"
 
+# enable passes --bind only when asked, and refuses it for the sandbox before touching anything.
+fixture bind-default no
+hermes_api_enable_host >/dev/null 2>&1
+! grep -q -- '--bind' "$CALLS" || fail "enable: passed --bind without being asked"
+fixture bind-given no
+HARNESS_HERMES_API_BIND=0.0.0.0 hermes_api_enable_host >"$ROOT/bind.out" 2>&1
+grep -q 'hermes-api-config.mjs enable --bind 0.0.0.0$' "$CALLS" || fail "enable: --bind was not passed to the helper"
+grep -q 'Bound to 0.0.0.0' "$ROOT/bind.out" || fail "enable --bind: no exposure warning"
+fixture bind-openshell no
+if (HARNESS_HERMES_API_BIND=0.0.0.0 hermes_api_enable_openshell) >"$ROOT/bind.out" 2>&1; then
+  fail "enable --bind: accepted for the sandbox"
+fi
+grep -q 'not supported with --runtime openshell' "$ROOT/bind.out" || fail "enable --bind: wrong sandbox error"
+echo "hermes_api enable --bind: all cases passed"
+
 # 'key' reads the secret only with --show; run_hermes_api_command needs these install.sh helpers.
 ensure_node_on_path() { :; }
 usage() { :; }
@@ -136,3 +151,14 @@ if (run_hermes_api_command key --bogus) >/dev/null 2>&1; then
   fail "key: an unknown option was accepted"
 fi
 echo "hermes_api key: all cases passed"
+
+# status warns about a non-loopback bind only.
+for host in 127.0.0.1 0.0.0.0; do
+  out="$( hermes_api_config() { [[ "$1" != status ]] || echo "{\"enabled\":true,\"host\":\"$host\",\"port\":8642}"; }; hermes_api_status 2>&1 )"
+  if [[ "$host" == 127.0.0.1 ]]; then
+    [[ "$out" != *"not bound to loopback"* ]] || fail "status: warned about a loopback bind"
+  else
+    [[ "$out" == *"not bound to loopback"* ]] || fail "status: no warning for a $host bind"
+  fi
+done
+echo "hermes_api status warning: all cases passed"
