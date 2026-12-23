@@ -150,6 +150,53 @@ class AudioPipelineManagerTests(unittest.TestCase):
 
         self.assertEqual(manager.list_pipelines(), [])
 
+    def test_loads_chatbot_definition(self) -> None:
+        self.write_pipeline(
+            "chatbot.yaml",
+            {
+                "name": "Chatbot",
+                "type": "audio",
+                "operation": "chatbot",
+                "thumbnail": "images/audio.png",
+                "required_models": ["Qwen3-0.6B-int4-ov"],
+                "variants": [
+                    {"name": "GPU", "device": "GPU"},
+                    {"name": "CPU", "device": "CPU"},
+                ],
+                "defaults": {
+                    "model": "Qwen/Qwen3-0.6B",
+                    "system_prompt": "Be concise.",
+                    "temperature": 0.5,
+                    "max_tokens": 256,
+                },
+            },
+        )
+
+        pipeline = AudioPipelineManager(self.pipeline_dir).list_pipelines()[0]
+
+        self.assertIs(pipeline.operation, InternalAudioPipelineOperation.CHATBOT)
+        self.assertEqual(pipeline.variants[0].device, "GPU")
+        self.assertEqual(pipeline.defaults.model, "Qwen/Qwen3-0.6B")
+        self.assertEqual(pipeline.defaults.temperature, 0.5)
+        self.assertEqual(pipeline.defaults.top_p, 0.9)
+        self.assertEqual(pipeline.defaults.max_tokens, 256)
+
+    def test_rejects_invalid_chatbot_temperature(self) -> None:
+        self.write_pipeline(
+            "chatbot.yaml",
+            {
+                "name": "Chatbot",
+                "type": "audio",
+                "operation": "chatbot",
+                "required_models": ["Qwen3-0.6B-int4-ov"],
+                "variants": [{"name": "GPU", "device": "GPU"}],
+                "defaults": {"model": "Qwen/Qwen3-0.6B", "temperature": 3},
+            },
+        )
+
+        with self.assertRaisesRegex(ValueError, "temperature"):
+            AudioPipelineManager(self.pipeline_dir)
+
     def test_ignores_vision_and_time_series_definitions(self) -> None:
         self.write_pipeline("detection.yaml", {"name": "Detection", "variants": []})
         self.write_pipeline("anomaly.yaml", {"name": "Anomaly", "type": "time_series"})

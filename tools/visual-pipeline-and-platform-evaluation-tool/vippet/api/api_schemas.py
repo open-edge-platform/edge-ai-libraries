@@ -168,6 +168,11 @@ class AudioPipelineDefaultsResponse(BaseModel):
     - `language` - Optional transcription language code
     - `text` - Optional default text for speech synthesis
     - `voice` - Optional default synthesis voice
+    - `model` - Optional default chatbot model name
+    - `system_prompt` - Optional default chatbot system prompt
+    - `temperature` - Optional default chatbot sampling temperature
+    - `top_p` - Optional default chatbot nucleus sampling probability
+    - `max_tokens` - Optional default chatbot response length limit
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -184,6 +189,19 @@ class AudioPipelineDefaultsResponse(BaseModel):
     )
     voice: str | None = Field(
         default=None, description="Default speech synthesis voice."
+    )
+    model: str | None = Field(default=None, description="Default chatbot model name.")
+    system_prompt: str | None = Field(
+        default=None, description="Default chatbot system prompt."
+    )
+    temperature: float | None = Field(
+        default=None, description="Default chatbot sampling temperature."
+    )
+    top_p: float | None = Field(
+        default=None, description="Default chatbot nucleus sampling probability."
+    )
+    max_tokens: int | None = Field(
+        default=None, description="Default chatbot response length limit."
     )
 
 
@@ -213,12 +231,12 @@ class AudioPipelineResponse(BaseModel):
     - `name` - Human-readable pipeline name
     - `description` - Description of the speech conversion operation
     - `type` - Pipeline type, always `audio`
-    - `operation` - `speech_to_text` or `text_to_speech`
+    - `operation` - `speech_to_text`, `text_to_speech` or `chatbot`
     - `tags` - Tags used to categorize the pipeline
     - `thumbnail` - Optional Base64-encoded pipeline thumbnail
     - `required_models` - Names of models required by the pipeline
     - `variants` - Available device-specific execution variants
-    - `defaults` - Default recording, language, text, and voice inputs
+    - `defaults` - Default inputs (recording, text, voice or chatbot settings)
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -229,8 +247,8 @@ class AudioPipelineResponse(BaseModel):
         description="Description of the speech conversion operation."
     )
     type: Literal["audio"] = Field(description="Pipeline category, always audio.")
-    operation: Literal["speech_to_text", "text_to_speech"] = Field(
-        description="Speech conversion operation."
+    operation: Literal["speech_to_text", "text_to_speech", "chatbot"] = Field(
+        description="Conversational AI operation."
     )
     tags: list[str] = Field(description="Tags used to categorize the pipeline.")
     thumbnail: str | None = Field(
@@ -360,6 +378,128 @@ class AudioPipelineRunRequest(BaseModel):
     voice: SpeechVoice = Field(
         description="Supported voice selected for speech synthesis."
     )
+
+
+ChatDevice = Literal["CPU", "GPU", "NPU"]
+
+
+class ChatModelResponse(BaseModel):
+    """
+    **OpenVINO LLM found under the models directory and servable by OVMS.**
+
+    ## Attributes
+    - `id` - Model directory relative to the models directory, used to select it
+    - `name` - Model name derived from the directory layout
+    - `precision` - Weight precision (for example `INT4`) or null when unknown
+    - `source` - Where the model came from: `model-download` (exported or pulled
+      for OVMS by the Model Download service), `huggingface` (Hugging Face hub
+      snapshot downloaded by the Model Download service) or `other`
+    """
+
+    id: str = Field(description="Model directory relative to the models directory.")
+    name: str = Field(description="Model name derived from the directory layout.")
+    precision: str | None = Field(default=None, description="Weight precision.")
+    source: Literal["model-download", "huggingface", "other"] = Field(
+        description="Where the model files came from."
+    )
+
+
+class ChatServableState(str, Enum):
+    """
+    **State of an LLM servable in OpenVINO Model Server.**
+
+    ## Values
+    - `NOT_LOADED` - The model is not configured in OVMS
+    - `LOADING` - OVMS is loading the model on the device
+    - `AVAILABLE` - The model accepts chat requests
+    - `FAILED` - OVMS failed to load the model
+    - `UNAVAILABLE` - OVMS is not reachable
+    """
+
+    NOT_LOADED = "NOT_LOADED"
+    LOADING = "LOADING"
+    AVAILABLE = "AVAILABLE"
+    FAILED = "FAILED"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class ChatServableRequest(BaseModel):
+    """
+    **Model and device to serve in OpenVINO Model Server.**
+
+    ## Attributes
+    - `model_id` - `id` of a model returned by `GET /chat/models`
+    - `device` - Inference device: CPU, GPU or NPU
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=1024, description="Model id.")
+    device: ChatDevice = Field(description="Inference device.")
+
+
+class ChatServableStatusResponse(BaseModel):
+    """
+    **Status of the OVMS servable for a model and device.**
+
+    ## Attributes
+    - `model_id` - Model id
+    - `device` - Inference device
+    - `servable` - Servable name used in OVMS
+    - `state` - Servable state
+    - `error` - Error reported by OVMS, when any
+    """
+
+    model_id: str = Field(description="Model id.")
+    device: ChatDevice = Field(description="Inference device.")
+    servable: str = Field(description="Servable name used in OVMS.")
+    state: ChatServableState = Field(description="Servable state.")
+    error: str | None = Field(default=None, description="Error reported by OVMS.")
+
+
+class ChatMessage(BaseModel):
+    """
+    **Single chat message.**
+
+    ## Attributes
+    - `role` - `system`, `user` or `assistant`
+    - `content` - Message text, up to 32000 characters
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["system", "user", "assistant"] = Field(description="Author role.")
+    content: str = Field(max_length=32000, description="Message text.")
+
+
+class ChatCompletionRequest(BaseModel):
+    """
+    **Chat completion request served by OpenVINO Model Server.**
+
+    The response is an OpenAI-compatible `text/event-stream` of
+    `chat.completion.chunk` objects, ending with a usage chunk and `[DONE]`.
+
+    ## Attributes
+    - `model_id` - `id` of a model returned by `GET /chat/models`
+    - `device` - Inference device the model was loaded on
+    - `messages` - Conversation, oldest first
+    - `temperature` - Sampling temperature, 0 to 2
+    - `top_p` - Nucleus sampling probability, above 0 up to 1
+    - `max_tokens` - Maximum number of generated tokens, 1 to 8192
+    - `enable_thinking` - Let reasoning models (for example Qwen3) think first
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=1024, description="Model id.")
+    device: ChatDevice = Field(description="Inference device.")
+    messages: list[ChatMessage] = Field(
+        min_length=1, max_length=200, description="Conversation, oldest first."
+    )
+    temperature: float = Field(default=0.7, ge=0, le=2)
+    top_p: float = Field(default=0.9, gt=0, le=1)
+    max_tokens: int = Field(default=512, ge=1, le=8192)
+    enable_thinking: bool = Field(default=False)
 
 
 class BenchmarkTestCaseRunStatus(str, Enum):
