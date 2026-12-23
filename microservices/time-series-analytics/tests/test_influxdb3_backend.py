@@ -179,7 +179,8 @@ class InfluxDB3BackendTests(unittest.TestCase):
                             "mqtt_broker_port": 8883,
                             "mqtt_topic": "factory/temperature/alerts",
                             "tls_ca": "/run/secrets/ca_certificate.pem",
-                        }
+                        },
+                        "opcua": {"url": "opc.tcp://opcua-server:4840"},
                     },
                 },
                 sample_app="wind-turbine-anomaly-detection",
@@ -197,7 +198,11 @@ class InfluxDB3BackendTests(unittest.TestCase):
         trigger_arguments = create_call.kwargs["json"]["trigger_arguments"]
         self.assertEqual(
             trigger_arguments["mqtt_url"],
-            "http://ia-time-series-analytics-microservice:5000/mqtt_alerts",
+            "http://localhost:5000/mqtt_alerts",
+        )
+        self.assertEqual(
+            trigger_arguments["opcua_url"],
+            "http://localhost:5000/opcua_alerts",
         )
         self.assertNotIn("mqtt_tls_ca", trigger_arguments)
         self.assertNotIn("mqtt_broker_host", trigger_arguments)

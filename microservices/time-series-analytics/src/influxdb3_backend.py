@@ -178,13 +178,13 @@ class InfluxDB3Backend:
         if mqtt_config:
             trigger_arguments["mqtt_url"] = os.getenv(
                 "INFLUXDB3_MQTT_ALERT_URL",
-                "http://ia-time-series-analytics-microservice:5000/mqtt_alerts",
+                "http://localhost:5000/mqtt_alerts",
             )
         opcua_config = (config.get("alerts") or {}).get("opcua") or {}
         if opcua_config:
             trigger_arguments["opcua_url"] = os.getenv(
                 "INFLUXDB3_OPCUA_ALERT_URL",
-                "http://ia-time-series-analytics-microservice:5000/opcua_alerts",
+                "http://localhost:5000/opcua_alerts",
             )
 
         if os.getenv("ENABLE_BENCHMARKING", "false").lower() == "true":
