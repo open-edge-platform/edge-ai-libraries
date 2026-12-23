@@ -155,9 +155,18 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
     pinCommit = existingRef.object?.sha;
     if (typeof pinCommit !== "string" || !/^[a-f0-9]{40}$/.test(pinCommit))
       throw Error("Upgrade branch already exists without an open PR; manual review required");
-    const comparison = await requestFork("GET", `/repos/${forkRepository}/compare/${branchBase}...${pinCommit}?per_page=100`);
+    let comparisonBase = branchBase;
+    if (existing.length) {
+      const commit = await requestFork("GET", `/repos/${forkRepository}/git/commits/${pinCommit}`);
+      if (!Array.isArray(commit?.parents) || commit.parents.length !== 1 ||
+          !/^[a-f0-9]{40}$/.test(commit.parents[0]?.sha ?? ""))
+        throw Error("Existing upgrade commit must have exactly one valid parent; manual review required");
+      comparisonBase = commit.parents[0].sha;
+      await resolveValidatedMain(repository, comparisonBase, request);
+    }
+    const comparison = await requestFork("GET", `/repos/${forkRepository}/compare/${comparisonBase}...${pinCommit}?per_page=100`);
     const change = comparison.files?.[0];
-    if (comparison.status !== "ahead" || comparison.merge_base_commit?.sha !== branchBase ||
+    if (comparison.status !== "ahead" || comparison.merge_base_commit?.sha !== comparisonBase ||
         comparison.total_commits !== 1 || comparison.files?.length !== 1 || change.filename !== file ||
         change.status !== "modified" || change.sha !== updatedBlob)
       throw Error("Upgrade branch already exists without an open PR; manual review required");
@@ -192,8 +201,8 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
   const currentRef = await requestFork("GET", `/repos/${forkRepository}/git/ref/heads/${branch}`);
   if (currentRef?.object?.sha !== pinCommit)
     throw Error("Upgrade branch changed after validation; manual review required");
-  const verifyPull = async pull => {
-    if (!pull?.html_url || pull.head?.sha !== pinCommit || (testMode && pull.draft !== true))
+  const verifyPull = async (pull, requireDraft = false) => {
+    if (!pull?.html_url || pull.head?.sha !== pinCommit || ((testMode || requireDraft) && pull.draft !== true))
       throw Error("Pull request head differs from the validated pin commit; manual review required");
     const ref = await requestFork("GET", `/repos/${forkRepository}/git/ref/heads/${branch}`);
     if (ref?.object?.sha !== pinCommit)
@@ -203,10 +212,11 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
   if (existing.length) return {existing: true, url: await verifyPull(existing[0])};
   const body = [
     `Updates the OpenShell version and installer SHA-256 to ${version}.`, "",
-    `- Validated AHI commit: ${baseCommit}`,
+    testMode ? `- Workflow base commit: ${baseCommit}` : `- Validated AHI commit: ${baseCommit}`,
     ...(testMode ? [`- Publisher candidate commit: ${candidateCommit}`] : []),
     `- Upgrade branch repository: ${forkRepository}`,
     `- Upgrade branch base: ${branchBase}`,
+    `- Validated pin commit: ${pinCommit}`,
     `- OpenShell release commit: ${releaseCommit}`,
     `- Installer SHA-256: ${checksum}`,
     ...(testMode ? ["", "This is a draft publication test only. Do not merge this PR."] : [
@@ -216,19 +226,30 @@ export async function publishOpenShellUpgrade(input, request, requestFork = requ
       "GitHub Actions PR checks and repository review requirements still apply."
     ])
   ].join("\n");
+  const pendingBody = "Publication is pending verification. Do not mark this draft ready until its pin commit and acceptance evidence have been verified.";
   let pr;
+  let reconciled = false;
   try {
     pr = await request("POST", `${repo}/pulls`, {
       title: testMode ? `[test] OpenShell publication check ${runId}` : `chore(agent-harness): upgrade OpenShell to ${version}`,
-      head: `${forkOwner}:${branch}`, base: "main", body, ...(testMode ? {draft: true} : {})
+      head: `${forkOwner}:${branch}`, base: "main", body: testMode ? body : pendingBody, draft: true
     });
   } catch (error) {
     const matching = await request("GET", `${repo}/pulls?${query}`);
-    if (Array.isArray(matching) && matching.length === 1)
-      return {existing: true, url: await verifyPull(matching[0])};
-    throw error;
+    if (!Array.isArray(matching) || matching.length !== 1) throw error;
+    pr = matching[0];
+    reconciled = true;
   }
-  return {existing: false, url: await verifyPull(pr)};
+  let url = await verifyPull(pr, true);
+  if (!testMode) {
+    if (!Number.isSafeInteger(pr.number) || pr.number <= 0)
+      throw Error("Pull request number missing; manual review required");
+    const updatedPull = await request("PATCH", `${repo}/pulls/${pr.number}`, {body});
+    if (updatedPull?.body !== body)
+      throw Error("Pull request evidence update not confirmed; manual review required");
+    url = await verifyPull(updatedPull, true);
+  }
+  return {existing: reconciled, url};
 }
 
 export function createUpgradeBranchRequest(repository, branchToken, upstreamRequest, request = githubRequest) {

@@ -454,8 +454,15 @@ If PR creation fails, a later run can reuse an orphan branch only when its base
 and single pin-only commit match the newly validated candidate exactly; other
 orphan branches require manual review. Existing PRs and ambiguous PR creation
 responses are accepted only after the pin commit and current branch head are
-verified. Restrict writes to the automation branch with repository rules to
-prevent its head from changing after these checks.
+verified. For an existing PR, its pin commit must have one parent, that parent
+must still be fresh relative to `main`, and the commit must contain only the
+expected pin change. A new production PR starts as a draft without acceptance
+claims. After checking its head and branch, the publisher adds evidence tied
+to the exact pin commit and checks both again; it does not mark the PR ready.
+If evidence publication fails, the draft requires manual review. A maintainer
+must verify the current head and evidence before marking the PR ready. Restrict
+writes to the automation branch with repository rules to prevent its head
+from changing after these checks.
 Upgrade publication creates an `automation/openshell-<version>` branch in the
 upstream repository using the existing `SIV_USER_TOKEN_GH` Actions secret.
 The SIV token is supplied only to the publication step. The publisher uses it
