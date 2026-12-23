@@ -189,6 +189,73 @@ auto-detection and returns tool calls as plain text. Passing `--tool_parser`
 through `HARNESS_OVMS_EXTRA_ARGS` is rejected: OVMS does not accept it when
 started from `--config_path`, and the container would crash-loop.
 
+## Hermes API server
+
+Hermes can serve an OpenAI-compatible API for editors and other clients. The
+server runs inside the Hermes gateway, listens on `127.0.0.1` by default, and
+requires a generated API key.
+
+| Command | Purpose |
+| --- | --- |
+| `./install.sh hermes-api enable [--api-port <port>] [--bind <addr>]` | Turn the server on (default port `8642`, default address `127.0.0.1`). `--bind` is host-only; see [Listening on another address](#listening-on-another-address). |
+| `./install.sh hermes-api status` | Show the settings and check that the server answers. |
+| `./install.sh hermes-api key` | Show where the API key is stored. Add `--show` to print it. |
+| `./install.sh hermes-api disable` | Turn the server off. |
+| `./install.sh hermes-api forward --runtime openshell [--forward-port <port>]` | Forward the sandbox server to the host (default `127.0.0.1:18642`) until Ctrl-C. |
+
+Add `--runtime openshell` to any command to act on the sandbox instead of the host.
+
+### Host
+
+`enable` writes the `API_SERVER_*` settings to `~/.hermes/.env` (mode `0600`)
+between installer markers, installs the Hermes gateway as a systemd user service
+if it is missing, restarts it, and waits until an authenticated `/v1/models`
+request succeeds. Running it again keeps the existing key. It stops without
+changes if `API_SERVER_*` settings already exist outside the installer block.
+
+A user service stops when you log out unless systemd "linger" is on for your
+account. `hermes gateway install` tries to turn it on (and `disable` leaves it on).
+If `loginctl show-user "$USER" -p Linger` still says `no`, run
+`sudo loginctl enable-linger "$USER"`; the installer never runs `sudo`.
+
+### OpenShell sandbox
+
+`enable` writes the same settings inside the sandbox and restarts it. The
+sandbox's startup script then runs the gateway only while the server is enabled.
+Sessions open in the sandbox end during the restart. Sandboxes created before this
+feature must be recreated with `./install.sh --runtime openshell --harness hermes`
+(back up any data you need first).
+
+### Connect a client
+
+| Setting | Value |
+| --- | --- |
+| Base URL | `http://127.0.0.1:<port>/v1` (or `http://<bind-address>:<port>/v1` after `--bind`) |
+| Model | `hermes-agent` |
+| API key | Output of `./install.sh hermes-api key --show` |
+
+`GET /health` needs no key. The API gives full Hermes tool access, so it listens
+on loopback unless you opt in below. For another machine, prefer an SSH tunnel:
+`ssh -L 8642:127.0.0.1:8642 <user>@<host>`.
+
+### Listening on another address
+
+`./install.sh hermes-api enable --bind <ipv4>` (for example `--bind 0.0.0.0` for
+every interface, or a single LAN address) makes the server reachable from other
+machines. `--bind` is not kept: running `enable` again without it returns to
+`127.0.0.1`. It is not available with `--runtime openshell`.
+
+Warning: anyone who can reach the port and holds the key gets full Hermes tool
+access (shell commands, files, and anything else the agent can do) as your user.
+The traffic is plain HTTP, so the key and all prompts and replies are readable on
+the network, and `GET /health` answers without a key. Only use it on a network you
+trust, restrict the port with a firewall to the clients that need it, and prefer an
+SSH tunnel or a TLS reverse proxy in front. `0.0.0.0` also exposes it on every
+interface, including Wi-Fi and VPN adapters.
+
+`disable` removes the settings and restarts the gateway (host) or the sandbox, and
+leaves the systemd service installed.
+
 ## Observability
 
 `observability` turns telemetry on or off for the Inference Router and the
