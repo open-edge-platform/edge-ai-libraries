@@ -447,20 +447,39 @@ run on latest `main`, which repeats discovery and live acceptance before
 publishing. Automatic stale-acceptance retries are limited to two; after that,
 the publisher fails closed. If a relevant change races with branch creation,
 cleanup uses a Git SHA lease to delete only a branch still pointing at this
-run's own pin commit. Failed pin writes also clean up an unchanged branch.
+run's own pin commit. The publisher builds the pin commit from the validated
+base before creating the branch, and verifies the branch and PR heads against
+that commit. A failed tree or commit creation cannot leave a branch behind.
 If PR creation fails, a later run can reuse an orphan branch only when its base
 and single pin-only commit match the newly validated candidate exactly; other
-orphan branches require manual review. An ambiguous PR creation response is
-reconciled against open PRs before reporting failure.
-Upgrade publication uses a dedicated fork. Configure the repository variable
-`OPENSHELL_UPGRADE_FORK_OWNER` and the Actions secret
-`OPENSHELL_UPGRADE_FORK_TOKEN`, a token with contents write access to that fork.
-Set repository variable `OPENSHELL_UPGRADE_FORK_REPO` to the fork repository name. It defaults to `edge-ai-libraries`; a differently named fork must set this value to its repository name without the owner prefix.
+orphan branches require manual review. Existing PRs and ambiguous PR creation
+responses are accepted only after the pin commit and current branch head are
+verified. For an existing PR, its pin commit must have one parent, that parent
+must still be fresh relative to `main`, and the commit must contain only the
+expected pin change. A new production PR starts as a draft without acceptance
+claims. After checking its head and branch, the publisher adds evidence tied
+to the exact pin commit and checks both again; it does not mark the PR ready.
+If evidence publication fails, the draft requires manual review. A maintainer
+must verify the current head and evidence before marking the PR ready. Restrict
+writes to the automation branch with repository rules to prevent its head
+from changing after these checks.
+Upgrade publication creates an `automation/openshell-<version>` branch in the
+upstream repository using the existing `SIV_USER_TOKEN_GH` Actions secret.
+The SIV token is supplied only to the publication step. The publisher uses it
+for Git tree and commit creation, branch creation, and lease-based cleanup;
+branch reads use the job's `GITHUB_TOKEN`. After capturing the token, the publisher
+removes it from its environment; cleanup still passes an authentication header
+to the Git subprocess.
+The SIV credential can bypass protected upstream branch rules, so compromise
+of the publication step could affect more than the upgrade branch. These
+checks do not reduce the token's GitHub permissions. Restrict
+changes to the workflow and publisher with required review, and limit access to
+the secret and workflow dispatch. Repository rules must allow this credential
+to create the upgrade branch; the workflow never automatically merges its PR.
 The publisher uses the job's `GITHUB_TOKEN` for upstream PR creation and
 stale-validation dispatch. Upstream repository settings must allow GitHub
 Actions to create pull requests; PR workflows created by `GITHUB_TOKEN` may
-require maintainer approval. Fork writes are rejected unless GitHub reports the
-configured repository as a fork of this upstream.
+require maintainer approval.
 
 The schedule then runs without manual intervention. GitHub scheduling can be
 delayed; public-repository schedules can also be disabled after prolonged
