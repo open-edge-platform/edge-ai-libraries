@@ -694,6 +694,16 @@ openshell_restart_sandbox() {
   openshell_wait_phase Ready
 }
 
+# openshell_validate_egress_target <rule-name> <host> <port> <path> -- argument checks shared by the egress-rule helpers.
+openshell_validate_egress_target() {
+  local rule="$1" host="$2" port="$3" path="$4"
+  [[ "$rule" =~ ^[a-z][a-z0-9_]*$ ]] || error "Invalid OpenShell policy rule name."
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || error "Invalid sandbox egress port: ${port}"
+  (( port <= 65535 )) || error "Invalid sandbox egress port: ${port}"
+  [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || error "Invalid sandbox egress host."
+  [[ "$path" =~ ^/[A-Za-z0-9._~%/-]*$ ]] || error "Invalid sandbox egress path: ${path}"
+}
+
 # openshell_allow_otlp_post <rule-name> <host> <port> <path> <binary>... -- lets just
 # these binaries POST to one path on one host:port. The rule is hot-loaded;
 # replacing it first drops a host, port or path from an earlier configuration.
@@ -703,11 +713,7 @@ openshell_allow_otlp_post() {
   local rule="$1" host="$2" port="$3" path="$4" binary method spec
   shift 4
   local -a bin_args=() deny_args=()
-  [[ "$rule" =~ ^[a-z][a-z0-9_]*$ ]] || error "Invalid OpenShell policy rule name."
-  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || error "Invalid sandbox egress port: ${port}"
-  (( port <= 65535 )) || error "Invalid sandbox egress port: ${port}"
-  [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || error "Invalid sandbox egress host."
-  [[ "$path" =~ ^/[A-Za-z0-9._~%/-]*$ ]] || error "Invalid sandbox egress path: ${path}"
+  openshell_validate_egress_target "$rule" "$host" "$port" "$path"
   (( $# )) || error "No sandbox binaries given for the egress rule."
   for binary in "$@"; do
     [[ "$binary" == /* && ! "$binary" =~ [[:space:]] ]] || error "Invalid sandbox binary: ${binary}"
@@ -737,6 +743,77 @@ openshell_remove_policy_rule() {
   if grep -Eq "^[[:space:]]*${rule}:" <<<"$policy"; then
     error "Could not remove sandbox egress rule ${rule}."
   fi
+}
+
+# openshell_mcp_binaries <agent> -- the sandbox executables that talk to an MCP server (the egress rule admits only these).
+openshell_mcp_binaries() {
+  case "$1" in
+    openclaw) printf '%s\n' /usr/local/bin/node ;;
+    hermes) printf '%s\n' '/home/node/.hermes/tools/python-*/bin/python*' '/home/node/.local/share/uv/python/cpython-*/bin/python*' ;;
+    deepagents-code) printf '%s\n' /home/node/.local/bin/dcode '/home/node/.local/share/uv/tools/deepagents-code/bin/python*' \
+      '/home/node/.local/share/uv/python/cpython-*/bin/python*' ;;
+    *) error "Unsupported OpenShell agent: $1" ;;
+  esac
+}
+
+# openshell_mcp_rule_name <mcp-name> -- sandbox names are lowercase letters, digits and hyphens, so the mapping is one-to-one.
+openshell_mcp_rule_name() {
+  local name="${1//-/_}"
+  printf 'mcp_%s' "$name"
+}
+
+# openshell_mcp_url_parts <url> -- prints "<host> <port> <path>" of an MCP endpoint the sandbox can reach.
+openshell_mcp_url_parts() {
+  local url="$1" scheme host port path
+  [[ "$url" =~ ^(https?)://([^/?#@]+)(/[^?#]*)?([?#].*)?$ ]] \
+    || error "Invalid MCP URL: expected http(s)://host[:port]/path without credentials."
+  scheme="${BASH_REMATCH[1]}"
+  host="${BASH_REMATCH[2]}"
+  path="${BASH_REMATCH[3]:-/}"
+  if [[ "$host" =~ ^(.+):([0-9]+)$ ]]; then
+    # Bound the digit count first: bash arithmetic wraps silently on overflow.
+    [[ ${#BASH_REMATCH[2]} -le 8 ]] || error "Invalid sandbox egress port: ${BASH_REMATCH[2]}"
+    port="$((10#${BASH_REMATCH[2]}))"
+    host="${BASH_REMATCH[1]}"
+  elif [[ "$scheme" == https ]]; then
+    port=443
+  else
+    port=80
+  fi
+  if [[ "$host" == localhost || "$host" == 0.0.0.0 || "$host" == \[* || "$host" =~ ^127\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    error "MCP URL host ${host} cannot be reached from inside the sandbox (loopback and IPv6 literals are not supported). Use a hostname or IPv4 address, or host.openshell.internal for a server on this machine."
+  fi
+  # Tool traffic leaves the sandbox on this URL, so anything but this machine's own services needs TLS.
+  if [[ "$scheme" != https && "$host" != host.openshell.internal ]]; then
+    error "MCP URL is plain http; with --runtime openshell a server other than host.openshell.internal must use https://."
+  fi
+  openshell_validate_egress_target mcp_check "$host" "$port" "$path"
+  printf '%s %s %s\n' "$host" "$port" "$path"
+}
+
+# openshell_allow_mcp_endpoint <rule-name> <host> <port> <path> <binary>... -- lets just these binaries
+# POST and DELETE on one path of one host:port (Streamable HTTP). The endpoint keeps the
+# read-only preset, so GET (the server-to-client event stream) is also allowed on that host:port.
+# The rule is hot-loaded; replacing it first drops a host, port or path from an earlier registration.
+openshell_allow_mcp_endpoint() {
+  local rule="$1" host="$2" port="$3" path="$4" binary spec
+  shift 4
+  local -a bin_args=()
+  openshell_validate_egress_target "$rule" "$host" "$port" "$path"
+  (( $# )) || error "No sandbox binaries given for the egress rule."
+  for binary in "$@"; do
+    [[ "$binary" == /* && ! "$binary" =~ [[:space:]] ]] || error "Invalid sandbox binary: ${binary}"
+    bin_args+=(--binary "$binary")
+  done
+  spec="${host}:${port}"
+  openshell policy update "$OPENSHELL_NAME" -g "$OPENSHELL_GATEWAY" --remove-rule "$rule" --wait >/dev/null 2>&1 || true
+  openshell policy update "$OPENSHELL_NAME" -g "$OPENSHELL_GATEWAY" --rule-name "$rule" "${bin_args[@]}" \
+    --add-endpoint "${spec}:read-only:rest:enforce" --wait \
+    || error "Could not allow sandbox egress to ${spec}."
+  openshell policy update "$OPENSHELL_NAME" -g "$OPENSHELL_GATEWAY" --rule-name "$rule" "${bin_args[@]}" \
+    --add-allow "${spec}:POST:${path}" --add-allow "${spec}:DELETE:${path}" --wait \
+    || { openshell policy update "$OPENSHELL_NAME" -g "$OPENSHELL_GATEWAY" --remove-rule "$rule" --wait >/dev/null 2>&1 || true
+         error "Could not allow POST and DELETE on ${spec}${path}; the rule was removed."; }
 }
 
 # Resets the harness telemetry state after a sandbox is deleted, so it is not

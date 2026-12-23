@@ -28,7 +28,7 @@ metadata:
 - The user wants to reuse an existing OpenAI-compatible server (Ollama, vLLM, an internal gateway) behind the Router.
 - The user needs to check health, re-run onboarding, list or remove models, register an MCP endpoint, or uninstall.
 
-Do not use this skill to install Intel GPU drivers or the compute runtime (it only detects them), or to configure the agents beyond the endpoint wiring. Questions about writing tools, skills or prompts for an agent are out of scope. Do not answer them with installer commands, including `mcp register`. It covers the default `--runtime host`. For the OpenShell sandbox runtime, point the user to the [Agent Sandboxing guide](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/docs/user-guide/agentic-ai-security/agent-sandboxing.md).
+Do not use this skill to install Intel GPU drivers or the compute runtime (it only detects them), or to configure the agents beyond the endpoint wiring. Questions about writing tools, skills or prompts for an agent are out of scope. Do not answer them with installer commands, including `mcp register`. It covers the default `--runtime host` and, for `mcp` and `skill`, the OpenShell runtime. For anything else about the OpenShell sandbox runtime, point the user to the [Agent Sandboxing guide](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/docs/user-guide/agentic-ai-security/agent-sandboxing.md).
 
 ## Instructions
 
@@ -90,12 +90,13 @@ See the [model sources table](https://github.com/open-edge-platform/edge-ai-libr
 ./install.sh onboard                               # re-run onboarding only
 ./install.sh models list                           # shows "not served by OVMS" entries
 ./install.sh models remove <name>
-./install.sh mcp register <name> <url> <agent>     # Hermes and OpenClaw built in; others need HARNESS_MCP_REGISTER_CMD
-./install.sh skill <install|list|remove> [path|name]   # Hermes skills only
+./install.sh mcp register <name> <url> <agent>     # Hermes, OpenClaw and dcode built in; others need HARNESS_MCP_REGISTER_CMD
+./install.sh mcp remove <name> <agent>
+./install.sh skill <install|list|remove> [path|name] [agent]   # Hermes, OpenClaw and dcode
 ./uninstall.sh --yes --harness <agent> [--keep-models] [--keep-agent-data]
 ```
 
-Always pass the agent to `mcp register`. Without it the command uses `HARNESS_AGENT` and falls back to Hermes, not the agent that was installed, so it can edit the wrong agent's configuration.
+Always pass the agent to `mcp` and `skill`. Without it the command uses `HARNESS_AGENT` and falls back to Hermes, not the agent that was installed, so it can edit the wrong agent's configuration. With `--runtime openshell --harness <agent>` the same commands act inside that agent's sandbox.
 
 Uninstall deletes the downloaded models unless `--keep-models` is passed. For Hermes and `dcode` it also deletes the agent's data directory (`~/.hermes`, or `~/.deepagents` with config and sessions) unless `--keep-agent-data` is passed. `--yes` skips the confirmation, so ask whether the user wants the models and the agent data kept before running it. It leaves Docker, Node.js/nvm, the Intel compute runtime, the pulled images, the shell-profile PATH block and OpenClaw's `~/.openclaw` in place. Tell the user so they can remove those if wanted.
 

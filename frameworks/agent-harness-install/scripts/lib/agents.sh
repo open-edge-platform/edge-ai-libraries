@@ -536,61 +536,10 @@ from \$HOME and its parents) -- remove it manually if intended."
   fi
 }
 
-# Hermes runs directly on the host (not in a Docker sandbox), so "installing
-# a skill" is just placing a SKILL.md directory under its native skills root
-# — Hermes owns discovery/loading from there, same bring-your-own stance as
-# HARNESS_MCP_REGISTER_CMD. Not implemented for openclaw/deepagents-code:
-# their own plugin/skill mechanisms differ and aren't reproduced here.
-hermes_skills_dir() {
-  printf '%s/skills' "${HERMES_HOME:-$HOME/.hermes}"
-}
-
-# Rejects path-traversal/empty/current-dir names before any skills_dir touch.
+# Same rule as validSkillName in agent-config.mjs, so a bad name is refused before a skill is copied anywhere.
 validate_skill_name() {
   local name="$1"
-  [[ -n "$name" && "$name" != "." && "$name" != *"/"* && "$name" != *".."* ]]
-}
-
-hermes_skill_install() {
-  local local_path="$1" skills_dir skill_name dest
-  [[ -n "$local_path" ]] || error "Usage: ./install.sh skill install <path>"
-  [[ -d "$local_path" ]] || error "Skill path must be a directory containing SKILL.md
-(got: ${local_path}) — Hermes discovers skills by directory, not a bare file."
-  command_exists hermes || warn "Hermes CLI not found on PATH — installing a skill for
-an agent that isn't installed yet."
-  skill_name="$(basename "$local_path")"
-  validate_skill_name "$skill_name" || error "Invalid skill name derived from '${local_path}'
-(basename: '${skill_name}'). Pass a path that doesn't end in '.', '..', or '/'."
-  skills_dir="$(hermes_skills_dir)"
-  mkdir -p "$skills_dir" || error "Could not create ${skills_dir}."
-  dest="${skills_dir}/${skill_name}"
-  [[ -e "$dest" ]] && error "A skill named '${skill_name}' already exists at ${dest}; remove it first."
-  cp -R "$local_path" "$dest" || error "Could not copy '${local_path}' to ${dest}."
-  ok "Installed Hermes skill '${skill_name}' (${dest})"
-  info "Hermes discovers skills natively — check 'hermes skills list', or restart
-Hermes if it doesn't appear."
-}
-
-hermes_skill_list() {
-  local skills_dir entry found=0
-  skills_dir="$(hermes_skills_dir)"
-  [[ -d "$skills_dir" ]] || { info "No Hermes skills installed yet (${skills_dir})."; return 0; }
-  for entry in "$skills_dir"/*/; do
-    [[ -d "$entry" ]] || continue
-    found=1
-    printf '  %s\n' "$(basename "$entry")"
-  done
-  [[ "$found" -eq 1 ]] || info "No Hermes skills installed yet (${skills_dir})."
-}
-
-hermes_skill_remove() {
-  local name="$1" dest
-  [[ -n "$name" ]] || error "Usage: ./install.sh skill remove <name>"
-  validate_skill_name "$name" || error "Invalid skill name: ${name}"
-  dest="$(hermes_skills_dir)/${name}"
-  [[ -e "$dest" ]] || error "No skill named '${name}' at ${dest}."
-  rm -rf -- "$dest"
-  ok "Removed Hermes skill '${name}'"
+  [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$name" != *".."* ]]
 }
 
 # resolve_onboarding_model_hint -- the model name onboarding wires an agent to
