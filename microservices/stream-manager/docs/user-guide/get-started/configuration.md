@@ -27,6 +27,7 @@ This page lists each setting, its purpose, and its default value.
 | `StorageDir` | string | — | `~/.local/share/stream-manager` | Directory for the database and recordings. The service user must own the directory. Use mode `0700` to prevent group and other users from accessing it. |
 | `ConcurrentRecorders` | integer | count | `15` | Maximum number of recordings that can run at the same time. Must be between 1 and 1024. |
 | `RecordingStorageSize` | integer | GiB | `10` | Storage quota for recorded media and the frames and clips extracted from it. Must be between 5 and 102400 (5 GiB to 100 TiB). |
+| `FlushRecordedPackets` | boolean | — | `true` | Keep `true` to retrieve frames and clips sooner during recording. Set to `false` to write less often on slow or network storage. |
 
 ## Example
 
@@ -36,7 +37,8 @@ This page lists each setting, its purpose, and its default value.
   "BufferLength": 30,
   "StorageDir": "~/.local/share/stream-manager",
   "ConcurrentRecorders": 15,
-  "RecordingStorageSize": 10
+  "RecordingStorageSize": 10,
+  "FlushRecordedPackets": true
 }
 ```
 

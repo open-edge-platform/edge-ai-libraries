@@ -52,20 +52,21 @@ type StartOptions struct {
 
 // Service owns recording workers; metadata and media stay open until Close completes.
 type Service struct {
-	mu        sync.Mutex
-	buffers   stream.Bufferer
-	metadata  storage.MetadataHandler
-	media     storage.MediaHandler
-	ffmpeg    string
-	ffprobe   string
-	max       int
-	retention time.Duration
-	jobs      map[string]*job
-	wg        sync.WaitGroup
-	closed    bool
-	closeOnce sync.Once
-	closeErr  error
-	now       func() time.Time
+	mu           sync.Mutex
+	buffers      stream.Bufferer
+	metadata     storage.MetadataHandler
+	media        storage.MediaHandler
+	ffmpeg       string
+	ffprobe      string
+	max          int
+	retention    time.Duration
+	flushPackets bool
+	jobs         map[string]*job
+	wg           sync.WaitGroup
+	closed       bool
+	closeOnce    sync.Once
+	closeErr     error
+	now          func() time.Time
 }
 
 type job struct {
@@ -89,7 +90,7 @@ var _ Recorder = (*Service)(nil)
 // A positive retention expires finished recordings that long after they end;
 // zero gives new recordings no expiry. Scheduled deletion is handled separately.
 func NewService(buffers stream.Bufferer, metadata storage.MetadataHandler, media storage.MediaHandler,
-	concurrentRecordings int, retention time.Duration,
+	concurrentRecordings int, retention time.Duration, flushPackets bool,
 ) (*Service, error) {
 	if concurrentRecordings < 1 || concurrentRecordings > 1024 || retention < 0 {
 		return nil, ErrInvalidRequest
@@ -104,7 +105,7 @@ func NewService(buffers stream.Bufferer, metadata storage.MetadataHandler, media
 	}
 	s := &Service{
 		buffers: buffers, metadata: metadata, media: media, ffmpeg: ffmpeg, ffprobe: ffprobe, max: concurrentRecordings,
-		retention: retention, jobs: make(map[string]*job), now: time.Now,
+		retention: retention, flushPackets: flushPackets, jobs: make(map[string]*job), now: time.Now,
 	}
 	if err := s.recoverInterrupted(context.Background()); err != nil {
 		return nil, err

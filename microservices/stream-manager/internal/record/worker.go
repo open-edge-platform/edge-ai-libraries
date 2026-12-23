@@ -41,10 +41,7 @@ func (s *Service) writeMedia(j *job) (start, end time.Time, size int64, codec st
 
 	//nolint:gosec
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
-	cmd := exec.CommandContext(ctx, s.ffmpeg,
-		"-hide_banner", "-loglevel", "error", "-nostdin", "-n",
-		"-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0", "-an", "-c:v", "copy",
-		"-copyts", "-start_at_zero", "-mpegts_copyts", "1", "-f", "mpegts", j.filename)
+	cmd := exec.CommandContext(ctx, s.ffmpeg, s.recorderArgs(j.filename)...)
 	cmd.Stdin = reader
 	var diagnostics limitedOutput
 	cmd.Stderr = &diagnostics
@@ -177,4 +174,14 @@ func (b *limitedOutput) Write(p []byte) (int, error) {
 		b.data = append(b.data, p...)
 	}
 	return n, nil
+}
+
+func (s *Service) recorderArgs(filename string) []string {
+	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-n",
+		"-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0", "-an", "-c:v", "copy",
+		"-copyts", "-start_at_zero", "-mpegts_copyts", "1"}
+	if s.flushPackets {
+		args = append(args, "-flush_packets", "1")
+	}
+	return append(args, "-f", "mpegts", filename)
 }

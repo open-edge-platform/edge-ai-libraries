@@ -35,7 +35,7 @@ func newTestService(t *testing.T, metadata storage.MetadataHandler, media storag
 	retention time.Duration,
 ) *Service {
 	t.Helper()
-	svc, err := NewService(nil, metadata, media, 1, retention)
+	svc, err := NewService(nil, metadata, media, 1, retention, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestRetentionSetsExpiry(t *testing.T) {
 	if got.State != "failed" || got.ExpiryTS == nil || time.Until(*got.ExpiryTS) <= 59*time.Minute {
 		t.Fatalf("interrupted recording: state %s, expiry %v", got.State, got.ExpiryTS)
 	}
-	if _, err := NewService(nil, metadata, media, 1, -time.Hour); !errors.Is(err, ErrInvalidRequest) {
+	if _, err := NewService(nil, metadata, media, 1, -time.Hour, true); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("negative retention accepted: %v", err)
 	}
 }
