@@ -1262,32 +1262,33 @@ class TestTestsAPI(unittest.TestCase):
     ):
         """
         The /tests/density endpoint should return 422 if fps_floor value
-        is invalid (e.g., negative number).
+        is invalid (zero or a negative number).
         """
         # Arrange
         mock_pipeline_manager_cls.return_value = MagicMock()
         mock_tests_manager = MagicMock()
         mock_tests_manager_cls.return_value = mock_tests_manager
 
-        # Act: send request with negative fps_floor
-        request_body = {
-            "fps_floor": -10,
-            "pipeline_density_specs": [
-                {
-                    "pipeline": {
-                        "source": "variant",
-                        "pipeline_id": "pipeline-stu901",
-                        "variant_id": "variant-cpu",
-                    },
-                    "stream_rate": 100,
+        for fps_floor in (-10, 0):
+            with self.subTest(fps_floor=fps_floor):
+                request_body = {
+                    "fps_floor": fps_floor,
+                    "pipeline_density_specs": [
+                        {
+                            "pipeline": {
+                                "source": "variant",
+                                "pipeline_id": "pipeline-stu901",
+                                "variant_id": "variant-cpu",
+                            },
+                            "stream_rate": 100,
+                        }
+                    ],
+                    "execution_config": {"output_mode": "disabled", "max_runtime": 0},
                 }
-            ],
-            "execution_config": {"output_mode": "disabled", "max_runtime": 0},
-        }
-        response = self.client.post("/tests/density", json=request_body)
+                response = self.client.post("/tests/density", json=request_body)
 
-        # Assert: FastAPI validation should reject the request
-        self.assertEqual(response.status_code, 422)
+                # Assert: FastAPI validation should reject the request
+                self.assertEqual(response.status_code, 422)
         mock_tests_manager.test_density.assert_not_called()
 
     @patch("api.routes.tests.PipelineManager")

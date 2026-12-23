@@ -6,6 +6,7 @@ from benchmark import BenchmarkResult
 from dlsps2_runner import Dlsps2PipelineRunner
 from graph import Graph
 from internal_types import (
+    InternalDensityIteration,
     InternalDensityJobStatus,
     InternalDensityJobSummary,
     InternalExecutionConfig,
@@ -858,22 +859,28 @@ class TestTestsManager(unittest.TestCase):
         mock_pipeline_manager_cls.return_value = MagicMock()
 
         mock_benchmark_instance = MagicMock()
+        runs = [InternalDensityIteration(3, 90.0, True), InternalDensityIteration(4)]
+
+        def run(*args, on_iterations, **kwargs):
+            on_iterations(runs)
+            return BenchmarkResult(
+                n_streams=3,
+                streams_per_pipeline=[
+                    InternalPipelineStreamSpec(
+                        id="/pipelines/pipeline-test/variants/variant-1",
+                        streams=2,
+                    ),
+                    InternalPipelineStreamSpec(
+                        id="/pipelines/pipeline-test/variants/variant-2",
+                        streams=1,
+                    ),
+                ],
+                per_stream_fps=90.0,
+                video_output_paths={},
+            )
+
         # BenchmarkResult.video_output_paths is now dict[str, str] (directory paths)
-        mock_benchmark_instance.run.return_value = BenchmarkResult(
-            n_streams=3,
-            streams_per_pipeline=[
-                InternalPipelineStreamSpec(
-                    id="/pipelines/pipeline-test/variants/variant-1",
-                    streams=2,
-                ),
-                InternalPipelineStreamSpec(
-                    id="/pipelines/pipeline-test/variants/variant-2",
-                    streams=1,
-                ),
-            ],
-            per_stream_fps=90.0,
-            video_output_paths={},
-        )
+        mock_benchmark_instance.run.side_effect = run
         mock_benchmark_instance.runner.is_cancelled.return_value = False
         mock_benchmark_cls.return_value = mock_benchmark_instance
 
@@ -916,7 +923,71 @@ class TestTestsManager(unittest.TestCase):
         self.assertEqual(updated.per_stream_fps, 90.0)
         self.assertEqual(len(updated.streams_per_pipeline or []), 2)
         self.assertEqual(updated.total_streams, 3)
+        self.assertEqual(job.iterations, runs)
         self.assertNotIn(job_id, manager.runners)
+
+    @patch("managers.tests_manager.Benchmark")
+    @patch("managers.tests_manager.PipelineManager")
+    def test_density_reports_success_above_100_streams(
+        self, mock_pipeline_manager_cls, mock_benchmark_cls
+    ):
+        mock_pipeline_manager_cls.return_value = MagicMock()
+        benchmark = mock_benchmark_cls.return_value
+        benchmark.runner.is_cancelled.return_value = False
+        benchmark.run.return_value = BenchmarkResult(
+            n_streams=130,
+            streams_per_pipeline=[],
+            per_stream_fps=30.0,
+            video_output_paths={},
+        )
+        manager = TestsManager()
+        spec = create_internal_density_test_spec()
+        job_id = "test-density-high-capacity"
+        manager.jobs[job_id] = InternalDensityJobStatus(
+            id=job_id,
+            request=spec.original_request,
+            start_time=int(time.time() * 1000),
+            state=InternalTestJobState.RUNNING,
+        )
+        with patch(
+            "managers.tests_manager.collect_video_outputs_from_dirs", return_value={}
+        ):
+            manager._execute_density_test(job_id, spec)
+        self.assertEqual(manager.jobs[job_id].state, InternalTestJobState.COMPLETED)
+        self.assertEqual(manager.jobs[job_id].total_streams, 130)
+        self.assertEqual(
+            manager.jobs[job_id].details, ["Density test completed successfully"]
+        )
+
+    @patch("managers.tests_manager.Benchmark")
+    @patch("managers.tests_manager.PipelineManager")
+    def test_density_reports_when_no_run_met_the_floor(
+        self, mock_pipeline_manager_cls, mock_benchmark_cls
+    ):
+        mock_pipeline_manager_cls.return_value = MagicMock()
+        benchmark = mock_benchmark_cls.return_value
+        benchmark.runner.is_cancelled.return_value = False
+        spec = create_internal_density_test_spec()
+        benchmark.run.return_value = BenchmarkResult(
+            n_streams=1,
+            streams_per_pipeline=[],
+            per_stream_fps=spec.fps_floor / 2,
+            video_output_paths={},
+        )
+        manager = TestsManager()
+        job_id = "test-density-floor-not-met"
+        manager.jobs[job_id] = InternalDensityJobStatus(
+            id=job_id,
+            request=spec.original_request,
+            start_time=int(time.time() * 1000),
+            state=InternalTestJobState.RUNNING,
+        )
+        with patch(
+            "managers.tests_manager.collect_video_outputs_from_dirs", return_value={}
+        ):
+            manager._execute_density_test(job_id, spec)
+        self.assertEqual(manager.jobs[job_id].state, InternalTestJobState.COMPLETED)
+        self.assertIn("No configuration met", manager.jobs[job_id].details[1])
 
     @patch("managers.tests_manager.Benchmark")
     @patch("managers.tests_manager.PipelineManager")

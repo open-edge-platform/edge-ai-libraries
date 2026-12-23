@@ -157,6 +157,22 @@ export const selectCpuMetric = (state: RootState) =>
     (l) => l.cpu === "cpu-total",
   )?.value;
 
+const selectRunMetric = (state: RootState, name: string) => {
+  const jobId = state.metrics.activeJobId;
+  return findMetric(
+    state.metrics.metrics,
+    name,
+    jobId ? (l) => l.job_id === jobId : undefined,
+  )?.value;
+};
+
+/** Phase of the running pipeline run, as pushed by the backend runner. */
+export const selectRunPhaseMetric = (state: RootState) =>
+  selectRunMetric(state, "pipeline_run_phase");
+
+export const selectRunStreamsMetric = (state: RootState) =>
+  selectRunMetric(state, "pipeline_run_streams");
+
 export const selectMemoryMetric = (state: RootState) =>
   findMetric(state.metrics.metrics, "mem_used_percent")?.value;
 

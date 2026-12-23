@@ -27,7 +27,7 @@ modes:
   or the caller cancels. The run returns only once DLSPS has torn the
   instances down and ended every validation the run started (or after
   ``DLSPS2_TEARDOWN_TIMEOUT_S``), so the next run finds the devices free.
-  The result carries the FPS of each stream, so callers can judge the
+  The result carries the FPS of each stream, so callers can also report the
   slowest one.
 
 Latency and VLM metrics (normal mode) do not come from the REST API.
@@ -92,6 +92,13 @@ logger = logging.getLogger("dlsps2_runner")
 # metrics-manager filtered by `job_id`.
 DEFAULT_METRICS_MANAGER_URL = "http://metrics-manager:9090"
 
+# Phase of a normal-mode run, pushed with the live FPS as `pipeline_run` so the
+# UI chart can mark which seconds count towards the result.
+RUN_PHASE_STARTING = 1
+RUN_PHASE_WARMUP = 2
+RUN_PHASE_MEASURING = 3
+RUN_PHASE_STOPPING = 4
+
 # ----------------------------------------------------------------------
 # Configuration (env-overridable), following the same convention as
 # managers/model_manager.py's MODEL_DOWNLOAD_URL block.
@@ -120,6 +127,10 @@ DLSPS2_POLL_INTERVAL_S: float = float(os.environ.get("DLSPS2_POLL_INTERVAL_S", "
 
 # Seconds after every stream's first frame before FPS samples count.
 DLSPS2_WARMUP_S: float = float(os.environ.get("DLSPS2_WARMUP_S", "5"))
+
+# First frames of the first and the last stream further apart than this make a
+# slow start: the streams then need a few seconds more to reach full speed.
+SLOW_START_S = 3.0
 
 # How long to retry DELETE on instances still in validation (capped at 30 s by DLSPS).
 DLSPS2_STOP_TIMEOUT_S: float = float(os.environ.get("DLSPS2_STOP_TIMEOUT_S", "40"))
@@ -507,6 +518,9 @@ class Dlsps2PipelineRunner:
         validate_pipelines: bool = True,
         on_event: Optional[Callable[[PipelineEvent], None]] = None,
         pinned_cpu_cores: Optional[list[int]] = None,
+        warmup_seconds: float | None = None,
+        slow_start_warmup_seconds: float | None = None,
+        warmup_extends_run: bool = False,
     ):
         """Initialize the runner.
 
@@ -535,6 +549,13 @@ class Dlsps2PipelineRunner:
             pinned_cpu_cores: Logical CPU ids every started instance is
                 pinned to, sent as ``cpu_cores`` in ``POST /pipelines``.
                 ``None`` or empty runs unpinned.
+            warmup_seconds: Override the normal-mode FPS warm-up. ``None``
+                keeps the default behavior.
+            slow_start_warmup_seconds: Warm-up of a run whose streams got
+                their first frames more than ``SLOW_START_S`` apart.
+                ``None`` uses the same warm-up as for any other start.
+            warmup_extends_run: Run for ``max_runtime`` seconds after the
+                warm-up, instead of taking the warm-up out of ``max_runtime``.
 
         With ``enable_latency_metrics`` the latency samples are read from
         metrics-manager; see the module docstring for the server setup and
@@ -546,6 +567,10 @@ class Dlsps2PipelineRunner:
         """
         self.mode = mode
         self.max_runtime = max_runtime
+        self.warmup_seconds = warmup_seconds
+        self.slow_start_warmup_seconds = slow_start_warmup_seconds
+        self.warmup_extends_run = warmup_extends_run
+        self._slow_start = False
         self.poll_interval = poll_interval or DLSPS2_POLL_INTERVAL_S
         self.inactivity_timeout = inactivity_timeout
         self.hard_timeout = (
@@ -581,7 +606,6 @@ class Dlsps2PipelineRunner:
             "METRICS_MANAGER_URL", DEFAULT_METRICS_MANAGER_URL
         ).rstrip("/")
         self._metrics_manager_url = metrics_manager_url
-        self._metrics_manager_fps_url = f"{metrics_manager_url}/api/v1/metrics/simple"
         self._metrics_manager_batch_url = f"{metrics_manager_url}/api/v1/metrics"
 
     def cancel(self) -> None:
@@ -964,20 +988,25 @@ class Dlsps2PipelineRunner:
         response.raise_for_status()
         return response.json().get("state") == state
 
-    def _push_fps_metric(self, fps: float) -> None:
-        """Fire-and-forget push of the current FPS value to metrics-manager.
+    def _push_fps_metric(self, fps: float, phase: int, streams: int) -> None:
+        """Fire-and-forget push of the live FPS and the run phase to metrics-manager.
 
-        Posts to ``/api/v1/metrics/simple`` as ``{"name": "fps", "value":
-        ..., "tags": {"job_id": ...}}``, which the UI's live FPS chart reads
-        from metrics-manager filtered by ``job_id``. Runs the POST on a
-        short-lived daemon thread so a slow/unreachable metrics-manager never
-        delays polling.
+        One batch request to ``/api/v1/metrics`` carries ``fps``, which the
+        UI's live FPS chart reads from metrics-manager filtered by ``job_id``,
+        and ``pipeline_run``, the phase of the run (``RUN_PHASE_*``) and its
+        stream count, which the chart marks. Runs the POST on a short-lived
+        daemon thread so a slow/unreachable metrics-manager never delays
+        polling.
         """
-        payload: dict[str, object] = {"name": "fps", "value": fps}
+        metrics: list[dict[str, object]] = [
+            {"name": "fps", "fields": {"value": fps}},
+            {"name": "pipeline_run", "fields": {"phase": phase, "streams": streams}},
+        ]
         if self.job_id is not None:
-            payload["tags"] = {"job_id": self.job_id}
-        data = json.dumps(payload).encode()
-        url = self._metrics_manager_fps_url
+            for metric in metrics:
+                metric["tags"] = {"job_id": self.job_id}
+        data = json.dumps({"metrics": metrics}).encode()
+        url = self._metrics_manager_batch_url
         logger_ = self.logger
 
         def _worker() -> None:
@@ -1414,10 +1443,19 @@ class Dlsps2PipelineRunner:
         self._post_batch([entry], "vlm")
 
     def _warmup(self) -> float:
-        """Warm-up before FPS samples count, never more than half the run."""
-        if self.max_runtime > 0:
-            return min(DLSPS2_WARMUP_S, self.max_runtime / 2)
-        return DLSPS2_WARMUP_S
+        """Warm-up before FPS samples count.
+
+        Never more than half the run when it is part of ``max_runtime``.
+        """
+        if self._slow_start and self.slow_start_warmup_seconds is not None:
+            warmup = self.slow_start_warmup_seconds
+        elif self.warmup_seconds is not None:
+            warmup = self.warmup_seconds
+        else:
+            warmup = DLSPS2_WARMUP_S
+        if self.max_runtime > 0 and not self.warmup_extends_run:
+            return min(warmup, self.max_runtime / 2)
+        return warmup
 
     def _run_streams(
         self,
@@ -1435,8 +1473,10 @@ class Dlsps2PipelineRunner:
         validation writes no files and publishes nothing. The instances then
         skip DLSPS's own per-instance validation and start together. All instances go to the unpinned worker. The run lasts
         ``max_runtime`` seconds from the moment every stream reports a
-        ``first_frame_time`` (``0``: until every instance ends on its own),
-        or until :meth:`cancel`. Every instance is stopped, and its teardown
+        ``first_frame_time``. With ``warmup_extends_run`` and a positive runtime,
+        every stream must instead supply that many seconds of counter readings
+        after warm-up. A zero runtime runs to EOS. All modes support :meth:`cancel`.
+        Every instance is stopped, and its teardown
         waited for (see :meth:`_wait_stopped`), before returning, so the
         caller's execution lease outlives the instances; a cancel before or
         while the instances start starts no further one.
@@ -1451,7 +1491,8 @@ class Dlsps2PipelineRunner:
         starts again from the new reading. The live FPS is the same rate
         between the last two readings. A stream whose count stops growing
         has stalled. A stream without two such readings (a run too short, or
-        one that ended early) falls back to its final ``avg_fps``.
+        one that ended early) falls back to its final ``avg_fps``, except in
+        timed density tests, which reject incomplete measurements.
 
         Latency and VLM samples are read from metrics-manager every
         ``DLSPS2_METRICS_POLL_S`` seconds, with a client of its own and a
@@ -1463,16 +1504,21 @@ class Dlsps2PipelineRunner:
             RuntimeError: If validation fails, a submit fails, an instance
                 ends in ``ERROR`` or ``ABORTED``, a stream produces no frames for
                 ``inactivity_timeout`` seconds, DLSPS stays unreachable for
-                that long, or its status has no ``frame_count``. Not raised
+                that long, its status has no ``frame_count``, or a timed
+                density measurement window cannot be completed. Not raised
                 once the run is cancelled.
         """
         instances: dict[str, str] = {}
         frames = dict.fromkeys(stream_commands, 0)
         seconds = dict.fromkeys(stream_commands, 0.0)
-        # Last frame_count reading per stream, and whether it was seen while measuring.
+        require_full_window = self.warmup_extends_run and self.max_runtime > 0
+        # Last frame_count reading per stream, and whether a counted interval can start at it.
         readings: dict[str, tuple[int, float, bool]] = {}
         live_fps: dict[str, float] = {}
+        # Streams whose live FPS comes from a counted interval.
+        counted: set[str] = set()
         statuses: dict[str, dict] = {}
+        self._slow_start = False
         if self.latency_tracer_metrics is not None:
             self.latency_tracer_metrics = {}
         self._consumed = {}
@@ -1521,6 +1567,7 @@ class Dlsps2PipelineRunner:
                 if capture is not None:
                     capture.start()
                 try:
+                    self._push_fps_metric(0.0, RUN_PHASE_STARTING, len(stream_commands))
                     for stream_id, command in stream_commands.items():
                         if self.cancelled:
                             break
@@ -1541,15 +1588,24 @@ class Dlsps2PipelineRunner:
                     last_contact = time.monotonic()
                     last_frame = dict.fromkeys(instances, last_contact)
                     playing_since: float | None = None
+                    sample_from = 0.0
 
                     while not self.cancelled:
                         now = time.monotonic()
-                        if (
-                            playing_since is not None
-                            and self.max_runtime > 0
-                            and now - playing_since >= self.max_runtime
-                        ):
-                            break
+                        if playing_since is not None and self.max_runtime > 0:
+                            elapsed_run = now - playing_since
+                            if require_full_window:
+                                if (
+                                    elapsed_run
+                                    > self._warmup()
+                                    + self.max_runtime
+                                    + self.inactivity_timeout
+                                ):
+                                    raise RuntimeError(
+                                        "Timed out waiting for a full FPS measurement window"
+                                    )
+                            elif elapsed_run >= self.max_runtime:
+                                break
 
                         try:
                             statuses = self._statuses(client, instances)
@@ -1580,6 +1636,10 @@ class Dlsps2PipelineRunner:
                                 raise RuntimeError(
                                     f"Stream {sid} failed on DLSPS 2.0: {message}"
                                 )
+                        if require_full_window and "COMPLETED" in states.values():
+                            raise RuntimeError(
+                                "Stream ended before a full FPS measurement window was observed"
+                            )
                         if len(states) == len(instances) and all(
                             state == "COMPLETED" for state in states.values()
                         ):
@@ -1604,6 +1664,23 @@ class Dlsps2PipelineRunner:
                         )
                         if all_playing and playing_since is None:
                             playing_since = now
+                            first_frames = [
+                                float(statuses[sid]["first_frame_time"])
+                                for sid in instances
+                            ]
+                            playing_from = max(first_frames)
+                            start_spread = playing_from - min(first_frames)
+                            self._slow_start = start_spread > SLOW_START_S
+                            sample_from = playing_from + (
+                                self._warmup() if self.warmup_extends_run else 0.0
+                            )
+                            self.logger.info(
+                                "%d stream(s) got their first frames within %.1f s; "
+                                "warm-up %.1f s",
+                                len(instances),
+                                start_spread,
+                                self._warmup(),
+                            )
                         measuring = (
                             all_playing
                             and playing_since is not None
@@ -1616,6 +1693,8 @@ class Dlsps2PipelineRunner:
                                 continue
                             count = int(statuses[sid]["frame_count"])
                             previous = readings.get(sid)
+                            if previous is not None and read_at < previous[1]:
+                                continue
                             if count > 0 and (previous is None or count != previous[0]):
                                 last_frame[sid] = now
                             if (
@@ -1629,7 +1708,12 @@ class Dlsps2PipelineRunner:
                                 if measuring and previous[2]:
                                     frames[sid] += added
                                     seconds[sid] += elapsed
-                            readings[sid] = (count, float(read_at), measuring)
+                                    counted.add(sid)
+                            readings[sid] = (
+                                count,
+                                float(read_at),
+                                measuring and read_at >= sample_from,
+                            )
 
                         stalled = [
                             sid
@@ -1644,10 +1728,19 @@ class Dlsps2PipelineRunner:
                             )
 
                         # Mean per stream for the live chart.
-                        self._push_fps_metric(
-                            sum(live_fps.get(sid, 0.0) for sid in instances)
-                            / len(instances)
-                        )
+                        live_mean = sum(
+                            live_fps.get(sid, 0.0) for sid in instances
+                        ) / len(instances)
+                        if measuring and len(counted) == len(instances):
+                            phase = RUN_PHASE_MEASURING
+                        elif playing_since is not None and not all_playing:
+                            # Streams are ending on their own.
+                            phase = RUN_PHASE_STOPPING
+                        elif playing_since in (None, now) or not self._warmup():
+                            phase = RUN_PHASE_STARTING
+                        else:
+                            phase = RUN_PHASE_WARMUP
+                        self._push_fps_metric(live_mean, phase, len(instances))
                         if (
                             read_metrics
                             and now - metrics_polled_at >= DLSPS2_METRICS_POLL_S
@@ -1656,16 +1749,23 @@ class Dlsps2PipelineRunner:
                             self._try_poll_metrics_manager(
                                 metrics_client, instances, allowed_stream_ids, genai
                             )
+                        if (
+                            require_full_window
+                            and min(seconds.values()) >= self.max_runtime
+                        ):
+                            break
                         time.sleep(self.poll_interval)
                 finally:
                     if instances:
+                        # No FPS is read while the streams stop.
+                        self._push_fps_metric(0.0, RUN_PHASE_STOPPING, len(instances))
                         self._stop_all(client, list(instances.values()))
                         self._wait_stopped(client, list(instances.values()))
                         try:
                             statuses.update(self._statuses(client, instances))
                         except httpx.HTTPError:
                             pass
-                        self._push_fps_metric(0.0)
+                        self._push_fps_metric(0.0, RUN_PHASE_STOPPING, len(instances))
                         if read_metrics:
                             self._read_final_metrics(
                                 metrics_client,

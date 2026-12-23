@@ -1242,7 +1242,7 @@
           "jobs"
         ],
         "summary": "List all density test jobs",
-        "description": "**List statuses of all density test jobs.**\n\n## Operation\n\nReads current state and metrics for every density test job.\n\n## Parameters\n\nNone\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of DensityJobStatus objects |\n\n## Conditions\n\n### \u2705 Success\n- TestsManager is initialized\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"job456\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 45000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"total_fps\": null,\n    \"per_stream_fps\": 28.5,\n    \"min_stream_fps\": 25.1,\n    \"total_streams\": 32,\n    \"streams_per_pipeline\": [\n      {\"id\": \"pipeline-1\", \"streams\": 16},\n      {\"id\": \"pipeline-2\", \"streams\": 16}\n    ],\n    \"video_output_paths\": {\n      \"pipeline-1\": [\"/outputs/job456-p1-0.mp4\"]\n    }\n  }\n]\n```",
+        "description": "**List statuses of all density test jobs.**\n\n## Operation\n\nReads current state and metrics for every density test job.\n\n## Parameters\n\nNone\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of DensityJobStatus objects |\n\n## Conditions\n\n### \u2705 Success\n- TestsManager is initialized\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"job456\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 45000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"total_fps\": null,\n            \"per_stream_fps\": null,\n            \"min_stream_fps\": null,\n            \"total_streams\": null,\n            \"streams_per_pipeline\": null,\n            \"video_output_paths\": null,\n            \"iterations\": [\n                {\"streams\": 1, \"per_stream_fps\": 120.0, \"passed\": true},\n                {\"streams\": 16, \"per_stream_fps\": 31.0, \"passed\": true},\n                {\"streams\": 32, \"per_stream_fps\": null, \"passed\": null}\n            ]\n  }\n]\n```",
         "operationId": "get_density_statuses",
         "responses": {
           "200": {
@@ -3588,7 +3588,7 @@
           "tests"
         ],
         "summary": "Start a density test job",
-        "description": "**Start an asynchronous density test job.**\n\n## Operation\n\n1. Validates the density test request\n2. Selects the density mode from the request shape (classic or mixed)\n3. Creates a DensityJob with RUNNING state\n4. Spawns a background thread that runs a Benchmark to determine the maximum number of streams that still meets fps_floor\n5. Returns the job identifier for status polling\n\n## Density Modes\n\nThe endpoint supports two modes, selected automatically from the\nrequest shape (no API version flag is required):\n\n### Classic density (default)\nAll `pipeline_density_specs` omit the optional `streams` field. The\nbenchmark searches for the maximum total stream count that still\nmeets `fps_floor` and splits the total across pipelines using\n`stream_rate` percentages (which must sum to 100).\n\n### Mixed density\nExactly one of exactly two `pipeline_density_specs` sets `streams`\nto a fixed value. That pipeline is pinned to that count for every\niteration; the other pipeline is incremented by the benchmark\nusing the same exponential growth + bisection algorithm as classic\ndensity. The pass/fail stop criterion (`fps_floor`) is unchanged.\n`stream_rate` is ignored in this mode.\n\n## Request Body\n\n- `fps_floor`: Minimum acceptable FPS per stream\n- `pipeline_density_specs`: List of pipelines. Each pipeline can be:\n  - Variant reference: `{\"source\": \"variant\", \"pipeline_id\": \"...\", \"variant_id\": \"...\"}`\n  - Inline graph: `{\"source\": \"graph\", \"pipeline_graph\": {...}}`\n  - Pipeline description: `{\"source\": \"description\", \"pipeline_description\": \"...\"}`\n\n  Each spec also carries:\n  - `stream_rate` (classic mode): percentage share of total streams; all values must sum to 100.\n  - `streams` (mixed mode, optional): fixed input stream count for this pipeline. Setting it on exactly one of two specs switches the request into mixed-density mode.\n- `execution_config`: Configuration for output mode, metadata mode and runtime limits\n  - `output_mode`: disabled (default) or file (live_stream not supported)\n  - `max_runtime`: maximum runtime in seconds (0 = run until EOS)\n  - `metadata_mode`: must be disabled (metadata output not supported)\n  - `pinned_cpu_cores`: logical CPU ids to pin the pipeline to (empty = no pinning)\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 202  | TestJobResponse with job_id of the created density job |\n| 400  | Invalid request (empty specs, duplicate pipeline_ids, stream_rate not summing to 100 in classic mode, mixed-mode constraints violated, missing variant, live_stream mode, invalid output config) |\n| 500  | Unexpected error when creating or starting the job |\n\n## Conditions\n\n### \u2705 Success\n- pipeline_density_specs is not empty\n- All referenced variants exist\n- No duplicate pipeline_ids in request\n- Classic mode: stream_rate ratios sum to 100%\n- Mixed mode: exactly two specs and exactly one of them with `streams` set\n- DensityTestSpec is valid and Benchmark.run() can be started in background thread\n\n### \u274c Failure\n- Another execution job is already running \u2192 409\n- Validation errors \u2192 400\n- Unhandled exception \u2192 500\n\n## Examples\n\nRequest (classic mode, variant reference):\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-a3f5d9e1\",\n        \"variant_id\": \"variant-abc123\"\n      },\n      \"stream_rate\": 50\n    },\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-b7c2e114\",\n        \"variant_id\": \"variant-def456\"\n      },\n      \"stream_rate\": 50\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```\n\nRequest (classic mode, inline graph):\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"graph\",\n        \"pipeline_graph\": {\n          \"nodes\": [...],\n          \"edges\": [...]\n        }\n      },\n      \"stream_rate\": 100\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```\n\nRequest (mixed mode - pipeline 1 fixed at 4 streams, pipeline 2 incremented):\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-a3f5d9e1\",\n        \"variant_id\": \"variant-abc123\"\n      },\n      \"streams\": 4\n    },\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-b7c2e114\",\n        \"variant_id\": \"variant-def456\"\n      }\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```\n\nSuccess (202):\n```json\n{\n  \"job_id\": \"job456\"\n}\n```\n\nError (400, classic mode):\n```json\n{\n  \"message\": \"Pipeline stream_rate ratios must sum to 100%, got 110%\"\n}\n```\n\nError (400, mixed mode):\n```json\n{\n  \"message\": \"Mixed-density mode requires exactly two pipeline_density_specs.\"\n}\n```",
+        "description": "**Start an asynchronous density test job.**\n\n## Operation\n\n1. Validates the density test request\n2. Selects the density mode from the request shape (classic or mixed)\n3. Creates a DensityJob with RUNNING state\n4. Spawns a background thread that runs a Benchmark to determine the maximum number of streams that still meets fps_floor\n5. Returns the job identifier for status polling\n\n## Density Modes\n\nThe endpoint supports two modes, selected automatically from the\nrequest shape (no API version flag is required):\n\n### Classic density (default)\nAll `pipeline_density_specs` omit the optional `streams` field. The\nbenchmark searches for the maximum total stream count that still\nmeets `fps_floor` and splits the total across pipelines using\n`stream_rate` percentages (which must sum to 100).\n\n### Mixed density\nExactly one of exactly two `pipeline_density_specs` sets `streams`\nto a fixed value. That pipeline is pinned to that count for every\niteration; the other pipeline is incremented by the benchmark\nusing the same FPS-based search as classic\ndensity. The pass/fail stop criterion (`fps_floor`) is unchanged.\n`stream_rate` is ignored in this mode.\n\n## Request Body\n\n- `fps_floor`: Minimum acceptable mean FPS per stream; individual streams may be slower\n- `pipeline_density_specs`: List of pipelines. Each pipeline can be:\n  - Variant reference: `{\"source\": \"variant\", \"pipeline_id\": \"...\", \"variant_id\": \"...\"}`\n  - Inline graph: `{\"source\": \"graph\", \"pipeline_graph\": {...}}`\n  - Pipeline description: `{\"source\": \"description\", \"pipeline_description\": \"...\"}`\n\n  Each spec also carries:\n  - `stream_rate` (classic mode): percentage share of total streams; all values must sum to 100.\n  - `streams` (mixed mode, optional): fixed input stream count for this pipeline. Setting it on exactly one of two specs switches the request into mixed-density mode.\n- `execution_config`: Configuration for output mode, metadata mode and runtime limits\n  - `output_mode`: disabled (default) or file (live_stream not supported)\n  - `max_runtime`: seconds measured in every run, after its warm-up (0 = run until EOS)\n  - `metadata_mode`: must be disabled (metadata output not supported)\n  - `pinned_cpu_cores`: logical CPU ids to pin the pipeline to (empty = no pinning)\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 202  | TestJobResponse with job_id of the created density job |\n| 400  | Invalid request (empty specs, duplicate pipeline_ids, stream_rate not summing to 100 in classic mode, mixed-mode constraints violated, missing variant, live_stream mode, invalid output config) |\n| 500  | Unexpected error when creating or starting the job |\n\n## Conditions\n\n### \u2705 Success\n- pipeline_density_specs is not empty\n- All referenced variants exist\n- No duplicate pipeline_ids in request\n- Classic mode: stream_rate ratios sum to 100%\n- Mixed mode: exactly two specs and exactly one of them with `streams` set\n- DensityTestSpec is valid and Benchmark.run() can be started in background thread\n\n### \u274c Failure\n- Another execution job is already running \u2192 409\n- Validation errors \u2192 400\n- Unhandled exception \u2192 500\n\n## Examples\n\nRequest (classic mode, variant reference):\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-a3f5d9e1\",\n        \"variant_id\": \"variant-abc123\"\n      },\n      \"stream_rate\": 50\n    },\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-b7c2e114\",\n        \"variant_id\": \"variant-def456\"\n      },\n      \"stream_rate\": 50\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```\n\nRequest (classic mode, inline graph):\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"graph\",\n        \"pipeline_graph\": {\n          \"nodes\": [...],\n          \"edges\": [...]\n        }\n      },\n      \"stream_rate\": 100\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```\n\nRequest (mixed mode - pipeline 1 fixed at 4 streams, pipeline 2 incremented):\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-a3f5d9e1\",\n        \"variant_id\": \"variant-abc123\"\n      },\n      \"streams\": 4\n    },\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-b7c2e114\",\n        \"variant_id\": \"variant-def456\"\n      }\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```\n\nSuccess (202):\n```json\n{\n  \"job_id\": \"job456\"\n}\n```\n\nError (400, classic mode):\n```json\n{\n  \"message\": \"Pipeline stream_rate ratios must sum to 100%, got 110%\"\n}\n```\n\nError (400, mixed mode):\n```json\n{\n  \"message\": \"Mixed-density mode requires exactly two pipeline_density_specs.\"\n}\n```",
         "operationId": "run_density_test",
         "requestBody": {
           "content": {
@@ -6896,6 +6896,51 @@
         ],
         "title": "DefaultVideoRecording"
       },
+      "DensityIteration": {
+        "properties": {
+          "streams": {
+            "type": "integer",
+            "title": "Streams",
+            "description": "Total number of streams of the run.",
+            "examples": [
+              34
+            ]
+          },
+          "per_stream_fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Stream Fps",
+            "description": "Mean FPS per stream. `null` until the run has finished.",
+            "examples": [
+              30.3
+            ]
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed",
+            "description": "Whether the run met `fps_floor`. `null` until the run has finished."
+          }
+        },
+        "type": "object",
+        "required": [
+          "streams"
+        ],
+        "title": "DensityIteration",
+        "description": "**One run of a density search.**\n\n## Attributes\n- `streams` - Total number of streams of the run\n- `per_stream_fps` - Mean FPS per stream (null until the run has finished)\n- `passed` - Whether the run met `fps_floor` (null until the run has finished)"
+      },
       "DensityJobStatus": {
         "properties": {
           "id": {
@@ -6994,7 +7039,7 @@
               }
             ],
             "title": "Min Stream Fps",
-            "description": "FPS of the slowest stream. A density test passes a stream count only if this reaches `fps_floor`. `null` when no per-stream FPS was measured; `per_stream_fps` is then the only measure.",
+            "description": "FPS of the slowest stream, reported for diagnostics. A density test compares mean `per_stream_fps` with `fps_floor`. `null` when no per-stream FPS was measured.",
             "examples": [
               27.5
             ]
@@ -7013,6 +7058,14 @@
             ],
             "title": "Latency Tracer Metrics",
             "description": "Last observed DLStreamer `latency_tracer` sample per stream, keyed by `stream_id` (`{source_name}__{sink_name}`). `null` when no latency samples were read: the job was executed with `execution_config.enable_latency_metrics=false`, or latency was requested but DL Streamer Pipeline Server runs without the latency tracer (the job's `details` then say so). An empty object `{}` means samples were read but none arrived \u2014 for example when the pipeline stopped before the server's first export."
+          },
+          "iterations": {
+            "items": {
+              "$ref": "#/components/schemas/DensityIteration"
+            },
+            "type": "array",
+            "title": "Iterations",
+            "description": "Runs of the density search so far, oldest first. The last one has no result while it is running."
           }
         },
         "type": "object",
@@ -7029,7 +7082,7 @@
           "video_output_paths"
         ],
         "title": "DensityJobStatus",
-        "description": "**Status of a density test job.**\n\nInherits all fields from TestsJobStatus without changes.\nDoes not include live_stream_urls because density tests do not support\nlive-streaming output mode (only disabled or file modes are allowed).\n\n## Attributes\n- *Inherited from TestsJobStatus* - id, start_time, elapsed_time, state, details, total_fps, per_stream_fps, min_stream_fps, total_streams, streams_per_pipeline, video_output_paths"
+        "description": "**Status of a density test job.**\n\nInherits all fields from TestsJobStatus and adds the runs of the search.\nDoes not include live_stream_urls because density tests do not support\nlive-streaming output mode (only disabled or file modes are allowed).\n\n## Attributes\n- *Inherited from TestsJobStatus* - id, start_time, elapsed_time, state, details, total_fps, per_stream_fps, min_stream_fps, total_streams, streams_per_pipeline, video_output_paths\n- `iterations` - Runs of the density search so far, oldest first"
       },
       "DensityJobSummary": {
         "properties": {
@@ -7055,9 +7108,9 @@
         "properties": {
           "fps_floor": {
             "type": "integer",
-            "minimum": 0.0,
+            "exclusiveMinimum": 0.0,
             "title": "Fps Floor",
-            "description": "Minimum acceptable FPS per stream.",
+            "description": "Minimum acceptable mean FPS per stream.",
             "examples": [
               30
             ]
@@ -7115,7 +7168,7 @@
           "pipeline_density_specs"
         ],
         "title": "DensityTestSpec",
-        "description": "**Request body for starting a density test.**\n\nSupports two modes, selected automatically from the request shape\n(see ``PipelineDensitySpec`` for details):\n\n- **Classic density** \u2014 no spec sets ``streams``; the benchmark\n  searches the total stream count and splits it across pipelines\n  using ``stream_rate`` ratios (must sum to 100).\n- **Mixed density** \u2014 exactly two specs, exactly one with\n  ``streams`` set; that pipeline is pinned to ``streams`` and the\n  other pipeline is incremented by the same algorithm as classic\n  density.\n\n## Attributes\n- `fps_floor` - Minimum acceptable FPS per stream\n- `pipeline_density_specs` - List of pipelines. Carries `stream_rate` (classic mode) or `streams` (mixed mode) per spec.\n- `execution_config` - Configuration for output generation, metadata publishing and runtime limits\n\n### Example (classic mode)\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-a3f5d9e1\",\n        \"variant_id\": \"variant-abc123\"\n      },\n      \"stream_rate\": 50\n    },\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-b4c6e2f8\",\n        \"variant_id\": \"variant-def456\"\n      },\n      \"stream_rate\": 50\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```\n\n### Example (mixed mode - pipeline 1 fixed at 4 streams, pipeline 2 incremented)\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-a3f5d9e1\",\n        \"variant_id\": \"variant-abc123\"\n      },\n      \"streams\": 4\n    },\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-b4c6e2f8\",\n        \"variant_id\": \"variant-def456\"\n      }\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```"
+        "description": "**Request body for starting a density test.**\n\nSupports two modes, selected automatically from the request shape\n(see ``PipelineDensitySpec`` for details):\n\n- **Classic density** \u2014 no spec sets ``streams``; the benchmark\n  searches the total stream count and splits it across pipelines\n  using ``stream_rate`` ratios (must sum to 100).\n- **Mixed density** \u2014 exactly two specs, exactly one with\n  ``streams`` set; that pipeline is pinned to ``streams`` and the\n  other pipeline is incremented by the same algorithm as classic\n  density.\n\n## Attributes\n- `fps_floor` - Minimum acceptable mean FPS per stream\n- `pipeline_density_specs` - List of pipelines. Carries `stream_rate` (classic mode) or `streams` (mixed mode) per spec.\n- `execution_config` - Configuration for output generation, metadata publishing and runtime limits\n\n### Example (classic mode)\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-a3f5d9e1\",\n        \"variant_id\": \"variant-abc123\"\n      },\n      \"stream_rate\": 50\n    },\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-b4c6e2f8\",\n        \"variant_id\": \"variant-def456\"\n      },\n      \"stream_rate\": 50\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```\n\n### Example (mixed mode - pipeline 1 fixed at 4 streams, pipeline 2 incremented)\n```json\n{\n  \"fps_floor\": 30,\n  \"pipeline_density_specs\": [\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-a3f5d9e1\",\n        \"variant_id\": \"variant-abc123\"\n      },\n      \"streams\": 4\n    },\n    {\n      \"pipeline\": {\n        \"source\": \"variant\",\n        \"pipeline_id\": \"pipeline-b4c6e2f8\",\n        \"variant_id\": \"variant-def456\"\n      }\n    }\n  ],\n  \"execution_config\": {\n    \"output_mode\": \"disabled\",\n    \"max_runtime\": 0,\n    \"metadata_mode\": \"disabled\"\n  }\n}\n```"
       },
       "Device": {
         "properties": {
@@ -8667,7 +8720,7 @@
               }
             ],
             "title": "Min Stream Fps",
-            "description": "FPS of the slowest stream. A density test passes a stream count only if this reaches `fps_floor`. `null` when no per-stream FPS was measured; `per_stream_fps` is then the only measure.",
+            "description": "FPS of the slowest stream, reported for diagnostics. A density test compares mean `per_stream_fps` with `fps_floor`. `null` when no per-stream FPS was measured.",
             "examples": [
               27.5
             ]
@@ -9013,7 +9066,7 @@
           "pipeline"
         ],
         "title": "PipelineDensitySpec",
-        "description": "**Per-pipeline configuration for density tests.**\n\nThe pipeline can be specified in two ways:\n- `variant` - Reference to an existing pipeline variant by pipeline_id and variant_id\n- `graph` - Inline pipeline graph provided directly\n\nUsed in DensityTestSpec to describe how streams are assigned to each\npipeline. The schema supports two modes, selected automatically based\non whether the optional `streams` field is provided:\n\n## Modes\n\n### Classic density (default)\nAll specs omit `streams`. The benchmark searches for the maximum\ntotal stream count that still meets ``fps_floor`` and splits it\nbetween pipelines using ``stream_rate`` ratios (must sum to 100).\n\n### Mixed density\nExactly one of two specs sets `streams` to a fixed value. The\npipeline with `streams` is pinned to that count; the other pipeline\nis the one the benchmark increments (using the same exponential +\nbisection search as classic density). ``stream_rate`` is ignored in\nthis mode.\n\n## Attributes\n- `pipeline` - Graph source (either a reference to existing variant or inline graph; discriminated by 'source' field: \"variant\" or \"graph\")\n- `stream_rate` - Relative share of total streams for this pipeline expressed as percentage (classic mode only; all stream_rate values must sum to 100)\n- `streams` - Fixed input stream count for this pipeline (mixed-density mode). When set on one of exactly two specs, the other spec is incremented by the benchmark algorithm.\n\n### Example (Variant reference, classic mode)\n```json\n{\n  \"pipeline\": {\n    \"source\": \"variant\",\n    \"pipeline_id\": \"pipeline-a3f5d9e1\",\n    \"variant_id\": \"variant-abc123\"\n  },\n  \"stream_rate\": 50\n}\n```\n\n### Example (Inline graph, classic mode)\n```json\n{\n  \"pipeline\": {\n    \"source\": \"graph\",\n    \"pipeline_graph\": {\n      \"nodes\": [...],\n      \"edges\": [...]\n    }\n  },\n  \"stream_rate\": 50\n}\n```\n\n### Example (Mixed density - this spec is the fixed pipeline)\n```json\n{\n  \"pipeline\": {\n    \"source\": \"variant\",\n    \"pipeline_id\": \"pipeline-a3f5d9e1\",\n    \"variant_id\": \"variant-abc123\"\n  },\n  \"streams\": 4\n}\n```"
+        "description": "**Per-pipeline configuration for density tests.**\n\nThe pipeline can be specified in two ways:\n- `variant` - Reference to an existing pipeline variant by pipeline_id and variant_id\n- `graph` - Inline pipeline graph provided directly\n\nUsed in DensityTestSpec to describe how streams are assigned to each\npipeline. The schema supports two modes, selected automatically based\non whether the optional `streams` field is provided:\n\n## Modes\n\n### Classic density (default)\nAll specs omit `streams`. The benchmark searches for the maximum\ntotal stream count that still meets ``fps_floor`` and splits it\nbetween pipelines using ``stream_rate`` ratios (must sum to 100).\n\n### Mixed density\nExactly one of two specs sets `streams` to a fixed value. The\npipeline with `streams` is pinned to that count; the other pipeline\nis the one the benchmark increments (using the same search as\nclassic density). ``stream_rate`` is ignored in\nthis mode.\n\n## Attributes\n- `pipeline` - Graph source (either a reference to existing variant or inline graph; discriminated by 'source' field: \"variant\" or \"graph\")\n- `stream_rate` - Relative share of total streams for this pipeline expressed as percentage (classic mode only; all stream_rate values must sum to 100)\n- `streams` - Fixed input stream count for this pipeline (mixed-density mode). When set on one of exactly two specs, the other spec is incremented by the benchmark algorithm.\n\n### Example (Variant reference, classic mode)\n```json\n{\n  \"pipeline\": {\n    \"source\": \"variant\",\n    \"pipeline_id\": \"pipeline-a3f5d9e1\",\n    \"variant_id\": \"variant-abc123\"\n  },\n  \"stream_rate\": 50\n}\n```\n\n### Example (Inline graph, classic mode)\n```json\n{\n  \"pipeline\": {\n    \"source\": \"graph\",\n    \"pipeline_graph\": {\n      \"nodes\": [...],\n      \"edges\": [...]\n    }\n  },\n  \"stream_rate\": 50\n}\n```\n\n### Example (Mixed density - this spec is the fixed pipeline)\n```json\n{\n  \"pipeline\": {\n    \"source\": \"variant\",\n    \"pipeline_id\": \"pipeline-a3f5d9e1\",\n    \"variant_id\": \"variant-abc123\"\n  },\n  \"streams\": 4\n}\n```"
       },
       "PipelineDescription": {
         "properties": {

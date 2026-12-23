@@ -11,7 +11,13 @@ from unittest.mock import MagicMock, patch
 import httpx
 
 import dlsps2_runner
-from dlsps2_runner import Dlsps2PipelineRunner
+from dlsps2_runner import (
+    RUN_PHASE_MEASURING,
+    RUN_PHASE_STARTING,
+    RUN_PHASE_STOPPING,
+    RUN_PHASE_WARMUP,
+    Dlsps2PipelineRunner,
+)
 from gst_properties import LAUNCH_TOKEN, quote_property
 from pipeline_events import add_event_outputs
 
@@ -312,6 +318,13 @@ class TestDlsps2RunnerInit(unittest.TestCase):
     def test_default_is_no_pinning(self):
         self.assertEqual(Dlsps2PipelineRunner().pinned_cpu_cores, [])
 
+    def test_warmup_override_preserves_default_for_other_runs(self):
+        with patch("dlsps2_runner.DLSPS2_WARMUP_S", 5):
+            self.assertEqual(Dlsps2PipelineRunner(max_runtime=10)._warmup(), 5)
+            self.assertEqual(
+                Dlsps2PipelineRunner(max_runtime=10, warmup_seconds=0)._warmup(), 0
+            )
+
 
 class TestDlsps2RunnerValidation(Dlsps2RunnerTestBase):
     def _runner(self, **kwargs) -> Dlsps2PipelineRunner:
@@ -511,9 +524,9 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
             ["/pipelines/inst-1", "/pipelines/inst-2"],
         )
         pushed = self._pushed_values()
-        # A rate needs two frame_count readings.
-        self.assertEqual(pushed[:4], [0.0, 0.0, 15.0, 25.0])
-        self.assertEqual(pushed[-1], 0.0)
+        # 0 before the streams start; a rate needs two frame_count readings.
+        self.assertEqual(pushed[:5], [0.0, 0.0, 0.0, 15.0, 25.0])
+        self.assertEqual(pushed[-2:], [0.0, 0.0])
 
     def test_window_starts_at_first_frame_before_any_fps_report(self):
         fake = _FakeStreamSet(
@@ -544,7 +557,7 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
         result = self._run(self._runner(max_runtime=10), fake)
 
         self.assertEqual(result.stream_fps, {"stream": 15.0})
-        self.assertEqual(self._pushed_values()[:5], [0.0, 30.0, 0.0, 30.0, 0.0])
+        self.assertEqual(self._pushed_values()[1:6], [0.0, 30.0, 0.0, 30.0, 0.0])
 
     def test_frame_count_that_drops_starts_again_from_the_new_reading(self):
         fake = _FakeStreamSet(self._counted([0, 10, 20, 30, 40, 50, 60, 5, 15, 25]))
@@ -609,7 +622,199 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
 
         self.assertIn("Stream b failed on DLSPS 2.0: device lost", str(ctx.exception))
         self.assertEqual(len(fake.calls("DELETE")), 2)
-        self.assertEqual(self._pushed_values(), [0.0])
+        self.assertEqual(self._pushed_values(), [0.0, 0.0, 0.0])
+
+    def _pushed_phases(self) -> list[int]:
+        return [c.args[1] for c in self.pushed_fps.call_args_list]
+
+    def test_live_fps_is_pushed_with_the_phase_of_the_run(self):
+        queued = {"state": "QUEUED", "frame_fps": 0.0}
+        fake = _FakeStreamSet([[queued], [_running(30.0)]])
+
+        self._run(self._runner(max_runtime=10, warmup_seconds=2), fake)
+
+        # Before the launch, queued at t=0 and the first frame seen at t=1; the
+        # warm-up lasts to t=3, so the first counted interval ends at t=4.
+        self.assertEqual(
+            self._pushed_phases(),
+            [RUN_PHASE_STARTING] * 3
+            + [RUN_PHASE_WARMUP] * 2
+            + [RUN_PHASE_MEASURING] * 7
+            + [RUN_PHASE_STOPPING] * 2,
+        )
+        self.assertEqual({c.args[2] for c in self.pushed_fps.call_args_list}, {1})
+
+    def test_measuring_phase_marks_only_the_counted_intervals(self):
+        fake = _FakeStreamSet(self._counted([0, 30, 60, 90]))
+
+        result = self._run(self._runner(max_runtime=3, warmup_seconds=0), fake)
+
+        self.assertEqual(result.stream_fps, {"stream": 30.0})
+        self.assertEqual(
+            list(zip(self._pushed_values(), self._pushed_phases())),
+            [
+                (0.0, RUN_PHASE_STARTING),
+                (0.0, RUN_PHASE_STARTING),
+                (30.0, RUN_PHASE_MEASURING),
+                (30.0, RUN_PHASE_MEASURING),
+                (0.0, RUN_PHASE_STOPPING),
+                (0.0, RUN_PHASE_STOPPING),
+            ],
+        )
+
+    def test_reading_from_before_the_last_first_frame_is_not_counted(self):
+        def poll(a_count: int, b_count: int | None, at: float) -> list[dict]:
+            b_started = {"first_frame_time": 1001.5} if at > 1001 else {}
+            return [
+                _running(30.0, frame_count=a_count, frame_count_time=at),
+                _running(
+                    0.0,
+                    frame_count=b_count or 0,
+                    frame_count_time=None if b_count is None else at,
+                    **b_started,
+                ),
+            ]
+
+        # Stream a gets 3 frames in the second in which b starts; the server
+        # reads its count 0.5 s before the first frame of b.
+        fake = _FakeStreamSet(
+            [
+                poll(0, None, 1000.0),
+                poll(3, None, 1001.0),
+                poll(18, 0, 1002.0),
+                poll(48, 30, 1003.0),
+                poll(78, 60, 1004.0),
+            ]
+        )
+
+        result = self._run_streams(self._runner(max_runtime=4, warmup_seconds=0), fake)
+
+        self.assertEqual(result.stream_fps, {"a": 30.0, "b": 30.0})
+        self.assertEqual(
+            list(zip(self._pushed_values(), self._pushed_phases()))[1:6],
+            [
+                (0.0, RUN_PHASE_STARTING),
+                (1.5, RUN_PHASE_STARTING),
+                (7.5, RUN_PHASE_STARTING),
+                (30.0, RUN_PHASE_MEASURING),
+                (30.0, RUN_PHASE_MEASURING),
+            ],
+        )
+
+    def test_slow_start_gets_its_own_warm_up(self):
+        # Stream b gets its first frame after `late` polls, `late` seconds after a.
+        for late, warmup_polls in ((0, 1), (3, 1), (4, 3)):
+            with self.subTest(late=late):
+                waiting = [[_running(30.0), _running(0.0)]] * late
+                started = [
+                    _running(30.0),
+                    _running(30.0, first_frame_time=1000.0 + late),
+                ]
+                runner = self._runner(
+                    max_runtime=8, warmup_seconds=1, slow_start_warmup_seconds=3
+                )
+
+                result = self._run_streams(runner, _FakeStreamSet([*waiting, started]))
+
+                self.assertEqual(
+                    self._pushed_phases().count(RUN_PHASE_WARMUP), warmup_polls
+                )
+                self.assertEqual(result.stream_fps, {"a": 30.0, "b": 30.0})
+
+    def test_warm_up_override_is_at_most_half_the_run(self):
+        runner = Dlsps2PipelineRunner(max_runtime=6, warmup_seconds=5)
+
+        self.assertEqual(runner._warmup(), 3)
+
+    def test_warm_up_that_extends_the_run_keeps_the_measured_time(self):
+        measuring_polls = []
+        for extends in (False, True):
+            runner = self._runner(
+                max_runtime=6, warmup_seconds=5, warmup_extends_run=extends
+            )
+            self._run(runner, _FakeStreamSet([[_running(30.0)]]))
+            measuring_polls.append(self._pushed_phases().count(RUN_PHASE_MEASURING))
+            self.assertEqual(self.clock.now, 11.0 if extends else 6.0)
+            self.clock.now = 0.0
+
+        # Extended: one measured second per second of max_runtime.
+        self.assertEqual(measuring_polls, [2, 6])
+
+    def test_density_excludes_a_cached_warmup_reading(self) -> None:
+        samples = [(0, 0), (1, 50), (1, 50), (3, 120), (4, 140), (5, 160), (6, 180)]
+        fake = _FakeStreamSet(
+            [
+                [_running(20, frame_count=count, frame_count_time=1000 + second)]
+                for second, count in samples
+            ]
+        )
+        runner = self._runner(max_runtime=3, warmup_seconds=2, warmup_extends_run=True)
+
+        result = self._run(runner, fake)
+
+        self.assertEqual(result.stream_fps, {"stream": 20.0})
+
+    def test_density_waits_for_the_full_sample_window_with_slow_polls(self) -> None:
+        def poll() -> list[dict]:
+            second = self.clock.now
+            self.clock.sleep(0.5)
+            count = round(20 * min(second, 7.5) + 60 * max(0, second - 7.5))
+            return [_running(20, frame_count=count, frame_count_time=1000 + second)]
+
+        runner = self._runner(max_runtime=6, warmup_seconds=2, warmup_extends_run=True)
+        result = self._run(runner, _FakeStreamSet([poll]))
+
+        self.assertEqual(result.stream_fps, {"stream": (90 + 90) / 6})
+
+    def test_timed_density_waits_for_the_last_stream_window(self) -> None:
+        polls = [
+            [
+                _running(20, frame_count=20 * second, frame_count_time=1000 + second),
+                _running(20, frame_count=count, frame_count_time=1000 + sample_time),
+            ]
+            for second, (sample_time, count) in enumerate(
+                [(0, 0), (1, 20), (1, 20), (3, 60), (4, 80), (5, 100), (6, 180)]
+            )
+        ]
+        runner = self._runner(max_runtime=3, warmup_seconds=2, warmup_extends_run=True)
+
+        result = self._run_streams(runner, _FakeStreamSet(polls))
+
+        self.assertEqual(result.stream_fps, {"a": 20.0, "b": 40.0})
+
+    def test_timed_density_times_out_when_sample_time_stops_advancing(self) -> None:
+        def poll() -> list[dict]:
+            return [
+                _running(
+                    30, frame_count=int(30 * self.clock.now), frame_count_time=1000
+                )
+            ]
+
+        fake = _FakeStreamSet([poll])
+        runner = self._runner(
+            max_runtime=3,
+            warmup_seconds=2,
+            warmup_extends_run=True,
+            inactivity_timeout=4,
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "Timed out.*measurement window"):
+            self._run(runner, fake)
+
+        self.assertEqual(len(fake.calls("DELETE")), 1)
+
+    def test_timed_density_rejects_eos_before_every_stream_has_a_full_window(
+        self,
+    ) -> None:
+        running = _running(30, avg_fps=30)
+        done = {**running, "state": "COMPLETED"}
+        fake = _FakeStreamSet([[running, running], [running, done], [done, done]])
+        runner = self._runner(max_runtime=6, warmup_seconds=2, warmup_extends_run=True)
+
+        with self.assertRaisesRegex(RuntimeError, "measurement window"):
+            self._run_streams(runner, fake)
+
+        self.assertEqual(len(fake.calls("DELETE")), 2)
 
     def test_cancel_stops_without_raising(self):
         runner = self._runner()
@@ -688,7 +893,7 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
             self._run_streams(self._runner(), fake)
 
         self.assertEqual(len(fake.pipeline_requests), 1)
-        self.assertEqual(self._pushed_values(), [])
+        self.assertEqual(self._pushed_values(), [0.0])
 
     def test_each_launch_string_is_validated_once_per_runner(self):
         runner = self._runner()
@@ -926,32 +1131,43 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
 class TestDlsps2RunnerFpsPush(unittest.TestCase):
     @patch("dlsps2_runner.threading.Thread", _ImmediateThread)
     @patch("dlsps2_runner.urllib.request.urlopen")
-    def test_push_uses_metrics_manager_url_and_job_tag(self, mock_urlopen):
+    def test_push_sends_fps_and_run_phase_in_one_batch_with_job_tag(self, mock_urlopen):
         with patch.dict(os.environ, {"METRICS_MANAGER_URL": "http://mm:9090/"}):
             runner = Dlsps2PipelineRunner(job_id="job-7")
 
-        runner._push_fps_metric(42.0)
+        runner._push_fps_metric(42.0, RUN_PHASE_MEASURING, 34)
 
         req = mock_urlopen.call_args.args[0]
-        self.assertEqual(req.full_url, "http://mm:9090/api/v1/metrics/simple")
+        tags = {"job_id": "job-7"}
+        self.assertEqual(req.full_url, "http://mm:9090/api/v1/metrics")
         self.assertEqual(
             json.loads(req.data),
-            {"name": "fps", "value": 42.0, "tags": {"job_id": "job-7"}},
+            {
+                "metrics": [
+                    {"name": "fps", "fields": {"value": 42.0}, "tags": tags},
+                    {
+                        "name": "pipeline_run",
+                        "fields": {"phase": RUN_PHASE_MEASURING, "streams": 34},
+                        "tags": tags,
+                    },
+                ]
+            },
         )
 
     @patch("dlsps2_runner.threading.Thread", _ImmediateThread)
     @patch("dlsps2_runner.urllib.request.urlopen")
     def test_push_without_job_id_has_no_tags(self, mock_urlopen):
-        Dlsps2PipelineRunner()._push_fps_metric(1.0)
+        Dlsps2PipelineRunner()._push_fps_metric(1.0, RUN_PHASE_STARTING, 1)
 
         payload = json.loads(mock_urlopen.call_args.args[0].data)
-        self.assertNotIn("tags", payload)
+        for metric in payload["metrics"]:
+            self.assertNotIn("tags", metric)
 
     @patch("dlsps2_runner.threading.Thread", _ImmediateThread)
     @patch("dlsps2_runner.urllib.request.urlopen", side_effect=OSError("down"))
     def test_push_failure_is_logged_not_raised(self, _mock_urlopen):
         with self.assertLogs("dlsps2_runner", level="WARNING") as logs:
-            Dlsps2PipelineRunner()._push_fps_metric(1.0)
+            Dlsps2PipelineRunner()._push_fps_metric(1.0, RUN_PHASE_STARTING, 1)
 
         self.assertIn("Failed to push fps metric", logs.output[0])
 

@@ -15,12 +15,22 @@ the end of the launch string: the branch with `gvafpscounter` if exactly one bra
 otherwise the branch that ends in the stream's main sink. In a VLM pipeline whose `gvafpscounter` sits after
 `gvagenai`, the FPS is therefore the rate of the VLM branch, not of the decode branch beside it.
 `Dlsps2PipelineRunner` (`vippet/dlsps2_runner.py`) polls the status of each instance every
-`DLSPS2_POLL_INTERVAL_S` seconds (default `1`). After a warm-up of `DLSPS2_WARMUP_S` seconds (default `5`, at
-most half the run), counted from the moment every stream has reported its first frame, a stream's FPS is the
-growth of its `frame_count` divided by the time between the readings, for as long as every stream runs. The
-seconds in which a bursty stream, such as a VLM branch, or a stream below 1 fps passes no frames count too. The
-slowest stream judges the run. While the run lasts, the runner pushes the mean FPS per stream between the last two
-readings to metrics-manager as the live **FPS** metric, tagged with the `job_id`. A stream whose `frame_count` stops
+`DLSPS2_POLL_INTERVAL_S` seconds (default `1`). Density tests use a warm-up of `2` seconds after every stream has
+reported its first frame, or `5` seconds when the first frames of the first and the last stream are more than `3`
+seconds apart: streams that start that far apart need a few seconds more to reach full speed. A density run
+lasts `max_runtime` seconds after its warm-up. Other normal-mode runs use `DLSPS2_WARMUP_S` seconds (default
+`5`), which is part of `max_runtime` and at most half a timed run. A stream's FPS is the growth of its
+`frame_count` divided by the time between the readings, for as long as every stream runs. The server reads the
+count about once a second on its own schedule, so a reading taken before the first frame of the last stream to
+start does not open a counted interval. The seconds in which a bursty stream, such as a VLM branch, or a stream
+below 1 fps passes no frames count too. The mean FPS per stream judges a density run; the slowest stream is
+reported separately. While the run lasts, the runner pushes the mean FPS per stream between the last two
+readings to metrics-manager as the live **FPS** metric, tagged with the `job_id`. The same request carries a
+`pipeline_run` measurement with the stream count (`streams`) and the `phase` of the run: `1` while streams
+start, `2` during the warm-up, `3` once the live FPS of every stream comes from an interval that counts towards
+the result, and `4` while the streams stop. The runner pushes FPS `0` with phase `1` before it starts the
+streams and with phase `4` while it stops them, because it reads no frame counts then. The live FPS of phases
+`1` and `2` also averages streams without two readings yet as `0`. A stream whose `frame_count` stops
 growing for `inactivity_timeout` seconds fails the run, and a stream without two readings, such as in a run shorter
 than the warm-up, reports its final `avg_fps`.
 

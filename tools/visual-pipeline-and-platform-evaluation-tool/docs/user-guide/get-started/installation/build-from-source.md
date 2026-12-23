@@ -176,9 +176,8 @@ Every pipeline runs on a
 container, the `dlstreamer-pipeline-server` service. The server runs:
 
 - pipeline validation;
-- performance and density tests and benchmarks, with every stream as its own server instance, so the job
-  status also reports the slowest stream's FPS, and a density test counts a stream count as passing only if
-  its slowest stream reaches the FPS floor;
+- performance and density tests and benchmarks, with every stream as its own server instance. The job
+  status also reports the slowest stream's FPS; density tests compare mean FPS per stream to the FPS floor;
 - the conversion of videos to `.ts` for looping.
 
 `make build` builds the server image from `microservices/dlstreamer-pipeline-server/dlsps2` in the same

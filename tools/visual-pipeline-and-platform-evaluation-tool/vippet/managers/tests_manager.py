@@ -9,6 +9,7 @@ import httpx
 from graph import Graph
 
 from internal_types import (
+    InternalDensityIteration,
     InternalDensityJobStatus,
     InternalDensityJobSummary,
     InternalExecutionConfig,
@@ -1050,12 +1051,19 @@ class TestsManager:
             with self._jobs_lock:
                 self.runners[job_id] = benchmark
 
+            def record_iterations(iterations: list[InternalDensityIteration]) -> None:
+                with self._jobs_lock:
+                    job = self.jobs.get(job_id)
+                    if isinstance(job, InternalDensityJobStatus):
+                        job.iterations = iterations
+
             # Run the benchmark
             results = benchmark.run(
                 pipeline_density_specs=internal_spec.pipeline_density_specs,
                 fps_floor=internal_spec.fps_floor,
                 execution_config=internal_spec.execution_config,
                 job_id=job_id,
+                on_iterations=record_iterations,
             )
 
             # Collect actual video file lists from output directories after benchmark completes
@@ -1087,6 +1095,11 @@ class TestsManager:
                         job.state = InternalTestJobState.COMPLETED
                         job.end_time = int(time.time() * 1000)
                         job.details = ["Density test completed successfully"]
+                        if results.per_stream_fps < internal_spec.fps_floor:
+                            job.details.append(
+                                "No configuration met the FPS floor; the result "
+                                "shows the last run."
+                            )
                         if latency_requested and not enable_latency_metrics:
                             job.details.append(LATENCY_NOT_COLLECTED_DETAIL)
 

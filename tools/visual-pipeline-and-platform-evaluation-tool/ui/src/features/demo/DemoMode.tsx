@@ -62,6 +62,7 @@ import { useMetricHistory } from "@/hooks/useMetricHistory.ts";
 import { useActiveJobSync } from "@/hooks/useActiveJobSync";
 import { MetricsDashboard } from "@/features/metrics/MetricsDashboard.tsx";
 import { ParticipationSlider } from "@/features/pipeline-tests/ParticipationSlider.tsx";
+import { isValidDensityFpsFloor } from "@/features/pipeline-tests/densitySelection";
 import { StreamsSlider } from "@/features/pipeline-tests/StreamsSlider.tsx";
 import { PipelineStreamsSummary } from "@/features/pipeline-tests/PipelineStreamsSummary.tsx";
 import { useNavigate } from "react-router";
@@ -276,7 +277,8 @@ const DemoMode = () => {
   const [pipelineSelections, setPipelineSelections] = useState<
     PipelineSelection[]
   >([]);
-  const [fpsFloor, setFpsFloor] = useState<number>(30);
+  const [fpsFloorInput, setFpsFloorInput] = useState("30");
+  const fpsFloor = Number(fpsFloorInput);
   const [densityIterationDurationEnabled, setDensityIterationDurationEnabled] =
     useState(false);
   const [densityIterationDurationSeconds, setDensityIterationDurationSeconds] =
@@ -298,6 +300,7 @@ const DemoMode = () => {
     total_streams: number | null;
     streams_per_pipeline: PipelineStreamSpec[] | null;
     video_output_paths: { [key: string]: string[] } | null;
+    details: string[];
   } | null>(null);
   const [performanceResult, setPerformanceResult] = useState<{
     total_fps: number | null;
@@ -340,6 +343,8 @@ const DemoMode = () => {
     "performance-test" | "density-test"
   >("performance-test");
   const isDensityRunning = isRunning;
+  const invalidDensityFloor =
+    activeTest === "density-test" && !isValidDensityFpsFloor(fpsFloor);
   const isRunDisabled =
     activeTest === "performance-test"
       ? isPerformanceRunning || !!performanceJobId
@@ -737,6 +742,9 @@ const DemoMode = () => {
         total_streams: jobStatus.total_streams,
         streams_per_pipeline: jobStatus.streams_per_pipeline,
         video_output_paths: jobStatus.video_output_paths,
+        details: (jobStatus.details ?? []).filter(
+          (detail) => detail !== "Density test completed successfully",
+        ),
       });
       if (
         testStartTimestamp &&
@@ -772,6 +780,7 @@ const DemoMode = () => {
           total_streams: jobStatus.total_streams,
           streams_per_pipeline: jobStatus.streams_per_pipeline,
           video_output_paths: jobStatus.video_output_paths,
+          details: [],
         });
       } else {
         setTestResult(null);
@@ -971,7 +980,7 @@ const DemoMode = () => {
   };
 
   const handleRunTest = async () => {
-    if (pipelineSelections.length === 0) return;
+    if (pipelineSelections.length === 0 || invalidDensityFloor) return;
 
     setTestStarted(true);
     setTestStartTimestamp(Date.now());
@@ -2339,16 +2348,18 @@ const DemoMode = () => {
                                     {/* FPS Floor */}
                                     <div className="flex gap-6">
                                       <div className="space-y-2 py-2">
-                                        <label className="text-xs font-medium text-demo-panel-title block">
+                                        <label
+                                          htmlFor="demo-density-target-fps"
+                                          className="text-xs font-medium text-demo-panel-title block"
+                                        >
                                           Target FPS
                                         </label>
                                         <input
+                                          id="demo-density-target-fps"
                                           type="number"
-                                          value={fpsFloor}
-                                          onChange={(e) =>
-                                            setFpsFloor(
-                                              parseFloat(e.target.value) || 0,
-                                            )
+                                          value={fpsFloorInput}
+                                          onChange={(event) =>
+                                            setFpsFloorInput(event.target.value)
                                           }
                                           disabled={isReadOnly}
                                           className={cn(
@@ -2357,7 +2368,9 @@ const DemoMode = () => {
                                               "opacity-60 cursor-not-allowed",
                                           )}
                                           placeholder="Minimum FPS threshold"
-                                          min={0}
+                                          min={1}
+                                          required
+                                          aria-invalid={invalidDensityFloor}
                                         />
                                       </div>
 
@@ -2485,8 +2498,9 @@ const DemoMode = () => {
                   </button>
                   <button
                     onClick={isRunDisabled ? handleStopTest : handleRunTest}
+                    disabled={!isRunDisabled && invalidDensityFloor}
                     className={cn(
-                      "flex-1 relative px-4 py-2.5 text-white rounded-lg font-bold tracking-wider text-sm shadow-lg transition-all duration-100",
+                      "flex-1 relative px-4 py-2.5 text-white rounded-lg font-bold tracking-wider text-sm shadow-lg transition-all duration-100 disabled:opacity-50",
                       colors.runButton,
                     )}
                   >
@@ -2784,6 +2798,14 @@ const DemoMode = () => {
 
                         {testResult && !densityJobId && (
                           <div className="space-y-3">
+                            {testResult.details.map((detail) => (
+                              <p
+                                key={detail}
+                                className="text-sm text-foreground"
+                              >
+                                {detail}
+                              </p>
+                            ))}
                             <div className="grid grid-cols-2 gap-2">
                               <div
                                 className={cn(

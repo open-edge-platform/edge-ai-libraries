@@ -6,10 +6,12 @@ based on configurable parameters and stream counts.
 
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from dlsps2_runner import Dlsps2PipelineRunner
 from internal_types import (
+    InternalDensityIteration,
     InternalExecutionConfig,
     InternalOutputMode,
     InternalPipelineDensitySpec,
@@ -18,6 +20,16 @@ from internal_types import (
 )
 from managers.pipeline_manager import PipelineManager
 from pipeline_runner import LatencyTracerSample
+
+# A failed run that reached this share of the FPS floor is repeated once.
+BOUNDARY_RETEST_RATIO = 0.9
+# Above this share of the first run's per-stream FPS, streams do not compete yet.
+UNCONTENDED_FPS_RATIO = 0.8
+
+# Warm-up of a density run, seconds: after streams that start together, and
+# after a slow start (see dlsps2_runner.SLOW_START_S).
+WARMUP_S = 2
+SLOW_START_WARMUP_S = 5
 
 
 @dataclass
@@ -130,6 +142,9 @@ class Benchmark:
             enable_latency_metrics=enable_latency_metrics,
             job_id=job_id,
             pinned_cpu_cores=pinned_cpu_cores,
+            warmup_seconds=WARMUP_S,
+            slow_start_warmup_seconds=SLOW_START_WARMUP_S,
+            warmup_extends_run=True,
         )
         self.logger = logging.getLogger(__name__)
 
@@ -216,6 +231,7 @@ class Benchmark:
         fps_floor: float,
         execution_config: InternalExecutionConfig,
         job_id: str,
+        on_iterations: Callable[[list[InternalDensityIteration]], None] | None = None,
     ) -> BenchmarkResult:
         """
         Run the benchmark and return the best configuration.
@@ -232,19 +248,23 @@ class Benchmark:
           variable. The route layer already enforces the "exactly two
           specs, exactly one with streams" constraint.
 
-        In both modes the same exponential growth + bisection algorithm
-        is used and the same pass/fail criterion decides when to stop: the
-        slowest stream must reach ``fps_floor`` when the runner reports
-        per-stream FPS (DLSPS 2.0), otherwise the mean per stream must.
+        Both modes re-estimate the capacity from the total FPS of every run
+        and test that value next. A run that fails just above the best result
+        and narrowly misses ``fps_floor`` is repeated once.
+        A configuration passes when
+        its mean FPS per stream reaches ``fps_floor``. The slowest stream's
+        FPS is reported separately for diagnostics.
 
         Args:
             pipeline_density_specs: List of InternalPipelineDensitySpec with resolved
                 pipeline information. ``stream_rate`` is used in classic mode,
                 ``streams`` selects/drives mixed mode.
-            fps_floor: Minimum FPS threshold per stream.
+            fps_floor: Minimum mean FPS threshold per stream.
             execution_config: InternalExecutionConfig for output and runtime.
                 Note: output_mode=live_stream is not supported for density tests.
             job_id: Unique job identifier used for generating output filenames.
+            on_iterations: Called with the runs of the search so far when a
+                run starts and when it has finished.
 
         Returns:
             BenchmarkResult with optimal stream configuration. The streams_per_pipeline
@@ -262,10 +282,11 @@ class Benchmark:
                 "Density tests do not support output_mode='live_stream'. "
                 "Use output_mode='disabled' or output_mode='file' instead."
             )
+        if not math.isfinite(fps_floor) or fps_floor <= 0:
+            raise ValueError("FPS floor must be a positive finite number")
 
-        # The search loop drives a single "search variable" through an
-        # exponential growth + bisection refinement. Its semantics depend
-        # on the density mode (see ``_calculate_streams_per_pipeline``):
+        # The search loop drives a single "search variable". Its semantics
+        # depend on the density mode (see ``_calculate_streams_per_pipeline``):
         #
         # * Classic mode: search_value == total streams across all pipelines.
         # * Mixed mode:   search_value == stream count of the incremented
@@ -276,18 +297,24 @@ class Benchmark:
         # FPS denominator) is always derived as the sum of per-pipeline
         # counts, so the same loop body works for both modes.
         mixed_mode = self._is_mixed_mode(pipeline_density_specs)
+        pinned_streams = sum(spec.streams or 0 for spec in pipeline_density_specs)
 
         search_value = 1
         n_streams = 1
         per_stream_fps = 0.0
         min_stream_fps: float | None = None
-        exponential = True
         lower_bound = 1
-        # We'll set this once we fall below the fps_floor
-        higher_bound = -1
+        higher_bound: int | None = None
         # Snapshot of the best-performing iteration observed so far.
         # `n_streams=0` marks "nothing has met fps_floor yet".
         best_config = _BestConfig()
+        last_passed = 0
+        failed_fps: dict[int, float] = {}
+        boundary_retested = False
+        baseline_fps: float | None = None
+        up_step = 1
+        down_step = 1
+        iterations: list[InternalDensityIteration] = []
 
         while True:
             # Resolve per-pipeline stream counts for this search step.
@@ -321,6 +348,9 @@ class Benchmark:
                 n_streams,
                 streams_per_pipeline_counts,
             )
+            iterations.append(InternalDensityIteration(streams=n_streams))
+            if on_iterations is not None:
+                on_iterations(list(iterations))
 
             # Build pipeline command using PipelineManager singleton.
             # `streams_per_pipeline` maps pipeline_id to the list of
@@ -359,23 +389,19 @@ class Benchmark:
                 per_stream_fps = total_fps / n_streams if n_streams > 0 else 0.0
             except (ValueError, TypeError, ZeroDivisionError):
                 raise RuntimeError("Failed to parse FPS metrics from pipeline results.")
-            if total_fps == 0 or math.isnan(per_stream_fps):
+            if total_fps == 0 or not math.isfinite(per_stream_fps):
                 raise RuntimeError("Pipeline returned zero or invalid FPS metrics.")
 
             min_stream_fps = result.min_stream_fps
-            judged_fps = (
-                min_stream_fps if min_stream_fps is not None else per_stream_fps
-            )
 
             self.logger.info(
-                "exit_code=%d, search_value=%d, n_streams=%d, total_fps=%f, per_stream_fps=%f, min_stream_fps=%s, exponential=%s, lower_bound=%d, higher_bound=%s, details=%s",
+                "exit_code=%d, search_value=%d, n_streams=%d, total_fps=%f, per_stream_fps=%f, min_stream_fps=%s, lower_bound=%d, higher_bound=%s, details=%s",
                 result.exit_code,
                 search_value,
                 n_streams,
                 total_fps,
                 per_stream_fps,
                 min_stream_fps,
-                exponential,
                 lower_bound,
                 higher_bound,
                 result.details,
@@ -399,43 +425,71 @@ class Benchmark:
                 )
             ]
 
-            # increase the search variable exponentially until we drop below fps_floor
-            if exponential:
-                if judged_fps >= fps_floor:
-                    best_config = self._snapshot_best(
-                        n_streams=n_streams,
-                        streams_per_pipeline=streams_per_pipeline_with_ids,
-                        per_stream_fps=per_stream_fps,
-                        video_output_paths=video_output_paths,
-                        min_stream_fps=min_stream_fps,
-                    )
-                    search_value *= 2
-                else:
-                    exponential = False
-                    higher_bound = search_value
-                    lower_bound = max(1, search_value // 2)
-                    search_value = (lower_bound + higher_bound) // 2
-            # use bisecting search for fine tune maximum number of streams
+            if baseline_fps is None:
+                baseline_fps = per_stream_fps
+            passed = per_stream_fps >= fps_floor
+            iterations[-1] = InternalDensityIteration(n_streams, per_stream_fps, passed)
+            if on_iterations is not None:
+                on_iterations(list(iterations))
+            if passed:
+                best_config = self._snapshot_best(
+                    n_streams=n_streams,
+                    streams_per_pipeline=streams_per_pipeline_with_ids,
+                    per_stream_fps=per_stream_fps,
+                    video_output_paths=video_output_paths,
+                    min_stream_fps=min_stream_fps,
+                )
+                last_passed = search_value
+                failed_fps.pop(search_value, None)
             else:
-                if judged_fps >= fps_floor:
-                    best_config = self._snapshot_best(
-                        n_streams=n_streams,
-                        streams_per_pipeline=streams_per_pipeline_with_ids,
-                        per_stream_fps=per_stream_fps,
-                        video_output_paths=video_output_paths,
-                        min_stream_fps=min_stream_fps,
-                    )
-                    lower_bound = search_value + 1
+                failed_fps[search_value] = per_stream_fps
+
+            lower_bound = last_passed + 1
+            higher_bound = min(failed_fps) - 1 if failed_fps else None
+
+            if higher_bound is not None and lower_bound > higher_bound:
+                # One noisy run just above the best result must not decide it.
+                if (
+                    not boundary_retested
+                    and failed_fps[lower_bound] >= fps_floor * BOUNDARY_RETEST_RATIO
+                ):
+                    boundary_retested = True
+                    search_value = lower_bound
+                    continue
+                break
+
+            # An estimate next to the run just made adds nothing: step away from
+            # it instead, doubling the step while the outcome repeats.
+            target = math.floor(total_fps / fps_floor) - pinned_streams
+            if passed:
+                if (
+                    not failed_fps
+                    and per_stream_fps >= baseline_fps * UNCONTENDED_FPS_RATIO
+                ):
+                    # Streams do not compete yet: throughput understates capacity.
+                    target = max(target, search_value * 2)
+                if target <= search_value:
+                    target = search_value + up_step
+                    up_step *= 2
                 else:
-                    higher_bound = search_value - 1
-
-                if lower_bound > higher_bound:
-                    break  # Binary search complete
-
-                search_value = (lower_bound + higher_bound) // 2
-
-            if search_value <= 0:
-                search_value = 1  # Prevent search variable from going below 1
+                    up_step = 1
+                down_step = 1
+            else:
+                if target >= search_value - 1:
+                    target = search_value - down_step
+                    down_step *= 2
+                else:
+                    down_step = 1
+                up_step = 1
+            # An estimate that an earlier run contradicts is dropped: halve the
+            # open range instead of testing its edge.
+            if higher_bound is not None:
+                if (passed and target > higher_bound) or (
+                    not passed and target < last_passed
+                ):
+                    target = (lower_bound + higher_bound) // 2
+                target = min(higher_bound, target)
+            search_value = max(lower_bound, target)
 
         if best_config.n_streams > 0:
             # Use the best configuration found

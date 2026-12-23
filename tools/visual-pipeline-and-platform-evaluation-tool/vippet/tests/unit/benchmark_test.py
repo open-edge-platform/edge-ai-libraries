@@ -280,19 +280,11 @@ class TestBenchmark(unittest.TestCase):
 
         with patch.object(self.benchmark.runner, "run") as mock_runner:
             mock_runner.side_effect = [
-                # Iter 1: n_streams=1, exponential phase
+                # Run 1: 1 stream meets the floor.
                 PipelineResult(
                     total_fps=30, per_stream_fps=30, num_streams=1, exit_code=0
                 ),
-                # Iter 2: n_streams=2, drops below floor, switch to binary search
-                PipelineResult(
-                    total_fps=40, per_stream_fps=20, num_streams=2, exit_code=0
-                ),
-                # Iter 3: n_streams=1 (binary search midpoint)
-                PipelineResult(
-                    total_fps=30, per_stream_fps=30, num_streams=1, exit_code=0
-                ),
-                # Iter 4: n_streams=2 (binary search continues)
+                # Run 2: 2 streams fall below the floor, which ends the search.
                 PipelineResult(
                     total_fps=40, per_stream_fps=20, num_streams=2, exit_code=0
                 ),
@@ -326,19 +318,11 @@ class TestBenchmark(unittest.TestCase):
 
         with patch.object(self.benchmark.runner, "run") as mock_runner:
             mock_runner.side_effect = [
-                # Iter 1: n_streams=1, exponential phase
+                # Run 1: 1 stream meets the floor.
                 PipelineResult(
                     total_fps=30, per_stream_fps=30, num_streams=1, exit_code=0
                 ),
-                # Iter 2: n_streams=2, drops below floor, switch to binary search
-                PipelineResult(
-                    total_fps=40, per_stream_fps=20, num_streams=2, exit_code=0
-                ),
-                # Iter 3: n_streams=1 (binary search midpoint)
-                PipelineResult(
-                    total_fps=30, per_stream_fps=30, num_streams=1, exit_code=0
-                ),
-                # Iter 4: n_streams=2 (binary search continues)
+                # Run 2: 2 streams fall below the floor, which ends the search.
                 PipelineResult(
                     total_fps=40, per_stream_fps=20, num_streams=2, exit_code=0
                 ),
@@ -385,15 +369,7 @@ class TestBenchmark(unittest.TestCase):
                 PipelineResult(
                     total_fps=60, per_stream_fps=60, num_streams=1, exit_code=0
                 ),
-                # Second run - drops below fps_floor
-                PipelineResult(
-                    total_fps=50, per_stream_fps=25, num_streams=2, exit_code=0
-                ),
-                # Binary search midpoint
-                PipelineResult(
-                    total_fps=60, per_stream_fps=60, num_streams=1, exit_code=0
-                ),
-                # Continue binary search
+                # Second run - drops below fps_floor, which ends the search
                 PipelineResult(
                     total_fps=50, per_stream_fps=25, num_streams=2, exit_code=0
                 ),
@@ -719,14 +695,13 @@ class TestBenchmarkLatencyTracerMetrics(unittest.TestCase):
         benchmark = Benchmark(enable_latency_metrics=True)
 
         # Iteration sequence produced by the search on a single pipeline
-        # with fps_floor=30: n_streams=1, 2, 4, 3, 4. Best = iter #4
+        # with fps_floor=30: n_streams=1, 2, 3, 4. Best = iter #3
         # (n_streams=3 at 31 fps).
         fps_plan = [
-            (1, 30),  # iter 1: best=1
-            (2, 40),  # iter 2: best=2
-            (4, 25),  # iter 3: drop below floor → switch to binary
-            (3, 31),  # iter 4: best=3  <-- tracer snapshot must come from here
-            (4, 25),  # iter 5: final iteration, below floor
+            (1, 60),  # iter 1: best=1
+            (2, 45),  # iter 2: best=2
+            (3, 31),  # iter 3: best=3  <-- tracer snapshot must come from here
+            (4, 25),  # iter 4: final iteration, below floor
         ]
 
         run_outputs = [
@@ -763,14 +738,14 @@ class TestBenchmarkLatencyTracerMetrics(unittest.TestCase):
                 job_id=self.job_id,
             )
 
-        # Best config landed at iteration #4 (index 3) with n_streams=3.
+        # Best config landed at iteration #3 (index 2) with n_streams=3.
         self.assertEqual(result.n_streams, 3)
         self.assertIsNotNone(result.latency_tracer_metrics)
         assert result.latency_tracer_metrics is not None
         self.assertEqual(
             result.latency_tracer_metrics["stream_a"].avg_ms,
-            4.0,
-            "Expected tracer sample from iteration 4 (best config), "
+            3.0,
+            "Expected tracer sample from iteration 3 (best config), "
             "got a sample from a different iteration.",
         )
 
@@ -794,8 +769,8 @@ class TestBenchmarkLatencyTracerMetrics(unittest.TestCase):
 
         benchmark = Benchmark(enable_latency_metrics=True)
 
-        # Single-pipeline 5-iteration plan identical to the test above.
-        fps_plan = [(1, 30), (2, 40), (4, 25), (3, 31), (4, 25)]
+        # Single-pipeline plan identical to the test above.
+        fps_plan = [(1, 60), (2, 45), (3, 31), (4, 25)]
         run_outputs = [
             PipelineResult(
                 total_fps=fps * n,
@@ -826,7 +801,7 @@ class TestBenchmarkLatencyTracerMetrics(unittest.TestCase):
         assert result.latency_tracer_metrics is not None
         # Overwrite the runner's map post-facto — the snapshot must stand.
         benchmark.runner.latency_tracer_metrics = {"stream_a": self._sample(99.0)}
-        self.assertEqual(result.latency_tracer_metrics["stream_a"].avg_ms, 4.0)
+        self.assertEqual(result.latency_tracer_metrics["stream_a"].avg_ms, 3.0)
 
     @patch("benchmark.PipelineManager")
     def test_tracer_disabled_leaves_result_metrics_none(
@@ -878,8 +853,7 @@ class TestBenchmarkMixedDensity(unittest.TestCase):
     Mixed-density mode is selected automatically by the Benchmark when
     any spec has ``streams`` set. Exactly one of the two specs must be
     fixed (``streams`` set, pinned across every iteration), and the
-    other one is incremented by the same exponential + bisection search
-    used for classic density.
+    other one is incremented by the same search used for classic density.
     """
 
     def setUp(self):
@@ -998,20 +972,19 @@ class TestBenchmarkMixedDensity(unittest.TestCase):
 
         * Fixed pipeline pinned to ``streams=5`` on every iteration.
         * Search variable drives the second pipeline through the same
-          exponential + bisection algorithm as classic density.
+          search as classic density.
         * Best configuration (highest n_streams that still meets
           ``fps_floor``) must be returned.
 
         Iteration plan (per_stream_fps chosen so the search terminates
         with the second pipeline at 3 streams):
 
-        | iter | sv | streams_per_pipeline | n_streams | per_stream_fps | branch       |
-        |------|----|----------------------|-----------|----------------|--------------|
-        |  1   |  1 | [5, 1]               |     6     |       40       | exp pass     |
-        |  2   |  2 | [5, 2]               |     7     |       35       | exp pass     |
-        |  3   |  4 | [5, 4]               |     9     |       20       | exp fail→bin |
-        |  4   |  3 | [5, 3]               |     8     |       31       | bin pass     |
-        |  5   |  4 | [5, 4]               |     9     |       20       | bin fail→end |
+        | iter | sv | streams_per_pipeline | n_streams | per_stream_fps | outcome    |
+        |------|----|----------------------|-----------|----------------|------------|
+        |  1   |  1 | [5, 1]               |     6     |       45       | pass       |
+        |  2   |  4 | [5, 4]               |     9     |       20       | fail       |
+        |  3   |  2 | [5, 2]               |     7     |       35       | pass       |
+        |  4   |  3 | [5, 3]               |     8     |       31       | pass → end |
 
         Best = iteration 4 → n_streams=8, [5, 3], per_stream_fps=31.
         """
@@ -1038,7 +1011,7 @@ class TestBenchmarkMixedDensity(unittest.TestCase):
         ]
 
         # (n_streams, per_stream_fps) for each iteration.
-        plan = [(6, 40), (7, 35), (9, 20), (8, 31), (9, 20)]
+        plan = [(6, 45), (9, 20), (7, 35), (8, 31)]
 
         with patch.object(self.benchmark.runner, "run") as mock_runner:
             mock_runner.side_effect = [
@@ -1146,20 +1119,177 @@ class TestBenchmarkMixedDensity(unittest.TestCase):
         self.assertGreater(len(set(grow_streams_seen)), 1)
 
 
-class TestBenchmarkSlowestStream(unittest.TestCase):
-    """With per-stream FPS, the slowest stream decides pass or fail."""
+class TestDensitySearch(unittest.TestCase):
+    def _run_search(self, specs, fps_floor, fps_for_streams, on_iterations=None):
+        benchmark = Benchmark()
+        counts = []
+
+        def fake_run(command, n_streams, **kwargs):
+            counts.append(n_streams)
+            fps = fps_for_streams(n_streams)
+            return PipelineResult(total_fps=fps * n_streams, per_stream_fps=fps)
+
+        with (
+            patch("benchmark.PipelineManager") as manager,
+            patch.object(benchmark.runner, "run", side_effect=fake_run),
+        ):
+            manager.return_value.build_pipeline_command.return_value = PipelineCommand(
+                command=""
+            )
+            result = benchmark.run(
+                specs,
+                fps_floor=fps_floor,
+                execution_config=create_internal_execution_config(),
+                job_id="job-1",
+                on_iterations=on_iterations,
+            )
+        return benchmark, result, counts
+
+    def test_every_run_is_reported_when_it_starts_and_when_it_ends(self):
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        reported = []
+
+        self._run_search(specs, 20, lambda n_streams: 100 / n_streams, reported.append)
+
+        self.assertEqual(
+            [
+                [(i.streams, i.per_stream_fps, i.passed) for i in runs]
+                for runs in reported
+            ],
+            [
+                [(1, None, None)],
+                [(1, 100.0, True)],
+                [(1, 100.0, True), (5, None, None)],
+                [(1, 100.0, True), (5, 20.0, True)],
+                [(1, 100.0, True), (5, 20.0, True), (6, None, None)],
+                [(1, 100.0, True), (5, 20.0, True), (6, 100 / 6, False)],
+            ],
+        )
+
+    def test_estimates_capacity_after_first_stream(self):
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        benchmark, result, counts = self._run_search(
+            specs, 20, lambda n_streams: 100 / n_streams
+        )
+        self.assertEqual(counts, [1, 5, 6])
+        self.assertEqual(result.n_streams, 5)
+        self.assertEqual(benchmark.runner.warmup_seconds, 2)
+        self.assertEqual(benchmark.runner.slow_start_warmup_seconds, 5)
+        self.assertTrue(benchmark.runner.warmup_extends_run)
+
+    def test_failed_run_reestimates_instead_of_bisecting(self):
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        totals = {1: 1408, 46: 1010}
+        _, result, counts = self._run_search(
+            specs, 30, lambda n_streams: totals.get(n_streams, 1030) / n_streams
+        )
+        self.assertEqual(counts, [1, 46, 33, 34, 35, 35])
+        self.assertEqual(result.n_streams, 34)
+
+    def test_narrow_miss_is_retested_once_and_can_pass(self):
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        totals = {1: 1408, 46: 1010}
+        noisy_totals = iter([951])
+
+        def fps_for_streams(n_streams):
+            total = totals.get(n_streams, 1030)
+            if n_streams == 34:
+                total = next(noisy_totals, total)
+            return total / n_streams
+
+        _, result, counts = self._run_search(specs, 30, fps_for_streams)
+        self.assertEqual(counts, [1, 46, 33, 34, 34, 35])
+        self.assertEqual(result.n_streams, 34)
+
+    def test_uncontended_streams_double_until_fps_drops(self):
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        _, result, counts = self._run_search(
+            specs, 25, lambda n_streams: min(30, 1200 / n_streams)
+        )
+        self.assertEqual(counts, [1, 2, 4, 8, 16, 32, 64, 48, 49, 49])
+        self.assertEqual(result.n_streams, 48)
+
+    def test_classic_density_finds_capacity_above_100_streams(self) -> None:
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        _, result, counts = self._run_search(
+            specs, 20, lambda n_streams: 2600 / n_streams
+        )
+        self.assertEqual(result.n_streams, 130)
+        self.assertIn(131, counts)
+
+    def test_failed_first_stream_is_not_repeated(self):
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        _, result, counts = self._run_search(specs, 20, lambda _: 10)
+        self.assertEqual(counts, [1])
+        self.assertEqual(result.n_streams, 1)
+
+    def test_failed_endpoint_is_not_repeated(self):
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        _, result, counts = self._run_search(
+            specs, 20, lambda n_streams: 25 if n_streams < 4 else 10
+        )
+        self.assertEqual(counts, [1, 2, 4, 3])
+        self.assertEqual(result.n_streams, 3)
+
+    def test_mixed_density_finds_capacity_with_more_than_100_fixed_streams(
+        self,
+    ) -> None:
+        specs = [
+            create_internal_density_spec("fixed", "fixed", streams=110),
+            create_internal_density_spec("variable", "variable"),
+        ]
+        _, result, counts = self._run_search(
+            specs, 20, lambda n_streams: 2600 / n_streams
+        )
+        self.assertEqual(counts[0], 111)
+        self.assertIn(131, counts)
+        self.assertEqual(result.n_streams, 130)
+        self.assertEqual(
+            [spec.streams for spec in result.streams_per_pipeline], [110, 20]
+        )
+
+    def test_monotonic_capacity_is_found_without_repeated_counts(self):
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        for capacity in range(1, 13):
+            with self.subTest(capacity=capacity):
+                _, result, counts = self._run_search(
+                    specs,
+                    20,
+                    lambda n_streams: 30 if n_streams <= capacity else 10,
+                )
+                self.assertEqual(result.n_streams, capacity)
+                self.assertEqual(len(counts), len(set(counts)))
+                self.assertIn(capacity + 1, counts)
+
+    def test_capacity_cliff_is_found_in_few_runs(self):
+        # Total FPS collapses above the capacity, so every estimate is off.
+        specs = [create_internal_density_spec("pipeline", "pipeline")]
+        for capacity in range(1, 131):
+            with self.subTest(capacity=capacity):
+                _, result, counts = self._run_search(
+                    specs,
+                    20,
+                    lambda n_streams: 30 if n_streams <= capacity else 10,
+                )
+                self.assertEqual(result.n_streams, capacity)
+                self.assertLessEqual(len(counts), 2 * capacity.bit_length() + 1)
+
+
+class TestBenchmarkMeanStream(unittest.TestCase):
+    """The mean decides pass or fail; the slowest stream remains informative."""
 
     STREAM_COMMANDS = {"s0": "pipeline 0", "s1": "pipeline 1"}
 
     def setUp(self):
         self.specs = [create_internal_density_spec("/pipelines/p/variants/v", "p")]
-        # Mean 35 passes a floor of 30 at 2 streams; the slowest stream does not.
         self.results = [
             PipelineResult(total_fps=40, per_stream_fps=40, stream_fps={"s0": 40.0}),
             PipelineResult(
                 total_fps=70, per_stream_fps=35, stream_fps={"s0": 45.0, "s1": 25.0}
             ),
-        ] * 2
+            PipelineResult(total_fps=60, per_stream_fps=15),
+            PipelineResult(total_fps=75, per_stream_fps=25),
+        ]
 
     def _run(self, benchmark: Benchmark) -> BenchmarkResult:
         with patch("benchmark.PipelineManager") as mock_pipeline_manager_cls:
@@ -1177,12 +1307,26 @@ class TestBenchmarkSlowestStream(unittest.TestCase):
         self.run_calls = run.call_args_list
         return result
 
-    def test_slowest_stream_below_floor_fails_the_iteration(self):
+    def test_mean_above_floor_passes_even_when_slowest_is_below(self):
         result = self._run(Benchmark())
 
-        self.assertEqual(result.n_streams, 1)
-        self.assertEqual(result.per_stream_fps, 40)
-        self.assertEqual(result.min_stream_fps, 40.0)
+        self.assertEqual(result.n_streams, 2)
+        self.assertEqual(result.per_stream_fps, 35)
+        self.assertEqual(result.min_stream_fps, 25.0)
+
+    def test_estimate_uses_mean_instead_of_slowest_stream(self):
+        benchmark = Benchmark()
+        self.results = [
+            PipelineResult(total_fps=60, per_stream_fps=60, stream_fps={"s0": 60}),
+            PipelineResult(
+                total_fps=240, per_stream_fps=120, stream_fps={"s0": 209, "s1": 31}
+            ),
+            PipelineResult(cancelled=True),
+        ]
+
+        self._run(benchmark)
+
+        self.assertEqual(self.run_calls[2].args[1], 8)
 
     def test_dlsps2_runner_gets_latency_flag(self):
         benchmark = Benchmark(enable_latency_metrics=True)
@@ -1196,7 +1340,7 @@ class TestBenchmarkSlowestStream(unittest.TestCase):
         self.assertIsInstance(benchmark.runner, Dlsps2PipelineRunner)
         result = self._run(benchmark)
 
-        self.assertEqual(result.n_streams, 1)
+        self.assertEqual(result.n_streams, 2)
         for call in self.run_calls:
             self.assertEqual(call.kwargs["stream_commands"], self.STREAM_COMMANDS)
 
@@ -1206,7 +1350,6 @@ class TestBenchmarkSlowestStream(unittest.TestCase):
             PipelineResult(total_fps=70, per_stream_fps=35),
             PipelineResult(total_fps=60, per_stream_fps=15),
             PipelineResult(total_fps=90, per_stream_fps=30),
-            PipelineResult(total_fps=60, per_stream_fps=15),
         ]
 
         result = self._run(Benchmark())

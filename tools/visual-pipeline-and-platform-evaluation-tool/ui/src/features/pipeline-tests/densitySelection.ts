@@ -17,6 +17,9 @@ export interface MixedPipelineSelection {
 
 export const DEFAULT_MIXED_STREAMS = 1;
 
+export const isValidDensityFpsFloor = (value: number): boolean =>
+  Number.isSafeInteger(value) && value > 0;
+
 export const distributeStreamRates = <T extends { stream_rate: number }>(
   selections: T[],
 ): T[] => {

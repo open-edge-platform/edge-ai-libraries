@@ -2,9 +2,9 @@
 
 This article explains how to run density tests in ViPPET and interpret the results.
 A density test finds the maximum number of streams that can run while keeping the target
-minimum FPS per stream. Compared to a standard performance test (fixed stream count),
-density testing increases the load and searches for the highest stable stream count that
-still meets your FPS requirement.
+minimum mean FPS per stream. Individual streams may run below the target. Compared to a
+standard performance test (fixed stream count), density testing increases the load and searches for the highest
+stream count that still meets your FPS requirement.
 Therefore, it answers the question: `How many concurrent streams can this platform sustain
 at my required FPS floor?`
 
@@ -25,33 +25,34 @@ Mode selection is driven by the new optional `streams` field on each pipeline sp
 - Any other combination (one spec with `streams`, three specs, both with `streams`, etc.)
   is rejected with HTTP 400.
 
-Both modes use the same exponential-growth + binary-search algorithm and the same pass/fail
+Both modes use the same FPS-based search and the same pass/fail
 criterion (`fps_floor`). Only the meaning of the search variable differs.
 
 ## Density Testing Algorithm
 
 The density testing algorithm is designed to find the maximum number of concurrent video
 streams that can be processed while maintaining a minimum performance threshold (FPS floor).
-The algorithm uses a two-phase approach:
+After every run it estimates the capacity as `total FPS / fps_floor` and tests that value next.
 
-### Phase 1: Exponential Growth
+### Search
 
-- Start with `search_value = 1` and run the pipeline.
-- Double `search_value` after each successful run that meets the FPS threshold.
-- Continue exponentially (`1 -> 2 -> 4 -> 8 -> 16...`) until the per-stream FPS drops below the specified `fps_floor`.
+- Start with `search_value = 1`.
+- While streams still run at 80% or more of the first run's per-stream FPS, double the value:
+  throughput does not show the capacity yet.
+- Otherwise test the estimated capacity, whether the last run passed or failed.
+- When the estimate is next to the value just tested, step away from it by 1, 2, 4... streams
+  instead.
+- When an earlier run contradicts the estimate (it is above a value that failed, or below a
+  value that passed), test the middle of the remaining range instead.
+- Increase the stream count until a run misses the FPS floor. Then search between the
+  highest count that passed and the lowest count that failed.
 - Track the best configuration that still meets the performance requirements.
 
-### Phase 2: Binary Search Refinement
+### Stop Condition
 
-- Switch to binary search once performance drops below the threshold.
-- Set bounds:
-  - Lower bound = last successful `search_value` (`N/2`).
-  - Upper bound = current failing `search_value` (`N`).
-- Bisect the range and test the midpoint.
-- Adjust bounds based on results:
-  - If `FPS >= threshold`: update best config, move lower bound up.
-  - If `FPS < threshold`: move upper bound down.
-- Continue until bounds converge.
+- The search ends when one value passes and the next higher value fails.
+- If that failing run reached at least 90% of `fps_floor`, ViPPET repeats it once. If the repeated
+  run passes, the search continues upwards. At most one run is repeated per test.
 
 The meaning of `search_value` depends on the mode:
 
@@ -93,17 +94,17 @@ Before running the test, configure the workload in the **Density** tab.
 #### Classic mode configuration
 
 1. Open the **Density** tab.
-1. Set **FPS Floor** — minimum acceptable per-stream FPS (for example, `30`).
+1. Set **FPS Floor** — minimum acceptable mean FPS per stream (for example, `30`).
 1. Add one or more pipelines.
 1. For each pipeline, set **Stream Rate** so all pipelines sum to `100%`.
 1. Leave **Streams** unset on every pipeline (this keeps the request in classic mode).
-1. Set **Max runtime** — duration of each iteration in seconds (for example, `10`).
+1. Set **Max runtime** — measured duration of each iteration in seconds (for example, `10`).
 
 | Parameter                  | Description                                                                                                      | Example                              |
 |----------------------------|------------------------------------------------------------------------------------------------------------------|--------------------------------------|
-| **FPS Floor**              | Minimum acceptable per-stream FPS. The algorithm stops when it cannot maintain this threshold.                   | `30`                                 |
+| **FPS Floor**              | Minimum acceptable mean FPS per stream. The algorithm stops when it cannot maintain this threshold.              | `30`                                 |
 | **Stream Rate**            | Percentage of total streams allocated to this pipeline. All rates must sum to 100%.                              | Pipeline A: `60%`, Pipeline B: `40%` |
-| **Max runtime**            | How long each iteration runs before measuring FPS (seconds). Longer iterations provide more stable measurements. | `10`                                 |
+| **Max runtime**            | Measured seconds of each iteration, after its warm-up. Longer iterations provide more stable measurements.       | `10`                                 |
 | **Output mode**            | `disabled` or `file`. Live streaming is not supported for density tests.                                         | `disabled`                           |
 | **Enable latency metrics** | When enabled, measures end-to-end pipeline latency (avg/min/max) per reporting interval.                         | `disabled`                           |
 
@@ -119,7 +120,7 @@ Use mixed mode when one pipeline must run at a known, fixed input stream count a
 to find out how many streams of a second pipeline the platform can run on top of it.
 
 1. Open the **Density** tab.
-1. Set **FPS Floor** — minimum acceptable per-stream FPS (for example, `30`).
+1. Set **FPS Floor** — minimum acceptable mean FPS per stream (for example, `30`).
 1. Add **exactly two** pipelines.
 1. On the pipeline you want to pin, set **Streams** to a positive integer (the fixed input
    stream count). Leave **Streams** unset on the other pipeline — that one will be
@@ -129,10 +130,10 @@ to find out how many streams of a second pipeline the platform can run on top of
 
 | Parameter                          | Description                                                                                    | Example    |
 |------------------------------------|------------------------------------------------------------------------------------------------|------------|
-| **FPS Floor**                      | Minimum acceptable per-stream FPS. The algorithm stops when it cannot maintain this threshold. | `30`       |
+| **FPS Floor**                      | Minimum acceptable mean FPS per stream. The search stops when it cannot keep this threshold.   | `30`       |
 | **Streams** *(fixed pipeline)*     | Fixed input stream count for the pinned pipeline. Must be a positive integer.                  | `4`        |
 | **Streams** *(grown pipeline)*     | Leave unset. The search starts at `1` and is incremented by the algorithm.                     | *(unset)*  |
-| **Max runtime**                    | How long each iteration runs before measuring FPS (seconds).                                   | `10`       |
+| **Max runtime**                    | Measured seconds of each iteration, after its warm-up.                                         | `10`       |
 | **Output mode**                    | `disabled` or `file`. Live streaming is not supported for density tests.                       | `disabled` |
 | **Enable latency metrics**         | When enabled, measures end-to-end pipeline latency (avg/min/max) per reporting interval.       | `disabled` |
 
@@ -149,14 +150,31 @@ After configuration, click **Run density test**.
 
 What happens during execution:
 
-- ViPPET starts the search variable at `1` and runs the pipelines for `max_runtime` seconds.
+- ViPPET starts the search variable at `1` and measures every run for `max_runtime` seconds.
+- Before the measurement, every run has a warm-up that does not count: `2` seconds after every
+  stream has started, or `5` seconds when the streams start more than `3` seconds apart.
+- With a positive **Max runtime**, every stream's frame counter must cover at least that many
+  seconds after warm-up. A delayed counter reading can extend the run. If a stream ends or
+  the runner times out before it observes a full window, the test fails instead of reporting partial FPS.
 - In **classic mode** the search variable is the total stream count; in **mixed mode** it
   is the stream count of the incremented pipeline (the fixed pipeline keeps its `streams`
   value).
-- If per-stream FPS ≥ `fps_floor`, the search variable doubles (exponential growth phase).
-- When FPS drops below `fps_floor`, ViPPET switches to binary search to refine the exact maximum.
-- The process ends when the algorithm converges on the best stable configuration.
-- Progress is reported in real time via the job status details.
+- After every run ViPPET estimates the capacity from the total FPS and tests that value next.
+  While streams still run at close to single-stream speed, it doubles the value instead.
+- The search ends when one value passes and the next higher value fails. ViPPET can repeat
+  that failing run once if it reached at least 90% of `fps_floor`.
+- The search has no fixed stream-count limit in either mode. The platform can run out of
+  memory before ViPPET finds a count that misses the FPS floor.
+- The search compares the mean FPS across all streams with the FPS floor, including fixed
+  streams in mixed mode. It reports the slowest stream separately.
+- While the test runs, the page lists every run of the search: its stream count, the measured
+  FPS per stream and whether it met the FPS floor. A run that repeats a stream count is marked
+  as a re-check. The job status returns the same list as `iterations`.
+- The **Frame Rate Over Time** chart marks the phases of every run: **Starting streams**,
+  **Warm-up**, **Measuring** and **Stopping**. Only the **Measuring** phase counts towards the
+  result. The button next to the chart title hides or shows the phases. The
+  chart shows `0` while streams stop. While streams start, it averages all streams of the run,
+  including those that do not run yet.
 
 > [!IMPORTANT]
 > If you cancel a density test while it is running, the job is marked as **FAILED**.
@@ -169,12 +187,14 @@ What happens during execution:
 
 ### Step 3: Interpreting Test Results
 
-When the job completes, ViPPET reports the best configuration that met the FPS floor:
+When the job completes, ViPPET reports the best configuration that met the FPS floor. If no
+run met it, the job details say so and the result shows the last run.
 
 | Result                        | Description                                                                            |
 |-------------------------------|----------------------------------------------------------------------------------------|
-| **Per Stream FPS**            | Achieved FPS per stream in the best configuration (≥ fps_floor)                        |
-| **Total Streams**             | Maximum number of concurrent streams that sustained the required FPS                   |
+| **Streams**                   | Highest tested number of concurrent streams that sustained the required FPS            |
+| **FPS per stream**            | Mean FPS per stream in the best configuration (≥ fps_floor)                            |
+| **Slowest stream FPS**        | FPS of the slowest stream in the best configuration; it may be below the FPS floor     |
 | **Streams per Pipeline**      | Distribution of streams across pipelines (see note below)                              |
 | **Output videos**             | Paths to output files from the best iteration (if output mode was `file`)              |
 | **Latency (avg / min / max)** | End-to-end pipeline latency in milliseconds, reported when latency metrics are enabled |

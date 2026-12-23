@@ -841,16 +841,16 @@ def get_density_statuses():
         "state": "RUNNING",
         "details": [],
         "total_fps": null,
-        "per_stream_fps": 28.5,
-        "min_stream_fps": 25.1,
-        "total_streams": 32,
-        "streams_per_pipeline": [
-          {"id": "pipeline-1", "streams": 16},
-          {"id": "pipeline-2", "streams": 16}
-        ],
-        "video_output_paths": {
-          "pipeline-1": ["/outputs/job456-p1-0.mp4"]
-        }
+                "per_stream_fps": null,
+                "min_stream_fps": null,
+                "total_streams": null,
+                "streams_per_pipeline": null,
+                "video_output_paths": null,
+                "iterations": [
+                    {"streams": 1, "per_stream_fps": 120.0, "passed": true},
+                    {"streams": 16, "per_stream_fps": 31.0, "passed": true},
+                    {"streams": 32, "per_stream_fps": null, "passed": null}
+                ]
       }
     ]
     ```
@@ -1682,6 +1682,14 @@ def _density_job_to_api_status(
         latency_tracer_metrics=_convert_latency_tracer_metrics(
             job.latency_tracer_metrics
         ),
+        iterations=[
+            schemas.DensityIteration(
+                streams=iteration.streams,
+                per_stream_fps=iteration.per_stream_fps,
+                passed=iteration.passed,
+            )
+            for iteration in job.iterations
+        ],
     )
 
 

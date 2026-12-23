@@ -1,6 +1,13 @@
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { Info } from "lucide-react";
-import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Customized,
+  XAxis,
+  YAxis,
+} from "recharts";
 import {
   type ChartConfig,
   ChartContainer,
@@ -14,7 +21,21 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  presentRunPhases,
+  RUN_PHASE_CAPTION_HEIGHT,
+} from "@/features/metrics/runPhases";
+import {
+  RunPhaseLegend,
+  RunPhaseOverlay,
+} from "@/features/metrics/RunPhaseOverlay";
 import { cn } from "@/lib/utils";
+
+const CHART_MARGIN = { top: 5, right: 5, bottom: 5, left: 5 };
+const PHASE_CHART_MARGIN = {
+  ...CHART_MARGIN,
+  top: CHART_MARGIN.top + RUN_PHASE_CAPTION_HEIGHT,
+};
 
 export interface MetricDataPoint {
   timestamp: number;
@@ -25,6 +46,8 @@ export interface MetricDataPoint {
 
 export interface MetricChartProps {
   title: string;
+  /** Control shown next to the title. */
+  titleAction?: ReactNode;
   data: MetricDataPoint[];
   dataKeys: string[];
   colors: string[];
@@ -41,10 +64,13 @@ export interface MetricChartProps {
   forceDark?: boolean;
   useDemoStyles?: boolean;
   wrapLegend?: boolean;
+  /** Mark the run phase carried by each point's `phase` and `streams`. */
+  showPhases?: boolean;
 }
 
 export const MetricChart = ({
   title,
+  titleAction,
   data,
   dataKeys,
   colors,
@@ -61,6 +87,7 @@ export const MetricChart = ({
   forceDark = false,
   useDemoStyles = false,
   wrapLegend = false,
+  showPhases = false,
 }: MetricChartProps) => {
   const chartConfig = useMemo(() => {
     const config: ChartConfig = {};
@@ -99,6 +126,11 @@ export const MetricChart = ({
     return formatted;
   }, [data, maxDataPoints, dataKeys]);
 
+  const runPhases = useMemo(
+    () => (showPhases ? presentRunPhases(data.slice(-maxDataPoints)) : []),
+    [showPhases, data, maxDataPoints],
+  );
+
   const totalTime = useMemo(() => {
     const lastPoint = data[data.length - 1];
     const firstPoint = data[0];
@@ -129,6 +161,11 @@ export const MetricChart = ({
   const summaryBorderClassName =
     "border-2 border-brand-accent/40 shadow-brand-accent/20 ring-1 ring-brand-accent/20";
   const summaryTitleClassName = "text-summary-title";
+  const footerPositionClassName = showLegend
+    ? "bottom-[1.875rem]"
+    : isCompact
+      ? "bottom-[-0.5rem]"
+      : "bottom-0";
 
   return (
     <div
@@ -173,6 +210,7 @@ export const MetricChart = ({
           >
             {title}
           </h3>
+          {titleAction}
           {titleTooltip && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -209,7 +247,10 @@ export const MetricChart = ({
                 : "h-[14.375rem] w-full",
           )}
         >
-          <AreaChart data={formattedData}>
+          <AreaChart
+            data={formattedData}
+            margin={showPhases ? PHASE_CHART_MARGIN : CHART_MARGIN}
+          >
             <CartesianGrid
               strokeDasharray="3 3"
               vertical={false}
@@ -319,6 +360,7 @@ export const MetricChart = ({
                 }
               />
             )}
+            {showPhases && <Customized component={RunPhaseOverlay} />}
             {dataKeys.map((key, index) => (
               <Area
                 key={key}
@@ -333,16 +375,17 @@ export const MetricChart = ({
             ))}
           </AreaChart>
         </ChartContainer>
-        <div
-          className={cn(
-            "absolute right-0 pb-2",
-            showLegend
-              ? "bottom-[1.875rem]"
-              : isCompact
-                ? "bottom-[-0.5rem]"
-                : "bottom-0",
-          )}
-        >
+        {runPhases.length > 0 && (
+          <RunPhaseLegend
+            phases={runPhases}
+            // Starts at the plot area: Y axis width plus the chart margin.
+            className={cn(
+              "absolute left-[5.3125rem] pb-2",
+              footerPositionClassName,
+            )}
+          />
+        )}
+        <div className={cn("absolute right-0 pb-2", footerPositionClassName)}>
           <span className="text-xs text-muted-foreground font-semibold">
             {totalTime}
           </span>
