@@ -50,8 +50,6 @@ jobs:
       github.actor != 'Copilot' &&
       github.actor != vars.AUTOMATION_ACTOR
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     timeout-minutes: 20
     steps:
       - name: Verify required tooling

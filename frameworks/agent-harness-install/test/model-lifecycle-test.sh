@@ -520,7 +520,7 @@ mixed_runtime_cli_dispatch() {
   (main status)
   (main onboard --harness hermes)
   (main onboard --harness openclaw)
-  cmp "$ACTIONS" <(printf 'host status hermes\nsandbox status openclaw\nhost status \nhost onboard hermes\nsandbox onboard openclaw\n')
+  cmp "$ACTIONS" <(printf 'host status hermes\nsandbox status openclaw\nhost status hermes\nhost onboard hermes\nsandbox onboard openclaw\n')
 }
 missing_option_values_fail_promptly() {
   fixture
