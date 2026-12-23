@@ -9,30 +9,30 @@ The Video Search and Summarization (VSS) sample application helps developers cre
 
 This guide shows how to:
 
-- **Set up the sample application**: Use the setup script to quickly deploy the application in your environment.
-- **Run different application modes**: Deploy in summary-only, search-only, dual-UI, or unified mode.
+- **Set up the sample application**: Configure and deploy VSS with Make and Docker Compose.
+- **Run different application modes**: Deploy in `Summary`, `Search`, `Dual UI`, or `Unified UI` mode.
 - **Modify application parameters**: Customize settings like inference models and deployment configurations to adapt the application to your specific requirements.
 
 ## Deployment Modes
 
 The application supports **four** deployment modes. Each mode deploys only the services and UI(s) relevant to the selected functionality:
 
-| Mode | Features | UI Layout | Description | Command Option |
+| Mode | Features | UI Layout | Description | Make command |
 | ---- | -------- | --------- | ----------- | -------------- |
-| **Summary** | Video summarization only | Summary UI available at `/` (root URI) | Summarize a given video with several tunable parameters. | `--summary` |
-| **Search** | Video Search only | Search UI available at `/` (root URI). | Search for entities in a given video. **Embedding used for search:** Video frame embeddings | `--search` |
-| **Dual UI** | Video Summarization and Video Search | Two separate UIs available at `/summary/` and `/search/` URI. | **Embedding used for search:** Video frame embeddings | `--summary --search` |
-| **Unified UI** | Video Summarization and **Modified** Video Search | A single unified UI available at `/` (root URI). | **Embedding used for search:** Summarized content text embeddings | `--summary-and-search` |
+| `Summary` | Video summarization only | Summary UI available at `/` (root URI) | Summarize a given video with several tunable parameters. | `make deploy-summary` |
+| `Search` | Video Search only | Search UI available at `/` (root URI). | Search for entities in a given video. **Embedding used for search:** Video frame embeddings | `make deploy-search` |
+| `Dual UI` | Video Summarization and Video Search | Two separate UIs available at `/summary/` and `/search/` URI. | **Embedding used for search:** Video frame embeddings | `make deploy-dual` |
+| `Unified UI` | Video Summarization and **Modified** Video Search | A single unified UI available at `/` (root URI). | **Embedding used for search:** Summarized content text embeddings | `make deploy-unified` |
 
 > [!NOTE]
-> The video search in **Unified UI** mode is modified for creating the embeddings of video summary texts and searching over them, rather than creating and using video frame embeddings. Hence, this mode includes video summarization feature, as well, in the same UI.
+> The video search in `Unified UI` mode is modified for creating the embeddings of video summary texts and searching over them, rather than creating and using video frame embeddings. Hence, this mode includes video summarization feature, as well, in the same UI.
 
 ## Prerequisites
 
 - Verify that your system meets the [minimum requirements](./get-started/system-requirements.md).
 - Install Docker tool: [Installation Guide](https://docs.docker.com/get-docker/).
 - Install Docker Compose tool: [Installation Guide](https://docs.docker.com/compose/install/).
-- Install Python programming language v3.11
+- Install Make.
 
 ## Project Structure
 
@@ -41,7 +41,7 @@ The repository is organized as follows:
 ```text
 sample-applications/video-search-and-summarization/
 ├── config/                        # Runtime configs
-│   ├── nginx/                     # Nginx templates used by setup.sh + compose
+│   ├── nginx/                     # Nginx templates used by Makefile + compose
 │   │   ├── nginx.conf
 │   │   ├── dual_ui.conf
 │   │   └── singleton_ui.conf
@@ -51,14 +51,15 @@ sample-applications/video-search-and-summarization/
 │   ├── compose.ui.yaml
 │   ├── compose.summary.yaml
 │   ├── compose.search.yaml
-│   ├── compose.search.vdms.yaml   # VDMS vector-DB backend overlay (default)
-│   ├── compose.search.milvus.yaml # Milvus vector-DB backend overlay
+│   ├── compose.search.vdms.yaml   # VDMS vector-DB backend overlay
+│   ├── compose.search.milvus.yaml # Milvus vector-DB backend overlay (default)
 │   ├── compose.ovms.yaml          # OVMS backend: makes ovms-service a required dependency
 │   ├── compose.vllm.yaml          # vLLM CPU backend
 │   ├── compose.vllm.xpu.yaml      # vLLM Intel Arc Pro B-series GPU/XPU backend (experimental)
 │   ├── compose.gpu_ovms.yaml
 │   ├── compose.npu_ovms.yaml
-│   └── compose.metrics-manager.yaml
+│   ├── compose.metrics-manager.yaml
+│   └── compose.mcp.yaml            # MCP server in every mode
 ├── docs/
 │   └── user-guide/                # User guides and tutorials
 ├── pipeline-manager/              # Orchestrates summarization and search pipelines
@@ -67,53 +68,50 @@ sample-applications/video-search-and-summarization/
 ├── ui/
 │   └── react/                     # Frontend application
 ├── cli/                           # Terminal UI and CLI workflows
-├── scripts/                       # Utility and helper scripts
+├── mcp/                           # MCP tool server
+├── scripts/
+│   ├── deploy.sh                  # Deployment and lifecycle operations
+│   ├── env.sh                     # Configuration and image names
+│   └── test_vss.sh                # Offline checks (make test-setup)
 ├── data/                          # Default watcher/input data directory
 ├── ov_models/                     # Local model cache/artifacts
-├── build.sh                       # Script for building application images
-├── setup.sh                       # Main setup and deployment script
+├── .env.example                   # Template for make init-env
+├── Makefile                       # Primary entrypoint (build, deploy, config, status, logs, stop, tests)
 └── README.md
 ```
 
 ## Set Required Environment Variables
 
-Before running the application, you need to set several environment variables:
+Run `make init-env` once to create `.env` from `.env.example`.
 
-1. **Configure the registry**:
-   The application uses registry URL and tag to pull the required images.
+1. **Configure the registry (optional)**:
+   The generated `.env` selects the following prebuilt images by default:
 
    ```bash
    export REGISTRY_URL=intel
    export TAG=latest
    ```
 
-2. **Set required credentials for some services**:
-   Following variables **must** be set on your current shell before running the setup script:
+2. **Check service credentials**:
+   `make init-env` generates local credentials for all modes.
 
-   ```bash
-   # MinIO credentials (object storage)
-   export MINIO_ROOT_USER=<your-minio-username>
-   export MINIO_ROOT_PASSWORD=<your-minio-password>
-
-   # PostgreSQL credentials (database)
-   export POSTGRES_USER=<your-postgres-username>
-   export POSTGRES_PASSWORD=<your-postgres-password>
-
-   # RabbitMQ credentials (message broker)
-   export RABBITMQ_USER=<your-rabbitmq-username>
-   export RABBITMQ_PASSWORD=<your-rabbitmq-password>
-   ```
+   | Service | Username | Password |
+   | --- | --- | --- |
+   | MinIO | `MINIO_ROOT_USER` | `MINIO_ROOT_PASSWORD` |
+   | PostgreSQL | `POSTGRES_USER` | `POSTGRES_PASSWORD` |
+   | RabbitMQ | `RABBITMQ_USER` | `RABBITMQ_PASSWORD` |
 
 3. **Set environment variables for model selection**:
 
-   You **must** set these environment variables on your current shell. Setting these variables is **mandatory** as they **do not** have any default values.
+   Model IDs are intentionally blank. Set the required IDs for your mode in
+   `.env`, export them as shown below, or pass non-secret overrides to Make.
 
    - **Mode-specific environment variables to set Models:**
 
       | Variable | Mode | Purpose |
       | -------- | ---- | ------- |
       | `VLM_MODEL_NAME` | Summary, Dual UI, Unified UI | VLM model for video captioning and summarization. |
-      | `OD_MODEL_NAME` | Summary, Dual UI, Unified UI | YOLO model for object detection during video ingestion. |
+      | `OD_MODEL_NAME` | Summary, Dual UI, Unified UI | Object detection model for video ingestion. Only Hugging Face `OpenVINO/<repo>` detection models are supported; they are used as-is (no conversion). |
       | `ASR_MODEL` | Summary, Dual UI, Unified UI | Audio Analyzer transcription model. Only Whisper variants are supported: `whisper-{tiny,base,small,medium,large}`. |
       | `MULTIMODAL_EMBEDDING_MODEL` | Search, Dual UI | Multimodal model for generating video frame embeddings. |
       | `TEXT_EMBEDDING_MODEL` | Unified UI | Text embedding model for generating summary text embeddings. |
@@ -122,7 +120,7 @@ Before running the application, you need to set several environment variables:
       | `OVMS_LLM_MODEL_NAME` | _(Optional)_ Summary, Dual UI, or Unified UI | LLM for OVMS-based final summary generation. When set and different from `VLM_MODEL_NAME`, enables split-model mode (separate VLM for captioning, LLM for summarization). |
       | `PM_AUDIO_USE_FULL_TRANSCRIPT_SUMMARY` | _(Optional)_ Summary, Dual UI | Enables condensed transcript summary injection in the prompt to generate video summary. |
 
-     **Common to all modes except `--search`:**
+     **Common to all modes except `Search`:**
 
       ```bash
       # For VLM-based chunk captioning and video summarization with OVMS (CPU or GPU).
@@ -139,18 +137,17 @@ Before running the application, you need to set several environment variables:
 
       # For NPU model and memory requirements, see "Use NPU acceleration for the final-summary LLM".
 
-      # When ENABLE_VLLM=true, vLLM is the only inference backend and setup.sh ignores OVMS_LLM_MODEL_NAME.
+      # When ENABLE_VLLM=true, vLLM is the only inference backend and `make deploy-*` ignores OVMS_LLM_MODEL_NAME.
 
-      # Object detection model used for Video Ingestion Service. Only generic
-      # YOLO models supported by the model-download ultralytics hub are
-      # supported (e.g. yolov8l, yolov8s).
-      export OD_MODEL_NAME="yolov8l"
+      # Object detection model used for Video Ingestion Service. Only Hugging Face
+      # OpenVINO/<repo> detection models are supported (used as-is, no conversion).
+      export OD_MODEL_NAME="OpenVINO/yolox_s-int8-ov"
 
       # Audio Analyzer transcription model. Only Whisper variants are supported.
       export ASR_MODEL="whisper-base"  # whisper-{tiny,base,small,medium,large}
       ```
 
-     **Required in `--search` and `--summary --search` mode:**
+     **Required in `Search` and `Dual UI` modes:**
 
       ```bash
       # Required for searching on video frame embeddings
@@ -163,7 +160,7 @@ Before running the application, you need to set several environment variables:
       # export DATAPREP_DETECTION_CLASSES="person,car"
       ```
 
-     **Required in `--summary-and-search` mode:**
+     **Required in `Unified UI` mode:**
 
       ```bash
       # Required for searching on video summary text embeddings
@@ -173,9 +170,9 @@ Before running the application, you need to set several environment variables:
       > [!NOTE]
       > Review the supported model list in [supported-models](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/supported-models.html) before choosing model names.
 
-4. **Configure summarization to use audio transcript (Summary and Dual UI mode):**
+4. **Configure summarization to use audio transcript (`Summary` and `Dual UI` modes):**
 
-   Used in `--summary` and `--summary --search` mode:
+   Used in `Summary` and `Dual UI` modes:
 
       ```bash
       # (OPTIONAL) Default value is true. Users can override this per-video in the upload modal.
@@ -187,34 +184,37 @@ Before running the application, you need to set several environment variables:
       >
       > This environment variable sets the **default** value. Users can override it per-video using the **"Use Audio in Summary"** checkbox in the Audio Settings section of the video upload modal.
 
-5. **Configure Directory Watcher (Search and Dual UI mode)**:
+5. **Configure Directory Watcher (`Search` and `Dual UI` modes)**:
 
-   For automated video ingestion into the search pipeline (available only  in `--search` and `--summary --search` modes), you can use the directory watcher service:
+   For automated video ingestion into the search pipeline (available only in `Search` and `Dual UI` modes), you can use the directory watcher service:
 
       ```bash
       # Path to the directory to watch on the host system. Default: "edge-ai-libraries/sample-applications/video-search-and-summarization/data"
       export VS_WATCHER_DIR="/path/to/your/video/directory"
       ```
 
-   > **Directory Watcher**: For complete setup instructions, configuration options, and usage details, see the [Directory Watcher Service Guide](./directory-watcher-guide.md). This service only works with `--search` and `--summary --search` modes.
+   > **Directory Watcher**: For complete setup instructions, configuration options, and usage details, see the [Directory Watcher Service Guide](./directory-watcher-guide.md). This service only works with `Search` and `Dual UI` modes.
 
-6. **Configure live RTSP stream ingestion (Search and Dual UI mode)**:
+6. **Configure live RTSP stream ingestion (`Search` and `Dual UI` modes)**:
 
-   Live camera ingestion is enabled by default in `--search` and
-   `--summary --search` modes. Registered RTSP cameras are decoded
-   continuously, embedded, and indexed for search. Manage them from the
-   **Live Streams** button in the UI toolbar.
+   Live camera ingestion is always enabled in `Search` and
+   `Dual UI` modes: the deployment script sets
+   `UI_LIVE_STREAMS_FEATURE=FEATURE_ON` for these modes, and `FEATURE_OFF` for
+   the others, overriding any value you export. Registered RTSP cameras are
+   decoded continuously, embedded, and indexed for search. Manage them from the
+   **Live streams** tab on the **Videos** page (open it with **Videos** in
+   the UI's left sidebar).
 
-   It is **not** available in `--summary` mode (there is no search index) or
-   in `--summary-and-search` mode, where the index holds text embeddings of
+   It is **not** available in `Summary` mode (there is no search index) or
+   in `Unified UI` mode, where the index holds text embeddings of
    summaries rather than video frame embeddings.
 
-      ```bash
-      # Set to FEATURE_OFF to hide the Live Streams button.
-      export UI_LIVE_STREAMS_FEATURE=FEATURE_ON
+   Tune live ingestion in `.env`, which ships with the defaults below, or
+   export a variable to override it for one deployment:
 
+      ```bash
       # Hours of live footage and embeddings to retain. 0 keeps everything,
-      # which grows the index without bound.
+      # which grows the index without bound. Paused cameras are pruned too.
       export LIVE_RETENTION_HOURS=24
 
       # Minutes between retention sweeps when retention is enabled.
@@ -245,11 +245,11 @@ Before running the application, you need to set several environment variables:
 
    The object detection confidence threshold applies to all cameras and
    uploads. Set it with the `DETECTION_CONFIDENCE` environment variable
-   (default `0.85`) before running `source setup.sh`.
+   (default `0.85`) in `.env`, via `export`, or on the `make deploy-*` CLI.
 
-7. **Control the frame extraction interval (Search and Dual UI mode)**:
+7. **Control the frame extraction interval (`Search` and `Dual UI` modes)**:
 
-   The DataPrep microservice samples frames from uploaded videos according to the `FRAME_INTERVAL` environment variable. Set this variable before running `source setup.sh` to control how often frames are selected for processing.
+   The DataPrep microservice samples frames from uploaded videos according to the `FRAME_INTERVAL` environment variable. Set this variable in `.env`, via `export`, or on `make deploy-*` to control how often frames are selected for processing.
 
    ```bash
    export FRAME_INTERVAL=15
@@ -257,7 +257,7 @@ Before running the application, you need to set several environment variables:
 
    In the example above, DataPrep processes every fifteenth frame: each selected frame (optionally after object detection) is converted into embeddings and stored in the vector database. Lower values improve recall at the cost of higher compute and storage usage, while higher values reduce processing load but may skip important frames. If you do not set this variable, the service falls back to its configured default.
 
-8. **Control duplicate-upload behavior in DataPrep (Search and Dual UI mode)**:
+8. **Control duplicate-upload behavior in DataPrep (`Search` and `Dual UI` modes)**:
 
    This setting controls whether DataPrep accepts repeated uploads of the same video content:
 
@@ -269,7 +269,7 @@ Before running the application, you need to set several environment variables:
 
    Duplicate detection is **content-based** (SHA-256 of uploaded bytes), not filename-based. A renamed copy of the same video is still detected as duplicate content, while two different videos that share the same filename are treated as different uploads.
 
-9. **Enable ROI consolidation (Search and Dual UI mode)**:
+9. **Enable ROI consolidation (`Search` and `Dual UI` modes)**:
 
    ROI consolidation groups overlapping object detections into merged regions of interest (ROIs) before cropping for embeddings. Enable this feature and tune it with the following environment variables:
 
@@ -296,19 +296,21 @@ Before running the application, you need to set several environment variables:
    > [!NOTE]
    > Enabling ROI consolidation can improve search relevance by creating more meaningful regions for embedding, but it may also increase processing time.
 
-10. **(Optional) Metrics Manager (Search, Dual UI, and Unified UI modes)**:
+10. **(Optional) Metrics Manager (`Search`, `Dual UI`, and `Unified UI` modes)**:
 
    Metrics Manager collects CPU, RAM, Intel® GPU, and Intel® NPU metrics and
-   serves them to the UI over server-sent events. Multimodal DataPrep publishes
+   serves them to the UI over server-sent events. The UI shows them in the
+   **Resource utilization** panel on the right, named by device model (for
+   example `GPU.1 · Intel® Arc™ B580 Graphics (dGPU)`), with one row per GPU. Multimodal DataPrep publishes
    each completed embedding pipeline's embeddings-per-second value directly to
    Metrics Manager; Pipeline Manager is not part of this path.
 
    ```bash
-   # Disabled by default
-   export ENABLE_METRICS_MANAGER=false
-
-   # Enable live metrics
+   # Enabled by default in search-enabled modes
    export ENABLE_METRICS_MANAGER=true
+
+   # Disable live metrics
+   export ENABLE_METRICS_MANAGER=false
    ```
 
    This integration requires the coordinated `multimodal-dataprep` image that
@@ -316,24 +318,40 @@ Before running the application, you need to set several environment variables:
    non-blocking: video ingestion continues if Metrics Manager is unavailable.
    GPU and NPU panels remain empty on hosts without those devices.
 
-11. **Tune Inference Concurrency (Summary and Dual UI mode)**:
+11. **Tune Inference Concurrency (`Summary` and `Dual UI` modes)**:
 
     Control how many concurrent inference requests the pipeline manager sends to OVMS or vLLM. These values affect throughput and resource utilization:
 
     ```bash
-    # Maximum concurrent VLM requests for chunk captioning (default: 4; 1 for vLLM)
-    export PM_VLM_CONCURRENT=4
+    # Maximum concurrent VLM requests for chunk captioning
+    # (default with OVMS: 2 on CPU, 8 on GPU, 4 otherwise; 1 for vLLM)
+    export PM_VLM_CONCURRENT=8
 
-    # Maximum concurrent LLM requests for final summarization (default: 2; 1 for vLLM)
+    # Maximum concurrent LLM requests for final summarization
+    # (default with OVMS: 1 on CPU or NPU, 2 otherwise; 1 for vLLM)
     export PM_LLM_CONCURRENT=2
+
+    # Maximum frames in one caption request (default: 12; 6 when the OVMS VLM is not on CPU)
+    export PM_MULTI_FRAME_COUNT=6
+
+    # Summaries that ingest (frame extraction and audio transcription) at once (default: 2)
+    export PM_INGEST_CONCURRENT=2
+
+    # How captions from several summaries share the VLM: fair (round-robin) or fifo (default: fair)
+    export PM_QUEUE_POLICY=fair
+
+    # Retries for a failed caption, summary, or ingestion start before it is marked failed (default: 3)
+    export PM_INFERENCE_MAX_RETRIES=3
     ```
 
     > [!NOTE]
-    > For OVMS deployments, the defaults are the same on CPU, GPU, and NPU. The setup script sets OVMS `max_num_seqs` to at least `PM_VLM_CONCURRENT + PM_LLM_CONCURRENT` (minimum 16; override with `OVMS_MAX_NUM_SEQS`). vLLM deployments default both values to `1`. Limits are global across all videos, and when the VLM and LLM are the same model, LLM requests share the VLM limit. If a GPU runs out of memory, lower these values.
+    > For OVMS deployments, the setup script picks defaults from the target devices; non-empty values you export are kept. Each Make invocation derives these values in a separate process, so changing devices does not leave stale defaults in your shell. A CPU saturates at one or two caption requests, and more only adds latency. A GPU keeps gaining throughput up to about eight requests of six frames, and larger frame groups only add latency. CPU and NPU final summaries run one at a time because a second request gains nothing. On a Core Ultra 9 285H integrated GPU with `Qwen3.5-4B-int8`, these defaults caption about two frames per second, so a video sampled at one frame per second finishes in about 0.6x its length; a CPU cannot keep up with real time. For several summaries at once on a GPU, putting the LLM on the NPU (`LLM_TARGET_DEVICE=NPU`) keeps the GPU free for captions. The setup script sets OVMS `max_num_seqs` to at least `PM_VLM_CONCURRENT + PM_LLM_CONCURRENT` (minimum 16; override with `OVMS_MAX_NUM_SEQS`). vLLM deployments default both concurrency values to `1`. Limits are global across all videos, and when the VLM and LLM are the same model, LLM requests share the VLM limit. If a GPU runs out of memory, lower these values.
+    >
+    > Several summaries can run at once. Up to `PM_INGEST_CONCURRENT` ingest together; later requests show **Waiting to start** with their place in the queue. Captions start while frames are still being extracted. With `fair`, every running summary gets VLM slots in turn, so a short video is not stuck behind a long one; `fifo` finishes the oldest request first. Final summaries always run oldest first, and when the VLM and LLM share a model, a waiting final summary gets the next free slot ahead of newer captions. Failed requests are retried with backoff; after `PM_INFERENCE_MAX_RETRIES` the step shows **Error** with the reason, and the final summary uses the captions that succeeded. Unfinished summaries resume after a Pipeline Manager restart.
 
-12. **Override OVMS Model Weight Compression Format (Summary and Dual UI mode)**:
+12. **Override OVMS Model Weight Compression Format (`Summary` and `Dual UI` modes)**:
 
-    When OVMS converts a model from a non-`OpenVINO/` repo, the setup script auto-selects the weight compression format based on the target device (`int8` for CPU, `int4` for GPU/NPU). Pre-converted `OpenVINO/` repos, such as the recommended models, keep the format in their name (for example `-int8-ov`), and these variables do not apply. You can override this auto-detection by setting these variables before running the setup script:
+    When OVMS converts a model from a non-`OpenVINO/` repo, the deployment script auto-selects the weight compression format based on the target device (`int8` for CPU, `int4` for GPU/NPU). Pre-converted `OpenVINO/` repos, such as the recommended models, keep the format in their name (for example `-int8-ov`), and these variables do not apply. You can override this auto-detection by setting these variables before deployment:
 
     ```bash
     # Override VLM model weight compression format (default: int8 for CPU, int4 for GPU)
@@ -346,7 +364,7 @@ Before running the application, you need to set several environment variables:
     > [!NOTE]
     > Lower precision formats like `int4` reduce memory usage and can improve throughput, but may affect output quality. The default auto-detection (`int8` for CPU, `int4` for GPU/NPU) is recommended for most use cases.
 
-13. **Configure Embedding Execution (Search and Dual UI mode)**:
+13. **Configure Embedding Execution (`Search` and `Dual UI` modes)**:
 
     The `multimodal-dataprep` service loads the embedding model in-process and generates
     embeddings during video search indexing. Enable OpenVINO™ optimization for the
@@ -361,7 +379,7 @@ Before running the application, you need to set several environment variables:
     > [!NOTE]
     > `multimodal-dataprep` embeds in-process (no separate embedding service is required for indexing). The standalone `multimodal-embedding-serving` service is used by `vector-retriever` to embed queries at search time.
 
-14. **Select devices per processing component (Search and Unified UI mode)**:
+14. **Select devices per processing component (`Search` and `Unified UI` modes)**:
 
     Each processing component picks its device independently. All default to `CPU`; set any to `GPU` or `NPU` as needed.
 
@@ -374,7 +392,7 @@ Before running the application, you need to set several environment variables:
     export MME_EMBEDDING_DEVICE=GPU
     ```
 
-    There is no "baseline" device, each component is configured directly, matching the Helm chart's per-component model.
+    There is no "baseline" device, each component is configured directly.
 
     > **Device note:** `DATAPREP_EMBEDDING_DEVICE` controls in-process embedding execution in `multimodal-dataprep`. `DATAPREP_DETECTION_DEVICE` controls object detection in `multimodal-dataprep` (`CPU`, `GPU` or `NPU`; check per-model NPU support on the [OpenVINO supported models](https://docs.openvino.ai/nightly/documentation/compatibility-and-support/supported-models.html) page and test your model — `OpenVINO/yolox_s-int8-ov`, `OpenVINO/yolox_tiny-fp16-ov`, `OpenVINO/yolox_l-int8-ov` and `OpenVINO/YOLO11n-fp16-ov` are verified on all three; on GPU, YOLOX FP16 variants run faster than INT8). `MME_EMBEDDING_DEVICE` controls embedding execution in `multimodal-embedding-serving`, which `vector-retriever` uses to embed queries at search time. `ENABLE_EMBEDDING_GPU=true` is a shortcut that sets `DATAPREP_EMBEDDING_DEVICE=GPU`. For NPU, set the explicit device variables.
 
@@ -442,11 +460,11 @@ To run a **GATED MODEL** like Llama models, you will need to pass your [huggingf
 Go to <https://huggingface.co/settings/tokens> to get your token.
 
 ```bash
-export GATED_MODEL=true
 export HUGGINGFACE_TOKEN=<your_huggingface_token>
 ```
 
-Once exported, run the setup script as mentioned [here](#run-the-application). Switch off the `GATED_MODEL` flag by running `export GATED_MODEL=false`, once you no longer use gated models. This avoids unnecessary authentication step during setup.
+Once exported, run the setup script as mentioned [here](#run-the-application). Unset it when you no longer
+need access. Never pass tokens on the Make command line.
 
 ## Application Overview
 
@@ -455,23 +473,23 @@ The Video Search and Summarization application supports multiple deployment mode
 > [!NOTE]
 > The application runs on port 12345 by default. You can change this by setting `APP_HOST_PORT` environment variable to another port number.
 
-| Mode | Command Option | UI Instances | Default URL(s) |
+| Mode | Make command | UI Instances | Default URL(s) |
 | ---- | -------------- | ------------ | -------------- |
-| Summary | `--summary` | Single Summary UI | `http://<host-ip>:12345/` |
-| Search | `--search` | Single Search UI | `http://<host-ip>:12345/` |
-| Dual UI | `--summary --search` | Separate Summary and Search UIs | `http://<host-ip>:12345/summary/` and `http://<host-ip>:12345/search/` |
-| Unified UI | `--summary-and-search` | Single unified UI (summary + search) | `http://<host-ip>:12345/` |
+| `Summary` | `make deploy-summary` | Single Summary UI | `http://<host-ip>:12345/` |
+| `Search` | `make deploy-search` | Single Search UI | `http://<host-ip>:12345/` |
+| `Dual UI` | `make deploy-dual` | Separate Summary and Search UIs | `http://<host-ip>:12345/summary/` and `http://<host-ip>:12345/search/` |
+| `Unified UI` | `make deploy-unified` | Single unified UI (summary + search) | `http://<host-ip>:12345/` |
 
 > [!NOTE]
-> In `--summary --search` mode, visiting `http://<host-ip>:12345/` redirects to the Video Summarization UI.
+> In `Dual UI` mode, visiting `http://<host-ip>:12345/` redirects to the Video Summarization UI.
 
-In modes, where Video Search is available (Search, Dual UI and Unified UI mode), the Vector DB index, the modality of input being used for creating embeddings and the embedding models would differ with modes.
+The following table shows which vector database index, input type, and embedding model each search-capable mode uses: `Search`, `Dual UI`, and `Unified UI`.
 
 | Mode | Vector-DB Index | Search Modality | Environment Variable Used |
 | ---- | --------------- | --------------- | ------------------------- |
-| Search | `video_frame_embeddings` | Multimodal embeddings of video frames | `MULTIMODAL_EMBEDDING_MODEL` |
-| Dual UI | `video_frame_embeddings` | Multimodal embeddings of video frames | `MULTIMODAL_EMBEDDING_MODEL` |
-| Unified UI | `video_summary_embeddings` | Text embeddings of generated summaries | `TEXT_EMBEDDING_MODEL` |
+| `Search` | `video_frame_embeddings` | Multimodal embeddings of video frames | `MULTIMODAL_EMBEDDING_MODEL` |
+| `Dual UI` | `video_frame_embeddings` | Multimodal embeddings of video frames | `MULTIMODAL_EMBEDDING_MODEL` |
+| `Unified UI` | `video_summary_embeddings` | Text embeddings of generated summaries | `TEXT_EMBEDDING_MODEL` |
 
 > **Automated Video Ingestion**: The Video Search pipeline includes an optional Directory Watcher service for automated video processing. See the [Directory Watcher Service Guide](./directory-watcher-guide.md) for details.
 
@@ -514,16 +532,16 @@ All OVMS examples use pre-converted `OpenVINO/` models, which are pulled as-is w
 
 | **Deployment Option** | **Embedding Pipeline Configuration** | **Detection Configuration** | **Environment Variables to Set** | **Recommended Models** | **Recommended Usage Model** |
 |--------|--------------------|---------------------|-----------------------|----------------|----------------|
-| Shared CPU | In-process embedding in `multimodal-dataprep` on CPU | Detection on CPU | (defaults — no device overrides) | Search/Dual: `CLIP/clip-vit-b-32`<br>Unified: `QwenText/qwen3-embedding-0.6b` | Default CPU-only search flow. |
-| Shared GPU | In-process embedding in `multimodal-dataprep` on GPU | Detection on GPU | `DATAPREP_EMBEDDING_DEVICE=GPU` + `DATAPREP_DETECTION_DEVICE=GPU` | Search/Dual: `CLIP/clip-vit-b-32` | Run both detection and embedding execution on GPU. |
-| Shared NPU | In-process embedding in `multimodal-dataprep` on NPU | Detection on NPU | `DATAPREP_EMBEDDING_DEVICE=NPU` + `DATAPREP_DETECTION_DEVICE=NPU` | Search/Dual: NPU-supported multimodal model | Run both detection and embedding execution on NPU. |
-| Split CPU/NPU | In-process embedding in `multimodal-dataprep` on NPU | Detection on CPU | `DATAPREP_EMBEDDING_DEVICE=NPU` + `DATAPREP_DETECTION_DEVICE=CPU` | Search/Dual: NPU-supported multimodal model | Keep detection on CPU while offloading embedding to NPU. |
-| Split CPU/GPU | In-process embedding in `multimodal-dataprep` on CPU | Detection on GPU | `DATAPREP_EMBEDDING_DEVICE=CPU` + `DATAPREP_DETECTION_DEVICE=GPU` | Search/Dual: `CLIP/clip-vit-b-32` | Offload object detection only while keeping embedding on CPU. |
-| Split CPU/NPU (Detection) | In-process embedding in `multimodal-dataprep` on CPU | Detection on NPU | `DATAPREP_EMBEDDING_DEVICE=CPU` + `DATAPREP_DETECTION_DEVICE=NPU` | Search/Dual: `CLIP/clip-vit-b-32` | Offload object detection to NPU while keeping embedding on CPU. |
+| Shared CPU | In-process embedding in `multimodal-dataprep` on CPU | Detection on CPU | (defaults — no device overrides) | `Search` and `Dual UI`: `CLIP/clip-vit-b-32`<br>`Unified UI`: `QwenText/qwen3-embedding-0.6b` | Default CPU-only search flow. |
+| Shared GPU | In-process embedding in `multimodal-dataprep` on GPU | Detection on GPU | `DATAPREP_EMBEDDING_DEVICE=GPU` + `DATAPREP_DETECTION_DEVICE=GPU` | `Search` and `Dual UI`: `CLIP/clip-vit-b-32` | Run both detection and embedding execution on GPU. |
+| Shared NPU | In-process embedding in `multimodal-dataprep` on NPU | Detection on NPU | `DATAPREP_EMBEDDING_DEVICE=NPU` + `DATAPREP_DETECTION_DEVICE=NPU` | `Search` and `Dual UI`: NPU-supported multimodal model | Run both detection and embedding execution on NPU. |
+| Split CPU/NPU | In-process embedding in `multimodal-dataprep` on NPU | Detection on CPU | `DATAPREP_EMBEDDING_DEVICE=NPU` + `DATAPREP_DETECTION_DEVICE=CPU` | `Search` and `Dual UI`: NPU-supported multimodal model | Keep detection on CPU while offloading embedding to NPU. |
+| Split CPU/GPU | In-process embedding in `multimodal-dataprep` on CPU | Detection on GPU | `DATAPREP_EMBEDDING_DEVICE=CPU` + `DATAPREP_DETECTION_DEVICE=GPU` | `Search` and `Dual UI`: `CLIP/clip-vit-b-32` | Offload object detection only while keeping embedding on CPU. |
+| Split CPU/NPU (Detection) | In-process embedding in `multimodal-dataprep` on CPU | Detection on NPU | `DATAPREP_EMBEDDING_DEVICE=CPU` + `DATAPREP_DETECTION_DEVICE=NPU` | `Search` and `Dual UI`: `CLIP/clip-vit-b-32` | Offload object detection to NPU while keeping embedding on CPU. |
 
 > [!NOTE]
 > 
-> 1) These options apply to modes where search is enabled: `--search`, `--summary --search`, and `--summary-and-search`.
+> 1) These options apply to modes where search is enabled: `Search`, `Dual UI`, and `Unified UI`.
 > 2) Each component device defaults to `CPU` and is set independently — there is no "baseline" device.
 > 3) Embedding for indexing runs **in-process** in `multimodal-dataprep` and follows `DATAPREP_EMBEDDING_DEVICE`; object detection follows `DATAPREP_DETECTION_DEVICE`.
 > 4) `MME_EMBEDDING_DEVICE` controls `multimodal-embedding-serving`, which `video-search` uses to embed **queries at search time** — set it independently of the indexing devices above.
@@ -533,74 +551,37 @@ All OVMS examples use pre-converted `OpenVINO/` models, which are pulled as-is w
 
 #### Vector Database Backend (VDMS or Milvus)
 
-The search path is vector-database agnostic. All vector similarity search is delegated to the standalone `vector-retriever` microservice — which is part of the search stack for every backend — while `video-search` keeps only query orchestration and frame-to-video aggregation. Select the backend with the `VECTORDB_BACKEND` environment variable before running `setup.sh` (object storage stays on MinIO for both):
+The search path is vector-database agnostic. All vector similarity search is delegated to the standalone `vector-retriever` microservice — which is part of the search stack for every backend — while `video-search` keeps only query orchestration and frame-to-video aggregation. Select the backend with `VECTORDB_BACKEND` (object storage stays on MinIO for both):
 
 | `VECTORDB_BACKEND` | Vector database | Query path |
 |--------------------|-----------------|------------|
-| `vdms` (default)   | VDMS            | `video-search` delegates similarity search to the `vector-retriever-vdms` image, which reads the VDMS collection. |
-| `milvus`           | Milvus (standalone) | `video-search` delegates similarity search to the `vector-retriever-milvus` image, which reads the same Milvus collection. |
+| `milvus` (default) | Milvus (standalone) | `video-search` delegates similarity search to the `vector-retriever-milvus` image, which reads the same Milvus collection. |
+| `vdms`             | VDMS            | `video-search` delegates similarity search to the `vector-retriever-vdms` image, which reads the VDMS collection. |
 
 ```bash
-# Default — VDMS backend (no variable needed)
-source setup.sh --search
+# Default — Milvus backend (no variable needed)
+make deploy-search
 
-# Milvus backend
-export VECTORDB_BACKEND=milvus
-source setup.sh --search
+# VDMS backend
+make deploy-search VECTORDB_BACKEND=vdms
 ```
 
 > [!NOTE]
 > 
 > - For **both** backends, `video-search` delegates the raw vector search to the always-on `vector-retriever` microservice and never talks to a vector database directly. `VECTORDB_BACKEND` selects the backend-baked `vector-retriever` image (`vector-retriever-${VECTORDB_BACKEND}`, via the `RETRIEVER_BACKEND` build arg). The frame-to-video aggregation still runs in `video-search`, so search results are identical in shape across backends.
-> - `setup.sh` applies exactly one vector-DB overlay, so only the selected backend's containers start. `VECTORDB_BACKEND=vdms` (default) adds `docker/compose.search.vdms.yaml`, which starts `vdms-vector-db`; `VECTORDB_BACKEND=milvus` adds `docker/compose.search.milvus.yaml`, which starts a Milvus standalone stack (`milvus-etcd` + `milvus-standalone`) and no VDMS container. `multimodal-dataprep` writes embeddings to the selected backend and the matching `vector-retriever` image reads them back.
+> - `make deploy-*` applies exactly one vector-DB overlay, so only the selected backend's containers start. `VECTORDB_BACKEND=milvus` (default) adds `docker/compose.search.milvus.yaml`, which starts a Milvus standalone stack (`milvus-etcd` + `milvus-standalone`) and no VDMS container; `VECTORDB_BACKEND=vdms` adds `docker/compose.search.vdms.yaml`, which starts `vdms-vector-db`. `multimodal-dataprep` writes embeddings to the selected backend and the matching `vector-retriever` image reads them back.
 > - The similarity metric/index (`VDB_METRIC_TYPE=IP`, `VDB_INDEX_TYPE=FLAT`) is shared between `multimodal-dataprep` and `vector-retriever` and must match on both — the defaults already align.
 
 > [!IMPORTANT]
 > **Important — clean the data when switching backends:** embeddings live only in the vector database, but uploaded videos and their metadata live in MinIO and the Pipeline Manager's PostgreSQL database, which are shared across backends. Switching `VECTORDB_BACKEND` without clearing them leaves the previously ingested videos visible in the UI while the new backend holds no embeddings for them, so search returns nothing for those videos. Always wipe the user data first:
 > 
 > ```bash
-> source setup.sh --clean-data
-> export VECTORDB_BACKEND=milvus   # or vdms
-> source setup.sh --search
+> make clean-data
+> make deploy-search VECTORDB_BACKEND=vdms   # or milvus (default)
 > ```
 > 
-> `--clean-data` stops the stack and removes the MinIO, PostgreSQL, dataprep, VDMS and Milvus data volumes. Model-cache volumes are preserved, so no models are re-downloaded. Alternatively, re-ingest every video after the switch instead of cleaning.
-
-## Using Edge Microvisor Toolkit
-
-If you are running the VSS application on an OS image built with **Edge Microvisor Toolkit (EMT)**, an Azure Linux-based build pipeline for Intel® platforms, the deployment approach depends on the EMT flavor. Refer to the detailed documentation for [EMT-D](https://github.com/open-edge-platform/edge-microvisor-toolkit/blob/3.0/docs/developer-guide/emt-architecture-overview.md#developer-node-mutable-iso-image) and [EMT-S](https://github.com/open-edge-platform/edge-microvisor-toolkit-standalone-node) for full details.
-
-### EMT-D (Mutable)
-
-EMT-D is a **mutable** image that supports standard package management. You can run the VSS `setup.sh` script directly on the node after installing the required dependencies.
-
-Install the `mesa-libGL` package (required by the Audio Analyzer service):
-
-```bash
-sudo dnf install mesa-libGL
-# Or using TDNF:
-sudo tdnf install mesa-libGL
-```
-
-Install additional tools such as `git` and `wget` using the same package manager. Once dependencies are in place, proceed with [running the application](#run-the-application) normally.
-
-### EMT-S (Immutable)
-
-EMT-S is an **immutable** OS image, standard package managers such as `apt` are not available, and the VSS `setup.sh` script **cannot be run directly on the EMT-S node** (doing so will fail with `sudo: apt: command not found`). Use one of the following approaches:
-
-- **Option 1 (USB provisioning):** While preparing the USB drive, copy the required Docker images under `/opt/user-apps` on the image, then flash and deploy the Edge node.
-- **Option 2 (Remote copy):** On a Ubuntu development system, pull/build all required Docker images and prepare the project directory. Copy the entire directory to the EMT-S node without modifications and deploy from there. This approach has been verified to successfully bring up all VSS containers.
-
-When packages must be installed on EMT-S (for example, `mesa-libGL`), use the installroot method:
-
-```bash
-sudo env no_proxy="localhost,127.0.0.1" dnf --installroot=/opt/user-apps/tools/ -y install mesa-libGL
-export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/opt/user-apps/tools/usr/lib/
-```
-
-The same method applies to any other required packages (for example, `git`, `wget`). Refer to the [EMT-S documentation](https://github.com/open-edge-platform/edge-microvisor-toolkit-standalone-node) for further details.
-
-> **For GPU deployments on EMT-S host :** If the host does not include the host OpenCL runtime required by OpenVINO™ GPU discover, the script uses a conservative integrated-GPU OVMS cache size and continues; inference still runs inside the GPU-enabled OVMS container. Set `OVMS_CACHE_SIZE_GB` before sourcing `setup.sh` if you need an explicit cache size.
+> `make clean-data` stops the stack and removes the selected Compose project's MinIO, PostgreSQL, dataprep, VDMS and Milvus data volumes. Model-cache volumes are preserved. Alternatively, re-ingest every video after the switch instead of cleaning.
+> Use the same `ENV_FILE` and `COMPOSE_PROJECT_NAME` overrides for deployment, functional tests, status, logs, stop and cleanup. The default project name is `vss`.
 
 ## Run the Application
 
@@ -612,70 +593,70 @@ Follow these steps to run the application:
    # Clone the latest on mainline
    git clone https://github.com/open-edge-platform/edge-ai-libraries.git edge-ai-libraries
    # Alternatively, clone a specific release branch
-   git clone https://github.com/open-edge-platform/edge-ai-libraries.git edge-ai-libraries -b <release-tag>
+   # git clone -b <release-tag> https://github.com/open-edge-platform/edge-ai-libraries.git edge-ai-libraries
 
    cd edge-ai-libraries/sample-applications/video-search-and-summarization
    ```
 
 2. [Set the required environment variables](#set-required-environment-variables).
 
-3. Run the setup script with the desired deployment mode:
+3. Deploy the application using `make`:
 
-   - First, bring down any running deployment before starting:
+   - If VSS is already running, stop it before switching modes:
 
       ```bash
-      source setup.sh --stop    # or, `source setup.sh --down`
+      make stop
       ```
 
       > [!IMPORTANT]
-      > You should always run the above command before changing modes _(for example: changing from --summary mode to --search mode)_.
+      > Always run `make stop` before changing modes _(for example: changing from `deploy-summary` to `deploy-search`)_.
+      >
+      > `make init-env` does not overwrite existing files. If you generated `.env` with an earlier template, clear any unintended overrides for `LLM_TARGET_DEVICE`, `VLM_COMPRESSION_WEIGHT_FORMAT`, `PM_MULTI_FRAME_COUNT`, `PM_VLM_CONCURRENT`, `PM_LLM_CONCURRENT`, `PM_CAPTIONING_MAX_COMPLETION_TOKENS`, `PM_LLM_MAX_CONTEXT_LENGTH` and `PM_SUMMARIZATION_MAX_COMPLETION_TOKENS` to restore automatic device and backend defaults. Keep deliberate overrides and existing credentials.
 
-      > **Clean-up Tip**: If you encounter issues or want to completely reset the application data, use `source setup.sh --clean-data` to stop all containers and remove all Docker volumes including user data. This provides a fresh start for troubleshooting.
+      > **Clean-up Tip**: To reset user data (MinIO, PostgreSQL, VDMS/Milvus, DataPrep volumes) while keeping downloaded model caches, run `make clean-data`.
 
-      > **Refresh cached images:** Docker reuses a local copy of an image tag such as `latest` even when a newer image is published. Add `--pull-always` (alias `--force-pull`) to any deployment mode, or set `PULL_ALWAYS=true`, to check the registry for every image before starting. This applies Compose `up --pull always` and also refreshes the model-download image:
+      > **Refresh cached images:** Docker reuses a local copy of a moving tag such as `latest` even when a newer image is published. Pass `PULL_ALWAYS=true` to check the registry for every image before starting (`docker compose up --pull always` + model-download image):
       >
       > ```bash
-      > source setup.sh --summary --pull-always
-      > # or, with Make
-      > make deploy MODE=summary PULL_ALWAYS=true
+      > make deploy-summary PULL_ALWAYS=true
       > ```
       >
-      > Images that exist only locally, such as those from `make build`, are kept when the registry has no matching image. A registry image with the same name and tag replaces a locally built one, so use a distinct `TAG` for local builds. The option is ignored for `config`, `--stop`, `--clean-data` and `--setenv`.
+      > Do not use `PULL_ALWAYS=true` for local-only images. A missing registry tag can prevent startup. Use the same `REGISTRY` and `TAG` for build and deployment. Deployment does not rebuild images.
 
-   - **Summary mode: Setup only video summarization:**
-
-     ```bash
-     source setup.sh --summary
-     ```
-
-   - **Search mode: Setup only video search:**
+   - **`Summary` mode: Deploy video summarization:**
 
      ```bash
-     source setup.sh --search
+     make deploy-summary
      ```
 
-   - **Dual UI mode: Setup both video summarization and video search application with separate UIs:**
+   - **`Search` mode: Deploy video search:**
 
      ```bash
-     source setup.sh --summary --search      # or, `source setup.sh --search --summary`
+     make deploy-search
      ```
 
-     When the script finishes, it prints the URLs for the both summary and search UI.
-
-   - **Unified UI mode: Single UI containing video summarization and modified video search:**
+   - **`Dual UI` mode: Deploy summarization and search with separate UIs:**
 
      ```bash
-     source setup.sh --summary-and-search    # or, `source setup.sh --search-and-summary`
+     make deploy-dual
      ```
 
-      > **Live metrics:** Metrics Manager is disabled by default. Enable it with:
+     When deployment completes, it prints the URLs for both the summary and search UIs.
+
+   - **`Unified UI` mode: Single UI for summarization and summary-text search:**
+
+     ```bash
+     make deploy-unified
+     ```
+
+      > **Live metrics:** Metrics Manager is enabled by default in Search, Dual UI, and Unified UI modes. Disable it with:
       >
       > ```bash
-      > ENABLE_METRICS_MANAGER=true source setup.sh --search
+      > make deploy-search ENABLE_METRICS_MANAGER=false
       > # or
-      > ENABLE_METRICS_MANAGER=true source setup.sh --summary --search
+      > make deploy-dual ENABLE_METRICS_MANAGER=false
       > # or
-      > ENABLE_METRICS_MANAGER=true source setup.sh --summary-and-search
+      > make deploy-unified ENABLE_METRICS_MANAGER=false
       > ```
 
       > **Directory Watcher**: For automated video ingestion into the Search pipeline, see the [Directory Watcher Service Guide](./directory-watcher-guide.md).
@@ -683,25 +664,22 @@ Follow these steps to run the application:
    - **To run Video Summarization with OVMS using a dedicated LLM for final summary:**
 
       ```bash
-      # Note: If OVMS_LLM_MODEL_NAME is not set, setup falls back to VLM_MODEL_NAME for final summary model source.
+      # Note: If OVMS_LLM_MODEL_NAME is not set, deploy falls back to VLM_MODEL_NAME for final summary.
       # Shared vs split mode is then decided from effective model/device/compression equality.
 
-      # For Summary mode
-      OVMS_LLM_MODEL_NAME="OpenVINO/Qwen3-4B-int8-ov" source setup.sh --summary
-
-      # For Dual UI mode
-      OVMS_LLM_MODEL_NAME="OpenVINO/Qwen3-4B-int8-ov" source setup.sh --summary --search
-
-      # For Unified UI mode
-      OVMS_LLM_MODEL_NAME="OpenVINO/Qwen3-4B-int8-ov" source setup.sh --summary-and-search
+      make deploy-summary OVMS_LLM_MODEL_NAME="OpenVINO/Qwen3-4B-int8-ov"
+      make deploy-dual    OVMS_LLM_MODEL_NAME="OpenVINO/Qwen3-4B-int8-ov"
+      make deploy-unified OVMS_LLM_MODEL_NAME="OpenVINO/Qwen3-4B-int8-ov"
       ```
 
    - **Use vLLM as the only inference backend (CPU):**
 
       ```bash
-      ENABLE_VLLM=true source setup.sh --summary                 # for Summary mode
-      ENABLE_VLLM=true source setup.sh --summary --search        # for Dual UI mode
-      ENABLE_VLLM=true source setup.sh --summary-and-search      # for Unified UI mode
+      # Use a source checkpoint, not a preconverted OpenVINO model.
+      export VLM_MODEL_NAME=Qwen/Qwen3-VL-4B-Instruct
+      make deploy-summary ENABLE_VLLM=true
+      make deploy-dual    ENABLE_VLLM=true
+      make deploy-unified ENABLE_VLLM=true
       ```
 
     > [!NOTE]
@@ -733,9 +711,10 @@ Follow these steps to run the application:
       **Usage:**
 
       ```bash
-      ENABLE_VLLM_GPU=true source setup.sh --summary                 # for Summary mode
-      ENABLE_VLLM_GPU=true source setup.sh --summary --search        # for Dual UI mode
-      ENABLE_VLLM_GPU=true source setup.sh --summary-and-search      # for Unified UI mode
+      export VLM_MODEL_NAME=Qwen/Qwen3-VL-4B-Instruct
+      make deploy-summary ENABLE_VLLM_GPU=true
+      make deploy-dual    ENABLE_VLLM_GPU=true
+      make deploy-unified ENABLE_VLLM_GPU=true
       ```
 
       **Optional: Tune vLLM GPU parameters:**
@@ -746,7 +725,7 @@ Follow these steps to run the application:
       export VLLM_MAX_NUM_SEQS=256                    # Maximum concurrent sequences (default: 256)
       export VLLM_DTYPE=bfloat16                      # Model precision (default: bfloat16)
 
-      ENABLE_VLLM_GPU=true source setup.sh --summary
+      make deploy-summary ENABLE_VLLM_GPU=true
       ```
 
     > [!NOTE]
@@ -754,31 +733,34 @@ Follow these steps to run the application:
     > - The same VLM model is used for both chunk captioning and final summarization (split-model mode is not supported)
     > - Default concurrency is reduced to `PM_VLM_CONCURRENT=1` and `PM_LLM_CONCURRENT=1` to prevent GPU memory pressure
     > - Review [docker/compose.vllm.xpu.yaml](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/sample-applications/video-search-and-summarization/docker/compose.vllm.xpu.yaml) to understand the vLLM XPU configuration. Refer to the [vLLM Engine Arguments documentation](https://docs.vllm.ai/en/stable/configuration/engine_args/) for parameter details.
-    > - For troubleshooting, check container logs: `docker logs vllm-xpu-service`
+    > - For troubleshooting, check container logs: `make logs SERVICE=vllm-xpu-service`
 
-4. (Optional) Verify the resolved environment variables and setup configurations:
+4. Wait for the gateway to become healthy. Starting containers does not
+   guarantee the application is ready.
 
       ```bash
-      # To just set environment variables without starting containers
-      source setup.sh --setenv
-
-      # To see the fully resolved compose configuration (defaults to Dual UI mode)
-      source setup.sh config
-
-      # To see resolved config for a specific mode
-      source setup.sh --summary config                # for Summary mode
-      source setup.sh --search config                 # for Search Mode
-      source setup.sh --summary --search config       # for Dual UI Mode
-      source setup.sh --search-and-summary config     # for Unified UI Mode
-
-      # To see resolved configurations for OVMS split-model summarization without starting containers.
-      # (for other modes, combine --summary with --search option or replace all options with --summary-and-search)
-      OVMS_LLM_MODEL_NAME="OpenVINO/Qwen3-4B-int8-ov" source setup.sh --summary config
-
-      # To see resolved configurations for summarization services with vLLM enabled without starting containers.
-      # (for other modes, combine --summary with --search option or replace all options with --summary-and-search)
-      ENABLE_VLLM=true source setup.sh --summary config
+      make health-check HEALTH_TIMEOUT=300
+      make status
+      # Optional: follow logs until Ctrl+C
+      make logs SERVICE=pipeline-manager
       ```
+
+   To change the gateway port, export `APP_HOST_PORT=18080` before deployment
+   or pass it to both `make deploy-summary` and `make health-check`. Use the
+   same port in the [application URLs](#access-the-application).
+
+`OV_MODELS_ROOT` selects the dedicated host directory used by model download,
+OVMS and video ingestion. Relative paths resolve from the VSS application root
+(default `ov_models`). Use a directory reserved for models: the downloader
+adjusts permissions within the model subdirectories. `DETECTION_MODELS_VOLUME_NAME`
+sets the exact Docker volume name for the DataPrep detection cache. Leave it
+unset to use `<project>_dataprep-detection-models`.
+
+`make test-setup` checks configuration without starting services. With Poetry
+installed, run `make test-functional ENV_FILE=custom.env` against a running deployment
+using the same configuration file. The tests use `HOST_IP` and `APP_HOST_PORT`
+(default `localhost:12345`) for the gateway and `COMPOSE_PROJECT_NAME` for Docker
+checks. `VSS_HOST` overrides the gateway URL, and pytest's `--host` takes priority.
 
 ### Use GPU/NPU Acceleration
 
@@ -791,33 +773,23 @@ Follow these steps to run the application:
 > To bring down a running deployment before re-running with different options, run:
 > 
 > ```bash
-> source setup.sh --stop    # or, `source setup.sh --down`
+> make stop
 > ```
 
 #### Use GPU acceleration for VLM inference
 
    ```bash
-   # for Summary mode
-   VLM_TARGET_DEVICE=GPU source setup.sh --summary
-
-   # for Dual UI mode
-   VLM_TARGET_DEVICE=GPU source setup.sh --summary --search
-
-   # for Unified UI mode
-   VLM_TARGET_DEVICE=GPU source setup.sh --summary-and-search
+   make deploy-summary VLM_TARGET_DEVICE=GPU
+   make deploy-dual    VLM_TARGET_DEVICE=GPU
+   make deploy-unified VLM_TARGET_DEVICE=GPU
    ```
 
 #### Use GPU acceleration for the OVMS final-summary LLM
 
    ```bash
-   # for Summary mode
-   LLM_TARGET_DEVICE=GPU OVMS_LLM_MODEL_NAME=OpenVINO/Qwen3-4B-int8-ov source setup.sh --summary
-
-   # for Dual UI mode
-   LLM_TARGET_DEVICE=GPU OVMS_LLM_MODEL_NAME=OpenVINO/Qwen3-4B-int8-ov source setup.sh --summary --search
-
-   # for Unified UI mode
-   LLM_TARGET_DEVICE=GPU OVMS_LLM_MODEL_NAME=OpenVINO/Qwen3-4B-int8-ov source setup.sh --summary-and-search
+   make deploy-summary LLM_TARGET_DEVICE=GPU OVMS_LLM_MODEL_NAME=OpenVINO/Qwen3-4B-int8-ov
+   make deploy-dual    LLM_TARGET_DEVICE=GPU OVMS_LLM_MODEL_NAME=OpenVINO/Qwen3-4B-int8-ov
+   make deploy-unified LLM_TARGET_DEVICE=GPU OVMS_LLM_MODEL_NAME=OpenVINO/Qwen3-4B-int8-ov
    ```
 
 > [!NOTE]
@@ -826,32 +798,25 @@ Follow these steps to run the application:
 To offload only specific DataPrep components during search (for example, keep embedding on CPU and move detection to GPU):
 
 ```bash
-DATAPREP_EMBEDDING_DEVICE=CPU DATAPREP_DETECTION_DEVICE=GPU source setup.sh --search
+make deploy-search DATAPREP_EMBEDDING_DEVICE=CPU DATAPREP_DETECTION_DEVICE=GPU
 ```
-
-To verify the configuration and resolved environment variables without running the application:
 
 #### Use NPU acceleration for the final-summary LLM (split-model mode)
 
    ```bash
-   # for Summary mode
-   LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov source setup.sh --summary
-
-   # for Dual UI mode
-   LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov source setup.sh --summary --search
-
-   # for Unified UI mode
-   LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov source setup.sh --summary-and-search
+   make deploy-summary LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov
+   make deploy-dual    LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov
+   make deploy-unified LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov
    ```
 
    > [!IMPORTANT]
-   > The LLM on NPU must be a **text-only** model, so set `OVMS_LLM_MODEL_NAME` explicitly. The setup script stops with an error when the model serving the LLM role on NPU is a vision-language model, because raising the NPU prompt limit breaks vision-language models on NPU and the 1024-token default is too small for a summary.
+   > The LLM on NPU must be a **text-only** model, so set `OVMS_LLM_MODEL_NAME` explicitly. The deployment script stops with an error when the model serving the LLM role on NPU is a vision-language model, because raising the NPU prompt limit breaks vision-language models on NPU and the 1024-token default is too small for a summary.
    >
-   > For pre-converted `OpenVINO/*` repos on NPU, use an NPU-optimized channel-wise repo whose name contains `-cw-`, such as `OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov` or `OpenVINO/Qwen3-8B-int4-cw-ov`. Other variants, such as `-int4-gq-ov`, cannot be downloaded for NPU, and `-cw-` repos cannot be downloaded for CPU or GPU. The setup script stops with an error before the download in either case.
+   > For pre-converted `OpenVINO/*` repos on NPU, use an NPU-optimized channel-wise repo whose name contains `-cw-`, such as `OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov` or `OpenVINO/Qwen3-8B-int4-cw-ov`. Other variants, such as `-int4-gq-ov`, cannot be downloaded for NPU, and `-cw-` repos cannot be downloaded for CPU or GPU. The deployment script stops with an error before the download in either case.
    >
    > Docker Compose automatically selects the accelerator-enabled OVMS image for an NPU LLM, even when the VLM runs on CPU. OVMS is healthy only after both configured models are ready; NPU compilation can take several minutes.
    >
-   > An NPU LLM is compiled for a fixed prompt length. The setup script writes the limits below into the model's `graph.pbtxt` and sizes Pipeline Manager's summarization prompts to fit:
+   > An NPU LLM is compiled for a fixed prompt length. The deployment script writes the limits below into the model's `graph.pbtxt` and sizes Pipeline Manager's summarization prompts to fit:
    >
    > | Variable | Default | Effect |
    > |---|---|---|
@@ -865,73 +830,63 @@ To verify the configuration and resolved environment variables without running t
 #### Use GPU acceleration for search-indexing embedding
 
    ```bash
-   # for Search mode
-   ENABLE_EMBEDDING_GPU=true source setup.sh --search
+   make deploy-search ENABLE_EMBEDDING_GPU=true
+   make deploy-dual   ENABLE_EMBEDDING_GPU=true
 
-   # for Dual UI mode
-   ENABLE_EMBEDDING_GPU=true source setup.sh --summary --search
-   ```
-
-   ```bash
-   # to run the in-process embedding on NPU instead
-   DATAPREP_EMBEDDING_DEVICE=NPU source setup.sh --search
+   # Or run in-process embedding on NPU instead:
+   make deploy-search DATAPREP_EMBEDDING_DEVICE=NPU
    ```
 
 #### Verify the configuration and resolved environment variables
 
-   These commands help to validate the deployment configuration without actually deploying the application.
+   These examples render Compose configuration without downloading models or
+   starting containers. They do not check all deployment requirements or
+   hardware availability. The output can include credentials; do not share it
+   unredacted. Redirect stdout to `/dev/null` to check only the exit status.
 
    ```bash
-   # For VLM inference on GPU
-   VLM_TARGET_DEVICE=GPU source setup.sh config --summary                             # for Summary mode
-   VLM_TARGET_DEVICE=GPU source setup.sh config --summary --search                    # for Dual UI mode
-   VLM_TARGET_DEVICE=GPU source setup.sh config --summary-and-search                  # for Unified UI mode
-   ```
+   # VLM inference on GPU
+   make config-summary VLM_TARGET_DEVICE=GPU
+   make config-dual    VLM_TARGET_DEVICE=GPU
+   make config-unified VLM_TARGET_DEVICE=GPU
 
-   ```bash
-   # For LLM on NPU (split-model mode)
-   LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov source setup.sh config --summary                 # for Summary mode
-   LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov source setup.sh config --summary --search        # for Dual UI mode
-   LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov source setup.sh config --summary-and-search     # for Unified UI mode
-   ```
+   # LLM on NPU (split-model mode)
+   make config-summary LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov
+   make config-dual    LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov
+   make config-unified LLM_TARGET_DEVICE=NPU OVMS_LLM_MODEL_NAME=OpenVINO/Phi-3.5-mini-instruct-int4-cw-ov
 
-   ```bash
-   # For search-indexing embedding on GPU
-   ENABLE_EMBEDDING_GPU=true source setup.sh config --search                  # for Search mode
-   ENABLE_EMBEDDING_GPU=true source setup.sh config --search --summary        # for Dual UI mode
+   # Search-indexing embedding on GPU or NPU
+   make config-search ENABLE_EMBEDDING_GPU=true
+   make config-dual   ENABLE_EMBEDDING_GPU=true
+   make config-search DATAPREP_EMBEDDING_DEVICE=NPU
 
-   # For search-indexing embedding on NPU
-   DATAPREP_EMBEDDING_DEVICE=NPU source setup.sh config --search
-   ```
-
-   ```bash
-   # For component-specific offload in DataPrep
-   DATAPREP_EMBEDDING_DEVICE=CPU DATAPREP_DETECTION_DEVICE=GPU source setup.sh --search config
+   # Component-specific offload in DataPrep
+   make config-search DATAPREP_EMBEDDING_DEVICE=CPU DATAPREP_DETECTION_DEVICE=GPU
    ```
 
 > [!TIP]
 > `VLM_TARGET_DEVICE` and `LLM_TARGET_DEVICE` support values: `CPU` (default), `GPU`, or `HETERO:GPU,CPU` for heterogeneous execution with fallback. `LLM_TARGET_DEVICE` also supports `NPU`; the VLM is not supported on NPU.
 
 > [!NOTE]
-> Avoid setting the `ENABLE_VLM_GPU`, `ENABLE_OVMS_LLM_SUMMARY_GPU`, or `ENABLE_EMBEDDING_GPU` flags explicitly on the shell using `export`, because you need to switch these flags off as well, to return to the CPU configuration.
+> For a one-time device change, pass `VLM_TARGET_DEVICE=GPU`, `LLM_TARGET_DEVICE=GPU`, or `ENABLE_EMBEDDING_GPU=true` on the Make command line. Repeat the override for both preview and deployment.
 
 ## Access the Application
 
 After successfully starting the application, access the application UI on following URLs based on chosen mode:
 
-### `--summary` mode
+### `Summary` mode
 
 | UI | URL |
 |----|-----|
 | Video Summarization | `http://<host-ip>:12345/` |
 
-### `--search` mode
+### `Search` mode
 
 | UI | URL |
 |----|-----|
 | Video Search | `http://<host-ip>:12345/` |
 
-### `--summary --search` mode
+### `Dual UI` mode
 
 | UI | URL |
 |----|-----|
@@ -940,7 +895,7 @@ After successfully starting the application, access the application UI on follow
 
 Visiting the root URL `http://<host-ip>:12345/` redirects to the Video Summarization UI.
 
-### `--summary-and-search` mode
+### `Unified UI` mode
 
 | UI | URL |
 |----|-----|
@@ -950,23 +905,45 @@ Visiting the root URL `http://<host-ip>:12345/` redirects to the Video Summariza
 
 - The port where we access the application is customizable by setting the `APP_HOST_PORT` environment variable (default `12345`).
 
+### Customizing UI Branding and Help Links
+
+Set these optional variables before `make deploy-<mode>`. Leave them unset to keep the defaults.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `UI_SUBTITLE` | `Open Edge Platform` | Subtitle shown under the application name in the sidebar. |
+| `UI_VERSION` | Version the UI was built with | Version shown at the bottom of the left sidebar. |
+| `UI_DOCS_VERSION` | `dev` | Documentation release (for example `2026.1`) opened by the **Learning and support** links. |
+
+```bash
+export UI_SUBTITLE="Acme Edge Lab"
+export UI_DOCS_VERSION=2026.1
+make deploy-summary
+```
+
 ## Monitoring OVMS Metrics
 
-When running in summary mode with OVMS, Prometheus-compatible metrics are available at `http://<host-ip>:12345/ovms/metrics`. These metrics provide insights into inference performance:
+When running in `Summary` mode with OVMS, Prometheus-compatible metrics are available at `http://<host-ip>:12345/ovms/metrics`. These metrics provide insights into inference performance:
 
 ```bash
 curl http://localhost:12345/ovms/metrics
 ```
 
-Key metrics include `ovms_requests_success`, `ovms_inference_time_us`, and `ovms_current_requests`. See [Deploy with Helm - Monitoring and Metrics](./deploy-with-helm.md#monitoring-and-metrics) for the full metrics list.
+| Metric | Type | Description |
+|--------|------|-------------|
+| `ovms_streams` | gauge | Number of OpenVINO™ execution streams |
+| `ovms_current_requests` | gauge | Requests currently being processed |
+| `ovms_requests_success` | counter | Total successful requests |
+| `ovms_requests_fail` | counter | Total failed requests |
+| `ovms_request_time_us` | histogram | Request processing time (microseconds) |
+| `ovms_inference_time_us` | histogram | Inference execution time (microseconds) |
+| `ovms_wait_for_infer_req_time_us` | histogram | Queue wait time (microseconds) |
+
+Metrics carry the labels `api`, `interface`, `method`, `name` (model name), and `version`. The endpoint is not available with the vLLM backend.
 
 ## CLI Usage
 
 Refer to [CLI Usage](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/sample-applications/video-search-and-summarization/cli/README.md) for details on using the application from a text user interface (terminal-based UI).
-
-## Running in Kubernetes Cluster
-
-Refer to [Deploy with Helm](./deploy-with-helm.md) for the details. Ensure the prerequisites mentioned on this page are addressed before proceeding to deploy with Helm chart.
 
 ## Advanced Setup Options
 

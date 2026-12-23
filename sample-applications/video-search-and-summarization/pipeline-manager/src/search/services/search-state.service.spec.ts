@@ -61,7 +61,9 @@ describe('SearchStateService', () => {
     const mockDatastoreService = {
       getObjectRelativePath: jest
         .fn()
-        .mockImplementation((objectName: string) => `/mock-bucket/${objectName}`),
+        .mockImplementation(
+          (objectName: string) => `/mock-bucket/${objectName}`,
+        ),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -329,7 +331,9 @@ describe('SearchStateService', () => {
       ]);
 
       expect(results[0].video?.videoId).toBe('video-1');
-      expect(results[0].videoPlaybackUrl).toBe('/mock-bucket/video-1/source.mp4');
+      expect(results[0].videoPlaybackUrl).toBe(
+        '/mock-bucket/video-1/source.mp4',
+      );
     });
 
     it('leaves a hit unenriched when its video is not found', async () => {
@@ -647,6 +651,37 @@ describe('SearchStateService', () => {
         expect.any(Object),
       );
       expect(result).toBeDefined();
+    });
+
+    it('should persist a tags override and search with it', async () => {
+      const queryId = 'test-query-id';
+      const mockQuery = {
+        queryId,
+        query: 'test query',
+        tags: ['old'],
+      } as SearchEntity;
+
+      searchDbService.read.mockResolvedValue(mockQuery);
+      searchDbService.updateQueryStatus.mockResolvedValue(mockQuery);
+      searchShimService.search.mockReturnValue(
+        of({
+          data: { results: [] },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config: {},
+        } as any),
+      );
+      videoService.getVideos.mockResolvedValue([]);
+
+      await service.reRunQuery(queryId, undefined, undefined, ['lobby']);
+
+      expect(searchDbService.update).toHaveBeenCalledWith(queryId, {
+        tags: ['lobby'],
+      });
+      expect(searchShimService.search).toHaveBeenCalledWith([
+        expect.objectContaining({ tags: ['lobby'] }),
+      ]);
     });
 
     it('should return null when no results found', async () => {
@@ -1040,12 +1075,15 @@ describe('SearchStateService', () => {
       ]);
     });
 
-    it('should skip persistence and socket emission when results are unchanged', async () => {
+    it('should only send the new refresh time when results are unchanged', async () => {
       const results = [resultFor('video-1', 0.5)];
       const fingerprint = service.buildResultsFingerprint(results);
 
       searchDbService.read.mockResolvedValue(
         watchedEntity({ resultsFingerprint: fingerprint }),
+      );
+      searchDbService.markRefreshed.mockResolvedValue(
+        watchedEntity({ lastRefreshedAt: '2026-01-02T00:00:00.000Z' }),
       );
       searchShimService.search.mockReturnValue(
         of({ data: { results: [{ query_id: 'query-1', results }] } } as any),
@@ -1063,6 +1101,10 @@ describe('SearchStateService', () => {
       expect(eventEmitter.emit).not.toHaveBeenCalledWith(
         SocketEvent.SEARCH_NOTIFICATION,
       );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        SocketEvent.SEARCH_REFRESHED,
+        { queryId: 'query-1', lastRefreshedAt: '2026-01-02T00:00:00.000Z' },
+      );
     });
 
     it('should persist and emit when results changed', async () => {
@@ -1075,10 +1117,20 @@ describe('SearchStateService', () => {
         of({ data: { results: [{ query_id: 'query-1', results }] } } as any),
       );
       searchDbService.addResults.mockResolvedValue(watchedEntity({ results }));
+      searchDbService.markRefreshed.mockResolvedValue(
+        watchedEntity({ results, lastRefreshedAt: '2026-01-02T00:00:00.000Z' }),
+      );
 
       const summary = await service.refreshQueries(['query-1']);
 
       expect(summary).toEqual({ refreshed: 1, changed: 1 });
+      // The update carries this run's refresh time, not the one before it.
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        SocketEvent.SEARCH_UPDATE,
+        expect.objectContaining({
+          lastRefreshedAt: '2026-01-02T00:00:00.000Z',
+        }),
+      );
       expect(searchDbService.addResults).toHaveBeenCalledWith(
         'query-1',
         results,

@@ -5,6 +5,7 @@ This page describes runtime and tooling requirements for the Vector Retriever mi
 ## Supported Platforms
 
 - Linux (recommended for Docker-based deployment)
+- Ubuntu 22.04 LTS, 24.04 LTS, and 26.04 LTS
 
 ## Required Software
 

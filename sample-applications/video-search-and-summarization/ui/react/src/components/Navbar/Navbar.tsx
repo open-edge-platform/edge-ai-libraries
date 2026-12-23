@@ -5,41 +5,59 @@ import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 import { Button } from '@carbon/react';
 import PromptInputModal from '../Modals/PromptInputModal.tsx';
-import {
-  FEATURE_CAMERA_CONFIG,
-  FEATURE_LIVE_STREAMS,
-  FEATURE_SEARCH,
-  FEATURE_SUMMARY,
-} from '../../config.ts';
+import { FEATURE_SEARCH, FEATURE_SUMMARY } from '../../config.ts';
 import SummarizeModal from '../VideoActions/SummarizeModal';
 import VideoEmbeddingModal from '../VideoActions/VideoEmbeddingModal';
-import CameraConfigModal from '../VideoActions/CameraConfigModal';
-import LiveStreamModal from '../LiveStreams/LiveStreamModal';
-import { useAppDispatch } from '../../redux/store.ts';
+import { useAppDispatch, useAppSelector } from '../../redux/store.ts';
 import { videosLoad } from '../../redux/video/videoSlice.ts';
-import { SearchModal } from '../PopupModal/SearchModal.tsx';
 import { FEATURE_STATE } from '../../utils/constant.ts';
 import { LoadTags } from '../../redux/search/searchSlice.ts';
-import { UIActions } from '../../redux/ui/ui.slice.ts';
-import { MuxFeatures } from '../../redux/ui/ui.model.ts';
+import { UIActions, uiSelector } from '../../redux/ui/ui.slice.ts';
+import { AppView, MuxFeatures } from '../../redux/ui/ui.model.ts';
 
-const StyledDiv = styled.div`
+const StyledHeader = styled.header`
   display: flex;
   align-items: center;
+  gap: 0.75rem;
   width: 100%;
-  justify-content: space-between;
-  color: var(--color-white);
-  background-color: var(--color-info);
-  padding: 0.5rem;
-  flex-grow: 0;
+  min-height: 3.75rem;
+  color: var(--oep-foreground);
+  background-color: var(--oep-background);
+  border-bottom: 1px solid var(--oep-border);
+  padding: 0.5rem 1rem;
+  flex: none;
   position: sticky;
   top: 0;
   z-index: 1;
-  // height: 3rem;
-`;
 
-const Logo = styled.p`
-  font-size: 1.4rem;
+  .cds--btn {
+    min-block-size: 2.25rem;
+    block-size: 2.25rem;
+    padding-block: 0;
+    align-items: center;
+    /* Carbon reserves right padding for an icon; this button has none. */
+    padding-inline: 1rem;
+    justify-content: center;
+  }
+
+  .vss-topbar__title {
+    margin: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--oep-font-sans);
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+
+    /* Focus lands here only programmatically (to announce a new view), so
+       there is nothing to operate and no ring is needed. */
+    &:focus,
+    &:focus-visible {
+      outline: none;
+    }
+  }
 `;
 
 export const Icon = styled.div`
@@ -63,28 +81,23 @@ export const TitleContainer = styled.div`
 const Navbar: FC = () => {
   const [showSummarizeModal, setShowSummarizeModal] = useState(false);
   const [showEmbeddingModal, setShowEmbeddingModal] = useState(false);
-  const [showCameraConfigModal, setShowCameraConfigModal] = useState(false);
-  const [showLiveStreamModal, setShowLiveStreamModal] = useState(false);
   const { t } = useTranslation();
 
   const dispatch = useAppDispatch();
+  const { view, selectedMux } = useAppSelector(uiSelector);
 
   useEffect(() => {
     dispatch(videosLoad());
   }, []);
 
-  const getBrandName = () => {
-    const hasSearch = FEATURE_SEARCH == FEATURE_STATE.ON;
-    const hasSummary = FEATURE_SUMMARY == FEATURE_STATE.ON;
-
-    if (hasSearch && hasSummary) {
-      return t('VSSBrand');
-    } else if (hasSearch) {
-      return t('VSearchBrand');
-    } else {
-      return t('VSummBrand');
-    }
-  };
+  const pageTitle =
+    view === AppView.VIDEOS
+      ? t('libTitle')
+      : view === AppView.SETTINGS
+        ? t('settingsTitle')
+        : selectedMux === MuxFeatures.SEARCH
+          ? t('search')
+          : t('navSummaries');
 
   const getVideoUploadAction = () => {
     const hasSearch = FEATURE_SEARCH == FEATURE_STATE.ON;
@@ -98,98 +111,30 @@ const Navbar: FC = () => {
     }
   };
 
-
-  const [showSearchModal, setShowSearchModal] = useState<boolean>(false);
-
-  const closeSearchModal = () => {
-    setShowSearchModal(false);
-  };
-
   return (
     <>
       {FEATURE_SUMMARY == FEATURE_STATE.ON && <PromptInputModal />}
 
-      {FEATURE_SEARCH == FEATURE_STATE.ON && <SearchModal showModal={showSearchModal} closeModal={closeSearchModal} />}
-
       <SummarizeModal open={showSummarizeModal} onClose={() => setShowSummarizeModal(false)} />
-      
+
       {FEATURE_SEARCH == FEATURE_STATE.ON && (
-        <VideoEmbeddingModal 
-          open={showEmbeddingModal} 
-          onClose={() => setShowEmbeddingModal(false)} 
-        />
+        <VideoEmbeddingModal open={showEmbeddingModal} onClose={() => setShowEmbeddingModal(false)} />
       )}
 
-      {FEATURE_SEARCH == FEATURE_STATE.ON && FEATURE_CAMERA_CONFIG == FEATURE_STATE.ON && (
-        <CameraConfigModal
-          open={showCameraConfigModal}
-          onClose={() => setShowCameraConfigModal(false)}
-        />
-      )}
-
-      {FEATURE_SEARCH == FEATURE_STATE.ON && FEATURE_LIVE_STREAMS == FEATURE_STATE.ON && (
-        <LiveStreamModal
-          open={showLiveStreamModal}
-          onClose={() => setShowLiveStreamModal(false)}
-        />
-      )}
-
-      <StyledDiv>
-        <Logo>{getBrandName()}</Logo>
+      <StyledHeader data-testid='app-header'>
+        <h1 id='app-page-title' className='vss-topbar__title' tabIndex={-1}>
+          {pageTitle}
+        </h1>
         <span className='spacer'></span>
 
-        {/* Show Search Video button when search is enabled */}
-        {FEATURE_SEARCH == FEATURE_STATE.ON && (
-          <Button
-            kind='primary'
-            disabled={false}
-            data-tour="search-video-button"
-            onClick={() => {
-              dispatch(LoadTags());
-              // Switch to search view when both features are enabled
-              if (FEATURE_SEARCH == FEATURE_STATE.ON && FEATURE_SUMMARY == FEATURE_STATE.ON) {
-                dispatch(UIActions.setMux(MuxFeatures.SEARCH));
-              }
-              setShowSearchModal(true);
-            }}
-          >
-            {t('SearchVideo')}
-          </Button>
-        )}
-
-        {FEATURE_SEARCH == FEATURE_STATE.ON && FEATURE_CAMERA_CONFIG == FEATURE_STATE.ON && (
-          <Button
-            kind='primary'
-            disabled={false}
-            onClick={() => {
-              setShowCameraConfigModal(true);
-            }}
-          >
-            {t('ConfigureCameras')}
-          </Button>
-        )}
-
-        {FEATURE_SEARCH == FEATURE_STATE.ON && FEATURE_LIVE_STREAMS == FEATURE_STATE.ON && (
-          <Button
-            kind='primary'
-            disabled={false}
-            data-testid='live-streams-button'
-            onClick={() => {
-              setShowLiveStreamModal(true);
-            }}
-          >
-            {t('liveStreams')}
-          </Button>
-        )}
-
         {/* Show main action button based on features */}
-        <Button 
-          kind='primary' 
-          data-tour="create-summary-button"
+        <Button
+          kind='primary'
+          data-tour='create-summary-button'
           onClick={() => {
             const hasSearch = FEATURE_SEARCH == FEATURE_STATE.ON;
             const hasSummary = FEATURE_SUMMARY == FEATURE_STATE.ON;
-            
+
             if (hasSearch && !hasSummary) {
               // Only search feature enabled, open embedding modal
               dispatch(LoadTags());
@@ -203,12 +148,12 @@ const Navbar: FC = () => {
               }
               setShowSummarizeModal(true);
             }
-          }} 
+          }}
           disabled={false}
         >
           {getVideoUploadAction()}
         </Button>
-      </StyledDiv>
+      </StyledHeader>
     </>
   );
 };

@@ -125,3 +125,30 @@ class TestMapSharedFrameHeapIsNonDestructive:
         shm2, pil, _ = _map_shared_frame(d, to_pil=True)
         assert shm2 is None
         assert np.array_equal(np.asarray(pil), arr)
+
+
+class _RecordingDetector:
+    """Captures the array handed to ``detect`` and reports one fixed box."""
+
+    def __init__(self):
+        self.seen = None
+
+    def detect(self, image, *, return_metadata=True):
+        self.seen = image.copy()
+        return [{"bbox": [0, 0, 20, 20], "confidence": 0.9, "class_id": 0, "class_name": "person"}]
+
+
+class TestFrameDetectionChannelOrder:
+    def test_detector_gets_bgr_while_crops_stay_rgb(self):
+        from src.core.embedding.embedding_helper import process_frame_detection
+
+        rgb = np.zeros((40, 40, 3), dtype=np.uint8)
+        rgb[..., 0] = 200  # pure red in RGB order
+        detector = _RecordingDetector()
+
+        crops = process_frame_detection(rgb, {"frame_id": "f1"}, detector=detector, crop_pool=None)
+
+        assert detector.seen[0, 0].tolist() == [0, 0, 200]
+        assert rgb[0, 0].tolist() == [200, 0, 0]
+        assert len(crops) == 1
+        assert crops[0]["array"][0, 0].tolist() == [200, 0, 0]

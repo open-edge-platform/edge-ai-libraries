@@ -44,8 +44,9 @@ is the only tool that deletes anything, and is annotated destructive.
 | `vss_add_stream` | search | Add one or more RTSP cameras (batch with `streams`); ingestion starts in the background |
 | `vss_update_stream` | search | Pause/resume a camera or change its name, tags, frame interval or detection settings |
 | `vss_remove_stream` | search | Stop and deregister cameras; their recorded footage and embeddings are kept (never purged) |
-| `vss_summarize_video` | summary | Summarize a video and return only its final summary, in full (`final_summary=false` returns the timeline instead); sampling, Ingestion pipeline and audio are configurable, with the VSS UI defaults |
+| `vss_summarize_video` | summary | Summarize a video and return only its final summary, in full (`final_summary=false` returns the timeline instead); sampling, Ingestion pipeline and audio are configurable; defaults are 18 s chunks / 6 frames (the Balanced preset, fixed here rather than read from saved settings), with overlap and Ingestion pipeline from `/app/config`. `video_input=true` summarizes the video in one pass through `POST /summary/video`, using the VLM's video modality to send each chunk as one short video (30 s chunks / 16 frames by default, `frame_width` 160-800 px); it needs a VLM server with video input, such as OVMS 2026.5 or later |
 | `vss_get_video_summary_timeline` | summary | Full timeline (and final summary, if produced) of an already-summarized video |
+| `vss_verify_summary_segments` | summary | Cross-check segment captions of an already-summarized video: re-caption the segments in a time range (`start_s`/`end_s`, at most 10) from the frames the run stored, through [`POST /summary/{stateId}/verify`](../docs/user-guide/api-reference.md#cross-checking-summary-segments), and return each new caption next to the stored one. `mode` `video` (default) sends a segment as one short video, `image` as separate images; `prompt` asks a specific question instead of the run's prompt; `include_transcript=false` leaves out the speech. Read-only: the summary is not changed |
 
 **Uploading a video is not a tool.** Call `vss_get_deployment_info` for
 `upload_url` (`http://<VSS_IP>:<APP_HOST_PORT>/manager/videos`); have the file
@@ -53,17 +54,27 @@ POSTed there — by the user or their own tooling, outside this server — as
 `multipart/form-data` with field `video`, then pass the returned `videoId` to
 `vss_index_video`.
 
+The summary tools wait until the run completes, fails, or the wait budget
+(`DEFAULT_WAIT_SECONDS` or `wait_seconds`) runs out. A run that Pipeline
+Manager marks `error` returns at once with `completed=false`, `failed=true`,
+and its `lastError` as `error`; a run still going when the budget ends
+returns `completed=false` without `failed`.
+
 ## Quick start
 
 **The MCP server runs with every VSS deployment.** It is a part of the VSS
 deployment rather than a stack of its own — same Compose project, same
-`vs_network`, same `.env` — and `setup.sh` starts it along with everything
+`vs_network`, same `.env` — and `make deploy-*` starts it along with everything
 else. At startup it probes `GET /app/features` and registers only the tools
 that deployment can serve.
 
+[Configure the required credentials and models](../docs/user-guide/get-started.md#set-required-environment-variables)
+for your mode before starting VSS.
+
 ```bash
 cd sample-applications/video-search-and-summarization
-source setup.sh --search   # or --summary, --dual, --unified
+make deploy-search   # or deploy-summary, deploy-dual, deploy-unified
+make health-check
 ```
 
 | Service | URL |
@@ -75,7 +86,7 @@ URL, or use MCP Inspector as described next.
 
 ## Debugging with MCP Inspector
 
-`setup.sh` does not start MCP Inspector, but it can connect to the running
+`make deploy-*` does not start MCP Inspector, but it can connect to the running
 deployment's MCP server without stopping anything. From `mcp/`:
 
 ```bash
@@ -104,7 +115,7 @@ a trusted, isolated network.
 | Variable | Default | Purpose |
 |---|---|---|
 | `VSS_IP` | `HOST_IP` | Host of the VSS gateway, reachable by your agent; a bare IP or hostname |
-| `HOST_IP` | auto-detected by `setup.sh` | This host's address; the fallback for `VSS_IP` and the host shown in the MCP URL |
+| `HOST_IP` | auto-detected by `make deploy-*` | This host's address; the fallback for `VSS_IP` and the host shown in the MCP URL |
 | `APP_HOST_PORT` | `12345` | VSS gateway port |
 | `MCP_HOST` / `MCP_PORT` / `MCP_PATH` | `0.0.0.0` / `8000` / `/mcp` | Listener (the VSS stack pins `8000` and `/mcp` to match the nginx route) |
 | `REQUEST_TIMEOUT` | `60` | Per-HTTP-call timeout, seconds |

@@ -17,6 +17,9 @@ on:
       - main
     paths:
       - 'microservices/visual-data-preparation-for-retrieval/**'
+      - '.github/workflows/GENAI-Vdp.yaml'
+      - '.github/actions/setup-vss-trivy/**'
+      - '.github/actions/vss-service-trivy/**'
 
 jobs:
    
@@ -30,111 +33,17 @@ jobs:
           persist-credentials: false
       
       - name: Build Docker images
-        run: |          
-          # Build multimodal dataprep via build.sh (uses microservices/ build context)
-          cd microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/
-          bash ./build.sh
-          
-          # Build Milvus dataprep microservice (requirements.txt-based)
-          # Note: Build context must be microservices/ to access both visual-data-preparation-for-retrieval and vector-retriever
-          cd ../../../microservices/
-          docker build -f visual-data-preparation-for-retrieval/milvus/src/Dockerfile -t milvus-dataprep:latest .
-          
-      - name: Verify Docker images
-        run: |
-          echo "=== Built Docker Images ==="
-          docker images | grep -E "(multimodal-dataprep|milvus-dataprep)"
-          echo "=== Image Build Verification Complete ==="
-      
-      - name: Run Trivy Filesystem Scan
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: trivy-fs
-        with:
-          scan_type: "fs"  
-          scan-scope: "all"  
-          severity: "HIGH,CRITICAL" 
-          format: "json"
-          scan_target: "microservices/visual-data-preparation-for-retrieval/"
-          report_suffix: "-fs-visual-data-preparation-CT7"
-      
-         
-      - name: Run trivy Scan - multimodal-dataprep (HTML Report)
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: multimodal-dataprep-html
-        with:
-          scan_type: "image"  
-          scan-scope: "all"
-          scan_target: "multimodal-dataprep:latest"  
-          severity: "HIGH,CRITICAL"  
-          format: "table"
-          report_suffix: "-image-multimodal-dataprep-html-CT248"
-          generate_sbom: "false"
+        working-directory: microservices/visual-data-preparation-for-retrieval/multimodal-dataprep
+        run: bash ./build.sh
 
-      - name: Run trivy Scan - multimodal-dataprep (SPDX SBOM)
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: multimodal-dataprep-spdx
+      - name: Scan service with Trivy
+        uses: ./.github/actions/vss-service-trivy
         with:
-          scan_type: "image"  
-          scan-scope: "all"
-          scan_target: "multimodal-dataprep:latest"  
-          severity: "HIGH,CRITICAL"  
-          format: "spdx-json"
-          scanners: "vuln"
-          report_suffix: "-image-multimodal-dataprep-spdx-CT248"
-          generate_sbom: "false"
+          source: microservices/visual-data-preparation-for-retrieval/multimodal-dataprep
+          images: "multimodal-dataprep:latest"
 
-      - name: Run trivy Scan - milvus-dataprep (HTML Report)
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: milvus-dataprep-html
-        with:
-          scan_type: "image"  
-          scan-scope: "all"
-          scan_target: "milvus-dataprep:latest"  
-          severity: "HIGH,CRITICAL"  
-          format: "table"
-          report_suffix: "-image-milvus-dataprep-html-CT249"
-          generate_sbom: "false"
-
-      - name: Run trivy Scan - milvus-dataprep (SPDX SBOM)
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: milvus-dataprep-spdx
-        with:
-          scan_type: "image"  
-          scan-scope: "all"
-          scan_target: "milvus-dataprep:latest"  
-          severity: "HIGH,CRITICAL"  
-          format: "spdx-json"
-          scanners: "vuln"
-          report_suffix: "-image-milvus-dataprep-spdx-CT249"
-          generate_sbom: "false"
-
-      - name: Scan multimodal-dataprep Dockerfile with Trivy
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        with:
-          scan_type: "config"
-          scan_target: "microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/docker/"
-          severity: "HIGH,CRITICAL"
-          format: "json"
-          misconfig_scanners: "dockerfile"
-          report_suffix: "-config-multimodal-dataprep-dockerfile-CT222"
-
-      - name: Scan Milvus Dockerfile with Trivy
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        with:
-          scan_type: "config"
-          scan_target: "microservices/visual-data-preparation-for-retrieval/milvus/src/"
-          severity: "HIGH,CRITICAL"
-          format: "json"
-          misconfig_scanners: "dockerfile"
-          report_suffix: "-config-milvus-dockerfile-CT223"
-           
       - name: Upload Report
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: trivy-report-visual-data-preparation
-          path: security-results/trivy*
-           
-      - name: Upload Report
+        if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: trivy-report-visual-data-preparation
@@ -240,14 +149,13 @@ jobs:
       
       - name: Install Poetry
         run: |
-          pip install poetry
+          pip install poetry==2.4.1
           
       - name: Install dependencies and pylint
         run: |
           cd microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/
-          poetry lock --no-update
-          poetry install --with dev || true
-          poetry add --group dev pylint || true
+          poetry install --no-root --with dev
+          poetry run python -m pip install pylint==4.0.6
       
       - name: Run pylint
         run: |
@@ -281,57 +189,6 @@ jobs:
           name: pylint-report-multimodal-dataprep
           path: microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/security-results/pylint-report-multimodal-dataprep.txt
 
-  # Python linting with pylint - Milvus DataPrep (requirements.txt-based)
-  pylint-scan-milvus-dataprep:
-    runs-on: ubuntu-22.04-32core-128GB
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      
-      - name: Setup Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: '3.12'
-      
-      - name: Install dependencies and pylint
-        run: |
-          cd microservices/visual-data-preparation-for-retrieval/milvus/src/
-          pip install -r requirements.txt
-          pip install pylint
-      
-      - name: Run pylint
-        run: |
-          cd microservices/visual-data-preparation-for-retrieval/milvus/src/
-          mkdir -p security-results
-          echo "=== Pylint Scan Results - Milvus DataPrep ===" > security-results/pylint-report-milvus-dataprep.txt
-          echo "Scan Date: $(date)" >> security-results/pylint-report-milvus-dataprep.txt
-          echo "" >> security-results/pylint-report-milvus-dataprep.txt
-          
-          # Create a basic pylint config
-          cat > .pylintrc << EOF
-          [MESSAGES CONTROL]
-          disable=C0111,C0103,R0903,R0913,W0613,W0622,R0801,R0902,R0914,R0915,R0912,C0301,C0302,R0801
-          
-          [FORMAT]
-          max-line-length=120
-          
-          [REPORTS]
-          output-format=text
-          reports=yes
-          EOF
-          
-          # Find all Python files and lint them
-          find . -type f -name "*.py" -exec pylint --rcfile=.pylintrc {} + >> security-results/pylint-report-milvus-dataprep.txt 2>&1 || true
-          
-          echo "Pylint scan completed"
-      
-      - name: Upload pylint Report
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: pylint-report-milvus-dataprep
-          path: microservices/visual-data-preparation-for-retrieval/milvus/src/security-results/pylint-report-milvus-dataprep.txt
-
   # Black code formatting check - multimodal-dataprep
   black-check-multimodal-dataprep:
     runs-on: ubuntu-22.04-32core-128GB
@@ -347,13 +204,12 @@ jobs:
       
       - name: Install Poetry
         run: |
-          pip install poetry
+          pip install poetry==2.4.1
           
       - name: Install dependencies
         run: |
           cd microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/
-          poetry lock --no-update
-          poetry install --with dev || true
+          poetry install --no-root --only dev
       
       - name: Run Black formatting check
         run: |
@@ -374,44 +230,6 @@ jobs:
           name: black-check-report-multimodal-dataprep
           path: microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/security-results/black-check-report-multimodal-dataprep.txt
 
-  # Black code formatting check - Milvus
-  black-check-milvus:
-    runs-on: ubuntu-22.04-32core-128GB
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      
-      - name: Setup Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: '3.12'
-      
-      - name: Install dependencies
-        run: |
-          cd microservices/visual-data-preparation-for-retrieval/milvus/src/
-          pip install -r requirements.txt
-          pip install black
-      
-      - name: Run Black formatting check
-        run: |
-          cd microservices/visual-data-preparation-for-retrieval/milvus/src/
-          mkdir -p security-results
-          echo "=== Black Code Formatting Check Results - Milvus ===" > security-results/black-check-report-milvus.txt
-          echo "Scan Date: $(date)" >> security-results/black-check-report-milvus.txt
-          echo "" >> security-results/black-check-report-milvus.txt
-          
-          # Run black check
-          black --check --diff . >> security-results/black-check-report-milvus.txt 2>&1 || true
-          
-          echo "Black formatting check completed"
-      
-      - name: Upload Black Report
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: black-check-report-milvus
-          path: microservices/visual-data-preparation-for-retrieval/milvus/src/security-results/black-check-report-milvus.txt
-
   # isort import sorting check - multimodal-dataprep
   isort-check-multimodal-dataprep:
     runs-on: ubuntu-22.04-32core-128GB
@@ -427,13 +245,12 @@ jobs:
       
       - name: Install Poetry
         run: |
-          pip install poetry
+          pip install poetry==2.4.1
           
       - name: Install dependencies
         run: |
           cd microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/
-          poetry lock --no-update
-          poetry install --with dev || true
+          poetry install --no-root --only dev
       
       - name: Run isort import sorting check
         run: |
@@ -453,44 +270,6 @@ jobs:
         with:
           name: isort-check-report-multimodal-dataprep
           path: microservices/visual-data-preparation-for-retrieval/multimodal-dataprep/security-results/isort-check-report-multimodal-dataprep.txt
-
-  # isort import sorting check - Milvus
-  isort-check-milvus:
-    runs-on: ubuntu-22.04-32core-128GB
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      
-      - name: Setup Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: '3.12'
-      
-      - name: Install dependencies
-        run: |
-          cd microservices/visual-data-preparation-for-retrieval/milvus/src/
-          pip install -r requirements.txt
-          pip install isort
-      
-      - name: Run isort import sorting check
-        run: |
-          cd microservices/visual-data-preparation-for-retrieval/milvus/src/
-          mkdir -p security-results
-          echo "=== isort Import Sorting Check Results - Milvus ===" > security-results/isort-check-report-milvus.txt
-          echo "Scan Date: $(date)" >> security-results/isort-check-report-milvus.txt
-          echo "" >> security-results/isort-check-report-milvus.txt
-          
-          # Run isort check
-          isort --check-only --diff . >> security-results/isort-check-report-milvus.txt 2>&1 || true
-          
-          echo "isort import sorting check completed"
-      
-      - name: Upload isort Report
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: isort-check-report-milvus
-          path: microservices/visual-data-preparation-for-retrieval/milvus/src/security-results/isort-check-report-milvus.txt
 
   # ShellCheck scanning job
   shellcheck-scan:

@@ -4,13 +4,20 @@ import { ApiProperty } from '@nestjs/swagger';
 import { EVAMPipelines } from 'src/evam/models/evam.model';
 import { Video } from 'src/video-upload/models/video.model';
 
+/** Frame width bounds accepted by the video-ingestion pipelines. */
+export const FRAME_WIDTH_MIN = 160;
+export const FRAME_WIDTH_MAX = 800;
+export const FRAME_WIDTH_DEFAULT = 480;
+
 export interface SummaryPipelineSampling {
   videoStart?: number;
   videoEnd?: number;
   chunkDuration: number;
   samplingFrame: number;
-  frameOverlap: number;
-  multiFrame: number;
+  frameOverlap?: number;
+  multiFrame?: number;
+  /** Width in pixels the ingestion pipeline scales frames to. */
+  frameWidth?: number;
 }
 export class SummaryPipelineSamplingSwagger implements SummaryPipelineSampling {
   @ApiProperty({
@@ -26,16 +33,24 @@ export class SummaryPipelineSamplingSwagger implements SummaryPipelineSampling {
   samplingFrame: number;
 
   @ApiProperty({
-    required: true,
-    description: 'Frame overlap count',
+    required: false,
+    description:
+      'Frames carried over from the previous chunk. Defaults to the saved frameOverlap setting, then FRAME_OVERLAP.',
   })
-  frameOverlap: number;
+  frameOverlap?: number;
 
   @ApiProperty({
-    required: true,
-    description: 'Multi frame count (batch size)',
+    required: false,
+    description:
+      'Frames per VLM request. Defaults to samplingFrame + frameOverlap; when sent it must equal that sum and not exceed MULTI_FRAME_COUNT.',
   })
-  multiFrame: number;
+  multiFrame?: number;
+
+  @ApiProperty({
+    required: false,
+    description: `Width in pixels frames are scaled to during ingestion (${FRAME_WIDTH_MIN}-${FRAME_WIDTH_MAX}). Defaults to ${FRAME_WIDTH_DEFAULT}.`,
+  })
+  frameWidth?: number;
 }
 
 export interface SummaryPipelinePrompts {
@@ -77,13 +92,15 @@ export class SummaryPipelinePromptsSwagger implements SummaryPipelinePrompts {
 
   @ApiProperty({
     required: false,
-    description: 'Prompt for full audio transcript summarization (reduce stage)',
+    description:
+      'Prompt for full audio transcript summarization (reduce stage)',
   })
   audioSummaryReducePrompt?: string;
 
   @ApiProperty({
     required: false,
-    description: 'Prompt for full audio transcript summarization (single reduction stage)',
+    description:
+      'Prompt for full audio transcript summarization (single reduction stage)',
   })
   audioSummarySinglePrompt?: string;
 }
@@ -102,7 +119,8 @@ export class SummaryPipelineAudioSwagger implements SummaryPipelineAudio {
 
   @ApiProperty({
     required: false,
-    description: 'Enable full transcript summarization for audio-dominant videos',
+    description:
+      'Enable full transcript summarization for audio-dominant videos',
   })
   useFullTranscriptSummary?: boolean;
 }
@@ -116,6 +134,9 @@ export class SummaryPipelineEvamSwagger implements SummaryPipelineEvam {
     type: String,
     enum: EVAMPipelines,
     enumName: 'EVAM Pipeline',
+    required: false,
+    description:
+      'Ingestion pipeline. Defaults to the saved evamPipeline setting, then object_detection.',
   })
   evamPipeline: EVAMPipelines;
 }
@@ -125,7 +146,7 @@ export interface SummaryPipelineDTO {
   video?: Video;
   title: string;
   sampling: SummaryPipelineSampling;
-  evam: SummaryPipelineEvam;
+  evam?: SummaryPipelineEvam;
   prompts?: SummaryPipelinePrompts;
   audio?: SummaryPipelineAudio;
   produceFinalSummary?: boolean;
@@ -146,11 +167,12 @@ export class SummaryPipelineDTOSwagger implements SummaryPipelineDTO {
   sampling: SummaryPipelineSampling;
 
   @ApiProperty({
-    required: true,
-    description: 'EVAM pipeline configuration',
+    required: false,
+    description:
+      'EVAM pipeline configuration. Defaults to the saved evamPipeline setting.',
     type: SummaryPipelineEvamSwagger,
   })
-  evam: SummaryPipelineEvam;
+  evam?: SummaryPipelineEvam;
 
   @ApiProperty({
     required: false,
@@ -168,7 +190,8 @@ export class SummaryPipelineDTOSwagger implements SummaryPipelineDTO {
 
   @ApiProperty({
     required: false,
-    description: 'When true, chunk-level summaries are combined into a final video summary via LLM map-reduce. When false, only individual chunk summaries are kept.',
+    description:
+      'When true, chunk-level summaries are combined into a final video summary via LLM map-reduce. When false, only individual chunk summaries are kept.',
   })
   produceFinalSummary?: boolean;
 }

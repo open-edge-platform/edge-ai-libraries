@@ -8,17 +8,17 @@ vi.mock('../config.ts', () => ({
   SOCKET_APPEND: 'OFF',
   ASSETS_ENDPOINT: 'http://localhost:3000/assets',
   FEATURE_MUX: 'ATOMIC',
-  FEATURE_SEARCH: 'OFF', 
-  FEATURE_SUMMARY: 'ON'
+  FEATURE_SEARCH: 'OFF',
+  FEATURE_SUMMARY: 'ON',
 }));
 
 vi.mock('../socket.ts', () => {
-  return { 
+  return {
     socket: {
       emit: vi.fn(),
       on: vi.fn(),
       off: vi.fn(),
-    }
+    },
   };
 });
 
@@ -34,6 +34,7 @@ import { UISlice } from '../redux/ui/ui.slice';
 import notificationSlice from '../redux/notification/notificationSlice';
 import { StateStatus } from '../redux/summary/summary';
 import { socket } from '../socket.ts';
+import axios from 'axios';
 
 // Get reference to the mocked socket
 const mockSocket = socket as any;
@@ -43,30 +44,26 @@ vi.mock('../components/MainPage/MainPage.tsx', () => ({
 }));
 
 vi.mock('../components/Notification/NotificationList.tsx', () => ({
-  default: () => (
-    <div data-testid='notification-list'>NotificationList Component</div>
-  ),
+  default: () => <div data-testid='notification-list'>NotificationList Component</div>,
 }));
 
 // Mock utils/constant.ts
 vi.mock('../utils/constant.ts', () => ({
-  FeatureMux: { 
+  FeatureMux: {
     ATOMIC: 'ATOMIC',
     SEARCH_SUMMARY: 'SEARCH_SUMMARY',
-    SUMMARY_SEARCH: 'SUMMARY_SEARCH'
+    SUMMARY_SEARCH: 'SUMMARY_SEARCH',
   },
   FEATURE_STATE: {
     ON: 'ON',
-    OFF: 'OFF'
-  }
+    OFF: 'OFF',
+  },
 }));
-
-
 
 const createTestStore = (summaryIds: string[] = []) => {
   // Create summaries object from summaryIds array
   const summaries: Record<string, any> = {};
-  summaryIds.forEach(id => {
+  summaryIds.forEach((id) => {
     summaries[id] = {
       stateId: id,
       title: `Test Summary ${id}`,
@@ -102,7 +99,7 @@ const renderWithStore = (store = createTestStore()) => {
   return render(
     <Provider store={store}>
       <App />
-    </Provider>
+    </Provider>,
   );
 };
 
@@ -130,7 +127,7 @@ describe('App Component test suite', () => {
     // and our mock already includes all supported FeatureMux values,
     // this test verifies that the component renders without error when proper mocks are in place
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    
+
     expect(() => {
       renderWithStore();
     }).not.toThrow(); // Should not throw with valid mocks
@@ -145,7 +142,7 @@ describe('App Component test suite', () => {
     renderWithStore(store);
 
     // Wait for useEffect to run
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     // Verify socket.emit was called for each summary ID
     expect(mockSocket.emit).toHaveBeenCalledWith('join', 'test-summary-1');
@@ -155,13 +152,27 @@ describe('App Component test suite', () => {
     expect(mockSocket.on).toHaveBeenCalled();
   });
 
+  it('rejoins every summary room after the socket reconnects', async () => {
+    renderWithStore(createTestStore(['test-summary-1', 'test-summary-2']));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const onConnect = mockSocket.on.mock.calls.find(([event]: [string]) => event === 'connect')?.[1];
+    expect(onConnect).toBeTypeOf('function');
+    mockSocket.emit.mockClear();
+
+    onConnect();
+
+    expect(mockSocket.emit).toHaveBeenCalledWith('join', 'test-summary-1');
+    expect(mockSocket.emit).toHaveBeenCalledWith('join', 'test-summary-2');
+  });
+
   it('should handle socket events and dispatch actions', async () => {
     const store = createTestStore(['test-summary']);
 
     renderWithStore(store);
 
     // Wait for useEffect to run
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     // Find the calls to socket.on and verify event listeners were registered
     const socketOnCalls = mockSocket.on.mock.calls;
@@ -174,6 +185,23 @@ describe('App Component test suite', () => {
     expect(registeredEvents).toContain('summary:sync/test-summary/summary');
   });
 
+  it('reloads the tag list when the server reports a tag change', async () => {
+    const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: ['new-tag'] });
+
+    const { unmount } = renderWithStore();
+
+    const call = mockSocket.on.mock.calls.find((c: any[]) => c[0] === 'tags:sync');
+    expect(call).toBeDefined();
+
+    call[1]();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(get).toHaveBeenCalledWith('http://localhost:3000/tags');
+
+    unmount();
+    expect(mockSocket.off).toHaveBeenCalledWith('tags:sync', call[1]);
+    get.mockRestore();
+  });
+
   it('should register search event listener when FEATURE_SEARCH is ON', () => {
     // For this test, we need to mock FEATURE_SEARCH as ON
     // Since our mock already sets it to OFF, this test checks current behavior
@@ -184,21 +212,21 @@ describe('App Component test suite', () => {
     // Since FEATURE_SEARCH is OFF in our mock, search:update should NOT be registered
     const socketOnCalls = mockSocket.on.mock.calls;
     const registeredEvents = socketOnCalls.map((call: any) => call[0]);
-    
+
     // With FEATURE_SEARCH = OFF, search:update should not be registered
     expect(registeredEvents).not.toContain('search:update');
   });
 
   it('should only connect socket once per summary ID', async () => {
     const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    
+
     const store = createTestStore(['duplicate-summary']);
 
     // Render the component
     renderWithStore(store);
 
     // Wait for useEffect to run
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     // The console.log calls include both socket.ts logs and App.tsx logs
     // Check if 'Connecting Socket' was logged for the summary
@@ -220,7 +248,7 @@ describe('App Component test suite', () => {
     // Mock the useDocumentTitle hook
     const mockUseDocumentTitle = vi.fn();
     vi.doMock('../hooks/useDocumentTitle.ts', () => ({
-      useDocumentTitle: mockUseDocumentTitle
+      useDocumentTitle: mockUseDocumentTitle,
     }));
 
     renderWithStore();

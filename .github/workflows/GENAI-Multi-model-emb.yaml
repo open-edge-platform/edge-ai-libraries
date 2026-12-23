@@ -17,6 +17,9 @@ on:
       - main
     paths:
       - 'microservices/multimodal-embedding-serving/**'
+      - '.github/workflows/GENAI-Multi-model-emb.yaml'
+      - '.github/actions/setup-vss-trivy/**'
+      - '.github/actions/vss-service-trivy/**'
 
 jobs:
    
@@ -29,68 +32,18 @@ jobs:
         with:
           persist-credentials: false
       
-      - name: Build Docker image
-        run: |
-          cd microservices/multimodal-embedding-serving/
-          
-          
-          # Build multimodal embedding serving microservice (Poetry-based FastAPI)
-          docker build -f ./docker/Dockerfile -t multimodal-embedding-serving:latest .
-          
-      - name: Verify Docker image
-        run: |
-          echo "=== Built Docker Image ==="
-          docker images | grep multimodal-embedding-serving
-          echo "=== Image Build Verification Complete ==="
-      
-      - name: Run Trivy Filesystem Scan
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: trivy-fs
-        with:
-          scan_type: "fs"  
-          scan-scope: "all"  
-          severity: "HIGH,CRITICAL" 
-          format: "json"
-          scan_target: "microservices/multimodal-embedding-serving/"
-          report_suffix: "-fs-multimodal-embedding-serving-CT7"
-      
-         
-      - name: Run trivy Scan - multimodal-embedding-serving (HTML Report)
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: multimodal-embedding-serving-html
-        with:
-          scan_type: "image"  
-          scan-scope: "all"
-          scan_target: "multimodal-embedding-serving:latest"  
-          severity: "HIGH,CRITICAL"  
-          format: "table"
-          report_suffix: "-image-multimodal-embedding-serving-html-CT248"
-          generate_sbom: "false"
+      - name: Build Docker images
+        working-directory: microservices/multimodal-embedding-serving
+        run: docker build -f docker/Dockerfile -t multimodal-embedding-serving:latest .
 
-      - name: Run trivy Scan - multimodal-embedding-serving (SPDX SBOM)
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        id: multimodal-embedding-serving-spdx
+      - name: Scan service with Trivy
+        uses: ./.github/actions/vss-service-trivy
         with:
-          scan_type: "image"  
-          scan-scope: "all"
-          scan_target: "multimodal-embedding-serving:latest"  
-          severity: "HIGH,CRITICAL"  
-          format: "spdx-json"
-          scanners: "vuln"
-          report_suffix: "-image-multimodal-embedding-serving-spdx-CT248"
-          generate_sbom: "false"
+          source: microservices/multimodal-embedding-serving
+          images: "multimodal-embedding-serving:latest"
 
-      - name: Scan Dockerfile with Trivy
-        uses: open-edge-platform/orch-ci/.github/actions/security/trivy@27276444a9bcf247a27369406686b689933bd1ff
-        with:
-          scan_type: "config"
-          scan_target: "microservices/multimodal-embedding-serving/docker/"
-          severity: "HIGH,CRITICAL"
-          format: "json"
-          misconfig_scanners: "dockerfile"
-          report_suffix: "-config-multimodal-embedding-serving-CT222"
-           
       - name: Upload Report
+        if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: trivy-report-multimodal-embedding-serving

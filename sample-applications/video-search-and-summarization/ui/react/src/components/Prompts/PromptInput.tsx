@@ -25,7 +25,22 @@ const PromptInputContainer = styled.div`
   flex-flow: row wrap;
   align-items: center;
   justify-content: flex-start;
+  gap: 0.25rem;
   margin-top: 1rem;
+
+  /* Reset, edit and info share one 2.5rem target size. */
+  .cds--toggletip-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: var(--oep-radius-sm);
+
+    &:hover {
+      background-color: var(--cds-layer-hover, var(--oep-sidebar-accent));
+    }
+  }
 `;
 export const PromptInput: FC<PromptInputProps> = ({
   label,
@@ -68,11 +83,11 @@ export const PromptInput: FC<PromptInputProps> = ({
         <span className='spacer'></span>
 
         {defaultVal !== prompt && (
-          <IconButton size='sm' kind='ghost' label={t('ResetDefault')} onClick={() => reset()}>
+          <IconButton size='md' kind='ghost' label={t('ResetDefault')} onClick={() => reset()}>
             <Reset />
           </IconButton>
         )}
-        <IconButton label={t('editPrompt')} onClick={() => onEditHandler()} size='sm' kind='ghost'>
+        <IconButton label={t('editPrompt')} onClick={() => onEditHandler()} size='md' kind='ghost'>
           <Edit />
         </IconButton>
         <Toggletip autoAlign>

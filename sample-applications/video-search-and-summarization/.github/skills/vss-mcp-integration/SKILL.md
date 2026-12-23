@@ -60,7 +60,7 @@ In the VSS stack, `docker/compose.mcp.yaml` starts it only after
 | `vss_get_deployment_info`, `vss_list_videos`, `vss_list_tags`, `vss_resolve_video` | — |
 | `vss_index_video`, `vss_search_video`, `vss_get_search`, `vss_list_searches`, `vss_watch_search`, `vss_stop_watch`, `vss_get_media_frame` | search |
 | `vss_list_streams`, `vss_get_stream`, `vss_add_stream`, `vss_update_stream`, `vss_remove_stream` | live (search + `imageSearchEnabled`) |
-| `vss_summarize_video`, `vss_get_video_summary_timeline` | summary |
+| `vss_summarize_video`, `vss_get_video_summary_timeline`, `vss_verify_summary_segments` | summary |
 
 `vss_watch_search` is the live tracker. It takes an existing search's
 `query_id` (from `vss_search_video`, whose `from_hit` searches by a hit's crop,
@@ -85,29 +85,29 @@ vision-capable agents) plus a `url` to the same image at
 
 ## Run and connect
 
-The MCP server **runs with every VSS deployment** (`source setup.sh <mode>`); it
+The MCP server **runs with every VSS deployment** (`make deploy-<mode>`); it
 probes `GET /manager/app/features` at startup and registers only the tools the
 deployment can serve. There are three ways to run it:
 
 | Way | Command | MCP URL | Inspector |
 |---|---|---|---|
-| VSS stack (default) | `source setup.sh --search` (any mode) | `http://<HOST_IP>:12345/mcp` (nginx gateway) | no |
+| VSS stack (default) | `make deploy-search` (any mode) | `http://<HOST_IP>:12345/mcp` (nginx gateway) | no |
 | Inspector only, from `mcp/` | `HOST_IP=<ip> docker compose up -d mcp-inspector` | n/a (points at the VSS stack's URL above) | `http://localhost:6274` |
 | Dev build + Inspector, from `mcp/` | `HOST_IP=<ip> docker compose up --build -d` | `http://<HOST_IP>:8001/mcp` | `http://localhost:6274` |
 | Local Poetry, from `mcp/` | `poetry install && HOST_IP=<ip> poetry run mcp-app` | `http://<HOST_IP>:8000/mcp` | no |
 
 - The VSS stack runs the MCP server via `docker/compose.mcp.yaml` (profile
-  `mcp`) and never starts MCP Inspector. `source setup.sh --stop` brings the
+  `mcp`) and never starts MCP Inspector. `make stop` brings the
   MCP server down with the rest of the stack.
 - `mcp/compose.yaml` is standalone and never needs the VSS stack stopped: its
   `mcp-inspector` service alone (`up -d mcp-inspector`) is enough to debug the
   **running deployment's own** MCP server — just open Inspector and connect it
   to the VSS stack's URL (`http://<HOST_IP>:12345/mcp`). Only start this
   file's optional `mcp-server` service to exercise an uncommitted code change;
-  it builds `${REGISTRY}vss-mcp-server:${TAG:-dev}` as a separate
-  `vss-mcp-server-dev` container on its own host port (`${MCP_HOST_PORT:-8001}`),
-  so it never collides with the deployment's `vss-mcp-server` container or its
-  `:12345/mcp` route and both can run at once. In Inspector, choose
+  it builds `${REGISTRY}vss-mcp-server:${TAG:-dev}` on its own host port
+  (`${MCP_HOST_PORT:-8001}`). Use a different Compose project from VSS;
+  if `COMPOSE_PROJECT_NAME` is exported, add `-p vss-tools` to every
+  standalone `docker compose` command. In Inspector, choose
   **Streamable HTTP** and connect to `http://<HOST_IP>:12345/mcp` (the
   deployment) or `http://<HOST_IP>:8001/mcp` (a dev build). Stop with
   `docker compose stop mcp-inspector` (or `down` to also drop a dev build).
@@ -137,14 +137,14 @@ docker compose exec mcp-inspector mcp-inspector --cli \
 ## Real config keys
 
 From `mcp/src/core/config.py`. The server needs `VSS_IP` or, as its fallback,
-`HOST_IP`. The VSS stack sets both: `HOST_IP` is auto-detected by `setup.sh`
+`HOST_IP`. The VSS stack sets both: `HOST_IP` is auto-detected by `Makefile`
 and `VSS_IP` defaults to it (override in `.env` only when the gateway runs
 elsewhere); `docker/compose.mcp.yaml` requires `VSS_IP` when run by hand.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `VSS_IP` | `HOST_IP` | VSS gateway host reachable by the agent; every VSS URL uses it |
-| `HOST_IP` | auto-detected by `setup.sh` | This host; fallback for `VSS_IP`, host in the MCP URL |
+| `HOST_IP` | auto-detected by `Makefile` | This host; fallback for `VSS_IP`, host in the MCP URL |
 | `APP_HOST_PORT` | `12345` | VSS gateway port |
 | `MCP_HOST` / `MCP_PORT` / `MCP_PATH` | `0.0.0.0` / `8000` / `/mcp` | Listener |
 | `MCP_STATELESS_HTTP` | `true` | Streamable HTTP statelessness |
@@ -167,8 +167,8 @@ bytes from its own MinIO bucket, so no image data ever passes through MCP --
 the server reads no local files and accepts no inline/`data:` image bytes
 from a caller; anything else is rejected with a message pointing at the
 upload endpoint. Arbitrary external URLs are rejected with 400 by design
-(SSRF protection). Image search needs a frame-embedding mode (`--search` or
-`--dual`); otherwise the search call returns 400. Delete uploads with
+(SSRF protection). Image search needs a frame-embedding mode (`make deploy-search` or
+`make deploy-dual`); otherwise the search call returns 400. Delete uploads with
 `DELETE /manager/search/images/{imageId}`.
 
 ## Add a tool
@@ -190,9 +190,9 @@ upload endpoint. Arbitrary external URLs are rejected with 400 by design
 1. Check the feature gate: `curl http://<VSS_IP>:12345/manager/app/features`.
    Search tools need `search: FEATURE_ON`, summary tools need
    `summary: FEATURE_ON`. `vss_get_deployment_info` reports the same.
-2. Check the server log: `docker logs vss-mcp-server` (VSS stack) or
-   `cd mcp && docker compose logs mcp-server` (a dev build, container
-   `vss-mcp-server-dev`). The startup line `Deployment features: [...]` shows
+2. Check the server log: `make logs SERVICE=mcp-server` (VSS stack) or
+   `cd mcp && docker compose logs mcp-server` (a dev build).
+   The startup line `Deployment features: [...]` shows
    what was registered.
 3. The feature set is read once. Restart the MCP server after changing the VSS
    mode (or re-deploy).

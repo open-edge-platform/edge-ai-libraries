@@ -37,7 +37,7 @@ describe('SummaryService', () => {
   describe('removeSummary', () => {
     it('should successfully remove summary and return true', async () => {
       const stateId = 'test-state-id';
-      
+
       stateService.remove.mockResolvedValue(undefined);
 
       const result = await service.removeSummary(stateId);
@@ -48,17 +48,19 @@ describe('SummaryService', () => {
 
     it('should handle state service errors during removal', async () => {
       const stateId = 'error-state-id';
-      
+
       stateService.remove.mockRejectedValue(new Error('State removal failed'));
 
-      await expect(service.removeSummary(stateId)).rejects.toThrow('State removal failed');
+      await expect(service.removeSummary(stateId)).rejects.toThrow(
+        'State removal failed',
+      );
 
       expect(stateService.remove).toHaveBeenCalledWith(stateId);
     });
 
     it('should return true even when removing non-existent state', async () => {
       const stateId = 'non-existent-state-id';
-      
+
       stateService.remove.mockResolvedValue(undefined);
 
       const result = await service.removeSummary(stateId);
@@ -69,7 +71,7 @@ describe('SummaryService', () => {
 
     it('should handle empty string stateId', async () => {
       const stateId = '';
-      
+
       stateService.remove.mockResolvedValue(undefined);
 
       const result = await service.removeSummary(stateId);
@@ -80,7 +82,7 @@ describe('SummaryService', () => {
 
     it('should handle null-like values gracefully', async () => {
       const stateId = 'null-test';
-      
+
       stateService.remove.mockResolvedValue(null as any);
 
       const result = await service.removeSummary(stateId);
@@ -91,10 +93,12 @@ describe('SummaryService', () => {
 
     it('should handle network timeout errors', async () => {
       const stateId = 'timeout-state-id';
-      
+
       stateService.remove.mockRejectedValue(new Error('Request timeout'));
 
-      await expect(service.removeSummary(stateId)).rejects.toThrow('Request timeout');
+      await expect(service.removeSummary(stateId)).rejects.toThrow(
+        'Request timeout',
+      );
 
       expect(stateService.remove).toHaveBeenCalledWith(stateId);
     });
@@ -102,7 +106,7 @@ describe('SummaryService', () => {
     it('should handle concurrent removal requests', async () => {
       const stateId1 = 'concurrent-state-1';
       const stateId2 = 'concurrent-state-2';
-      
+
       stateService.remove.mockResolvedValue(undefined);
 
       const [result1, result2] = await Promise.all([
@@ -119,7 +123,7 @@ describe('SummaryService', () => {
 
     it('should handle special characters in stateId', async () => {
       const stateId = 'test-state-@#$%^&*()_+-={}[]|\\:";\'<>?,./';
-      
+
       stateService.remove.mockResolvedValue(undefined);
 
       const result = await service.removeSummary(stateId);
@@ -130,7 +134,7 @@ describe('SummaryService', () => {
 
     it('should handle very long stateId', async () => {
       const stateId = 'a'.repeat(1000); // Very long ID
-      
+
       stateService.remove.mockResolvedValue(undefined);
 
       const result = await service.removeSummary(stateId);

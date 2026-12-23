@@ -68,6 +68,7 @@ STREAM_TOOLS = {
 SUMMARY_TOOLS = {
     "vss_summarize_video",
     "vss_get_video_summary_timeline",
+    "vss_verify_summary_segments",
 }
 
 EXPECTED_TOOLS = LIBRARY_TOOLS | SEARCH_TOOLS | STREAM_TOOLS | SUMMARY_TOOLS
@@ -574,6 +575,7 @@ async def test_every_tool_result_fits_the_byte_budget(name: str, args: dict) -> 
         ("vss_index_video", {"video_id": "v2"}),
         ("vss_summarize_video", {"video_id": "v2"}),
         ("vss_get_video_summary_timeline", {"video_id": "v1"}),
+        ("vss_verify_summary_segments", {"video_id": "v1", "end_s": 5}),
         ("vss_search_video", {"query": "forklift"}),
         ("vss_search_video", {"query": "forklift", "tags": ["Camera 9"]}),
         ("vss_get_search", {"query_id": "q1"}),

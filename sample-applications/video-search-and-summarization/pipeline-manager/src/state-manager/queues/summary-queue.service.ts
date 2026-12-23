@@ -1,30 +1,44 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { Injectable } from '@nestjs/common';
-import { SummaryQueueItem } from 'src/evam/models/message-broker.model';
+import { Injectable, Logger } from '@nestjs/common';
+import {
+  SummaryQueueItem,
+  SummaryQueueTaskType,
+} from 'src/evam/models/message-broker.model';
 import { LlmService } from 'src/language-model/services/llm.service';
 import { StateService } from '../services/state.service';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import {
+  ChunkingFailedEvent,
   PipelineDTOBase,
   PipelineEvents,
-  SummaryCompleteRO,
 } from 'src/events/Pipeline.events';
 import { AppEvents } from 'src/events/app.events';
-import { Subject, Subscription } from 'rxjs';
+import { Subject } from 'rxjs';
 import { ConfigService } from '@nestjs/config';
 import { InferenceCountService } from 'src/language-model/services/inference-count.service';
 import { State, StateActionStatus } from '../models/state.model';
 import { TemplateService } from 'src/language-model/services/template.service';
+import { isIngestionFailed, requestOrder, retryDelayMs } from './queue-order';
+
+interface SummaryJob extends SummaryQueueItem {
+  order: number;
+  attempts: number;
+  notBefore: number;
+}
 
 @Injectable()
 export class SummaryQueueService {
-  waiting: SummaryQueueItem[] = [];
-  processing: SummaryQueueItem[] = [];
-
-  private subs = new Subscription();
+  waiting: SummaryJob[] = [];
+  processing: SummaryJob[] = [];
 
   promptingFor = this.$config.get<string>('openai.usecase')! + 'Summary';
+
+  private readonly maxRetries: number = Number(
+    this.$config.get<number>('pipeline.inferenceMaxRetries') ?? 3,
+  );
+
+  private dispatchScheduled = false;
 
   constructor(
     private $config: ConfigService,
@@ -39,144 +53,239 @@ export class SummaryQueueService {
   streamTrigger({ stateId }: PipelineDTOBase) {
     const state = this.$state.fetch(stateId);
 
-    const alreadyQueued =
-      this.waiting.some(
-        (el) =>
-          el.stateId === stateId && el.taskType === 'videoSummary',
-      ) ||
-      this.processing.some(
-        (el) =>
-          el.stateId === stateId && el.taskType === 'videoSummary',
-      );
-
     if (
-      alreadyQueued ||
-      state?.status.summarizing === StateActionStatus.IN_PROGRESS ||
-      state?.status.summarizing === StateActionStatus.COMPLETE
+      !state ||
+      this.isQueued(stateId, 'videoSummary') ||
+      state.status.summarizing === StateActionStatus.IN_PROGRESS ||
+      state.status.summarizing === StateActionStatus.COMPLETE ||
+      state.status.summarizing === StateActionStatus.ERROR
     ) {
       return;
     }
 
     // Skip final summary if produceFinalSummary is disabled
-    if (state?.systemConfig.produceFinalSummary === false) {
+    if (state.systemConfig.produceFinalSummary === false) {
       this.$state.updateSummaryStatus(stateId, StateActionStatus.NA);
       return;
     }
 
-    this.waiting.push({ stateId, taskType: 'videoSummary' });
+    this.enqueue(state, 'videoSummary');
   }
 
   @OnEvent(PipelineEvents.AUDIO_SUMMARY_TRIGGER)
   audioSummaryTrigger({ stateId }: PipelineDTOBase) {
     const state = this.$state.fetch(stateId);
 
-    if (!state?.audio?.transcript.length) {
+    if (
+      !state?.audio?.transcript.length ||
+      this.isQueued(stateId, 'audioTranscriptSummary')
+    ) {
       return;
     }
 
-    const alreadyQueued =
-      this.waiting.some(
-        (item) =>
-          item.stateId === stateId &&
-          item.taskType === 'audioTranscriptSummary',
-      ) ||
-      this.processing.some(
-        (item) =>
-          item.stateId === stateId &&
-          item.taskType === 'audioTranscriptSummary',
-      );
-
-    if (!alreadyQueued) {
-      this.waiting.unshift({ stateId, taskType: 'audioTranscriptSummary' });
-    }
+    this.enqueue(state, 'audioTranscriptSummary');
   }
 
-  startVideoSummary(data: SummaryQueueItem) {
-    this.$inferenceCount.incrementLlmProcessCount();
-    const { stateId } = data;
+  private enqueue(state: State, taskType: SummaryQueueTaskType) {
+    // Queued by request age like every other stage, so a newer video's audio
+    // summary cannot jump ahead of an older video's final summary.
+    this.waiting.push({
+      stateId: state.stateId,
+      taskType,
+      order: requestOrder(state),
+      attempts: 0,
+      notBefore: 0,
+    });
+    this.scheduleDispatch();
+  }
 
-    this.$emitter.emit(PipelineEvents.SUMMARY_PROCESSING, { stateId });
+  private isQueued(stateId: string, taskType: SummaryQueueTaskType) {
+    const match = (el: SummaryJob) =>
+      el.stateId === stateId && el.taskType === taskType;
+    return this.waiting.some(match) || this.processing.some(match);
+  }
 
-    const state = this.$state.fetch(stateId);
+  @OnEvent(AppEvents.SUMMARY_REMOVED)
+  removeSummary(stateId: string) {
+    this.waiting = this.waiting.filter((el) => el.stateId !== stateId);
+    this.processing = this.processing.filter((el) => el.stateId !== stateId);
+    this.refreshPendingOrder();
+  }
 
-    if (!state || Object.values(state.frameSummaries).length === 0) {
-      this.$inferenceCount.decrementLlmProcessCount();
-      this.removeProcessingItem(stateId, 'videoSummary');
+  @OnEvent(PipelineEvents.CHUNKING_FAILED)
+  ingestionFailed({ stateId }: ChunkingFailedEvent) {
+    this.removeSummary(stateId);
+  }
+
+  @OnEvent(AppEvents.INFERENCE_SLOT_RELEASED)
+  slotReleased() {
+    this.scheduleDispatch();
+  }
+
+  @OnEvent(PipelineEvents.AUDIO_SUMMARY_COMPLETE)
+  audioSummaryComplete() {
+    // The matching video summary may now be ready.
+    this.scheduleDispatch();
+  }
+
+  private scheduleDispatch() {
+    if (this.dispatchScheduled) {
       return;
     }
+    this.dispatchScheduled = true;
+    setImmediate(() => {
+      this.dispatchScheduled = false;
+      this.processQueue();
+    });
+  }
 
-    if (state && Object.values(state.frameSummaries).length > 0) {
-      const streamer = new Subject<string>();
-
-      const texts = Object.values(state.frameSummaries)
-        .sort((a, b) => +a.startFrame - +b.startFrame)
-        .map((el) => el.summary);
-
-      const inferenceConfig = this.$llm.getInferenceConfig();
-
-      this.$state.addTextInferenceConfig(stateId, inferenceConfig);
-
-      let mapPrompt = state.systemConfig.summaryMapPrompt;
-
-      const useAudioTranscriptSummary =
-        this.shouldUseAudioTranscriptSummary(state);
-
-      if (useAudioTranscriptSummary) {
-        const audioSummary = state.audio?.transcriptSummary ?? '';
-        const audioBlock = `\nThe following is a summary of the video's spoken audio. Integrate relevant dialogue, narration, or spoken context naturally with the visual observations.\n\nAudio Transcript Summary:\n${audioSummary}\n`;
-        mapPrompt = mapPrompt.replaceAll('%audio_summary%', audioBlock);
-      } else {
-        mapPrompt = mapPrompt.replaceAll('%audio_summary%', '');
+  /** Starts the oldest ready summaries while LLM slots are free. */
+  @OnEvent(AppEvents.FAST_TICK)
+  processQueue() {
+    for (;;) {
+      const next = this.nextReady(Date.now());
+      if (!next) {
+        this.$inferenceCount.setPendingLlmOrder(null);
+        return;
       }
 
-      this.$llm
-        .summarizeMapReduce(
-          texts,
-          mapPrompt,
-          state.systemConfig.summaryReducePrompt,
-          state.systemConfig.summarySinglePrompt,
-          streamer,
-        )
-        .catch((error) => {
-          this.$inferenceCount.decrementLlmProcessCount();
-          this.removeProcessingItem(stateId, 'videoSummary');
-          console.error('Error summarizing video:', error);
-        });
+      if (!this.$inferenceCount.tryAcquireLlm()) {
+        // With a shared VLM/LLM model this holds back newer captions so the
+        // older request's summary gets the next free slot.
+        this.$inferenceCount.setPendingLlmOrder(next.order);
+        return;
+      }
 
-      let summary = '';
-
-      this.subs.add(
-        streamer.subscribe({
-          next: (res) => {
-            summary += res;
-            this.$emitter.emit(PipelineEvents.SUMMARY_STREAM, {
-              stateId,
-              streamChunk: res,
-            });
-          },
-          complete: () => {
-            console.log('SUMMARY COMPLETE', summary);
-            this.$emitter.emit(PipelineEvents.SUMMARY_COMPLETE, {
-              stateId,
-              summary,
-            });
-          },
-          error: () => {
-            this.$inferenceCount.decrementLlmProcessCount();
-            this.removeProcessingItem(stateId, 'videoSummary');
-          },
-        }),
-      );
+      this.waiting.splice(this.waiting.indexOf(next), 1);
+      this.processing.push(next);
+      void this.run(next);
     }
   }
 
-  startAudioTranscriptSummary(data: SummaryQueueItem) {
-    this.$inferenceCount.incrementLlmProcessCount();
+  private refreshPendingOrder() {
+    if (!this.nextReady(Date.now())) {
+      this.$inferenceCount.setPendingLlmOrder(null);
+    }
+  }
 
-    const { stateId } = data;
+  private nextReady(now: number): SummaryJob | null {
+    let best: SummaryJob | null = null;
+    for (const item of this.waiting) {
+      if (item.notBefore > now || !this.isQueueItemReady(item)) {
+        continue;
+      }
+      if (!best || this.compare(item, best) < 0) {
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  private compare(a: SummaryJob, b: SummaryJob) {
+    const taskRank = (item: SummaryJob) =>
+      item.taskType === 'audioTranscriptSummary' ? 0 : 1;
+    return (
+      a.order - b.order ||
+      a.stateId.localeCompare(b.stateId) ||
+      taskRank(a) - taskRank(b)
+    );
+  }
+
+  private async run(item: SummaryJob) {
+    try {
+      if (item.taskType === 'audioTranscriptSummary') {
+        await this.runAudioTranscriptSummary(item);
+      } else {
+        await this.runVideoSummary(item);
+      }
+    } catch (error) {
+      this.handleFailure(item, error);
+    } finally {
+      this.removeProcessingItem(item);
+      // Released after the bookkeeping so the slot-released dispatch sees
+      // the final queue state.
+      this.$inferenceCount.releaseLlm();
+    }
+  }
+
+  private isCurrent(item: SummaryJob) {
+    return this.processing.includes(item) && this.$state.exists(item.stateId);
+  }
+
+  private async runVideoSummary(item: SummaryJob) {
+    const { stateId } = item;
+    const state = this.$state.fetch(stateId);
+    if (!state) {
+      return;
+    }
+
+    const captions = Object.values(state.frameSummaries)
+      .filter(
+        (el) => el.status === StateActionStatus.COMPLETE && el.summary?.trim(),
+      )
+      .sort((a, b) => +a.startFrame - +b.startFrame)
+      .map((el) => el.summary);
+
+    if (captions.length === 0) {
+      this.$state.setSummaryError(
+        stateId,
+        'No frame captions were generated for this video',
+      );
+      return;
+    }
+
+    // A retry must not append to the text streamed by the failed attempt.
+    this.$state.resetSummary(stateId);
+    this.$emitter.emit(PipelineEvents.SUMMARY_PROCESSING, { stateId });
+
+    this.$state.addTextInferenceConfig(stateId, this.$llm.getInferenceConfig());
+
+    let mapPrompt = state.systemConfig.summaryMapPrompt;
+    if (this.shouldUseAudioTranscriptSummary(state)) {
+      const audioSummary = state.audio?.transcriptSummary ?? '';
+      const audioBlock = `\nThe following is a summary of the video's spoken audio. Integrate relevant dialogue, narration, or spoken context naturally with the visual observations.\n\nAudio Transcript Summary:\n${audioSummary}\n`;
+      mapPrompt = mapPrompt.replaceAll('%audio_summary%', audioBlock);
+    } else {
+      mapPrompt = mapPrompt.replaceAll('%audio_summary%', '');
+    }
+
+    let summary = '';
+    const streamer = new Subject<string>();
+    streamer.subscribe((chunk) => {
+      if (!this.isCurrent(item)) {
+        return;
+      }
+      summary += chunk;
+      this.$emitter.emit(PipelineEvents.SUMMARY_STREAM, {
+        stateId,
+        streamChunk: chunk,
+      });
+    });
+
+    await this.$llm.summarizeMapReduce(
+      captions,
+      mapPrompt,
+      state.systemConfig.summaryReducePrompt,
+      state.systemConfig.summarySinglePrompt,
+      streamer,
+      this.mapReduceSlots(),
+    );
+
+    if (!this.isCurrent(item)) {
+      return;
+    }
+    if (!summary.trim()) {
+      throw new Error('LLM returned an empty summary');
+    }
+
+    this.$emitter.emit(PipelineEvents.SUMMARY_COMPLETE, { stateId, summary });
+  }
+
+  private async runAudioTranscriptSummary(item: SummaryJob) {
+    const { stateId } = item;
     const state = this.$state.fetch(stateId);
 
-    if (!state || !state.audio || state.audio.transcript.length === 0) {
+    if (!state?.audio || state.audio.transcript.length === 0) {
       this.$emitter.emit(PipelineEvents.AUDIO_SUMMARY_COMPLETE, { stateId });
       return;
     }
@@ -189,91 +298,89 @@ export class SummaryQueueService {
       )
       .join('\n\n');
 
-    const streamer = new Subject<string>();
     let audioSummary = '';
+    const streamer = new Subject<string>();
+    streamer.subscribe((chunk) => {
+      audioSummary += chunk;
+    });
 
     const { mapPrompt, reducePrompt, singlePrompt } =
       this.getAudioTranscriptPrompts(state);
 
-    this.$llm
-      .summarizeMapReduce(
-        [transcripts],
-        mapPrompt,
-        reducePrompt,
-        singlePrompt,
-        streamer,
-      )
-      .catch((error) => {
-        this.$inferenceCount.decrementLlmProcessCount();
-        this.removeProcessingItem(stateId, 'audioTranscriptSummary');
-        console.error('Error summarizing transcript:', error);
-      });
-
-    this.subs.add(
-      streamer.subscribe({
-        next: (res) => {
-          audioSummary += res;
-        },
-        complete: () => {
-          this.$state.audioTranscriptSummaryComplete(stateId, audioSummary);
-          this.$emitter.emit(PipelineEvents.AUDIO_SUMMARY_COMPLETE, {
-            stateId,
-          });
-        },
-        error: () => {
-          this.$inferenceCount.decrementLlmProcessCount();
-          this.removeProcessingItem(stateId, 'audioTranscriptSummary');
-        },
-      }),
+    await this.$llm.summarizeMapReduce(
+      [transcripts],
+      mapPrompt,
+      reducePrompt,
+      singlePrompt,
+      streamer,
+      this.mapReduceSlots(),
     );
-  }
 
-  @OnEvent(AppEvents.SUMMARY_REMOVED)
-  removeSummary(stateId: string) {
-    this.waiting = this.waiting.filter((el) => el.stateId !== stateId);
-    this.processing = this.processing.filter((el) => el.stateId !== stateId);
-  }
-
-  @OnEvent(AppEvents.FAST_TICK)
-  processQueue() {
-    if (this.waiting.length > 0 && this.$inferenceCount.hasLlmSlots()) {
-      const nextReadyIndex = this.waiting.findIndex((item) =>
-        this.isQueueItemReady(item),
-      );
-
-      if (nextReadyIndex > -1) {
-        const queueItem = this.waiting.splice(nextReadyIndex, 1)[0];
-        this.processing.push(queueItem);
-
-        if (queueItem.taskType === 'audioTranscriptSummary') {
-          this.startAudioTranscriptSummary(queueItem);
-        } else {
-          this.startVideoSummary(queueItem);
-        }
-      }
+    if (!this.isCurrent(item)) {
+      return;
     }
+    if (!audioSummary.trim()) {
+      throw new Error('LLM returned an empty audio transcript summary');
+    }
+
+    this.$state.audioTranscriptSummaryComplete(stateId, audioSummary);
+    this.$emitter.emit(PipelineEvents.AUDIO_SUMMARY_COMPLETE, { stateId });
   }
 
-  @OnEvent(PipelineEvents.SUMMARY_COMPLETE)
-  summaryComplete({ stateId }: SummaryCompleteRO) {
-    this.removeProcessingItem(stateId, 'videoSummary');
-    this.$inferenceCount.decrementLlmProcessCount();
+  /** Extra map workers only run on LLM slots nobody else is waiting for. */
+  private mapReduceSlots() {
+    return {
+      tryAcquire: () => this.$inferenceCount.tryAcquireLlm(),
+      release: () => this.$inferenceCount.releaseLlm(),
+    };
   }
 
-  @OnEvent(PipelineEvents.AUDIO_SUMMARY_COMPLETE)
-  audioSummaryComplete({ stateId }: PipelineDTOBase) {
-    this.removeProcessingItem(stateId, 'audioTranscriptSummary');
-    this.$inferenceCount.decrementLlmProcessCount();
-  }
+  private handleFailure(item: SummaryJob, error: unknown) {
+    const { stateId, taskType } = item;
+    const message = error instanceof Error ? error.message : String(error);
 
-  private removeProcessingItem(
-    stateId: string,
-    taskType: 'videoSummary' | 'audioTranscriptSummary',
-  ) {
-    const processingIndex = this.processing.findIndex(
-      (el) => el.stateId === stateId && el.taskType === taskType,
+    if (!this.isCurrent(item)) {
+      return;
+    }
+
+    item.attempts++;
+
+    if (item.attempts > this.maxRetries) {
+      Logger.error(
+        `${taskType} for ${stateId} failed after ${item.attempts} attempts: ${message}`,
+        undefined,
+        SummaryQueueService.name,
+      );
+      if (taskType === 'audioTranscriptSummary') {
+        // The video summary continues without the audio context.
+        this.$state.audioTranscriptSummaryError(stateId);
+        this.$emitter.emit(PipelineEvents.AUDIO_SUMMARY_COMPLETE, { stateId });
+      } else {
+        this.$state.setSummaryError(
+          stateId,
+          `Summary generation failed: ${message}`,
+        );
+      }
+      return;
+    }
+
+    const delay = retryDelayMs(item.attempts);
+    Logger.warn(
+      `Retrying ${taskType} for ${stateId} in ${delay} ms (attempt ${item.attempts}/${this.maxRetries}): ${message}`,
+      SummaryQueueService.name,
     );
 
+    if (taskType === 'videoSummary') {
+      this.$state.updateSummaryStatus(stateId, StateActionStatus.READY);
+    }
+
+    item.notBefore = Date.now() + delay;
+    this.waiting.push(item);
+    setTimeout(() => this.scheduleDispatch(), delay).unref?.();
+  }
+
+  private removeProcessingItem(item: SummaryJob) {
+    const processingIndex = this.processing.indexOf(item);
     if (processingIndex > -1) {
       this.processing.splice(processingIndex, 1);
     }
@@ -287,10 +394,10 @@ export class SummaryQueueService {
     );
   }
 
-  private isQueueItemReady(item: SummaryQueueItem): boolean {
+  private isQueueItemReady(item: SummaryJob): boolean {
     const state = this.$state.fetch(item.stateId);
 
-    if (!state) {
+    if (!state || isIngestionFailed(state)) {
       return false;
     }
 
@@ -302,9 +409,12 @@ export class SummaryQueueService {
       return true;
     }
 
+    // Wait for the audio summary to finish either way; a failed audio summary
+    // must not block the video summary.
+    const audioStatus = state.audio?.transcriptSummaryStatus;
     return (
-      state.audio?.transcriptSummaryStatus === StateActionStatus.COMPLETE &&
-      Boolean(state.audio?.transcriptSummary)
+      audioStatus === StateActionStatus.COMPLETE ||
+      audioStatus === StateActionStatus.ERROR
     );
   }
 

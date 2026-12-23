@@ -14,6 +14,7 @@ from src.core.live.models import LiveStream
 from src.core.live.retention import (
     LiveRetentionSweeper,
     get_retention_sweeper,
+    media_cutoff,
     reset_retention_sweeper,
 )
 from src.core.live.segments import segment_object_name, segment_start
@@ -32,6 +33,7 @@ class RecordingManager(LiveStreamManager):
         for stream in streams:
             self.store.upsert(stream)
         self.purges: List[Dict[str, Any]] = []
+        self.count_refreshes: List[str] = []
 
     def purge_embeddings(self, stream, before_epoch=None):  # type: ignore[override]
         self.purges.append({"kind": "embeddings", "before": before_epoch})
@@ -40,6 +42,12 @@ class RecordingManager(LiveStreamManager):
     def purge_media(self, stream, before_epoch=None):  # type: ignore[override]
         self.purges.append({"kind": "media", "before": before_epoch})
         return 1
+
+    def refresh_embeddings_retained(self, stream):  # type: ignore[override]
+        self.count_refreshes.append(stream.stream_id)
+        stream.stats.embeddings_retained = 2
+        self._persist(stream)
+        return 2
 
 
 @pytest.fixture
@@ -58,10 +66,14 @@ def test_retention_is_disabled_by_default(sweeper, monkeypatch):
     monkeypatch.setattr(settings, "LIVE_RETENTION_HOURS", 0.0)
 
     assert sweep.enabled is False
-    assert sweep.start() is False
+    assert sweep.start() is True
+    if sweep._thread is not None:
+        sweep._thread.join(timeout=2)
     assert sweep.sweep() == 0
     # Nothing is ever deleted while retention is off.
     assert manager.purges == []
+    # Counts are still initialized for streams restored from older registry rows.
+    assert manager.count_refreshes
 
 
 def test_sweep_purges_embeddings_and_media_past_the_cutoff(sweeper, monkeypatch):
@@ -72,7 +84,46 @@ def test_sweep_purges_embeddings_and_media_past_the_cutoff(sweeper, monkeypatch)
 
     kinds = [purge["kind"] for purge in manager.purges]
     assert kinds == ["embeddings", "media"]
-    assert all(purge["before"] == 10_000.0 - 7200.0 for purge in manager.purges)
+    assert manager.purges[0]["before"] == 10_000.0 - 7200.0
+    assert manager.purges[1]["before"] == media_cutoff(10_000.0 - 7200.0)
+
+
+def test_sweep_keeps_a_segment_that_straddles_the_embedding_cutoff(monkeypatch):
+    # A segment named before the cutoff still holds frames stamped after it;
+    # those embeddings survive, so the segment must too.
+    from types import SimpleNamespace
+
+    import src.core.storage as storage_module
+
+    monkeypatch.setattr(settings, "LIVE_RETENTION_HOURS", 1.0)
+    monkeypatch.setattr(settings, "LIVE_SEGMENT_DURATION_SECONDS", 10)
+    stream = LiveStream.new(stream_url=CREDENTIALED_URL)
+    now = 100_000.0
+    cutoff = now - 3600.0
+    expired = segment_object_name(stream.stream_id, cutoff - 600.0)
+    straddling = segment_object_name(stream.stream_id, cutoff - 5.0)
+    current = segment_object_name(stream.stream_id, cutoff + 60.0)
+    deleted: List[str] = []
+
+    class FakeStorage:
+        def bucket_exists(self, bucket):
+            return True
+
+        def list_objects_in_directory(self, bucket, prefix):
+            return [SimpleNamespace(object_name=n) for n in (expired, straddling, current)]
+
+        def delete_object(self, bucket, name):
+            deleted.append(name)
+
+    monkeypatch.setattr(storage_module, "get_storage", lambda: FakeStorage())
+    monkeypatch.setattr(LiveStreamManager, "purge_embeddings", lambda s, *a, **k: 0)
+    monkeypatch.setattr(LiveStreamManager, "refresh_embeddings_retained", lambda s, *a: 0)
+    manager = LiveStreamManager(InMemoryLiveStreamStore())
+    manager.store.upsert(stream)
+
+    LiveRetentionSweeper(manager).sweep(now=now)
+
+    assert deleted == [expired]
 
 
 def test_sweep_uses_a_fractional_hour_window(sweeper, monkeypatch):
@@ -81,6 +132,17 @@ def test_sweep_uses_a_fractional_hour_window(sweeper, monkeypatch):
 
     sweep.sweep(now=10_000.0)
     assert manager.purges[0]["before"] == 10_000.0 - 1800.0
+
+
+def test_sweep_refreshes_retained_embedding_count(sweeper, monkeypatch):
+    sweep, manager = sweeper
+    monkeypatch.setattr(settings, "LIVE_RETENTION_HOURS", 2.0)
+
+    sweep.sweep(now=10_000.0)
+
+    stream = manager.list()[0]
+    assert manager.count_refreshes == [stream.stream_id]
+    assert stream.stats.embeddings_retained == 2
 
 
 def test_sweep_is_a_no_op_without_registered_streams(monkeypatch):
@@ -112,6 +174,50 @@ def test_sweep_drops_tombstones_past_the_window(monkeypatch):
     # Sweep well past the 2h window: the tombstone and its data are removed.
     assert sweep.sweep(now=10_000.0 + 3 * 3600.0) == 1
     assert manager.store.get(tombstone.stream_id) is None
+
+
+def test_dropping_a_tombstone_purges_segments_still_in_the_media_grace(monkeypatch):
+    # Dropping a tombstone must not orphan the newest segments that the media
+    # grace period would otherwise still keep: it purges everything left.
+    from types import SimpleNamespace
+
+    import src.core.storage as storage_module
+
+    monkeypatch.setattr(settings, "LIVE_RETENTION_HOURS", 1.0)
+    monkeypatch.setattr(settings, "LIVE_SEGMENT_DURATION_SECONDS", 10)
+    tombstoned_at = 100_000.0
+    now = tombstoned_at + 3600.0
+    tombstone = LiveStream.new(stream_url=CREDENTIALED_URL)
+    tombstone.tombstoned_ts = tombstoned_at
+    in_grace = segment_object_name(tombstone.stream_id, tombstoned_at - 5.0)
+    assert segment_start(tombstoned_at - 5.0, 10) >= media_cutoff(now - 3600.0)
+    remaining = [in_grace]
+    embedding_purges: List[Any] = []
+
+    class FakeStorage:
+        def bucket_exists(self, bucket):
+            return True
+
+        def list_objects_in_directory(self, bucket, prefix):
+            return [SimpleNamespace(object_name=n) for n in remaining]
+
+        def delete_object(self, bucket, name):
+            remaining.remove(name)
+
+    monkeypatch.setattr(storage_module, "get_storage", lambda: FakeStorage())
+    monkeypatch.setattr(
+        LiveStreamManager,
+        "purge_embeddings",
+        lambda s, *a, **k: embedding_purges.append(k.get("before_epoch")) or 0,
+    )
+    manager = LiveStreamManager(InMemoryLiveStreamStore())
+    manager.store.upsert(tombstone)
+
+    LiveRetentionSweeper(manager).sweep(now=now)
+
+    assert manager.store.get(tombstone.stream_id) is None
+    assert remaining == []
+    assert embedding_purges == [None]
 
 
 def test_sweeper_start_and_stop_are_idempotent(sweeper, monkeypatch):

@@ -4,10 +4,14 @@ import { Injectable } from '@nestjs/common';
 import { AudioService } from 'src/audio/services/audio.service';
 import { StateService } from '../services/state.service';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
-import { PipelineEvents } from 'src/events/Pipeline.events';
+import {
+  ChunkingFailedEvent,
+  PipelineEvents,
+} from 'src/events/Pipeline.events';
 import { AudioDevice, AudioTranscriptDTO } from 'src/audio/models/audio.model';
 import { ConfigService } from '@nestjs/config';
 import { AppEvents } from 'src/events/app.events';
+import { isIngestionFailed } from './queue-order';
 
 export interface AudioQueueItem {
   stateId: string;
@@ -42,7 +46,7 @@ export class AudioQueueService {
     transcriptPath: string;
   }) {
     const state = this.$state.fetch(stateId);
-    if (state) {
+    if (state && !isIngestionFailed(state)) {
       const fileName = transcriptPath.split('/').pop()!;
       const minioPath = [state.video.videoId, fileName].join('/');
       try {
@@ -72,13 +76,28 @@ export class AudioQueueService {
     this.audioProcessing.delete(stateId);
   }
 
+  @OnEvent(PipelineEvents.CHUNKING_FAILED)
+  ingestionFailed({ stateId }: ChunkingFailedEvent) {
+    this.audioProcessing.delete(stateId);
+  }
+
+  // A transcript that arrives after the state was removed or failed is ignored.
+  private isStale(stateId: string) {
+    const state = this.$state.fetch(stateId);
+    return !state || isIngestionFailed(state);
+  }
+
   @OnEvent(PipelineEvents.AUDIO_TRIGGERED)
   startAudioProcessing(stateId: string) {
-    this.audioProcessing.add(stateId);
-
     const state = this.$state.fetch(stateId);
 
-    if (state && state.systemConfig.audioModel && state.video.dataStore) {
+    if (
+      state &&
+      !isIngestionFailed(state) &&
+      state.systemConfig.audioModel &&
+      state.video.dataStore
+    ) {
+      this.audioProcessing.add(stateId);
       const device = this.$config.get<AudioDevice>('audio.device')!;
       const minio_bucket = this.$config.get<string>('datastore.bucketName')!;
 
@@ -105,6 +124,9 @@ export class AudioQueueService {
           if (res) {
             console.log('AUDIO RESPONSE', res.status, res.data);
             this.audioProcessing.delete(stateId);
+            if (this.isStale(stateId)) {
+              return;
+            }
             this.$emitter.emit(PipelineEvents.AUDIO_COMPLETE, {
               stateId,
               transcriptPath: res.data.transcript_path,
@@ -113,8 +135,11 @@ export class AudioQueueService {
           }
         },
         error: (err) => {
-          console.log('AUDIO ERROR', err.data);
+          console.log('AUDIO ERROR', err?.message ?? err);
           this.audioProcessing.delete(stateId);
+          if (this.isStale(stateId)) {
+            return;
+          }
           this.$state.audioError(stateId);
           this.$emitter.emit(PipelineEvents.AUDIO_ERROR, stateId);
           this.$emitter.emit(PipelineEvents.CHECK_QUEUE_STATUS, [stateId]);

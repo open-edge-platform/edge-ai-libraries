@@ -115,8 +115,10 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     echo "Summary excerpt: $excerpt"
     exit 0
   fi
-  err=$(printf '%s' "$STATUS_JSON" | json_get error)
-  [ -z "$err" ] || fail "summary state reported error: $err"
+  if [ "$chunking" = "error" ] || [ "$video_summary" = "error" ]; then
+    last_error=$(printf '%s' "$STATUS_JSON" | json_get lastError)
+    fail "summary pipeline error for stateId=$STATE_ID (chunking=$chunking final=$video_summary): ${last_error:-no lastError reported}"
+  fi
   sleep "$INTERVAL"
 done
 

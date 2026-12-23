@@ -11,6 +11,7 @@
   ],
   "modulePaths": ["<rootDir>"],
   "moduleNameMapper": {
-    "^src/(.*)$": "<rootDir>/../src/$1"
+    "^src/(.*)$": "<rootDir>/../src/$1",
+    "^uuid$": "<rootDir>/uuid-shim.js"
   }
 }

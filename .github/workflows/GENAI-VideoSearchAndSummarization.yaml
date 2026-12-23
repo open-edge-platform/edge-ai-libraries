@@ -19,6 +19,9 @@ on:
     - 'sample-applications/video-search-and-summarization/**'
     - 'microservices/visual-data-preparation-for-retrieval/**'
     - 'microservices/multimodal-embedding-serving/**'
+    - 'microservices/vector-retriever/vector-retriever/**'
+    - '.github/workflows/GENAI-VideoSearchAndSummarization.yaml'
+    - '.github/actions/setup-vss-trivy/**'
 
 jobs:
   # Deploy VSS in dual mode using make deploy-dual
@@ -46,7 +49,7 @@ jobs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: sample-applications/video-search-and-summarization/ov_models
-        key: vss-models-${{ runner.os }}-${{ hashFiles('sample-applications/video-search-and-summarization/.env.example', 'sample-applications/video-search-and-summarization/setup.sh') }}
+        key: vss-models-${{ runner.os }}-${{ hashFiles('sample-applications/video-search-and-summarization/.env.example', 'sample-applications/video-search-and-summarization/scripts/deploy.sh') }}
         restore-keys: |
           vss-models-${{ runner.os }}-
 
@@ -56,11 +59,16 @@ jobs:
         {
           echo "MINIO_ROOT_PASSWORD=$(openssl rand -base64 24)"
           echo "POSTGRES_PASSWORD=$(openssl rand -base64 24)"
-          echo "RABBITMQ_PASSWORD=$(openssl rand -base64 24)"
+          echo "RABBITMQ_PASSWORD=$(openssl rand -hex 16)"
         } >> "$GITHUB_ENV"
 
     - name: Set Hugging Face token
       run: echo "HUGGINGFACE_TOKEN=${{ secrets.GENAI_HUGGINGFACE_TOKEN }}" >> "$GITHUB_ENV"
+
+    - name: Run offline Makefile & env-precedence tests
+      run: |
+        cd sample-applications/video-search-and-summarization/
+        make test-setup
 
     # - name: Deploy VSS in dual mode
     #   run: |
@@ -76,6 +84,11 @@ jobs:
     - name: Run search and summary deploy test
       env:
         SKIP_VENV_SETUP: "yes"
+        VLM_MODEL_NAME: OpenVINO/Qwen3.5-4B-int8-ov
+        OD_MODEL_NAME: OpenVINO/yolox_s-int8-ov
+        ASR_MODEL: whisper-base
+        MULTIMODAL_EMBEDDING_MODEL: CLIP/clip-vit-b-32
+        DATAPREP_DETECTION_MODEL: OpenVINO/yolox_s-int8-ov
       run: |
         cd sample-applications/video-search-and-summarization/tests/
         bash run_search_summary_deploy.sh
@@ -94,7 +107,7 @@ jobs:
       if: always()
       run: |
         cd sample-applications/video-search-and-summarization/
-        bash -c 'source setup.sh --stop'
+        make stop
 
   trivy-scan:
     runs-on: ubuntu-22.04-32core-128GB
@@ -115,14 +128,7 @@ jobs:
       run: pip install poetry
 
     - name: Install Trivy
-      env:
-        TRIVY_VERSION: "0.72.0"
-      run: |
-        if ! command -v trivy >/dev/null 2>&1; then
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sh -s -- -b /usr/local/bin "v${TRIVY_VERSION}"
-        fi
-        trivy --version
+      uses: ./.github/actions/setup-vss-trivy
 
     - name: Run Trivy filesystem scan
       run: |
@@ -134,15 +140,10 @@ jobs:
         cd sample-applications/video-search-and-summarization/
         make trivy-scan-config
 
-    - name: Build Docker images
-      run: |
-        cd sample-applications/video-search-and-summarization/
-        make build
-
     - name: Run Trivy image scan
       run: |
         cd sample-applications/video-search-and-summarization/
-        make trivy-scan-image
+        make trivy-scan-image SCAN_BUILD_DEPS=true
 
     - name: Upload Trivy scan results
       uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f

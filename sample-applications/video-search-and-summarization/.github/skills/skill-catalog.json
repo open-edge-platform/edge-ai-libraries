@@ -26,7 +26,7 @@
     {
       "name": "vss-deploy",
       "path": ".github/skills/vss-deploy/SKILL.md",
-      "description": "Deploy, dry-run, switch modes, inspect configuration, stop, or clean VSS using setup.sh with Docker Compose overlays; generates credentials, waits for health, and prints UI/API URLs.",
+      "description": "Deploy, dry-run, switch modes, inspect configuration, stop, or clean VSS using Makefile targets (scripts/deploy.sh + Docker Compose overlays); sets models via vss.config, generates credentials, waits for health, and prints UI/API URLs.",
       "triggers": [
         "deploy vss",
         "spin up vss",
@@ -46,7 +46,7 @@
       ],
       "requires": [
         ".github/skills/vss-deploy/scripts/vss-bootstrap.sh",
-        "setup.sh",
+        "Makefile",
         "docker/compose.*.yaml",
         "docker compose",
         ".github/skills/vss-deploy/vss.config",
@@ -122,23 +122,6 @@
       ]
     },
     {
-      "name": "vss-deploy-helm",
-      "path": ".github/skills/vss-deploy-helm/SKILL.md",
-      "description": "Deploy VSS to Kubernetes via Helm chart with mode mapping to values.yaml.",
-      "triggers": [
-        "deploy to kubernetes",
-        "helm deploy vss",
-        "k8s deployment",
-        "vss on k8s"
-      ],
-      "requires": [
-        ".github/skills/vss-deploy-helm/scripts/vss-bootstrap.sh",
-        "helm",
-        "kubernetes cluster",
-        ".github/skills/vss-deploy-helm/chart/"
-      ]
-    },
-    {
       "name": "vss-pipeline-config",
       "path": ".github/skills/vss-pipeline-config/SKILL.md",
       "description": "Tune VSS pipeline parameters with latency/quality trade-offs.",
@@ -167,7 +150,7 @@
       ],
       "requires": [
         ".github/skills/vss-add-nest-module/scripts/vss-bootstrap.sh",
-        ".github/skills/vss-add-nest-module/assets/module-template/",
+        ".github/skills/vss-add-nest-module/assets/",
         "pipeline-manager/"
       ]
     },

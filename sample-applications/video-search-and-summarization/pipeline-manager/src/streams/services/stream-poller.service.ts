@@ -57,17 +57,19 @@ export class StreamPollerService implements OnModuleInit, OnModuleDestroy {
   private lastError: string | null = null;
   private inFlight = false;
   /**
-   * Running total of embeddings across all live streams at the previous poll.
+   * Per-stream created and retained embedding counts at the previous poll.
    * Live ingestion is continuous and never hits dataprep's per-request
    * EMBEDDINGS_UPDATE path, so watched ("checkmarked") queries would never
-   * refresh while a stream runs. When this total grows between polls, new live
-   * embeddings landed, so we emit EMBEDDINGS_UPDATE to mark the search index
-   * dirty; the bounded-rate watch-refresh scheduler then coalesces these into
-   * watched-query refreshes (parity with the single-video and batch flows).
+   * refresh while a stream runs. Changes to either count mark the index dirty,
+   * covering new embeddings and retention deletions even when their net count
+   * is zero; the bounded-rate scheduler coalesces watched-query refreshes.
    * `null` means "no baseline yet" so the first poll never fires a spurious
    * refresh.
    */
-  private lastEmbeddingsTotal: number | null = null;
+  private lastStreamEmbeddingCounts: Map<
+    string,
+    { created: number; retained: number }
+  > | null = null;
 
   constructor(
     private readonly $config: ConfigService,
@@ -138,7 +140,7 @@ export class StreamPollerService implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.timer);
     this.timer = null;
     this.lastError = null;
-    this.lastEmbeddingsTotal = null;
+    this.lastStreamEmbeddingCounts = null;
     this.logger.log(
       'Stopped live stream poll (no subscribers or running streams)',
     );
@@ -182,20 +184,42 @@ export class StreamPollerService implements OnModuleInit, OnModuleDestroy {
           !TERMINAL_STATES.has(stream.state as LiveStreamState),
       ).length;
 
-      // Trigger watched-query refresh when live ingestion produced new
-      // embeddings since the last poll. dataprep has no webhook, so this poll
-      // is the only signal that continuous live embeddings have landed.
-      const embeddingsTotal = (streams ?? []).reduce(
-        (sum, stream) => sum + (stream?.stats?.embeddings_created ?? 0),
-        0,
+      // Dataprep has no webhook, so this poll detects changes to live stream
+      // embeddings and retention deletions for watched-query refresh.
+      const streamEmbeddingCounts = new Map<
+        string,
+        { created: number; retained: number }
+      >(
+        (streams ?? []).map((stream) => {
+          const created = stream.stats?.embeddings_created ?? 0;
+          return [
+            stream.stream_id,
+            {
+              created,
+              retained: stream.stats?.embeddings_retained ?? created,
+            },
+          ];
+        }),
       );
-      if (
-        this.lastEmbeddingsTotal !== null &&
-        embeddingsTotal > this.lastEmbeddingsTotal
-      ) {
+      const previousCounts = this.lastStreamEmbeddingCounts;
+      const embeddingCountsChanged =
+        previousCounts !== null &&
+        ([...streamEmbeddingCounts].some(([streamId, counts]) => {
+          const previous = previousCounts.get(streamId);
+          return previous === undefined
+            ? counts.created > 0 || counts.retained > 0
+            : counts.created !== previous.created ||
+                counts.retained !== previous.retained;
+        }) ||
+          [...previousCounts].some(
+            ([streamId, counts]) =>
+              !streamEmbeddingCounts.has(streamId) &&
+              (counts.created > 0 || counts.retained > 0),
+          ));
+      if (embeddingCountsChanged) {
         this.$emitter.emit(SearchEvents.EMBEDDINGS_UPDATE);
       }
-      this.lastEmbeddingsTotal = embeddingsTotal;
+      this.lastStreamEmbeddingCounts = streamEmbeddingCounts;
 
       // Stream tags live only in dataprep; report them so they reach the tags
       // table behind `GET /tags`, the vocabulary the UIs and MCP offer.

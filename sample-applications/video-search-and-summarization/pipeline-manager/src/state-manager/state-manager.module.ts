@@ -19,6 +19,8 @@ import { AudioModule } from 'src/audio/audio.module';
 import { SearchModule } from 'src/search/search.module';
 import { FeaturesModule } from 'src/features/features.module';
 import { DataPrepModule } from 'src/data-prep/data-prep.module';
+import { IngestionQueueService } from './queues/ingestion-queue.service';
+import { PipelineRecoveryService } from './services/pipeline-recovery.service';
 
 @Module({
   providers: [
@@ -29,6 +31,8 @@ import { DataPrepModule } from 'src/data-prep/data-prep.module';
     UiService,
     StateDbService,
     AudioQueueService,
+    IngestionQueueService,
+    PipelineRecoveryService,
   ],
   controllers: [StatesController, PipelineController],
   exports: [StateService, UiService, AudioQueueService],

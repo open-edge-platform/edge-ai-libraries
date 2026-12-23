@@ -16,9 +16,8 @@ This page provides detailed hardware, software, and platform requirements to hel
 
 ## Operating Systems Used for validation
 
-- Ubuntu OS version 22.04.2 LTS for Intel® Xeon® processor-only configurations.
-- If GPU is available, refer to the official [documentation](https://dgpu-docs.intel.com/devices/hardware-table.html) for details on the required kernel version. For the listed hardware platforms, the kernel requirement translates to Ubuntu OS version 24.04 or Ubuntu OS version 24.10, depending on the GPU used.
-- Validation on latest version of EMT-S and EMT-D is also done periodically though there could be gaps in validation regression. Raise an issue if any defects are observed.
+- Ubuntu 24.04 LTS and Ubuntu 26.04 LTS.
+- If a GPU is available, check the [Intel GPU hardware support table](https://dgpu-docs.intel.com/devices/hardware-table.html) for the kernel version required by your GPU.
 
 ## Minimum Configuration
 
@@ -28,7 +27,9 @@ It is possible to reduce the memory to 32 GB, provided that the model configurat
 
 ## Software Requirements
 
-The software requirements to install the sample application are provided in other documentation pages and are not repeated here.
+See [deployment prerequisites](../get-started.md#prerequisites) for the tools
+required by the Make targets and [build prerequisites](../build-from-source.md#prerequisites)
+for local image builds.
 
 ## Compatibility Notes
 

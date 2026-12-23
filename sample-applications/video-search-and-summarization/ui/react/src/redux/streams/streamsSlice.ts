@@ -16,6 +16,7 @@ import {
   LiveStreamState,
   LiveStreamUpdatePayload,
   StreamsState,
+  rememberStreamNames,
 } from './streams';
 import { streamErrorMessage, streamsApi } from './streamsApi';
 
@@ -32,7 +33,9 @@ export const streamsLoad = createAsyncThunk<
   { rejectValue: string }
 >('streams/load', async (filters, { rejectWithValue }) => {
   try {
-    return await streamsApi.list(filters ?? {});
+    const result = await streamsApi.list(filters ?? {});
+    rememberStreamNames(result.streams ?? []);
+    return result;
   } catch (error) {
     return rejectWithValue(
       streamErrorMessage(error, 'Unable to load live streams.'),
@@ -53,7 +56,9 @@ export const streamUpdate = createAsyncThunk<
   { rejectValue: string }
 >('streams/update', async ({ streamId, payload }, { rejectWithValue }) => {
   try {
-    return await streamsApi.updateStream(streamId, payload);
+    const stream = await streamsApi.updateStream(streamId, payload);
+    rememberStreamNames([stream]);
+    return stream;
   } catch (error) {
     return rejectWithValue(
       streamErrorMessage(error, 'Unable to update the live stream.'),
@@ -81,17 +86,13 @@ export const StreamsSlice = createSlice({
   initialState,
   reducers: {
     /**
-     * Applied from the `streams:sync` socket event.
-     *
-     * The broadcast always carries the *full* registry, so honour the active
-     * server-side state filter here. Without this, a sync tick would clobber a
-     * filtered view (e.g. "paused") with every stream, re-showing running ones.
+     * Applied from the `streams:sync` socket event, which carries the full
+     * registry. The list stays unfiltered because the tab count, duplicate-URL
+     * check and search result names all need every stream; the Live streams
+     * tab applies the state filter for display.
      */
     streamsSync: (state, action: PayloadAction<LiveStream[]>) => {
-      const stateFilter = state.filters.state;
-      state.streams = stateFilter
-        ? action.payload.filter((stream) => stream.state === stateFilter)
-        : action.payload;
+      state.streams = action.payload;
       state.status = StateActionStatus.READY;
       state.error = null;
     },

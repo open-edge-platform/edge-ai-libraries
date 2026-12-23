@@ -15,12 +15,17 @@ import {
   SummaryStreamChunk,
 } from 'src/events/Pipeline.events';
 import {
+  SocketChunkingDataPayload,
   SocketEvent,
   SocketFrameSummarySyncDTO,
   SocketStateSyncPayload,
+  SocketVideosSyncPayload,
 } from 'src/events/socket.events';
 import { SearchEntity } from 'src/search/model/search.entity';
-import { SearchQuery } from 'src/search/model/search.model';
+import {
+  SearchQuery,
+  SearchRefreshedPayload,
+} from 'src/search/model/search.model';
 import { UiService } from 'src/state-manager/services/ui.service';
 import { LiveStreamInfo } from 'src/streams/models/stream.model';
 import { StreamPollerService } from 'src/streams/services/stream-poller.service';
@@ -65,6 +70,12 @@ export class EventsGateway implements OnGatewayDisconnect {
     this.server.emit('search:update', payload);
   }
 
+  /** A watched query re-ran with unchanged results: only its timestamp moved. */
+  @OnEvent(SocketEvent.SEARCH_REFRESHED)
+  searchRefreshed(payload: SearchRefreshedPayload) {
+    this.server.emit('search:refreshed', payload);
+  }
+
   @OnEvent(SocketEvent.STATE_SYNC)
   syncState(payload: SocketStateSyncPayload) {
     const { stateId } = payload;
@@ -89,10 +100,20 @@ export class EventsGateway implements OnGatewayDisconnect {
     }
   }
 
+  /**
+   * Sent to every joined client, not just the one viewing the summary. Chunks
+   * are always sent whole because a chunk's end time depends on whether a later
+   * chunk exists; frames are sent only for the new chunk to keep it small.
+   */
   @OnEvent(SocketEvent.CHUNKING_DATA)
-  syncChunkingData(stateId: string) {
+  syncChunkingData({ stateId, chunkId }: SocketChunkingDataPayload) {
     const chunks = this.$ui.getUIChunks(stateId);
-    const frames = this.$ui.getUIFrames(stateId);
+    const frames =
+      chunkId === undefined
+        ? []
+        : this.$ui
+            .getUIFrames(stateId)
+            .filter((frame) => frame.chunkId === chunkId);
 
     this.server
       .to(stateId)
@@ -140,13 +161,25 @@ export class EventsGateway implements OnGatewayDisconnect {
     await client.join(roomName);
   }
 
+  // Tells every client the video library changed so open lists refresh.
+  @OnEvent(SocketEvent.VIDEOS_SYNC)
+  videosSync(payload: SocketVideosSyncPayload) {
+    this.server.emit('videos:sync', payload);
+  }
+
+  // Tells every client the tag list changed so tag pickers reload it.
+  @OnEvent(SocketEvent.TAGS_SYNC)
+  tagsSync() {
+    this.server.emit('tags:sync');
+  }
+
   // -- Live streams --------------------------------------------------------
 
   /**
    * Broadcast live-stream state to viewers only.
    *
    * Scoped to the room rather than `server.emit` so deployments that never
-   * open the Live Streams modal - and Live Video Search, which shares this
+   * open the Live streams tab - and Live Video Search, which shares this
    * image - receive nothing.
    */
   @OnEvent(SocketEvent.STREAMS_SYNC)

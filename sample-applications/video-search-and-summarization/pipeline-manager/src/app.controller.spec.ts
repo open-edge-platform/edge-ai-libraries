@@ -4,10 +4,14 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { AppController } from './app.controller';
 import { AppConfigService } from './video-upload/services/app-config.service';
 import { FeaturesService } from './features/features.service';
+import { SettingsService } from './settings/services/settings.service';
+import { ConfigService } from '@nestjs/config';
+import { FEATURE_STATE } from './features/features.model';
 
 describe('AppController', () => {
   let appController: AppController;
   let appConfigService: AppConfigService;
+  let mockFeaturesService: { getFeatures: jest.Mock };
 
   beforeEach(async () => {
     const mockAppConfigService = {
@@ -17,8 +21,17 @@ describe('AppController', () => {
       }),
     };
 
-    const mockFeaturesService = {
+    mockFeaturesService = {
       getFeatures: jest.fn().mockReturnValue({}),
+    };
+    const configValues: Record<string, string> = {
+      'openai.vlmCaptioning.modelName': 'vlm-a',
+      'openai.vlmCaptioning.device': 'GPU',
+      'openai.llmSummarization.modelName': 'llm-a',
+      'openai.llmSummarization.device': 'CPU',
+      'evam.model': 'yolo',
+      'evam.device': 'CPU',
+      'search.embeddingModel': 'clip',
     };
 
     const app: TestingModule = await Test.createTestingModule({
@@ -32,6 +45,14 @@ describe('AppController', () => {
           provide: FeaturesService,
           useValue: mockFeaturesService,
         },
+        {
+          provide: SettingsService,
+          useValue: { view: jest.fn() },
+        },
+        {
+          provide: ConfigService,
+          useValue: { get: (key: string) => configValues[key] },
+        },
       ],
     }).compile();
 
@@ -41,6 +62,28 @@ describe('AppController', () => {
 
   it('should be defined', () => {
     expect(appController).toBeDefined();
+  });
+
+  describe('getModels', () => {
+    it('lists only the models of the enabled features', () => {
+      mockFeaturesService.getFeatures.mockReturnValue({
+        summary: FEATURE_STATE.ON,
+        search: FEATURE_STATE.OFF,
+      });
+      expect(appController.getModels().map((m) => m.role)).toEqual([
+        'captioning',
+        'summarization',
+        'detection',
+      ]);
+
+      mockFeaturesService.getFeatures.mockReturnValue({
+        summary: FEATURE_STATE.OFF,
+        search: FEATURE_STATE.ON,
+      });
+      expect(appController.getModels()).toEqual([
+        { role: 'embedding', model: 'clip', device: null },
+      ]);
+    });
   });
 
   describe('getSystemConfig', () => {

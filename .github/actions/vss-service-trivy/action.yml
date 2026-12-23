@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+name: Scan VSS dependency service
+description: Scan the service source, Dockerfile and built images with Trivy
+inputs:
+  source:
+    description: Service directory relative to the checkout
+    required: true
+  images:
+    description: Space-separated local image names and tags
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-vss-trivy
+    - shell: bash
+      env:
+        SCAN_SOURCE: ${{ inputs.source }}
+        SCAN_IMAGES: ${{ inputs.images }}
+      run: |
+        mkdir -p security-results
+        trivy fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+          --format json --output security-results/trivy-fs.json "$SCAN_SOURCE"
+        trivy config --severity HIGH,CRITICAL --misconfig-scanners dockerfile \
+          --format json --output security-results/trivy-config.json "$SCAN_SOURCE/docker"
+        read -r -a images <<< "$SCAN_IMAGES"
+        if (( ${#images[@]} == 0 )); then
+          echo "At least one local image is required." >&2
+          exit 1
+        fi
+        for image in "${images[@]}"; do
+          docker image inspect "$image" >/dev/null
+          image_name="${image##*/}"
+          report="security-results/trivy-image-${image_name%%:*}"
+          trivy image --image-src docker --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
+            --format table --output "$report.txt" "$image"
+          trivy image --image-src docker --format spdx-json --output "$report.spdx.json" "$image"
+        done

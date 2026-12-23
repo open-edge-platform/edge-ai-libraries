@@ -1,6 +1,6 @@
 # Video Search and Summarization
 
-The combined Video Search and Summarization mode uses all the components of the Video Search and Summarization application.
+The `Unified UI` mode uses all the components of the Video Search and Summarization application.
 
 ![System Architecture Diagram](../_assets/TEAI_VideoSearchSumm.drawio.svg)\
 \*Figure 1: Architecture of Video Search and Summarization sample application
@@ -14,7 +14,7 @@ The combined sample application:
 
 ## Pipeline Components
 
-The following are the components of the Video Search and Summarization pipeline. The combined mode uses components across the Video Search mode and the Video Summarization mode:
+The following are the components of the Video Search and Summarization pipeline. The `Unified UI` mode uses components across the `Search` mode and the `Summary` mode:
 
 1. **Video Search and Summarization UI**: You can use the reference UI to interact with the Video Search and Summarization application, including uploading videos, searching, and viewing summaries.
 
@@ -32,7 +32,7 @@ The following are the components of the Video Search and Summarization pipeline.
 
 8. **Video Search backend microservice**: The Video Search backend microservice embeds user queries and generates responses based on the search result. The vector database is queried for a best match in the embedding space.
 
-> ****Note:** Although the reranker is shown in the figure, support for the reranker depends on the vector database used. The default Video Search and Summarization pipeline uses the VDMS vector database, where there is no support for the reranker.
+> ****Note:** Although the reranker is shown in the figure, support for the reranker depends on the vector database used. The default Video Search and Summarization pipeline uses the Milvus vector database and does not use the reranker.
 
 ## Detailed Architecture
 <!--
@@ -50,6 +50,21 @@ The following are the components of the Video Search and Summarization pipeline.
 \*Video Search and Summarization technical architecture
 
 You can configure both the Video Search and Video Summarization pipelines, upload videos for processing, search semantically across videos, and view summaries through the Video Search and Summarization UI. The UI will then communicate with the pipeline manager.
+
+### Manage videos in the UI
+
+Select **Videos** in the UI's left sidebar to open the video library. The page lists every uploaded video with its tags and status, and you can filter by name, tag, or status and switch between a table and a grid view.
+
+- **Upload videos**: upload one or more MP4 files, apply tags to all of them, and optionally add them to search or summarize them with the default settings once the upload finishes.
+- **Edit name and tags**: rename a video or change its tags. Tag changes are copied to the video's search embeddings, and the tag lists in every open browser tab refresh without a page reload.
+- **Delete**: delete one video or a selection. Deleting removes the video files, its search index entries, and the summaries made from it. Videos that are still being summarized or indexed are skipped.
+- **Add to search** and **Summarize**: run either on one video or on a selection, without uploading the file again.
+- **Live streams** tab (`Search` and `Dual UI` modes): register, pause, resume, edit, and delete RTSP cameras.
+- **Camera folders** (when the NVR camera integration is enabled in a search mode): choose which NVR cameras send their recordings to search. These videos go straight to the search index and are not listed on the Videos tab.
+
+The same operations are available through the Pipeline Manager API (`PATCH /videos/{videoId}` and `DELETE /videos/{videoId}`); see the [API reference](../api-reference.md).
+
+Each UI page has its own address, for example `#/summaries/<id>`, `#/search/<id>`, `#/videos`, or `#/videos/streams`. You can bookmark or share a page, and the browser's Back and Forward buttons move between pages.
 
 The VLM, LLM, and Embedding microservices are provided as part of Intel's Edge AI inference microservices catalog, supporting open-source models that can be downloaded from model hubs, for example, [Hugging Face Hub models that integrate with OpenVINO™ toolkit](https://huggingface.co/OpenVINO).
 
@@ -108,7 +123,7 @@ The application flow involves the following steps for both search indexing and s
 - Explain how it contributes to the application and its benefits.
 -->
 
-The key components of Video Search and Summarization mode are as follows:
+The key components of `Unified UI` mode are as follows:
 
 1. **Intel's Edge AI Inference microservices**:
    - **What it is**: Inference microservices are the VLM, LLM, audio transcription, and multimodal embedding microservices that run the chosen models optimally on the hardware.
@@ -151,7 +166,7 @@ The key components of Video Search and Summarization mode are as follows:
 
 ## Extensibility
 
-The Video Search and Summarization mode is modular and allows you to:
+The `Unified UI` mode is modular and allows you to:
 
 1. **Change inference microservices**:
 

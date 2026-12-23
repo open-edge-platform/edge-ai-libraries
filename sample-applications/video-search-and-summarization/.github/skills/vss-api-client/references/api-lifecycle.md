@@ -24,7 +24,7 @@ Fields:
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `video` | file | yes | Controller expects field name `video`; uploaded MP4 must be streamable or returns 422. |
-| `name` | string | no | Present in OpenAPI schema, but controller uses the stored filename/original name. |
+| `name` | string | no | Display name; trimmed, falls back to the uploaded file's original name when empty, capped at 255 characters. |
 | `tags` | string | no | Comma-separated string, split/trimmed into an array. |
 
 Example:
@@ -46,7 +46,7 @@ Related reads:
 - `GET /videos` (`/manager/videos`) returns `{ "videos": [ ... ] }`.
 - `GET /videos/{videoId}` returns `{ "video": { "videoId", "name", "url", "tags", "createdAt", "updatedAt", "searchEmbeddings", "textEmbeddings", ... } }` or 404.
   - `searchEmbeddings`: `true` once frame embeddings exist (never downgraded by a later failed run), `false` if DataPrep rejected the request or the batch item failed, `null` if never requested. A client-side timeout leaves it unchanged.
-  - `textEmbeddings`: `true` once a summary chunk caption was embedded (`--unified`, `--dual`), otherwise `null`.
+  - `textEmbeddings`: `true` once a summary chunk caption was embedded (`make deploy-unified`, `make deploy-dual`), otherwise `null`.
   - Uploaded videos only; live cameras report progress through `GET /streams`.
 - `POST /videos/{videoId}/copy` adds an uploaded video again as a new video (new `videoId`, same name, file copied inside the object store) and returns `{ "videoId": "<new id>" }`. The copy needs its own embeddings. With `MM_DATAPREP_ALLOW_DUPLICATE_UPLOADS=false`, embedding the copy returns `409` and the copy is removed.
 
@@ -56,7 +56,7 @@ Related reads:
 
 Through nginx: `POST /manager/summary`.
 
-Required JSON body:
+JSON body (`frameOverlap` and `multiFrame` may be omitted; see below):
 
 ```json
 {
@@ -82,9 +82,9 @@ Key fields:
 | `title` | yes | Missing title returns 400. |
 | `sampling.chunkDuration` | yes | Chunk duration in seconds. |
 | `sampling.samplingFrame` | yes | Number of sampled frames per chunk. |
-| `sampling.frameOverlap` | yes | Frame overlap count. |
-| `sampling.multiFrame` | yes | Must equal `frameOverlap + samplingFrame`; must not exceed configured maximum. |
-| `evam.evamPipeline` | yes | Enum: `video_ingestion` or `object_detection`. |
+| `sampling.frameOverlap` | no | Frame overlap count. An explicit value (including `0`) wins; omitted falls back to the saved `/app/settings` value, then the env default. |
+| `sampling.multiFrame` | no | If sent, must equal `frameOverlap + samplingFrame` (400 `Multi frame mismatch`) and must not exceed the configured maximum. If omitted, it is derived as `frameOverlap + samplingFrame`. |
+| `evam.evamPipeline` | no | Enum: `video_ingestion` or `object_detection` (other values return 400). Omitted falls back to the saved `/app/settings` value, then `object_detection`. |
 | `prompts.*` | no | Optional frame/summary/audio prompt overrides. |
 | `audio.audioModel` | no | Optional transcription model ID. `useFullTranscriptSummary` optional. |
 | `produceFinalSummary` | no | Optional boolean; controls final map-reduce summary. |
@@ -110,24 +110,33 @@ Representative response shape:
   "stateId": "<stateId>",
   "title": "Programmatic summary",
   "videoId": "<videoId>",
-  "summary": "Final summary text when ready",
+  "summary": "Summary text (streams in; partial until videoSummaryStatus is complete)",
   "chunks": [],
   "frames": [],
   "frameSummaries": [],
   "chunkingStatus": "complete",
   "videoChunkingStatus": "complete",
   "videoSummaryStatus": "complete",
-  "frameSummaryStatus": {"complete": 3, "inProgress": 0, "na": 0, "ready": 0},
+  "frameSummaryStatus": {"na": 0, "queued": 0, "ready": 0, "inProgress": 0, "complete": 3, "error": 0},
+  "queuePosition": null,
+  "lastError": null,
+  "createdAt": "2026-06-23T17:22:05.000Z",
   "systemConfig": {},
   "inferenceConfig": {}
 }
 ```
 
-Status values are `na`, `ready`, `inProgress`, and `complete`.
+Status values are `na`, `queued` (waiting for an ingestion slot), `ready`, `inProgress`, `complete`, and `error` (failed after retries; terminal for that step). `frameSummaryStatus` counts frame summaries per status and always carries every key.
+
+- `queuePosition`: 1-based place in the ingestion queue while `chunkingStatus` is `queued`, else `null`.
+- `lastError`: reason the pipeline stopped when a step is in `error`, else `null`.
+- `createdAt`: when the summary state was created.
+
+Completion: `videoSummaryStatus: "complete"`. The `summary` text streams into the state while the final summary is generated, so a non-empty `summary` alone may be partial. Treat `videoSummaryStatus` or `chunkingStatus` equal to `error` as terminal failure and report `lastError`.
 
 ### `GET /summary/{stateId}/raw`
 
-Through nginx: `GET /manager/summary/{stateId}/raw`. Returns raw persisted state, including `status.dataStoreUpload`, `status.summarizing`, `status.chunking`, `status.videoChunking`, `video`, `chunks`, `frames`, `frameSummaries`, and optional `audio`.
+Through nginx: `GET /manager/summary/{stateId}/raw`. Returns raw persisted state, including `lastError`, `status.dataStoreUpload`, `status.summarizing`, `status.chunking`, `status.videoChunking`, `video`, `chunks`, `frames`, `frameSummaries`, and optional `audio`.
 
 ### Other summary endpoints
 
@@ -150,20 +159,26 @@ Server-to-client events:
 | Event | Payload source/shape | Purpose |
 | --- | --- | --- |
 | `summary:sync/{stateId}` | UI state | Full UI state sync. |
-| `summary:sync/{stateId}/status` | UI status object | Chunking, video chunking, frame summary, video summary, and optional audio statuses. |
-| `summary:sync/{stateId}/chunks` | `{ "chunks": [...], "frames": [...] }` | Chunk/frame metadata after chunking. |
+| `summary:sync/{stateId}/status` | UI status object | Chunking, video chunking, frame summary, video summary, and optional audio statuses, plus `queuePosition` and `lastError`. |
+| `summary:sync/{stateId}/chunks` | `{ "chunks": [...], "frames": [...] }` | Sent as each chunk arrives. `chunks` is always the full chunk list (a chunk's end time depends on whether a later chunk exists); `frames` holds only the new chunk's frames (empty when only chunk metadata is resent). Accumulate frames client-side. |
 | `summary:sync/{stateId}/frameSummary` | `{ "stateId", "summary", "frames", "frameKey", "startFrame", "endFrame", "status", ... }` | Per-frame/chunk caption/summary update. |
 | `summary:sync/{stateId}/inferenceConfig` | inference config object | Model/device/pipeline info. |
-| `summary:sync/{stateId}/summary` | `{ "stateId", "summary" }` | Final or accumulated summary text. |
+| `summary:sync/{stateId}/summary` | `{ "stateId", "summary" }` | Final summary text; an empty `summary` means partial text was cleared before a retry. |
 | `summary:sync/{stateId}/summaryStream` | string chunk | Streaming summary chunk from `pipeline.summary.stream`. |
 | `search:sync` | none | Search notification. |
 | `search:update` | SearchQuery object | Managed search query state/results update. |
+| `search:refreshed` | `{ "queryId", "lastRefreshedAt" }` | A watched query re-ran with unchanged results; only its timestamp moved. |
+| `videos:sync` | `{ "videoId", "action": "updated" \| "deleted" }` | Video library changed (edit/delete). |
+| `tags:sync` | none | The `GET /tags` list changed. |
+| `streams:sync` | live stream list | Live-stream snapshots, sent only to sockets that emitted `streams:subscribe` (room `streams`). |
 
-Internal event enum names include `socket.stateSync`, `socket.state.status`, `socket.state.chunking`, `socket.frame.summary`, `socket.state.config`, `socket.summary`, `socket.search.notification`, and `socket.search.update`; clients listen to the public Socket.IO names above, not the internal enum strings.
+Other client-to-server events: `streams:subscribe` / `streams:unsubscribe` (no payload) join/leave the live-streams room.
+
+Internal event enum names include `socket.stateSync`, `socket.state.status`, `socket.state.chunking`, `socket.frame.summary`, `socket.state.config`, `socket.summary`, `socket.search.notification`, `socket.search.update`, `socket.search.refreshed`, `socket.streams.sync`, `socket.videos.sync`, and `socket.tags.sync`; clients listen to the public Socket.IO names above, not the internal enum strings.
 
 ## Search through Pipeline Manager
 
-Search must be enabled (`--search`, `--summary --search`, or `--summary-and-search`). Two modes are available through Pipeline Manager; a third path bypasses it entirely.
+Search must be enabled (`make deploy-search`, `make deploy-dual`, or `make deploy-unified`). Two modes are available through Pipeline Manager; a third path bypasses it entirely.
 
 | | One-off `POST /search/query` | Managed `POST /search` |
 | --- | --- | --- |
@@ -191,7 +206,7 @@ The OpenAPI spec shows a nested shape - ignore it. The actual NestJS model is fl
 
 ## Search images: `POST /search/images`, `DELETE /search/images/{imageId}`
 
-Upload a query image for image search (`--search`/`--dual` only; 400 otherwise).
+Upload a query image for image search (`make deploy-search`/`make deploy-dual` only; 400 otherwise).
 Multipart field `image`; `.jpg`/`.jpeg`/`.png`/`.webp` whose bytes match the
 extension; at most 2 MB (413), wrong type 415. Stored in the Pipeline Manager
 MinIO bucket under `search-images/`.
@@ -206,7 +221,7 @@ MinIO bucket under `search-images/`.
 }
 ```
 
-The host in `imageUrl` comes from `PM_PUBLIC_BASE_URL` (set by `setup.sh`),
+The host in `imageUrl` comes from `PM_PUBLIC_BASE_URL` (set by `scripts/deploy.sh`),
 else the request's forwarded host. `DELETE` returns 400 for a malformed id and
 404 when the image does not exist.
 
@@ -219,7 +234,7 @@ Through nginx: `POST /manager/search/query`. Result returned immediately; nothin
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `query` | string | one of three | Natural-language search text. |
-| `image` | string | one of three | Base64 or data URL image (`--search`/`--dual` only). |
+| `image` | string | one of three | Base64 or data URL image (`make deploy-search`/`make deploy-dual` only). |
 | `imageUrl` | string | one of three | `imageUrl`, `imagePath` or `imageId` from `POST /search/images`; loaded from MinIO by Pipeline Manager. Other URLs return 400, deleted images 404. |
 | `tags` | string | no | Comma-separated (e.g. `"outdoor,night"`). Accepted, **not forwarded** - no tag filtering on this path. Use managed `POST /search` or direct search-ms for tag filtering. |
 | `timeFilter` | object | no | Only `value`+`unit` produce a forwarded range. `start`, `end`, `source` are accepted but ignored here. |
@@ -387,6 +402,28 @@ curl -X POST http://localhost:12345/manager/videos/search-embeddings/$VIDEO_ID
 ```
 
 The outcome is recorded on the video: `GET /manager/videos/$VIDEO_ID` returns `.video.searchEmbeddings` as `true` on success and `false` on failure.
+
+---
+
+## Edit or delete a video
+
+### `PATCH /videos/{videoId}`
+
+Renames a video and/or replaces its tags. The body takes only `name` and `tags`, and needs at least one of them. In search deployments, changed tags are written to the video's existing embeddings, new tags are added to `GET /tags`, and tags no video or live stream uses any more are removed from it. A tag change returns 409 while the video is being indexed or summarized.
+
+```bash
+curl -X PATCH http://localhost:12345/manager/videos/$VIDEO_ID \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Loading dock","tags":["outdoor","daytime"]}'
+```
+
+Response: `{ "video": { ... }, "updatedEmbeddings": 42 }`.
+
+### `DELETE /videos/{videoId}`
+
+Deletes the stored file, its embeddings, its summaries and its record; its tags leave `GET /tags` unless another video or a live stream uses them. Returns 409 while the video is being indexed or summarized; the body lists any running summaries in `activeSummaryIds`. Response: `{ "videoId": "...", "deletedSummaryIds": [ ... ] }`.
+
+Socket.IO: `videos:sync` (`{ videoId, action: "updated" | "deleted" }`) after an edit or delete; `tags:sync` (no payload) whenever the `GET /tags` list changes.
 
 ---
 

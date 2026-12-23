@@ -14,6 +14,38 @@ import { RootState } from '../store';
 import axios from 'axios';
 import { APP_URL } from '../../config';
 
+/**
+ * Newest first. Summaries without a start time (older backends) go last, in a
+ * stable order, so the list doesn't reshuffle between loads.
+ */
+export const compareSummaries = (a: UISummaryState, b: UISummaryState): number => {
+  const at = a.createdAt ? Date.parse(a.createdAt) : NaN;
+  const bt = b.createdAt ? Date.parse(b.createdAt) : NaN;
+  if (!Number.isNaN(at) || !Number.isNaN(bt)) {
+    if (Number.isNaN(at)) return 1;
+    if (Number.isNaN(bt)) return -1;
+    if (at !== bt) return bt - at;
+  }
+  return String(a.stateId ?? '').localeCompare(String(b.stateId ?? ''));
+};
+
+const orderedIds = (summaries: Record<string, UISummaryState>): string[] =>
+  Object.values(summaries)
+    .sort(compareSummaries)
+    .map((summary) => summary.stateId);
+
+/** The summary that takes the removed one's place in the list, else the one before it. */
+const neighbourOf = (order: string[], removedId: string, remaining: Record<string, UISummaryState>): string | null => {
+  const index = order.indexOf(removedId);
+  const after = order.slice(index + 1).find((id) => remaining[id]);
+  if (after) return after;
+  const before = order
+    .slice(0, Math.max(index, 0))
+    .reverse()
+    .find((id) => remaining[id]);
+  return before ?? null;
+};
+
 const initialState: SummaryState = {
   summaries: {},
   selectedSummary: null,
@@ -27,6 +59,7 @@ export const SummarySlice = createSlice({
     addSummary: (state: SummaryState, action: PayloadAction<UIState>) => {
       const {
         stateId,
+        createdAt,
         userInputs,
         chunkingStatus,
         videoChunkingStatus,
@@ -43,10 +76,13 @@ export const SummarySlice = createSlice({
         audioTranscriptSummary,
         audioStatus,
         audioTranscriptSummaryStatus,
+        queuePosition,
+        lastError,
       } = action.payload;
 
       const summaryState: UISummaryState = {
         stateId,
+        createdAt,
         summary,
         userInputs,
         title,
@@ -63,6 +99,8 @@ export const SummarySlice = createSlice({
         audioTranscriptSummary,
         audioStatus,
         audioTranscriptSummaryStatus,
+        queuePosition,
+        lastError,
       };
 
       state.summaries[stateId] = summaryState;
@@ -73,7 +111,7 @@ export const SummarySlice = createSlice({
     updateSummaryData: (state: SummaryState, action: PayloadAction<UIState>) => {
       const {
         stateId,
-
+        createdAt,
         chunkingStatus,
         videoChunkingStatus,
         chunks,
@@ -90,10 +128,13 @@ export const SummarySlice = createSlice({
         audioTranscriptSummary,
         audioStatus,
         audioTranscriptSummaryStatus,
+        queuePosition,
+        lastError,
       } = action.payload;
 
       const summaryState: UISummaryState = {
         stateId,
+        createdAt: createdAt ?? state.summaries[stateId]?.createdAt,
         summary,
         userInputs,
         chunkingStatus,
@@ -110,6 +151,8 @@ export const SummarySlice = createSlice({
         audioTranscriptSummary,
         audioStatus,
         audioTranscriptSummaryStatus,
+        queuePosition,
+        lastError,
       };
 
       state.summaries[stateId] = summaryState;
@@ -135,6 +178,20 @@ export const SummarySlice = createSlice({
       }
     },
 
+    /** Drops summaries of a deleted video; the server already removed them. */
+    removeSummariesForVideo: (state: SummaryState, action: PayloadAction<string>) => {
+      const videoId = action.payload;
+      const order = orderedIds(state.summaries);
+      for (const [stateId, summary] of Object.entries(state.summaries)) {
+        if (summary.videoId === videoId) {
+          delete state.summaries[stateId];
+        }
+      }
+      if (state.selectedSummary && !state.summaries[state.selectedSummary]) {
+        state.selectedSummary = neighbourOf(order, state.selectedSummary, state.summaries);
+      }
+    },
+
     updateSummaryChunk: (state: SummaryState, action: PayloadAction<SummaryStreamChunk>) => {
       const { stateId, streamChunk } = action.payload;
 
@@ -146,19 +203,24 @@ export const SummarySlice = createSlice({
   extraReducers: (builder) => {
     builder.addCase(SummaryRemove.fulfilled, (state, action) => {
       state.status = StateStatus.IDLE;
-      state.selectedSummary = null;
       const { stateId } = action.payload;
+      const order = orderedIds(state.summaries);
 
       if (state.summaries[stateId]) {
         delete state.summaries[stateId];
       }
 
-      if (state.selectedSummary == stateId) {
-        const summaries = Object.keys(state.summaries);
-        if (summaries.length > 0) {
-          state.selectedSummary = summaries[0];
-        } else {
-          state.selectedSummary = null;
+      // Deleting the open summary opens its neighbour; deleting another keeps the current one.
+      if (state.selectedSummary === stateId) {
+        state.selectedSummary = neighbourOf(order, stateId, state.summaries);
+      }
+    });
+    builder.addCase(SummaryTitlesRefresh.fulfilled, (state, action) => {
+      for (const fresh of action.payload) {
+        const known = state.summaries[fresh.stateId];
+        if (known) {
+          known.title = fresh.title;
+          known.createdAt = fresh.createdAt ?? known.createdAt;
         }
       }
     });
@@ -183,12 +245,18 @@ export const SummarySlice = createSlice({
         {} as Record<string, UISummaryState>,
       );
 
-      state.selectedSummary = action.payload.length > 0 ? action.payload[0].stateId : null;
+      state.selectedSummary = orderedIds(state.summaries)[0] ?? null;
     });
   },
 });
 
 export const SummaryLoad = createAsyncThunk('summary/load', async () => {
+  const res = await axios.get<UIState[]>(`${APP_URL}/summary/ui`);
+  return res.data;
+});
+
+/** Re-reads titles without resetting the list, e.g. after a video rename renamed its summaries. */
+export const SummaryTitlesRefresh = createAsyncThunk('summary/refreshTitles', async () => {
   const res = await axios.get<UIState[]>(`${APP_URL}/summary/ui`);
   return res.data;
 });
@@ -200,6 +268,9 @@ export const SummaryRemove = createAsyncThunk('summary/remove', async (stateId: 
 });
 
 const selectSummaryState = (state: RootState) => state.summaries;
+
+/** The open summary; the chunk and frame selectors read it too, so every panel shows the same summary. */
+export const selectSelectedSummaryId = (state: RootState) => state.summaries.selectedSummary;
 
 export const SummarySelector = createSelector([selectSummaryState], (summaryState) => ({
   summaries: summaryState.summaries ?? [],
@@ -218,10 +289,12 @@ export const SummarySelector = createSelector([selectSummaryState], (summaryStat
 
   selectedSummaryId: summaryState.selectedSummary,
   selectedSummary: summaryState.selectedSummary ? (summaryState.summaries[summaryState.selectedSummary] ?? null) : null,
-  sidebarSummaries: Object.values(summaryState.summaries).map((summary) => ({
-    selected: summaryState.selectedSummary == summary.stateId,
-    ...summary,
-  })),
+  sidebarSummaries: Object.values(summaryState.summaries)
+    .sort(compareSummaries)
+    .map((summary) => ({
+      selected: summaryState.selectedSummary == summary.stateId,
+      ...summary,
+    })),
   summaryIds: Object.keys(summaryState.summaries),
 }));
 

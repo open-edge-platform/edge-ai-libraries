@@ -1,10 +1,11 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { StateService } from './state.service';
 import { DatastoreService } from 'src/datastore/services/datastore.service';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import {
+  ChunkingFailedEvent,
   FrameCaptionEventDTO,
   PipelineDTOBase,
   PipelineEvents,
@@ -18,6 +19,8 @@ import { EvamService } from 'src/evam/services/evam.service';
 import { lastValueFrom } from 'rxjs';
 import { ChunkingService } from 'src/state-manager/queues/chunking.service';
 import { StateActionStatus } from '../models/state.model';
+import { retryDelayMs } from '../queues/queue-order';
+import { ConfigService } from '@nestjs/config';
 
 import { LocalstoreService } from 'src/datastore/services/localstore.service';
 import { unlinkSync } from 'fs';
@@ -39,19 +42,39 @@ export class PipelineService {
     private $audioQueue: AudioQueueService,
     private $vlm: VlmService,
     private $llm: LlmService,
+    private $config: ConfigService,
   ) {}
+
+  private readonly startAttempts =
+    1 + Number(this.$config.get<number>('pipeline.inferenceMaxRetries') ?? 3);
 
   @OnEvent(PipelineEvents.CHUNKING_COMPLETE)
   async chunkingComplete(states: string[]) {
     for (const stateId of states) {
       this.$state.updateChunkingStatus(stateId, StateActionStatus.COMPLETE);
+      // A restart after this point resumes captioning instead of re-ingesting.
+      void this.$state.saveToDB(stateId);
     }
+  }
+
+  @OnEvent(PipelineEvents.CHUNKING_FAILED)
+  chunkingFailed({ stateId, reason }: ChunkingFailedEvent) {
+    this.$state.markIngestionFailed(stateId, reason);
   }
 
   @OnEvent(PipelineEvents.CHECK_QUEUE_STATUS)
   async checkQueueStatus(stateId: string[]) {
     const notInProgress: string[] = stateId.reduce(
       (acc: string[], stateId: string) => {
+        const state = this.$state.fetch(stateId);
+        if (
+          !state ||
+          state.status.chunking === StateActionStatus.ERROR ||
+          state.status.chunking === StateActionStatus.COMPLETE
+        ) {
+          return acc;
+        }
+
         const evamInProgress = this.$evam.isChunkingInProgress(stateId);
         const audioInProgress = this.$audioQueue.isAudioProcessing(stateId);
 
@@ -113,18 +136,56 @@ export class PipelineService {
     this.$state.updateVideoChunkingStatus(stateId, StateActionStatus.IN_PROGRESS);
   }
 
-  @OnEvent(PipelineEvents.SUMMARY_PIPELINE_START)
+  @OnEvent(PipelineEvents.INGESTION_START)
   async triggerChunking(stateId: string) {
     const state = this.$state.fetch(stateId);
+    if (!state) {
+      return;
+    }
 
-    if (state && state.video.dataStore) {
+    if (!state.video.dataStore) {
+      this.$event.emit(PipelineEvents.CHUNKING_FAILED, {
+        stateId,
+        reason: 'The video is not available in the datastore',
+      } satisfies ChunkingFailedEvent);
+      return;
+    }
+
+    const videoUrl = this.$dataStore.getObjectURL(state.video.url);
+
+    this.$evam.markStarting(stateId);
+    this.$event.emit(PipelineEvents.CHUNKING_TRIGGERED, { stateId });
+    if (state.systemConfig.audioModel) {
+      this.$event.emit(PipelineEvents.AUDIO_TRIGGERED, stateId);
+    }
+
+    // Only the object detection pipeline runs a detection model. Simple
+    // ingestion does not, so leaving objectDetection unset keeps the UI
+    // from advertising a model that was never used.
+    if (state.systemConfig.evamPipeline === EVAMPipelines.OBJECT_DETECTION) {
+      this.$state.addEVAMInferenceConfig(
+        stateId,
+        this.$evam.getInferenceConfig(),
+      );
+    }
+
+    // Pre-populate VLM and LLM inference configs so UI shows model info upfront
+    if (this.$vlm.serviceReady) {
+      this.$state.addImageInferenceConfig(
+        stateId,
+        this.$vlm.getInferenceConfig(),
+      );
+    }
+    if (this.$llm.serviceReady) {
+      this.$state.addTextInferenceConfig(
+        stateId,
+        this.$llm.getInferenceConfig(),
+      );
+    }
+
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= this.startAttempts; attempt++) {
       try {
-        const videoUrl = this.$dataStore.getObjectURL(state.video.url);
-
-        this.$event.emit(PipelineEvents.CHUNKING_TRIGGERED, { stateId });
-        if (state.systemConfig.audioModel) {
-          this.$event.emit(PipelineEvents.AUDIO_TRIGGERED, stateId);
-        }
         const res = await lastValueFrom(
           this.$evam.startChunkingStub(
             stateId,
@@ -133,43 +194,46 @@ export class PipelineService {
             state.systemConfig.evamPipeline,
           ),
         );
-
-        // Only the object detection pipeline runs a detection model. Simple
-        // ingestion does not, so leaving objectDetection unset keeps the UI
-        // from advertising a model that was never used.
-        if (
-          state.systemConfig.evamPipeline === EVAMPipelines.OBJECT_DETECTION
-        ) {
-          this.$state.addEVAMInferenceConfig(
-            stateId,
-            this.$evam.getInferenceConfig(),
-          );
+        if (!res.data) {
+          throw new Error('EVAM returned no pipeline id');
         }
 
-        // Pre-populate VLM and LLM inference configs so UI shows model info upfront
-        if (this.$vlm.serviceReady) {
-          this.$state.addImageInferenceConfig(
-            stateId,
-            this.$vlm.getInferenceConfig(),
-          );
-        }
-        if (this.$llm.serviceReady) {
-          this.$state.addTextInferenceConfig(
-            stateId,
-            this.$llm.getInferenceConfig(),
-          );
+        if (!this.$state.exists(stateId)) {
+          // Removed while the start request was in flight.
+          this.$evam.clearStarting(stateId);
+          void this.$evam.abortPipeline(res.data);
+          return;
         }
 
-        if (res.data) {
-          console.log(res.data);
-          this.$evam.addStateToProgress(stateId, res.data);
-          this.$state.updateEVAM(stateId, res.data);
-        }
+        this.$evam.addStateToProgress(stateId, res.data);
+        this.$state.updateEVAM(stateId, res.data);
+        void this.$state.saveToDB(stateId);
+        return;
       } catch (error) {
-        console.log('ERROR MESSAGE', error.message);
-        console.log('ERROR REQUEST', error.request);
+        lastError = error;
+        Logger.warn(
+          `Starting video ingestion for ${stateId} failed (attempt ${attempt}/${this.startAttempts}): ${(error as Error)?.message}`,
+          PipelineService.name,
+        );
+        if (attempt < this.startAttempts && this.$state.exists(stateId)) {
+          await this.delay(retryDelayMs(attempt));
+        }
+      }
+      if (!this.$state.exists(stateId)) {
+        this.$evam.clearStarting(stateId);
+        return;
       }
     }
+
+    this.$evam.clearStarting(stateId);
+    this.$event.emit(PipelineEvents.CHUNKING_FAILED, {
+      stateId,
+      reason: `Video ingestion could not start: ${(lastError as Error)?.message ?? 'unknown error'}`,
+    } satisfies ChunkingFailedEvent);
+  }
+
+  protected delay(ms: number) {
+    return new Promise<void>((resolve) => setTimeout(resolve, ms));
   }
 
   @OnEvent(PipelineEvents.CHUNK_RECEIVED)
@@ -212,6 +276,13 @@ export class PipelineService {
 
   @OnEvent(PipelineEvents.SUMMARY_TRIGGER)
   summaryTrigger({ stateId }: PipelineDTOBase) {
+    const state = this.$state.fetch(stateId);
+    if (
+      state?.status.summarizing === StateActionStatus.ERROR ||
+      state?.status.summarizing === StateActionStatus.COMPLETE
+    ) {
+      return;
+    }
     this.$state.updateSummaryStatus(stateId, StateActionStatus.READY);
   }
 

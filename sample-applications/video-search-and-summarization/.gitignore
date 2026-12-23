@@ -3,7 +3,6 @@
 __pycache__/
 .*_cache/
 envs
-**/charts
 coverage
 .coverage
 virtual_env
@@ -17,6 +16,8 @@ workspace
 !poetry.lock
 !uv.lock
 .env
+# Settings derived by setup.sh on every deploy/config run
+docker/.derived.env
 # Runtime-generated VSS credentials (never commit — see .github/skills/vss-deploy)
 vss.secrets.env
 **/vss.secrets.env

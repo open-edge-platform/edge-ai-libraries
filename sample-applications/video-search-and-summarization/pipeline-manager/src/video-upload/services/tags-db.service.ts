@@ -3,7 +3,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { TagEntity } from '../models/tags.entity';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 
 @Injectable()
 export class TagsDbService {
@@ -44,5 +44,15 @@ export class TagsDbService {
       return null;
     }
     return this.tagRepo.remove(tag);
+  }
+
+  /** Delete every row whose tag is in `tags`; returns the number removed. */
+  async removeByNames(tags: string[]): Promise<number> {
+    if (!tags.length) {
+      return 0;
+    }
+    Logger.log('Removing tags from database', tags);
+    const result = await this.tagRepo.delete({ tag: In(tags) });
+    return result.affected ?? 0;
   }
 }

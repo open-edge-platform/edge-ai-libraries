@@ -19,6 +19,7 @@ import { OpenaiHelperService } from './openai-helper.service';
 import { FeaturesService } from 'src/features/features.service';
 import { CONFIG_STATE } from 'src/features/features.model';
 import { InferenceCountService } from './inference-count.service';
+import { MapReduceSlots, runBatchesWithSlots } from './map-reduce-pool';
 
 interface ModelConfigResponse {
   [key: string]: {
@@ -234,14 +235,13 @@ export class LlmService {
     reduceTemplate: string,
     reduceSingleTextTemplate: string,
     streamer: Subject<string>,
+    slots: MapReduceSlots = {},
   ) {
-    const maxContextLength = this.$config.get<number>(
-      'openai.llmSummarization.maxContextLength',
-      100000,
-    );
-    const concurrent = this.$config.get<number>(
-      'openai.llmSummarization.concurrent',
-      4,
+    const maxContextLength = Number(
+      this.$config.get<number>(
+        'openai.llmSummarization.maxContextLength',
+        90_000,
+      ),
     );
 
     const summarizeBatch = async (
@@ -377,16 +377,12 @@ export class LlmService {
         maxContextLength,
         tempTemplate,
       );
-      const summaries: string[] = [];
-
-      for (let i = 0; i < batches.length; i += concurrent) {
-        const batchSlice = batches.slice(i, i + concurrent);
-        const batchPromises = batchSlice.map((batch) =>
-          summarizeBatch(batch, tempTemplate),
-        );
-        const batchSummaries = await Promise.all(batchPromises);
-        summaries.push(...(batchSummaries as unknown as string));
-      }
+      const template = tempTemplate;
+      const summaries = await runBatchesWithSlots(
+        batches,
+        (batch) => summarizeBatch(batch, template) as Promise<string>,
+        slots,
+      );
 
       // Modify for while loop the next iteration of currentTexts and change prompt to reduce prompt to create summary of summaries
       currentTexts = summaries;

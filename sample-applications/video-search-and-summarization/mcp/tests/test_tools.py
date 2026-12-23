@@ -17,6 +17,7 @@ comes with FastMCP's anyio dependency. Shared fixtures (``fake``, ``deps``,
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timezone
 
@@ -42,7 +43,11 @@ from src.tools.search import (
     stop_watch,
     watch_search,
 )
-from src.tools.summary import get_video_timeline, summarize_video
+from src.tools.summary import (
+    get_video_timeline,
+    summarize_video,
+    verify_summary_segments,
+)
 
 from tests.fakes import (
     BASE_URL,
@@ -407,6 +412,35 @@ async def test_summarize_returns_progress_when_the_budget_expires() -> None:
     assert "summary" not in result
 
 
+@pytest.mark.parametrize(
+    ("step", "final_summary"),
+    [
+        ("videoSummaryStatus", True),
+        ("chunkingStatus", True),
+        ("chunkingStatus", False),
+    ],
+)
+async def test_summarize_stops_waiting_when_the_run_fails(
+    step: str, final_summary: bool
+) -> None:
+    """A failed run is terminal, so it must not wait out the whole budget."""
+
+    fake = FakeVss(videos=[make_video("v1", "clip.mp4")])
+    fake.state_on_create = make_state("s1", "v1", in_progress=1, chunking="inProgress")
+    fake.state_on_create[step] = "error"
+    fake.state_on_create["lastError"] = "OVMS unreachable at rtsp://user:pw@cam/1"
+    deps = Deps(client=fake.client(), settings=make_settings(default_wait_seconds=30))
+
+    started = asyncio.get_running_loop().time()
+    result = await summarize_video(deps, "v1", final_summary=final_summary)
+
+    assert asyncio.get_running_loop().time() - started < 5
+    assert result["completed"] is False
+    assert result["failed"] is True
+    assert result["error"] == "OVMS unreachable at rtsp://***@cam/1"
+    assert "summary" not in result
+
+
 async def test_summarize_returns_only_the_full_final_summary(
     fake: FakeVss, deps: Deps
 ) -> None:
@@ -552,6 +586,56 @@ async def test_timeline_by_state_id(fake: FakeVss, deps: Deps) -> None:
     result = await get_video_timeline(deps, state_id="s1")
 
     assert len(result["timeline"]) == 3
+
+
+async def test_verify_uses_the_newest_completed_run_and_forwards_options(
+    fake: FakeVss, deps: Deps
+) -> None:
+    fake.states = [
+        make_state("done", "v1", captions=2),
+        make_state("running", "v1", captions=1, in_progress=2, chunking="inProgress"),
+    ]
+
+    result = await verify_summary_segments(
+        deps,
+        video_id="v1",
+        start_s=0,
+        end_s=9.5,
+        mode="image",
+        prompt="  Is the forklift loaded? ",
+        include_transcript=False,
+    )
+
+    assert fake.verify_requests == [(
+        "done",
+        {
+            "mode": "image",
+            "includeTranscript": False,
+            "startSeconds": 0,
+            "endSeconds": 9.5,
+            "framePrompt": "Is the forklift loaded?",
+        },
+    )]
+    assert result["state_id"] == "done"
+    assert result["segments"] == [{
+        "start_s": 0,
+        "end_s": 10,
+        "frame_count": 8,
+        "original_caption": "A forklift moves.",
+        "verification_caption": "A forklift moves a pallet.",
+        "inference_s": 2.5,
+    }]
+
+
+async def test_verify_reports_pipeline_manager_errors(
+    fake: FakeVss, deps: Deps
+) -> None:
+    fake.videos = [make_video("v1", "clip.mp4")]
+
+    with pytest.raises(VssError, match="has not been summarized"):
+        await verify_summary_segments(deps, video_id="v1")
+    with pytest.raises(VssError, match="Summary not found"):
+        await verify_summary_segments(deps, state_id="missing")
 
 
 # Search
@@ -1325,10 +1409,10 @@ async def test_summary_defaults_match_the_vss_ui(fake: FakeVss, deps: Deps) -> N
 
     posted = posted_body(fake, "/summary")
     assert posted["sampling"] == {
-        "chunkDuration": 8,
-        "samplingFrame": 8,
+        "chunkDuration": 18,
+        "samplingFrame": 6,
         "frameOverlap": 0,
-        "multiFrame": 8,
+        "multiFrame": 6,
     }
     assert posted["evam"] == {"evamPipeline": "video_ingestion"}
     assert posted["audio"] == {"audioModel": "tiny.en", "useFullTranscriptSummary": False}
@@ -1370,6 +1454,78 @@ async def test_summary_forwards_caller_options(fake: FakeVss, deps: Deps) -> Non
     }
     assert posted["evam"] == {"evamPipeline": "video_ingestion"}
     assert posted["audio"] == {"audioModel": "small.en", "useFullTranscriptSummary": True}
+
+
+async def test_video_input_summary_posts_to_the_video_endpoint(
+    fake: FakeVss, deps: Deps
+) -> None:
+    fake.videos = [make_video("v1", "clip.mp4")]
+    fake.state_on_create = make_state("s1", "v1", final="complete")
+    fake.app_config = {
+        "meta": {
+            "evamPipelines": [{"name": "Basic", "value": "video_ingestion"}],
+            "defaultAudioModel": "tiny.en",
+            "audioModels": [{"model_id": "tiny.en"}],
+        },
+    }
+
+    result = await summarize_video(
+        deps,
+        "v1",
+        video_input=True,
+        chunk_duration=10,
+        sampling_frames=8,
+        frame_width=320,
+        evam_pipeline="video_ingestion",
+        focus="forklifts",
+    )
+
+    assert result["completed"] is True
+    assert not any(path == "/summary" for _, path, _ in fake.requests)
+    posted = posted_body(fake, "/summary/video")
+    assert {k: v for k, v in posted.items() if not k.endswith("Prompt")} == {
+        "videoId": "v1",
+        "title": "clip.mp4",
+        "chunkDuration": 10,
+        "samplingFrame": 8,
+        "frameWidth": 320,
+        "evamPipeline": "video_ingestion",
+        "includeAudio": True,
+        "audioModel": "tiny.en",
+        "useFullTranscriptSummary": False,
+    }
+    assert "forklifts" in posted["framePrompt"]
+
+
+async def test_video_input_summary_turns_audio_off_without_an_audio_model(
+    fake: FakeVss, deps: Deps
+) -> None:
+    fake.videos = [make_video("v1", "clip.mp4")]
+    fake.state_on_create = make_state("s1", "v1", final="complete")
+
+    await summarize_video(deps, "v1", video_input=True)
+
+    posted = posted_body(fake, "/summary/video")
+    assert posted["includeAudio"] is False
+    assert "chunkDuration" not in posted and "samplingFrame" not in posted
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"video_input": True, "frame_overlap": 2},
+        {"video_input": True, "final_summary": False},
+        {"frame_width": 320},
+    ],
+)
+async def test_video_input_rejects_options_it_cannot_honour(
+    fake: FakeVss, deps: Deps, options: dict
+) -> None:
+    fake.videos = [make_video("v1", "clip.mp4")]
+
+    with pytest.raises(VssError):
+        await summarize_video(deps, "v1", **options)
+    assert not any(method == "POST" for method, _, _ in fake.requests)
 
 
 async def test_summary_accepts_an_explicit_zero_overlap_matching_the_deployment(

@@ -50,7 +50,6 @@ const UPLOAD_OPTIONS: VideoUploadOptions = {
 const UPLOAD_TIMEOUT     = parseInt(process.env.UPLOAD_TIMEOUT     || '30000',  10);
 const CHUNK_TIMEOUT      = parseInt(process.env.CHUNK_TIMEOUT      || '180000', 10);
 const SUMMARY_TIMEOUT    = parseInt(process.env.SUMMARY_TIMEOUT    || '120000', 10);
-const PROCESSING_TIMEOUT = parseInt(process.env.PROCESSING_TIMEOUT || '300000', 10);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Suite
@@ -126,24 +125,7 @@ test.describe('Video Summary Application – UI Smoke Tests', () => {
 
       // ── Step 9: Click "Create New Summary" ─────────────────────────────
       logger.info('Step 9: Click Create New Summary to start the pipeline');
-      // createSummaryButton click is inside uploadVideo(); call it directly
-      const modal = page.locator('.cds--modal.is-visible');
-      const createBtn = modal.getByRole('button', { name: /create new summary/i })
-        .or(modal.getByRole('button', { name: /create summary/i }))
-        .first();
-      try {
-        await createBtn.waitFor({ state: 'visible', timeout: 8000 });
-        await createBtn.click();
-        logger.info('✓ Clicked Create New Summary');
-      } catch {
-        await modal.getByRole('button').last().click();
-        logger.info('✓ Clicked Create New Summary (fallback)');
-      }
-
-      // Wait for modal to close = submission acknowledged
-      await page.locator('.cds--modal.is-visible')
-        .waitFor({ state: 'hidden', timeout: UPLOAD_TIMEOUT })
-        .catch(() => {});
+      await vssPage.startSummary(UPLOAD_TIMEOUT);
 
       // Expected Result 1: no error after submission
       const hasError = await vssPage.hasError();
@@ -158,11 +140,6 @@ test.describe('Video Summary Application – UI Smoke Tests', () => {
       expect(chunksVisible, 'Expected chunk creation to be visible after submission').toBe(true);
       const chunkCount = await vssPage.getChunkCount();
       logger.info(`✓ Expected Result 2: Chunks visible – ${chunkCount} chunk(s) found`);
-
-      // ── Step 11: Wait for processing to complete ────────────────────────
-      logger.info('Step 11: Wait for all chunk processing to finish');
-      await vssPage.waitForProcessingComplete(PROCESSING_TIMEOUT);
-      logger.info('✓ Processing completed');
 
       // ── Step 12: Verify summary is generated ────────────────────────────
       logger.info('Step 12: Waiting for video summary to be generated (this may take several minutes)...');
@@ -280,21 +257,10 @@ test.describe('Video Summary Application – UI Smoke Tests', () => {
       const txtFilePath = path.join(__dirname, '../../fixtures/files/invalid-file.txt');
       await vssPage.setVideoFile(txtFilePath);
 
-      // Step 1 is gated by "Next"; a lookup failure must fail the test.
-      const isDisabled = await vssPage.isNextButtonDisabled();
-      if (!isDisabled) {
-        await vssPage.clickNext();
-      }
-
-      // Either Next is disabled OR an error is shown
-      const hasError    = await vssPage.hasError();
-      const pageText    = await page.innerText('body');
-      const hasErrText  = /invalid|unsupported|not allowed|error/i.test(pageText);
-
-      expect(
-        isDisabled || hasError || hasErrText,
-        'Application should prevent or flag upload of unsupported file formats'
-      ).toBe(true);
+      const dialog = page.getByRole('dialog', { name: 'New summary', exact: true });
+      await expect(dialog.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
+      await expect(dialog.getByRole('alert').getByText('Invalid video format. Please upload a .mp4 file.', { exact: true }))
+        .toBeVisible();
 
       logger.info('✓ Application correctly handles unsupported file format');
     }
