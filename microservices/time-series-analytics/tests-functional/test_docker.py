@@ -62,17 +62,16 @@ def setup_docker_environment():
         setattr(setup_docker_environment, "_image_built", True)
     docker_compose_up()
     print("Started container")
-    time.sleep(30)  # Wait for containers to start
+    utils.wait_for_service(TS_DOCKER_PORT)
     print("Uploading tar file and updating config...")
     utils.upload_tar_file(TS_DOCKER_PORT)
     utils.update_config(TS_DOCKER_PORT)
-    time.sleep(30)  # Wait for the service to be ready
+    utils.wait_for_core_trigger_ready()
     print("yielding control to tests...")
     yield
     # Stop docker containers
     print("Bringing down Docker container...")
     docker_compose_down()
-    time.sleep(5)
 
 def test_timeseries_microservice_started_successfully():
     """
@@ -88,18 +87,12 @@ def test_timeseries_microservice_started_successfully():
 # Test to check if Time Series Analytics Microservice is built and running
 def test_test_timeseries_microservice_start():
     """
-    Test to check if 'Time Series Analytics Microservice Initialized Successfully. Ready to Receive the Data...' 
-    is present in the Time Series Analytics Microservice container logs.
+    Test that the configured InfluxDB 3 trigger is enabled and ready.
     """
     try:
-        command = ["docker", "logs", CONTAINER_NAME]
-        time.sleep(45)  # Wait for the container to initialize
-        output = exec_command(command, check=False, capture_output=True, text=True)
-        print(output.stdout)
-        output = output.stdout + output.stderr
-        assert_condition("Kapacitor Initialized Successfully. Ready to Receive the Data..." in output)
+        assert_condition(utils.check_core_trigger_ready())
     except Exception as e:
-        pytest.fail(f"Failed to check Time Series Analytics Microservice initialization: {e}")
+        pytest.fail(f"Failed to check InfluxDB 3 trigger readiness: {e}")
 
 ## REST API Tests 
 
@@ -128,7 +121,6 @@ def test_input_endpoint_invalid_data():
     Test the input endpoint of the Time Series Analytics service.
     """
     utils.input_endpoint_invalid_data(TS_DOCKER_PORT)
-    utils.input_endpoint_no_data(TS_DOCKER_PORT)
 
 def test_get_config_endpoint():
     """

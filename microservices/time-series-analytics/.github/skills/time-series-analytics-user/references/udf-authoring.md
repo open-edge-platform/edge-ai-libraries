@@ -121,14 +121,16 @@ class Handler(...):
                 logger.error(f"Failed to load model: {e}")
 ```
 
-Intel® Extension for Scikit-learn* (`scikit-learn-intelex`) is preinstalled
-in the image. Calling `patch_sklearn()` before sklearn imports accelerates
-all compatible algorithms (including `IsolationForest`, `OneClassSVM`,
-`RandomForestRegressor`, etc.) on **both CPU and Intel GPU** via Intel oneDAL
-— no change to `fit()`, `predict()`, or `decision_function()` calls is
-needed. To target the Intel iGPU specifically, set `config.json`'s
-`udfs.device` to `"GPU"` (or `"GPU:N"`) and the resolved `DEVICE` env var
-will select the device automatically.
+InfluxDB 3 Core runs plugins in its own Python environment; packages installed
+for the API service in `/opt/tsam-venv` are not automatically available to
+plugins. To use Intel® Extension for Scikit-learn* (`scikit-learn-intelex`),
+include it in the plugin package's `plugin/requirements.txt`. Use a version
+compatible with Core's bundled Python runtime. Calling `patch_sklearn()` before
+sklearn imports accelerates compatible algorithms (including `IsolationForest`,
+`OneClassSVM`, and `RandomForestRegressor`) on CPU and supported Intel GPUs via
+Intel oneDAL. It does not require changes to `fit()`, `predict()`, or
+`decision_function()` calls. For Intel iGPU inference, configure the plugin's
+device as `GPU` or `GPU:N` where supported by the model and runtime.
 
 **Training**: apply the same patch during offline model training so the
 training step also benefits from oneDAL acceleration:
@@ -181,13 +183,14 @@ under a matching version if they differ — don't work around a load failure
 by substituting a different model or a different anomaly-detection pattern,
 since that silently changes what was actually deployed.
 
-## Dependencies beyond the base image
+## Plugin dependencies
 
-An optional `udfs/requirements.txt` in your deployment package gets
-`pip install --target`-ed into a directory that's prepended to
-`PYTHONPATH` before your UDF process starts. Use it for anything beyond
-what's already in the image (numpy and scikit-learn-intelex are already
-present).
+List every third-party package imported by the plugin in
+`plugin/requirements.txt` inside the uploaded package. When configuration is
+applied, the service asks Core to install these requirements into Core's plugin
+environment. This includes packages such as NumPy, scikit-learn, and
+scikit-learn-intelex when the plugin uses them. Do not assume packages installed
+in `/opt/tsam-venv` are available to plugins.
 
 ## Logging
 

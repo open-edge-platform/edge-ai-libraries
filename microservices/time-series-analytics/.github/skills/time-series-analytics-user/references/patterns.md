@@ -102,9 +102,11 @@ def point(self, point):
 ```
 
 For anything past a simple z-score (rolling PCA reconstruction error,
-seasonal decomposition), Intel® Extension for Scikit-learn* is preinstalled
-and can accelerate the heavier variants — treat this as the "pretrained
-model" pattern instead once you're fitting anything.
+seasonal decomposition), Intel® Extension for Scikit-learn* can accelerate
+heavier variants. Add it to the plugin package's `plugin/requirements.txt`;
+packages installed in `/opt/tsam-venv` aren't shared with Core plugins. See the
+[plugin dependency guidance](udf-authoring.md#plugin-dependencies), then use the
+"pretrained model" pattern when fitting a model offline.
 
 ## Pretrained Model Inference
 
