@@ -52,15 +52,15 @@ usage() {
   ${C_BOLD}agent-harness-install${C_RESET}
 
   Usage:
-    ./install.sh [options]                      Run the full install + onboarding (host mode requires --model)
+    ./install.sh [options]                      Run the full install + onboarding (OpenShell default; host requires --runtime host and --model)
     ./install.sh models <list|remove> [name]     List or delete exported OpenVINO models
     ./install.sh mcp register <name> <url> [agent]  Register an arbitrary MCP endpoint URL
     ./install.sh skill <install|list|remove> [path|name]  Manage Hermes skills
     ./install.sh observability <enable|disable|show> [options]  Manage telemetry for the harness and the Inference Router
     ./install.sh status                          Show agent-harness-install/OVMS/agent health
     ./install.sh onboard                         Re-run onboarding only
-    ./install.sh inference --model <model>        Provision shared inference without installing an agent
-    ./install.sh connect --runtime openshell --harness <agent>  Connect to a sandboxed agent
+    ./install.sh inference [--model <model>]      Provision shared inference without installing an agent (OpenShell default)
+    ./install.sh connect [--harness <agent>]      Connect to the default OpenShell sandbox
 
   ./install.sh automatically runs startup.sh first to install/verify Docker,
   Node.js/npm, and Python -- no separate setup step needed. Run
@@ -71,7 +71,7 @@ usage() {
     --non-interactive                Skip prompts (uses env vars / defaults)
     --skip-gpu-check                  Skip Intel GPU detection/driver checks
     --harness <openclaw|deepagents-code|hermes>  Agent harness to install (sets HARNESS_AGENT)
-    --runtime <host|openshell>         Execution runtime (default: host; OpenShell supports OpenClaw/Deep Agents Code/Hermes)
+    --runtime <host|openshell>         Execution runtime (default: openshell; host is an explicit opt-out)
     --model <model-name>              Model to serve (OpenShell default: OpenVINO/Qwen3.5-9B-int8-ov; host mode requires selection), named as its hub
                                        names it (default hub: Hugging Face id such as org/name, exported to OpenVINO IR).
                                        Sets HARNESS_HF_MODEL.
@@ -103,7 +103,7 @@ usage() {
 
   Environment:
     HARNESS_AGENT               openclaw | deepagents-code | hermes (default: openclaw)
-    HARNESS_RUNTIME             host (default) | openshell
+    HARNESS_RUNTIME             openshell (default) | host
     HARNESS_FORCE_REINSTALL     1 = always rerun the Hermes/dcode installers and recreate the OVMS/Router containers
                                   (default: skip them when the pinned versions are installed and the containers are running unchanged)
     HARNESS_OPENSHELL_GATEWAY   OpenShell gateway name (default: openshell); profile records it
@@ -541,6 +541,21 @@ main() {
 
 run_installer_command() {
   local -a positional=("$@")
+  if [[ -z "${HARNESS_RUNTIME:-}" ]]; then
+    case "${positional[0]:-}" in
+      "") HARNESS_RUNTIME="$(detect_installed_runtime)" ;;
+      inference) HARNESS_RUNTIME="$(detect_installed_runtime)" ;;
+      connect) HARNESS_RUNTIME=openshell ;;
+      status | onboard)
+        if [[ -z "${HARNESS_AGENT:-}" ]]; then
+          HARNESS_AGENT="$(resolve_installed_agent)"
+        fi
+        HARNESS_RUNTIME="$(detect_selected_agent_runtime)"
+        HARNESS_RUNTIME="${HARNESS_RUNTIME:-host}" ;;
+      *) HARNESS_RUNTIME="$(detect_installed_runtime)"
+        HARNESS_RUNTIME="${HARNESS_RUNTIME:-host}" ;;
+    esac
+  fi
   # Handled before the OpenShell branch: the Router is shared host infrastructure
   # and the harness check reports why a sandbox cannot be instrumented.
   if [[ "${positional[0]:-}" == "observability" ]]; then
@@ -584,9 +599,7 @@ run_installer_command() {
     error "Unknown command: ${positional[0]}"
   fi
 
-  if [[ "${positional[0]:-}" != inference ]]; then
-    select_runtime
-  fi
+  select_runtime
   if [[ "${HARNESS_RUNTIME:-host}" == openshell ]]; then
     openshell_apply_model_defaults
     apply_model_source_defaults

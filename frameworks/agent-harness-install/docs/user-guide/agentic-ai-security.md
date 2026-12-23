@@ -29,9 +29,18 @@ will grow as additional security capabilities are implemented.
 
 Start with the [Agent Sandboxing getting started guide](./agentic-ai-security/agent-sandboxing.md#getting-started)
 to install an agent, connect it to inference and verify its sandbox.
-Sandboxing is opt-in through runtime selection; host deployment remains the
-default. The installer supplies initial sandbox policies and inference
-configuration so users do not need to author a policy to get started.
+OpenShell sandboxing is the default for fresh supported agent deployments.
+Host mode remains available only as an explicit `--runtime host` opt-out and
+does not provide OpenShell's filesystem and network boundaries. The installer
+supplies initial sandbox policies and inference configuration so users do not
+need to author a policy to get started.
+
+OpenShell is a security baseline, not a claim that every security requirement
+is met. The qualification still identifies open decisions for read-only mount
+semantics and gateway privilege, plus unimplemented or unassessed controls such
+as restricted build tools, inference mTLS, hardware encryption, and PII
+protection. Review the [Known Limitations](./known-limitations.md) before
+deployment.
 
 ## Future Areas
 

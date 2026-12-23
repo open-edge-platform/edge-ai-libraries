@@ -83,13 +83,12 @@ Explore [Agentic AI Security](./agentic-ai-security.md) for security
 controls for agent deployments, starting with
 [Agent Sandboxing using OpenShell](./agentic-ai-security/agent-sandboxing.md).
 
-The `--runtime` option is **optional**. Interactive installation offers a choice
-of `host` or `openshell`; pressing Enter selects `host`. Non-interactive
-installation also defaults to host mode unless a runtime is explicitly selected
-with `--runtime` or `HARNESS_RUNTIME`.
+The `--runtime` option is **optional**. Fresh interactive and non-interactive
+installations default to `openshell`. Use `--runtime host` or
+`HARNESS_RUNTIME=host` only when explicitly opting out of sandboxing.
 
-Select `--runtime openshell` to deploy OpenClaw, Hermes, or Deep Agents Code in
-a sandbox. The installer supplies default sandbox policies and agent/provider
+Fresh installs deploy OpenClaw, Hermes, or Deep Agents Code in an OpenShell
+sandbox. The installer supplies default sandbox policies and agent/provider
 configuration as a functional starting point. Fresh managed OpenShell deployments
 default to `OpenVINO/Qwen3.5-9B-int8-ov` when no explicit or reusable model
 selection exists, with model-tuning defaults for OpenClaw and Hermes. These

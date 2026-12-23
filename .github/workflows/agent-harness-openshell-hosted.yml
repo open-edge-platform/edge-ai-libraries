@@ -152,6 +152,10 @@ jobs:
             timeout 30 openshell status -g openshell
           '
           node test/hosted-openshell-report.mjs metadata "$HOSTED_REPORT_DIR"
+      - name: Capture inference baseline
+        if: ${{ steps.prepare.outcome == 'success' }}
+        continue-on-error: true
+        run: node test/hosted-openshell-report.mjs inference-diagnostics "$HOSTED_REPORT_DIR" baseline
       - name: Run existing live acceptance suite
         id: integration
         env:
@@ -161,6 +165,10 @@ jobs:
           node test/hosted-openshell-report.mjs run integration "$HOSTED_REPORT_DIR" -- \
             bash test/openshell-integration-test.sh | tee "$HOSTED_REPORT_DIR/integration.tap"
           node test/tap-summary.mjs --require-no-skips "$HOSTED_REPORT_DIR/integration.tap"
+      - name: Capture inference diagnostics before cleanup
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        continue-on-error: true
+        run: node test/hosted-openshell-report.mjs inference-diagnostics "$HOSTED_REPORT_DIR" before-cleanup
       - name: Uninstall owned runtime and verify removal
         id: uninstall
         if: ${{ always() && steps.preflight.outcome == 'success' && steps.prepare.outcome != 'skipped' }}

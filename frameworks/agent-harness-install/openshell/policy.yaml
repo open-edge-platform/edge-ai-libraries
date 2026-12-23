@@ -19,5 +19,7 @@ filesystem_policy:
     - /tmp
     - /dev/null
 landlock:
-  # Compatibility varies by host kernel; this does not guarantee uniform filesystem isolation.
-  compatibility: best_effort
+  compatibility: hard_requirement
+process:
+  run_as_user: "1500"
+  run_as_group: "1500"

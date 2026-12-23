@@ -21,4 +21,4 @@ filesystem_policy:
     - /dev/ptmx
     - /dev/pts
 landlock:
-  compatibility: best_effort
+  compatibility: hard_requirement

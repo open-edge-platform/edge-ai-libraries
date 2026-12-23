@@ -327,6 +327,23 @@ unregistered_model_listing() {
   [[ "$listing" == $'  fixture-model\t(hub: huggingface, not served by OVMS)' ]]
 }
 
+selected_agent_status_dispatch() {
+  fixture
+  local state_root output
+  state_root="$(harness_state_root)"
+  mkdir -p "$state_root/openshell/hermes"
+  printf 'hermes\n' >"$state_root/installed-agent"
+  printf '{}\n' >"$state_root/openshell/hermes/profile.json"
+  HARNESS_AGENT=""
+  HARNESS_RUNTIME=""
+  status_openshell_agent() { printf 'sandbox status %s' "$HARNESS_AGENT"; }
+  onboard_openshell_agent() { printf 'sandbox onboard %s' "$HARNESS_AGENT"; }
+  output="$(run_installer_command status)"
+  [[ "$output" == 'sandbox status hermes' ]]
+  output="$(run_installer_command onboard)"
+  [[ "$output" == 'sandbox onboard hermes' ]]
+}
+
 printf 'TAP version 13\n'
 run_case 'proxy env args do not abort under set -e when no_proxy is unset' proxy_env_args_without_no_proxy
 run_case 'OVMS model files are made readable by the container uid and a missing dir is tolerated' ovms_models_readable_by_other_uid
@@ -359,4 +376,5 @@ run_case 'Hermes staging preserves parent environment and cleans staged files' h
 run_case 'Hermes staging failure preserves config and cleans staged files' hermes_stage yes
 run_case 'Hermes child Bash preserves installer arguments and retries a transient failure' hermes_child_retry
 run_case 'unregistered model listing executes its literal JavaScript with the registry argument' unregistered_model_listing
+run_case 'OpenShell status and onboard dispatch use the recorded Hermes agent' selected_agent_status_dispatch
 finish_tests
