@@ -26,7 +26,7 @@
     "@reduxjs/toolkit": "^2.8.2",
     "axios": "^1.15.0",
     "date-fns": "^4.1.0",
-    "i18next": "^25.3.6",
+    "i18next": "^26.3.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "react-i18next": "^15.6.1",

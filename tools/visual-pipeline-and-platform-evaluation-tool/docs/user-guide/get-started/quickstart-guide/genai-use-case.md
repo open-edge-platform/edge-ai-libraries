@@ -2,8 +2,9 @@
 
 This guide walks you through the **Video Captioning VLM** predefined pipeline. It uses the `gvagenai`
 DL Streamer element together with a vision-language model (VLM) to generate concise, scene-level natural-language
-captions from sampled frames of an input video. Unlike the classic detection/classification pipelines, this
-pipeline produces *metadata-only* output (JSON Lines) — there is no rendered output video.
+captions from sampled frames of an input video. The captions are written as JSON Lines metadata by a dedicated
+VLM branch, while a parallel video branch provides the output video or live preview with the captions shown next
+to it.
 
 ## Step 1. Navigate to the predefined pipeline
 
@@ -36,37 +37,48 @@ The following parameters are exposed in the UI (defaults shown reflect the prede
 | **generation-config** | `max_new_tokens=64`                       | Generation-config controls for the VLM, expressed as a comma-separated `key=value` list (e.g., `max_new_tokens=128,temperature=0.7`). Larger values produce longer captions at the cost of latency.       |
 | **frame-rate**        | `1`                                       | Number of frames per second sampled from the decoded video and fed to the VLM. Lower values reduce compute; higher values capture more temporal detail.                                                   |
 | **chunk-size**        | `4`                                       | Number of sampled frames grouped into a single VLM inference call. One caption entry is emitted per chunk.                                                                                                |
-| **metrics**           | `false`                                   | When `true`, the element emits per-inference timing metrics alongside the caption metadata.                                                                                                               |
+| **metrics**           | `true`                                    | When `true`, the element adds generation metrics (token counts, TTFT, TPOT, generation time) to every answer. ViPPET uses them for the VLM metrics chart.                                                 |
 
 The downstream `gvametapublish` and `gvafpscounter` nodes are
 responsible for writing the JSON Lines output and reporting FPS, respectively.
 
 > [!NOTE]
-> The Video Captioning VLM pipeline is *metadata-only* — it terminates in an unnamed `fakesink`
-> and does not produce a rendered output video. The **Save to file** and **Live stream** output modes
-> therefore have no effect for this pipeline; only the JSON Lines metadata file is generated.
+> The VLM branch of the Video Captioning VLM pipeline is *metadata-only*: it ends in an unnamed `fakesink`.
+> The **Keep pipeline output** and **Enable live preview** options apply to the parallel video branch, which
+> ends in `fakesink name=default_output_sink`.
 
 ## Step 3. Run the pipeline
 
 1. Confirm that the input video is available under the shared `videos/input/` directory (the default pipeline
    uses `people.mp4`).
-1. Click **Run**. ViPPET launches the pipeline as a job; you can follow progress in the **Jobs** view.
-1. While the job runs, the selected device's utilization (CPU/GPU/NPU) should increase visibly in the
-   **Dashboard**.
+1. In **Pipeline options**, keep **Keep pipeline output** on, or turn on **Enable live preview**, to see the
+   video with its captions. **Metadata JSON** is on by default for pipelines with `gvagenai`.
+1. Click **Run pipeline**.
+1. While the pipeline runs, the selected device's utilization (CPU/GPU/NPU) should increase visibly in the
+   metrics charts.
 
 ## Step 4. Interpret the results
 
-When the job completes, two outputs are available:
+The test panel shows the results live while the pipeline runs and keeps them after it ends:
 
-- **Scene captions (JSON Lines):** the VLM writes one record per processed chunk to
-  `videos/output/summary.jsonl` in the shared volume. Each line is a JSON object whose `summary` (or
-  equivalent) field contains the generated text for that chunk, together with frame/timestamp information.
-
+- **Video captions:** below the output video or live preview, a panel lists the VLM answers, newest first.
+  Each entry shows the time of the answer, a **VLM** badge, the prompt and the generated caption.
+- **Metadata JSON:** the records written by `gvametapublish`, one JSON object per VLM answer, streamed live
+  from the job. Use the arrows to browse the records and **Follow** to jump to the newest one. The `metrics`
+  block of an answer shows the main values (token counts, TTFT, TPOT, generation time, throughput); click
+  the **...** button to expand it. With more than one stream, each stream has its own tab.
+- **VLM Total Latency Over Time:** a chart, below the system metrics charts, of the time each VLM request
+  takes to generate its answer. The tooltip also shows the time to first token (TTFT) and the time per
+  output token (TPOT). The chart needs `metrics=true` on `gvagenai`; see
+  [Pipeline Performance](../../developer-guide/metrics/pipeline-performance.md#vlm-generation-metrics) for
+  how the values are collected.
 - **Throughput (FPS):** the `gvafpscounter` element reports the steady-state processing rate after a short
-  warm-up (the first 10 frames are skipped via `starting-frame=10`). The number is visible in the job logs
-  and in the **Performance** results view.
+  warm-up (the first 10 frames are skipped via `starting-frame=10`). It sits after `gvagenai`, so the FPS is
+  the rate of the VLM branch, not of the video branch beside it.
 
 ![GenAI Results](../../_assets/ViPPET-UI-GenAI-Results-light.png)
 
 To evaluate the pipeline across hardware, re-run it with a different variant selected and compare the
-reported FPS and generated captions.
+reported FPS, the VLM latency and the generated captions.
+
+For VLM pipelines that raise alerts, see the [VLM Alerting Use Case](./vlm-alerting-use-case.md).

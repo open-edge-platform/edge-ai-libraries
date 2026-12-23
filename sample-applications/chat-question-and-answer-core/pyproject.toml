@@ -24,7 +24,7 @@ dependencies = [
 openvino = [
 	"huggingface_hub==1.19.0",
 	"langchain-huggingface==1.2.1",
-	"openvino-genai==2026.4.1.0",
+	"openvino-genai==2026.5.0.0",
 	"optimum[openvino,nncf]==2.3.0",
 	"torch==2.13.0+cpu",
 	"torchvision==0.28.0+cpu",

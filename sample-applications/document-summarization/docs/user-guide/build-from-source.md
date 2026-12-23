@@ -48,6 +48,13 @@ Before you begin, ensure that you have the following prerequisites:
       export TAG=latest
       ```
 
+      CPU is the default target. To use an Intel GPU, set the target and GPU device group before sourcing `setup.sh`:
+
+      ```bash
+      export TARGET_DEVICE=GPU
+      export GPU_GID="$(stat -c '%g' /dev/dri/renderD128)"
+      ```
+
       To run a **GATED MODEL** like Llama models, the user will need to pass their [huggingface token](https://huggingface.co/docs/hub/security-tokens#user-access-tokens). The user will need to request access to specific model by going to the respective model page on HuggingFace.
 
       _Go to [huggingface tokens page](https://huggingface.co/settings/tokens) to get your token._
@@ -80,6 +87,14 @@ Before you begin, ensure that you have the following prerequisites:
       ```bash
       docker compose build
       ```
+
+      > [!NOTE]
+      > The build downloads the NLTK data (`stopwords`, `punkt_tab`) and fails if the download fails. If the build host is behind a proxy and the download fails, opt in to proxied downloads by setting the `NLTK_ALLOW_PROXIED_URLOPEN` build argument. Docker must also be configured to pass your proxy settings to builds.
+      >
+      > ```bash
+      > export NLTK_ALLOW_PROXIED_URLOPEN=1
+      > docker compose build
+      > ```
 
 5. **Run the Docker Container**:
 

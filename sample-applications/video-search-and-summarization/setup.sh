@@ -758,6 +758,9 @@ md_start_service() {
     [ "$vss_pull_always" = true ] && pull_args=(--pull always)
 
     mkdir -p "${OV_MODELS_ROOT}"
+    # Repair ownership left by an earlier (possibly failed) container run so the
+    # container's group-add access can create destination directories.
+    fix_model_dir_ownership "${OV_MODELS_ROOT}"
     echo -e "[model-download] ${BLUE}Starting model-download container (plugins: ${YELLOW}${plugins}${BLUE})${NC}"
     echo -e "[model-download] ${GRAY}API: ${MD_API_URL} ; follow detailed logs with: docker logs -f ${MODEL_DOWNLOAD_CTR_NAME}${NC}"
     if ! docker run -d "${pull_args[@]}" \
@@ -927,6 +930,8 @@ md_teardown() {
         echo -e "${YELLOW}Full log persisted at: ${log_file}${NC}" >&2
     fi
     docker rm -f "${MODEL_DOWNLOAD_CTR_NAME}" >/dev/null 2>&1
+    # Failed runs skip the post-download ownership fix; do it here.
+    fix_model_dir_ownership "${OV_MODELS_ROOT}"
     return "$rc"
 }
 
@@ -1639,10 +1644,13 @@ if [ "$1" = "--summary" ] || [ "$1" = "--search" ] || [ "$1" = "--dual" ] || [ "
                 fi
             fi
 
-            # Add GPU compose override if either device uses GPU
+            # The accelerator image includes the Level Zero runtime needed by GPU and NPU.
             if [[ "$VLM_TARGET_DEVICE" == *"GPU"* ]] || [[ "$LLM_TARGET_DEVICE" == *"GPU"* ]]; then
                 echo -e "[ovms-service] ${BLUE}Using GPU-capable OVMS image${NC}"
                 APP_COMPOSE_FILE="$APP_COMPOSE_FILE -f docker/compose.gpu_ovms.yaml"
+            elif [[ "${VLM_TARGET_DEVICE^^}" == *"NPU"* ]] || [[ "${LLM_TARGET_DEVICE^^}" == *"NPU"* ]]; then
+                echo -e "[ovms-service] ${BLUE}Using NPU-capable OVMS image${NC}"
+                APP_COMPOSE_FILE="$APP_COMPOSE_FILE -f docker/compose.npu_ovms.yaml"
             fi
 
             ovms_split_model=false

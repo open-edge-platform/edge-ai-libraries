@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=intel/dlstreamer:2026.2.0-ubuntu24
+ARG BASE_IMAGE=intel/dlstreamer:2026.3.0-ubuntu24
 FROM ${BASE_IMAGE} AS gstudfloader-builder
 
 USER root
@@ -234,6 +234,9 @@ COPY ./docker/run.sh ./docker/detect-cores.sh ./
 COPY ./utils/*.py ./utils/
 COPY ./src/ ./src
 
+# Copy third-party software notice file (open-source license obligations)
+COPY ./thirdparty/third_party_programs.txt /home/pipeline-server/licensing/third_party_programs.txt
+
 USER root
 
 RUN pip3 install --no-cache-dir wheel==0.46.2 setuptools==82.0.1 packaging==25.0 && \
@@ -243,7 +246,7 @@ RUN pip3 install --no-cache-dir wheel==0.46.2 setuptools==82.0.1 packaging==25.0
     pip3 install --no-cache-dir PyYAML==5.4.1 --no-build-isolation && \
     pip3 install --no-cache-dir -r /home/pipeline-server/src/requirements.txt && \
     pip3 install --no-cache-dir --upgrade Werkzeug==3.1.3 && \
-    pip3 install --upgrade --no-cache-dir opentelemetry-exporter-otlp
+    pip3 install --upgrade --no-cache-dir opentelemetry-exporter-otlp==1.45.3
 
 USER ${USER}
 

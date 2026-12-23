@@ -38,6 +38,11 @@ Form fields:
 | `stream`          | No       | `true` streams the result as OpenAI-compatible SSE (see below).             |
 | `speaker_scope_id`| No       | Stable key that keeps speaker enrollment across utterances of one conversation. |
 | `diarization`     | No       | Narrowing override: `false` disables diarization for this request. Cannot enable it when `models.asr.diarization` is `false`. |
+| `diarization_mode`| No       | `chunk` (default, per ASR chunk with primary-speaker lock-on) or `file` (one pass over the whole upload). See [Speaker options](#speaker-options). |
+| `num_speakers`, `min_speakers`, `max_speakers` | No | Speaker count for `diarization_mode=file` (1-20). Use `num_speakers` or the bounds, not both. |
+| `speaker_profiles`| No       | JSON array of known voices, `[{"label": "Doctor", "embedding": [...]}]`, from `POST /v1/audio/speaker-embedding`. |
+| `unknown_speaker_label` | No | `speaker_label` of speakers that match no profile, such as `Patient`. |
+| `speaker_match_threshold` | No | Cosine similarity (0-1) a speaker needs to take a profile's label. Defaults to `models.diarization.speaker_match_threshold` (0.5). |
 
 The optional `device` field accepts `CPU`, `GPU`, or `NPU`. When omitted, it
 uses the service configuration.
@@ -46,7 +51,9 @@ The `language` hint is forwarded to the ASR backend unchanged, except when the
 configured model is an English-only Whisper checkpoint (a `.en` suffix, such as
 `distil-small.en`). Those checkpoints have no language token at all and reject
 any hint, so the service drops it for them only — multilingual deployments
-always receive the caller's `language`.
+always receive the caller's `language`. `language=auto` (or an empty value)
+lets Whisper detect the language; the OpenVINO GenAI backend then reports the
+detected code in `language`. The default is still `en`.
 
 Example:
 
@@ -70,8 +77,8 @@ official OpenAI SDKs can consume it directly.
 | Event | Meaning |
 | ----- | ------- |
 | `transcript.text.delta` | Incremental text for a transcribed chunk (`delta` field). |
-| `transcript.text.done`  | Final event with the complete `text`, plus `language`, `duration`, and `sentiment_summary` when available. |
-| `[DONE]`                | Stream terminator sentinel. |
+| `transcript.text.done` | Final event with the complete `text`, plus `language`, `duration`, and `sentiment_summary` when available. |
+| `[DONE]` | Stream terminator sentinel. |
 
 ```bash
 curl --noproxy '*' -N \
@@ -94,6 +101,60 @@ other formats return HTTP 400.
 The optional `device` applies to both single-response and `stream=true`
 requests on this endpoint. It controls ASR inference only. Diarization, when
 enabled, continues to use `models.diarization.device`.
+
+### Speaker options
+
+With `models.asr.diarization: true`, `verbose_json` segments carry `speaker`
+and `is_primary`. By default (`diarization_mode=chunk`) each ASR chunk is
+diarized on its own and `is_primary` marks the voice that spoke first in the
+session, which suits a kiosk with one customer. Requests that set none of the
+fields below keep exactly that behaviour.
+
+For a recorded conversation (for example a doctor and a patient):
+
+- `diarization_mode=file` diarizes the whole upload once, alongside
+  transcription, so `speaker` (`SPEAKER_00`, `SPEAKER_01`, ...) means the same
+  person throughout the file. Chunk events are emitted once diarization ends.
+  Pass `num_speakers` when it is known.
+- `speaker_profiles` names known voices. Each diarized speaker is compared with
+  the profiles (cosine similarity of the voice embeddings); labels are assigned
+  one-to-one, best match first, at or above `speaker_match_threshold`. Several
+  profiles may share a label (more than one sample of one person). Matching also
+  works in `chunk` mode (per chunk) unless `models.diarization.voice_enrollment_enabled`
+  is set.
+- Segments then carry `speaker_label` (the profile label, or
+  `unknown_speaker_label`) and `speaker_similarity`. In `file` mode,
+  `is_primary` marks the first profile's speaker, and the response has a
+  `speakers` summary: `[{"speaker", "duration", "speaker_label", "speaker_similarity"}]`.
+
+These fields need diarization; otherwise the request returns HTTP 400. Realtime
+and VSS endpoints always use `chunk` mode. `models.diarization.mode: file`
+makes `file` the default of this endpoint.
+
+```bash
+# 1. Enrol: a few seconds of the doctor alone
+curl --noproxy '*' -F file=@doctor_sample.wav http://127.0.0.1:8010/v1/audio/speaker-embedding
+# {"object": "speaker.embedding", "model": "pyannote/speaker-diarization-community-1", "dim": 256, "duration": 9.0, "embedding": [...]}
+
+# 2. Transcribe a consultation
+curl --noproxy '*' \
+  -F file=@consultation.wav -F response_format=verbose_json \
+  -F diarization_mode=file -F num_speakers=2 \
+  -F 'speaker_profiles=[{"label": "Doctor", "embedding": [...]}]' \
+  -F unknown_speaker_label=Patient \
+  http://127.0.0.1:8010/v1/audio/transcriptions
+```
+
+## `POST /v1/audio/speaker-embedding`
+
+Returns the voice embedding of a one-speaker sample (at least 1 s; a few
+seconds of clear speech work best) for `speaker_profiles`. It uses the
+configured diarization model, so it needs `models.asr.diarization: true`
+(otherwise HTTP 400). HTTP 422 means no speech was found.
+
+The service keeps nothing: the sample is deleted once the embedding is
+computed. Store the embedding on the client side; it is biometric data. An
+embedding is only comparable with the same diarization model (`model`, `dim`).
 
 ## `POST /v1/audio/transcriptions/stream`
 
@@ -153,8 +214,8 @@ resampling is done in the socket layer — downstream ffmpeg/Whisper handle it.
 | `input_audio_buffer.append` | `{"audio": "<base64 pcm16>"}` |
 | `input_audio_buffer.commit` | Force-close the current utterance and transcribe it. |
 | `input_audio_buffer.preview` | Transcribe the trailing ~2 s of buffered audio **without** clearing the buffer or persisting anything. Best-effort progress signal only. |
-| `input_audio_buffer.clear`  | Discard buffered audio. |
-| `session.close`             | Flush the buffer and close the socket. |
+| `input_audio_buffer.clear` | Discard buffered audio. |
+| `session.close` | Flush the buffer and close the socket. |
 
 ### Server → client events
 
@@ -194,28 +255,28 @@ at 120 seconds.
 `input_audio_buffer.preview` gives a low-latency progress snapshot while the
 speaker is still talking. It is deliberately cheap and deliberately lossy:
 
-* Only the trailing ~2 s of the buffer is decoded, so the cost of a preview
+- Only the trailing ~2 s of the buffer is decoded, so the cost of a preview
   does not grow with utterance length.
-* The cut is a plain time boundary, not a VAD boundary — a preview can begin
+- The cut is a plain time boundary, not a VAD boundary — a preview can begin
   mid-word.
-* Nothing is persisted: previews never write `session_state.json` and never
+- Nothing is persisted: previews never write `session_state.json` and never
   affect the transcript produced by a real commit.
-* A preview never delays a real commit. The preview decode runs as a
+- A preview never delays a real commit. The preview decode runs as a
   background task, so the server keeps reading from the socket while it is in
   progress, and it holds the session lock only long enough to copy the
   trailing audio out of the buffer. A `input_audio_buffer.commit` sent during
   a preview is therefore processed immediately rather than queued behind it.
   A preview is additionally skipped outright if a commit is already decoding,
   or if an earlier preview has not finished.
-* Because previews are concurrent, a preview event may arrive interleaved with
+- Because previews are concurrent, a preview event may arrive interleaved with
   commit events. Match events by `type`, and use `sequence` for preview
   ordering, rather than assuming a fixed arrival order.
-* A pending preview is cancelled when the socket closes, so no preview event
+- A pending preview is cancelled when the socket closes, so no preview event
   arrives after `session.close`.
-* A preview whose decode finishes after a commit landed is discarded rather
+- A preview whose decode finishes after a commit landed is discarded rather
   than sent, so a stale snapshot never arrives after the final transcript for
   the same audio. Preview `sequence` numbers may therefore have gaps.
-* Previews can be routed to a different ASR model/device via
+- Previews can be routed to a different ASR model/device via
   `models.asr.preview` in `config.yaml` (by default they reuse the main ASR
   configuration).
 
@@ -231,26 +292,26 @@ default. A client turns it on per session:
 
 With the mode on:
 
-* `input_audio_buffer.preview` with `"full": true` decodes the whole buffer
+- `input_audio_buffer.preview` with `"full": true` decodes the whole buffer
   since the last commit, not the trailing ~2 s. Send it when your VAD sees
   speech stop. The preview event carries `"full": true`.
-* `input_audio_buffer.commit` reuses the last full preview when it covers
+- `input_audio_buffer.commit` reuses the last full preview when it covers
   the commit's clip (see below). A commit that arrives while that preview is
   still decoding waits for it. Otherwise the commit decodes as usual.
-* Both events accept `"trailing_silence_ms"`: how much of the end of the
+- Both events accept `"trailing_silence_ms"`: how much of the end of the
   buffer your VAD judged to be silence. Trailing silence is trimmed only when
   you send it. The clip then ends `trailing_silence_keep_ms` after the end of
   speech. Without it, the whole buffer is decoded.
-* `low_latency.trailing_silence_keep_ms` (default 150, range 0 to 2000) sets
+- `low_latency.trailing_silence_keep_ms` (default 150, range 0 to 2000) sets
   how much silence after the end of speech is kept.
-* A commit whose `trailing_silence_ms` covers the whole buffer is not decoded.
-* A preview is reused only for audio since the same commit or clear, and
+- A commit whose `trailing_silence_ms` covers the whole buffer is not decoded.
+- A preview is reused only for audio since the same commit or clear, and
   only when it covers the commit's clip. That means the same clip end, or,
   when both events carry `trailing_silence_ms`, the same end of speech with
   some silence kept in the preview. In the second case the commit adds only
   audio its own hint calls silence. This covers a preview sent on the first
   silent frame, before `trailing_silence_keep_ms` of silence exists.
-* The commit appends to the persisted session transcript as with the mode
+- The commit appends to the persisted session transcript as with the mode
   off. The session duration advances by the full buffer length, so later
   segment offsets match the mode-off path.
 
@@ -266,6 +327,7 @@ A complete, runnable client example is in the
 [Get Started guide](./get-started.md#verify-continuous-audio-streaming-websocket).
 
 ## Sessions
+
 A session is identified by `session_id` and corresponds to the directory
 `storage/<session_id>/`. The same id can be reused across multiple uploads to
 append transcript state and (when sentiment is enabled) update the

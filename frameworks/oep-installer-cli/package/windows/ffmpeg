@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+Set-StrictMode -Version 2.0
+
+function GetFfmpegDirectory {
+    $directories = @()
+    $command = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
+    if ($null -ne $command) { $directories += Split-Path -Parent $command.Source }
+    foreach ($scope in @('User', 'Machine')) {
+        $directories += @([Environment]::GetEnvironmentVariable('Path', $scope) -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_.Trim().Trim('"')) })
+    }
+    $directories += Join-Path $env:LOCALAPPDATA 'Microsoft/WinGet/Links'
+    foreach ($directory in @($directories | Select-Object -Unique)) {
+        $valid = $true
+        foreach ($tool in @('ffmpeg', 'ffprobe')) {
+            $executable = Join-Path $directory ($tool + '.exe')
+            if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { $valid = $false; break }
+            $output = @(& $executable -version 2>&1)
+            if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -notmatch ('(?m)^{0} version ' -f $tool)) { $valid = $false; break }
+        }
+        if ($valid) { return $directory }
+    }
+    return $null
+}
+
+function Windows70InstallFfmpeg {
+    param([string[]]$Arguments)
+
+    $directory = GetFfmpegDirectory
+    $wasInstalled = -not [string]::IsNullOrWhiteSpace($directory)
+    if ($wasInstalled -and -not (EnsureParseReinstall -Arguments $Arguments)) {
+        Write-Output 'FFmpeg and ffprobe are already installed. Skipping...'
+    }
+    else {
+        if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            throw 'winget is not available. Install or update Windows App Installer and retry installing ffmpeg.'
+        }
+        Write-Output '@@HIGHLIGHT Installing FFmpeg 9.1 for the current user'
+        $wingetArguments = @('install', '--id', 'Gyan.FFmpeg', '--exact', '--version', '9.1', '--architecture', 'x64', '--scope', 'user', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        if (EnsureParseReinstall -Arguments $Arguments) { $wingetArguments += '--force' }
+        if (-not $wasInstalled) { EnsureProp -Operation Set -Key 'installed/ffmpeg/owned' -Value 'true' }
+        $result = EnsureWinget -ArgumentList $wingetArguments
+        foreach ($line in $result.Output) { Write-Output ([string]$line) }
+        if ($result.ExitCode -ne 0) { throw ('winget failed to install FFmpeg with exit code {0}.' -f $result.ExitCode) }
+        $directory = GetFfmpegDirectory
+        if ([string]::IsNullOrWhiteSpace($directory)) { throw 'winget completed but FFmpeg and ffprobe were not detected.' }
+    }
+    $env:Path = (@($directory) + @($env:Path -split ';' | Where-Object { $_ -and $_ -ne $directory })) -join ';'
+}
+
+function Windows70RemoveFfmpeg {
+    param([string[]]$Arguments)
+
+    if ((EnsureProp -Operation Get -Key 'installed/ffmpeg/owned') -ne 'true') {
+        Write-Output 'FFmpeg was not installed by this module. Leaving it unchanged.'
+        return
+    }
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'winget is not available; cannot remove FFmpeg.' }
+    $result = EnsureWinget -ArgumentList @('uninstall', '--id', 'Gyan.FFmpeg', '--exact', '--scope', 'user', '--source', 'winget', '--silent', '--accept-source-agreements', '--disable-interactivity')
+    foreach ($line in $result.Output) { Write-Output ([string]$line) }
+    if ($result.ExitCode -ne 0) { throw ('winget failed to remove FFmpeg with exit code {0}.' -f $result.ExitCode) }
+    EnsureProp -Operation Remove -Key 'installed/ffmpeg/owned'
+}
+
+function Windows70SbomFfmpeg {
+    param([string[]]$Arguments)
+
+    EnsureSbomFormat -Key 'component' -Values @('ffmpeg')
+    EnsureSbomFormat -Key 'pkg-list' -Values @('Gyan.FFmpeg')
+}

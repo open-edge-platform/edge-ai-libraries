@@ -56,6 +56,7 @@ def _internal_model_to_api(model: InternalSupportedModel) -> schemas.Model:
         unsupported_devices=model.unsupported_devices,
         link=model.link,
         gated=schemas.ModelGated(model.gated) if model.gated else None,
+        license=model.license,
     )
 
 
@@ -182,6 +183,7 @@ async def upload_model(
     description: Annotated[
         str | None, Form(max_length=MAX_MODEL_DESCRIPTION_LENGTH)
     ] = None,
+    license: Annotated[str | None, Form(max_length=100)] = None,
 ):
     """
     # Upload Model
@@ -198,6 +200,7 @@ async def upload_model(
       (`classification`, `detection`, `genai`)
     - **`description`** *(optional)* - Human-readable explanation of
       what the model detects/classifies
+    - **`license`** *(optional)* - License of the model (e.g. `Apache-2.0`)
     - **`file`** *(required)* - ZIP file containing the OpenVINO IR
 
     ## Response Codes
@@ -225,6 +228,7 @@ async def upload_model(
             file_path=tmp_path,
             original_filename=file.filename or f"{model_name}.zip",
             description=normalized_description,
+            license=(license or "").strip() or None,
         )
         model, status, message = await ModelManager().upload_model(spec)
         if model is None:
@@ -338,6 +342,8 @@ async def start_model_download(body: schemas.ModelDownloadRequest):
     - **`category`** *(optional)* - Required when `hub` is `huggingface` or `geti`.
     - **`gated`** *(optional)* - Gating mode (`false`, `auto`, `manual`) from the
       hub listing; stored on the registered model, `null` when omitted.
+    - **`license`** *(optional)* - License of the hub model (e.g. `apache-2.0`) from the
+      hub listing; stored on the registered model.
 
     ## Response Body
 
@@ -367,11 +373,12 @@ async def start_model_download(body: schemas.ModelDownloadRequest):
     hub = body.hub.value if body.hub else None
     category = InternalModelCategory(body.category.value) if body.category else None
     gated = body.gated.value if body.gated else None
+    license_ = (body.license or "").strip() or None
     try:
         items: dict[str, schemas.ModelDownloadJobItem] = {}
         for name in body.names:
             job_id, status, message = await manager.start_download(
-                name, hub, category, gated
+                name, hub, category, gated, license_
             )
             items[name] = schemas.ModelDownloadJobItem(
                 name=name,

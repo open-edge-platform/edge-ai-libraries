@@ -34,6 +34,11 @@ jobs:
       video-summarization_changed: ${{ steps.filter.outputs.video-summarization }}
       visual-pipeline-platform-tool_changed: ${{ steps.filter.outputs.visual-pipeline-platform-tool }}
       oep-sdk-manager_changed: ${{ steps.filter.outputs.oep-sdk-manager }}
+      agent-harness-install_changed: ${{ steps.filter.outputs.agent-harness-install }}
+      data-intelligence-engine_changed: ${{ steps.filter.outputs.data-intelligence-engine }}
+      sensor-manager_changed: ${{ steps.filter.outputs.sensor-manager }}
+      stream-manager_changed: ${{ steps.filter.outputs.stream-manager }}
+      video-summary-accuracy-analyzer_changed: ${{ steps.filter.outputs.video-summary-accuracy-analyzer }}
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -76,6 +81,61 @@ jobs:
               - 'tools/oep-sdk-manager/docs/**'
               - '.github/workflows/docs-reusable-workflow.yaml'
               - '.github/workflows/documentation-check.yaml'
+            agent-harness-install:
+              - 'frameworks/agent-harness-install/docs/**'
+            data-intelligence-engine:
+              - 'microservices/data-intelligence-engine/docs/**'
+            sensor-manager:
+              - 'microservices/sensor-manager/docs/**'
+            stream-manager:
+              - 'microservices/stream-manager/docs/**'
+            video-summary-accuracy-analyzer:
+              - 'tools/video-summary-accuracy-analyzer/docs/**'
+
+  build_agent-harness-install:
+    permissions:
+      contents: read # needed for actions/checkout
+    needs: filter
+    if: ${{ needs.filter.outputs.agent-harness-install_changed == 'true' }}
+    uses: ./.github/workflows/docs-reusable-workflow.yaml
+    with:
+      docs_directory: frameworks/agent-harness-install
+
+  build_data-intelligence-engine:
+    permissions:
+      contents: read # needed for actions/checkout
+    needs: filter
+    if: ${{ needs.filter.outputs.data-intelligence-engine_changed == 'true' }}
+    uses: ./.github/workflows/docs-reusable-workflow.yaml
+    with:
+      docs_directory: microservices/data-intelligence-engine
+
+  build_sensor-manager:
+    permissions:
+      contents: read # needed for actions/checkout
+    needs: filter
+    if: ${{ needs.filter.outputs.sensor-manager_changed == 'true' }}
+    uses: ./.github/workflows/docs-reusable-workflow.yaml
+    with:
+      docs_directory: microservices/sensor-manager
+
+  build_stream-manager:
+    permissions:
+      contents: read # needed for actions/checkout
+    needs: filter
+    if: ${{ needs.filter.outputs.stream-manager_changed == 'true' }}
+    uses: ./.github/workflows/docs-reusable-workflow.yaml
+    with:
+      docs_directory: microservices/stream-manager
+
+  build_video-summary-accuracy-analyzer:
+    permissions:
+      contents: read # needed for actions/checkout
+    needs: filter
+    if: ${{ needs.filter.outputs.video-summary-accuracy-analyzer_changed == 'true' }}
+    uses: ./.github/workflows/docs-reusable-workflow.yaml
+    with:
+      docs_directory: tools/video-summary-accuracy-analyzer
 
   build_oep-sdk-manager:
     permissions:

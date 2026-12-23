@@ -12,7 +12,7 @@ This section shows you how to:
 - Verify that your system meets the [minimum requirements](./get-started/system-requirements.md).
 - Install Docker platform: [Installation Guide](https://docs.docker.com/get-docker/).
 - Install Docker Compose tool: [Installation Guide](https://docs.docker.com/compose/install/).
-- Install `Python 3.11` programming language.
+- Install `Python 3.12` programming language.
 - Access to required model files and API key, if applicable.
 
 ## Supported Models
@@ -98,6 +98,16 @@ Visit the [Hugging Face tokens](https://huggingface.co/settings/tokens) page to 
      ```bash
      source ./setup.sh
      ```
+
+   CPU is the default target. To use an Intel GPU, set the target and GPU device group before setup:
+
+     ```bash
+     export TARGET_DEVICE=GPU
+     export GPU_GID="$(stat -c '%g' /dev/dri/renderD128)"
+     source ./setup.sh
+     ```
+
+  `GPU_GID` defaults to `0` when unset.
 
 4. **Run the Docker Container**:
 

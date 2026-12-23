@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: (C) 2026 Intel Corporation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Build from Source
 
 Build the Visual Pipeline and Platform Evaluation Tool from source to customize, debug, or extend its
@@ -49,9 +52,12 @@ Hugging Face Hub.
 
 ## Steps to Build
 
+### Ubuntu
+
 1. Clone the repository:
 
    ```bash
+   cd ~
    git clone https://github.com/open-edge-platform/edge-ai-libraries.git -b main
    cd edge-ai-libraries/tools/visual-pipeline-and-platform-evaluation-tool
    ```
@@ -87,6 +93,82 @@ Hugging Face Hub.
    Open a browser and navigate to `http://localhost/api/v1/docs` (or `http://<HOST-IP>/api/v1/docs`)
    to access the Swagger UI.
 
+### Windows
+
+#### Prerequisites
+
+- Git available in `PATH`.
+- CPython **3.12 x64**, the supported version for `gvapython`. Newer CPython versions
+   produce a warning and are experimental; dependency installation and native checks may fail.
+- DLStreamer **v2026.2.0** with the **Python Bindings** and **Samples** components installed.
+   Samples provide the labels and public model-proc files used by the backend.
+- GStreamer MSVC x64 registered system-wide through the machine-level
+   `GSTREAMER_1_0_ROOT_MSVC_X86_64` environment variable. Its registered directory must match
+   `GStreamerRoot`; adding GStreamer to `PATH` alone is not sufficient.
+- `uv` available in `PATH`, or WinGet available if using `setup.ps1 -InstallUv` to install it.
+
+> [!IMPORTANT]
+> The following steps start only the backend API. The UI, DL Streamer Pipeline Server 2.0
+> and other supporting services required by your workflow must be started and configured separately.
+
+#### Setup and Startup
+
+1. Clone the repository:
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Vippet" | Out-Null
+   Set-Location "$env:LOCALAPPDATA\Vippet"
+
+   git clone https://github.com/open-edge-platform/edge-ai-libraries.git -b main
+   cd edge-ai-libraries/tools/visual-pipeline-and-platform-evaluation-tool
+   ```
+
+1. Prepare environment:
+
+   The following command creates a venv or updates dependencies in an existing valid venv.
+
+   ```powershell
+   $common = @{
+      GStreamerRoot = 'C:\Program Files\gstreamer\1.0\msvc_x86_64'
+      DLStreamerRoot = 'C:\Program Files\Intel\dlstreamer'
+      VenvDirectory = "$env:LOCALAPPDATA\Vippet\.venv-backend"
+   }
+   ```
+
+   Proxy settings are optional. If a proxy is required, add the following keys to `$common`
+   before running setup or start, replacing the example URL and domains with your network settings:
+
+   ```powershell
+   $common.HttpProxy = 'http://proxy.example.com:8080'
+   $common.HttpsProxy = 'http://proxy.example.com:8080'
+   $common.NoProxy = '127.0.0.1,localhost,::1,.example.com'
+   ```
+
+   Omit these keys when no proxy is needed. When omitted, existing `HTTP_PROXY`, `HTTPS_PROXY`
+   and `NO_PROXY` environment settings are preserved; loopback addresses are added to `NO_PROXY`.
+   Proxy URLs must be absolute HTTP or HTTPS URLs. Do not put proxy credentials in commands.
+
+   ```powershell
+
+   .\scripts\windows\setup.ps1 @common `
+      -PythonExe 'C:\Program Files\Python312\python.exe' `
+      -InstallUv
+   ```
+
+1. Start python process:
+
+   Following script will create all needed data directories and prepare session to start python process.
+
+   ```powershell
+   .\scripts\windows\start.ps1 @common `
+      -DataDirectory "$env:LOCALAPPDATA\Vippet"	
+   ```
+
+1. Access the application API documentation:
+
+   Open a browser and navigate to `http://localhost:7860/api/v1/docs` (or `http://<HOST-IP>:7860/api/v1/docs`)
+   to access the Swagger UI.
+
 ## Pipeline execution on DL Streamer Pipeline Server 2.0
 
 Every pipeline runs on a
@@ -111,7 +193,7 @@ To use a published server image instead of building one, set `DLSPS2_IMAGE` to o
 `make build` then skips the server, and `make run` pulls the image:
 
 ```bash
-export DLSPS2_IMAGE=intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc2
+export DLSPS2_IMAGE=intel/dlstreamer-pipeline-server:2026.3.0-ubuntu26-2.0-rc3
 make build run
 ```
 
@@ -154,6 +236,17 @@ make run
 Without the tracer, a test that asks for latency metrics runs without them: `vippet` logs a warning and the
 job details say so. The tracer must support `post-metrics`; with an older DL Streamer no samples arrive, and
 `vippet` logs a warning.
+
+Benchmark suites ask for latency metrics in every test case. This is controlled by `BENCHMARK_ENABLE_LATENCY_METRICS`
+of the `vippet` service (default `true`). To run benchmark suites without collecting latency, set it to `false`:
+
+```bash
+export BENCHMARK_ENABLE_LATENCY_METRICS=false
+make run
+```
+
+The **Latency** column of the benchmark results then shows `-`. This setting does not turn off the tracer on the
+server, so it does not remove the tracer overhead; for that, set `DLSPS2_GST_TRACERS` empty as shown above.
 
 See [Known limitations of pipeline execution on DL Streamer Pipeline Server 2.0](../../troubleshooting.md#16-known-limitations-of-pipeline-execution-on-dl-streamer-pipeline-server-20).
 

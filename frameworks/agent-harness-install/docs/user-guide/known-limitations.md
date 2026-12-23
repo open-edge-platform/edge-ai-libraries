@@ -143,9 +143,25 @@ For sandbox setup, architecture and lifecycle guidance, see
   reboot; re-run `observability enable` to start it again. OpenClaw spans carry
   no session id, and OpenClaw's configuration and plugin changes need its
   gateway stopped: stop it (`openclaw gateway stop`) before enable or disable
-  and start it again afterwards. Hermes inside an
-  OpenShell sandbox is not supported. `--content preview` needs the `sqlite`
-  backend for OpenClaw.
+  and start it again afterwards. With `--runtime openshell`, OpenClaw and Hermes
+  are supported (Hermes with the receiver for `sqlite` too), only the
+  `sqlite` backend, the managed Jaeger, or an external `--endpoint` reachable by
+  hostname or IPv4 (not loopback; it must use `https`, except
+  `host.openshell.internal`, and is only as
+  reachable as the sandbox's network allows) can be used, with sandbox egress
+  limited to `POST` on the traces path from the agent's own executables (an
+  unusual Python layout inside a Hermes sandbox may need the policy adjusted),
+  enabling
+  or disabling for OpenClaw restarts the sandbox (for Hermes the Hermes gateway
+  process inside it is restarted), and a sandbox installed before this support
+  lacks the exporter (remove it and install it again to rebuild its image). A
+  Hermes sandbox also keeps the plugin's own local store inside the sandbox.
+  `--content preview` needs the `sqlite`
+  backend for OpenClaw. Hermes `--content off` needs a `hermes-otel` plugin that
+  supports `capture_tool_command` (the default pin does; an older plugin that is
+  already installed, or a custom `HARNESS_HERMES_OTEL_REF`, may not, and `enable`
+  then refuses unless the backend is `sqlite` inside OpenShell,
+  where the receiver drops tool text itself).
 - `HARNESS_OVMS_EXPORTER` normally defaults to `docker-pull` (the OpenShell
   Qwen3.5 default uses `hf-snapshot` instead), which runs OVMS's own
   "-py" Docker image (bundles `optimum-cli`) in `--pull` mode to download,
@@ -267,11 +283,16 @@ For sandbox setup, architecture and lifecycle guidance, see
   IR can reach OVMS by container name on OVMS's internal port — IR runs in
   its own container and cannot reach OVMS via the install host's
   loopback/advertised address or a host-published port that is bound
-  loopback-only by default (`resolve_bind_host`). Both containers are
-  recreated (not just restarted) on host-mode installs when they
-  already exist, so a container from an older version of this installer
-  (before this network existed) picks it up automatically, along with any
-  other changed GPU/proxy/port configuration, on the next host-mode run.
+  loopback-only by default (`resolve_bind_host`). Each container carries a
+  configuration hash label and is kept on a rerun when the label matches and
+  the container is running (and, for the Router, healthy). Otherwise it is
+  recreated, so a container from an older version of this installer (no
+  label, or created before this network existed) is replaced once on the
+  next run, along with any changed GPU/proxy/port/model configuration.
+  `HARNESS_FORCE_REINSTALL=1` always recreates both, including on
+  OpenShell installs. The hash covers the image id, the model `config.json`,
+  `graph.pbtxt`, `generation_config.json` and `.xml` files anywhere below the
+  models directory, but not the `.bin` weights.
   OpenShell installs reuse healthy existing inference on a no-model rerun;
   an explicit `--model` or pending model transition triggers reconfiguration.
 - Published ports of OVMS (`8000`) and the Inference Router (`8010`) bind to

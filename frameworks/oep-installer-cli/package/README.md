@@ -4,4 +4,3 @@ This directory contains glue modules for OS package components, such as apt and 
 The same module [coding guidelines](../module/README.md) apply. 
 
 
-

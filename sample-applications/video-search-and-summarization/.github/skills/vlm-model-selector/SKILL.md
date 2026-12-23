@@ -1,6 +1,6 @@
 ---
 name: vlm-model-selector
-description: "Select a Vision-Language Model (VLM) from the Hugging Face model hub for a specific vision analytics task (captioning, VQA, OCR/document understanding, chart/table reading, grounding/detection-by-description, counting, multi-image or video reasoning), constrained to run on Intel's Core Ultra portfolio (NPU and/or iGPU) and/or Intel discrete GPUs in the Xe architecture series (Arc A-/B-Series, Arc Pro). Use when a user asks to pick/choose/recommend a VLM, or needs a model for a vision task on Core Ultra/NPU/iGPU or an Arc discrete GPU that is accurate, compute-fit, and has a usable public/commercial license. Elicits task details, then asks whether to evaluate a user-provided shortlist or run an open hub search, and follows the matching procedure. Produces a ranked shortlist with rationale, not just one name. DO NOT USE FOR: training/fine-tuning a model, text-only LLM selection, or a classical CV model (YOLO/CLIP) when no language output is needed."
+description: "Select a Vision-Language Model (VLM) for a vision analytics task (captioning, VQA, OCR/document understanding, chart/table reading, grounding, counting, multi-image or video reasoning), constrained to Intel Core Ultra (NPU/iGPU) and discrete Arc GPUs. Use when a user asks to pick/recommend a VLM, needs a model that is accurate, compute-fit, and usably licensed for Core Ultra/Arc, or asks for a vision analytics pipeline where a VLM is one component (e.g. alongside detection/tracking, audio, or identity-matching). First decomposes the task into its component capabilities, elicits requirements, then evaluates a user-provided shortlist or runs an open Hugging Face Hub search. Produces a set of options with pros/cons rationale, not a forced ranking, and names non-VLM pipeline components explicitly when the task only partially needs a VLM. DO NOT USE FOR: training/fine-tuning a model, text-only LLM selection, or a classical CV model (YOLO/CLIP) with no language output needed."
 license: Apache-2.0
 metadata:
   version: "1.0.0"
@@ -14,454 +14,458 @@ SPDX-License-Identifier: Apache-2.0
 
 # VLM Model Selector for Intel Core Ultra and Discrete GPUs
 
-Pick a Vision-Language Model for a user's vision analytics task by eliciting task
-requirements, searching the Hugging Face hub, cross-referencing a benchmark
-leaderboard and the
-[OpenVINO supported-models page](https://docs.openvino.ai/nightly/documentation/compatibility-and-support/supported-models.html)
-for compute fit, and
-checking the actual license terms — then return a ranked shortlist with
-rationale, not a single unexplained answer. Covers both Core Ultra's
-integrated NPU/iGPU and Intel's discrete GPUs in the Xe architecture series
-(Arc, Arc Pro).
+This skill helps you pick a Vision-Language Model for someone's vision
+analytics task. The short version: break the task into what it actually
+needs, ask for anything missing, search the Hugging Face Hub (or evaluate
+models the user already has in mind), check whether each candidate really
+runs well on the target Intel hardware, read the actual license text, and
+hand back a few good options with honest trade-offs rather than a single
+unexplained pick. It covers Core Ultra's integrated NPU and iGPU, plus
+Intel's discrete Arc and Arc Pro GPUs.
 
-This composes three independently-established practices rather than inventing a
-new one: Hugging Face's own "finding the right VLM" guidance (leaderboard +
-model-card review), the HuggingGPT pattern of matching a task description
-against model-card descriptions/tags, and gating candidates against a
-hardware-vendor-maintained compatibility list before investing analysis time in
-them. See `references/` for supporting data backing this skill's design.
+You'll need network access to huggingface.co and to the OpenVINO
+supported-models page — fetch the exact URL below rather than one you
+remember, since OpenVINO reorganizes its docs between releases:
+https://docs.openvino.ai/nightly/documentation/compatibility-and-support/supported-models.html
 
-Requires network access to huggingface.co (model hub, model cards) and the
-canonical OpenVINO supported-models page
-(https://docs.openvino.ai/nightly/documentation/compatibility-and-support/supported-models.html)
-— always fetch this exact URL when checking compute-fit/architecture support,
-rather than a remembered or guessed OpenVINO documentation URL, since OpenVINO
-reorganizes its docs between releases; no special tooling is needed beyond web
-fetch.
+`references/` holds some seed data to speed things up, but treat all of it
+as a dated snapshot rather than ground truth. It's there to point you in the
+right direction, not to replace the live checks described below.
 
-## When to Use
+**Currency rule, worth keeping in mind through all of this:** don't trust a
+remembered model generation, license, or OpenVINO-support claim, whether it
+comes from training data or from an example used somewhere in this skill's
+own text. Model families ship new generations every few months, so before
+you shortlist or finalize anything, go check the family's Hub page sorted by
+recency.
 
-- User wants to add a vision/image/video understanding capability and needs a
-  concrete VLM recommendation.
-- User mentions Intel Core Ultra, NPU, iGPU, Arc, discrete GPU, Xe
-  architecture, OpenVINO, or "edge" deployment alongside a vision/VLM task.
-- User names a candidate model and asks "will this work on my Core Ultra
-  laptop?" or "will this run on my Arc GPU?" (treat it as a one-item
-  user-provided shortlist — run Step 3 against that single candidate instead
-  of searching).
-- Do not use this skill if the task has no language-output requirement at all
-  (pure classification/detection/segmentation) — recommend a lighter CV-only
-  pipeline instead (see Edge Cases).
+## When to use this
+
+- The user wants to add image/video understanding and needs an actual model
+  recommendation.
+- They mention Core Ultra, NPU, iGPU, Arc, Xe, OpenVINO, or "edge" deployment
+  alongside a vision task.
+- They name a specific model and ask whether it'll run on their hardware —
+  treat that as a one-model shortlist (Step 3) rather than searching from
+  scratch.
+- The task only partially needs a VLM — maybe it also needs
+  detection/tracking, audio, or identity matching. Still use this skill for
+  the VLM part, per Step 1's decomposition, and call out the non-VLM pieces
+  explicitly instead of quietly answering a narrower question than what was
+  asked.
+- Skip this skill if there's no language-output requirement at all (pure
+  classification or detection) — point toward a lighter CV-only pipeline
+  instead (see Edge cases).
 
 ## Procedure
 
-### Step 1 — Elicit the vision analytics task
+### Step 1 — Decompose the task, then ask what's missing
 
-Before searching, confirm these details with the user. Ask only for what is
-missing; do not re-ask what the user already stated. Use the `vscode_askQuestions`
-tool (or equivalent clarification mechanism) for a compact multi-question pass
-rather than one question at a time.
+Before you go searching, get these details from the user, ideally in one
+compact round of questions rather than one at a time.
 
-Required:
-- **Task description**: what should the model do with the image/video (e.g.,
-  "describe safety-vest compliance in a factory frame", "answer questions about
-  a scanned invoice", "summarize a 30-second clip").
-- **Input modality**: single image, multiple images per request, or video
-  (and if video: live stream with sampled frames, or short clips).
-- **Output shape**: free-form text, structured/JSON (for programmatic
-  downstream use), bounding boxes/grounding, or a closed label set.
-- **Target device tier**: Core Ultra NPU-only (lowest power, smallest model
-  budget), Core Ultra iGPU (larger budget), a discrete Intel GPU in the Xe
-  architecture series — Arc A-/B-Series or Arc Pro (consumer/workstation,
-  dedicated VRAM, a meaningfully larger budget than Core Ultra iGPU) — or
-  "either, pick the better fit." If the user doesn't know, default to assuming
-  a hybrid NPU+iGPU Core Ultra Series 2/3 system with 16–32 GB RAM and say so
-  explicitly in the final recommendation.
+**Start by breaking the task apart.** Most "pick me a VLM" requests actually
+bundle a few different capabilities together, and it's worth sorting out
+which ones are really here:
+- Visual description, captioning, VQA, grounding — this is the skill's bread
+  and butter, a VLM handles it directly.
+- Counting, detection, tracking, or timing/proximity logic (like "is this
+  person unattended for N seconds" or "how many vehicles") — this isn't a
+  VLM's job. Point toward a specialist detection model plus a rule engine
+  instead.
+- Audio or speech content — tone of voice, word choice, conversation
+  quality — none of that lives in a vision-only VLM. If it's there, widen
+  Step 4's search to omni/audio-capable models, or pair a vision-only VLM
+  with a separate ASR component.
+- Identity or biometric matching — don't assume the VLM is doing this. Face
+  recognition and a non-biometric alternative (badge, zone, schedule
+  correlation) are a real trade-off worth surfacing to the user, since one
+  is consent-sensitive in a way the other isn't.
+- Anything no public VLM is actually good at yet — open-ended anomaly
+  judgment, pixel-level segmentation, subjective scoring like
+  "friendliness." Flag it (see Edge cases) rather than letting the final
+  answer imply a model solves it reliably.
 
-Helpful if available (ask if not given, but don't block on them):
-- Accuracy bar (a specific benchmark/number, or "best effort within constraints").
-- Latency/throughput target.
-- Offline/commercial/data-residency constraints (affects the license vector).
-- Language(s) required beyond English.
-- Known size ceiling, or whether quantization (INT4/INT8) is acceptable.
+Tell the user what you found before moving on. If it's purely visual
+description or VQA, this is a single-model pick. If it also needs detection,
+audio, or identity work, say so plainly — the deliverable is really a small
+pipeline, and part of your job is naming the non-VLM pieces too, not just
+the model.
 
-### Step 2 — Ask: user-provided shortlist, or open search?
+What you need before searching:
+- **What the model should actually do** — "describe safety-vest compliance
+  in a factory frame," "answer questions about a scanned invoice,"
+  "summarize a 30-second clip," that kind of specificity.
+- **Input modality** — a single image, several images per request, or video
+  (and if video, whether it's a live stream with sampled frames or short
+  clips).
+- **Output shape** — free text, structured JSON for downstream code,
+  bounding boxes, or a fixed label set.
+- **Target device tier** — Core Ultra NPU-only (smallest budget, lowest
+  power), Core Ultra iGPU (more room), or a discrete Arc GPU (A-/B-Series or
+  Arc Pro, dedicated VRAM, the largest budget), or "whichever fits best." If
+  nobody knows, assume a hybrid Core Ultra Series 2/3 system with 16–32 GB
+  RAM and say so in the final answer.
+- **Where the compute actually sits relative to the camera** — is the Intel
+  device physically on the sensor (power, weight, thermal, and connectivity
+  all tight — think handheld, vehicle, robot, or drone), or a nearby gateway
+  with a lot more headroom? This decides which end of the device budget
+  above is realistic, and whether the link to the sensor is itself a
+  bottleneck.
+- **Data sensitivity** — does the footage show identifiable people,
+  vehicles, plates, or anything else personal, or monitor a public or
+  private space? Treat this as surveillance-adjacent for the license check
+  (`references/license-taxonomy.md`) regardless of how the user answers the
+  deployment question below. Infer it from the task itself and confirm —
+  people often don't think to flag their own project as "surveillance."
+- **Does the output feed a consequential decision?** Employment, access,
+  legal, financial, anything law-enforcement-adjacent, where a real person's
+  stakes are on the line. If so, this needs its own callout: name the risk
+  categories that actually apply (biometric handling if identity matching is
+  involved, recording consent if audio's involved, human-oversight
+  expectations under something like the EU AI Act), and make sure a
+  human-in-the-loop recommendation makes it into Step 6.
+- **Alert semantics**, if the task involves flagging anything unusual: is
+  "unexpected" a fixed list of conditions ("wrong-way driving," say), or
+  truly open-ended ("anything weird")? Open-ended alerting is a known weak
+  spot for off-the-shelf VLMs (see Edge cases), so say that plainly rather
+  than implying the right model choice fixes it. If it's a fixed list, get
+  the actual list before you go searching — both prompt design and any
+  accuracy check depend on knowing the real trigger conditions.
 
-Before searching anything, ask the user explicitly (one question, two
-options):
+Good to have, but don't block on them:
+- An accuracy bar, if there is one — a specific benchmark number, or "best
+  effort within the constraints."
+- A latency or throughput target.
+- Offline, commercial, or data-residency constraints — these affect the
+  license question.
+- Languages needed beyond English.
+- A size ceiling, or whether quantization (INT4/INT8) is on the table.
 
-- **"I have a shortlist"** — the user already has specific candidate model(s)
-  in mind and wants them evaluated against the 4 vectors.
-- **"Search broadly"** — the user wants the hub searched for candidates, not
-  limited to any particular model family.
+### Step 2 — Shortlist or open search?
 
-If the user is unsure, default to **open search** and say so (it's this
-skill's core job), but mention the user-provided path is faster/cheaper if
-they already have names in mind. Record the choice and proceed to the
-matching branch:
+Ask directly, before doing any searching:
 
-- Choice = shortlist → go to **Step 3 (Branch A)**.
-- Choice = open search → go to **Step 4 (Branch B)**.
+- "I already have candidates in mind" — the user wants specific models
+  evaluated against the four vectors below.
+- "Search broadly" — no particular family in mind, look across the Hub.
 
-### Step 3 — Branch A: evaluate a user-provided shortlist
+If the user isn't sure, default to open search (that's the core of what
+this skill does) but mention that naming candidates up front is faster if
+they already have something in mind. Whichever they pick:
 
-1. Get the user's exact candidate list. If they give informal names ("the
-   Qwen vision model"), resolve each to its precise Hub repo ID
-   (`org/model-name`) before proceeding, and tell the user which exact
-   checkpoint you resolved it to. When resolving an informal family name,
-   check the family's Hub org page (sorted by most-recently-created/updated)
-   for its newest shipped generation/release rather than defaulting to
-   whichever checkpoint is most familiar from training data — families ship
-   new generations every few months, so the generation number or name you
-   recall is never a safe assumption of currency, and neither is any specific
-   generation named anywhere in this skill's own instructions or reference
-   files (those are dated snapshots, not a currency claim). If the user named
-   an older generation explicitly, honor their choice but mention that a newer
-   generation exists as an option. If a named model can't be found on the Hub,
-   say so rather than silently dropping it.
-2. **Skip discovery** — do not browse the Hub or the leaderboard for *new*
-   candidates; the scope is exactly the models the user named (plus, if
-   useful, immediate sibling sizes of the same family if the user seems open
-   to that — confirm before adding any model they didn't name).
-3. Apply the same gates and review as the open-search branch, just scoped to
-   this list: compute-fit tiering (**Validated** — on the
-   [OpenVINO supported-models page](https://docs.openvino.ai/nightly/documentation/compatibility-and-support/supported-models.html);
-   **Plausible** — architecture resembles a listed one;
-   **Unknown** — novel/unrecognized architecture, flag as needing an export
-   feasibility probe) and license bucketing (`references/license-taxonomy.md`
-   — for an unrecognized, `other`, or missing license tag, resolve it against
-   the actual license text before excluding the candidate; only exclude if the
-   text can't be found/verified or conflicts with the user's deployment, never
-   on the tag alone and never by assuming permissive). Then do the full model-card
-   review in Step 5 for each one.
-4. If the Open VLM Leaderboard happens to have an entry for a named model,
-   use it (third-party accuracy signal); otherwise use the model's own
-   self-reported numbers, clearly labeled as self-reported.
-5. If none of the user's candidates pass the license/compute-fit gates, say so
-   explicitly — do not silently recommend the least-bad disqualified option —
-   and offer to switch to Branch B (open search) for an alternative.
-6. Continue to **Step 6** (score/rank), scoped to just this list.
+- Shortlist → Step 3 (Branch A).
+- Open search → Step 4 (Branch B).
 
-### Step 4 — Branch B: open search of the hub
+### Step 3 — Branch A: evaluating a shortlist the user already has
 
-1. **Broad programmatic discovery (the actual top-of-funnel):** query the Hub
-   filtered on `pipeline_tag=image-text-to-text`, sorted by
-   trending/downloads/most-recently-created (recency matters so new releases
-   aren't missed), and cross-check the
-   [Open VLM Leaderboard](https://huggingface.co/spaces/opencompass/open_vlm_leaderboard)
-   (filterable by size and license) for benchmark-ranked candidates. Use
-   `references/candidate-vlm-families.md` only as an accelerant/cross-check —
-   not the limiting set; a new or niche model surfaced by the live query is
-   equally eligible for the shortlist. State to the user that the Hub's own
-   search matches mostly on model id/tags, not a deep semantic scan of every
-   README — so "open" means a broadened but still bounded top-of-funnel
-   (e.g., top 50–100 by trending/downloads/recency under the right tag, plus
-   leaderboard entries), not an exhaustive scan of the entire hub. Do not let
-   a family's most-famous/most-memorized checkpoint stand in for its current
-   lineup — for every family that surfaces, check that family's own Hub org
-   page or release notes for whatever generation is newest *right now*, and
-   shortlist that one by default. Never substitute a specific generation name
-   recalled from training data, or named as an example anywhere in this
-   skill's instructions or reference files, for that live check — those names
-   are illustrations of a naming pattern (e.g., a family may version its
-   releases as `<Family><N>` or `<Family> <major>.<minor>`), not a claim about
-   which one currently ships.
-2. **Cheap metadata triage (do this before any deep review):** for every
-   discovered candidate, apply two checks:
-   - **License bucket** (`references/license-taxonomy.md`) — bucket a clearly
-     tagged permissive license (e.g. Apache-2.0, MIT, BSD) directly from the
-     tag. For an unrecognized, `other`, or missing license tag, do **not**
-     exclude on the tag alone: immediately follow `license_link`/`license_name`
-     to the actual license text (a quick resolution, not the full Step 5
-     model-card review) and bucket it per `license-taxonomy.md`. Only exclude
-     a candidate at this stage if the actual text can't be found/verified, or
-     its terms conflict with the user's stated deployment constraints (e.g., a
-     non-commercial clause against a commercial deployment) — never exclude
-     solely because the Hub tag itself was ambiguous.
-   - **Compute-fit tier** — **Validated** (architecture explicitly on the
-     [OpenVINO supported-models page](https://docs.openvino.ai/nightly/documentation/compatibility-and-support/supported-models.html)
-     — fetch this exact URL, don't rely on a remembered support list),
-     **Plausible** (architecture class
-     resembles a listed one, e.g. a fine-tune of an already-supported base),
-     or **Unknown** (novel architecture).
-   Cut the list to roughly 8–10 candidates that pass the license gate
-   (verified usable or usable-with-conditions for this deployment, per the
-   actual text) and are Validated or Plausible tier. Keep an Unknown-tier
-   candidate only if nothing else qualifies, and flag it explicitly as a
+1. Get the exact list. If someone names a family informally ("the latest
+   vision model from <vendor>"), resolve it to a precise Hub repo id by
+   checking that family's org page sorted by recency — per the Currency
+   rule, never from memory or from an example used in this skill's text —
+   and tell the user exactly which checkpoint you landed on. If they named
+   an older generation on purpose, go with it, but mention a newer one
+   exists if you find one. If a named model doesn't turn up on the Hub, say
+   so rather than quietly dropping it.
+2. Don't go looking for new candidates here — the point of a shortlist is
+   that the scope is exactly what the user named, plus maybe sibling sizes
+   of the same family if they seem open to it (check first).
+3. Apply the same compute-fit tiers and license buckets used in Branch B
+   (Step 4.2), just scoped to this list, then run the full model-card
+   review from Step 5 on each one.
+4. Use the Open VLM Leaderboard entry if one exists for a named model;
+   otherwise fall back to the model's own self-reported numbers, clearly
+   labeled as such.
+5. If none of the candidates clear the license or compute-fit gates, say
+   that plainly rather than quietly recommending the least-bad option, and
+   offer to switch to an open search instead.
+6. Move to Step 6 with just this list.
+
+### Step 4 — Branch B: searching the Hub
+
+1. **Cast a wide net first.** Query the Hub filtered on
+   `pipeline_tag=image-text-to-text` (also `any-to-any`, or whatever the
+   right omni/audio tag is, if Step 1 turned up an audio requirement),
+   sorted by trending, downloads, or recency, and cross-check the
+   [Open VLM Leaderboard](https://huggingface.co/spaces/opencompass/open_vlm_leaderboard).
+   Treat `references/candidate-vlm-families.md` as a head start, not the
+   limiting set — a new or obscure model the live search turns up is just
+   as eligible. The Hub's own search mostly matches on model id and tags
+   rather than scanning every README, so "open" here means a bounded
+   top-of-funnel (the top 50–100 under the right tag, plus leaderboard
+   entries), not an exhaustive sweep of the whole Hub. For every family that
+   comes up, check its actual current generation live — don't let whichever
+   checkpoint you happen to remember best stand in for the current lineup.
+   It's also worth explicitly searching for a domain specialist if Step 1's
+   decomposition points at a known vertical — driving, medical imaging,
+   document/OCR, retail, industrial inspection, agriculture, that sort of
+   thing. A specialist can genuinely outperform a generalist on the actual
+   judgment the task needs, even if under the hood it's a fine-tune of a
+   familiar base model, and it's easy to miss this if you only search the
+   usual general-purpose families.
+2. **Do a cheap first pass before any deep review.** For each candidate:
+   - License: bucket a clearly-tagged permissive license (Apache-2.0, MIT,
+     BSD) straight from the tag. If the tag is `other` or missing, follow
+     `license_link`/`license_name` to the actual text — this is a quick
+     check, not the full Step 5 review — and bucket it per
+     `references/license-taxonomy.md`. Don't exclude a candidate just
+     because the tag looked ambiguous; only exclude once the text itself
+     can't be found or conflicts with the deployment.
+   - Compute fit: **Validated** if the architecture is explicitly on the
+     OpenVINO supported-models page (fetch the real URL, don't go off
+     memory), **Plausible** if the architecture resembles something already
+     validated (a fine-tune of a supported base, say), or **Unknown** for
+     anything genuinely novel.
+   Narrow the list down to roughly 8–10 candidates that clear the license
+   gate and land in Validated or Plausible tier. Only keep an Unknown-tier
+   candidate if nothing else qualifies, and say explicitly that it's a
    stretch option.
-3. **Feasibility probe for Plausible/Unknown survivors:** for any
-   Plausible/Unknown-tier candidate that still scores well after review,
-   recommend actually attempting
+3. **Run a feasibility probe on anything Plausible or Unknown that still
+   looks promising.** Actually try
    `optimum-cli export openvino --model <id> --weight-format int4 <dir>`
-   (or checking the model's Hub discussions for an existing community export)
-   before finalizing it as a recommendation — don't resolve compute fit from
-   metadata inference alone for these tiers. Do **not** add `--trust-remote-code`
-   to this probe by default; if the export fails because the architecture
-   needs custom code, follow "Handling a model that requires custom code"
-   below before retrying with it.
-4. **Accuracy signal with graceful fallback:** prefer leaderboard numbers
-   (third-party verified). If a candidate has no leaderboard entry, fall back
-   to self-reported model-card numbers (label as self-reported, lower
-   confidence) or, failing that, community adoption (downloads/likes/recency)
-   as a weak usability proxy — never silently present these as equivalent to
-   a verified benchmark score. **Cross-generation proxy rule:** always
-   recommend whichever generation you verified is newest at the needed size
-   for actual deployment; if that exact checkpoint has no published
-   leaderboard/model-card benchmark numbers yet, you may cite the equivalent
-   size from the immediately preceding generation of the same family (i.e.,
-   the newest generation that *does* have published numbers) as a stand-in
-   accuracy signal — e.g., "no Video-MME number published yet for the
-   newest-generation 2B checkpoint; using the prior generation's 2B number as
-   a same-size-class proxy" — but always name the exact two checkpoints you
-   compared, label the substitution explicitly as a cross-generation proxy,
-   and never present an older generation's measured number as if it were
-   measured on the newer checkpoint.
-5. **Verification rigor for unfamiliar models:** every factual claim about a
-   candidate that isn't a well-known, widely-documented model (size, license,
-   capability, OpenVINO compatibility) must come from a freshly fetched source
-   in this conversation, not recalled from training data — treat this as
-   mandatory per field, not a spot-check, since there's no familiarity safety
-   net for long-tail models. This exemption never covers *which generation is
-   current* — familiarity from training data (and from this skill's own
-   examples and reference files) skews toward whichever version was
-   best-documented or most recently written about at the time, which is
-   reliably an older generation by the time of use. Always confirm the newest
-   shipped generation of a well-known family from a freshly fetched Hub/org
-   page before finalizing a recommendation, even if an older generation's
-   details are well remembered and even if a specific generation is named as
-   an example in this skill's own instructions.
-6. Continue to **Step 5** (model-card review) on the triaged ~8–10, then
-   **Step 6** (score/rank).
+   (or check the model's Hub discussions for an existing community export)
+   before recommending it — don't infer compute fit from metadata alone at
+   these tiers. Leave `--trust-remote-code` off by default; if the export
+   fails because the architecture needs custom code, see
+   `references/model-handling-procedures.md` before trying again with it.
+4. **Accuracy, with a sensible fallback chain.** Leaderboard numbers
+   (third-party verified) come first — for video tasks that means a
+   video-specific leaderboard, not just the general Open VLM Leaderboard
+   (more on this in Step 5). If there's no leaderboard entry, fall back to
+   self-reported model-card numbers, labeled as such, or failing that,
+   adoption signals like downloads and recency as a weak proxy. Don't
+   present any of these as equivalent to a verified score. One wrinkle worth
+   naming explicitly: always recommend the newest generation you've
+   verified live at the size you need, and if that exact checkpoint has no
+   published numbers yet, you can cite the same size from whichever
+   generation *does* have numbers — just name both checkpoints and label it
+   a cross-generation proxy, rather than quoting an older model's number as
+   if it belonged to the new one.
+5. **Treat long-tail models with extra care.** Anything about an unfamiliar
+   candidate — size, license, capability claims, OpenVINO compatibility —
+   should come from a source you actually fetched this conversation, not
+   recalled from training. This is really the same Currency rule applied
+   beyond just the generation number.
+6. Move the triaged ~8–10 into Step 5, then Step 6.
 
-### Step 5 — Review each candidate's model card
 
-For each shortlisted candidate (Branch A's list, or Branch B's triaged ~8–10),
-open its Hub model card and extract:
+### Step 5 — Reading each candidate's model card
 
-- **Task relevance**: intended-use section, capability tags (grounding, OCR,
-  chart/doc, video) — does it explicitly claim the capability the task needs?
-- **Accuracy**: benchmark numbers relevant to the task. Prefer third-party
-  leaderboard numbers (Open VLM Leaderboard) over self-reported model-card
-  numbers when both exist, since self-reported numbers can be cherry-picked.
-  Match the benchmark to the task (e.g., OCRBench/DocVQA for documents,
-  ChartQA for charts, MMMU/MMBench for general reasoning, MVBench/Video-MME
-  for video).
-- **Compute fit**: parameter count, available precisions (fp16/bf16, and
-  critically int8/int4 or an existing OpenVINO IR / GGUF release), max image
-  resolution or tiling behavior, video frame-count support. Cross-check
-  against `references/intel-core-ultra-compute-envelope.md`, which covers both
-  Core Ultra NPU/iGPU tiers and discrete Arc GPU tiers.
-- **License**: the actual license terms, not just the short tag — follow
-  `license_link`/`license_name` if the tag is `other`, and check for
-  acceptable-use-policy riders even on named licenses (Gemma, Qwen large
-  variants, MiniCPM). Use `references/license-taxonomy.md` to classify as
-  usable / usable-with-conditions / not usable for the stated deployment.
-  If the repo itself is gated (an access-request wall instead of, or in
-  addition to, a license tag), follow "Handling a gated candidate" below
-  before you can read the full card or any files.
-- **Maintenance signal**: last update date and download/like counts, as a weak
-  proxy for community support and longevity.
+For every shortlisted candidate (Branch A's list, or Branch B's triaged
+set), open the Hub card and pull out:
 
-### Handling a gated candidate (access-request wall)
+- **Task relevance.** Does the intended-use section and the capability tags
+  actually claim what this task needs? For a specialist model found via
+  Step 4's vertical search, go one step further than the label: check
+  whether its training and benchmark scenario — camera angle, sensor type,
+  environment — actually matches the user's deployment. A model can say
+  "driving" on paper while its real training data is forward-facing dashcam
+  footage, which is a different problem from, say, an aerial drone looking
+  down at an intersection, and the capability label alone won't tell you
+  that.
+- **Accuracy.** Third-party leaderboard numbers beat self-reported ones,
+  since the latter can be cherry-picked. Match the benchmark to the task —
+  OCRBench or DocVQA for documents, ChartQA for charts, MMMU/MMBench for
+  general reasoning, MVBench or Video-MME for video. For video tasks
+  specifically, the general Open VLM Leaderboard is often thin on video
+  coverage, so check a video-specific leaderboard (Video-MME, MVBench,
+  TempCompass, LongVideoBench — a few examples, not an exhaustive list;
+  `references/candidate-vlm-families.md` has notes on how to actually fetch
+  these) before falling back to a weaker signal.
+- **Compute fit.** Parameter count, available precisions (fp16/bf16, and
+  critically int8/int4 or an existing OpenVINO IR or GGUF release), max
+  image resolution or tiling behavior, and video frame-count support. Check
+  this against `references/intel-core-ultra-compute-envelope.md`, which
+  covers both Core Ultra's NPU/iGPU tiers and the discrete Arc tiers.
+- **License.** Read the actual terms, not just the short tag — follow
+  `license_link`/`license_name` if it says `other`, and watch for
+  acceptable-use riders even on licenses that sound permissive (Gemma,
+  MiniCPM, and some larger Qwen variants have all carried one at different
+  points). Use `references/license-taxonomy.md` to sort it into usable,
+  usable-with-conditions, or not usable. If the repo is gated, check
+  `references/model-handling-procedures.md` before you can even read the
+  full card.
+- **Maintenance.** Last update date and download/like counts — a weak but
+  useful proxy for how alive the project is.
 
-Some Hub models (e.g., several MiniCPM-V and Llama-derived VLM checkpoints) sit
-behind a gate: the repo page shows an access-request wall, and downloads/API
-calls return 401/403 until the user's own Hugging Face account has accepted the
-terms. The agent can read the public parts of the page (license summary,
-capability description) but **cannot accept the gate on the user's behalf** —
-only the user's own account can agree to it. A Hugging Face access token is a
-secret: never ask for its value in a chat question, and never type or relay one
-into a terminal login prompt yourself.
+### Two things that come up sometimes — read the reference before you hit them
 
-1. Tell the user the candidate is gated, summarize what the gate actually asks
-   for from the model page (e.g., contact-info sharing, an academic-use
-   affirmation, a commercial-registration step), and link to the model page so
-   they can read the real terms themselves.
-2. Ask a plain yes/no question — never one requesting a secret value — about
-   whether they already have access to this model on their Hugging Face
-   account and have an auth token available locally. Confirm *that* a token
-   exists, never *what* it is.
-3. If they haven't accepted the gate yet: give them the exact model URL and
-   ask them to log in to huggingface.co with their own account and click
-   "Agree and access repository" there. Do not attempt this for them.
-4. If they don't have a token set up: tell them to create a **Read**-scope
-   token at https://huggingface.co/settings/tokens, then either set it as the
-   `HF_TOKEN` environment variable in their own shell/profile, or run
-   `huggingface-cli login` themselves and type the token directly at that
-   prompt. If you (the agent) run `huggingface-cli login` in a shared
-   terminal and it pauses waiting for the token, stop and tell the user to
-   type it directly into that terminal — do not send it for them.
-5. Once the user confirms both steps are done, verify *presence only*, never
-   the value — e.g., check that `HF_TOKEN`/`HUGGING_FACE_HUB_TOKEN` is set, or
-   run `huggingface-cli whoami` to confirm authentication succeeded — before
-   continuing the model-card review or attempting an export for that
-   candidate.
-6. If the user declines or can't get access, drop the candidate (same handling
-   as a Bucket 3 license in `references/license-taxonomy.md`) and continue
-   with the next-best candidate instead of blocking the whole recommendation
-   on it.
+`references/model-handling-procedures.md` covers two situations in full,
+both of which can come up during Step 5 or Step 6:
+- A candidate sits behind a gate (an access-request wall). Never accept the
+  gate, or ask for a token's actual value, on the user's behalf — only
+  confirm that one exists.
+- A candidate needs `--trust-remote-code` to export. Don't turn this on by
+  default; it runs arbitrary code from the repo locally. Only add it,
+  pinned to a specific commit, once the user has explicitly said yes to
+  that exact revision.
 
-### Handling a model that requires custom code (`--trust-remote-code`)
+Follow the reference file in full when either comes up — the summary above
+isn't a substitute for it.
 
-Some Hub checkpoints ship a custom `modeling_*.py`/`configuration_*.py` file
-and only load with `trust_remote_code=True` (`optimum-cli export openvino`'s
-`--trust-remote-code` flag). That flag executes arbitrary Python from the
-selected Hub repository locally, with the user's own permissions and whatever
-credentials are available in that environment — it is a code-execution
-decision, not a compute-fit or license decision. Passing a candidate's
-license and architecture-compatibility checks **never** establishes that its
-code is safe to run, so never enable this flag by default.
+### Step 6 — Decision-support comparison, not a forced ranking
 
-1. Default to running every export or feasibility probe in this skill
-   (Step 4's feasibility probe, Step 6's recommended quantization command,
-   and the `references/intel-core-ultra-compute-envelope.md` export
-   reference) **without** `--trust-remote-code`. Try it without the flag
-   first.
-2. If the export fails specifically because the architecture needs custom
-   code (check the error output and the model card for a `trust_remote_code`
-   mention), stop and do not add the flag yourself. Tell the user: name the
-   exact repo, identify the exact revision you'd need to run (a commit SHA,
-   not a floating `main`/branch pointer that can change later), and describe
-   what the custom code file(s) do if that's visible from the repo.
-3. Only add `--trust-remote-code` after the user explicitly approves running
-   that specific pinned revision's code. Never enable it silently or because
-   it's the only way to "make the export work" — if the user doesn't approve,
-   drop the candidate (or keep it only as a Plausible/Unknown-tier option with
-   compute-fit explicitly marked unverified) and continue with the next-best
-   candidate instead of blocking the whole recommendation on it.
-4. When the user does approve, pin the revision in the actual command (e.g.
-   `--model <hf-model-id>@<commit-sha>`) rather than the bare repo id, so a
-   later, unreviewed commit to the same repo can't silently change what code
-   executes on a subsequent run.
+Compare the shortlist across the four vectors — task relevance, accuracy,
+compute fit, license. Show each candidate's compute-fit tier
+(Validated/Plausible/Unknown) and how confident the accuracy number is
+(leaderboard-verified, self-reported, or adoption proxy), so nobody mistakes
+numbers of very different reliability for equally solid evidence.
 
-### Step 6 — Score, rank, and recommend
+Resist collapsing this into one ranked list with a single winner. For every
+candidate that clears the license and compute-fit gates, write real pros and
+cons specific to this user's task and constraints, not generic strengths.
+Ending up with 2–4 genuinely viable options is normal, often better than one
+pick, since the user is in a better position than you are to weigh "a bit
+slower but a simpler license" against "faster but needs legal sign-off." If
+a particular option clearly fits a stated priority best, say so as a
+conditional — "if license simplicity matters most, it's X" — never as an
+unqualified "best." And if one candidate really does beat everything else on
+every vector, say that too, but let it be something you observed, not
+something you assumed going in.
 
-Build a comparison table across the 4 vectors (task relevance, accuracy,
-compute fit, license) for the shortlist (Branch A: the user's provided list;
-Branch B: the triaged ~8–10). For a Branch B table, also show each
-candidate's compute-fit tier (Validated/Plausible/Unknown) and the accuracy
-source confidence (leaderboard-verified / self-reported / adoption-proxy) so
-the user isn't comparing numbers of different trustworthiness as if
-equivalent. Pick one **primary recommendation** and one **fallback**, and
-state the reasoning — which vector decided it, and what the user would need
-to accept to pick a non-recommended alternative (e.g., "Model X scores higher
-on OCRBench but is gated under a non-commercial license and is disqualified
-for your public deployment").
+If Step 1 flagged a consequential-decision context, add auditability as its
+own vector in the comparison: a pipeline with separate, inspectable steps is
+usually easier to defend in a review or dispute than one opaque end-to-end
+model, even if the opaque model scores better everywhere else. Call that
+trade-off out by name.
 
-Include deployment notes with the recommendation:
-- Target device placement (Core Ultra NPU vs. iGPU vs. a discrete Arc GPU)
-  and why.
-- Expected quantization path, e.g.:
+For every viable option, include:
+- Where it should run and why, based on Step 1's answer about compute
+  placement.
+- The expected export path, e.g.:
   ```bash
   optimum-cli export openvino --model <hf-model-id> --weight-format int4 <output-dir>
   ```
-  Do not include `--trust-remote-code` in this default command. If the
-  architecture actually requires it, say so explicitly and follow "Handling a
-  model that requires custom code" below instead of silently adding the flag.
-- Any export caveats noted on the OpenVINO supported-models page for that
-  architecture (e.g., required `transformers` version pins, extra packages).
+  Leave `--trust-remote-code` out of this by default; if the architecture
+  genuinely needs it, say so and point to
+  `references/model-handling-procedures.md` instead of quietly adding the
+  flag.
+- Any export caveats the OpenVINO supported-models page notes for that
+  architecture — a required `transformers` pin, an extra package, that kind
+  of thing.
 
-### Step 7 — Present results
+### Step 7 — Present it
 
-Show the comparison table and recommendation to the user in the response —
-this is the primary deliverable. State which approach was used (user-provided
-shortlist vs. open search) so the user knows the scope of what was and wasn't
-searched. Only write the analysis to a file if the user asks for it (e.g.,
-"save this analysis"); don't create files unprompted.
+The comparison and the pros/cons for each viable option are the actual
+deliverable here, not a one-line verdict. Say upfront whether this came from
+a user-provided shortlist or an open search, so the user knows what was and
+wasn't covered. Only write the analysis to a file if asked — don't create
+one unprompted.
+
+### Before you hand this over, check yourself
+
+A model running this skill can usually reason its way to a sensible pipeline
+shape on its own. What it can't do from memory alone is guarantee that a
+checkpoint it names is still the current generation, still carries the
+license it remembers, or genuinely has the OpenVINO support it's assuming —
+that always takes the live checks described above, no matter how capable
+the model is. This checklist exists so that guarantee holds even when a
+smaller or faster model is running the skill and might not carry every
+earlier instruction all the way through a long procedure. Go through it
+before answering; if something's missing, go back and fix it rather than
+shipping an incomplete answer.
+
+- [ ] Said what the decomposition found — pipeline or single model.
+- [ ] Covered every required Step 1 item: compute placement, data
+      sensitivity, the consequential-decision check, alert semantics where
+      relevant.
+- [ ] Every candidate has a stated compute-fit tier and how it was
+      determined.
+- [ ] Every candidate's license came from the actual text, not just the
+      tag, and is bucketed per `references/license-taxonomy.md`.
+- [ ] For video tasks: checked a video-specific leaderboard before falling
+      back to a weaker accuracy signal.
+- [ ] Ran the bias check from the Notes below — is the shortlist skewed
+      toward one family, and if so, is that because it actually scored
+      best?
+- [ ] The answer is a set of options with trade-offs, not a forced ranking,
+      unless one candidate genuinely dominated everything (and that's
+      stated as an observation, not an assumption).
+- [ ] If this is a consequential-decision context: named the risk
+      categories and included a human-in-the-loop recommendation.
+- [ ] Included deployment notes — export command, device placement — for
+      every viable option, not just the top one.
 
 ## Examples
 
-### Example: industrial defect description on an NPU-only edge box
+### Industrial defect description on an NPU-only edge box
 
-**Input:** "I need a model that looks at a camera frame from a conveyor belt
-and describes any visible defects in a short sentence, running on an NPU-only
-Core Ultra box with no internet access at runtime."
+**Input:** "...describes visible defects in a short sentence, running on an
+NPU-only Core Ultra box with no internet access at runtime."
 
-**Expected output:** After confirming Step 2's choice is open search, a table
-comparing 3–5 candidates drawn from each matched family's *current*
-generation (verified live, not assumed) at the ~2B size scored on
-defect-description relevance (general captioning/VQA, not a specialized
-defect benchmark — flag this gap honestly), accuracy proxies from
-MMBench/MMMU, NPU-fit at INT4, and license. If a current-generation checkpoint
-has no published benchmark numbers yet, cite the same-size checkpoint from the
-newest generation that *does* have published numbers (naming both checkpoints
-explicitly) as a labeled cross-generation proxy rather than skipping the
-metric. One primary recommendation with the `optimum-cli` export command, and
-a note that offline operation requires the model and tokenizer to be
-pre-downloaded since the NPU box has no runtime internet access.
+**What a good answer looks like:** Open search → 3–5 current-generation ~2B
+candidates, each with pros/cons on how relevant they are to defect
+description (be upfront that this is general captioning/VQA, not a
+dedicated defect benchmark), accuracy proxies from MMBench/MMMU, NPU fit at
+INT4, and license — using a clearly labeled cross-generation proxy if the
+current generation's numbers aren't published yet. 2–3 options with export
+commands, not a single forced pick, and a note that offline operation means
+the model has to be pre-downloaded since there's no runtime internet access.
 
-### Example: single-model check (user-provided shortlist of one)
+### Checking a single named model
 
-**Input:** "Will `Qwen/Qwen2.5-VL-7B-Instruct` run on my Core Ultra 7 laptop's
+**Input:** "Will `<org>/<Model>-7B-Instruct` run on my Core Ultra 7 laptop's
 iGPU for a document-QA chatbot?"
 
-**Expected output:** Treat this as Branch A with a one-item list — skip Step 4
-(open search); run Step 3 then Steps 5–6 against just this model — confirm
-it's on the OpenVINO supported-models list, check its license (verify it's the
-Apache-2.0-licensed size, since some Qwen variants differ by size), confirm 7B
-at INT4 fits a typical Core Ultra iGPU memory budget, and report fit/no-fit
-with reasoning and the export command. Also check the Qwen Hub org page for
-whether a newer generation's 7B-class checkpoint has since shipped and would
-be a straightforward upgrade — the user named a specific generation but
-didn't rule out a newer one, so surface it as an option (naming the exact
-newer checkpoint found) rather than silently assuming the named generation is
-still current.
+**What a good answer looks like:** Branch A, one item, skip Step 4
+entirely. Confirm OpenVINO support, the exact license for this specific size
+and variant, and whether INT4 fits a typical iGPU budget. Report fit or
+no-fit with reasoning and the export command, and check the family's Hub
+page for whether a newer generation exists worth surfacing as an
+alternative.
 
-## Edge Cases
+## Edge cases
 
-- **No candidate satisfies every constraint:** relax the compute tier first
-  (NPU → iGPU → discrete Arc, in order of what hardware the user actually has
-  available) before relaxing accuracy or license; present the trade-off
-  explicitly rather than silently picking a worse-fit model.
-- **Task doesn't actually need a VLM** (e.g., pure object counting/classification
-  with no natural-language output): say so and recommend a lighter
-  detector/classifier (or detector + small captioner) instead of forcing a VLM.
-- **Model is gated or license-ambiguous:** do not recommend it as primary for a
-  public/commercial deployment without flagging the restriction and asking the
-  user to confirm it's acceptable for their use case. If it's gated behind an
-  access-request wall, follow "Handling a gated candidate" in Step 5 — get the
-  user's confirmation of access/token presence, never the token value itself.
-- **User already has a specific model in mind but it's not on the OpenVINO
-  supported-models list:** say this explicitly — it's not disqualifying, but
-  treat it as unvalidated/engineering-risk (*Unknown* or *Plausible* compute-fit
-  tier) and recommend a validated fallback alongside it.
-- **User's provided shortlist (Branch A) all fail gating:** don't silently
-  pick the least-bad disqualified option — say none pass and offer to switch
-  to Branch B (open search) for an alternative.
-- **User is unsure whether to provide a list or search broadly:** default to
-  Branch B (open search) and say why; let them redirect to Branch A if they
-  think of specific candidates mid-conversation.
-- **Task requires a capability no public VLM reliably has** (e.g., precise
-  pixel-level segmentation): say so rather than overstating a VLM's fit, and
-  suggest a hybrid pipeline (specialist CV model + VLM for the language part).
-- **Newest generation in a matched family lacks published benchmark/compute-fit
-  data:** don't discard it or silently fall back to recommending the older
-  generation instead — recommend the verified-newest checkpoint for actual
-  deployment, cite the nearest-older same-size sibling's numbers (naming both
-  checkpoints explicitly) as an explicitly labeled cross-generation proxy, and
-  recommend an actual eval pass on the user's data (or an `optimum-cli` export
-  feasibility probe, if compute-fit itself is unconfirmed) before fully
-  committing to the proxy numbers.
+- **Nothing satisfies every constraint:** relax the compute tier first (NPU
+  → iGPU → Arc) before touching accuracy or license, and say plainly what
+  you traded off.
+- **The task doesn't actually need a VLM** (pure counting or
+  classification, no language output): say so, and point to a lighter
+  detector or classifier instead.
+- **A candidate is gated or its license is ambiguous:** don't make it the
+  primary recommendation for public or commercial use without flagging the
+  issue; see `references/model-handling-procedures.md` if it's gated.
+- **A named model isn't on the OpenVINO-validated list:** not a dealbreaker
+  on its own — treat it as Unknown or Plausible tier and offer a validated
+  fallback alongside it.
+- **Every candidate on a user-provided shortlist fails gating:** say so, and
+  offer an open search instead of quietly picking the least-bad option.
+- **The user isn't sure whether to give a shortlist or let you search:**
+  default to an open search and explain why.
+- **The task needs something no public VLM reliably does** (pixel-level
+  segmentation, for instance): say so, and suggest pairing a specialist CV
+  model with a VLM for the language part.
+- **Open-ended anomaly or novelty alerting:** this isn't a benchmarked
+  capability. Suggest reframing it as a closed, enumerable set of
+  conditions, and note that trusting it in practice needs validation on the
+  user's own footage plus supporting logic — windowing, de-duplication,
+  human review — well beyond just picking the right model.
+- **A sensor-mounted or mobile platform** (drone, vehicle, robot, wearable):
+  confirm compute placement from Step 1 before sizing anything — a
+  camera-side embedded system has a much tighter power and thermal budget
+  than a nearby gateway watching the same feed.
+- **The newest generation of a family has no published benchmark or
+  compute-fit data yet:** don't quietly fall back to an older generation
+  instead. Recommend the verified-newest checkpoint, cite an older
+  same-size sibling's numbers as a clearly labeled proxy, and suggest an
+  actual eval pass or export probe before leaning on the proxy numbers.
 
 ## Notes
 
-- Benchmarks and leaderboard rankings shift frequently; always state the date
-  of any benchmark numbers cited and note that production accuracy should be
-  validated on the user's own data before deployment.
-- Model families release new generations every few months, often faster than
-  any document (including this skill and its reference files) can be kept
-  current. Never let training-data familiarity with an older, well-documented
-  checkpoint — or a specific generation named as an example anywhere in this
-  skill's own instructions or reference files — stand in for checking whether
-  a newer generation of that family exists. Always confirm the current lineup
-  live (the family's Hub org page or release notes, sorted by recency) before
-  finalizing a shortlist, and default to the newest generation unless the user
-  specifically asked for an older one. Use an older generation's published
-  numbers only as an explicitly labeled proxy when the current generation's
-  equivalent size has no benchmark data yet — never as the primary
-  recommendation when a newer same-size checkpoint exists and passes the same
-  gates.
-- `references/intel-core-ultra-compute-envelope.md` (Core Ultra NPU/iGPU *and*
-  discrete Arc GPU tiers), `references/candidate-vlm-families.md`,
-  and `references/license-taxonomy.md` are dated snapshots meant to seed the
-  search, not replace live verification.
+- Benchmarks and leaderboard standings move fast. Always date any number
+  you cite, and remind the user that production accuracy should be checked
+  against their own data before they deploy.
+- If something in this conversation was already established earlier — a
+  generation, a license, a benchmark number — and real time has passed
+  since (a new day, or the user coming back after a gap), treat it as due
+  for a quick re-check rather than reusing it as-is.
+- The three reference tables under `references/` are dated snapshots meant
+  to jump-start the search, not a replacement for the Currency rule's live
+  verification.
+- Any family or model name used as an example anywhere in this skill's
+  text, including the order families appear in reference tables, carries no
+  ranking signal. Judge every family purely on how it scores against the
+  four vectors for this particular task, and before presenting a shortlist,
+  take a second to check whether it's unintentionally skewed toward one
+  family — if it is, make sure that's because it genuinely scored best, not
+  just because it's the name you happened to think of first.

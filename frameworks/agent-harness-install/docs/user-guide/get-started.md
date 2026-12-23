@@ -150,6 +150,28 @@ Options: `--non-interactive`, `--skip-gpu-check`, `--harness <name>`,
 `--model-precision <int4|int8|fp16|fp32>`, `--model-device <device>`; run
 `./install.sh --help` for the full list of options and environment variables.
 
+### Reinstalling
+
+Running `./install.sh` again skips work that is already done:
+
+- **Agents:** OpenClaw, Deep Agents Code (dcode) and Hermes are not
+  reinstalled when the pinned version is already present.
+- **Inference services:** OVMS and the Inference Router are kept when the
+  container is running and its configuration (image, ports, GPU/proxy
+  settings, model files) is unchanged. The Router is also recreated when OVMS
+  is recreated or its health check fails.
+- **Changes:** a different model, port, image or exported model file recreates
+  only the affected container. With `--model`, OVMS is started once rather
+  than twice.
+
+To bypass these checks for Hermes, dcode and the inference containers, set
+`HARNESS_FORCE_REINSTALL=1` (OpenClaw is only reinstalled when its version is
+below the pin):
+
+```bash
+HARNESS_FORCE_REINSTALL=1 ./install.sh --harness hermes --model <org/name>
+```
+
 ### Tool calls
 
 Agents that call tools need OVMS to parse the model's tool-call output into
@@ -179,7 +201,7 @@ harness, and shows their state:
 ```
 
 | Verb | Arguments | What it controls |
-|---|---|---|
+| --- | --- | --- |
 | `enable` | `--backend`, `--endpoint`, `--content` | How telemetry is collected (`--content`), and where it is stored or visualized (`--backend`, `--endpoint`) |
 | `disable` | `--clean`, `--keep-jaeger` | Stops collection. `--clean` also deletes the collected data; `--keep-jaeger` leaves the managed Jaeger and its traces running |
 | `show` | None | A CLI summary of what was collected, and the Jaeger UI address when Jaeger is the backend (Jaeger is the full trace view) |
@@ -239,7 +261,7 @@ harness, and shows their state:
 installed). Each agent keeps its own exporter; the installer only configures it.
 
 | Agent | Exporter | What `enable` changes | Local store (`--backend sqlite`) |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Hermes | `hermes-otel` plugin | Installs and enables the plugin, writes `$HERMES_HOME/hermes_otel.yaml` | `$HERMES_HOME/hermes_otel_live.db`, written by the plugin |
 | OpenClaw | `@openclaw/diagnostics-otel` plugin | Installs (or re-enables) the plugin at the installed OpenClaw's version and merges `diagnostics` into the OpenClaw config | `$OPENCLAW_STATE_DIR/openclaw_otel_live.db` (default `~/.openclaw`), written by the OTLP receiver |
 
@@ -260,7 +282,7 @@ installed). Each agent keeps its own exporter; the installer only configures it.
 - **One exporter at a time:** the installer records which agent owns the
   exporter. `enable` for another agent is refused until `disable`, and `show`
   and `disable` act on the recorded agent whichever one is selected.
-- **`--backend sqlite` for OpenClaw:** OpenClaw exports
+- **`--backend sqlite` for OpenClaw (and Hermes in OpenShell):** the agents export
   OTLP, so the installer starts a small loopback-only receiver
   (`scripts/lib/metrics-otlp-receiver.py`, Python 3.8+, standard library only)
   on `127.0.0.1:4319` (`HARNESS_OTLP_RECEIVER_PORT`) that writes the same
@@ -272,6 +294,16 @@ installed). Each agent keeps its own exporter; the installer only configures it.
 - **`--content`:** `preview` (a short excerpt) exists for Hermes and for
   `--backend sqlite` with OpenClaw. With `--backend jaeger` OpenClaw accepts
   only `off` or `full`, since its exporter has no preview mode.
+  For Hermes, `off` also turns off the plugin's `capture_tool_command`,
+  `capture_tool_target` and `capture_error_message`, so tool command lines,
+  paths and error text are not recorded either; the receiver drops the same
+  attributes. A `hermes-otel` plugin that predates those settings cannot honour
+  `off` on its own, so `enable` refuses it (host runtime, or OpenShell with a
+  collector other than the local receiver): update the plugin, or pin a newer
+  one with `HARNESS_HERMES_OTEL_REF`.
+- The receiver's store directory is private to your user (mode 700 for
+  directories the installer owns) and the store file is mode 600; symlinks and
+  files owned by another user are refused.
 - OpenClaw spans carry no session id, so `show` reports `sessions: 0` for them.
 
 ### Cleaning collected data and keeping Jaeger
@@ -279,7 +311,7 @@ installed). Each agent keeps its own exporter; the installer only configures it.
 `disable` keeps what was collected unless you ask otherwise:
 
 | Command | Router `ir_metrics.jsonl` | Harness local store (for example `hermes_otel_live.db`) | Managed Jaeger and its traces |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `observability disable` | Kept | Kept | Removed |
 | `observability disable --clean` | Emptied | Emptied | Removed |
 | `observability disable --keep-jaeger` | Kept | Kept | Kept running |
@@ -321,9 +353,35 @@ installed). Each agent keeps its own exporter; the installer only configures it.
   managed container). Use it for the full trace view, which the CLI summary
   does not replace.
 
-Limitations: harness telemetry is not available in OpenShell sandboxes (the
-sandbox has no network egress beyond the router). After an OpenShell install, pass `--runtime openshell` to
-`observability` (otherwise the runtime defaults to `host`). Router telemetry
+Harness telemetry also works inside an OpenShell sandbox for OpenClaw and Hermes:
+pass `--runtime openshell` (and `--harness <agent>`)
+to `observability`; otherwise the runtime defaults to `host`. The sandbox's
+default policy does not allow egress to a collector or to package registries, so
+the exporter is built into the sandbox image and
+`enable` adds one policy rule that lets the agent reach only the host collector
+(the receiver for `sqlite`, the managed Jaeger for `jaeger`) through
+`host.openshell.internal`; `disable` removes it. The collected data stays on the
+host. Enabling or disabling OpenClaw restarts its sandbox so the gateway reloads
+its settings. For Hermes the
+`hermes-otel` plugin is installed and enabled in the image (enabling downloads
+Python dependencies, which the default policy does not allow) but kept silent by a `hermes_otel.yaml` with `enabled: false`; `enable`
+rewrites that file inside the sandbox and stops the Hermes gateway process there,
+which the next turn starts again with the new settings. With `--backend sqlite`
+the host receiver stores Hermes's spans in
+`openshell-telemetry/hermes_otel_live.db` (the plugin's own local store inside
+the sandbox is not read). With `--backend jaeger --endpoint <url>` the sandbox
+exports to your own collector instead of the managed Jaeger: `enable` allows
+sandbox egress to exactly that host and port (port 80/443 by scheme when the URL
+has none), and only for `POST` to the exporter's traces path, from the agent's
+own executables (Node for OpenClaw, Python for Hermes); `GET`, `HEAD` and
+`OPTIONS` are denied, and `disable` removes the rule. A collector other than
+`host.openshell.internal` must use `https://`, since plain http would leave this
+machine unencrypted. The collector must be reachable from the
+sandbox by hostname or IPv4 address; loopback and IPv6 literals are refused (use
+`host.openshell.internal` for a collector on the same machine, or omit
+`--endpoint` for the managed Jaeger). A sandbox created before this support
+must be removed and installed again to gain the exporter or to accept an
+external `--endpoint`. Router telemetry
 works in both
 runtimes. The Router's `ir_metrics.jsonl` is append-only while the Router runs;
 the installer rotates it once it exceeds `HARNESS_IR_TELEMETRY_MAX_BYTES` (see
@@ -337,11 +395,15 @@ Overrides:
 `HARNESS_JAEGER_IMAGE`, `HARNESS_JAEGER_CONTAINER`,
 `HARNESS_JAEGER_UI_PORT`, `HARNESS_JAEGER_OTLP_PORT`.
 
-By default the plugin is installed from Hermes's reviewed plugin catalog
-(`hermes plugins install hermes_otel`), which checks out the commit pinned
-there and applies Hermes's removal kill-list. To pin another commit, set
-`HARNESS_HERMES_OTEL_REF` to a full 40-character SHA; it is passed as `--ref`
-and applies to a fresh plugin install only (an installed plugin is left as is).
+By default the plugin is installed from Hermes's plugin catalog
+(`hermes plugins install hermes_otel`) at v1.33.3
+(`ead500947cffdfc8307ec55fb150d9fbc720e781`), the first release that supports
+`capture_tool_command` and so honours `--content off`. To pin another commit,
+set `HARNESS_HERMES_OTEL_REF` to a full 40-character SHA; set it empty to
+install the commit pinned in the catalog instead. It is passed as `--ref` and
+applies to a fresh plugin install only (an installed plugin is left as is). The
+default applies to the catalog plugin only; with another
+`HARNESS_HERMES_OTEL_PLUGIN` source no ref is passed unless you set one.
 
 ### Harness backends
 
@@ -351,7 +413,7 @@ always uses OTLP/HTTP; `jaeger` names where the traces go, and the installer
 can start and manage that Jaeger for you.
 
 | `--backend` | Where the data goes | `--endpoint` |
-|---|---|---|
+| --- | --- | --- |
 | `sqlite` (default) | The agent's local store (see [Harness agents](#harness-agents); for Hermes `$HERMES_HOME/hermes_otel_live.db`, default `~/.hermes`). Nothing leaves the machine. | Not allowed |
 | `jaeger` | Without `--endpoint`: a managed `jaegertracing/all-in-one` container (`agent-harness-install-jaeger`), published on `127.0.0.1` only (UI `16686`, OTLP `4318`). With `--endpoint`: your own Jaeger's OTLP/HTTP traces URL (for example `http://host:4318/v1/traces`), which the installer does not manage. | Optional |
 
@@ -378,7 +440,7 @@ The Inference Router supports exactly two telemetry backends, `memory` and
 the machine: the Router appends to a local file and does not export telemetry.
 
 | | `memory` (default) | `file` (after `observability enable`) |
-|---|---|---|
+| --- | --- | --- |
 | Storage | Router process memory | `ir_metrics.jsonl`, bind-mounted from the container's `/app/ir_metrics.jsonl` to `~/.agent-harness-install/inference-router/workspace/ir_metrics.jsonl` |
 | `GET /v1/metrics` | Reads the in-process counters | Re-reads and re-parses the whole file |
 | Router restart | Counters reset to zero | History is kept; a restart never truncates the file |

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-main () {
+main () {(
   if [ -z "$HOME" ]; then
     echo "\$HOME must be set" >&2
     return 3
@@ -14,6 +14,7 @@ main () {
   installer_family="$(x="${ID_LIKE:-$ID}";x="${x##* }";echo "${x//[^a-zA-Z0-9]/}")"
 
   local _globals=() _cmds=() _args=() cur=-1 v
+  local -a _option_scope_args=()
   for v in "$@"; do
     case $v in
     --help)
@@ -54,11 +55,23 @@ main () {
     return 0
   fi
 
+  local _run_lock_fd="" _CURRENT_LOG_INITIALIZED=""
+  if declare -F ensure_project_path >/dev/null && command -v flock >/dev/null 2>&1; then
+    local _lock_dir="$(ensure_project_path)"
+    mkdir -p "$_lock_dir" || return 1
+    exec {_run_lock_fd}<"$_lock_dir" || return 1
+    if ! flock -n "$_run_lock_fd"; then
+      echo "Another $installer_name operation is already running." >&2
+      return 1
+    fi
+  fi
+
   # initialize act cache
   declare -F act_get > /dev/null && act_get init
 
   local _i _rc=0
   for ((_i=0;_i<${#_cmds[*]};_i++)); do
+    _option_scope_args=("${_globals[@]}" ${_args[$_i]})
     case "${_cmds[$_i]}" in
     setup|list|bootstrap|sbom|resume)
       subcommand_${_cmds[$_i]} ${_globals[*]} ${_args[$_i]}
@@ -85,6 +98,7 @@ main () {
           else
             _resolved=($(act_resolve_args ${_cmds[$_j]} ${_globals[*]} ${_args[$_j]}))
           fi
+	  _option_scope_args=("${_resolved[@]}")
 	  _deps=($(act_find_deps install ${_resolved[*]}))
           for _dep in ${_deps[*]}; do
             _gf=${_dep/_install_/_group_}
@@ -94,6 +108,7 @@ main () {
             done
           done
         done
+        _option_scope_args=("${_globals[@]}" ${_args[$_i]})
 
         [ ${#_groups[*]} -eq 0 ] || ensure_group_add ${!_groups[*]} || {
           echo -e "${red}Failed to acquire required groups; aborting.${reset}" 1>&2
@@ -122,16 +137,18 @@ main () {
             return 3
           }
 
-          local _sdir="" _sdir_secrets
-          ensure_tmpdir create _sdir secrets /dev/shm
-          local _sdir_secrets="$_sdir"/secrets
+          local _sdir_secrets _sdir_secrets_cleanup
+          _sdir_secrets="$(ensure_tmp_file secrets --parent=/dev/shm)" || return 1
+          printf -v _sdir_secrets_cleanup 'rm -f -- %q' "$_sdir_secrets"
+          ensure_trap "$_sdir_secrets_cleanup" SIGINT EXIT
           (
             umask 077;
             export OEP_GROUP_REEXEC=1
             for e in $(compgen -e | grep -Ev '^BASH_FUNC_|^(SHELLOPTS|BASHOPTS|BASH_ENV|ENV)$'); do
               printf "export %s=%q\n" "$e" "${!e}"
             done > "$_sdir_secrets"
-          ) || { echo "Failed to write secrets" >&2; return 3; }
+          ) || { rm -f -- "$_sdir_secrets"; echo "Failed to write secrets" >&2; return 3; }
+          if [[ -n $_run_lock_fd ]]; then exec {_run_lock_fd}>&-; _run_lock_fd=""; fi
           ensure_sudo setpriv --reuid "$(id -u)" --regid "$(id -g)" --groups "$(id -G "$(id -un)" | tr ' ' ',')" \
             --inh-caps=-all bash -c '
 secrets="$1"; installer_bin="$2"; shift 2
@@ -139,7 +156,7 @@ secrets="$1"; installer_bin="$2"; shift 2
 exec "$installer_bin" "$@"
 ' bash "$_sdir_secrets" "$installer_bin" "${_rest_args[@]}" "${_globals[@]}"
           _rc=$?
-          ensure_tmpdir destroy "$_sdir"
+          rm -f -- "$_sdir_secrets"
           return $_rc
         fi
       fi
@@ -148,7 +165,7 @@ exec "$installer_bin" "$@"
     [ $_rc -eq 0 ] || [[ " ${_globals[*]} " = *" --continue "* ]] || break
   done
   return $_rc
-}
+)}
 
 #### COLLECTION OF MODULES ####
 
@@ -176,6 +193,109 @@ _act_levenshtein ()
         prev=("${cur[@]}");
     done;
     echo "${prev[lb]}"
+}
+act_compact_logs () 
+{ 
+    ( local line newline name current="" now target duration;
+    local -a order=();
+    local -A states=() starts=() elapsed=();
+    local current_log_file=${CURRENT_LOG_FILE:-${LOG_FILE%/*}/current.logs};
+    function _compact_finish () 
+    { 
+        exec 3>&- 4>&-;
+        now=$(( ${EPOCHREALTIME/./} / 1000 ));
+        local LC_ALL=C character code escaped="" index first=1;
+        for ((index=0; index<${#LOG_FILE}; index++ ))
+        do
+            character=${LOG_FILE:index:1};
+            case $character in 
+                '"')
+                    escaped+='\"'
+                ;;
+                '\')
+                    escaped+='\\'
+                ;;
+                *)
+                    printf -v code '%d' "'$character";
+                    if (( code < 32 )); then
+                        printf -v character '\\u%04x' "$code";
+                    fi;
+                    escaped+=$character
+                ;;
+            esac;
+        done;
+        { 
+            printf '{"log_file":"%s","started_at":"%s","components":[' "$escaped" "$(date -Ins)";
+            for name in "${order[@]}";
+            do
+                if [[ -n ${starts[$name]:-} ]]; then
+                    duration=$(( now - starts[$name] ));
+                    (( duration < 0 )) && duration=0;
+                    elapsed[$name]=$(( ${elapsed[$name]:-0} + duration ));
+                fi;
+                (( first )) || printf ',';
+                first=0;
+                printf '{"name":"%s","status":"%s","elapsed_ms":%d}' "$name" "${states[$name]}" "${elapsed[$name]}";
+            done;
+            printf ']}\n'
+        } > "${LOG_FILE%/*}/status.json"
+    };
+    exec 3>> "$LOG_FILE" || return 1;
+    exec 4>> "$current_log_file" || return 1;
+    trap '_compact_finish' EXIT;
+    trap 'exit 130' INT;
+    trap 'exit 143' TERM;
+    trap 'exit 141' PIPE;
+    while true; do
+        line="";
+        if IFS= read -r line; then
+            newline='
+';
+        else
+            if [[ -n $line ]]; then
+                newline="";
+            else
+                break;
+            fi;
+        fi;
+        printf '%s%s' "$line" "$newline" 1>&3 || return 1;
+        printf '%s%s' "$line" "$newline" 1>&4 || return 1;
+        now=$(( ${EPOCHREALTIME/./} / 1000 ));
+        if [[ $line =~ ^@@COMP[[:space:]]+(.+)$ ]]; then
+            name=${BASH_REMATCH[1]};
+            if [[ -n $current && -n ${starts[$current]:-} ]]; then
+                duration=$(( now - starts[$current] ));
+                (( duration < 0 )) && duration=0;
+                elapsed[$current]=$(( ${elapsed[$current]:-0} + duration ));
+                unset 'starts[$current]';
+            fi;
+            if [[ -z ${states[$name]:-} ]]; then
+                order+=("$name");
+                elapsed[$name]=0;
+            fi;
+            current=$name;
+            states[$name]=failed;
+            starts[$name]=$now;
+        else
+            if [[ $line =~ ^@@(OK|FAIL)([[:space:]]+(.+))?$ ]]; then
+                target=${BASH_REMATCH[3]:-$current};
+                if [[ -n $target && -n ${states[$target]:-} ]]; then
+                    if [[ -n ${starts[$target]:-} ]]; then
+                        duration=$(( now - starts[$target] ));
+                        (( duration < 0 )) && duration=0;
+                        elapsed[$target]=$(( ${elapsed[$target]:-0} + duration ));
+                        unset 'starts[$target]';
+                    fi;
+                    if [[ ${BASH_REMATCH[1]} == OK ]]; then
+                        states[$target]=ok;
+                    else
+                        states[$target]=failed;
+                    fi;
+                fi;
+            fi;
+        fi;
+        printf '%s%s' "$line" "$newline";
+    done )
 }
 act_expand_modules () 
 { 
@@ -313,6 +433,7 @@ act_helper ()
     ;;
 esac);
     set -- $(act_resolve_args $act_name "$@");
+    local -a _option_scope_args=("$@");
     local handles=($(act_find_deps $act_name "$@" | tr ' ' '\n' | sort $sort_options));
     if [ ${#handles[@]} -gt 0 ]; then
         if [ "$act_name" = "install" ]; then
@@ -404,7 +525,8 @@ done
                     [ "$act_name" = "install" ] && ensure_prop create installed/$name1/;
                     echo "@@COMP $name1";
                     local rc1=0;
-                    ( set -e;
+                    ( [[ -z ${_run_lock_fd:-} ]] || exec {_run_lock_fd}>&-;
+                    set -e;
                     $handler $invoke_args ) & wait $! || rc1=$?;
                     case "$act_name" in 
                         stop)
@@ -427,15 +549,23 @@ done
                 fi;
             done
         } > >(LOG_FILE="$(ensure_project_path)/$installer_name/$(date +%m-%d-%Y).logs"
-mkdir -p "$(dirname "$LOG_FILE")"
-echo "========== $(date -Ins) ==========" >> "$LOG_FILE"
-echo "@@COMMAND $act_name $*" >> "$LOG_FILE"
+CURRENT_LOG_FILE="${LOG_FILE%/*}/current.logs"
+mkdir -p "$(dirname "$LOG_FILE")" || exit 1
+if [[ -z ${_CURRENT_LOG_INITIALIZED:-} ]]; then
+    : > "$CURRENT_LOG_FILE" || exit 1;
+fi
+if ! { printf '========== %s ==========\n' "$(date -Ins)"
+printf '@@COMMAND %s %s\n' "$act_name" "$*"; } | tee -a "$CURRENT_LOG_FILE" >> "$LOG_FILE"; then
+    echo 'Failed to initialize installer logs.' 1>&2
+exit 1;
+fi
 if [ -n "$_INSTALLER_PANEL_ACTIVE" ]; then
-    act_panelled_logs ${act_text//,/ };
+    act_compact_logs | LOG_FILE="$CURRENT_LOG_FILE" act_panelled_logs ${act_text//,/ };
 else
-    tee -a "$LOG_FILE";
+    act_compact_logs;
 fi) 2>&1;
         wait;
+        _CURRENT_LOG_INITIALIZED=1;
         ensure_parse_option --dry-run "$@" || { 
             [ ${#explicit_mods[*]} -gt 0 ] && ensure_prop set modules "${explicit_mods[*]}";
             [[ "$act_name" = "remove" && $stop_remove_all -eq 1 && $rc -eq 0 ]] && ensure_prop remove modules
@@ -564,6 +694,7 @@ act_panelled_logs ()
     FAIL_TITLE="";
     declare -a FAILROWS=();
     declare -a AT_LINES=();
+    declare -A AT_CENTER=();
     declare -A AT_SEG=();
     AT_UNTIL=0;
     AT_CD=-1;
@@ -1296,6 +1427,7 @@ act_panelled_logs ()
     function _attention_close () 
     { 
         AT_LINES=();
+        AT_CENTER=();
         AT_UNTIL=0;
         AT_CD=-1;
         AT_FMT="";
@@ -1886,7 +2018,11 @@ act_panelled_logs ()
                 line=$FITTED;
                 w=$(( bw - 4 ));
             fi;
-            pl=$(( (bw - 2 - w) / 2 ));
+            if [[ ${AT_CENTER[$i]:-0} == 1 ]]; then
+                pl=$(( (bw - 2 - w) / 2 ));
+            else
+                pl=1;
+            fi;
             pr=$(( bw - 2 - w - pl ));
             printf -v "AT_SEG[$(( top + i + 1 ))]" '\033[%d;%dH%s%s%s%*s%s%s%s%*s%s%s%s' $(( top + i + 1 )) $lc "$C_RED" "$BC_V" "$C_RESET" $pl '' "$C_BOLD$C_YELLOW" "$line" "$C_RESET" $pr '' "$C_RED" "$BC_V" "$C_RESET";
         done;
@@ -1895,7 +2031,6 @@ act_panelled_logs ()
     function _handle_line () 
     { 
         local line="$1" key rest target clean plainkey hpay;
-        [ -z "$LOG_FILE" ] || printf "%s\n" "$line" >> "$LOG_FILE";
         if (( KEEP_COLOR )); then
             _sanitize_v "$line" 1;
             clean=$SGRTEXT;
@@ -1975,6 +2110,12 @@ act_panelled_logs ()
                 return
             ;;
             @@ATTENTION)
+                local centered=0 center_index;
+                if [[ $rest == '@@CENTER '* ]]; then
+                    centered=1;
+                    rest=${rest#@@CENTER };
+                    rest=${rest#"${rest%%[![:space:]]*}"};
+                fi;
                 case $rest in 
                     '')
                         return
@@ -1998,10 +2139,17 @@ act_panelled_logs ()
                         fi;
                         AT_FMT=$fmt;
                         AT_CD=${#AT_LINES[@]};
-                        AT_LINES+=("")
+                        AT_LINES+=("");
+                        if (( centered )); then
+                            AT_CENTER[$AT_CD]=1;
+                        fi
                     ;;
                     *)
-                        AT_LINES+=("$rest")
+                        center_index=${#AT_LINES[@]};
+                        AT_LINES+=("$rest");
+                        if (( centered )); then
+                            AT_CENTER[$center_index]=1;
+                        fi
                     ;;
                 esac;
                 _draw 1;
@@ -2229,8 +2377,9 @@ act_validate_modules ()
 configure_cdi () 
 { 
     workspace="$(ensure_project_path)/cdi";
-    repository="https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git";
-    version=6adeb8ad778d8700b2f9773cbd438e10a718bf79;
+    version=97f48be4d4e0be012534cbade5fc3063e86e839c;
+    repository="https://github.com/open-edge-platform/edge-ai-libraries.git";
+    asset_path="frameworks/oep-installer-cli/module/cdi/asset";
     cdi_path="/opt/edge/scripts/cdi";
     docker_config="/etc/docker/daemon.json"
 }
@@ -2274,19 +2423,19 @@ EOF
 }
 configure_edge_pack () 
 { 
-    version="$(ensure_parse_value_option version --version=1.0 "$@")";
+    version="$(ensure_parse_value_option version --version=1.0 $(ensure_parse_module_options edge_pack "$@"))";
     edge_pack_repo="apt.repos.intel.com";
     edge_pack_key_url="https://$edge_pack_repo/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB";
     edge_pack_key_file=/etc/apt/keyrings/intel-edge-pack.gpg;
-    edge_pack_source="deb [signed-by=$edge_pack_key_file] https://$edge_pack_repo/edgepack $VERSION_CODENAME stable";
-    edge_pack_list_file=/etc/apt/sources.list.d/intel-edge-pack.list;
+    edge_pack_source=("Types: deb" "URIs: https://$edge_pack_repo/edgepack" "Suites: $VERSION_CODENAME" "Components: stable" "Signed-By: $edge_pack_key_file" "Enabled: yes");
+    edge_pack_source_file=/etc/apt/sources.list.d/intel-edge-pack.sources;
     edge_pack_pref=("Package: *" "Pin: origin $edge_pack_repo" "Pin-Priority: 1001");
     edge_pack_pref_file=/etc/apt/preferences.d/intel-edge-pack.pref;
-    edge_pack_ppa_repo="keyserver.ubuntu.com";
-    edge_pack_ppa_key_url="https://$edge_pack_ppa_repo/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f";
+    edge_pack_ppa_repo="snapshot.ppa.launchpadcontent.net";
+    edge_pack_ppa_key_url="https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x0c0e6af955ce463c03fc51574d098d70afbe5e1f";
     edge_pack_ppa_key_file=/etc/apt/keyrings/kobuk-ppa.gpg;
-    edge_pack_ppa_source="deb [signed-by=$edge_pack_ppa_key_file] https://snapshot.ppa.launchpadcontent.net/kobuk-team/intel-graphics/$ID/20260830T100000Z/ $VERSION_CODENAME main";
-    edge_pack_ppa_list_file=/etc/apt/sources.list.d/kobuk-ppa.list;
+    edge_pack_ppa_source=("Types: deb" "URIs: https://$edge_pack_ppa_repo/kobuk-team/intel-graphics/$ID/20260830T100000Z" "Suites: $VERSION_CODENAME" "Components: main" "Signed-By: $edge_pack_ppa_key_file" "Enabled: yes");
+    edge_pack_ppa_source_file=/etc/apt/sources.list.d/kobuk-ppa.sources;
     edge_pack_install_options=("--no-install-recommends" "--allow-downgrades" $(ensure_parse_reinstall "$@" && echo --reinstall || true))
 }
 configure_edge_pack_kernel_image () 
@@ -2358,6 +2507,15 @@ configure_gpu_accel ()
     pkg_list=(clinfo vainfo libze-intel-gpu1 intel-media-va-driver-non-free intel-opencl-icd);
     allow_downgrades=(libva-wayland2)
 }
+configure_handheld_documentation_assistant () 
+{ 
+    workspace="$(ensure_project_path)/handheld_documentation_assistant";
+    app_dir="$workspace/soldier/applications/documentation-assistant";
+    version="$(ensure_parse_value_option version --version=main "$@")";
+    repository=https://github.com/open-edge-platform/federal-and-aerospace-ai-suite.git;
+    port=8090;
+    used_ports=("$port")
+}
 configure_handheld_multi_modal () 
 { 
     workspace="$(ensure_project_path)/handheld-multi-modal";
@@ -2365,6 +2523,17 @@ configure_handheld_multi_modal ()
     repository=https://github.com/open-edge-platform/federal-and-aerospace-ai-suite.git;
     used_ports=(3478 8010 8011 8012 8080 8186 8189 8200 8443 8554 8888 9090 9273 9997);
     wait_timeout=120
+}
+configure_intel_edge_graphics_driver () 
+{ 
+    driver_name=iegd;
+    workspace="$(ensure_project_path)/intel-edge-graphics-driver";
+    version=demo/carousel-installer;
+    repository="https://github.com/astead/drivers.gpu.iegd.git";
+    signing_conf=.iegd_install/signing;
+    local llmver=$(apt-cache depends llvm-dev 2> /dev/null | grep -oP 'Depends: llvm-\K[0-9]+(?=-dev)' | head -n1);
+    packages=(ninja-build glslang-dev glslang-tools libllvmspirvlib-${llmver}-dev llvm-${llmver}-dev libclang-${llmver}-dev libclang-cpp${llmver}-dev libclc-${llmver}-dev clang bison flex byacc libxcb-glx0-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-dri3-dev libxcb-present-dev libxshmfence-dev libglvnd-dev libdrm-dev libwayland-dev libwayland-bin wayland-protocols libwayland-egl-backend-dev libxext-dev libx11-xcb-dev libxxf86vm-dev libxrandr-dev);
+    packages_python3=(meson mako packaging pyyaml)
 }
 configure_intel_lpmd () 
 { 
@@ -2375,8 +2544,9 @@ configure_intel_lpmd ()
 configure_k3s_io () 
 { 
     workspace="$(ensure_project_path)/k3s_io";
-    repository="https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git";
-    version=6adeb8ad778d8700b2f9773cbd438e10a718bf79;
+    version=97f48be4d4e0be012534cbade5fc3063e86e839c;
+    repository=https://github.com/open-edge-platform/edge-ai-libraries.git;
+    asset_path=frameworks/oep-installer-cli/module/k3s_io/asset;
     install_sh_sha256=d75e014f2d2ab5d30a318efa5c326f3b0b7596f194afcff90fa7a7a91166d5f7
 }
 configure_kernel_module_essential () 
@@ -2482,7 +2652,7 @@ configure_linux_tools ()
 }
 configure_npu_accel () 
 { 
-    version="$(ensure_parse_value_option version --version=1.38.0 "$@")";
+    version="$(ensure_parse_value_option version --version=1.39.1 "$@")";
     repository=https://api.github.com/repos/intel/linux-npu-driver;
     releases=https://github.com/intel/linux-npu-driver/releases;
     workspace="$(ensure_project_path)/npu"
@@ -2491,7 +2661,7 @@ configure_npu_accel_packages ()
 { 
     local suffix="${ID}${VERSION_ID//./}.tar.gz";
     ( set -o pipefail;
-    ensure_fetch "$repository/releases/tags/v$version" - | jq -r ".assets[] | select(.name|endswith(\"-$suffix\")) | .browser_download_url" || ensure_fetch "$releases/expanded_assets/v$version" - --html | grep -oP 'href="\K/([^"]+/releases/download/[^"]+'"$suffix"')' | sed 's|^|https://github.com|' )
+    ensure_fetch "$releases/expanded_assets/v$version" - --html | grep -oP 'href="\K/([^"]+/releases/download/[^"]+'"$suffix"')' | sed 's|^|https://github.com|' || ensure_fetch "$repository/releases/tags/v$version" - | jq -r ".assets[] | select(.name|endswith(\"-$suffix\")) | .browser_download_url" )
 }
 configure_pcm () 
 { 
@@ -2502,8 +2672,9 @@ configure_pcm ()
 configure_power_tuning () 
 { 
     workspace="$(ensure_project_path)/power_tuning";
-    repository="https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git";
-    version=6adeb8ad778d8700b2f9773cbd438e10a718bf79;
+    version=97f48be4d4e0be012534cbade5fc3063e86e839c;
+    repository=https://github.com/open-edge-platform/edge-ai-libraries.git;
+    asset_path=frameworks/oep-installer-cli/module/power_tuning/asset;
     power_tuning_path="/opt/edge/developer/tools/power-tuning"
 }
 configure_realsense () 
@@ -2540,8 +2711,11 @@ configure_realsense ()
             noble)
                 rs_ros_package=ros-jazzy-librealsense2
             ;;
+            resolute)
+                rs_ros_package=ros-lyrical-librealsense2
+            ;;
             *)
-                echo "RealSense ROS support requires Ubuntu jammy or noble." 1>&2;
+                echo "RealSense ROS support requires Ubuntu jammy, noble, or resolute." 1>&2;
                 return 3
             ;;
         esac;
@@ -2550,13 +2724,41 @@ configure_realsense ()
 }
 configure_reboot () 
 { 
-    ensure_prop set reboot_requested true
+    ensure_prop set installed/reboot/requested true --create;
+    local messages=();
+    mapfile -t messages < <(ensure_prop get installed/reboot/messages);
+    messages+=("$@");
+    ensure_prop set installed/reboot/messages "$(printf "%s\n" "${messages[@]}")"
+}
+configure_secure_boot_signing_key () 
+{ 
+    local pair key cert;
+    while IFS= read -r pair; do
+        key="${pair%%:*}" cert="${pair#*:}";
+        verify_secure_boot_signing_key_matched "$key" "$cert" || continue;
+        if mokutil --test-key "$cert" 2>&1 | grep -q 'already enrolled'; then
+            echo "$key:$cert";
+            return 0;
+        fi;
+    done < <( ( local f k c
+for f in /etc/dkms/framework.conf /etc/dkms/framework.conf.d/*.conf;
+do
+    [[ -r $f ]] || continue
+k="$(sed -nE 's/^[[:space:]]*mok_signing_key=["'\'']?([^"'\'' ]+).*/\1/p' "$f" | tail -1)"
+c="$(sed -nE 's/^[[:space:]]*mok_certificate=["'\'']?([^"'\'' ]+).*/\1/p' "$f" | tail -1)"
+[[ -z "$k" || -z "$c" ]] || echo "$k:$c";
+done
+echo "/var/lib/shim-signed/mok/MOK.priv:/var/lib/shim-signed/mok/MOK.der"
+echo "/var/lib/dkms/mok.key:/var/lib/dkms/mok.pub"
+echo "/etc/pki/akmods/private/private_key.priv:/etc/pki/akmods/certs/public_key.der" ) | awk '!seen[$0]++');
+    return 1
 }
 configure_system_info () 
 { 
     workspace="$(ensure_project_path)/system_info";
-    repository=https://github.com/open-edge-platform/edge-node-infrastructure-blueprint.git;
-    version=6adeb8ad778d8700b2f9773cbd438e10a718bf79;
+    version=97f48be4d4e0be012534cbade5fc3063e86e839c;
+    repository=https://github.com/open-edge-platform/edge-ai-libraries.git;
+    asset_path=frameworks/oep-installer-cli/module/system_info/asset;
     system_info_path=/opt/edge/developer/tools/system-info
 }
 configure_uncrewed_aerial_vehicle_ground_station () 
@@ -2734,6 +2936,10 @@ debian_15_sbom_yq ()
 { 
     ensure_sbom_format pkg-list yq
 }
+debian_20_install_openssl () 
+{ 
+    ensure_apt_install_package openssl
+}
 debian_25_install_edge_pack_kernel_image () 
 { 
     configure_edge_pack_kernel_image "$@";
@@ -2753,20 +2959,66 @@ debian_25_install_edge_pack_kernel_image ()
                 return 3
             }
         };
-        ensure_grub_set_default_entry "$version";
-        ensure_grub_set_kernel_args GRUB_CMDLINE_LINUX "${cmdline[@]}";
+        ensure_grub_set_default_entry ep "$version";
+        ensure_grub_set_kernel_args ep GRUB_CMDLINE_LINUX "${cmdline[@]}";
         configure_reboot;
     fi
+}
+debian_25_install_secure_boot_signing_key () 
+{ 
+    verify_secure_boot_signing_key_required || return 0;
+    ensure_apt update;
+    ensure_apt install -y mokutil shim-signed;
+    local pair;
+    if pair=$(configure_secure_boot_signing_key); then
+        echo "Found usable key: $pair" 1>&2;
+        return 0;
+    fi;
+    local SIGN_KEY=/var/lib/shim-signed/mok/MOK.priv;
+    local SIGN_CERT=${SIGN_KEY%.priv}.der;
+    if ! verify_secure_boot_signing_key_matched "$SIGN_KEY" "$SIGN_CERT"; then
+        echo "Generating new signing key and certificate..." 1>&2;
+        ensure_sudo mkdir -p "${SIGN_KEY%/*}";
+        ensure_sudo openssl req -new -x509 -newkey rsa:2048 -nodes -days 36500 -subj "/CN=Kernel module signing key/" -addext "extendedKeyUsage=codeSigning,1.3.6.1.4.1.2312.16.1.2" -keyout "$SIGN_KEY" -outform DER -out "$SIGN_CERT";
+        ensure_sudo chmod 600 "$SIGN_KEY";
+    fi;
+    echo -e "${red}Signing key not yet enrolled. Enrolling to MOK...${reset}" 1>&2;
+    echo "CTRL-C to stop" 1>&2;
+    ensure_prop set installed/secure_boot_signing_key/one-time-password "" --prompt "MOK One-time Password:";
+    local mok_password="$(ensure_prop get installed/secure_boot_signing_key/one-time-password)";
+    ensure_prop remove installed/secure_boot_signing_key/one-time-password;
+    ensure_sudo mokutil --revoke-import;
+    printf '%s\n%s\n' "$mok_password" "$mok_password" | ensure_sudo mokutil --import "$SIGN_CERT" || { 
+        echo "Failed to import signing key." 1>&2;
+        return 1
+    };
+    ensure_sudo mkdir -p /etc/dkms/framework.conf.d;
+    printf 'mok_signing_key="%s"\nmok_certificate="%s"\n' "$SIGN_KEY" "$SIGN_CERT" | ensure_sudo tee /etc/dkms/framework.conf.d/99-$installer_name-mok.conf > /dev/null;
+    echo "Reboot the system to enter the MokManager..." 1>&2;
+    local messages=("Signing key enrollment required at reboot." "Reboot to \"MokManager\" and choose \"Enroll MOK\".");
+    configure_reboot "${messages[@]}"
 }
 debian_25_profile_edge_pack_kernel_image () 
 { 
     echo "reboot"
+}
+debian_25_profile_secure_boot_signing_key () 
+{ 
+    echo "reboot openssl"
 }
 debian_25_sbom_edge_pack_kernel_image () 
 { 
     configure_edge_pack_kernel_image "$@";
     ensure_sbom_format pkg-list linux-image-$version linux-headers-$version;
     ensure_sbom_format kernel-cmdline "${cmdline[@]}"
+}
+debian_25_sbom_openssl () 
+{ 
+    ensure_sbom_format pkg-list openssl
+}
+debian_25_sbom_secure_boot_signing_key () 
+{ 
+    ensure_sbom_format pkg-list mokutil shim-signed
 }
 debian_29_install_reboot () 
 { 
@@ -2908,6 +3160,10 @@ debian_30_install_pkg_config ()
 debian_30_install_python3_dev () 
 { 
     ensure_apt_install_package python3-dev
+}
+debian_30_install_python3_pip () 
+{ 
+    ensure_apt_install_package python3-pip
 }
 debian_30_install_python3_venv () 
 { 
@@ -3080,6 +3336,10 @@ debian_30_sbom_python3_dev ()
 { 
     ensure_sbom_format pkg-list python3-dev
 }
+debian_30_sbom_python3_pip () 
+{ 
+    ensure_sbom_format pkg-list python3-pip
+}
 debian_30_sbom_python3_venv () 
 { 
     ensure_sbom_format pkg-list python3-venv
@@ -3101,8 +3361,8 @@ debian_31_install_k3s_io ()
 { 
     configure_k3s_io "$@";
     echo "@@STEP Clone repository";
-    ensure_git_export "$workspace" "$version" "$repository" infrastructure/installation-scripts;
-    cd "$workspace"/infrastructure/installation-scripts || return 1;
+    ensure_git_export "$workspace" "$version" "$repository" "$asset_path";
+    cd "$workspace/$asset_path" || return 1;
     sed -i '/^DOCKER_STATIC_URL/,/^success "docker-compose saved"/{d}' download-resources.sh;
     echo "@@STEP Downloading k3s resources";
     local k3s_binary="$PWD/resources/k3s/k3s";
@@ -3120,8 +3380,7 @@ debian_31_install_k3s_io ()
     done;
     local proxy_args=("CONTAINERD_HTTP_PROXY=$HTTP_PROXY" "CONTAINERD_HTTPS_PROXY=$HTTPS_PROXY" "CONTAINERD_NO_PROXY=$NO_PROXY");
     local kubectl_wrapper_dir;
-    kubectl_wrapper_dir="$(mktemp -d "${TMPDIR:-/tmp}/oep-k3s-kubectl.XXXXXX")";
-    trap 'rm -rf -- "$kubectl_wrapper_dir"' EXIT;
+    kubectl_wrapper_dir="$(ensure_tmp_dir k3s-kubectl)" || return 3;
     printf '#!/bin/bash\nexec %q kubectl "$@"\n' "$k3s_binary" > "$kubectl_wrapper_dir/kubectl";
     chmod 755 "$kubectl_wrapper_dir/kubectl";
     ensure_sudo env PATH="$kubectl_wrapper_dir:$PATH" K3S_INSTALL_SH_SHA256="$install_sh_sha256" SKIP_CDI_BUILD=1 SKIP_INTEL_PLUGINS=0 ./download-resources.sh;
@@ -3175,8 +3434,7 @@ debian_31_remove_k3s_io ()
         echo "No module-owned K3s installation; leaving the cluster unchanged.";
     fi;
     remove_k3s_io_sriov;
-    ensure_rm "$workspace";
-    ensure_prop remove installed/k3s_io/owned
+    ensure_rm "$workspace"
 }
 debian_35_install_intel_lpmd () 
 { 
@@ -3239,23 +3497,23 @@ debian_39_install_edge_pack ()
     else
         ensure_prop set installed/edge_pack/owned true;
         ensure_apt_key "$edge_pack_key_file" "$edge_pack_key_url" --dearmor;
-        ensure_apt_source "$edge_pack_list_file" "$edge_pack_source";
+        ensure_apt_source "$edge_pack_source_file" "${edge_pack_source[@]}";
         ensure_apt_preference "$edge_pack_pref_file" "${edge_pack_pref[@]}";
         ensure_apt_key "$edge_pack_ppa_key_file" "$edge_pack_ppa_key_url" --dearmor;
-        ensure_apt_source "$edge_pack_ppa_list_file" "$edge_pack_ppa_source";
+        ensure_apt_source "$edge_pack_ppa_source_file" "${edge_pack_ppa_source[@]}";
         ensure_apt update -y;
     fi
 }
 debian_39_profile_edge_pack () 
 { 
-    echo "curl gnupg edge_pack_kernel_image"
+    echo "curl gnupg edge_pack_kernel_image secure_boot_signing_key"
 }
 debian_39_remove_edge_pack () 
 { 
     dpkg -l | grep -q -F intel-edge- || { 
         configure_edge_pack "$@";
         [ "$(ensure_prop get installed/edge_pack/owned)" = "true" ] || return 0;
-        ensure_rm "$edge_pack_key_file" "$edge_pack_source_file" "$edge_pack_pref_file" "$edge_pack_ppa_key_file" "$edge_pack_ppa_list_file"
+        ensure_rm "$edge_pack_key_file" "$edge_pack_source_file" "$edge_pack_pref_file" "$edge_pack_ppa_key_file" "$edge_pack_ppa_source_file"
     }
 }
 debian_40_group_edge_pack_base_standard () 
@@ -3443,16 +3701,10 @@ debian_40_install_system_info ()
     if verify_system_info && ! ensure_parse_reinstall "$@"; then
         echo "System info script is installed." 1>&2;
     else
-        ensure_git_export "$workspace" "$version" "$repository" tools/system-info || return $?;
-        if [ ! -r "$workspace/tools/system-info/system-info.sh" ]; then
-            echo "System info script is missing from the exported blueprint." 1>&2;
-            return 1;
-        fi;
-        if [ ! -e "$system_info_path/system-info.sh" ] && [ ! -L "$system_info_path/system-info.sh" ]; then
-            ensure_prop set installed/system_info/owned true;
-        fi;
-        ensure_sudo install -D -m 755 "$workspace/tools/system-info/system-info.sh" "$system_info_path/system-info.sh" || return $?;
-        verify_system_info || return $?;
+        ensure_git_export "$workspace" "$version" "$repository" "$asset_path";
+        ensure_prop set installed/system_info/owned true;
+        ensure_sudo install -D -m 755 "$workspace/$asset_path/system-info.sh" "$system_info_path/system-info.sh";
+        verify_system_info;
     fi;
     echo "@@HIGHLIGHT system info: $system_info_path/system-info.sh"
 }
@@ -3568,9 +3820,8 @@ debian_40_remove_pcm ()
 debian_40_remove_system_info () 
 { 
     configure_system_info;
-    if [ "$(ensure_prop get installed/system_info/owned)" = true ]; then
-        ensure_rm "$system_info_path/system-info.sh" || return $?;
-    fi;
+    [ "$(ensure_prop get installed/system_info/owned)" = "true" ] || return 0;
+    ensure_rm "$system_info_path/system-info.sh" || true;
     ensure_rm "$workspace"
 }
 debian_40_sbom_apt_transport_https () 
@@ -3651,21 +3902,12 @@ debian_45_install_power_tuning ()
     else
         ensure_prop set installed/power_tuning/owned true;
         echo "@@STEP Cloning repository";
-        ensure_git_export "$workspace" "$version" "$repository" tools/power-tuning;
-        sed -i -e 's|^MODEL_PATH=.*|MODEL_PATH=/tmp/openvino-stress/models|' -e 's|^GNU_VENV_DIR=.*|GNU_VENV_DIR=/tmp/openvino-stress/venv|' "$workspace"/tools/power-tuning/openvino_stress.sh;
+        ensure_git_export "$workspace" "$version" "$repository" "$asset_path";
+        cd "$workspace/$asset_path";
+        sed -i -e 's|^MODEL_PATH=.*|MODEL_PATH=/tmp/openvino-stress/models|' -e 's|^GNU_VENV_DIR=.*|GNU_VENV_DIR=/tmp/openvino-stress/venv|' openvino_stress.sh;
         ensure_sudo mkdir -p "$power_tuning_path";
-        ensure_sudo cp -r "$workspace"/tools/power-tuning/. "$power_tuning_path";
+        ensure_sudo cp ./* "$power_tuning_path";
         verify_power_tuning;
-    fi
-}
-debian_45_install_ubuntu_server () 
-{ 
-    if ( ensure_apt_is_installed ubuntu-desktop || ensure_apt_is_installed ubuntu-desktop-minimal || ensure_apt_is_installed gdm3 ) && [[ " $* " != *" --reinstall "* ]]; then
-        ensure_sudo systemctl set-default multi-user.target;
-        ensure_sudo systemctl disable --now gdm3;
-        ensure_apt update;
-        ensure_apt install -y --no-install-recommends ubuntu-server;
-        ensure_apt purge -y --auto-remove ubuntu-desktop ubuntu-desktop-minimal gdm3;
     fi
 }
 debian_45_profile_power_tuning () 
@@ -3678,23 +3920,19 @@ debian_45_remove_power_tuning ()
     [ "$(ensure_prop get installed/power_tuning/owned)" = "true" ] || return 0;
     ensure_rm "$power_tuning_path" /tmp/openvino-stress
 }
-debian_45_sbom_ubuntu_server () 
-{ 
-    ensure_sbom_format pkg-list ubuntu-server -ubuntu-desktop -ubuntu-desktop-minimal -gdm3
-}
 debian_55_install_cdi () 
 { 
-    configure_cdi;
+    configure_cdi "$@";
     if verify_cdi && ! ensure_parse_reinstall "$@"; then
         echo "CDI scripts are installed" 1>&2;
     else
         ensure_sudo mkdir -p "$cdi_path";
-        ensure_git_export "$workspace" "$version" "$repository" infrastructure/installation-scripts/cdi;
+        ensure_git_export "$workspace" "$version" "$repository" "$asset_path";
         echo "@@STEP Building cdi generators";
-        cd "$workspace"/infrastructure/installation-scripts;
-        ensure_sudo ./cdi/build-gpu-generator.sh;
-        ensure_sudo install -m 755 cdi/intel-cdi-specs-generator-gpu /opt/edge/scripts/cdi/intel-cdi-specs-generator-gpu;
-        ensure_sudo install -m 755 cdi/intel-cdi-npu-generator.sh /opt/edge/scripts/cdi/intel-cdi-npu-generator.sh;
+        cd "$workspace/$asset_path";
+        ensure_sudo ./build-gpu-generator.sh;
+        ensure_sudo install -m 755 ./intel-cdi-specs-generator-gpu /opt/edge/scripts/cdi/intel-cdi-specs-generator-gpu;
+        ensure_sudo install -m 755 ./intel-cdi-npu-generator.sh /opt/edge/scripts/cdi/intel-cdi-npu-generator.sh;
         if [ -f "$docker_config" ] && ! grep -q '"cdi"' "$docker_config" 2> /dev/null; then
             cp -f "$docker_config" "$workspace/${docker_config##*/}.bak";
             ensure_sudo python3 -c "
@@ -3714,7 +3952,7 @@ f.close()
             };
             ensure_sudo systemctl restart docker || true;
         fi;
-        ensure_sudo cdi/systemd/install-systemd.sh;
+        ensure_sudo ./systemd/install-systemd.sh;
     fi
 }
 debian_55_install_realsense () 
@@ -3773,14 +4011,14 @@ debian_55_profile_realsense ()
 }
 debian_55_remove_cdi () 
 { 
-    configure_cdi;
+    configure_cdi "$@";
     [ "$(ensure_prop get installed/cdi/owned)" = "true" ] || return 0;
     if [ -e "$workspace"/${docker_config##*/}.bak ]; then
         ensure_sudo cp -f "$workspace"/${docker_config##*/}.bak "$docker_config";
         ensure_sudo systemctl restart docker || true;
     fi;
-    cd "$workspace"/infrastructure/installation-scripts && { 
-        ensure_sudo cdi/systemd/install-sysetmd.sh --uninstall
+    cd "$workspace/$asset_path" && { 
+        ensure_sudo ./systemd/install-systemd.sh --uninstall
     } || true;
     ensure_rm "$workspace" "$cdi_path"
 }
@@ -3788,7 +4026,7 @@ debian_55_remove_realsense ()
 { 
     configure_realsense;
     local package owned_packages=();
-    for package in librealsense2 librealsense2-dkms librealsense2-utils librealsense2-dev librealsense2-gl librealsense2-udev-rules ros-humble-librealsense2 ros-jazzy-librealsense2;
+    for package in librealsense2 librealsense2-dkms librealsense2-utils librealsense2-dev librealsense2-gl librealsense2-udev-rules ros-humble-librealsense2 ros-jazzy-librealsense2 ros-lyrical-librealsense2;
     do
         if [ "$(ensure_prop get "installed/realsense/packages/$package")" = true ]; then
             owned_packages+=("$package");
@@ -3883,7 +4121,15 @@ debian_70_sbom_ffmpeg ()
     configure_ffmpeg "$@";
     ensure_sbom_format pkg-list "${packages[@]}"
 }
+debian_85_group_avionic_blueprint () 
+{ 
+    echo "audio:29 video:44 render:992"
+}
 debian_85_group_handheld_blueprint () 
+{ 
+    echo "audio:29 video:44 render:992"
+}
+debian_85_group_leo_satellite_blueprint () 
 { 
     echo "audio:29 video:44 render:992"
 }
@@ -3895,7 +4141,15 @@ debian_85_group_uncrewed_aerial_vehicle_blueprint ()
 { 
     echo "audio:29 video:44 render:992"
 }
+debian_85_install_avionic_blueprint () 
+{ 
+    :
+}
 debian_85_install_handheld_blueprint () 
+{ 
+    :
+}
+debian_85_install_leo_satellite_blueprint () 
 { 
     :
 }
@@ -3929,9 +4183,9 @@ debian_90_install_edge_workloads_and_benchmarks ()
     if verify_edge_workloads_and_benchmarks && ! ensure_parse_reinstall "$@"; then
         echo "Edge-workloads-and-benchmarks is installed." 1>&2;
     else
-        ensure_ports_open install edge_workloads_and_benchmarks "${used_ports[@]}";
-        ensure_disk_size 16000;
         ensure_ram_size 14680064;
+        ensure_disk_size 16000;
+        ensure_container_namespace install edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
         echo "@@STEP Cloning repository";
         ensure_git_clone "$workspace" $version $repository;
         cd "$workspace";
@@ -3945,6 +4199,25 @@ debian_90_install_edge_workloads_and_benchmarks ()
     echo "@@HIGHLIGHT $installer_name start [--ai]";
     echo "@@HIGHLIGHT $installer_name start [--genai]";
     echo "@@HIGHLIGHT $installer_name remove"
+}
+debian_90_install_handheld_documentation_assistant () 
+{ 
+    configure_handheld_documentation_assistant "$@";
+    if verify_handheld_documentation_assistant && ! ensure_parse_reinstall "$@"; then
+        echo "handheld_documentation_assistant is installed." 1>&2;
+    else
+        ensure_disk_size 35000;
+        ensure_container_namespace install handheld_documentation_assistant "${used_ports[@]/#/port:}";
+        echo "@@STEP Cloning repository";
+        ensure_git_clone "$workspace" "$version" "$repository" soldier/applications/documentation-assistant;
+        echo "@@STEP Preparing application and models";
+        cd "$app_dir";
+        make prereq;
+        make check;
+        verify_handheld_documentation_assistant;
+    fi;
+    echo "@@HIGHLIGHT workspace: ${workspace/#"$HOME"/~}";
+    echo "@@HIGHLIGHT $installer_name start|remove"
 }
 debian_90_install_handheld_multi_modal () 
 { 
@@ -3965,10 +4238,9 @@ debian_90_install_handheld_multi_modal ()
     else
         ensure_disk_size 45000;
         echo "@@STEP Removing conflicting app";
-        ensure_container_namespace install handheld_multi_modal name:handheld-multi-modal-model-downloader-1 || true;
-        ensure_ports_open install handheld_multi_modal "${used_ports[@]}" || { 
+        ensure_container_namespace install handheld_multi_modal "${used_ports[@]/#/port:}" name:handheld-multi-modal-model-downloader-1 || { 
             docker rm -f handheld-multi-modal-model-downloader-1 || true;
-            ensure_ports_open install handheld_multi_modal "${used_ports[@]}"
+            ensure_container_namespace install handheld_multi_modal "${used_ports[@]/#/port:}" name:handheld-multi-modal-model-downloader-1
         };
         echo "@@STEP Cloning repository";
         ensure_git_clone "$workspace" $version $repository handheld-multi-modal;
@@ -3982,6 +4254,44 @@ debian_90_install_handheld_multi_modal ()
     fi;
     echo "@@HIGHLIGHT workspace: ${workspace/#"$HOME"/"~"}";
     echo "@@HIGHLIGHT $installer_name start|remove"
+}
+debian_90_install_intel_edge_graphics_driver () 
+{ 
+    configure_intel_edge_graphics_driver "$@";
+    echo "@@FOCUS intel_edge_graphics_driver";
+    if verify_intel_edge_graphics_driver_build && ! ensure_parse_reinstall "$@"; then
+        echo "Intel edge graphics driver is installed" 1>&2;
+    else
+        debian_90_remove_intel_edge_graphics_driver "$@" 2> /dev/null || true;
+        echo "@@STEP Cloning repository";
+        ensure_git_export "$workspace" "$version" "$repository";
+        echo "@@STEP Building $driver_name";
+        cd "$workspace";
+        ( configure_kernel_module_essential_debian "$@";
+        make -j CC=$CC );
+        echo "@@STEP Building tests";
+        make -C test -j$(nproc);
+        if [ -d test/iegd_hmi ]; then
+            echo "@@STEP Rebuilding Mesa";
+            ensure_apt update;
+            apt-mark showmanual | sort > .package-before;
+            ensure_apt install --no-install-recommends --allow-downgrades -y "${packages[@]}" $(ensure_apt_policy_version libwayland-dev);
+            apt-mark showmanual | sort > .package-after;
+            python3 -m venv .venv;
+            ( . .venv/bin/activate;
+            pip install "${packages_python3[@]}";
+            make -C test/opengles/mesa -j$(nproc) );
+            echo "@@STEP Building HMI";
+            make -C test/iegd_hmi MESA_INSTALL="$workspace/test/opengles/mesa/mesa-install" -j$(nproc);
+        fi;
+        verify_intel_edge_graphics_driver_build;
+    fi;
+    local workspace1="${workspace/"$HOME"/"~"}";
+    echo "workspace: $workspace1";
+    echo "@@HIGHLIGHT workspace: $workspace1";
+    echo "@@HIGHLIGHT $installer_name install";
+    echo "@@HIGHLIGHT $installer_name start";
+    echo "@@HIGHLIGHT $installer_name remove"
 }
 debian_90_install_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4039,14 +4349,14 @@ debian_90_install_uncrewed_aerial_vehicle_vision_analytics ()
     sed -i "s|^HOST_IP=.*|HOST_IP=$(ensure_ip)|" .env || return $?;
     local used_ports=();
     resolve_uncrewed_aerial_vehicle_vision_analytics_ports || return $?;
-    ensure_ports_open install uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]}" || return $?;
+    ensure_container_namespace install uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]/#/port:}" || return $?;
     local detection="$app_dir/resources/models/yolo11s/yolo11s_openvino_model/yolo11s";
     local caption="$app_dir/resources/ov_models/gpu/InternVL2-1B";
     if [[ ! -f "$detection.xml" || ! -f "$detection.bin" ]]; then
         make model ACCEPT_LICENSE=y || return $?;
     fi;
     if ! compgen -G "$caption/*.xml" > /dev/null || ! compgen -G "$caption/*.bin" > /dev/null; then
-        ensure_container_namespace install uncrewed_aerial_vehicle_vision_analytics "name:${MODEL_DOWNLOAD_EPHEMERAL_CONTAINER_NAME:-model-download-ephemeral}" || true;
+        ensure_container_namespace install uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]/#/port:}" "name:${MODEL_DOWNLOAD_EPHEMERAL_CONTAINER_NAME:-model-download-ephemeral}" || true;
         make vlm-model VLM_DEVICE=GPU ACCEPT_LICENSE=y || return $?;
     fi;
     if ! verify_uncrewed_aerial_vehicle_vision_analytics_models; then
@@ -4070,7 +4380,7 @@ debian_90_install_vippet ()
     if verify_vippet && ! ensure_parse_reinstall "$@"; then
         echo "Vipet is installed." 1>&2;
     else
-        ensure_ports_open install vippet "${used_ports[@]}";
+        ensure_container_namespace install vippet "${used_ports[@]/#/port:}";
         ensure_git_clone "$workspace" $version $repository tools/visual-pipeline-and-platform-evaluation-tool;
         cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool";
         make env-setup;
@@ -4091,9 +4401,17 @@ debian_90_profile_edge_workloads_and_benchmarks ()
 { 
     echo "docker_io make curl git edge_base jq lsb_release build_essential cmake wget python3_dev python3_venv ffmpeg cpuid bc gnupg apt_transport_https software_properties_common procps"
 }
+debian_90_profile_handheld_documentation_assistant () 
+{ 
+    echo "curl git make docker_io edge_base"
+}
 debian_90_profile_handheld_multi_modal () 
 { 
     echo "yq make curl git docker_io edge_base"
+}
+debian_90_profile_intel_edge_graphics_driver () 
+{ 
+    echo "git make kmod kernel_module_essential build_essential pciutils cmake python3_pip python3_venv pkg_config secure_boot_signing_key"
 }
 debian_90_profile_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4121,12 +4439,35 @@ debian_90_remove_edge_workloads_and_benchmarks ()
     } || true;
     ensure_rm "$workspace"
 }
+debian_90_remove_handheld_documentation_assistant () 
+{ 
+    configure_handheld_documentation_assistant "$@";
+    cd "$app_dir" && { 
+        make stop || true;
+        make clean || true
+    };
+    ensure_rm "$workspace"
+}
 debian_90_remove_handheld_multi_modal () 
 { 
-    debian_90_stop_handheld_multi_modal "$@" || true;
-    local app_dir="$workspace"/handheld-multi-modal;
-    [ ! -d "$app_dir" ] || ( cd "$app_dir" && make clean-all CONFIRM=yes || true );
+    configure_handheld_multi_modal "$@";
+    cd "$workspace"/handheld-multi-modal && { 
+        make clean-demo || true;
+        make clean-all CONFIRM=yes || true;
+        ensure_container_cleanup $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true
+    } || true;
     ensure_rm "$workspace"
+}
+debian_90_remove_intel_edge_graphics_driver () 
+{ 
+    debian_90_stop_intel_edge_graphics_driver "$@";
+    cd "$workspace" && { 
+        if [ -e .package-before ] && [ -e .package-after ]; then
+            local deltas=($(comm -13 .package-before .package-after | grep -v mokutil));
+            [ "${#deltas[@]}" -eq 0 ] || ensure_apt remove -y "${deltas[@]}";
+        fi
+    } || true;
+    ensure_rm "$workspace" /lib/firmware/$driver_name
 }
 debian_90_remove_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4162,10 +4503,14 @@ debian_90_remove_vippet ()
     debian_90_stop_vippet "$@";
     ensure_rm "$workspace"
 }
+debian_90_sbom_intel_edge_graphics_driver () 
+{ 
+    configure_intel_edge_graphics_driver "$@";
+    ensure_sbom_format pkg-list "${packages[@]}"
+}
 debian_90_start_edge_workloads_and_benchmarks () 
 { 
     configure_edge_workloads_and_benchmarks "$@";
-    ensure_ports_open start edge_workloads_and_benchmarks "${used_ports[@]}";
     cd "$workspace";
     echo "@@STEP Downloading collateral";
     local mode=media-benchmarks;
@@ -4180,11 +4525,15 @@ debian_90_start_edge_workloads_and_benchmarks ()
             else
                 if ensure_parse_option --genai "$@"; then
                     mode="genai-benchmarks";
-                    ensure_disk_size 128000;
+                    ensure_disk_size 128000 || { 
+                        ensure_rm "$workspace/collateral/models/genai" || return $?;
+                        ensure_disk_size 128000 || return $?
+                    };
                 fi;
             fi;
         fi;
     fi;
+    ensure_container_namespace start edge_workloads_and_benchmarks "${used_ports[@]/#/port:}";
     echo "@@STEP Downloading for $mode";
     cd "$workspace/workloads/$mode";
     make collateral;
@@ -4195,11 +4544,7 @@ debian_90_start_edge_workloads_and_benchmarks ()
     ensure_sudo make report;
     echo "@@STEP Serving report";
     local host_ip="$(ensure_ip)";
-    ( for fd in /proc/$BASHPID/fd/*;
-    do
-        fd=${fd##*/};
-        (( fd > 2 )) && eval "exec $fd>&-";
-    done 2> /dev/null;
+    ( ensure_service_close_fds;
     cd tools/html;
     python3 -u -m http.server ${used_ports[0]} --bind $host_ip > serve.log 2>&1 ) < /dev/null > /dev/null 2>&1 & disown;
     echo "@@HIGHLIGHT URL: http://$host_ip:${used_ports[0]}";
@@ -4209,13 +4554,22 @@ debian_90_start_edge_workloads_and_benchmarks ()
     echo "@@HIGHLIGHT $installer_name start [--genai]";
     echo "@@HIGHLIGHT $installer_name stop|remove"
 }
+debian_90_start_handheld_documentation_assistant () 
+{ 
+    configure_handheld_documentation_assistant "$@";
+    ensure_container_namespace start handheld_documentation_assistant "${used_ports[@]/#/port:}";
+    cd "$app_dir";
+    make run;
+    echo "@@HIGHLIGHT URL: http://127.0.0.1:$port/";
+    echo "@@HIGHLIGHT $installer_name stop|remove"
+}
 debian_90_start_handheld_multi_modal () 
 { 
     configure_handheld_multi_modal "$@";
-    ensure_ports_open start handheld_multi_modal "${used_ports[@]}";
+    ensure_container_namespace start handheld_multi_modal "${used_ports[@]/#/port:}";
     cd "$workspace"/handheld-multi-modal;
-    ensure_container_namespace start handheld_multi_modal $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true;
-    make up CONFIRM=yes || return $?;
+    ensure_container_namespace start handheld_multi_modal "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true;
+    make demo-up CONFIRM=yes || return $?;
     local start_time=$SECONDS ready=0;
     while (( SECONDS - start_time < wait_timeout )); do
         if verify_handheld_multi_modal_ready; then
@@ -4230,8 +4584,49 @@ debian_90_start_handheld_multi_modal ()
     fi;
     echo "Docker Compose service status:";
     docker compose -f compose/handheld-multi-modal.yaml -f compose/cameras.yaml -f config/devices.yaml ps || return $?;
-    echo "@@HIGHLIGHT URL: https://$(ensure_ip):8443/ (trust config/tls/server.crt)";
+    echo "@@HIGHLIGHT URL: https://127.0.0.1:8443/ (trust config/tls/server.crt)";
     echo "@@HIGHLIGHT $installer_name stop|remove"
+}
+debian_90_start_intel_edge_graphics_driver () 
+{ 
+    configure_intel_edge_graphics_driver "$@";
+    echo "@@FOCUS intel_edge_graphics_driver";
+    debian_90_stop_intel_edge_graphics_driver "$@" || true;
+    cd "$workspace";
+    echo "@@STEP Starting Demo";
+    echo "@@HIGHLIGHT $installer_name start";
+    echo "@@HIGHLIGHT $installer_name stop|remove";
+    local options=();
+    [ -d test/iegd_hmi ] || options+=(--flight-sim);
+    if verify_secure_boot_signing_key_required 2> /dev/null; then
+        local pair;
+        pair=$(configure_secure_boot_signing_key);
+        if [ -n "$pair" ]; then
+            options+=(--sign-key "${pair%%:*}" --sign-cert "${pair#*:}");
+        fi;
+    fi;
+    local delay=30;
+    subcommand_setup > /dev/null;
+    echo "@@ATTENTION @@BR";
+    echo "@@ATTENTION @@CENTER STARTING ${driver_name^^} DEMO";
+    echo "@@ATTENTION @@BR";
+    echo "@@ATTENTION Your console screen may be black or flick a few times.   ";
+    echo "@@ATTENTION After demo, login back and continue with $installer_name:";
+    echo "@@ATTENTION @@BR";
+    echo "@@ATTENTION $installer_name start";
+    echo "@@ATTENTION $installer_name stop";
+    echo "@@ATTENTION $installer_name remove";
+    echo "@@ATTENTION @@BR";
+    echo "@@ATTENTION @@CENTER @@UNTIL +$delay Demo starting in %s";
+    echo "@@ATTENTION @@BR";
+    sleep $delay;
+    ensure_sudo ./install.sh --skip-build -y "${options[@]}" || { 
+        echo -e "${red}Failed to start demo.${reset}" 1>&2;
+        echo "Did you connect the display before starting the demo?" 1>&2;
+        echo "Connect the display and then use $installer_name start to" 1>&2;
+        echo "restart the demo." 1>&2;
+        return 3
+    }
 }
 debian_90_start_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4260,11 +4655,11 @@ debian_90_start_uncrewed_aerial_vehicle_ground_station ()
                 fi;
             fi;
         done <<< "$config";
-        ensure_ports_open install uncrewed_aerial_vehicle_ground_station "${used_ports[@]}" || return $?;
+        ensure_container_namespace install uncrewed_aerial_vehicle_ground_station "${used_ports[@]/#/port:}" || return $?;
     else
         read -r -a used_ports <<< "$(ensure_prop get started/uncrewed_aerial_vehicle_ground_station/ports)";
     fi;
-    ensure_container_namespace start uncrewed_aerial_vehicle_ground_station $(ensure_container_parse_yaml docker-compose.yml docker-compose-mediamtx.yml) || true;
+    ensure_container_namespace start uncrewed_aerial_vehicle_ground_station "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml docker-compose.yml docker-compose-mediamtx.yml) || true;
     make up-vss || return $?;
     local attempt ready=0;
     for ((attempt=0; attempt<24; attempt++))
@@ -4307,8 +4702,7 @@ debian_90_start_uncrewed_aerial_vehicle_vision_analytics ()
     else
         resolve_uncrewed_aerial_vehicle_vision_analytics_ports || return $?;
     fi;
-    ensure_ports_open start uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]}" || return $?;
-    ensure_container_namespace start uncrewed_aerial_vehicle_vision_analytics $(ensure_container_parse_yaml docker-compose-pymavlink.yml) || true;
+    ensure_container_namespace start uncrewed_aerial_vehicle_vision_analytics "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml docker-compose-pymavlink.yml) || return $?;
     make pymav-up || return $?;
     local check attempt ready;
     for check in services pipelines;
@@ -4343,9 +4737,9 @@ debian_90_start_uncrewed_aerial_vehicle_vision_analytics ()
 debian_90_start_vippet () 
 { 
     configure_vippet "$@";
-    ensure_ports_open start vippet "${used_ports[@]}";
-    ensure_container_namespace start vippet $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml);
+    ensure_container_namespace start vippet "${used_ports[@]/#/port:}" $(ensure_container_parse_yaml "$workspace"/tools/visual-pipeline-and-platform-evaluation-tool/compose*.yml);
     cd "$workspace/tools/visual-pipeline-and-platform-evaluation-tool";
+    echo "@@STEP Starting Vippet";
     make run-prebuilt;
     echo "@@HIGHLIGHT URL: http://$(ensure_ip):${used_ports[0]}";
     echo "@@HIGHLIGHT $installer_name stop|remove"
@@ -4357,14 +4751,22 @@ debian_90_stop_edge_workloads_and_benchmarks ()
         ensure_sudo pkill -f "http.server ${used_ports[0]}" || true
     } || true
 }
+debian_90_stop_handheld_documentation_assistant () 
+{ 
+    configure_handheld_documentation_assistant "$@";
+    cd "$app_dir" && make stop
+}
 debian_90_stop_handheld_multi_modal () 
 { 
     configure_handheld_multi_modal "$@";
-    docker rm -f handheld-multi-modal-model-downloader-1 || true;
     cd "$workspace"/handheld-multi-modal && { 
-        make stop || true;
-        ensure_container_cleanup $(ensure_container_parse_yaml compose/handheld-multi-modal.yaml compose/cameras.yaml config/devices.yaml) || true
+        make demo-stop || true
     } || true
+}
+debian_90_stop_intel_edge_graphics_driver () 
+{ 
+    configure_intel_edge_graphics_driver "$@";
+    ensure_sudo "$workspace"/install.sh --restore -y || true
 }
 debian_90_stop_uncrewed_aerial_vehicle_ground_station () 
 { 
@@ -4404,6 +4806,23 @@ debian_99_install_system_summary ()
     echo "@@REPORT SYSTEM SUMMARY";
     install_system_inspection "$@" || true
 }
+debian_99_profile_avionic_blueprint () 
+{ 
+    case "$1" in 
+        bootstrap)
+            echo "core_types system_inspection system_summary cdi realsense chrony edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst gpu_accel npu_accel power_tuning system_info docker_io k3s_io intel_edge_graphics_driver"
+        ;;
+        *)
+            local modules=(core_types system_inspection system_summary power_tuning system_info cdi realsense chrony $(configure_edge_pack_selection "edge_pack_base_standard edge_pack_npu" "$@"));
+            if ensure_parse_option --k3s "$@"; then
+                modules+=(k3s_io);
+            else
+                modules+=(docker_io);
+            fi;
+            echo "${modules[*]}"
+        ;;
+    esac
+}
 debian_99_profile_edge_base () 
 { 
     echo "core_types system_inspection system_summary";
@@ -4416,9 +4835,17 @@ debian_99_profile_edge_base ()
         ;;
     esac
 }
+debian_99_profile_federal_and_aerospace_ai_suite_avionic () 
+{ 
+    [ "$1" = "start" ] || echo "avionic_blueprint"
+}
 debian_99_profile_federal_and_aerospace_ai_suite_handheld () 
 { 
-    [ "$1" = "start" ] || echo "handheld_blueprint handheld_multi_modal"
+    [ "$1" = "start" ] || echo "handheld_blueprint handheld_multi_modal handheld_documentation_assistant"
+}
+debian_99_profile_federal_and_aerospace_ai_suite_leo_satellite () 
+{ 
+    [ "$1" = "start" ] || echo "leo_satellite_blueprint"
 }
 debian_99_profile_federal_and_aerospace_ai_suite_mission_sensing_service () 
 { 
@@ -4446,14 +4873,32 @@ debian_99_profile_handheld_blueprint ()
         ;;
     esac
 }
+debian_99_profile_leo_satellite_blueprint () 
+{ 
+    case "$1" in 
+        bootstrap)
+            echo "core_types system_inspection system_summary cdi realsense chrony edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst gpu_accel npu_accel power_tuning system_info docker_io k3s_io"
+        ;;
+        *)
+            local modules=(core_types system_inspection system_summary power_tuning system_info cdi realsense chrony);
+            if ensure_parse_option --k3s "$@"; then
+                modules+=(k3s_io);
+            else
+                modules+=(docker_io);
+            fi;
+            modules+=($(configure_edge_pack_selection "edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst" "$@"));
+            echo "${modules[*]}"
+        ;;
+    esac
+}
 debian_99_profile_mission_sensing_service_blueprint () 
 { 
     case "$1" in 
         bootstrap)
-            echo "core_types system_inspection system_summary cdi realsense chrony edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst gpu_accel npu_accel power_tuning system_info docker_io k3s_io ubuntu_server"
+            echo "core_types system_inspection system_summary cdi realsense chrony edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst gpu_accel npu_accel power_tuning system_info docker_io k3s_io"
         ;;
         *)
-            local modules=(core_types system_inspection system_summary power_tuning system_info cdi realsense chrony ubuntu_server);
+            local modules=(core_types system_inspection system_summary power_tuning system_info cdi realsense chrony);
             if ensure_parse_option --k3s "$@"; then
                 modules+=(k3s_io);
             else
@@ -4473,10 +4918,10 @@ debian_99_profile_uncrewed_aerial_vehicle_blueprint ()
 { 
     case "$1" in 
         bootstrap)
-            echo "core_types system_inspection system_summary cdi realsense chrony edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst gpu_accel npu_accel power_tuning system_info docker_io k3s_io ubuntu_server"
+            echo "core_types system_inspection system_summary cdi realsense chrony edge_pack_base_standard edge_pack_npu edge_pack_ipu edge_pack_manageability edge_pack_tsn edge_pack_media_ffmpeg edge_pack_media_gst gpu_accel npu_accel power_tuning system_info docker_io k3s_io"
         ;;
         *)
-            local modules=(core_types system_inspection system_summary power_tuning system_info cdi realsense chrony ubuntu_server);
+            local modules=(core_types system_inspection system_summary power_tuning system_info cdi realsense chrony);
             if ensure_parse_option --k3s "$@"; then
                 modules+=(k3s_io);
             else
@@ -4487,7 +4932,15 @@ debian_99_profile_uncrewed_aerial_vehicle_blueprint ()
         ;;
     esac
 }
+debian_99_remove_avionic_blueprint () 
+{ 
+    :
+}
 debian_99_remove_handheld_blueprint () 
+{ 
+    :
+}
+debian_99_remove_leo_satellite_blueprint () 
 { 
     :
 }
@@ -4499,20 +4952,45 @@ debian_99_remove_uncrewed_aerial_vehicle_blueprint ()
 { 
     :
 }
+ensure_agent_configured () 
+{ 
+    local agent="$1" config_file missing=0;
+    shift;
+    command -v "$agent" > /dev/null 2>&1 || missing=1;
+    for config_file in "$@";
+    do
+        [ -f "$config_file" ] || missing=1;
+    done;
+    if [ "$missing" -ne 0 ]; then
+        local delay=30;
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION ${agent^^} SETUP REQUIRED";
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION Install and configure $agent and";
+        echo "@@ATTENTION RUN $installer_name resume";
+        echo "@@ATTENTION @@BR";
+        echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s ";
+        echo "@@ATTENTION @@BR";
+        sleep $delay;
+        return 3;
+    fi
+}
 ensure_apt () 
 { 
-    while fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock > /dev/null 2>&1; do
-        echo "Waiting for apt/unattended-upgrades to finish..." 1>&2;
-        sleep 5;
-    done;
+    if command -v fuser > /dev/null 2>&1; then
+        while ensure_sudo fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock > /dev/null 2>&1; do
+            echo "Waiting for apt/unattended-upgrades to finish..." 1>&2;
+            sleep 5;
+        done;
+    fi;
+    local options=(-o DPkg::Lock::Timeout=600);
     case "$1" in 
         update)
-            [[ "$(ensure_prop get apt_update)" = "true" && " $* " != *" -y "* ]] || ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get "$@";
+            [[ "$(ensure_prop get apt_update)" = "true" && " $* " != *" -y "* ]] || ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get "${options[@]}" "$@";
             ensure_prop set apt_update true
         ;;
         autoremove | remove | purge)
             local package_list=();
-            local options=();
             for v in ${*:2};
             do
                 if [[ "$v" = -* ]]; then
@@ -4524,13 +5002,17 @@ ensure_apt ()
             if [ ${#package_list[*]} -gt 0 ]; then
                 local valid_packages=($(dpkg-query -W -f='${db:Status-Status} ${Package}\n' "${package_list[@]}" 2> /dev/null | awk '$1!="not-installed"{print $2}'));
                 if [ ${#valid_packages[*]} -gt 0 ]; then
-                    ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get $1 -y ${options[*]} ${valid_packages[*]};
+                    options+=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold);
+                    ensure_sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l UCF_FORCE_CONFFOLD=1 apt-get "${options[@]}" $1 -y ${valid_packages[*]};
                 fi;
             fi
         ;;
         *)
-            [ "$1" != "install" ] || [ "$(ensure_prop get apt_update)" = "true" ] || ensure_apt update -y;
-            ensure_sudo env DEBIAN_FRONTEND=noninteractive apt-get -y "$@"
+            [ "$1" != "install" ] || { 
+                [ "$(ensure_prop get apt_update)" = "true" ] || ensure_apt update -y;
+                options+=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+            };
+            ensure_sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l UCF_FORCE_CONFFOLD=1 apt-get "${options[@]}" -y "$@"
         ;;
     esac
 }
@@ -4584,7 +5066,7 @@ ensure_apt_key ()
 { 
     local key_file="$1" key_url="$2";
     local tmp_dir rc=0;
-    ensure_tmpdir create tmp_dir apt_key || return 1;
+    tmp_dir="$(ensure_tmp_dir apt_key)" || return 1;
     ensure_fetch "$key_url" "$tmp_dir/key" || rc=$?;
     if [ $rc -eq 0 ]; then
         ensure_sudo mkdir -p "$(dirname "$key_file")";
@@ -4594,16 +5076,17 @@ ensure_apt_key ()
             ensure_sudo install -m 0644 "$tmp_dir/key" "$key_file" || rc=$?;
         fi;
     fi;
-    ensure_tmpdir destroy "$tmp_dir" || true;
+    rm -rf -- "$tmp_dir" || true;
     return $rc
 }
 ensure_apt_policy_version () 
 { 
     local pkg="$1" c;
     shift;
+    [ ${#@} -gt 0 ] || set -- $(apt-cache show "$pkg" | sed -n '/Depends:/{s/([^)]*)//g;s/Depends://;s/,/ /g;p;q}');
     for c in "$@";
     do
-        echo "$c=$(apt-cache show "$pkg" | sed -n -E "/Depends:.*$c/{s/.*$c \\(= ([^)]+)\\).*/\\1/;p;q}")";
+        apt-cache show "$pkg" | sed -n -E "/Depends:.*$c *[(]=/{s/.*$c \\(= ([^)]+)\\).*/$c=\\1/;p;q}";
     done
 }
 ensure_apt_preference () 
@@ -4800,15 +5283,20 @@ ensure_container_namespace ()
     local act_name="${1:?}";
     local name="${2:?}";
     shift 2;
+    local property;
     case "$act_name" in 
         install)
-            ensure_prop set installed/$name/containers "$*"
+            property="installed/$name/containers"
         ;;
         start)
-            ensure_prop set started/$name/containers "$*"
+            property="started/$name/containers"
+        ;;
+        *)
+            printf "${red}Unsupported operation: %s${reset}\n" "$act_name" 1>&2;
+            return 1
         ;;
     esac;
-    local container_resources=($(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/') $(docker network ls --format '{{.Name}}' | sed 's/^/net:/') $(docker volume ls --format '{{.Name}}' | sed 's/^/vol:/') $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}'));
+    local container_resources=($(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true) $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true) $(docker volume ls --format '{{.Name}}' 2> /dev/null | sed 's/^/vol:/' || true) $(ss -Hltun 2> /dev/null | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true));
     local c stopper mname mpath;
     for c in "$@";
     do
@@ -4825,11 +5313,17 @@ ensure_container_namespace ()
             ( set -e;
             $stopper "$mname" -- ) 1>&2 || true;
         done;
-        container_resources=($(docker ps --no-trunc --format '{{.Names}}' | tr ',' '\n' | sed 's/^/name:/') $(docker network ls --format '{{.Name}}' | sed 's/^/net:/') $(docker volume ls --format '{{.Name}}' | sed 's/^/vol:/') $(ss -Hltun | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}'));
+        container_resources=($(docker ps --no-trunc --format '{{.Names}}' 2> /dev/null | tr ',' '\n' | sed 's/^/name:/' || true) $(docker network ls --format '{{.Name}}' 2> /dev/null | sed 's/^/net:/' || true) $(docker volume ls --format '{{.Name}}' 2> /dev/null | sed 's/^/vol:/' || true) $(ss -Hltun 2> /dev/null | awk '{p=$5; sub(/.*:/,"",p); if (!(p in seen)) {seen[p]; print "port:" p}}' || true));
         [[ " ${container_resources[*]} " = *" $c "* ]] || continue;
         printf "${red}%s is occupied${reset}\n%s\n" "$c" "${container_resources[*]}" 1>&2;
         return 3;
-    done
+    done;
+    local resources="$(ensure_prop get "$property")";
+    for c in "$@";
+    do
+        [[ " $resources " = *" $c "* ]] || resources="${resources:+$resources }$c";
+    done;
+    ensure_prop set "$property" "$resources"
 }
 ensure_container_parse_yaml () 
 { 
@@ -4989,9 +5483,8 @@ ensure_disk_size ()
 ensure_fetch () 
 { 
     local url="$1" dest="${2:-?}" html="${3:-}";
-    local rc=1 first tmp_dir i;
-    ensure_tmpdir create tmp_dir fetch || return 1;
-    local tmp_file="$tmp_dir/download";
+    local rc=1 first tmp_file i;
+    tmp_file="$(ensure_tmp_file fetch)" || return 1;
     for i in {1..5};
     do
         [ $i -eq 1 ] || sleep 5;
@@ -5041,7 +5534,7 @@ PY
     else
         echo "ensure_fetch: giving up on $url" 1>&2;
     fi;
-    ensure_tmpdir destroy "$tmp_dir" || true;
+    rm -f -- "$tmp_file" || true;
     return "$rc"
 }
 ensure_git_clone () 
@@ -5120,35 +5613,71 @@ ensure_group_add ()
         sleep 1;
     done
 }
+ensure_grub_restore () 
+{ 
+    local s="$1" update=0 c;
+    for c in "/etc/default/grub.d/99-oep-default-$s.cfg" "/etc/default/grub.d/99-oep-cmdline-$s.cfg";
+    do
+        [ -e "$c" ] || continue;
+        ensure_sudo rm -f "$c";
+        update=1;
+    done;
+    [ $update -eq 0 ] || ensure_sudo update-grub
+}
 ensure_grub_set_default_entry () 
 { 
-    local kver="$1";
-    ensure_sudo sed -i -e '/^GRUB_TOP_LEVEL=/d' -e 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=0/' /etc/default/grub;
-    echo "GRUB_TOP_LEVEL=/boot/vmlinuz-$kver" | ensure_sudo tee -a /etc/default/grub > /dev/null;
-    ensure_sudo update-grub;
-    ensure_sudo grep -m1 -E '^\s*linux\s' /boot/grub/grub.cfg | grep -q "vmlinuz-$KVER" || { 
-        ensure_sudo sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub;
-        ensure_sudo update-grub;
-        local SUBMENU="$(ensure_sudo grep -rn GRUB_DISABLE_SUBMENU=y /etc/default/grub /etc/default/grub.d/ 2> /dev/null)";
-        local SUB="$(ensure_sudo grep -om1 "gnulinux-advanced-[^']*" /boot/grub/grub.cfg)";
-        local ENTRY="$(ensure_sudo grep -om1 "gnulinux-$kver-advanced-[^']*" /boot/grub/grub.cfg)";
-        if [ -n "$SUBMENU" ]; then
-            ensure_sudo grub-set-default "$ENTRY";
-        else
-            ensure_sudo grub-set-default "$SUB>$ENTRY";
-        fi
-    }
+    local s="$1" kver="$2";
+    if [[ ! "$kver" =~ ^[[:alnum:]][[:alnum:].+_~-]*$ ]] || [ ! -e "/boot/vmlinuz-$kver" ]; then
+        echo "Kernel image not found or invalid: /boot/vmlinuz-$kver" 1>&2;
+        return 1;
+    fi;
+    local config="/etc/default/grub.d/99-oep-default-$s.cfg";
+    ensure_sudo mkdir -p /etc/default/grub.d || return 1;
+    { 
+        printf "GRUB_DEFAULT=0\nGRUB_TOP_LEVEL='/boot/vmlinuz-%s'\n" "$kver" | ensure_sudo tee "$config" > /dev/null && ensure_sudo update-grub
+    } || { 
+        ensure_sudo rm -f "$config";
+        ensure_sudo update-grub || true;
+        return 1
+    };
+    local first_linux="$(ensure_sudo grep -m1 -E '^[[:space:]]*linux[[:space:]]' /boot/grub/grub.cfg || true)";
+    if [[ " $first_linux " != *"/vmlinuz-$kver "* ]]; then
+        local entry="$(ensure_sudo grep -o "gnulinux-[^']*" /boot/grub/grub.cfg | grep -F -m1 "gnulinux-$kver-advanced-" || true)";
+        if [ -n "$entry" ]; then
+            local submenu="gnulinux-advanced-${entry#"gnulinux-$kver-advanced-"}";
+            if ensure_sudo grep -F 'submenu ' /boot/grub/grub.cfg | grep -Fq "'$submenu'"; then
+                entry="$submenu>$entry";
+            fi;
+        fi;
+        if [ -z "$entry" ] || ! { 
+            printf "GRUB_DEFAULT='%s'\nGRUB_TOP_LEVEL='/boot/vmlinuz-%s'\n" "$entry" "$kver" | ensure_sudo tee "$config" > /dev/null && ensure_sudo update-grub
+        }; then
+            [ -n "$entry" ] || echo "GRUB entry not found for kernel: $kver" 1>&2;
+            ensure_sudo rm -f "$config";
+            ensure_sudo update-grub || true;
+            return 1;
+        fi;
+    fi
 }
 ensure_grub_set_kernel_args () 
 { 
-    local k="$1";
-    shift;
-    local line="$(. /etc/default/grub; printf "%s" "${!k}")" o;
-    for o in "$@";
+    local s="${1:?}" k="${2:?}";
+    shift 2;
+    [[ "$k" =~ ^GRUB_CMDLINE_[A-Z0-9_]+$ ]] || { 
+        echo "Invalid GRUB kernel argument variable: $k" 1>&2;
+        return 1
+    };
+    local arg args=;
+    for arg in "$@";
     do
-        [[ " $line " == *" $o "* ]] || line="$line $o";
+        args="${args:+$args }$arg";
     done;
-    ensure_sudo sed -i "s|^$k=.*|$k=\"$line\"|" /etc/default/grub;
+    local config="/etc/default/grub.d/99-oep-cmdline-$s.cfg";
+    ensure_sudo mkdir -p /etc/default/grub.d || return 1;
+    { 
+        printf '%s="${%s:+$%s }"' "$k" "$k" "$k";
+        printf "'%s'\n" "${args//\'/\'\\\'\'}"
+    } | ensure_sudo tee "$config" > /dev/null || return 1;
     ensure_sudo update-grub
 }
 ensure_hf_token () 
@@ -6320,6 +6849,23 @@ ensure_parse_device ()
     done;
     echo "$device"
 }
+ensure_parse_module_options () 
+{ 
+    local module="$1";
+    shift;
+    local -a prefix=() options=();
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        prefix+=("$1");
+        shift;
+    done;
+    options=($(act_extract_args "${act_name:-}" "$module" "" "${_option_scope_args[@]}"));
+    local index=0;
+    while [ "$index" -lt "${#options[@]}" ] && [ "${options[$index]}" != -- ]; do
+        index=$((index+1));
+    done;
+    [ "$index" -ge "${#options[@]}" ] || index=$((index+1));
+    echo "${prefix[*]} -- ${options[*]:$index}"
+}
 ensure_parse_option () 
 { 
     local option="$1";
@@ -6334,7 +6880,7 @@ ensure_parse_value_option ()
 { 
     local key="$1";
     shift;
-    local v v1 value="";
+    local v v1="" value="";
     for v in "$@";
     do
         case "$v" in 
@@ -6354,47 +6900,6 @@ ensure_parse_value_option ()
         v1="$v";
     done;
     echo "$value"
-}
-ensure_ports_open () 
-{ 
-    local act_name="${1:?}";
-    local name="${2:?}";
-    shift 2;
-    case "$act_name" in 
-        install)
-            ensure_prop set installed/$name/ports "$*"
-        ;;
-        start)
-            ensure_prop set started/$name/ports "$*"
-        ;;
-    esac;
-    if command -v ss > /dev/null; then
-        local port out stopper mname mpath;
-        for port in $*;
-        do
-            out="$(ss -Hltun "sport = :$port")";
-            [ -n "$out" ] || continue;
-            printf "${red}Port %s is occupied${reset}\n" "$port" 1>&2;
-            for mpath in $(ensure_prop find "installed/*/ports") $(ensure_prop find "started/*/ports");
-            do
-                [[ " $(ensure_prop get $mpath) " = *" $port "* ]] || continue;
-                mname="${mpath#*/}";
-                mname="${mname%/*}";
-                stopper="${_act_cache_functions[stop_$mname]:-}";
-                [ -n "$stopper" ] || continue;
-                printf "${red}Stopping $mname to release port %s${reset}\n" "$port" 1>&2;
-                ( set -e;
-                $stopper "$mname" -- ) 1>&2 || true;
-            done;
-            out="$(ss -Hltun "sport = :$port")";
-            [ -n "$out" ] || continue;
-            printf "${red}Port %s is occupied${reset}\n%s\n" "$port" "$out" 1>&2;
-            return 3;
-        done;
-    else
-        printf "${red}Missing ss on the system${reset}\n" 1>&2;
-        return 1;
-    fi
 }
 ensure_project_path () 
 { 
@@ -6495,12 +7000,16 @@ ensure_sbom_format ()
     local key=$1;
     shift;
     case "$key" in 
-        pkg-list | apt-pref | yum-repo-conf | kernel-cmdline | module-list | install-cmdline)
+        pkg-list | apt-pref | yum-repo-conf | kernel-cmdline | module-list | install-cmdline | apt-source)
             local IFS='|';
             local pkg_str="$*";
-            echo "\"$key\": [\"${pkg_str//'|'/\",\"}\"]"
+            if [[ "$key" = "apt-source" && ${#@} -eq 1 ]]; then
+                echo "\"$key\": \"$*\"";
+            else
+                echo "\"$key\": [\"${pkg_str//'|'/\",\"}\"]";
+            fi
         ;;
-        component | repo-name | gpg-key | gpg-key-fingerprint | key-file | apt-source | apt-src-source | apt-list-file | apt-pref-file | apt-repository | yum-repo-file | schema-version | cli-version | cli-url | cli-sha256)
+        component | repo-name | gpg-key | gpg-key-fingerprint | key-file | apt-list-file | apt-source-file | apt-pref-file | apt-repository | yum-repo-file | schema-version | cli-version | cli-url | cli-sha256)
             echo "\"$key\": \"$*\""
         ;;
         *)
@@ -6508,6 +7017,16 @@ ensure_sbom_format ()
             return 3
         ;;
     esac
+}
+ensure_service_close_fds () 
+{ 
+    [ -d "/proc/$BASHPID/fd" ] || return 0;
+    local fd;
+    for fd in /proc/$BASHPID/fd/*;
+    do
+        fd=${fd##*/};
+        (( fd > 2 )) && eval "exec $fd>&-" || true;
+    done > /dev/null 2>&1
 }
 ensure_skills () 
 { 
@@ -6526,15 +7045,22 @@ ensure_skills ()
             else
                 local repository="${3:?}";
                 shift 3;
-                local tmpdir p name;
-                ensure_tmpdir create tmpdir skills;
-                ensure_git_export "$tmpdir" "$version" "$repository" "$@";
-                for p in "$@";
-                do
-                    ensure_rm "$HOME/.agents/skills/${p##*/}";
-                    cp -r "$tmpdir/$p" "$HOME"/.agents/skills;
-                done;
-                ensure_tmpdir destroy "$tmpdir";
+                local tmpdir p name rc=0;
+                tmpdir="$(ensure_tmp_dir skills)" || return 1;
+                ensure_git_export "$tmpdir" "$version" "$repository" "$@" || rc=$?;
+                if [ "$rc" -eq 0 ]; then
+                    for p in "$@";
+                    do
+                        ensure_rm "$HOME/.agents/skills/${p##*/}" && cp -r "$tmpdir/$p" "$HOME"/.agents/skills || { 
+                            rc=$?;
+                            break
+                        };
+                    done;
+                fi;
+                rm -rf -- "$tmpdir" || { 
+                    [ "$rc" -ne 0 ] || rc=1
+                };
+                return "$rc";
             fi
         ;;
         remove)
@@ -6559,11 +7085,7 @@ ensure_sudo ()
             if [ -z "$pid" ] || ! kill -0 "$pid" 2> /dev/null; then
                 ( set +e;
                 trap - ERR EXIT INT TERM;
-                for fd in /proc/$BASHPID/fd/*;
-                do
-                    fd=${fd##*/};
-                    (( fd > 2 )) && eval "exec $fd>&-";
-                done 2> /dev/null;
+                ensure_service_close_fds;
                 while kill -0 $ppid 2> /dev/null; do
                     sudo -n -v < /dev/null > /dev/null 2>&1 || sudo -n true < /dev/null > /dev/null 2>&1 || break;
                     sleep 60;
@@ -6599,18 +7121,33 @@ ensure_sudo ()
         fi;
     fi
 }
-ensure_tmpdir () 
+ensure_tmp_dir () 
 { 
-    case "$1" in 
-        create)
-            printf -v $2 "%s" $(mktemp -d ${4:-/tmp}/openedge-cli-${3:-}.XXXXXX);
-            ensure_trap "rm -rf ${!2} || ensure_sudo rm -rf ${!2}" SIGINT EXIT
-        ;;
-        destroy)
-            rm -rf "$2";
-            ensure_trap - SIGINT EXIT
-        ;;
-    esac
+    local prefix="${1:-tmp}" tmp_root tmpdir;
+    shift || true;
+    tmp_root="$(ensure_parse_value_option parent "$@")";
+    tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}";
+    ( umask 077;
+    mkdir -p -- "$tmp_root" ) || return 1;
+    tmpdir="$(mktemp -d "${tmp_root%/}/${prefix}.XXXXXX")" || return 1;
+    printf '%s\n' "$tmpdir"
+}
+ensure_tmp_file () 
+{ 
+    local prefix="${1:-tmp}" tmp_root suffix tmpfile;
+    shift || true;
+    tmp_root="$(ensure_parse_value_option parent "$@")";
+    tmp_root="${tmp_root:-$(ensure_project_path)/${installer_name:?}/tmp}";
+    suffix="$(ensure_parse_value_option suffix "$@")";
+    suffix="${suffix:-tmp}";
+    ( umask 077;
+    mkdir -p -- "$tmp_root" ) || return 1;
+    tmpfile="$(mktemp --suffix="$suffix" "${tmp_root%/}/${prefix}.XXXXXX")" || return 1;
+    chmod 600 -- "$tmpfile" || { 
+        rm -f -- "$tmpfile";
+        return 1
+    };
+    printf '%s\n' "$tmpfile"
 }
 ensure_trap () 
 { 
@@ -6703,7 +7240,6 @@ install_k3s_io_sriov ()
     fi;
     local script=/opt/edge/scripts/container_setup_sriov.sh;
     local unit=/etc/systemd/system/intel-sriov-vf.service;
-    local source="$workspace/infrastructure/installation-scripts";
     if [ "$(ensure_prop get installed/k3s_io/sriov_owned)" != true ]; then
         local load;
         if ! load="$(systemctl show -p LoadState --value intel-sriov-vf.service)"; then
@@ -6718,8 +7254,8 @@ install_k3s_io_sriov ()
     fi;
     echo "@@STEP Configuring Intel GPU SR-IOV";
     ensure_sudo install -d -m 755 -o root -g root /opt/edge/scripts;
-    ensure_sudo install -m 755 -o root -g root "$source/container_setup_sriov.sh" "$script";
-    sed 's|^ExecStart=/bin/bash |ExecStart=/bin/bash -e -o pipefail |' "$source/systemd/intel-sriov-vf.service" | ensure_sudo install -m 644 -o root -g root /dev/stdin "$unit";
+    ensure_sudo install -m 755 -o root -g root "$workspace/$asset_path/container_setup_sriov.sh" "$script";
+    sed 's|^ExecStart=/bin/bash |ExecStart=/bin/bash -e -o pipefail |' "$workspace/$asset_path/systemd/intel-sriov-vf.service" | ensure_sudo install -m 644 -o root -g root /dev/stdin "$unit";
     ensure_sudo systemctl daemon-reload;
     ensure_sudo systemctl enable intel-sriov-vf.service;
     ensure_sudo systemctl restart intel-sriov-vf.service;
@@ -6731,9 +7267,9 @@ install_k3s_io_sriov ()
 }
 install_reboot () 
 { 
-    [ "$(ensure_prop get reboot_requested)" = "true" ] || return 0;
-    ensure_prop remove reboot_requested;
-    subcommand_setup;
+    [ "$(ensure_prop get installed/reboot/requested)" = "true" ] || return 0;
+    ensure_prop remove installed/reboot/requested;
+    subcommand_setup > /dev/null;
     [ -x "$installer_bin" ] || { 
         echo "Failed to find $installer_cli" 1>&2;
         return 3
@@ -6744,11 +7280,15 @@ install_reboot ()
     };
     local delay=2;
     echo "@@ATTENTION @@BR";
-    echo "@@ATTENTION SYSTEM REBOOT REQUIRED";
+    echo "@@ATTENTION @@CENTER SYSTEM REBOOT REQUIRED";
     echo "@@ATTENTION @@BR";
+    local messages=();
+    mapfile -t messages < <(ensure_prop get installed/reboot/messages);
+    ensure_prop remove installed/reboot/messages;
+    (( ${#messages[@]} == 0 )) || printf "@@ATTENTION %s\n" "${messages[@]}";
     echo "@@ATTENTION RERUN '$installer_name resume' AFTER SYSTEM IS BACK.";
     echo "@@ATTENTION @@BR";
-    echo "@@ATTENTION @@UNTIL +$(( delay * 60 )) Rebooting in %s (cancel: sudo shutdown -c)";
+    echo "@@ATTENTION @@CENTER @@UNTIL +$(( delay * 60 )) Rebooting in %s (cancel: sudo shutdown -c)";
     echo "@@ATTENTION @@BR";
     echo "@@HIGHLIGHT RERUN $installer_name resume";
     ensure_sudo shutdown -r +$delay && sleep infinity
@@ -6917,14 +7457,14 @@ sbom_edge_pack_repo_entries ()
     ensure_sbom_format repo-name "$edge_pack_ppa_repo";
     ensure_sbom_format gpg-key "$edge_pack_ppa_key_url";
     ensure_sbom_format key-file "$edge_pack_ppa_key_file";
-    ensure_sbom_format apt-source "$edge_pack_ppa_source";
-    ensure_sbom_format apt-list-file "$edge_pack_ppa_list_file";
+    ensure_sbom_format apt-source "${edge_pack_ppa_source[@]}";
+    ensure_sbom_format apt-source-file "$edge_pack_ppa_source_file";
     echo "---";
     ensure_sbom_format repo-name "$edge_pack_repo";
     ensure_sbom_format gpg-key "$edge_pack_key_url";
     ensure_sbom_format key-file "$edge_pack_key_file";
-    ensure_sbom_format apt-source "$edge_pack_source";
-    ensure_sbom_format apt-list-file "$edge_pack_list_file";
+    ensure_sbom_format apt-source "${edge_pack_source[@]}";
+    ensure_sbom_format apt-source-file "$edge_pack_source_file";
     ensure_sbom_format apt-pref "${edge_pack_pref[@]}";
     ensure_sbom_format apt-pref-file "$edge_pack_pref_file"
 }
@@ -7000,7 +7540,7 @@ subcommand_list ()
 
             ;;
             --auto-completion | --auto-completion=*)
-                local data="Y21kcyBpbnN0YWxsIHJlbW92ZSBzdGFydCBzdG9wCm5hbWVzIGN1cmwgZG1pZGVjb2RlIGttb2QgcGNpdXRpbHMgc3lzdGVtX2luc3BlY3Rpb24gZ251cGcgd2dldCBjcHVpZCBnYXdrIGpxIGxpYnRiYjEyIGxpYnplMSB5cSBlZGdlX3BhY2tfa2VybmVsX2ltYWdlIHJlYm9vdCBhdXRvY29uZiBhdXRvbWFrZSBidWlsZF9lc3NlbnRpYWwgY2hyb255IGNtYWtlIGRvY2tlcl9pbyBnaXQgZ29sYW5nIGtlcm5lbF9tb2R1bGVfZXNzZW50aWFsIGxpbnV4X3Rvb2xzIGxtX3NlbnNvcnMgbWFrZSBtc3JfdG9vbHMgcGtnX2NvbmZpZyBweXRob24zX2RldiBweXRob24zX3ZlbnYgc3RyZXNzX25nIHN5c2JlbmNoIHY0bF91dGlscyBrM3NfaW8gaW50ZWxfbHBtZCBlZGdlX3BhY2sgYXB0X3RyYW5zcG9ydF9odHRwcyBiYyBjb3JlX3R5cGVzIGVkZ2VfcGFja19iYXNlX3N0YW5kYXJkIGVkZ2VfcGFja19pcHUgZWRnZV9wYWNrX21hbmFnZWFiaWxpdHkgZWRnZV9wYWNrX25wdSBlZGdlX3BhY2tfdHNuIGdwdV9hY2NlbCBsc2JfcmVsZWFzZSBucHVfYWNjZWwgcGNtIHByb2NwcyBzb2Z0d2FyZV9wcm9wZXJ0aWVzX2NvbW1vbiBzeXN0ZW1faW5mbyBwb3dlcl90dW5pbmcgdWJ1bnR1X3NlcnZlciBjZGkgcmVhbHNlbnNlIGVkZ2VfcGFja19tZWRpYV9mZm1wZWcgZWRnZV9wYWNrX21lZGlhX2dzdCBmZm1wZWcgaGFuZGhlbGRfYmx1ZXByaW50IG1pc3Npb25fc2Vuc2luZ19zZXJ2aWNlX2JsdWVwcmludCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV9ibHVlcHJpbnQgZGV0ZXJtaW5pc3RpY190aHJlYXRfZGV0ZWN0aW9uIGVkZ2Vfd29ya2xvYWRzX2FuZF9iZW5jaG1hcmtzIGhhbmRoZWxkX211bHRpX21vZGFsIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2dyb3VuZF9zdGF0aW9uIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX3Zpc2lvbl9hbmFseXRpY3MgdmlwcGV0IHN5c3RlbV9zdW1tYXJ5IGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9oYW5kaGVsZCBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGUgZWRnZV9iYXNlIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9taXNzaW9uX3NlbnNpbmdfc2VydmljZQpmbGFncyBpbnN0YWxsIC0tY29udGludWUgLS1kcnktcnVuIC0tcmVpbnN0YWxsIC0tdmFsaWRhdGUKc3RhdGUgaW5zdGFsbCAtCm1vZCBpbnN0YWxsIHJlYm9vdAptb2QgaW5zdGFsbCBwY20gQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgYnVpbGRfZXNzZW50aWFsCm1vZCBpbnN0YWxsIHB5dGhvbjNfdmVudgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfdHNuIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGNocm9ueQptb2QgaW5zdGFsbCBrM3NfaW8KbW9kIGluc3RhbGwgc29mdHdhcmVfcHJvcGVydGllc19jb21tb24KbW9kIGluc3RhbGwgdmlwcGV0IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCBpbnN0YWxsIGdpdAptb2QgaW5zdGFsbCBlZGdlX2Jhc2UgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBkZXRlcm1pbmlzdGljX3RocmVhdF9kZXRlY3Rpb24gQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfdmlzaW9uX2FuYWx5dGljcyAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBrbW9kCm1vZCBpbnN0YWxsIGdwdV9hY2NlbCAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBjbWFrZQptb2QgaW5zdGFsbCBhdXRvbWFrZQptb2QgaW5zdGFsbCB2NGxfdXRpbHMKbW9kIGluc3RhbGwgc3lzdGVtX3N1bW1hcnkKbW9kIGluc3RhbGwgZ251cGcKbW9kIGluc3RhbGwgbnB1X2FjY2VsIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGxtX3NlbnNvcnMKbW9kIGluc3RhbGwgc3RyZXNzX25nCm1vZCBpbnN0YWxsIGVkZ2VfcGFja19pcHUgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgc3lzdGVtX2luc3BlY3Rpb24KbW9kIGluc3RhbGwgZWRnZV9wYWNrX21lZGlhX2ZmbXBlZyBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBtYWtlCm1vZCBpbnN0YWxsIHVidW50dV9zZXJ2ZXIKbW9kIGluc3RhbGwgZWRnZV9wYWNrX2Jhc2Vfc3RhbmRhcmQgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgZG9ja2VyX2lvCm1vZCBpbnN0YWxsIGxpYnRiYjEyCm1vZCBpbnN0YWxsIHBvd2VyX3R1bmluZyAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBweXRob24zX2Rldgptb2QgaW5zdGFsbCBwa2dfY29uZmlnCm1vZCBpbnN0YWxsIGhhbmRoZWxkX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCBpbnN0YWxsIGdhd2sKbW9kIGluc3RhbGwgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2hhbmRoZWxkIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGxpYnplMSBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBmZm1wZWcKbW9kIGluc3RhbGwgYXV0b2NvbmYKbW9kIGluc3RhbGwgbWlzc2lvbl9zZW5zaW5nX3NlcnZpY2VfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIGluc3RhbGwgYXB0X3RyYW5zcG9ydF9odHRwcwptb2QgaW5zdGFsbCBlZGdlX3BhY2tfbWVkaWFfZ3N0IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHdnZXQKbW9kIGluc3RhbGwgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24gLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgZG1pZGVjb2RlCm1vZCBpbnN0YWxsIHN5c3RlbV9pbmZvIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGtlcm5lbF9tb2R1bGVfZXNzZW50aWFsCm1vZCBpbnN0YWxsIGNwdWlkCm1vZCBpbnN0YWxsIGxzYl9yZWxlYXNlCm1vZCBpbnN0YWxsIGVkZ2VfcGFja19tYW5hZ2VhYmlsaXR5IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGVkZ2Vfd29ya2xvYWRzX2FuZF9iZW5jaG1hcmtzIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHN5c2JlbmNoCm1vZCBpbnN0YWxsIGpxCm1vZCBpbnN0YWxsIHBjaXV0aWxzCm1vZCBpbnN0YWxsIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV91bmNyZXdlZF9hZXJpYWxfdmVoaWNsZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfa2VybmVsX2ltYWdlIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBpbnN0YWxsIG1zcl90b29scwptb2QgaW5zdGFsbCBjZGkgLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgY3VybAptb2QgaW5zdGFsbCBiYwptb2QgaW5zdGFsbCBpbnRlbF9scG1kIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGdvbGFuZwptb2QgaW5zdGFsbCBjb3JlX3R5cGVzIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9taXNzaW9uX3NlbnNpbmdfc2VydmljZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBoYW5kaGVsZF9tdWx0aV9tb2RhbCBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBsaW51eF90b29scwptb2QgaW5zdGFsbCBwcm9jcHMKbW9kIGluc3RhbGwgZWRnZV9wYWNrIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHlxCm1vZCBpbnN0YWxsIHJlYWxzZW5zZSAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBlZGdlX3BhY2tfbnB1IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCmZsYWdzIHJlbW92ZSAtLWRyeS1ydW4gLS1yZW1vdmUtYWxsIC0tcmVtb3ZlLW1lCnN0YXRlIHJlbW92ZSBpbnN0YWxsZWQKbW9kIHJlbW92ZSBwY20gQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHJlbW92ZSBidWlsZF9lc3NlbnRpYWwKbW9kIHJlbW92ZSBlZGdlX3BhY2tfdHNuCm1vZCByZW1vdmUgazNzX2lvCm1vZCByZW1vdmUgdmlwcGV0IEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCByZW1vdmUgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIHJlbW92ZSBnaXQKbW9kIHJlbW92ZSBlZGdlX2Jhc2UgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGRldGVybWluaXN0aWNfdGhyZWF0X2RldGVjdGlvbiBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX3Zpc2lvbl9hbmFseXRpY3MKbW9kIHJlbW92ZSBncHVfYWNjZWwKbW9kIHJlbW92ZSBjbWFrZQptb2QgcmVtb3ZlIGF1dG9tYWtlCm1vZCByZW1vdmUgdjRsX3V0aWxzCm1vZCByZW1vdmUgbnB1X2FjY2VsIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCByZW1vdmUgbG1fc2Vuc29ycwptb2QgcmVtb3ZlIHN0cmVzc19uZwptb2QgcmVtb3ZlIGVkZ2VfcGFja19pcHUKbW9kIHJlbW92ZSBlZGdlX3BhY2tfbWVkaWFfZmZtcGVnCm1vZCByZW1vdmUgbWFrZQptb2QgcmVtb3ZlIGVkZ2VfcGFja19iYXNlX3N0YW5kYXJkCm1vZCByZW1vdmUgZG9ja2VyX2lvCm1vZCByZW1vdmUgcG93ZXJfdHVuaW5nCm1vZCByZW1vdmUgcGtnX2NvbmZpZwptb2QgcmVtb3ZlIGhhbmRoZWxkX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCByZW1vdmUgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2hhbmRoZWxkIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCByZW1vdmUgZmZtcGVnCm1vZCByZW1vdmUgYXV0b2NvbmYKbW9kIHJlbW92ZSBtaXNzaW9uX3NlbnNpbmdfc2VydmljZV9ibHVlcHJpbnQgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tdmVyc2lvbiAtLWszcwptb2QgcmVtb3ZlIGFwdF90cmFuc3BvcnRfaHR0cHMKbW9kIHJlbW92ZSBlZGdlX3BhY2tfbWVkaWFfZ3N0Cm1vZCByZW1vdmUgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24KbW9kIHJlbW92ZSBkbWlkZWNvZGUKbW9kIHJlbW92ZSBzeXN0ZW1faW5mbwptb2QgcmVtb3ZlIGtlcm5lbF9tb2R1bGVfZXNzZW50aWFsCm1vZCByZW1vdmUgY3B1aWQKbW9kIHJlbW92ZSBlZGdlX3BhY2tfbWFuYWdlYWJpbGl0eQptb2QgcmVtb3ZlIHN5c2JlbmNoCm1vZCByZW1vdmUgZWRnZV93b3JrbG9hZHNfYW5kX2JlbmNobWFya3MgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHJlbW92ZSBqcQptb2QgcmVtb3ZlIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV91bmNyZXdlZF9hZXJpYWxfdmVoaWNsZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgcmVtb3ZlIG1zcl90b29scwptb2QgcmVtb3ZlIGNkaQptb2QgcmVtb3ZlIGJjCm1vZCByZW1vdmUgaW50ZWxfbHBtZAptb2QgcmVtb3ZlIGdvbGFuZwptb2QgcmVtb3ZlIGNvcmVfdHlwZXMKbW9kIHJlbW92ZSBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfbWlzc2lvbl9zZW5zaW5nX3NlcnZpY2UgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIHJlbW92ZSBoYW5kaGVsZF9tdWx0aV9tb2RhbCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGxpbnV4X3Rvb2xzCm1vZCByZW1vdmUgZWRnZV9wYWNrIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCByZW1vdmUgeXEKbW9kIHJlbW92ZSByZWFsc2Vuc2UKbW9kIHJlbW92ZSBlZGdlX3BhY2tfbnB1CmZsYWdzIHN0YXJ0IC0tY29udGludWUgLS1kcnktcnVuCnN0YXRlIHN0YXJ0IGluc3RhbGxlZAptb2Qgc3RhcnQgdmlwcGV0IEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBzdGFydCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV92aXNpb25fYW5hbHl0aWNzCm1vZCBzdGFydCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV9ncm91bmRfc3RhdGlvbgptb2Qgc3RhcnQgZWRnZV93b3JrbG9hZHNfYW5kX2JlbmNobWFya3MgQHZhbHVlOi0tdmVyc2lvbiAtLWFpIC0tdmVyc2lvbiAtLWdlbmFpIC0tdmlzaW9uIC0tbWVkaWEKbW9kIHN0YXJ0IGhhbmRoZWxkX211bHRpX21vZGFsIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCmZsYWdzIHN0b3AgLS1kcnktcnVuIC0tc3RvcC1hbGwKc3RhdGUgc3RvcCBzdGFydGVkCm1vZCBzdG9wIHZpcHBldCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2Qgc3RvcCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV92aXNpb25fYW5hbHl0aWNzCm1vZCBzdG9wIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9oYW5kaGVsZCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2Qgc3RvcCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV9ncm91bmRfc3RhdGlvbgptb2Qgc3RvcCBlZGdlX3dvcmtsb2Fkc19hbmRfYmVuY2htYXJrcyBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2Qgc3RvcCBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGUKbW9kIHN0b3AgaGFuZGhlbGRfbXVsdGlfbW9kYWwgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24K" cmd state;
+                local data="Y21kcyBpbnN0YWxsIHJlbW92ZSBzdGFydCBzdG9wCm5hbWVzIGN1cmwgZG1pZGVjb2RlIGttb2QgcGNpdXRpbHMgc3lzdGVtX2luc3BlY3Rpb24gZ251cGcgd2dldCBjcHVpZCBnYXdrIGpxIGxpYnRiYjEyIGxpYnplMSB5cSBvcGVuc3NsIGVkZ2VfcGFja19rZXJuZWxfaW1hZ2Ugc2VjdXJlX2Jvb3Rfc2lnbmluZ19rZXkgcmVib290IGF1dG9jb25mIGF1dG9tYWtlIGJ1aWxkX2Vzc2VudGlhbCBjaHJvbnkgY21ha2UgZG9ja2VyX2lvIGdpdCBnb2xhbmcga2VybmVsX21vZHVsZV9lc3NlbnRpYWwgbGludXhfdG9vbHMgbG1fc2Vuc29ycyBtYWtlIG1zcl90b29scyBwa2dfY29uZmlnIHB5dGhvbjNfZGV2IHB5dGhvbjNfcGlwIHB5dGhvbjNfdmVudiBzdHJlc3Nfbmcgc3lzYmVuY2ggdjRsX3V0aWxzIGszc19pbyBpbnRlbF9scG1kIGVkZ2VfcGFjayBhcHRfdHJhbnNwb3J0X2h0dHBzIGJjIGNvcmVfdHlwZXMgZWRnZV9wYWNrX2Jhc2Vfc3RhbmRhcmQgZWRnZV9wYWNrX2lwdSBlZGdlX3BhY2tfbWFuYWdlYWJpbGl0eSBlZGdlX3BhY2tfbnB1IGVkZ2VfcGFja190c24gZ3B1X2FjY2VsIGxzYl9yZWxlYXNlIG5wdV9hY2NlbCBwY20gcHJvY3BzIHNvZnR3YXJlX3Byb3BlcnRpZXNfY29tbW9uIHN5c3RlbV9pbmZvIHBvd2VyX3R1bmluZyBjZGkgcmVhbHNlbnNlIGVkZ2VfcGFja19tZWRpYV9mZm1wZWcgZWRnZV9wYWNrX21lZGlhX2dzdCBmZm1wZWcgYXZpb25pY19ibHVlcHJpbnQgaGFuZGhlbGRfYmx1ZXByaW50IGxlb19zYXRlbGxpdGVfYmx1ZXByaW50IG1pc3Npb25fc2Vuc2luZ19zZXJ2aWNlX2JsdWVwcmludCB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV9ibHVlcHJpbnQgZGV0ZXJtaW5pc3RpY190aHJlYXRfZGV0ZWN0aW9uIGVkZ2Vfd29ya2xvYWRzX2FuZF9iZW5jaG1hcmtzIGhhbmRoZWxkX2RvY3VtZW50YXRpb25fYXNzaXN0YW50IGhhbmRoZWxkX211bHRpX21vZGFsIGludGVsX2VkZ2VfZ3JhcGhpY3NfZHJpdmVyIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2dyb3VuZF9zdGF0aW9uIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX3Zpc2lvbl9hbmFseXRpY3MgdmlwcGV0IHN5c3RlbV9zdW1tYXJ5IGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9oYW5kaGVsZCBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfYXZpb25pYyBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGUgZWRnZV9iYXNlIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9taXNzaW9uX3NlbnNpbmdfc2VydmljZSBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfbGVvX3NhdGVsbGl0ZQpmbGFncyBpbnN0YWxsIC0tY29udGludWUgLS1kcnktcnVuIC0tcmVpbnN0YWxsIC0tdmFsaWRhdGUKc3RhdGUgaW5zdGFsbCAtCm1vZCBpbnN0YWxsIHJlYm9vdAptb2QgaW5zdGFsbCBwY20gQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgYnVpbGRfZXNzZW50aWFsCm1vZCBpbnN0YWxsIHB5dGhvbjNfdmVudgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfdHNuIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGNocm9ueQptb2QgaW5zdGFsbCBrM3NfaW8KbW9kIGluc3RhbGwgc29mdHdhcmVfcHJvcGVydGllc19jb21tb24KbW9kIGluc3RhbGwgdmlwcGV0IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCBpbnN0YWxsIGdpdAptb2QgaW5zdGFsbCBlZGdlX2Jhc2UgQHZhbHVlOi0tdmVyc2lvbiAtLWVkZ2VwYWNrIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBkZXRlcm1pbmlzdGljX3RocmVhdF9kZXRlY3Rpb24gQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfdmlzaW9uX2FuYWx5dGljcyAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBrbW9kCm1vZCBpbnN0YWxsIGdwdV9hY2NlbCAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBjbWFrZQptb2QgaW5zdGFsbCBhdXRvbWFrZQptb2QgaW5zdGFsbCB2NGxfdXRpbHMKbW9kIGluc3RhbGwgc3lzdGVtX3N1bW1hcnkKbW9kIGluc3RhbGwgZ251cGcKbW9kIGluc3RhbGwgbnB1X2FjY2VsIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGxtX3NlbnNvcnMKbW9kIGluc3RhbGwgc3RyZXNzX25nCm1vZCBpbnN0YWxsIGF2aW9uaWNfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIGluc3RhbGwgZWRnZV9wYWNrX2lwdSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBzeXN0ZW1faW5zcGVjdGlvbgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfbWVkaWFfZmZtcGVnIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGhhbmRoZWxkX2RvY3VtZW50YXRpb25fYXNzaXN0YW50IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIG1ha2UKbW9kIGluc3RhbGwgcHl0aG9uM19waXAKbW9kIGluc3RhbGwgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2xlb19zYXRlbGxpdGUgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgZWRnZV9wYWNrX2Jhc2Vfc3RhbmRhcmQgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIGluc3RhbGwgZG9ja2VyX2lvCm1vZCBpbnN0YWxsIHNlY3VyZV9ib290X3NpZ25pbmdfa2V5Cm1vZCBpbnN0YWxsIGxpYnRiYjEyCm1vZCBpbnN0YWxsIGludGVsX2VkZ2VfZ3JhcGhpY3NfZHJpdmVyIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIHBvd2VyX3R1bmluZyAtLXJlaW5zdGFsbAptb2QgaW5zdGFsbCBweXRob24zX2Rldgptb2QgaW5zdGFsbCBwa2dfY29uZmlnCm1vZCBpbnN0YWxsIGhhbmRoZWxkX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCBpbnN0YWxsIGdhd2sKbW9kIGluc3RhbGwgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2hhbmRoZWxkIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGxpYnplMSBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBmZm1wZWcKbW9kIGluc3RhbGwgYXV0b2NvbmYKbW9kIGluc3RhbGwgbWlzc2lvbl9zZW5zaW5nX3NlcnZpY2VfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIGluc3RhbGwgYXB0X3RyYW5zcG9ydF9odHRwcwptb2QgaW5zdGFsbCBlZGdlX3BhY2tfbWVkaWFfZ3N0IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHdnZXQKbW9kIGluc3RhbGwgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24gLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgZG1pZGVjb2RlCm1vZCBpbnN0YWxsIHN5c3RlbV9pbmZvIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGtlcm5lbF9tb2R1bGVfZXNzZW50aWFsCm1vZCBpbnN0YWxsIGNwdWlkCm1vZCBpbnN0YWxsIGxzYl9yZWxlYXNlCm1vZCBpbnN0YWxsIGVkZ2VfcGFja19tYW5hZ2VhYmlsaXR5IEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGVkZ2Vfd29ya2xvYWRzX2FuZF9iZW5jaG1hcmtzIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIHN5c2JlbmNoCm1vZCBpbnN0YWxsIGpxCm1vZCBpbnN0YWxsIHBjaXV0aWxzCm1vZCBpbnN0YWxsIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV91bmNyZXdlZF9hZXJpYWxfdmVoaWNsZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCBlZGdlX3BhY2tfa2VybmVsX2ltYWdlIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9hdmlvbmljIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIG1zcl90b29scwptb2QgaW5zdGFsbCBjZGkgLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgY3VybAptb2QgaW5zdGFsbCBiYwptb2QgaW5zdGFsbCBpbnRlbF9scG1kIC0tcmVpbnN0YWxsCm1vZCBpbnN0YWxsIGxlb19zYXRlbGxpdGVfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIGluc3RhbGwgZ29sYW5nCm1vZCBpbnN0YWxsIGNvcmVfdHlwZXMgLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX21pc3Npb25fc2Vuc2luZ19zZXJ2aWNlIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIGhhbmRoZWxkX211bHRpX21vZGFsIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCBpbnN0YWxsIG9wZW5zc2wKbW9kIGluc3RhbGwgbGludXhfdG9vbHMKbW9kIGluc3RhbGwgcHJvY3BzCm1vZCBpbnN0YWxsIGVkZ2VfcGFjayBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgaW5zdGFsbCB5cQptb2QgaW5zdGFsbCByZWFsc2Vuc2UgLS1yZWluc3RhbGwKbW9kIGluc3RhbGwgZWRnZV9wYWNrX25wdSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgpmbGFncyByZW1vdmUgLS1kcnktcnVuIC0tcmVtb3ZlLWFsbCAtLXJlbW92ZS1tZQpzdGF0ZSByZW1vdmUgaW5zdGFsbGVkCm1vZCByZW1vdmUgcGNtIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCByZW1vdmUgYnVpbGRfZXNzZW50aWFsCm1vZCByZW1vdmUgZWRnZV9wYWNrX3Rzbgptb2QgcmVtb3ZlIGszc19pbwptb2QgcmVtb3ZlIHZpcHBldCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCByZW1vdmUgZ2l0Cm1vZCByZW1vdmUgZWRnZV9iYXNlIEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIHJlbW92ZSBkZXRlcm1pbmlzdGljX3RocmVhdF9kZXRlY3Rpb24gQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHJlbW92ZSB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV92aXNpb25fYW5hbHl0aWNzCm1vZCByZW1vdmUgZ3B1X2FjY2VsCm1vZCByZW1vdmUgY21ha2UKbW9kIHJlbW92ZSBhdXRvbWFrZQptb2QgcmVtb3ZlIHY0bF91dGlscwptb2QgcmVtb3ZlIG5wdV9hY2NlbCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGxtX3NlbnNvcnMKbW9kIHJlbW92ZSBzdHJlc3NfbmcKbW9kIHJlbW92ZSBhdmlvbmljX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCByZW1vdmUgZWRnZV9wYWNrX2lwdQptb2QgcmVtb3ZlIGVkZ2VfcGFja19tZWRpYV9mZm1wZWcKbW9kIHJlbW92ZSBoYW5kaGVsZF9kb2N1bWVudGF0aW9uX2Fzc2lzdGFudCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIG1ha2UKbW9kIHJlbW92ZSBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfbGVvX3NhdGVsbGl0ZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGVkZ2VfcGFja19iYXNlX3N0YW5kYXJkCm1vZCByZW1vdmUgZG9ja2VyX2lvCm1vZCByZW1vdmUgaW50ZWxfZWRnZV9ncmFwaGljc19kcml2ZXIKbW9kIHJlbW92ZSBwb3dlcl90dW5pbmcKbW9kIHJlbW92ZSBwa2dfY29uZmlnCm1vZCByZW1vdmUgaGFuZGhlbGRfYmx1ZXByaW50IEB2YWx1ZTotLXZlcnNpb24gLS1lZGdlcGFjayAtLXZlcnNpb24gLS1rM3MKbW9kIHJlbW92ZSBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfaGFuZGhlbGQgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIHJlbW92ZSBmZm1wZWcKbW9kIHJlbW92ZSBhdXRvY29uZgptb2QgcmVtb3ZlIG1pc3Npb25fc2Vuc2luZ19zZXJ2aWNlX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCByZW1vdmUgYXB0X3RyYW5zcG9ydF9odHRwcwptb2QgcmVtb3ZlIGVkZ2VfcGFja19tZWRpYV9nc3QKbW9kIHJlbW92ZSB1bmNyZXdlZF9hZXJpYWxfdmVoaWNsZV9ncm91bmRfc3RhdGlvbgptb2QgcmVtb3ZlIGRtaWRlY29kZQptb2QgcmVtb3ZlIHN5c3RlbV9pbmZvCm1vZCByZW1vdmUga2VybmVsX21vZHVsZV9lc3NlbnRpYWwKbW9kIHJlbW92ZSBjcHVpZAptb2QgcmVtb3ZlIGVkZ2VfcGFja19tYW5hZ2VhYmlsaXR5Cm1vZCByZW1vdmUgc3lzYmVuY2gKbW9kIHJlbW92ZSBlZGdlX3dvcmtsb2Fkc19hbmRfYmVuY2htYXJrcyBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGpxCm1vZCByZW1vdmUgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX3VuY3Jld2VkX2FlcmlhbF92ZWhpY2xlIEB2YWx1ZTotLXZlcnNpb24gLS1yZWluc3RhbGwgLS12ZXJzaW9uCm1vZCByZW1vdmUgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX2F2aW9uaWMgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIHJlbW92ZSBtc3JfdG9vbHMKbW9kIHJlbW92ZSBjZGkKbW9kIHJlbW92ZSBiYwptb2QgcmVtb3ZlIGludGVsX2xwbWQKbW9kIHJlbW92ZSBsZW9fc2F0ZWxsaXRlX2JsdWVwcmludCBAdmFsdWU6LS12ZXJzaW9uIC0tZWRnZXBhY2sgLS12ZXJzaW9uIC0tazNzCm1vZCByZW1vdmUgZ29sYW5nCm1vZCByZW1vdmUgY29yZV90eXBlcwptb2QgcmVtb3ZlIGZlZGVyYWxfYW5kX2Flcm9zcGFjZV9haV9zdWl0ZV9taXNzaW9uX3NlbnNpbmdfc2VydmljZSBAdmFsdWU6LS12ZXJzaW9uIC0tcmVpbnN0YWxsIC0tdmVyc2lvbgptb2QgcmVtb3ZlIGhhbmRoZWxkX211bHRpX21vZGFsIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCByZW1vdmUgbGludXhfdG9vbHMKbW9kIHJlbW92ZSBlZGdlX3BhY2sgQHZhbHVlOi0tdmVyc2lvbiAtLXJlaW5zdGFsbCAtLXZlcnNpb24KbW9kIHJlbW92ZSB5cQptb2QgcmVtb3ZlIHJlYWxzZW5zZQptb2QgcmVtb3ZlIGVkZ2VfcGFja19ucHUKZmxhZ3Mgc3RhcnQgLS1jb250aW51ZSAtLWRyeS1ydW4Kc3RhdGUgc3RhcnQgaW5zdGFsbGVkCm1vZCBzdGFydCB2aXBwZXQgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHN0YXJ0IHVuY3Jld2VkX2FlcmlhbF92ZWhpY2xlX3Zpc2lvbl9hbmFseXRpY3MKbW9kIHN0YXJ0IGhhbmRoZWxkX2RvY3VtZW50YXRpb25fYXNzaXN0YW50IEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCm1vZCBzdGFydCBpbnRlbF9lZGdlX2dyYXBoaWNzX2RyaXZlcgptb2Qgc3RhcnQgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24KbW9kIHN0YXJ0IGVkZ2Vfd29ya2xvYWRzX2FuZF9iZW5jaG1hcmtzIEB2YWx1ZTotLXZlcnNpb24gLS1haSAtLXZlcnNpb24gLS1nZW5haSAtLXZpc2lvbiAtLW1lZGlhCm1vZCBzdGFydCBoYW5kaGVsZF9tdWx0aV9tb2RhbCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgpmbGFncyBzdG9wIC0tZHJ5LXJ1biAtLXN0b3AtYWxsCnN0YXRlIHN0b3Agc3RhcnRlZAptb2Qgc3RvcCB2aXBwZXQgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHN0b3AgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfdmlzaW9uX2FuYWx5dGljcwptb2Qgc3RvcCBoYW5kaGVsZF9kb2N1bWVudGF0aW9uX2Fzc2lzdGFudCBAdmFsdWU6LS12ZXJzaW9uIC0tdmVyc2lvbgptb2Qgc3RvcCBpbnRlbF9lZGdlX2dyYXBoaWNzX2RyaXZlcgptb2Qgc3RvcCBmZWRlcmFsX2FuZF9hZXJvc3BhY2VfYWlfc3VpdGVfaGFuZGhlbGQgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHN0b3AgdW5jcmV3ZWRfYWVyaWFsX3ZlaGljbGVfZ3JvdW5kX3N0YXRpb24KbW9kIHN0b3AgZWRnZV93b3JrbG9hZHNfYW5kX2JlbmNobWFya3MgQHZhbHVlOi0tdmVyc2lvbiAtLXZlcnNpb24KbW9kIHN0b3AgZmVkZXJhbF9hbmRfYWVyb3NwYWNlX2FpX3N1aXRlX3VuY3Jld2VkX2FlcmlhbF92ZWhpY2xlCm1vZCBzdG9wIGhhbmRoZWxkX211bHRpX21vZGFsIEB2YWx1ZTotLXZlcnNpb24gLS12ZXJzaW9uCg==" cmd state;
                 [[ $data != @@* ]] || { 
                     echo "Completion data not rendered; run bootstrap" 1>&2;
                     return 3
@@ -7053,19 +7593,25 @@ subcommand_list ()
         set -- "${args[@]}";
     fi;
     if [ $sbom -eq 1 ]; then
+        local -a _option_scope_args=("$@");
         local handles=($(act_find_deps install "$@"));
         if [ ${#handles[*]} -eq 0 ]; then
             echo "No installable components from ${mods[*]}" 1>&2;
             return 3;
         fi;
         ensure_sbom_format schema-version 1;
-        if git rev-parse --is-inside-work-tree &> /dev/null && git remote get-url origin 2> /dev/null | grep -qE 'github\.com[:/]'; then
-            [ -n "$cli_version" ] || cli_version=$(git rev-parse HEAD);
+        local script_dir script_name script_path;
+        script_dir="$(cd "$(dirname "$0")" && pwd -P)";
+        script_name="${0##*/}";
+        script_path="$script_dir/$script_name";
+        if git -C "$script_dir" rev-parse --is-inside-work-tree &> /dev/null && git -C "$script_dir" remote get-url origin 2> /dev/null | grep -qE 'github\.com[:/]'; then
+            [ -n "$cli_version" ] || cli_version=$(git -C "$script_dir" rev-parse HEAD);
             ensure_sbom_format cli-version "$cli_version";
             if [[ "/$0" = *"/rendered/"* ]]; then
-                local remote="$(git remote get-url origin | sed -E 's#(git@|https://)github.com[:/]##; s#\.git$##')";
-                ensure_sbom_format cli-url "https://raw.githubusercontent.com/$remote/$cli_version/${0/#*rendered/rendered}";
-                ensure_sbom_format cli-sha256 "$(sha256sum "$0" | cut -f1 -d' ')";
+                local remote="$(git -C "$script_dir" remote get-url origin | sed -E 's#(git@|https://)github.com[:/]##; s#\.git$##')";
+                local rel_path="$(git -C "$script_dir" rev-parse --show-prefix)$script_name";
+                ensure_sbom_format cli-url "https://raw.githubusercontent.com/$remote/$cli_version/$rel_path";
+                ensure_sbom_format cli-sha256 "$(sha256sum "$script_path" | cut -f1 -d' ')";
             fi;
         fi;
         ensure_sbom_format install-cmdline $installer_name install "${args[@]}";
@@ -7295,6 +7841,10 @@ subcommand_resume ()
         echo "Failed to find $installer_name" 1>&2;
         return 3
     };
+    if [[ -n ${_run_lock_fd:-} ]]; then
+        exec {_run_lock_fd}>&-;
+        _run_lock_fd="";
+    fi;
     exec "$installer_bin" "${args[@]}"
 }
 subcommand_setup () 
@@ -7306,7 +7856,7 @@ subcommand_setup ()
         return 0;
     fi;
     local installer_misc_functions=(_act_levenshtein resolve_uncrewed_aerial_vehicle_vision_analytics_ports system_scan_check_cpu_instructions system_scan_check_docker system_scan_check_membank system_scan_check_network_access system_scan_check_pci_device system_scan_get_system_summary);
-    local installer_skill_text="LS0tCm5hbWU6IG9wZW5lZGdlLWNsaSAgICAKZGVzY3JpcHRpb246IFVzZSB0aGUgb3BlbmVkZ2UtY2xpIGluc3RhbGxlciB0byBpbnN0YWxsLCBzdGFydCwgc3RvcCwgb3IgcmVtb3ZlIE9wZW4gRWRnZSBQbGF0Zm9ybSAoT0VQKSBtb2R1bGVzIGFuZCBwcm9maWxlcyBvbiBhbiBlZGdlIHN5c3RlbS4gVHJpZ2dlciBvbiByZXF1ZXN0cyBsaWtlICJpbnN0YWxsIE9wZW5WSU5PIiwgInNldCB1cCBETCBTdHJlYW1lciIsICJydW4gdGhlIHNtYXJ0IHBhcmtpbmcgc2FtcGxlIiwgImRlcGxveSB0aGUgTWV0cm8gLyBNYW51ZmFjdHVyaW5nIC8gUmV0YWlsIC8gUm9ib3RpY3MgQUkgU3VpdGUiLCAid2hhdCBPRVAgY29tcG9uZW50cyBjYW4gSSBpbnN0YWxsIiwgb3IgInVuaW5zdGFsbCA8T0VQIGNvbXBvbmVudD4iLiAgIApsaWNlbnNlOiBBcGFjaGUtMi4wICAgCi0tLQoKIyBPcGVuIEVkZ2UgUGxhdGZvcm0gQ0xJIEluc3RhbGxlcgoKYG9wZW5lZGdlLWNsaWAgaXMgYSBzZWxmLWNvbnRhaW5lZCBzaGVsbCBzY3JpcHQgdGhhdCBpbnN0YWxscyBPcGVuIEVkZ2UgUGxhdGZvcm0KY29tcG9uZW50cyAoKiptb2R1bGVzKiopIGFuZCBuYW1lZCBncm91cHMgb2YgY29tcG9uZW50cyAoKipwcm9maWxlcyoqKS4gQWx3YXlzIHVzZQppdCBmb3IgT0VQIGluc3RhbGxhdGlvbiB0YXNrcy4gRG9uJ3QgaGFuZC1pbnN0YWxsIHBhY2thZ2VzLCBwaXAgd2hlZWxzLCBvcgpjb250YWluZXJzIHRoYXQgdGhlIGluc3RhbGxlciBhbHJlYWR5IG1hbmFnZXMuCgojIyBDb21tYW5kIHNoYXBlCgpgYGAKb3BlbmVkZ2UtY2xpIDxzdWJjb21tYW5kPiBbb3B0aW9uc10gW21vZHVsZXMvcHJvZmlsZXNdIFstLTxtb2R1bGU+IG1vZHVsZS1vcHRpb25zXSAuLi4KYGBgCgotIFN1YmNvbW1hbmRzIGNhbiBiZSBjaGFpbmVkIGFuZCBydW4gaW4gdGhlIG9yZGVyIGdpdmVuLgotIE9wdGlvbnMgYWZ0ZXIgYSBgLS08bW9kdWxlPmAgdGFnIGFwcGx5IG9ubHkgdG8gdGhhdCBtb2R1bGUuIEFsbCBvdGhlciBvcHRpb25zCiAgYXBwbHkgdG8gZXZlcnkgbmFtZWQgY29tcG9uZW50LgoKIyMgSW5zdGFsbGF0aW9uIHdvcmtmbG93CgoxLiAqKlBpY2sgdGhlIGluc3RhbGxlciBmb3IgdGhlIE9TLioqIFJlYWQgYC9ldGMvb3MtcmVsZWFzZWAuCiAgIC0gVWJ1bnR1L0RlYmlhbjogYG9wZW5lZGdlLWNsaWAKICAgLSBGZWRvcmE6IGBvcGVuZWRnZS1jbGktZmVkb3JhYAogICAtIE90aGVyOiBjaGVjayBgZnJhbWV3b3Jrcy9vZXAtaW5zdGFsbGVyLWNsaS9yZW5kZXJlZC9gIGZvciBhIG1hdGNoaW5nIHZhcmlhbnQuIElmIHRoZXJlIGlzbid0IG9uZSwgc3RvcCBhbmQgdGVsbCB0aGUgdXNlci4KCjIuICoqR2V0IHRoZSBzY3JpcHQqKiAocHJlZmVycmVkOiBkaXJlY3QgZG93bmxvYWQpOgogICBgYGBiYXNoCiAgIGN1cmwgLWZzU0xPIGh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9vcGVuLWVkZ2UtcGxhdGZvcm0vZWRnZS1haS1saWJyYXJpZXMvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL29wZW5lZGdlLWNsaQogICBjaG1vZCAreCBvcGVuZWRnZS1jbGkKICAgYGBgCiAgIEZhbGxiYWNrOiBjbG9uZSBgaHR0cHM6Ly9naXRodWIuY29tL29wZW4tZWRnZS1wbGF0Zm9ybS9lZGdlLWFpLWxpYnJhcmllc2AKICAgYW5kIHJ1biB0aGUgc2NyaXB0IGZyb20gYGZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvcmVuZGVyZWQvYC4KCjMuICoqRmluZCB0aGUgcmlnaHQgY29tcG9uZW50LioqIFJ1biBgLi9vcGVuZWRnZS1jbGkgbGlzdGAuIE1hcCB0aGUgdXNlcidzCiAgIHJlcXVlc3QgdG8gYW4gZXhhY3QgbW9kdWxlIG9yIHByb2ZpbGUgbmFtZSBmcm9tIHRoaXMgb3V0cHV0LiBOZXZlciBndWVzcwogICBuYW1lcy4gSWYgbW9yZSB0aGFuIG9uZSBmaXRzLCBhc2sgdGhlIHVzZXIuCgo0LiAqKkNvbmZpcm0gd2l0aCB0aGUgdXNlci4qKiBTaG93IHRoZSBmdWxsIGNvbW1hbmQgeW91IHBsYW4gdG8gcnVuLiBSdW4gaXQKICAgYXMgYSB1c2VyLiBUaGUgaW5zdGFsbGVyIG1heSB1c2UgYHN1ZG9gIHdpdGhpbiwgc28gZ2V0IGV4cGxpY2l0IGFwcHJvdmFsIAogICBiZWZvcmUgcnVubmluZyBpdC4KCjUuICoqSW5zdGFsbC4qKgogICBgYGBiYXNoCiAgIC4vb3BlbmVkZ2UtY2xpIGluc3RhbGwgPHByb2ZpbGUtb3ItbW9kdWxlPiBbLS08bW9kdWxlPiBvcHRpb25zXQogICBgYGAKICAgYGluc3RhbGxgIHB1bGxzIGluIGRlcGVuZGVuY2llcyBhdXRvbWF0aWNhbGx5LgoKNi4gKipWZXJpZnkuKioKICAgLSBTeXN0ZW0tbGV2ZWw6IGAuL29wZW5lZGdlLWNsaSBsaXN0IC0tc2JvbSA8dGFyZ2V0PmAKICAgLSBVc2VyLWxldmVsOiBjaGVjayBgfi8ubG9jYWwvb3Blbi1lZGdlLXBsYXRmb3JtLzxjb21wb25lbnQ+L2AKCiAgIFJlcG9ydCB3aGF0IHdhcyBpbnN0YWxsZWQgYW5kIHdoZXJlLgoKIyMgT3RoZXIgbGlmZWN5Y2xlIG9wZXJhdGlvbnMKCi0gKipTdGFydC9zdG9wOioqIGAuL29wZW5lZGdlLWNsaSBzdGFydCA8Y29tcG9uZW50PmAgLyBgLi9vcGVuZWRnZS1jbGkgc3RvcCA8Y29tcG9uZW50PmAuICAKICBgLi9vcGVuZWRnZS1jbGkgc3RvcGAgc3RvcHMgYWxsIHByZXZpb3VzbHkgc3RhcnRlZCBjb21wb25lbnRzLiAgCi0gKipSZW1vdmU6KiogYC4vb3BlbmVkZ2UtY2xpIHJlbW92ZSA8Y29tcG9uZW50PmAuIFRoaXMgaXMgKipub3QgcmVjdXJzaXZlKio6ICAKICBpdCByZW1vdmVzIG9ubHkgdGhlIG5hbWVkIGNvbXBvbmVudCBhbmQgbGVhdmVzIGl0cyBkZXBlbmRlbmNpZXMgaW5zdGFsbGVkLiAKICBMaXN0IGRlcGVuZGVuY2llcyBleHBsaWNpdGx5IGlmIG5lZWRlZC4gICAKICBgLi9vcGVuZWRnZS1jbGkgcmVtb3ZlIC0tcmVtb3ZlLWFsbGAgdG8gcmVtb3ZlIGFsbCBwcmV2aW91c2x5IGluc3RhbGxlZC4gIAoKIyMgVHJvdWJsZXNob290aW5nCgotIElmIGEgY29tbWFuZCBmYWlscywgc2hvdyB0aGUgdXNlciB0aGUgcmVsZXZhbnQgZXJyb3Igb3V0cHV0LiBEb24ndCByZXRyeSB3aXRoCiAgZXh0cmEgZmxhZ3MgdW5sZXNzIHRoZSB1c2VyIGFwcHJvdmVzLgotIENoZWNrIHRoZSBSRUFETUUgZm9yIHN1cHBvcnRlZCBvcHRpb25zIGJlZm9yZSBpbnZlbnRpbmcgYW55LgoKIyMgQWR2YW5jZWQgKG9ubHkgaWYgdGhlIHVzZXIgYXNrcykKClRvIGJ1aWxkIGEgY3VzdG9taXplZCBpbnN0YWxsZXIsIGNsb25lIHRoZSByZXBvc2l0b3J5IGFuZCB1c2UgaXRzIGBib290c3RyYXBgCmNvbW1hbmQuIFNlZSB0aGUgUkVBRE1FLgoKIyMgUmVmZXJlbmNlCgotIFtSRUFETUVdKGh0dHBzOi8vZ2l0aHViLmNvbS9vcGVuLWVkZ2UtcGxhdGZvcm0vZWRnZS1haS1saWJyYXJpZXMvYmxvYi9tYWluL2ZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvUkVBRE1FLm1kKTogdGhlIHNvdXJjZSBvZiB0cnV0aCBmb3Igc3ViY29tbWFuZHMgYW5kIG9wdGlvbnMuCi0gW1dlYiBVSV0oaHR0cHM6Ly9kb2NzLm9wZW5lZGdlcGxhdGZvcm0uaW50ZWwuY29tL2Rldi9PRVAtYXJ0aWNsZXMvb2VwLWNsaS1pbnN0YWxsZXIvaW5kZXguaHRtbCk6IGNob29zZSBhIHByb2ZpbGUgb3IgbW9kdWxlIGFuZCBjb3B5IHRoZSBleGFjdCBjb21tYW5kLgo=";
+    local installer_skill_text="LS0tCm5hbWU6IG9wZW5lZGdlLWNsaQpkZXNjcmlwdGlvbjogVXNlIHRoZSBMaW51eCBvcGVuZWRnZS1jbGkgaW5zdGFsbGVyIHRvIGxpc3QsIGluc3RhbGwsIHN0YXJ0LCBzdG9wLCBvciByZW1vdmUgT3BlbiBFZGdlIFBsYXRmb3JtIChPRVApIG1vZHVsZXMgYW5kIHByb2ZpbGVzLiBUcmlnZ2VyIG9uIHJlcXVlc3RzIGxpa2UgImluc3RhbGwgT3BlblZJTk8iLCAic3RhcnQgREwgU3RyZWFtZXIiLCAic3RvcCBhbiBPRVAgYXBwIiwgInJlbW92ZSBhbiBPRVAgY29tcG9uZW50Iiwgb3IgIndoYXQgT0VQIGNvbXBvbmVudHMgY2FuIEkgaW5zdGFsbCIuCmxpY2Vuc2U6IEFwYWNoZS0yLjAgICAKLS0tCgo8IS0tClNQRFgtRmlsZUNvcHlyaWdodFRleHQ6IChDKSAyMDI2IEludGVsIENvcnBvcmF0aW9uClNQRFgtTGljZW5zZS1JZGVudGlmaWVyOiBBcGFjaGUtMi4wCi0tPgoKIyBPcGVuIEVkZ2UgUGxhdGZvcm0gQ0xJIEluc3RhbGxlcgoKYG9wZW5lZGdlLWNsaWAgaXMgYSBzZWxmLWNvbnRhaW5lZCBzaGVsbCBzY3JpcHQgdGhhdCBpbnN0YWxscyBPcGVuIEVkZ2UgUGxhdGZvcm0KY29tcG9uZW50cyAoKiptb2R1bGVzKiopIGFuZCBuYW1lZCBncm91cHMgb2YgY29tcG9uZW50cyAoKipwcm9maWxlcyoqKS4gQWx3YXlzIHVzZQppdCBmb3IgT0VQIGluc3RhbGxhdGlvbiB0YXNrcy4gRG9uJ3QgaGFuZC1pbnN0YWxsIHBhY2thZ2VzLCBwaXAgd2hlZWxzLCBvcgpjb250YWluZXJzIHRoYXQgdGhlIGluc3RhbGxlciBhbHJlYWR5IG1hbmFnZXMuCgojIyBDb21tYW5kIHNoYXBlCgpgYGAKb3BlbmVkZ2UtY2xpIDxzdWJjb21tYW5kPiBbb3B0aW9uc10gW21vZHVsZXMvcHJvZmlsZXNdIFstLTxtb2R1bGU+IG1vZHVsZS1vcHRpb25zXSAuLi4KYGBgCgotIFN1YmNvbW1hbmRzIGNhbiBiZSBjaGFpbmVkIGFuZCBydW4gaW4gdGhlIG9yZGVyIGdpdmVuLgotIE9wdGlvbnMgYWZ0ZXIgYSBgLS08bW9kdWxlPmAgdGFnIGFwcGx5IG9ubHkgdG8gdGhhdCBtb2R1bGUuIEFsbCBvdGhlciBvcHRpb25zCiAgYXBwbHkgdG8gZXZlcnkgbmFtZWQgY29tcG9uZW50LgoKIyMgSW5zdGFsbGF0aW9uIHdvcmtmbG93CgoxLiAqKlVzZSBhbiBpbnN0YWxsZWQgQ0xJIHdoZW4gYXZhaWxhYmxlLioqIENoZWNrIGBjb21tYW5kIC12IG9wZW5lZGdlLWNsaWAgYW5kIHVzZSB0aGF0IGNvbW1hbmQgaWYgcHJlc2VudC4gT3RoZXJ3aXNlLCBwaWNrIHRoZSBpbnN0YWxsZXIgZm9yIHRoZSBPUyBieSByZWFkaW5nIGAvZXRjL29zLXJlbGVhc2VgLgogICAtIFVidW50dS9EZWJpYW46IGBvcGVuZWRnZS1jbGlgCiAgIC0gRmVkb3JhOiBgb3BlbmVkZ2UtY2xpLWZlZG9yYWAKICAgLSBPdGhlcjogY2hlY2sgYGZyYW1ld29ya3Mvb2VwLWluc3RhbGxlci1jbGkvcmVuZGVyZWQvYCBmb3IgYSBtYXRjaGluZyB2YXJpYW50LiBJZiB0aGVyZSBpc24ndCBvbmUsIHN0b3AgYW5kIHRlbGwgdGhlIHVzZXIuCgoyLiAqKklmIHRoZSBDTEkgaXMgdW5hdmFpbGFibGUsIG9idGFpbiB0aGUgc2NyaXB0IGZyb20gdGhlIG9mZmljaWFsIHJlcG9zaXRvcnkuKiogVXNlIHRoZSBtYXRjaGluZyBmaWxlIHVuZGVyIGBmcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL2AgZnJvbSBgaHR0cHM6Ly9naXRodWIuY29tL29wZW4tZWRnZS1wbGF0Zm9ybS9lZGdlLWFpLWxpYnJhcmllc2AuIFByZWZlciBhIHNwZWNpZmllZCByZWxlYXNlIG9yIGNvbW1pdCB3aGVuIG9uZSBpcyByZXF1aXJlZDsgdGhlIGBtYWluYCBVUkwgYmVsb3cgaXMgdW5waW5uZWQuIERvd25sb2FkIHRoZSBmaWxlIGJlZm9yZSBydW5uaW5nIGl0OyBkbyBub3QgcGlwZSBpdCBkaXJlY3RseSB0byBhIHNoZWxsLgogICBgYGBiYXNoCiAgIGN1cmwgLWZzU0xPIGh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9vcGVuLWVkZ2UtcGxhdGZvcm0vZWRnZS1haS1saWJyYXJpZXMvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL3JlbmRlcmVkL29wZW5lZGdlLWNsaQogICBjaG1vZCAreCBvcGVuZWRnZS1jbGkKICAgYGBgCiAgIElmIGEgRmVkb3JhIG9yIG90aGVyIE9TIHZhcmlhbnQgaXMgbmVlZGVkLCB1c2UgaXRzIG1hdGNoaW5nIHJlbmRlcmVkIHNjcmlwdCBpbnN0ZWFkIG9mIHRoZSBVYnVudHUvRGViaWFuIGV4YW1wbGUuIERvIG5vdCBjbGFpbSB0aGUgZG93bmxvYWQgd2FzIGNyeXB0b2dyYXBoaWNhbGx5IHZlcmlmaWVkIHVubGVzcyBhIHRydXN0ZWQgY2hlY2tzdW0gb3Igc2lnbmF0dXJlIHdhcyBhY3R1YWxseSBjaGVja2VkLgogICBGb3IgYSBkb3dubG9hZGVkIGNvcHksIGludm9rZSBpdCBhcyBgLi9vcGVuZWRnZS1jbGlgIHVudGlsIGl0cyBmaXJzdCBpbnZvY2F0aW9uIGluc3RhbGxzIGl0IHVuZGVyIGB+Ly5sb2NhbC9iaW5gOyB0aGVuIHVzZSBgb3BlbmVkZ2UtY2xpYC4KCjMuICoqRmluZCB0aGUgcmlnaHQgY29tcG9uZW50LioqIFJ1biBgb3BlbmVkZ2UtY2xpIGxpc3RgLiBNYXAgdGhlIHVzZXIncwogICByZXF1ZXN0IHRvIGFuIGV4YWN0IG1vZHVsZSBvciBwcm9maWxlIG5hbWUgZnJvbSB0aGlzIG91dHB1dC4gTmV2ZXIgZ3Vlc3MKICAgbmFtZXMuIElmIG1vcmUgdGhhbiBvbmUgZml0cywgYXNrIHRoZSB1c2VyLgoKNC4gKipDb25maXJtIHRoZSBhY3Rpb24gYW5kIHNjb3BlLioqIFNob3cgdGhlIGZ1bGwgY29tbWFuZCBiZWZvcmUgYSBzdGF0ZS1jaGFuZ2luZyBvcGVyYXRpb24gYW5kIGdldCBhcHByb3ZhbCB1bmxlc3MgdGhlIHVzZXIgaGFzIGFscmVhZHkgZXhwbGljaXRseSByZXF1ZXN0ZWQgdGhhdCBleGFjdCBhY3Rpb24uIEFsd2F5cyBleHBsYWluIHRoZSBzY29wZSBhbmQgZ2V0IGV4cGxpY2l0IGNvbmZpcm1hdGlvbiBmb3IgYHJlbW92ZSAtLXJlbW92ZS1hbGxgLiBSdW4gYXMgdGhlIGN1cnJlbnQgdXNlciwgbm90IGFzIHJvb3Q7IGlmIHRoZSBpbnN0YWxsZXIgcmVxdWVzdHMgYHN1ZG9gLCBnZXQgYXBwcm92YWwgYmVmb3JlIGVsZXZhdGlvbi4KCjUuICoqSW5zdGFsbC4qKgogICBgYGBiYXNoCiAgIG9wZW5lZGdlLWNsaSBpbnN0YWxsIDxwcm9maWxlLW9yLW1vZHVsZT4gWy0tPG1vZHVsZT4gb3B0aW9uc10KICAgYGBgCiAgIGBpbnN0YWxsYCBwdWxscyBpbiBkZXBlbmRlbmNpZXMgYXV0b21hdGljYWxseS4KCjYuICoqVmVyaWZ5LioqCiAgIC0gU3lzdGVtLWxldmVsOiBgb3BlbmVkZ2UtY2xpIGxpc3QgLS1zYm9tIDx0YXJnZXQ+YAogICAtIFVzZXItbGV2ZWw6IGNoZWNrIGB+Ly5sb2NhbC9vcGVuLWVkZ2UtcGxhdGZvcm0vPGNvbXBvbmVudD4vYAogICAtIEN1cnJlbnQgaW52b2NhdGlvbiBsb2c6IGB+Ly5sb2NhbC9vcGVuLWVkZ2UtcGxhdGZvcm0vb3BlbmVkZ2UtY2xpL2N1cnJlbnQubG9nc2AgIAogICAtIExhdGVzdCBvcGVyYXRpb24gc3VtbWFyeTogYH4vLmxvY2FsL29wZW4tZWRnZS1wbGF0Zm9ybS9vcGVuZWRnZS1jbGkvc3RhdHVzLmpzb25gICAKCiAgIFJlcG9ydCB3aGF0IHdhcyBpbnN0YWxsZWQgYW5kIHdoZXJlLgoKIyMgT3RoZXIgbGlmZWN5Y2xlIG9wZXJhdGlvbnMKCi0gKipTdGFydC9zdG9wOioqIFVzZSBpbmRpdmlkdWFsIGNvbXBvbmVudHMsIG5vdCBwcm9maWxlczogYG9wZW5lZGdlLWNsaSBzdGFydCA8Y29tcG9uZW50PmAgLyBgb3BlbmVkZ2UtY2xpIHN0b3AgPGNvbXBvbmVudD5gLiBgb3BlbmVkZ2UtY2xpIHN0b3BgIHN0b3BzIGFsbCBwcmV2aW91c2x5IHN0YXJ0ZWQgY29tcG9uZW50czsgZXhwbGFpbiB0aGlzIGJyb2FkIHNjb3BlIGJlZm9yZSBydW5uaW5nIGl0IGlmIHRoZSB1c2VyIGRpZCBub3QgcmVxdWVzdCBzdG9wcGluZyBldmVyeXRoaW5nLgotICoqUmVtb3ZlOioqIGBvcGVuZWRnZS1jbGkgcmVtb3ZlIDxjb21wb25lbnQtb3ItcHJvZmlsZT5gIHJlbW92ZXMgdGhlIHNlbGVjdGVkIHRhcmdldCBidXQgZG9lcyBub3QgcmVjdXJzaXZlbHkgcmVtb3ZlIGl0cyBkZXBlbmRlbmNpZXMuIFVzZSBgb3BlbmVkZ2UtY2xpIHJlbW92ZSAtLXJlbW92ZS1hbGxgIHRvIHJlbW92ZSBhbGwgcHJldmlvdXNseSBpbnN0YWxsZWQgY29tcG9uZW50czsgZXhwbGFpbiB0aGUgZnVsbCBzY29wZSBhbmQgZ2V0IGV4cGxpY2l0IGNvbmZpcm1hdGlvbiBmaXJzdC4KCiMjIFRyb3VibGVzaG9vdGluZwoKLSBJZiBhIGNvbW1hbmQgZmFpbHMsIHNob3cgdGhlIHVzZXIgdGhlIHJlbGV2YW50IGVycm9yIG91dHB1dC4gRG9uJ3QgcmV0cnkgd2l0aAogIGV4dHJhIGZsYWdzIHVubGVzcyB0aGUgdXNlciBhcHByb3Zlcy4KLSBDaGVjayB0aGUgUkVBRE1FIGZvciBzdXBwb3J0ZWQgb3B0aW9ucyBiZWZvcmUgaW52ZW50aW5nIGFueS4KCiMjIEFkdmFuY2VkIChvbmx5IGlmIHRoZSB1c2VyIGFza3MpCgpUbyBidWlsZCBhIGN1c3RvbWl6ZWQgaW5zdGFsbGVyLCBjbG9uZSB0aGUgcmVwb3NpdG9yeSBhbmQgdXNlIGl0cyBgYm9vdHN0cmFwYApjb21tYW5kLiBTZWUgdGhlIFJFQURNRS4KCiMjIFJlZmVyZW5jZQoKLSBbUkVBRE1FXShodHRwczovL2dpdGh1Yi5jb20vb3Blbi1lZGdlLXBsYXRmb3JtL2VkZ2UtYWktbGlicmFyaWVzL2Jsb2IvbWFpbi9mcmFtZXdvcmtzL29lcC1pbnN0YWxsZXItY2xpL1JFQURNRS5tZCk6IHRoZSBzb3VyY2Ugb2YgdHJ1dGggZm9yIHN1YmNvbW1hbmRzIGFuZCBvcHRpb25zLgotIFtXZWIgVUldKGh0dHBzOi8vZG9jcy5vcGVuZWRnZXBsYXRmb3JtLmludGVsLmNvbS9kZXYvT0VQLWFydGljbGVzL29lcC1jbGktaW5zdGFsbGVyL2luZGV4Lmh0bWwpOiBjaG9vc2UgYSBwcm9maWxlIG9yIG1vZHVsZSBhbmQgY29weSB0aGUgZXhhY3QgY29tbWFuZC4K";
     mkdir -p "$(dirname "$installer_bin")";
     { 
         cat > "$installer_bin" <<EOF
@@ -7592,10 +8142,7 @@ system_scan_check_pci_device ()
         local name="$(echo "$lspci_out" | grep -m1 DeviceName: | cut -f2- -d: | sed 's|^ ||g' || true)";
         local driver="$(echo "$lspci_out" | awk '/Kernel driver in use:/{print$NF}' || true)";
         local driver_str="";
-        if [ -n "$driver" ]; then
-            driver_str=$(modinfo $driver 2> /dev/null | awk '/vermagic:/{print$2}' || true);
-            [ -z "$driver_str" ] || driver_str=" · driver $driver $driver_str";
-        fi;
+        [ -z "$driver" ] || driver_str=" · driver $driver $(modinfo $driver 2> /dev/null | awk '/vermagic:/{print$2}' || true)";
         echo "${name:-$default_name}$driver_str";
     fi
 }
@@ -7638,6 +8185,10 @@ verify_gpu_accel_packages ()
 { 
     ensure_apt_is_installed intel-media-va-driver-non-free
 }
+verify_handheld_documentation_assistant () 
+{ 
+    [ -r "$app_dir/Makefile" ] && [ -r "$app_dir/compose/compose.yaml" ] && [ -r "$app_dir/config/images.env" ] && [ -r "$app_dir/.env" ] && [ -r "$app_dir/data/host/prereq-host.json" ]
+}
 verify_handheld_multi_modal () 
 { 
     local app_dir="$workspace"/handheld-multi-modal;
@@ -7654,6 +8205,17 @@ verify_handheld_multi_modal_ready ()
     [ "$status" -ne 7 ] || return 1;
     printf '%s\n' "$output" 1>&2;
     return "$status"
+}
+verify_intel_edge_graphics_driver_build () 
+{ 
+    [ -e "$workspace"/$driver_name.ko ] || { 
+        echo "Missing $driver_name build" 1>&2;
+        return 1
+    };
+    [[ -e "$workspace"/test/iegd_hmi || -e "$workspace"/test/display-test/iegd_flight_sim ]] || { 
+        echo "Missing iegd_hmi or iegd_flight_sim" 1>&2;
+        return 1
+    }
 }
 verify_intel_lpmd () 
 { 
@@ -7686,6 +8248,30 @@ verify_realsense ()
 { 
     configure_realsense "$@";
     ensure_apt_is_installed "${rs_packages[@]}"
+}
+verify_secure_boot_signing_key_matched () 
+{ 
+    local key=$1 cert=$2;
+    ensure_sudo test -r "$key" && ensure_sudo test -r "$cert" || return 1;
+    diff -q <(ensure_sudo openssl pkey -in "$key" -pubout 2> /dev/null) <(ensure_sudo openssl x509 -inform DER -in "$cert" -noout -pubkey 2> /dev/null || ensure_sudo openssl x509 -inform PEM -in "$cert" -noout -pubkey 2> /dev/null) > /dev/null
+}
+verify_secure_boot_signing_key_required () 
+{ 
+    if [ "$(cat /sys/module/module/parameters/sig_enforce || true)" = Y ]; then
+        return 0;
+    else
+        if grep -qE '\[(integrity|confidentiality)\]' /sys/kernel/security/lockdown 2> /dev/null; then
+            return 0;
+        else
+            local f;
+            for f in /sys/firmware/efi/efivars/SecureBoot-*;
+            do
+                [ -e "$f" ] || break;
+                [ "$(od -An -t u1 -j4 -N1 "$f" 2> /dev/null | tr -d ' ')" = 0 ] || return 0;
+            done;
+        fi;
+    fi;
+    return 1
 }
 verify_system_info () 
 { 
