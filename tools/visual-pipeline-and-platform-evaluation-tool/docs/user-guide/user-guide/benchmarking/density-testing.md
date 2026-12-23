@@ -153,6 +153,9 @@ What happens during execution:
 - ViPPET starts the search variable at `1` and measures every run for `max_runtime` seconds.
 - Before the measurement, every run has a warm-up that does not count: `2` seconds after every
   stream has started, or `5` seconds when the streams start more than `3` seconds apart.
+- With a positive **Max runtime**, every stream's frame counter must cover at least that many
+  seconds after warm-up. A delayed counter reading can extend the run. If a stream ends or
+  the runner times out before it observes a full window, the test fails instead of reporting partial FPS.
 - In **classic mode** the search variable is the total stream count; in **mixed mode** it
   is the stream count of the incremented pipeline (the fixed pipeline keeps its `streams`
   value).

@@ -1473,10 +1473,10 @@ class Dlsps2PipelineRunner:
         validation writes no files and publishes nothing. The instances then
         skip DLSPS's own per-instance validation and start together. All instances go to the unpinned worker. The run lasts
         ``max_runtime`` seconds from the moment every stream reports a
-        ``first_frame_time``, plus the warm-up and one poll with
-        ``warmup_extends_run``, so that ``max_runtime`` seconds are measured
-        (``0``: until every instance ends on its own),
-        or until :meth:`cancel`. Every instance is stopped, and its teardown
+        ``first_frame_time``. With ``warmup_extends_run`` and a positive runtime,
+        every stream must instead supply that many seconds of counter readings
+        after warm-up. A zero runtime runs to EOS. All modes support :meth:`cancel`.
+        Every instance is stopped, and its teardown
         waited for (see :meth:`_wait_stopped`), before returning, so the
         caller's execution lease outlives the instances; a cancel before or
         while the instances start starts no further one.
@@ -1491,7 +1491,8 @@ class Dlsps2PipelineRunner:
         starts again from the new reading. The live FPS is the same rate
         between the last two readings. A stream whose count stops growing
         has stalled. A stream without two such readings (a run too short, or
-        one that ended early) falls back to its final ``avg_fps``.
+        one that ended early) falls back to its final ``avg_fps``, except in
+        timed density tests, which reject incomplete measurements.
 
         Latency and VLM samples are read from metrics-manager every
         ``DLSPS2_METRICS_POLL_S`` seconds, with a client of its own and a
@@ -1503,12 +1504,14 @@ class Dlsps2PipelineRunner:
             RuntimeError: If validation fails, a submit fails, an instance
                 ends in ``ERROR`` or ``ABORTED``, a stream produces no frames for
                 ``inactivity_timeout`` seconds, DLSPS stays unreachable for
-                that long, or its status has no ``frame_count``. Not raised
+                that long, its status has no ``frame_count``, or a timed
+                density measurement window cannot be completed. Not raised
                 once the run is cancelled.
         """
         instances: dict[str, str] = {}
         frames = dict.fromkeys(stream_commands, 0)
         seconds = dict.fromkeys(stream_commands, 0.0)
+        require_full_window = self.warmup_extends_run and self.max_runtime > 0
         # Last frame_count reading per stream, and whether a counted interval can start at it.
         readings: dict[str, tuple[int, float, bool]] = {}
         live_fps: dict[str, float] = {}
@@ -1585,21 +1588,24 @@ class Dlsps2PipelineRunner:
                     last_contact = time.monotonic()
                     last_frame = dict.fromkeys(instances, last_contact)
                     playing_since: float | None = None
-                    # Server time of the first frame of the last stream to start.
-                    playing_from = 0.0
+                    sample_from = 0.0
 
                     while not self.cancelled:
                         now = time.monotonic()
-                        run_seconds = self.max_runtime
-                        if self.warmup_extends_run:
-                            # The first poll after the warm-up only opens an interval.
-                            run_seconds += self._warmup() + self.poll_interval
-                        if (
-                            playing_since is not None
-                            and self.max_runtime > 0
-                            and now - playing_since >= run_seconds
-                        ):
-                            break
+                        if playing_since is not None and self.max_runtime > 0:
+                            elapsed_run = now - playing_since
+                            if require_full_window:
+                                if (
+                                    elapsed_run
+                                    > self._warmup()
+                                    + self.max_runtime
+                                    + self.inactivity_timeout
+                                ):
+                                    raise RuntimeError(
+                                        "Timed out waiting for a full FPS measurement window"
+                                    )
+                            elif elapsed_run >= self.max_runtime:
+                                break
 
                         try:
                             statuses = self._statuses(client, instances)
@@ -1630,6 +1636,10 @@ class Dlsps2PipelineRunner:
                                 raise RuntimeError(
                                     f"Stream {sid} failed on DLSPS 2.0: {message}"
                                 )
+                        if require_full_window and "COMPLETED" in states.values():
+                            raise RuntimeError(
+                                "Stream ended before a full FPS measurement window was observed"
+                            )
                         if len(states) == len(instances) and all(
                             state == "COMPLETED" for state in states.values()
                         ):
@@ -1661,6 +1671,9 @@ class Dlsps2PipelineRunner:
                             playing_from = max(first_frames)
                             start_spread = playing_from - min(first_frames)
                             self._slow_start = start_spread > SLOW_START_S
+                            sample_from = playing_from + (
+                                self._warmup() if self.warmup_extends_run else 0.0
+                            )
                             self.logger.info(
                                 "%d stream(s) got their first frames within %.1f s; "
                                 "warm-up %.1f s",
@@ -1680,6 +1693,8 @@ class Dlsps2PipelineRunner:
                                 continue
                             count = int(statuses[sid]["frame_count"])
                             previous = readings.get(sid)
+                            if previous is not None and read_at < previous[1]:
+                                continue
                             if count > 0 and (previous is None or count != previous[0]):
                                 last_frame[sid] = now
                             if (
@@ -1694,12 +1709,10 @@ class Dlsps2PipelineRunner:
                                     frames[sid] += added
                                     seconds[sid] += elapsed
                                     counted.add(sid)
-                            # The server reads the count on its own schedule, so a
-                            # reading can be older than the last stream's first frame.
                             readings[sid] = (
                                 count,
                                 float(read_at),
-                                measuring and read_at >= playing_from,
+                                measuring and read_at >= sample_from,
                             )
 
                         stalled = [
@@ -1736,6 +1749,11 @@ class Dlsps2PipelineRunner:
                             self._try_poll_metrics_manager(
                                 metrics_client, instances, allowed_stream_ids, genai
                             )
+                        if (
+                            require_full_window
+                            and min(seconds.values()) >= self.max_runtime
+                        ):
+                            break
                         time.sleep(self.poll_interval)
                 finally:
                     if instances:

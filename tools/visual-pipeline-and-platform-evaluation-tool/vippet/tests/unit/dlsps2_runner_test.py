@@ -734,11 +734,87 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
             )
             self._run(runner, _FakeStreamSet([[_running(30.0)]]))
             measuring_polls.append(self._pushed_phases().count(RUN_PHASE_MEASURING))
-            self.assertEqual(self.clock.now, 12.0 if extends else 6.0)
+            self.assertEqual(self.clock.now, 11.0 if extends else 6.0)
             self.clock.now = 0.0
 
         # Extended: one measured second per second of max_runtime.
         self.assertEqual(measuring_polls, [2, 6])
+
+    def test_density_excludes_a_cached_warmup_reading(self) -> None:
+        samples = [(0, 0), (1, 50), (1, 50), (3, 120), (4, 140), (5, 160), (6, 180)]
+        fake = _FakeStreamSet(
+            [
+                [_running(20, frame_count=count, frame_count_time=1000 + second)]
+                for second, count in samples
+            ]
+        )
+        runner = self._runner(max_runtime=3, warmup_seconds=2, warmup_extends_run=True)
+
+        result = self._run(runner, fake)
+
+        self.assertEqual(result.stream_fps, {"stream": 20.0})
+
+    def test_density_waits_for_the_full_sample_window_with_slow_polls(self) -> None:
+        def poll() -> list[dict]:
+            second = self.clock.now
+            self.clock.sleep(0.5)
+            count = round(20 * min(second, 7.5) + 60 * max(0, second - 7.5))
+            return [_running(20, frame_count=count, frame_count_time=1000 + second)]
+
+        runner = self._runner(max_runtime=6, warmup_seconds=2, warmup_extends_run=True)
+        result = self._run(runner, _FakeStreamSet([poll]))
+
+        self.assertEqual(result.stream_fps, {"stream": (90 + 90) / 6})
+
+    def test_timed_density_waits_for_the_last_stream_window(self) -> None:
+        polls = [
+            [
+                _running(20, frame_count=20 * second, frame_count_time=1000 + second),
+                _running(20, frame_count=count, frame_count_time=1000 + sample_time),
+            ]
+            for second, (sample_time, count) in enumerate(
+                [(0, 0), (1, 20), (1, 20), (3, 60), (4, 80), (5, 100), (6, 180)]
+            )
+        ]
+        runner = self._runner(max_runtime=3, warmup_seconds=2, warmup_extends_run=True)
+
+        result = self._run_streams(runner, _FakeStreamSet(polls))
+
+        self.assertEqual(result.stream_fps, {"a": 20.0, "b": 40.0})
+
+    def test_timed_density_times_out_when_sample_time_stops_advancing(self) -> None:
+        def poll() -> list[dict]:
+            return [
+                _running(
+                    30, frame_count=int(30 * self.clock.now), frame_count_time=1000
+                )
+            ]
+
+        fake = _FakeStreamSet([poll])
+        runner = self._runner(
+            max_runtime=3,
+            warmup_seconds=2,
+            warmup_extends_run=True,
+            inactivity_timeout=4,
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "Timed out.*measurement window"):
+            self._run(runner, fake)
+
+        self.assertEqual(len(fake.calls("DELETE")), 1)
+
+    def test_timed_density_rejects_eos_before_every_stream_has_a_full_window(
+        self,
+    ) -> None:
+        running = _running(30, avg_fps=30)
+        done = {**running, "state": "COMPLETED"}
+        fake = _FakeStreamSet([[running, running], [running, done], [done, done]])
+        runner = self._runner(max_runtime=6, warmup_seconds=2, warmup_extends_run=True)
+
+        with self.assertRaisesRegex(RuntimeError, "measurement window"):
+            self._run_streams(runner, fake)
+
+        self.assertEqual(len(fake.calls("DELETE")), 2)
 
     def test_cancel_stops_without_raising(self):
         runner = self._runner()

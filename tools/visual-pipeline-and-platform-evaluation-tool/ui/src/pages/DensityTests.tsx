@@ -22,6 +22,7 @@ import {
   DEFAULT_MIXED_STREAMS,
   isClassicSelectionValid,
   isMixedSelectionValid,
+  isValidDensityFpsFloor,
   type ClassicPipelineSelection,
   type DensityMode,
   type MixedPipelineSelection,
@@ -48,6 +49,8 @@ import {
 import { CONTENT_CONTAINER_CLASS, formatErrorMessage } from "@/lib/utils.ts";
 import { NavigationGuard } from "@/components/shared/NavigationGuard";
 
+const MAX_TARGET_FPS = 120;
+
 export const DensityTests = () => {
   const DEFAULT_LOOPING_RUNTIME_SECONDS = 10;
   const pipelines = useAppSelector(selectPipelines);
@@ -61,7 +64,10 @@ export const DensityTests = () => {
     MixedPipelineSelection[]
   >([]);
   const [mixedStreams, setMixedStreams] = useState(DEFAULT_MIXED_STREAMS);
-  const [fpsFloor, setFpsFloor] = useState<number>(30);
+  const [fpsFloorInput, setFpsFloorInput] = useState("30");
+  const fpsFloor = Number(fpsFloorInput);
+  const validFpsFloor =
+    isValidDensityFpsFloor(fpsFloor) && fpsFloor <= MAX_TARGET_FPS;
   const [testResult, setTestResult] = useState<{
     per_stream_fps: number | null;
     min_stream_fps: number | null;
@@ -109,9 +115,11 @@ export const DensityTests = () => {
 
   const isMixedMode = mode === "mixed";
 
-  const canRunTest = isMixedMode
-    ? isMixedSelectionValid(mixedSelections, mixedStreams)
-    : isClassicSelectionValid(classicSelections);
+  const canRunTest =
+    validFpsFloor &&
+    (isMixedMode
+      ? isMixedSelectionValid(mixedSelections, mixedStreams)
+      : isClassicSelectionValid(classicSelections));
 
   const handleRunTest = async () => {
     if (!canRunTest) return;
@@ -243,14 +251,22 @@ export const DensityTests = () => {
       </Tabs>
 
       <div className="my-4">
-        <label className="block text-sm font-medium mb-2">Set target FPS</label>
+        <label
+          htmlFor="density-target-fps"
+          className="block text-sm font-medium mb-2"
+        >
+          Set target FPS
+        </label>
         <div className="flex items-center gap-3">
           <input
+            id="density-target-fps"
             type="number"
-            value={fpsFloor}
-            onChange={(e) => setFpsFloor(Number(e.target.value))}
+            value={fpsFloorInput}
+            onChange={(event) => setFpsFloorInput(event.target.value)}
             min={1}
-            max={120}
+            max={MAX_TARGET_FPS}
+            required
+            aria-invalid={!validFpsFloor}
             disabled={isRunning}
             className="w-24 px-3 py-2 border"
           />
