@@ -18,10 +18,10 @@ Destination - metadata
       Injects ``method=file file-path=<path> [file-format=<format>]`` into the
       ``gvametapublish name=destination`` element already present in the
       pipeline template.
-  ``type=mqtt``
-      Injects ``method=mqtt mqtt-address=<topic>``.
   ``type=kafka``
-      Injects ``method=kafka kafka-address=<topic-or-path>``.
+      Injects ``method=kafka address=<host> topic=<topic>``, where ``host`` is
+      the ``host:port`` bootstrap server, matching the DLSPS 1.0 request.
+      Both ``host`` and ``topic`` are required.
 
 Destination - frame
   ``type=rtsp``
@@ -33,9 +33,15 @@ Destination - frame
 
       The chain added is::
 
-          videoconvert ! openh264enc ! rtph264pay pt=96 \
-              config-interval=1 ! rtspclientsink name=rtsp_sink \
+          videoconvert ! [gvawatermark [displ-cfg=<overlay-properties>] !] \
+              openh264enc bitrate=<encode-bitrate> [gop-size=<encode-gop-size>] ! \
+              h264parse ! rtspclientsink name=rtsp_sink \
               location=rtsp://<host>:<port>/<path>
+
+      ``overlay`` (default true) and ``overlay-properties`` control the
+      ``gvawatermark`` stage; ``encode-bitrate`` is in bits/s (default
+      4000000) and ``encode-gop-size`` is the number of frames between
+      keyframes, matching the DLSPS 1.0 RTSP destination options.
 
       A compatible RTSP server (e.g. MediaMTX) must be reachable at that
       address to accept the push stream.
@@ -49,10 +55,13 @@ Destination - frame
 
       The chain added is::
 
-          videoconvert ! [gvawatermark !] openh264enc name=h264enc \
-              bitrate=<bitrate> ! video/x-h264,profile=baseline ! \
+          videoconvert ! [gvawatermark [displ-cfg=<overlay-properties>] !] \
+              openh264enc name=h264enc bitrate=<bitrate * 1000> ! \
+              video/x-h264,profile=baseline ! \
               whipclientsink name=webrtc_sink \
               signaller::whip-endpoint=<WEBRTC_SIGNALING_SERVER>/<peer-id>/whip
+
+      ``bitrate`` is in kbit/s (default 2048), as in DLSPS 1.0.
 
       A WHIP-compatible signaling/relay server (e.g. MediaMTX) must be
       reachable at that address.  View the stream at
@@ -115,7 +124,7 @@ import os
 import re
 from typing import TYPE_CHECKING
 
-from config.converter import _inject_element_property
+from config.converter import _find_element, _format_value, _inject_element_property
 
 if TYPE_CHECKING:
     from api.schema import DestinationConfig, SourceConfig
@@ -139,31 +148,73 @@ _RTSP_PORT = os.environ.get("RTSP_PORT", "8554")
 
 _WEBRTC_SIGNALING_SERVER = os.environ.get("WEBRTC_SIGNALING_SERVER", "http://mediamtx-server:8889").rstrip("/")
 
+# DLSPS 1.0 path / peer-id pattern; also keeps the value from splicing extra elements into the pipeline.
+_STREAM_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_/-]*[A-Za-z0-9])?$")
 
-def _rtsp_chain(path: str) -> str:
-    """Build the encode + rtspclientsink chain for an RTSP frame destination."""
-    mount = path.lstrip("/")
+
+def _check_stream_id(value: str, field: str) -> str:
+    if not _STREAM_ID_RE.match(value):
+        raise ValueError(
+            f"Invalid {field} {value!r}: use letters, digits, '_', '-' or '/' "
+            "and start and end with a letter or digit."
+        )
+    return value
+
+
+def _watermark_stage(overlay: bool, overlay_properties: dict | None) -> str:
+    """Return the ``gvawatermark !`` stage for a frame destination, or ``""`` when overlay is off."""
+    if not overlay:
+        return ""
+    if not overlay_properties:
+        return "gvawatermark ! "
+    displ_cfg = ",".join(
+        f"{key}={str(value).lower() if isinstance(value, bool) else value}"
+        for key, value in overlay_properties.items()
+    )
+    return f"gvawatermark displ-cfg={_format_value(displ_cfg)} ! "
+
+
+def _rtsp_chain(
+    path: str,
+    *,
+    overlay: bool = True,
+    overlay_properties: dict | None = None,
+    bitrate: int = 4000000,
+    gop_size: int | None = None,
+) -> str:
+    """Build the [watermark +] encode + rtspclientsink chain for an RTSP frame destination.
+
+    ``bitrate`` is in bits/s; ``gop_size`` is the number of frames between keyframes.
+    """
+    mount = _check_stream_id(path.lstrip("/"), "destination.frame.path")
     rtsp_url = f"rtsp://{_RTSP_HOST}:{_RTSP_PORT}/{mount}"
+    gop = f" gop-size={int(gop_size)}" if gop_size else ""
     return (
-        f"videoconvert ! openh264enc ! "
+        f"videoconvert ! {_watermark_stage(overlay, overlay_properties)}"
+        f"openh264enc bitrate={int(bitrate)}{gop} ! "
         f"h264parse ! "
         f"rtspclientsink name=rtsp_sink location={rtsp_url}"
     )
 
 
-def _webrtc_chain(peer_id: str, *, overlay: bool = True, bitrate: int = 2048) -> str:
+def _webrtc_chain(
+    peer_id: str,
+    *,
+    overlay: bool = True,
+    overlay_properties: dict | None = None,
+    bitrate: int = 2048,
+) -> str:
     """Build the encode + whipclientsink chain for a WebRTC frame destination.
 
-    ``gvawatermark`` is included only when ``overlay`` is true.  A
-    WHIP-compatible signaling/relay server (e.g. MediaMTX) must be reachable at
-    the resulting endpoint.
+    ``gvawatermark`` is included only when ``overlay`` is true.  ``bitrate`` is
+    in kbit/s.  A WHIP-compatible signaling/relay server (e.g. MediaMTX) must be
+    reachable at the resulting endpoint.
     """
-    mount = peer_id.strip("/")
+    mount = _check_stream_id(peer_id.strip("/"), "destination.frame.peer-id")
     whip_url = f"{_WEBRTC_SIGNALING_SERVER}/{mount}/whip"
-    overlay_element = "gvawatermark ! " if overlay else ""
     return (
-        f"videoconvert ! {overlay_element}"
-        f"openh264enc complexity=low name=h264enc ! "
+        f"videoconvert ! {_watermark_stage(overlay, overlay_properties)}"
+        f"openh264enc complexity=low name=h264enc bitrate={int(bitrate) * 1000} ! "
         f"video/x-h264,profile=baseline ! "
         f"whipclientsink name=webrtc_sink signaller::whip-endpoint={whip_url}"
     )
@@ -187,8 +238,9 @@ def _replace_appsink_with_chains(pipeline: str, chains: list[str]) -> str:
       backpressure only to its own branch, not to the other destinations or
       the shared upstream pipeline.
 
-    If no ``appsink`` element is found in the pipeline, the original string is
-    returned unchanged and a warning is logged.
+    Raises:
+        ValueError: If the pipeline has no ``appsink`` to replace, so the
+                    requested destination(s) cannot be attached.
     """
     if not chains:
         return pipeline
@@ -203,11 +255,11 @@ def _replace_appsink_with_chains(pipeline: str, chains: list[str]) -> str:
 
     replaced, n = _APPSINK_RE.subn(replacement, pipeline, count=1)
     if n == 0:
-        logger.warning(
-            "No 'appsink' found in pipeline — cannot add %d destination(s).",
-            len(chains),
+        raise ValueError(
+            "The requested destination needs an 'appsink' in the pipeline definition to attach to "
+            f"({', '.join(chain.split()[0] for chain in chains)}); either add one or drop the "
+            "destination from the request and configure the sink in the pipeline definition."
         )
-        return pipeline
 
     if len(chains) == 1:
         logger.debug("Replaced appsink with: %s", chains[0])
@@ -327,6 +379,12 @@ def apply_destination(pipeline: str, destination: DestinationConfig | None) -> s
         meta = destination.metadata
         dest_type = (meta.type or "").lower()
 
+        if dest_type in ("file", "kafka") and not _find_element(pipeline, _METAPUBLISH_ELEMENT):
+            raise ValueError(
+                f"metadata destination type {dest_type!r} needs a "
+                f"'gvametapublish name={_METAPUBLISH_ELEMENT}' element in the pipeline definition."
+            )
+
         if dest_type == "file":
             pipeline = _inject_element_property(pipeline, _METAPUBLISH_ELEMENT, "method", "file")
             if meta.path:
@@ -340,13 +398,17 @@ def apply_destination(pipeline: str, destination: DestinationConfig | None) -> s
             # Broker comes from env vars.
             topic = meta.topic or "dlstreamer_pipeline_results"
             publish_frame = "true" if meta.publish_frame else "false"
-            sink_chains.append(f"mqttsinkpy topic={topic} publish-frame={publish_frame} qos=0")
+            sink_chains.append(f"mqttsinkpy topic={_format_value(topic)} publish-frame={publish_frame} qos=0")
 
         elif dest_type == "kafka":
-            kafka_address = meta.topic
+            if not meta.host or not meta.topic:
+                raise ValueError(
+                    "kafka destination requires destination.metadata.host (host:port) "
+                    "and destination.metadata.topic."
+                )
             pipeline = _inject_element_property(pipeline, _METAPUBLISH_ELEMENT, "method", "kafka")
-            if kafka_address:
-                pipeline = _inject_element_property(pipeline, _METAPUBLISH_ELEMENT, "kafka-address", kafka_address)
+            pipeline = _inject_element_property(pipeline, _METAPUBLISH_ELEMENT, "address", meta.host)
+            pipeline = _inject_element_property(pipeline, _METAPUBLISH_ELEMENT, "topic", meta.topic)
 
         elif dest_type == "opcua":
             # OPC-UA node variable; connection from OPCUA_SERVER_* env vars.
@@ -373,11 +435,22 @@ def apply_destination(pipeline: str, destination: DestinationConfig | None) -> s
         frame_type = (frame.type or "").lower()
 
         if frame_type == "rtsp":
-            sink_chains.append(_rtsp_chain(frame.path or "stream"))
+            sink_chains.append(_rtsp_chain(
+                frame.path or "stream",
+                overlay=frame.overlay,
+                overlay_properties=frame.overlay_properties,
+                bitrate=frame.encode_bitrate,
+                gop_size=frame.encode_gop_size,
+            ))
 
         elif frame_type == "webrtc":
             peer_id = frame.peer_id or frame.path or "dlstreamer"
-            sink_chains.append(_webrtc_chain(peer_id, overlay=frame.overlay, bitrate=frame.bitrate))
+            sink_chains.append(_webrtc_chain(
+                peer_id,
+                overlay=frame.overlay,
+                overlay_properties=frame.overlay_properties,
+                bitrate=frame.bitrate,
+            ))
 
         elif frame_type in ("s3_write", "s3"):
             # S3 bucket from frame.path; connection from S3_STORAGE_* env vars.

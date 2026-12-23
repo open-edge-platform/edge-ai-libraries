@@ -4,7 +4,7 @@
 
 Initial release of Sensor Manager as a camera discovery service.
 
-**Release Date:** December 7, 2026
+**Release Date:** December 10, 2026
 
 **New:**
 

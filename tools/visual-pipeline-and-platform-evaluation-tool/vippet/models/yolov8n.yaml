@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: yolov8n
-display_name: YOLO v8n 640x640
+display_name: Ultralytics YOLO v8n 640x640
 description: "YOLOv8 nano real-time object detector that localizes and classifies objects across the 80 COCO categories (people, vehicles, animals, and common everyday items)."
 source: public
 hub: ultralytics
+license: AGPL-3.0
 type: object_detection
 precisions:
   - precision: INT8

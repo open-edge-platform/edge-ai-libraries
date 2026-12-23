@@ -110,12 +110,6 @@ GStreamer is an open source framework licensed under LGPL. See [GStreamer licens
 
 *Other names and brands may be claimed as the property of others.
 
-## Advanced Setup Options
-
-For alternative ways to set up the microservice, see:
-
-- [How to Deploy with Helm](./get-started/deploy-with-helm.md)
-
 ## Troubleshooting
 
 - For troubleshooting, known issues and limitations, refer to the [Troubleshooting](./troubleshooting.md) article.
@@ -138,7 +132,6 @@ Please contact us at dlsps_support[at]intel[dot]com for more details or any supp
 ./get-started/system-requirements
 ./get-started/environment-variables
 ./get-started/build-from-source
-./get-started/deploy-with-helm
 
 :::
 hide_directive-->

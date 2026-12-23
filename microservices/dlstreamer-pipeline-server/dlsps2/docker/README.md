@@ -59,6 +59,32 @@ docker compose --env-file .env --env-file .env.metrics down
 
 ---
 
+### 3. **Functional Tests** (`docker-compose.test.yml`)
+
+**File:** `docker-compose.test.yml`, layered on `docker-compose.yml`. For testing only; CI uses it for the
+functional tests.
+
+```bash
+docker compose --env-file .env --env-file .env.metrics -f docker-compose.yml -f docker-compose.test.yml up -d --wait
+cd .. && make test-functional PYTHON=/path/to/venv/bin/python && cd docker
+docker compose --env-file .env --env-file .env.metrics -f docker-compose.yml -f docker-compose.test.yml down
+```
+
+`.env.metrics` adds Metrics Manager, which the metrics export tests need.
+
+**Changes to the server:**
+- Starts without proxy variables, because Paho C 1.3.13 in `gvametapublish method=mqtt` sends MQTT through `http_proxy`, even when it is empty, and ignores `no_proxy`. Remote HTTP(S) sources behind a proxy do not work in this setup.
+- Adds a healthcheck, so `up --wait` returns once the REST API answers.
+- Logs verbosely (`GST_DEBUG=3`, `APP_LOG_LEVEL=DEBUG`, `WEB_SERVER_LOG_LEVEL=DEBUG`), so failures can be diagnosed from the logs CI uploads.
+- Mounts `tests/functional/config/config.json` as its `config.json`, which enables the named-pipeline API for the legacy API tests.
+
+**Changes to Metrics Manager:** runs unprivileged, without `/dev/dri` and without hardware telemetry, so the
+stack also starts on machines without a GPU, such as CI runners.
+
+See [tests/functional/README.md](../tests/functional/README.md) for the test settings.
+
+---
+
 ## Quick Start - Metrics Manager Integration
 
 ### Step 1: Prepare Environment
@@ -250,8 +276,11 @@ GST_DEBUG=1                    # GStreamer debug level
 ```
 
 **Worker recycling:**
+
+`DLSPS_WORKER_IDLE_SECONDS` in `.env` (default `60`) sets both container variables below:
 ```bash
 DLSPS_WORKER_RECYCLE_IDLE_SECONDS=60  # Restart the gst worker after this many idle seconds (no pipelines); 0 disables
+DLSPS_PINNED_WORKER_IDLE_SECONDS=60   # Stop a CPU-pinned worker after this many idle seconds; 0 keeps every pinned worker alive; one process per distinct core set.
 ```
 
 **Metrics:**
