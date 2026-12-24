@@ -123,6 +123,8 @@ if (agent === "openclaw" && mode === "apply") {
   const catalogDefaults = {contextWindow: qwen ? 65536 : 32768, maxTokens: 4096};
   for (const [key, value] of Object.entries(catalogDefaults))
     defaultAt(config, ["models", "providers", "ovms", "models", "0", key], value);
+  defaultAt(config, ["tools", "loopDetection", "enabled"], true);
+  defaultAt(config, ["tools", "fs", "workspaceOnly"], true);
   if (qwen) {
     defaultAt(config, ["agents", "defaults", "experimental", "localModelLean"], true);
     defaultAt(config, ["agents", "defaults", "bootstrapMaxChars"], 4000);

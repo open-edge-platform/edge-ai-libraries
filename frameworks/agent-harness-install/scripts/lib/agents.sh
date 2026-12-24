@@ -123,6 +123,44 @@ install_openclaw() {
   spin "npm install -g openclaw" npm install "${npm_args[@]}"
 }
 
+configure_openclaw_security_default() {
+  local key="$1" description="$2"
+  if openclaw config get "$key" --json >/dev/null 2>&1; then
+    return 0
+  fi
+  if openclaw config set "$key" true --strict-json --expect-current-absent >/dev/null 2>&1; then
+    return 0
+  fi
+  if openclaw config get "$key" --json >/dev/null 2>&1; then
+    return 0
+  fi
+  warn "Could not enable OpenClaw $description. Check that the OpenClaw configuration is valid and writable, then re-run ./install.sh onboard."
+  return 1
+}
+
+configure_openclaw_loop_detection() {
+  configure_openclaw_security_default tools.loopDetection.enabled 'tool-loop detection'
+}
+
+configure_openclaw_workspace_only() {
+  configure_openclaw_security_default tools.fs.workspaceOnly 'workspace-only file tools'
+}
+
+configure_openclaw_gateway_loopback() {
+  local bind
+  if ! bind="$(openclaw config get gateway.bind --json 2>/dev/null)"; then
+    openclaw config set gateway.bind '"loopback"' --strict-json --expect-current-absent >/dev/null 2>&1 || true
+    if ! bind="$(openclaw config get gateway.bind --json 2>/dev/null)"; then
+      warn "Could not verify the OpenClaw Gateway bind setting. Check that the configuration is valid and writable, then re-run ./install.sh onboard."
+      return 1
+    fi
+  fi
+  if [[ "$bind" != '"loopback"' ]]; then
+    warn "OpenClaw Gateway must be bound to localhost for AHI host onboarding. Existing gateway.bind was not changed; review it and set it to loopback before re-running ./install.sh onboard."
+    return 1
+  fi
+}
+
 # Registers this installer's OpenAI-compatible endpoint as a custom OpenClaw
 # model provider named "ovms", using OpenClaw's own documented, non-fabricated
 # mechanism (`models.providers` — see docs/gateway/config-tools/
@@ -234,6 +272,8 @@ configure_dcode_provider() {
       /# END agent-harness-install managed provider/ { skip=0; next }
       !skip
     ' "$config_file" >"$tmp"
+  else
+    printf '[startup]\nread_project_dotenv = false\nyolo_switcher = false\n\n' >"$tmp"
   fi
   # A user-owned per-model table must not be duplicated by the Qwen defaults
   # writer. Reject before replacing the config so the valid file stays intact.
@@ -658,6 +698,30 @@ so its requests will fail with 'Unknown model'. Fix it with:
   hermes config set model.default ${model}"
 }
 
+configure_hermes_host_write_root() {
+  local cli_bin="$1" current root
+  if current="$("$cli_bin" config get HERMES_WRITE_SAFE_ROOT --json 2>&1)"; then
+    return 0
+  fi
+  if [[ "$current" != *'Config key not set: HERMES_WRITE_SAFE_ROOT'* ]]; then
+    warn "Could not read the Hermes file-write setting. Check the Hermes configuration, then re-run ./install.sh onboard."
+    return 1
+  fi
+  if ! root="$(cd -- "$HOME" && pwd -P)" || [[ "$root" == / || "$root" == *:* || "$root" =~ [[:cntrl:]] ]]; then
+    warn "Could not choose a safe Hermes file-write root from the home directory."
+    return 1
+  fi
+  if ! "$cli_bin" config set HERMES_WRITE_SAFE_ROOT "$root" >/dev/null 2>&1; then
+    warn "Could not configure the Hermes file-write root. Check the Hermes configuration, then re-run ./install.sh onboard."
+    return 1
+  fi
+  if ! current="$("$cli_bin" config get HERMES_WRITE_SAFE_ROOT --json --raw 2>/dev/null)" ||
+     ! node -e 'try { if (JSON.parse(process.argv[1]) !== process.argv[2]) process.exit(1); } catch { process.exit(1); }' "$current" "$root"; then
+    warn "Could not verify the Hermes file-write root. Check the Hermes configuration, then re-run ./install.sh onboard."
+    return 1
+  fi
+}
+
 # run_agent_onboard — wires the installed agent to HARNESS_LLM_ENDPOINT and
 # verifies it runs.
 run_agent_onboard() {
@@ -687,6 +751,9 @@ Check HARNESS_AGENT, or re-install with --harness <name>."
   case "$agent" in
     openclaw)
       command_exists "$cli_bin" || error "openclaw CLI not found after install."
+      configure_openclaw_loop_detection || return 1
+      configure_openclaw_workspace_only || return 1
+      configure_openclaw_gateway_loopback || return 1
       if configure_openclaw_provider "$endpoint" "$model_hint"; then
         info "Smoke-testing OpenClaw against ${endpoint} (model: ovms/${model_hint})…"
         # The CLI can exit 0 with no output when the upstream call fails
@@ -742,7 +809,8 @@ manually instead: openclaw config set models.providers.ovms '{\"baseUrl\":\"${en
 Behind a proxy, also run it as: env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY dcode …"
       ;;
     hermes)
-      command_exists "$cli_bin" || warn "'${cli_bin}' was not found on PATH after install."
+      command_exists "$cli_bin" || error "'${cli_bin}' was not found on PATH after install."
+      configure_hermes_host_write_root "$cli_bin" || return 1
       info "Hermes is installed. Its own config lives at $(hermes_config_path).
 Point it at ${endpoint} with:
   hermes config set model.provider custom

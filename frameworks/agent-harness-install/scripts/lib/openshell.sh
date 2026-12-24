@@ -616,11 +616,16 @@ _install_openshell_agent() {
     --env "HERMES_HOME=/home/node/.hermes"
     --env "HARNESS_SANDBOX_ENDPOINT=http://host.openshell.internal:${HARNESS_IR_PORT}/v1")
   if [[ "$agent" == deepagents-code ]]; then
-    # OpenShell 0.1.5 denies LangGraph's gRPC bind to IPv4-mapped loopback (::ffff:127.0.0.1); remove when fixed upstream.
+    # Bind LangGraph's gRPC runtime to the same IPv4 loopback address used by
+    # Dcode's local health check. OpenShell 0.1.5 rejected the IPv4-mapped
+    # address that was previously inferred by the runtime.
     agent_env+=(--env "DEEPAGENTS_CODE_NO_UPDATE_CHECK=1"
-      --env "FF_INMEM_CORE=false" --env "PYTHON_GRPC_BIND_HOST=::1")
+      --env "FF_INMEM_CORE=false" --env "PYTHON_GRPC_BIND_HOST=127.0.0.1")
   else
     agent_env+=(--env "OPENAI_API_KEY=not-needed")
+  fi
+  if [[ "$agent" == hermes ]]; then
+    agent_env+=(--env "HERMES_WRITE_SAFE_ROOT=/sandbox")
   fi
   # OpenShell's host-service alias reaches loopback IR without exposing it on a LAN interface.
   # Allow only the agent clients that need to reach the shared inference endpoint.
