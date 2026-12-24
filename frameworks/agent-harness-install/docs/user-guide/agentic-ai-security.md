@@ -39,6 +39,11 @@ deployment, requires a localhost Gateway binding during host onboarding, and
 enables tool-loop detection and workspace-only file tools by default; the other
 safeguards below are provided by OpenClaw defaults.
 
+Existing OpenShell sandboxes require an updated image to receive these startup
+defaults. Restarting or rerunning the installer does not upgrade an existing
+sandbox's image. Back up state and workspace data before planning an image
+migration; existing workspace paths are preserved.
+
 | Safeguard | AHI status | Security value |
 | --- | --- | --- |
 | [Gateway token authentication](https://github.com/openclaw/openclaw/blob/v2026.9.5/docs/gateway/security/network-exposure.md#gateway-websocket-auth) | For a fresh OpenShell configuration, AHI generates a token and binds the Gateway to sandbox localhost. Host onboarding requires a localhost Gateway binding; host authentication depends on the existing configuration. | Requires clients to authenticate before using protected Gateway functions such as chat. |
