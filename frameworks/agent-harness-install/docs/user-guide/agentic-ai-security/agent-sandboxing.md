@@ -184,8 +184,9 @@ the normal installer command for that agent. For example:
 
 This changes the policy supplied when a sandbox is created. Re-running the
 installer does not replace an already-owned sandbox or update its policy. To
-recreate an existing sandbox from the edited file, first back up any workspace
-data you need, then remove only that agent's sandbox and install it again:
+apply security or policy changes that are part of a newly built sandbox image,
+recreate the existing sandbox: remove only that agent's sandbox and install it
+again:
 
 ```bash
 ./uninstall.sh --runtime openshell --harness hermes --sandbox-only --yes

@@ -200,6 +200,22 @@ Sandboxing is opt-in through runtime selection; host deployment remains the
 default. The installer supplies initial sandbox policies and inference
 configuration so users do not need to author a policy to get started.
 
+#### Applying security updates to an existing OpenShell sandbox
+
+Rerunning onboarding or restarting an existing sandbox does not replace its
+image or apply startup defaults that were introduced after it was created.
+To apply new installer security defaults, remove only the affected sandbox and
+reinstall it with the same agent:
+
+```bash
+./uninstall.sh --runtime openshell --harness <agent> --sandbox-only --yes
+./install.sh --runtime openshell --harness <agent> --non-interactive
+```
+
+Use `openclaw`, `deepagents-code`, or `hermes` for `<agent>`. This recreates the
+sandbox and provider for that agent while preserving shared inference and model
+data. Sandbox removal deletes the sandbox state.
+
 ## Future Areas
 
 Potential future areas include a dedicated prompt-protection integration and
