@@ -10,6 +10,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # shellcheck source=scripts/lib/colors.sh
 . "${SCRIPT_DIR}/scripts/lib/colors.sh"
+# shellcheck source=scripts/lib/config.sh
+. "${SCRIPT_DIR}/scripts/lib/config.sh"
+# Profile settings must be exported before the libraries below read their defaults.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  harness_config_apply "$@"
+fi
 # shellcheck source=scripts/lib/verify.sh
 . "${SCRIPT_DIR}/scripts/lib/verify.sh"
 # shellcheck source=scripts/lib/state.sh
@@ -46,7 +52,7 @@ usage() {
   ${C_BOLD}agent-harness-install — Uninstall${C_RESET}
 
   Usage:
-    ./uninstall.sh [--yes] [--delete-models] [--keep-agent-data] [--harness <name>]
+    ./uninstall.sh [--yes] [--delete-models] [--keep-agent-data] [--harness <name>] [--config <file>]
 
   Removes the Inference Router and OpenVINO Model
   Server containers, the installed agent (its package, e.g. "npm uninstall
@@ -68,6 +74,8 @@ usage() {
     --harness <name>     Agent to remove (default: HARNESS_AGENT, else the agent recorded at install time, else openclaw)
     --runtime <host|openshell>  Remove the complete installer-owned deployment and data
     --sandbox-only      Remove only --harness sandbox; preserve inference/models/OpenShell (requires --runtime openshell)
+    --config <file>     Read the same deployment profile the install used, so custom names, ports and paths match (repeatable)
+    --print-config      Print the settings the --config files would apply, then exit
     --help, -h           Show this help message and exit
 
 EOF
@@ -151,6 +159,11 @@ main() {
         [[ -n "${2:-}" ]] || error "--runtime requires host or openshell."
         HARNESS_RUNTIME="$2"; shift ;;
       --agent) usage; error "--agent was renamed to --harness." ;;
+      # Already applied by harness_config_apply before the libraries were sourced.
+      --config)
+        [[ -n "${2:-}" ]] || error "--config requires a profile file path."
+        shift ;;
+      --print-config) ;;
       --help | -h) usage; exit 0 ;;
       *) usage; error "Unknown option: $1" ;;
     esac

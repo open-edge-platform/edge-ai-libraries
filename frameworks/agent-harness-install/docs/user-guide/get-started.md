@@ -167,6 +167,147 @@ auto-detection and returns tool calls as plain text. Passing `--tool_parser`
 through `HARNESS_OVMS_EXTRA_ARGS` is rejected: OVMS does not accept it when
 started from `--config_path`, and the container would crash-loop.
 
+## Deployment Profiles
+
+A profile is a saved set of install choices that can be reused on any number
+of hosts. Pass it with `--config`; `uninstall.sh` accepts the same option so
+custom container names, ports and paths still match:
+
+```bash
+./install.sh --config fleet.profile --non-interactive
+./uninstall.sh --config fleet.profile --yes
+```
+
+A profile is plain `KEY=VALUE` lines, led by `version=1`, using the
+environment variable names listed by `./install.sh --help`:
+
+```text
+version=1
+# Base profile shared by every host
+HARNESS_AGENT=hermes
+HARNESS_HF_MODEL=Qwen/Qwen3-8B
+HARNESS_MODEL_PRECISION=int4
+HARNESS_OVMS_EXTRA_ARGS="--log_level DEBUG"
+```
+
+- `--config` can be repeated. A later file wins over an earlier one, so a
+  per-host override file can follow the base profile; an empty value
+  (`HARNESS_ADVERTISED_HOST=`) removes a key set earlier.
+- Precedence is command-line flag, then environment variable, then profile,
+  then the built-in default.
+- `./install.sh --config fleet.profile --print-config` shows what would be
+  applied and from which file, without installing anything.
+- Files are parsed as data, never sourced: values are literal (no `$` or
+  backticks), values with spaces must be quoted, and unknown keys, duplicate
+  keys and malformed lines are rejected. A profile must be a regular file, not
+  a symlink, not world-writable, owned by you or root, and under 64 KiB.
+- Secrets (tokens, API keys, credentials in URLs), installer-source overrides
+  and the `*_ALLOW_UNVERIFIED_*` switches are not accepted. Keep them in the
+  environment.
+
+### Web UI
+
+`./install.sh ui` starts a local web page that builds a base profile and
+per-host override files, shows what the installer would apply, runs install,
+status or uninstall on this machine, and exports the files as a zip. It needs
+`python3` only. The intent and boundaries of the UI are described in the
+[design notes](get-started/deployment-ui-notes.md).
+
+```bash
+./install.sh ui [--port <n>] [--no-browser]
+```
+
+- The server listens on `127.0.0.1` only. Open the single-use link it prints;
+  to reach it from another machine, forward the port first
+  (`ssh -L <port>:127.0.0.1:<port> <user>@<host>`).
+- The UI writes private profile files and starts the installer with
+  `--config`; it never builds a shell command line. One run at a time; Stop
+  ends the run's process group.
+- A run needs passwordless `sudo`, or run `sudo -v` in the terminal first.
+  Secrets are not stored in profiles, and environment variables still override
+  them, as with `--config`.
+- To install many hosts, download the zip, copy `base.profile` and
+  `hosts/<name>.profile` to each host, and run
+  `./install.sh --config base.profile --config <name>.profile --non-interactive`.
+
+### Observability in a profile
+
+A full install can switch telemetry on at its end, so a fleet comes up with it
+already running. These keys apply to `./install.sh` without a subcommand:
+
+```text
+HARNESS_OBS_ENABLE=1
+HARNESS_OBS_TARGET=all
+HARNESS_OBS_BACKEND=jaeger
+HARNESS_OBS_CONTENT=off
+```
+
+- `HARNESS_OBS_ENABLE=1` runs `./install.sh observability enable` after the
+  agent is installed. `HARNESS_OBS_TARGET` (default `all`), `HARNESS_OBS_BACKEND`,
+  `HARNESS_OBS_ENDPOINT` and `HARNESS_OBS_CONTENT` map to the `--target`,
+  `--backend`, `--endpoint` and `--content` options and are refused without
+  `HARNESS_OBS_ENABLE=1`.
+- Combinations the command would refuse are caught before anything is
+  installed: an endpoint without `HARNESS_OBS_BACKEND=jaeger`, harness options
+  with `HARNESS_OBS_TARGET=router`, the harness target with dcode, and a Jaeger
+  preview with OpenClaw.
+- If enabling fails, the install has already finished; the error prints the
+  `observability enable` command to retry.
+- The UI shows these keys in its Observability group.
+
+### Rolling out to many hosts
+
+Keep what every host shares in one base profile and what differs in one small
+override file per host (or per group of hosts). The `examples/profiles`
+directory has a working set:
+
+```text
+examples/profiles/
+├── base.profile                  # agent, model, observability
+└── hosts/
+    ├── edge-small.profile        # smaller model, LAN address
+    └── edge-openclaw.profile     # OpenClaw instead of Hermes, local-store telemetry
+```
+
+The Web UI produces the same layout in its zip export. To roll it out:
+
+1. Check what a host would get, on any machine, before installing anything.
+   Nothing is installed, and format errors in either file are reported here:
+
+   ```bash
+   ./install.sh --config base.profile --config hosts/edge-small.profile --print-config
+   ```
+
+2. Copy the profiles to each host and install there. Each host runs its own
+   installer, so list the hosts explicitly rather than looping over a pattern:
+
+   ```bash
+   scp base.profile hosts/edge-small.profile <user>@<host>:
+   ssh <user>@<host> './install.sh --config base.profile --config edge-small.profile --non-interactive'
+   ```
+
+   Without a checkout on the host, use the
+   [standalone bootstrap](get-started/run-without-a-checkout.md) and pass the
+   same options after `bash -s --`.
+
+3. Check each host with `./install.sh status`.
+
+4. Remove a host with the same files, so custom names, ports and paths match:
+
+   ```bash
+   ./uninstall.sh --config base.profile --config edge-small.profile --yes
+   ```
+
+- Order matters: the later file wins, so put the override last. Setting a key
+  to an empty value in an override removes it, as `HARNESS_OBS_BACKEND=` does in
+  `edge-openclaw.profile`.
+- Profiles never hold secrets. Set `HF_TOKEN` and similar variables in each
+  host's environment; they also override a profile value.
+- Profile errors are found on each host before it installs anything, so a
+  mistake in one host's file does not affect the others. Re-running on a host
+  that already has a deployment updates it, and uninstall removes the
+  installer's containers and data, so check the host list first.
+
 ## Observability
 
 `observability` turns telemetry on or off for the Inference Router and the

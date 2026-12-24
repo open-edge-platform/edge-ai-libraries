@@ -1,0 +1,154 @@
+<!doctype html>
+<!--
+  Copyright (C) 2026 Intel Corporation
+  SPDX-License-Identifier: Apache-2.0
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>agent-harness-install</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <h1>agent harness installer<small>Deployment profiles</small></h1>
+    </div>
+    <nav aria-label="Sections">
+      <h2 class="nav-title">Steps</h2>
+      <a href="#profile"><span>1</span>Base profile</a>
+      <div id="subnav" class="subnav"></div>
+      <a href="#hosts"><span>2</span>Host overrides</a>
+      <a href="#preview"><span>3</span>Preview</a>
+      <a href="#run"><span>4</span>Run</a>
+      <a href="#export"><span>5</span>Export</a>
+    </nav>
+  </aside>
+
+  <div class="content">
+  <header class="topbar">
+    <div id="preflight" class="chips" aria-live="polite"></div>
+    <button id="quit" type="button" class="secondary">Quit UI</button>
+  </header>
+
+  <div class="hero">
+    <h2>Build a deployment, then run it or export it.</h2>
+    <p>Pick your agent, runtime and model, preview exactly what the installer will read, and run it on this machine or hand the profile files to other hosts.</p>
+  </div>
+
+  <main>
+    <section id="profile" class="card">
+      <div class="card-head">
+        <span class="step">1</span>
+        <div>
+          <h2>Base profile</h2>
+          <p class="hint">Settings shared by every host. Leave a field empty to keep the installer default.
+            Secrets such as tokens and API keys are not stored in profiles; keep them in the environment.</p>
+        </div>
+      </div>
+      <details id="import">
+        <summary>Import an existing profile</summary>
+        <input id="import-file" type="file" accept=".profile,.txt,.zip,text/plain,application/zip">
+        <p id="import-note" class="hint"></p>
+        <textarea id="import-text" rows="6" spellcheck="false" placeholder="version=1&#10;HARNESS_AGENT=hermes"></textarea>
+        <button id="import-apply" type="button" class="secondary">Load into the form</button>
+        <button id="import-host" type="button" class="secondary">Load into the selected host override</button>
+        <p id="import-error" class="error" role="alert"></p>
+      </details>
+      <div id="form"></div>
+    </section>
+
+    <section id="hosts" class="card">
+      <div class="card-head">
+        <span class="step">2</span>
+        <div>
+          <h2>Per-host overrides <span class="hint">(optional)</span></h2>
+          <p class="hint">An override file is applied after the base profile on one host. An empty value removes a base setting there.</p>
+        </div>
+      </div>
+      <div class="row">
+        <select id="host-select" aria-label="Host"></select>
+        <input id="host-name" type="text" placeholder="new host name" aria-label="New host name" maxlength="63">
+        <button id="host-add" type="button" class="secondary">Add host</button>
+        <button id="host-remove" type="button" class="secondary">Remove host</button>
+      </div>
+      <p id="host-error" class="error" role="alert"></p>
+      <div id="host-editor"></div>
+    </section>
+
+    <section id="preview" class="card">
+      <div class="card-head">
+        <span class="step">3</span>
+        <div>
+          <h2>Preview</h2>
+          <p id="preview-status" class="hint"></p>
+        </div>
+      </div>
+      <ul id="preview-warnings" class="warnings"></ul>
+      <div class="columns">
+        <div><h3>base.profile</h3><pre id="preview-base"></pre></div>
+        <div id="preview-host-col" hidden><h3>Host override</h3><pre id="preview-host"></pre></div>
+        <div><h3>Effective settings</h3><pre id="preview-effective"></pre></div>
+      </div>
+    </section>
+
+    <section id="run" class="card">
+      <div class="card-head">
+        <span class="step">4</span>
+        <div>
+          <h2>Run on this machine</h2>
+          <p class="hint">Runs the installer here with the base profile and the host selected above. It must not need a sudo password:
+            run <code>sudo -v</code> first or use passwordless sudo. Output streams below.</p>
+        </div>
+      </div>
+      <div class="row">
+        <select id="run-action" aria-label="Action">
+          <option value="install">Install</option>
+          <option value="inference">Provision inference only</option>
+          <option value="status">Status</option>
+          <option value="uninstall">Uninstall</option>
+        </select>
+        <button id="run-start" type="button" class="go">Start</button>
+        <button id="run-stop" type="button" class="secondary" disabled>Stop</button>
+        <span id="run-status" class="status"></span>
+      </div>
+      <fieldset id="uninstall-options" hidden>
+        <legend>Uninstall removes the deployment, its containers and state</legend>
+        <label><input id="opt-keep-models" type="checkbox"> Keep downloaded models (--keep-models)</label>
+        <label><input id="opt-keep-data" type="checkbox"> Keep agent data, ~/.hermes or ~/.deepagents (--keep-agent-data)</label>
+        <label><input id="opt-sandbox-only" type="checkbox"> Remove only the agent sandbox (--sandbox-only, OpenShell runtime)</label>
+        <label>Agent to remove (--harness)
+          <select id="opt-harness">
+            <option value="">As in the profile, else the installed agent</option>
+          </select>
+        </label>
+        <p id="uninstall-models" class="hint"></p>
+        <label>Type <code>uninstall</code> to confirm <input id="opt-confirm" type="text" autocomplete="off"></label>
+      </fieldset>
+      <p id="run-blocked" class="error" role="status"></p>
+      <p id="run-note" class="hint"></p>
+      <p id="run-error" class="error" role="alert"></p>
+      <ul id="run-notices" class="warnings"></ul>
+      <pre id="run-log" aria-live="off"></pre>
+    </section>
+
+    <section id="export" class="card">
+      <div class="card-head">
+        <span class="step">5</span>
+        <div>
+          <h2>Export for other hosts</h2>
+          <p class="hint">Downloads a zip with <code>base.profile</code>, one file per host under <code>hosts/</code>, and the commands to run.</p>
+        </div>
+      </div>
+      <button id="export-zip" type="button" class="go">Download zip</button>
+      <p id="export-error" class="error" role="alert"></p>
+    </section>
+  </main>
+  </div>
+</div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

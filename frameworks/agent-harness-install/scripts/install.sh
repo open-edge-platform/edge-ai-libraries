@@ -13,6 +13,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 # shellcheck source=lib/colors.sh
 . "${SCRIPT_DIR}/scripts/lib/colors.sh"
+# The UI only needs python3 and builds profiles itself, so it starts before any library loads.
+if [[ "${BASH_SOURCE[0]}" == "$0" && "${1:-}" == ui ]]; then
+  command -v python3 >/dev/null 2>&1 || error "The UI needs python3. Install it (for example: sudo apt-get install python3) and retry."
+  exec python3 "${SCRIPT_DIR}/scripts/ui/server.py" "${@:2}"
+fi
+# shellcheck source=lib/config.sh
+. "${SCRIPT_DIR}/scripts/lib/config.sh"
+# Profile settings must be exported before the libraries below read their defaults.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  harness_config_apply "$@"
+fi
 # shellcheck source=lib/verify.sh
 . "${SCRIPT_DIR}/scripts/lib/verify.sh"
 # shellcheck source=lib/state.sh
@@ -53,6 +64,7 @@ usage() {
 
   Usage:
     ./install.sh [options]                      Run the full install + onboarding (host mode requires --model)
+    ./install.sh ui [--port <n>] [--no-browser]   Open a local web UI to build deployment profiles and run them (loopback only)
     ./install.sh models <list|remove> [name]     List or delete exported OpenVINO models
     ./install.sh mcp register <name> <url> [agent]  Register an arbitrary MCP endpoint URL
     ./install.sh skill <install|list|remove> [path|name]  Manage Hermes skills
@@ -70,6 +82,11 @@ usage() {
   Options:
     --non-interactive                Skip prompts (uses env vars / defaults)
     --skip-gpu-check                  Skip Intel GPU detection/driver checks
+    --config <file>                   Load settings from a deployment profile (repeatable; a later file wins over an earlier one).
+                                       Precedence: flag > environment > profile > default. A profile is plain KEY=VALUE lines
+                                       led by version=1, using the environment variable names below; it is never sourced and
+                                       cannot hold secrets or checksum-relaxing switches
+    --print-config                    Print the settings the --config files would apply, then exit
     --harness <openclaw|deepagents-code|hermes>  Agent harness to install (sets HARNESS_AGENT)
     --runtime <host|openshell>         Execution runtime (default: host; OpenShell supports OpenClaw/Deep Agents Code/Hermes)
     --model <model-name>              Model to serve (OpenShell default: OpenVINO/Qwen3.5-9B-int8-ov; host mode requires selection), named as its hub
@@ -84,7 +101,7 @@ usage() {
     --model-revision <rev>             Branch, tag or commit (model-download and hf-snapshot exporters)
     --model-type <type>                Model type, e.g. llm (model-download exporter; hls needs 3d-pose|rppg|ai-ecg)
     --model-precision <int4|int8|fp16|fp32>  Weight precision (default: int8; model-download, docker-pull and export-model-py exporters)
-    --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: CPU)
+    --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: GPU)
     --help, -h                        Show this help message and exit
 
   Observability options (./install.sh observability ...):
@@ -105,6 +122,8 @@ usage() {
     HARNESS_AGENT               openclaw | deepagents-code | hermes (default: openclaw)
     HARNESS_RUNTIME             host (default) | openshell
     HARNESS_OPENSHELL_GATEWAY   OpenShell gateway name (default: openshell); profile records it
+    HARNESS_OBS_ENABLE          1 = run 'observability enable' at the end of a full install (profile key; the next four apply only with it)
+    HARNESS_OBS_TARGET, HARNESS_OBS_BACKEND, HARNESS_OBS_ENDPOINT, HARNESS_OBS_CONTENT  Same as --target, --backend, --endpoint, --content (default target: all)
     HERMES_INSTALL_URL            Custom Hermes installer URL (default: scripts/install.sh at a pinned hermes-agent commit, checksum built in)
     HERMES_INSTALL_SHA256         Expected SHA-256 of the Hermes installer (required with HERMES_INSTALL_URL unless HERMES_ALLOW_UNVERIFIED_INSTALL=1)
     HERMES_ALLOW_UNVERIFIED_INSTALL  Run a custom Hermes installer without a pinned checksum (not recommended)
@@ -309,6 +328,47 @@ print_done() {
   printf '\n%s%s=== Installation complete ===%s\n\n' "$C_GREEN" "$C_BOLD" "$C_RESET"
 }
 
+OBS_PROFILE_ARGS=()
+
+# Turns the HARNESS_OBS_* settings into 'observability enable' arguments and
+# validates them now, so a bad value fails before anything is installed.
+observability_profile_args() {
+  OBS_PROFILE_ARGS=()
+  if [[ -z "${HARNESS_OBS_ENABLE:-}" ]]; then
+    [[ -z "${HARNESS_OBS_TARGET:-}${HARNESS_OBS_BACKEND:-}${HARNESS_OBS_ENDPOINT:-}${HARNESS_OBS_CONTENT:-}" ]] \
+      || error "HARNESS_OBS_TARGET, _BACKEND, _ENDPOINT and _CONTENT need HARNESS_OBS_ENABLE=1."
+    return 0
+  fi
+  [[ "$HARNESS_OBS_ENABLE" == 1 ]] || error "HARNESS_OBS_ENABLE must be 1 (or unset)."
+  OBS_PROFILE_ARGS=(--target "${HARNESS_OBS_TARGET:-all}")
+  [[ -z "${HARNESS_OBS_BACKEND:-}" ]] || OBS_PROFILE_ARGS+=(--backend "$HARNESS_OBS_BACKEND")
+  [[ -z "${HARNESS_OBS_ENDPOINT:-}" ]] || OBS_PROFILE_ARGS+=(--endpoint "$HARNESS_OBS_ENDPOINT")
+  [[ -z "${HARNESS_OBS_CONTENT:-}" ]] || OBS_PROFILE_ARGS+=(--content "$HARNESS_OBS_CONTENT")
+  metrics_parse_args enable "${OBS_PROFILE_ARGS[@]}"
+  [[ -z "${HARNESS_OBS_ENDPOINT:-}" || "${HARNESS_OBS_BACKEND:-}" == jaeger ]] \
+    || error "HARNESS_OBS_ENDPOINT needs HARNESS_OBS_BACKEND=jaeger."
+  local agent
+  agent="$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
+  if [[ "$M_TARGET" == harness && "$agent" != hermes && "$agent" != openclaw ]]; then
+    error "HARNESS_OBS_TARGET=harness: no telemetry support for ${agent}. Use router or all."
+  fi
+  if [[ "$M_TARGET" != router && "$agent" == openclaw && "${HARNESS_OBS_BACKEND:-}" == jaeger && "${HARNESS_OBS_CONTENT:-}" == preview ]]; then
+    error "HARNESS_OBS_CONTENT=preview needs HARNESS_OBS_BACKEND=sqlite for OpenClaw."
+  fi
+}
+
+# Runs at the end of a full install; the install itself has already succeeded.
+apply_profile_observability() {
+  [[ "${#OBS_PROFILE_ARGS[@]}" -gt 0 ]] || return 0
+  info "Enabling observability from the profile"
+  local rc=0
+  set +e
+  ( set -e; run_metrics_command enable "${OBS_PROFILE_ARGS[@]}" )
+  rc=$?
+  set -e
+  (( rc == 0 )) || error "The install finished, but enabling observability failed. Retry: ./install.sh observability enable ${OBS_PROFILE_ARGS[*]}"
+}
+
 # print_status — combined health view: host/GPU, OVMS, the Inference Router,
 # and the installed agent. Read-only; touches nothing.
 print_status() {
@@ -470,6 +530,11 @@ main() {
     case "$1" in
       --non-interactive) NON_INTERACTIVE=1 ;;
       --skip-gpu-check) SKIP_GPU_CHECK=1 ;;
+      # Already applied by harness_config_apply before the libraries were sourced.
+      --config)
+        [[ -n "${2:-}" ]] || { usage; error "--config requires a profile file path."; }
+        shift ;;
+      --print-config) ;;
       --harness)
         [[ -n "${2:-}" ]] || { usage; error "--harness requires a value (openclaw|deepagents-code|hermes)."; }
         HARNESS_AGENT="$2"; shift ;;
@@ -518,6 +583,7 @@ main() {
   case "${positional[0]:-}" in
     "" | inference | onboard) validate_hermes_pin ;;
   esac
+  if [[ -z "${positional[0]:-}" ]]; then observability_profile_args; fi
 
   # Group refresh may exec this script again. Do it before opening the
   # deployment lock, so the new process cannot inherit and reacquire that lock.
@@ -606,6 +672,7 @@ run_installer_command() {
     fi
     install_openshell_agent
     onboard_openshell_agent
+    apply_profile_observability
     print_done
     exit 0
   fi
@@ -652,6 +719,7 @@ re-run ./install.sh."
   step 3 "$TOTAL_STEPS" "Onboarding"
   run_agent_onboard
 
+  apply_profile_observability
   print_done
 }
 
