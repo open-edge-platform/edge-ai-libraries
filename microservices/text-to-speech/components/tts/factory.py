@@ -1,6 +1,7 @@
 from components.tts.base import TTSServiceConfig
 from components.tts.kokoro import IMPLEMENTATIONS as KOKORO_IMPLEMENTATIONS
 from components.tts.openvino import IMPLEMENTATIONS as OPENVINO_IMPLEMENTATIONS
+from components.tts.phonon import IMPLEMENTATIONS as PHONON_IMPLEMENTATIONS
 from components.tts.pytorch import IMPLEMENTATIONS as PYTORCH_IMPLEMENTATIONS
 
 
@@ -12,6 +13,7 @@ _RUNTIME_IMPLEMENTATIONS = {
     "openvino": OPENVINO_IMPLEMENTATIONS,
     "pytorch": PYTORCH_IMPLEMENTATIONS,
     "kokoro": KOKORO_IMPLEMENTATIONS,
+    "phonon": PHONON_IMPLEMENTATIONS,
 }
 
 
