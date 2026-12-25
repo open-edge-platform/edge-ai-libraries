@@ -4,7 +4,7 @@
 
 (() => {
   const state = { schema: null, base: {}, hosts: {}, selected: '', run: null, previewTimer: null, previewSeq: 0,
-    missing: [], missingExport: [], exportInvalid: false };
+    missing: [], missingExport: [], profileInvalid: false };
   const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
   const $ = (id) => document.getElementById(id);
 
@@ -141,11 +141,11 @@
   function syncActions() {
     const labels = (keys) => keys.map((key) => fieldOf(key).label).join(', ');
     const blocked = needsModel() && state.missing.length > 0;
-    $('run-start').disabled = !!(state.run && !state.run.done) || blocked;
+    $('run-start').disabled = !!(state.run && !state.run.done) || blocked || state.profileInvalid;
     $('run-blocked').textContent = blocked ? `Fill in the required settings (*) first: ${labels(state.missing)}.` : '';
     $('run-note').textContent = !blocked && needsModel() && state.usesExportedModel
       ? 'No model is set, so the installer will use the model already exported on this machine.' : '';
-    $('export-zip').disabled = state.exportInvalid || state.missingExport.length > 0;
+    $('export-zip').disabled = state.profileInvalid || state.missingExport.length > 0;
     const host = selectedHost();
     // An empty host value removes the setting, which means the installer default rather than the base value.
     const runtime = host && 'HARNESS_RUNTIME' in host ? host.HARNESS_RUNTIME : state.base.HARNESS_RUNTIME;
@@ -249,7 +249,7 @@
     $('preview-host-col').hidden = !state.selected;
     $('preview-host').textContent = state.selected ? data.host_text : '';
     $('preview-effective').textContent = data.loader_ok === null ? '' : (data.effective || '(no settings)');
-    state.exportInvalid = Object.keys(data.errors).length > 0;
+    state.profileInvalid = bad;
     applyRequired(data);
   }
 
