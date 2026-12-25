@@ -198,7 +198,9 @@
     const name = $('host-name').value.trim();
     $('host-error').textContent = '';
     if (!HOST_NAME.test(name)) { $('host-error').textContent = "Use letters, digits, '.', '_' and '-'."; return; }
-    if (name in state.hosts) { $('host-error').textContent = 'That host already exists.'; return; }
+    if (Object.keys(state.hosts).some((existing) => existing.toLowerCase() === name.toLowerCase())) {
+      $('host-error').textContent = 'That host already exists (names are not case-sensitive).'; return;
+    }
     state.hosts[name] = {};
     state.selected = name;
     $('host-name').value = '';

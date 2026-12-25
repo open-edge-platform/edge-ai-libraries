@@ -234,6 +234,29 @@ class ProfileTests(unittest.TestCase):
         _, warnings = server.validate_values({"HARNESS_AGENT": "hermes"})
         self.assertEqual(warnings, [])
 
+    def test_a_port_used_twice_is_warned_about(self):
+        _, warnings = server.validate_values({"HARNESS_OVMS_REST_PORT": "9000", "HARNESS_IR_PORT": "9000"})
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("9000", warnings[0])
+        _, warnings = server.validate_values({"HARNESS_IR_PORT": "8000"})
+        self.assertEqual(len(warnings), 1, "a port that equals another setting's default counts")
+
+    def test_host_names_may_not_differ_by_case_only(self):
+        base = {"HARNESS_HF_MODEL": "org/m"}
+        with self.assertRaises(server.ProfileError):
+            server.build_export({"base": base, "hosts": {"edge": {}, "Edge": {}}})
+        with self.assertRaises(server.ProfileError):
+            server.build_export({"base": base, "hosts": {"h%d" % i: {} for i in range(server.MAX_ZIP_FILES)}})
+        self.assertTrue(server.build_export({"base": base, "hosts": {"h%d" % i: {} for i in range(server.MAX_ZIP_FILES - 2)}}))
+
+    def test_zip_import_refuses_duplicate_files(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("base.profile", "version=1\n")
+            archive.writestr("hosts/a.profile", "version=1\n")
+            archive.writestr("hosts/A.profile", "version=1\n")
+        with self.assertRaises(server.ProfileError):
+            server.parse_profile_zip(base64.b64encode(buffer.getvalue()).decode())
     def test_required_settings_follow_the_other_choices(self):
         rules = server.required_rules
         self.assertEqual(set(rules({})), {"HARNESS_HF_MODEL"})

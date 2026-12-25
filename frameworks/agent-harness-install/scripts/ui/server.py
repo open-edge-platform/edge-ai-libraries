@@ -52,6 +52,7 @@ PROFILE_VERSION = "1"
 DEFAULT_PORT = 8765
 MAX_BODY = 256 * 1024
 MAX_VALUE_LEN = 1024
+MAX_ZIP_FILES = 200
 MAX_LOG_LINES = 20000
 MAX_LOG_LINE = 4000
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -288,6 +289,13 @@ def runtime_issues(values):
         for key in ("HARNESS_BIND_HOST", "HARNESS_ADVERTISED_HOST"):
             if values.get(key) not in (None, "", "127.0.0.1"):
                 errors[key] = "OpenShell mode requires 127.0.0.1"
+    users = {}
+    for key, field in FIELD_BY_KEY.items():
+        if field["kind"] == "port":
+            users.setdefault(values.get(key) or field["default"], []).append(field["label"])
+    for port, labels in users.items():
+        if len(labels) > 1:
+            warnings.append("Port %s is used by more than one setting (%s); the second service will fail to start." % (port, ", ".join(labels)))
     return errors, warnings
 
 
@@ -502,9 +510,14 @@ def parse_profile_zip(encoded):
             strip = tops.pop() + "/"
         infos = [(i, i.filename[len(strip):]) for i in files]
         infos = [(i, n) for i, n in infos if n != "README.txt"]
-        if len(infos) > 200:
+        if len(infos) > MAX_ZIP_FILES:
             raise ProfileError("the zip holds too many files")
+        seen = set()
         for info, name in infos:
+            # Host files are extracted on case-insensitive disks too, so names may not differ by case alone.
+            if name.lower() in seen:
+                raise ProfileError("the zip lists %s more than once" % name)
+            seen.add(name.lower())
             match = re.fullmatch(r"hosts/([^/]+)\.profile", name)
             if name != "base.profile" and not (match and host_name_ok(match.group(1))):
                 raise ProfileError("unexpected file in the zip: %s" % name)
@@ -775,6 +788,11 @@ def build_export(payload):
     hosts = payload.get("hosts") or {}
     if not isinstance(hosts, dict):
         raise ProfileError("hosts must be an object")
+    if len(hosts) > MAX_ZIP_FILES - 2:
+        raise ProfileError("too many hosts for one zip (at most %d)" % (MAX_ZIP_FILES - 2))
+    folded = [name.lower() for name in hosts if isinstance(name, str)]
+    if len(set(folded)) != len(folded):
+        raise ProfileError("host names must differ by more than upper and lower case")
     errors = profile_issues(base, None)[0]
     if errors:
         raise ProfileError("fix the base profile first: " + "; ".join("%s: %s" % kv for kv in errors.items()))
