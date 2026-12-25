@@ -216,6 +216,7 @@
   // ----------------------------------------------------------- preview --
   function schedulePreview() {
     clearTimeout(state.previewTimer);
+    syncActions();
     state.previewTimer = setTimeout(refreshPreview, 350);
   }
 
