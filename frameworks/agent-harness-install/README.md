@@ -90,10 +90,14 @@ for details.
   non-technical readers.
 - [Get Started](./docs/user-guide/get-started.md): install flow, usage and
   [model sources](./docs/user-guide/get-started.md#model-sources) (Hugging Face,
-  Ollama, remote URL and the other Model Download hubs).
+  Ollama, remote URL and the other Model Download hubs), plus
+  [deployment profiles](./docs/user-guide/get-started.md#deployment-profiles)
+  and [rolling out to many hosts](./docs/user-guide/get-started.md#rolling-out-to-many-hosts).
 - [Run Without a Checkout](./docs/user-guide/get-started/run-without-a-checkout.md):
   the standalone `curl | bash` bootstrap path.
 - [Uninstall](./docs/user-guide/get-started/uninstall.md).
+- [Deployment Profiles and Web UI: Design Notes](./docs/user-guide/get-started/deployment-ui-notes.md):
+  why profiles and the UI exist, and what they do not do.
 - [Known Limitations](./docs/user-guide/known-limitations.md).
 
 ## Layout
@@ -105,8 +109,10 @@ for details.
 ├── uninstall.sh                    # removes the Inference Router, OVMS, the installed agent, and state dir (models too, unless --keep-models)
 ├── scripts/
 │   ├── install.sh                  # payload: install flow + status/onboard/models/mcp/skill subcommands
+│   ├── ui/                         # `install.sh ui`: local web UI that builds deployment profiles and runs them (Python 3 stdlib)
 │   └── lib/
 │       ├── colors.sh               # logging/spinner helpers
+│       ├── config.sh               # --config deployment profile loader
 │       ├── state.sh                # state dir, symlink-safe path assertions, atomic writes
 │       ├── sudo.sh                 # non-interactive-safe sudo authorization
 │       ├── verify.sh               # HTTPS-only, checksum-verified downloads of third-party scripts
@@ -122,6 +128,8 @@ for details.
 │       └── metrics.sh              # observability commands for Router and Hermes telemetry
 ├── docs/
 │   └── user-guide/                 # usage documentation (see Documentation above)
+├── examples/
+│   └── profiles/                   # sample base profile and per-host overrides for fleet installs
 └── test/
     ├── metrics-test.sh             # observability behavior tests (Docker/Hermes stubbed)
     ├── metrics-cli-test.sh         # observability CLI entry-point tests

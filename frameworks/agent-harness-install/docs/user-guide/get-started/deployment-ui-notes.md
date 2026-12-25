@@ -1,0 +1,90 @@
+<!--
+  Copyright (C) 2026 Intel Corporation
+  SPDX-License-Identifier: Apache-2.0
+-->
+
+# Deployment Profiles and Web UI: Design Notes
+
+These notes record why the deployment profile format and `./install.sh ui`
+exist, what they are meant to do, and what they deliberately do not do. For
+usage, see [Deployment Profiles](../get-started.md#deployment-profiles).
+
+## Intent
+
+The installer is driven by flags and environment variables. That works for one
+host, but it makes a repeatable setup hard to write down, review and reuse on
+many hosts. The UI is an alternative front end to the same installer, not a
+second installer:
+
+- A user opens the UI (from a clone, or through the standalone `curl`
+  bootstrap), picks the deployment options they want, and gets a **profile
+  file** that records those choices.
+- The profile is the input for installing on any number of systems, either
+  from the UI or by passing it to the installer script with `--config`. A
+  profile built in the UI and one written by hand are interchangeable.
+- For a fleet, a **base profile** holds what every host shares, and a small
+  **override file per host** holds what differs.
+
+The UI is a convenience for building and applying profiles. Everything it can
+do is also possible with the script and a text editor.
+
+## Design decisions
+
+- **One source of truth.** The installer's own loader (`scripts/lib/config.sh`)
+  reads profiles. The UI never re-implements install logic; it writes profiles
+  and starts `install.sh` with `--config`. Its previews are checked by the
+  real loader, so what the UI shows is what the installer applies.
+- **Data, not code.** A profile is plain `KEY=VALUE` lines led by `version=1`.
+  It is parsed, never sourced, so a shared profile cannot run commands.
+- **No secrets in profiles.** Tokens, API keys and credentials in URLs are
+  refused, as are installer-source overrides and the `*_ALLOW_UNVERIFIED_*`
+  switches. Profiles are meant to be copied and shared; secrets stay in each
+  host's environment.
+- **Same precedence everywhere.** Command-line flag, then environment, then a
+  later profile, then an earlier profile, then the built-in default. A
+  per-host file is just a later profile.
+- **Loader before libraries.** The libraries fix their defaults from the
+  environment when they are sourced, so profiles are loaded before that
+  happens. This is why the profile applies to every setting uniformly.
+- **Standard library only.** The UI needs `python3` and nothing else, so it
+  can run on a fresh host without a package install.
+- **Local and single-user.** The server listens on loopback only, uses a
+  single-use login link, checks Host and Origin, serves a fixed set of static
+  files and starts only argument lists it builds itself. It runs one job at a
+  time. To use it on a remote host, forward the port over `ssh`.
+- **Mistakes are caught early.** Cross-field rules, such as an observability
+  endpoint needing the Jaeger backend, are checked in the UI and again by the
+  installer, before anything is installed.
+
+## Scope
+
+In scope:
+
+- Building, importing and exporting a base profile and per-host overrides.
+- Previewing the effective settings of a host.
+- Running install, status and uninstall on the machine the UI runs on.
+- Install-time observability settings (`HARNESS_OBS_*`).
+
+Not in scope:
+
+- Driving other hosts. The UI does not connect to remote machines; the export
+  is copied to each host and applied there (see
+  [Rolling out to many hosts](../get-started.md#rolling-out-to-many-hosts)).
+- Storing or managing secrets.
+- A multi-user or network-exposed service.
+- Replacing the command line. New installer options appear in profiles first;
+  the UI follows through a schema that a test keeps equal to the loader's
+  allowed keys.
+
+Possible later work: user-defined OpenShell sandbox egress rules (network and
+file access) in the UI and in profiles.
+
+## Keeping it consistent
+
+- The list of profile keys lives in `scripts/lib/config.sh`. The UI's field
+  schema in `scripts/ui/server.py` must match it; `test/ui-test.py` fails
+  when they differ.
+- Rules that exist in both the shell and the UI (observability combinations)
+  are tested on both sides.
+- Example profiles live in `examples/profiles` and are loaded by the runtime
+  tests and the UI tests, so they cannot drift from the format.
