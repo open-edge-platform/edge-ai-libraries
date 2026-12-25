@@ -88,9 +88,21 @@
       </div>
       <ul id="preview-warnings" class="warnings"></ul>
       <div class="columns">
-        <div><h3>base.profile</h3><pre id="preview-base"></pre></div>
-        <div id="preview-host-col" hidden><h3>Host override</h3><pre id="preview-host"></pre></div>
-        <div><h3>Effective settings</h3><pre id="preview-effective"></pre></div>
+        <div>
+          <h3>Shared settings <small>(base.profile)</small></h3>
+          <p class="hint">The file for every host. Only values you changed from the defaults are listed. <code>version=1</code> is the file format and is added automatically.</p>
+          <pre id="preview-base"></pre>
+        </div>
+        <div id="preview-host-col" hidden>
+          <h3>Selected host only <small>(hosts/&lt;name&gt;.profile)</small></h3>
+          <p class="hint">Overrides applied on top of the shared settings for the host selected above.</p>
+          <pre id="preview-host"></pre>
+        </div>
+        <div>
+          <h3>Final result</h3>
+          <p class="hint">What the installer will use after combining the shared settings, the host overrides and its defaults.</p>
+          <pre id="preview-effective"></pre>
+        </div>
       </div>
     </section>
 

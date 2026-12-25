@@ -148,6 +148,8 @@ details > p, details > input[type=file], details > textarea, details > button { 
 .field .help { font-size: var(--fs-sm); color: var(--muted); }
 .field .error { font-size: var(--fs-md); min-height: 0; }
 .field .error:empty { display: none; }
+.columns .hint { margin: 0 0 .5rem; font-size: var(--fs-md); }
+.columns h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; font-family: var(--mono); }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; margin-top: .8rem; }
 .override { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; margin: .5rem 0; }
 .override code { min-width: 15rem; padding: .35rem .5rem; }
