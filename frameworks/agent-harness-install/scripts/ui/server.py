@@ -442,7 +442,7 @@ def build_profile(values, title=None, override=False):
         if value is None or (value == "" and not override):
             continue
         lines.append("%s=%s" % (key, format_value(value) if value else ""))
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" if lines else ""
 
 
 def parse_profile(text):
