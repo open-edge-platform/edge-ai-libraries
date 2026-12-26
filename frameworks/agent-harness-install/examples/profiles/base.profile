@@ -1,6 +1,5 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-version=1
 # Base profile shared by every host in the fleet; hosts/*.profile override it.
 HARNESS_AGENT=hermes
 HARNESS_HF_MODEL=Qwen/Qwen3-8B

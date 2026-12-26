@@ -8,14 +8,12 @@
 # libraries are sourced: they fix their defaults from the environment at
 # source time, and several record whether a variable was set (*_WAS_SET).
 #
-# Format (version 1): `version=1`, then KEY=VALUE lines. Files are parsed as
+# Format: KEY=VALUE lines. Files are parsed as
 # data and never sourced. Values are literal: nothing is expanded, so a value
 # cannot contain `$` or a backtick. Quote values that contain spaces ("..." or
 # '...'). An empty value removes a key set by an earlier file.
 # Precedence: command-line flag > environment > later --config file >
 # earlier --config file > built-in default.
-
-HARNESS_CONFIG_VERSION=1
 
 # Settings a profile may carry. Secrets, installer-source overrides and every
 # *_ALLOW_UNVERIFIED_* switch are deliberately absent and stay environment-only.
@@ -70,7 +68,7 @@ _harness_config_check_file() {
 # _harness_config_parse_file FILE -- validates FILE strictly and merges its
 # settings into _HARNESS_CONFIG_VALUES (a later file wins over an earlier one).
 _harness_config_parse_file() {
-  local file="$1" line key value lineno=0 version=""
+  local file="$1" line key value lineno=0
   local dq_re='^"([^"]*)"$' sq_re="^'([^']*)'\$"
   local url_cred_re=$'://[^/@[:space:]"\']*@'
   local -A seen=()
@@ -96,12 +94,6 @@ _harness_config_parse_file() {
       error "${file}:${lineno}: ${key}: quote a value that contains spaces or quotes (\"...\" or '...')."
     fi
 
-    if [[ "$key" == version ]]; then
-      [[ "$value" == "$HARNESS_CONFIG_VERSION" ]] \
-        || error "${file}:${lineno}: unsupported profile version '${value}' (this installer reads version ${HARNESS_CONFIG_VERSION})."
-      version="$value"
-      continue
-    fi
     case "${key^^}" in
       *TOKEN* | *SECRET* | *PASSWORD* | *PASSWD* | *API_KEY* | *APIKEY* | *CREDENTIAL*)
         error "${file}:${lineno}: ${key} looks like a secret. Profiles are meant to be shared; set it in the environment instead." ;;
@@ -125,7 +117,6 @@ _harness_config_parse_file() {
       _HARNESS_CONFIG_SOURCES[$key]="$file"
     fi
   done <"$file"
-  [[ -n "$version" ]] || error "${file}: missing the required line 'version=${HARNESS_CONFIG_VERSION}'."
 }
 
 # harness_config_apply ARGS... -- finds every --config FILE (and --print-config)

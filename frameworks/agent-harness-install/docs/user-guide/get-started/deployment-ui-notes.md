@@ -34,7 +34,7 @@ do is also possible with the script and a text editor.
   reads profiles. The UI never re-implements install logic; it writes profiles
   and starts `install.sh` with `--config`. Its previews are checked by the
   real loader, so what the UI shows is what the installer applies.
-- **Data, not code.** A profile is plain `KEY=VALUE` lines led by `version=1`.
+- **Data, not code.** A profile is plain `KEY=VALUE` lines.
   It is parsed, never sourced, so a shared profile cannot run commands.
 - **No secrets in profiles.** Tokens, API keys and credentials in URLs are
   refused, as are installer-source overrides and the `*_ALLOW_UNVERIFIED_*`

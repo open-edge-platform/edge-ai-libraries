@@ -178,11 +178,10 @@ custom container names, ports and paths still match:
 ./uninstall.sh --config fleet.profile --yes
 ```
 
-A profile is plain `KEY=VALUE` lines, led by `version=1`, using the
+A profile is plain `KEY=VALUE` lines, using the
 environment variable names listed by `./install.sh --help`:
 
 ```text
-version=1
 # Base profile shared by every host
 HARNESS_AGENT=hermes
 HARNESS_HF_MODEL=Qwen/Qwen3-8B

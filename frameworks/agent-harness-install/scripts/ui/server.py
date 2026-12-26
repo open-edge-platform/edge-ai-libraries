@@ -48,7 +48,6 @@ STATIC_FILES = {
     "/static/app.css": ("app.css", "text/css; charset=utf-8"),
 }
 
-PROFILE_VERSION = "1"
 DEFAULT_PORT = 8765
 MAX_BODY = 256 * 1024
 MAX_VALUE_LEN = 1024
@@ -217,7 +216,7 @@ FLAG_KEYS = {f["key"] for f in FIELDS if f["kind"] == "flag"}
 
 
 def schema_payload():
-    return {"version": PROFILE_VERSION, "groups": [{"id": g, "label": l} for g, l in GROUPS], "fields": FIELDS}
+    return {"groups": [{"id": g, "label": l} for g, l in GROUPS], "fields": FIELDS}
 
 
 # ------------------------------------------------------------- validation --
@@ -434,7 +433,7 @@ def format_value(value):
 
 
 def build_profile(values, title=None, override=False):
-    lines = ["version=" + PROFILE_VERSION]
+    lines = []
     if title:
         lines.append("# " + title)
     for field in FIELDS:
@@ -450,7 +449,6 @@ def parse_profile(text):
     """Strict parser mirroring scripts/lib/config.sh; returns {key: value}."""
     values = {}
     seen = set()
-    version = ""
     for number, line in enumerate(text.split("\n"), 1):
         line = line.rstrip("\r")
         if not line.strip() or line.lstrip().startswith("#"):
@@ -468,11 +466,6 @@ def parse_profile(text):
             value = value[1:-1]
         elif re.search(r"[\s\"']", value):
             raise ProfileError("line %d: %s: quote a value that contains spaces or quotes." % (number, key))
-        if key == "version":
-            if value != PROFILE_VERSION:
-                raise ProfileError("line %d: unsupported profile version '%s'." % (number, value))
-            version = value
-            continue
         if SECRET_RE.search(key):
             raise ProfileError("line %d: %s looks like a secret; keep it in the environment." % (number, key))
         if key not in FIELD_BY_KEY:
@@ -481,8 +474,6 @@ def parse_profile(text):
         if message:
             raise ProfileError("line %d: %s: %s." % (number, key, message))
         values[key] = value
-    if not version:
-        raise ProfileError("missing the required line 'version=%s'." % PROFILE_VERSION)
     return values
 
 

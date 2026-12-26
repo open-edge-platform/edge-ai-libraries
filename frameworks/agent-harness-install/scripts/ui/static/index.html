@@ -52,7 +52,7 @@
         <summary>Import an existing profile</summary>
         <input id="import-file" type="file" accept=".profile,.txt,.zip,text/plain,application/zip">
         <p id="import-note" class="hint"></p>
-        <textarea id="import-text" rows="6" spellcheck="false" placeholder="version=1&#10;HARNESS_AGENT=hermes"></textarea>
+        <textarea id="import-text" rows="6" spellcheck="false" placeholder="HARNESS_AGENT=hermes&#10;HARNESS_HF_MODEL=OpenVINO/Qwen3-8B-int4-ov"></textarea>
         <button id="import-apply" type="button" class="secondary">Load into the form</button>
         <button id="import-host" type="button" class="secondary">Load into the selected host override</button>
         <p id="import-error" class="error" role="alert"></p>
@@ -90,7 +90,7 @@
       <div class="columns">
         <div>
           <h3>Shared settings <small>(base.profile)</small></h3>
-          <p class="hint">The file for every host. Only values you changed from the defaults are listed. <code>version=1</code> is the file format and is added automatically.</p>
+          <p class="hint">The file for every host. Only values you changed from the defaults are listed.</p>
           <pre id="preview-base"></pre>
         </div>
         <div id="preview-host-col" hidden>

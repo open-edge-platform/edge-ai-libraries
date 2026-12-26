@@ -141,7 +141,7 @@ class ProfileTests(unittest.TestCase):
             "HARNESS_MODEL_CONFIG_JSON": '{"url":"https://example.invalid/{name}.tar"}',
         }
         text = server.build_profile(values, "t")
-        self.assertTrue(text.startswith("version=1\n"))
+        self.assertNotIn("version", text)
         self.assertIn('HARNESS_OVMS_EXTRA_ARGS="--log_level DEBUG"', text)
         self.assertIn("HARNESS_MODEL_CONFIG_JSON='{", text)
         self.assertEqual(server.parse_profile(text), values)
@@ -205,28 +205,28 @@ class ProfileTests(unittest.TestCase):
 
     def test_parser_rejections(self):
         cases = {
-            "missing version": "HARNESS_AGENT=hermes\n",
-            "wrong version": "version=2\n",
-            "unknown key": "version=1\nHARNESS_NOPE=1\n",
-            "secret": "version=1\nHF_TOKEN=abc\n",
-            "unverified switch": "version=1\nHARNESS_ALLOW_UNVERIFIED_DCODE_INSTALL=1\n",
-            "duplicate": "version=1\nHARNESS_AGENT=hermes\nHARNESS_AGENT=openclaw\n",
-            "spaces around equals": "version=1\nHARNESS_AGENT = hermes\n",
-            "expansion": "version=1\nHARNESS_MODELS_DIR=$HOME/m\n",
-            "backtick": "version=1\nHARNESS_MODELS_DIR=`id`\n",
-            "url credentials": "version=1\nHARNESS_LLM_ROUTER_ENDPOINT=http://u:p@h/v1\n",
-            "flag value": "version=1\nSKIP_DOCKER=0\n",
-            "unquoted space": "version=1\nHARNESS_OVMS_EXTRA_ARGS=--a b\n",
-            "bad port": "version=1\nHARNESS_IR_PORT=70000\n",
-            "relative path": "version=1\nHARNESS_MODELS_DIR=models\n",
+            "a version line": "version=1\n",
+            "unknown key": "HARNESS_NOPE=1\n",
+            "secret": "HF_TOKEN=abc\n",
+            "unverified switch": "HARNESS_ALLOW_UNVERIFIED_DCODE_INSTALL=1\n",
+            "duplicate": "HARNESS_AGENT=hermes\nHARNESS_AGENT=openclaw\n",
+            "spaces around equals": "HARNESS_AGENT = hermes\n",
+            "expansion": "HARNESS_MODELS_DIR=$HOME/m\n",
+            "backtick": "HARNESS_MODELS_DIR=`id`\n",
+            "url credentials": "HARNESS_LLM_ROUTER_ENDPOINT=http://u:p@h/v1\n",
+            "flag value": "SKIP_DOCKER=0\n",
+            "unquoted space": "HARNESS_OVMS_EXTRA_ARGS=--a b\n",
+            "bad port": "HARNESS_IR_PORT=70000\n",
+            "relative path": "HARNESS_MODELS_DIR=models\n",
         }
         for name, text in cases.items():
             with self.subTest(name), self.assertRaises(server.ProfileError):
                 server.parse_profile(text)
 
     def test_parser_accepts_crlf_comments_and_empty_values(self):
-        text = "version=1\r\n# note\r\n\r\nHARNESS_AGENT=hermes\r\nHARNESS_MODEL_PRECISION=\r\n"
+        text = "# note\r\n\r\nHARNESS_AGENT=hermes\r\nHARNESS_MODEL_PRECISION=\r\n"
         self.assertEqual(server.parse_profile(text), {"HARNESS_AGENT": "hermes", "HARNESS_MODEL_PRECISION": ""})
+        self.assertEqual(server.parse_profile(""), {})
 
     def test_cross_field_rules(self):
         errors, _ = server.validate_values({"HARNESS_RUNTIME": "openshell", "HARNESS_BIND_HOST": "10.0.0.5"})
@@ -252,9 +252,9 @@ class ProfileTests(unittest.TestCase):
     def test_zip_import_refuses_duplicate_files(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
-            archive.writestr("base.profile", "version=1\n")
-            archive.writestr("hosts/a.profile", "version=1\n")
-            archive.writestr("hosts/A.profile", "version=1\n")
+            archive.writestr("base.profile", "")
+            archive.writestr("hosts/a.profile", "")
+            archive.writestr("hosts/A.profile", "")
         with self.assertRaises(server.ProfileError):
             server.parse_profile_zip(base64.b64encode(buffer.getvalue()).decode())
     def test_required_settings_follow_the_other_choices(self):
@@ -348,19 +348,19 @@ class LoaderAgreementTests(unittest.TestCase):
         self.assertIn("SKIP_GPU_CHECK=1", output)
 
     def test_urls_inside_json_are_not_mistaken_for_credentials(self):
-        text = "version=1\nHARNESS_MODEL_CONFIG_JSON='{\"a\":\"http://x\",\"b\":\"y@z\"}'\n"
+        text = "HARNESS_MODEL_CONFIG_JSON='{\"a\":\"http://x\",\"b\":\"y@z\"}'\n"
         self.assertIn("HARNESS_MODEL_CONFIG_JSON", server.parse_profile(text))
         code, output = self.loader(text)
         self.assertEqual(code, 0, output)
 
     def test_every_parser_rejection_is_a_loader_rejection(self):
         for text in (
-            "HARNESS_AGENT=hermes\n",
-            "version=1\nHF_TOKEN=abc\n",
-            "version=1\nHARNESS_AGENT=a\nHARNESS_AGENT=b\n",
-            "version=1\nHARNESS_MODELS_DIR=$HOME/m\n",
-            "version=1\nSKIP_DOCKER=0\n",
-            "version=1\nHARNESS_OVMS_EXTRA_ARGS=--a b\n",
+            "version=1\n",
+            "HF_TOKEN=abc\n",
+            "HARNESS_AGENT=a\nHARNESS_AGENT=b\n",
+            "HARNESS_MODELS_DIR=$HOME/m\n",
+            "SKIP_DOCKER=0\n",
+            "HARNESS_OVMS_EXTRA_ARGS=--a b\n",
         ):
             with self.subTest(text), self.assertRaises(server.ProfileError):
                 server.parse_profile(text)
@@ -415,11 +415,11 @@ class HttpSecurityTests(ServerTestCase):
         status, schema = self.client.json("GET", "/api/schema")
         self.assertEqual(status, 200)
         self.assertEqual(len(schema["fields"]), len(server.FIELDS))
-        status, parsed = self.client.json("POST", "/api/parse", {"text": "version=1\nHARNESS_AGENT=hermes\n"})
-        self.assertEqual((status, parsed["values"]), (200, {"HARNESS_AGENT": "hermes"}))
         status, parsed = self.client.json("POST", "/api/parse", {"text": "HARNESS_AGENT=hermes\n"})
+        self.assertEqual((status, parsed["values"]), (200, {"HARNESS_AGENT": "hermes"}))
+        status, parsed = self.client.json("POST", "/api/parse", {"text": "HARNESS_NOPE=1\n"})
         self.assertEqual(status, 400)
-        self.assertIn("version", parsed["error"])
+        self.assertIn("not a profile setting", parsed["error"])
 
     def test_preview_flags_field_errors_without_running_the_loader(self):
         self.login()
@@ -473,28 +473,28 @@ class HttpSecurityTests(ServerTestCase):
 
     def test_zip_import_refuses_anything_else(self):
         self.login()
-        for payload in (b"not a zip", self._zip({"evil.sh": "x"}), self._zip({"hosts/a.profile": "version=1\n"}),
-                        self._zip({"base.profile": "HARNESS_AGENT=hermes\n"})):
+        for payload in (b"not a zip", self._zip({"evil.sh": "x"}), self._zip({"hosts/a.profile": ""}),
+                        self._zip({"base.profile": "HARNESS_NOPE=1\n"})):
             status, parsed = self.client.json("POST", "/api/parse", {"zip": base64.b64encode(payload).decode()})
             self.assertEqual(status, 400, parsed)
 
     def test_zip_import_accepts_one_wrapping_folder(self):
         self.login()
-        payload = self._zip({"p/base.profile": "version=1\nHARNESS_AGENT=hermes\n", "p/hosts/a.profile": "version=1\nHARNESS_IR_PORT=9000\n", "p/README.txt": "x"})
+        payload = self._zip({"p/base.profile": "HARNESS_AGENT=hermes\n", "p/hosts/a.profile": "HARNESS_IR_PORT=9000\n", "p/README.txt": "x"})
         status, parsed = self.client.json("POST", "/api/parse", {"zip": base64.b64encode(payload).decode()})
         self.assertEqual(status, 200, parsed)
         self.assertEqual(parsed["hosts"], {"a": {"HARNESS_IR_PORT": "9000"}})
 
     def test_zip_import_tolerates_bom_and_archive_junk(self):
         self.login()
-        payload = self._zip({"p/base.profile": "\ufeffversion=1\nHARNESS_AGENT=hermes\n", "__MACOSX/p/._base.profile": "x", "p/.DS_Store": "x"})
+        payload = self._zip({"p/base.profile": "\ufeffHARNESS_AGENT=hermes\n", "__MACOSX/p/._base.profile": "x", "p/.DS_Store": "x"})
         status, parsed = self.client.json("POST", "/api/parse", {"zip": base64.b64encode(payload).decode()})
         self.assertEqual(status, 200, parsed)
         self.assertEqual(parsed["base"], {"HARNESS_AGENT": "hermes"})
 
     def test_zip_import_reports_a_corrupt_entry(self):
         self.login()
-        data = bytearray(self._zip({"base.profile": "version=1\nHARNESS_AGENT=hermes\n" * 20}))
+        data = bytearray(self._zip({"base.profile": "HARNESS_AGENT=hermes\n" * 20}))
         data[data.find(b"PK\x03\x04") + 40] ^= 0xFF
         status, parsed = self.client.json("POST", "/api/parse", {"zip": base64.b64encode(bytes(data)).decode()})
         self.assertEqual(status, 400, parsed)

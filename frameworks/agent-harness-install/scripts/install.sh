@@ -84,7 +84,7 @@ usage() {
     --skip-gpu-check                  Skip Intel GPU detection/driver checks
     --config <file>                   Load settings from a deployment profile (repeatable; a later file wins over an earlier one).
                                        Precedence: flag > environment > profile > default. A profile is plain KEY=VALUE lines
-                                       led by version=1, using the environment variable names below; it is never sourced and
+                                       using the environment variable names below; it is never sourced and
                                        cannot hold secrets or checksum-relaxing switches
     --print-config                    Print the settings the --config files would apply, then exit
     --harness <openclaw|deepagents-code|hermes>  Agent harness to install (sets HARNESS_AGENT)

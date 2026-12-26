@@ -346,9 +346,9 @@ config_write() {
 config_precedence() {
   fixture
   config_clear_env
-  config_write base.profile version=1 HARNESS_AGENT=hermes HARNESS_MODEL_PRECISION=int4 \
+  config_write base.profile HARNESS_AGENT=hermes HARNESS_MODEL_PRECISION=int4 \
     HARNESS_OVMS_REST_PORT=9000 HARNESS_ADVERTISED_HOST=10.0.0.1 HARNESS_IR_PORT=8888
-  config_write host.override version=1 HARNESS_OVMS_REST_PORT=9100 HARNESS_ADVERTISED_HOST=
+  config_write host.override HARNESS_OVMS_REST_PORT=9100 HARNESS_ADVERTISED_HOST=
   export HARNESS_IR_PORT=7777
   harness_config_apply --config "$HOME/base.profile" --config "$HOME/host.override"
   [[ "$HARNESS_AGENT" == hermes ]]
@@ -361,7 +361,7 @@ config_precedence() {
 config_formats() {
   fixture
   config_clear_env
-  printf '%s\r\n' 'version=1' '# comment' '' '   ' 'HARNESS_AGENT=hermes' \
+  printf '%s\r\n' '# comment' '' '   ' 'HARNESS_AGENT=hermes' \
     'HARNESS_OVMS_EXTRA_ARGS="--log_level DEBUG"' \
     'HARNESS_MODEL_CONFIG_JSON='"'"'{"url":"https://example.invalid/{name}.tar"}'"'" \
     'HARNESS_MODEL_PRECISION=' >"$HOME/crlf.profile"
@@ -388,7 +388,7 @@ config_rejects_file() {
   fixture
   config_clear_env
   local file="$HOME/p.profile"
-  config_write p.profile version=1 HARNESS_AGENT=hermes
+  config_write p.profile HARNESS_AGENT=hermes
   case "$kind" in
     missing)
       rm -f "$file"
@@ -410,7 +410,7 @@ config_rejects_file() {
 config_print() {
   fixture
   config_clear_env
-  config_write base.profile version=1 HARNESS_AGENT=hermes HARNESS_IR_PORT=8888
+  config_write base.profile HARNESS_AGENT=hermes HARNESS_IR_PORT=8888
   export HARNESS_IR_PORT=7777
   local out
   out="$(harness_config_apply --config "$HOME/base.profile" --print-config)"
@@ -446,7 +446,7 @@ config_fresh_libraries() {
 
 config_libraries_see_profile() {
   fixture
-  config_write p.profile version=1 HARNESS_OVMS_REST_PORT=9000 HARNESS_MODEL_HUB=huggingface HARNESS_ADVERTISED_HOST=10.0.0.1
+  config_write p.profile HARNESS_OVMS_REST_PORT=9000 HARNESS_MODEL_HUB=huggingface HARNESS_ADVERTISED_HOST=10.0.0.1
   local out
   out="$(config_fresh_libraries "$HOME/p.profile" 'printf "%s|%s|%s\n" "$HARNESS_OVMS_REST_PORT" "$HARNESS_MODEL_HUB_WAS_SET" "$HARNESS_ADVERTISED_HOST_WAS_SET"')"
   [[ "$out" == '9000|1|1' ]]
@@ -455,7 +455,7 @@ config_libraries_see_profile() {
 config_model_option_warning() {
   local option="$1"
   fixture
-  config_write p.profile version=1 HARNESS_HF_MODEL=org/m "$option"
+  config_write p.profile HARNESS_HF_MODEL=org/m "$option"
   local out
   out="$(config_fresh_libraries "$HOME/p.profile" 'apply_model_source_defaults')"
   if [[ "$option" == HARNESS_MODEL_DEVICE=* ]]; then
@@ -469,7 +469,7 @@ config_entrypoint() {
   local mode="$1" pattern="Unknown model hub 'profile-hub'"
   local -a flags=()
   fixture
-  config_write p.profile version=1 HARNESS_MODEL_HUB=profile-hub
+  config_write p.profile HARNESS_MODEL_HUB=profile-hub
   if [[ "$mode" == flag ]]; then
     flags=(--model-hub flag-hub)
     pattern="Unknown model hub 'flag-hub'"
@@ -479,7 +479,7 @@ config_entrypoint() {
 
 config_uninstall_print() {
   fixture
-  config_write p.profile version=1 HARNESS_AGENT=hermes
+  config_write p.profile HARNESS_AGENT=hermes
   local out
   out="$(env -i HOME="$HOME" PATH="$PATH" bash "$SCRIPT_DIR/uninstall.sh" --config "$HOME/p.profile" --print-config)"
   grep -Fxq "HARNESS_AGENT=hermes  # $HOME/p.profile" <<<"$out"
@@ -497,7 +497,7 @@ obs_args_rejected() {
 obs_args_from_profile() {
   fixture
   config_clear_env
-  config_write p.profile version=1 HARNESS_AGENT=hermes HARNESS_OBS_ENABLE=1 HARNESS_OBS_BACKEND=jaeger \
+  config_write p.profile HARNESS_AGENT=hermes HARNESS_OBS_ENABLE=1 HARNESS_OBS_BACKEND=jaeger \
     HARNESS_OBS_ENDPOINT=http://collector.invalid:4318/v1/traces HARNESS_OBS_CONTENT=full
   harness_config_apply --config "$HOME/p.profile"
   observability_profile_args
@@ -589,19 +589,18 @@ run_case 'Hermes child Bash preserves installer arguments and retries a transien
 run_case 'unregistered model listing executes its literal JavaScript with the registry argument' unregistered_model_listing
 run_case 'profiles merge in order, let the environment win and let an empty value remove a key' config_precedence
 run_case 'profiles accept CRLF, comments, blank lines and literal quoted values' config_formats
-run_case 'profiles require the version line' config_rejects 'missing the required line' HARNESS_AGENT=hermes
-run_case 'profiles reject an unsupported version' config_rejects 'unsupported profile version' version=2
-run_case 'profiles reject a key that is not a setting' config_rejects 'not a profile setting' version=1 HARNESS_NOPE=1
-run_case 'profiles reject a token as a secret' config_rejects 'looks like a secret' version=1 HF_TOKEN=abc
-run_case 'profiles reject an API key as a secret' config_rejects 'looks like a secret' version=1 HARNESS_LLM_ROUTER_API_KEY=abc
-run_case 'profiles cannot switch off checksum verification' config_rejects 'not a profile setting' version=1 HARNESS_ALLOW_UNVERIFIED_DCODE_INSTALL=1
-run_case 'profiles reject a duplicate key in one file' config_rejects 'duplicate key' version=1 HARNESS_AGENT=hermes HARNESS_AGENT=openclaw
-run_case 'profiles reject spaces around the equals sign' config_rejects 'no spaces around' version=1 'HARNESS_AGENT = hermes'
-run_case 'profiles reject variable expansion' config_rejects 'are not allowed' version=1 'HARNESS_MODELS_DIR=$HOME/models'
-run_case 'profiles reject command substitution' config_rejects 'are not allowed' version=1 'HARNESS_MODELS_DIR=`id`'
-run_case 'profiles reject credentials embedded in a URL' config_rejects 'embeds credentials' version=1 'HARNESS_LLM_ROUTER_ENDPOINT=http://user:pw@host/v1'
-run_case 'profile switches accept only 1' config_rejects 'must be 1' version=1 SKIP_DOCKER=0
-run_case 'profiles reject an unquoted value with spaces' config_rejects 'quote a value' version=1 'HARNESS_OVMS_EXTRA_ARGS=--log_level DEBUG'
+run_case 'profiles reject a version line, which is not a setting' config_rejects 'not a profile setting' version=1
+run_case 'profiles reject a key that is not a setting' config_rejects 'not a profile setting' HARNESS_NOPE=1
+run_case 'profiles reject a token as a secret' config_rejects 'looks like a secret' HF_TOKEN=abc
+run_case 'profiles reject an API key as a secret' config_rejects 'looks like a secret' HARNESS_LLM_ROUTER_API_KEY=abc
+run_case 'profiles cannot switch off checksum verification' config_rejects 'not a profile setting' HARNESS_ALLOW_UNVERIFIED_DCODE_INSTALL=1
+run_case 'profiles reject a duplicate key in one file' config_rejects 'duplicate key' HARNESS_AGENT=hermes HARNESS_AGENT=openclaw
+run_case 'profiles reject spaces around the equals sign' config_rejects 'no spaces around' 'HARNESS_AGENT = hermes'
+run_case 'profiles reject variable expansion' config_rejects 'are not allowed' 'HARNESS_MODELS_DIR=$HOME/models'
+run_case 'profiles reject command substitution' config_rejects 'are not allowed' 'HARNESS_MODELS_DIR=`id`'
+run_case 'profiles reject credentials embedded in a URL' config_rejects 'embeds credentials' 'HARNESS_LLM_ROUTER_ENDPOINT=http://user:pw@host/v1'
+run_case 'profile switches accept only 1' config_rejects 'must be 1' SKIP_DOCKER=0
+run_case 'profiles reject an unquoted value with spaces' config_rejects 'quote a value' 'HARNESS_OVMS_EXTRA_ARGS=--log_level DEBUG'
 for kind in missing symlink writable; do
   run_case "profiles reject a $kind file" config_rejects_file "$kind"
 done
@@ -613,7 +612,7 @@ run_case 'a profile model option the exporter honors produces no warning' config
 run_case 'install.sh applies a profile before validation' config_entrypoint profile
 run_case 'an install.sh flag overrides the profile' config_entrypoint flag
 run_case 'uninstall.sh reads the same profile' config_uninstall_print
-run_case 'the observability switch accepts only 1' config_rejects 'must be 1' version=1 HARNESS_OBS_ENABLE=yes
+run_case 'the observability switch accepts only 1' config_rejects 'must be 1' HARNESS_OBS_ENABLE=yes
 run_case 'profile observability settings become enable arguments' obs_args_from_profile
 run_case 'observability settings without the enable switch are refused' obs_args_rejected 'need HARNESS_OBS_ENABLE=1' HARNESS_OBS_BACKEND=jaeger
 run_case 'no observability settings means no enable step' obs_args_without_enable
