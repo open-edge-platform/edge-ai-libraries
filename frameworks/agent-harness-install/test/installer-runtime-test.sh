@@ -361,7 +361,7 @@ config_precedence() {
 config_formats() {
   fixture
   config_clear_env
-  printf '%s\r\n' '# comment' '' '   ' 'HARNESS_AGENT=hermes' \
+  printf '%s\r\n' $'\xEF\xBB\xBF# comment' '' '   ' 'HARNESS_AGENT=hermes' \
     'HARNESS_OVMS_EXTRA_ARGS="--log_level DEBUG"' \
     'HARNESS_MODEL_CONFIG_JSON='"'"'{"url":"https://example.invalid/{name}.tar"}'"'" \
     'HARNESS_MODEL_PRECISION=' >"$HOME/crlf.profile"

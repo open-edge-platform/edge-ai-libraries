@@ -76,6 +76,8 @@ _harness_config_parse_file() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     lineno=$((lineno + 1))
     line="${line%$'\r'}"
+    # Some Windows editors save a UTF-8 byte order mark.
+    ((lineno > 1)) || line="${line#$'\xEF\xBB\xBF'}"
     if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
       continue
     fi

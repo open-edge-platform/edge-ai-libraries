@@ -259,6 +259,10 @@
   // ------------------------------------------------------------ import --
   async function importInto(target) {
     $('import-error').textContent = '';
+    if (!$('import-text').value.trim()) {
+      $('import-error').textContent = 'Paste a profile or choose a file first.';
+      return;
+    }
     try {
       const { values } = await getJson('/api/parse', { text: $('import-text').value });
       if (target === 'host') {
