@@ -88,7 +88,7 @@ curl -sSLO https://raw.githubusercontent.com/open-edge-platform/edge-ai-librarie
 | `--model-path <path>` | Host path for model storage | `./models` |
 | `--image-tag <tag>` | Docker image tag | `latest` |
 | `--plugins <list>` | Comma-separated plugins to enable | `all` |
-| `--ovms-release-tag <tag>` | OVMS release tag | `v2025.4.1` |
+| `--ovms-release-tag <tag>` | OVMS release tag (latest and previous n-1 releases supported) | `v2026.5.2` |
 
 ### Environment Variables
 

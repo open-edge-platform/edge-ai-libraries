@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import io
+import math
 import os
 import re
 import zipfile
 import shutil
+from typing import Any, Optional, Tuple
 from fastapi import HTTPException
 from .logging import logger
 from .zip_safety import validate_zip_contents_within_target  # noqa: F401  (re-exported)
@@ -113,3 +115,65 @@ def get_hub_config_keys(plugin, hub: str) -> list[dict]:
         except Exception:
             # Handles mocks or unconfigured test plugins gracefully
             return []
+
+
+def parse_bool(value: Any, ignore_empty: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    value = value or ""
+    if ignore_empty and not value:
+        return True
+    return str(value).lower() in ("true", "1", "yes", "on")
+
+
+# Floats such as 0.5750000000000001 need a tolerance for exact numeric matches.
+NUMERIC_TOLERANCE = 1e-9
+
+
+def _validate_bound(name: str, bound: Any, minimum: float, maximum: Optional[float], integer: bool) -> Any:
+    """Return ``bound`` (whole-number floats become ints when ``integer``) or raise ValueError."""
+    if integer and isinstance(bound, float) and bound.is_integer():
+        bound = int(bound)
+    try:
+        valid = (not isinstance(bound, bool)
+                 and isinstance(bound, int if integer else (int, float))
+                 and math.isfinite(bound)
+                 and bound >= minimum
+                 and (maximum is None or bound <= maximum))
+    except OverflowError:  # ints too large to convert to float
+        valid = False
+    if not valid:
+        limit = f"between {minimum} and {maximum}" if maximum is not None else f"greater than or equal to {minimum}"
+        raise ValueError(f"{name} must be {'an integer' if integer else 'a number'} {limit}.")
+    return bound
+
+
+def parse_numeric_range(name: str, value: Any, minimum: float, maximum: Optional[float] = None,
+                        integer: bool = False) -> Optional[Tuple[Optional[float], Optional[float]]]:
+    """Parse a number or {"min", "max"} filter into inclusive (min, max) bounds.
+
+    Every given bound must be finite and within ``minimum``..``maximum`` (no upper limit when
+    ``maximum`` is None); ``integer=True`` accepts whole numbers (including floats like 5.0) and rejects fractional values.
+    """
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        if not value.keys() <= {"min", "max"}:
+            raise ValueError(f"{name} range accepts only 'min' and 'max'.")
+        low, high = value.get("min"), value.get("max")
+    else:
+        low = high = value
+    if low is None and high is None:
+        raise ValueError(f"{name} range needs 'min' and/or 'max'.")
+    low, high = (None if bound is None else _validate_bound(name, bound, minimum, maximum, integer)
+                 for bound in (low, high))
+    if low is not None and high is not None and low > high:
+        raise ValueError(f"{name} 'min' must not be greater than 'max'.")
+    return low, high
+
+
+def in_numeric_range(value: Any, bounds: Tuple[Optional[float], Optional[float]]) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    low, high = bounds
+    return (low is None or value >= low - NUMERIC_TOLERANCE) and (high is None or value <= high + NUMERIC_TOLERANCE)

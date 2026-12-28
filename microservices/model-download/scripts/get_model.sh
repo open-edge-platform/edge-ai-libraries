@@ -46,7 +46,7 @@ DEFAULT_IMAGE_REGISTRY="intel/"
 MODEL_PATH=""
 IMAGE_TAG=""
 PLUGINS="all"
-OVMS_RELEASE_TAG="v2025.4.1"
+OVMS_RELEASE_TAG="v2026.5.2"
 
 # Environment variables to pass (host mode)
 HF_TOKEN="${HUGGINGFACEHUB_API_TOKEN:-${HF_TOKEN:-}}"

@@ -65,44 +65,14 @@ install_dependencies() {
 
     case $plugin in
         openvino)
-            # Normalize OVMS_RELEASE_TAG to URL-friendly format (releases/YYYY/M)
-            OVMS_RELEASE_TAG="${OVMS_RELEASE_TAG:-v2025.4.1}"
-            DEFAULT_OVMS_TAG="v2025.4.1"
+            OVMS_RELEASE_TAG="${OVMS_RELEASE_TAG:-v2026.5.2}"
             echo -e "${BLUE}INFO:${NC} Input OVMS release tag: ${OVMS_RELEASE_TAG}"
 
-            # Check if using default version - download export_model.py + matching requirements.txt
-            if [[ "${OVMS_RELEASE_TAG}" == "${DEFAULT_OVMS_TAG}" ]]; then
-                echo -e "${BLUE}INFO:${NC} Using default OVMS version (${OVMS_RELEASE_TAG})."
-                EXPORT_SCRIPT_URL="https://raw.githubusercontent.com/openvinotoolkit/model_server/v2026.0/demos/common/export_models/export_model.py"
-                mkdir -p /opt/scripts
-                if curl -fsSL -o /opt/scripts/export_model.py "${EXPORT_SCRIPT_URL}"; then
-                    echo -e "${GREEN} SUCCESS:${NC} export_model.py downloaded from ${DEFAULT_OVMS_TAG}"
-                else
-                    echo -e "${YELLOW} WARNING:${NC} Failed to download export_model.py. Falling back to bundled script."
-                fi
+            if [[ "${OVMS_RELEASE_TAG}" =~ ^v([0-9]{4})\.([0-9]+)(\.[0-9]+)?$ ]]; then
+                # Upstream publishes release branches as releases/YYYY/M (v2026.5.2 -> releases/2026/5)
+                OVMS_URL_TAG="releases/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+                echo -e "${BLUE}INFO:${NC} Downloading OVMS export files from ${OVMS_URL_TAG} for: ${OVMS_RELEASE_TAG}"
 
-                # Download requirements.txt from the same tag so transformers and other deps match the script
-                REQUIREMENTS_URL="https://raw.githubusercontent.com/openvinotoolkit/model_server/${DEFAULT_OVMS_TAG}/demos/common/export_models/requirements.txt"
-                REQUIREMENTS_FILE="/tmp/openvino_requirements_${DEFAULT_OVMS_TAG//[\.\/ ]/_}.txt"
-                if curl -fsSL -o "${REQUIREMENTS_FILE}" "${REQUIREMENTS_URL}"; then
-                    echo -e "${GREEN} SUCCESS:${NC} OVMS requirements.txt downloaded from ${DEFAULT_OVMS_TAG}"
-                    # Pin transformers to 4.53.3 for compatibility
-                    sed -i 's/^transformers[>=<~!].*/transformers==4.53.3/' "${REQUIREMENTS_FILE}"
-                    echo "OVMS_REQUIREMENTS_FILE=${REQUIREMENTS_FILE}" >> "${env_file}"
-                    echo "OVMS_CUSTOM_TAG=false" >> "${env_file}"
-                else
-                    echo -e "${YELLOW} WARNING:${NC} Failed to download requirements.txt from ${DEFAULT_OVMS_TAG}. Falling back to pyproject.toml defaults."
-                    echo "OVMS_REQUIREMENTS_FILE=" >> "${env_file}"
-                    echo "OVMS_CUSTOM_TAG=false" >> "${env_file}"
-                fi
-            # Only process non-default versions if tag is in vYYYY.M* format
-            elif [[ "${OVMS_RELEASE_TAG}" =~ ^v[0-9]{4}\.[0-9]+ ]]; then
-                echo -e "${BLUE}INFO:${NC} Custom OVMS version detected. Downloading version-specific files for: ${OVMS_RELEASE_TAG}"
-
-                # Use tag directly in URL (v2025.4.1 -> releases/2025/4)
-                OVMS_URL_TAG="releases/${OVMS_RELEASE_TAG:1:4}/${OVMS_RELEASE_TAG:6:1}"
-
-                # Download export_model.py
                 EXPORT_SCRIPT_URL="https://raw.githubusercontent.com/openvinotoolkit/model_server/${OVMS_URL_TAG}/demos/common/export_models/export_model.py"
                 mkdir -p /opt/scripts
                 if curl -fsSL -o /opt/scripts/export_model.py "${EXPORT_SCRIPT_URL}"; then
@@ -111,22 +81,19 @@ install_dependencies() {
                     echo -e "${YELLOW} WARNING:${NC} Failed to download export_model.py. Falling back to bundled script."
                 fi
 
-                # Download requirements.txt - used INSTEAD of pyproject.toml openvino extra to avoid conflicts
+                # Used INSTEAD of pyproject.toml openvino extra to avoid conflicts
                 REQUIREMENTS_URL="https://raw.githubusercontent.com/openvinotoolkit/model_server/${OVMS_URL_TAG}/demos/common/export_models/requirements.txt"
                 REQUIREMENTS_FILE="/tmp/openvino_requirements_${OVMS_RELEASE_TAG//[\.\/ ]/_}.txt"
                 if curl -fsSL -o "${REQUIREMENTS_FILE}" "${REQUIREMENTS_URL}"; then
                     echo -e "${GREEN} SUCCESS:${NC} OVMS requirements.txt downloaded"
                     echo "OVMS_REQUIREMENTS_FILE=${REQUIREMENTS_FILE}" >> "${env_file}"
-                    echo "OVMS_CUSTOM_TAG=true" >> "${env_file}"
                 else
                     echo -e "${YELLOW} WARNING:${NC} Failed to download requirements.txt. Falling back to pyproject.toml defaults."
                     echo "OVMS_REQUIREMENTS_FILE=" >> "${env_file}"
-                    echo "OVMS_CUSTOM_TAG=false" >> "${env_file}"
                 fi
             else
-                echo -e "${RED} ERROR:${NC} Invalid OVMS_RELEASE_TAG format '${OVMS_RELEASE_TAG}'. Expected format: vYYYY.M.P (e.g. v2025.4.1)"
+                echo -e "${RED} ERROR:${NC} Invalid OVMS_RELEASE_TAG format '${OVMS_RELEASE_TAG}'. Expected format: vYYYY.M or vYYYY.M.P (e.g. v2026.5.2)"
                 echo "OVMS_REQUIREMENTS_FILE=" >> "${env_file}"
-                echo "OVMS_CUSTOM_TAG=false" >> "${env_file}"
             fi
             echo "0" > "${status_file}"
             ;;
@@ -389,14 +356,13 @@ for plugin in "${ACTIVATED_PLUGIN_LIST[@]}"; do
     if UV_PROJECT_ENVIRONMENT="${PLUGIN_VENV}" uv sync --locked --extra "${plugin}" --no-dev; then
         print_success "Plugin venv created: ${plugin}"
 
-        # For openvino with a custom OVMS release tag, also install the
-        # version-specific requirements on top of the plugin venv.
+        # For openvino, also install the release-specific OVMS requirements on top of the plugin venv.
         if [[ "$plugin" == "openvino" && -n "${OVMS_REQUIREMENTS_FILE}" && -f "${OVMS_REQUIREMENTS_FILE}" ]]; then
-            print_info "Installing custom OVMS requirements into openvino venv: ${OVMS_REQUIREMENTS_FILE}"
+            print_info "Installing OVMS requirements into openvino venv: ${OVMS_REQUIREMENTS_FILE}"
             if uv pip install --python "${PLUGIN_VENV}/bin/python" -r "${OVMS_REQUIREMENTS_FILE}"; then
-                print_success "Custom OVMS requirements installed in openvino venv"
+                print_success "OVMS requirements installed in openvino venv"
             else
-                print_warning "Failed to install custom OVMS requirements, continuing with base openvino versions"
+                print_warning "Failed to install OVMS requirements, continuing with base openvino versions"
             fi
         fi
 

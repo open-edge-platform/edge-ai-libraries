@@ -12,13 +12,16 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from src.core.interfaces import DownloadTask, ModelDownloadPlugin, PluginConfigKey
+from src.utils.helper import in_numeric_range, parse_bool, parse_numeric_range
 from src.utils.logging import logger
 
 DEFAULT_MODEL_FORMAT = "OpenVINO"
 DEFAULT_PRECISION = "FP16"
+GETI_TRAINING_DEVICE_TYPES = ("cpu", "xpu", "cuda")
 GETI_LISTING_FILTER_FIELDS = [
     "project_id", "project_name", "model_name", "precision",
     "model_format", "architecture", "variant_id", "training_status",
+    "training_device", "weights_size", "primary_metric", "optimal_confidence_threshold",
 ]
 
 
@@ -53,15 +56,6 @@ class GetiPlugin(ModelDownloadPlugin):
         ]
 
     @staticmethod
-    def _parse_bool(value: Any, ignore_empty: bool = False) -> bool:
-        if isinstance(value, bool):
-            return value
-        value = value or ""
-        if ignore_empty and not value:
-            return True
-        return str(value).lower() in ("true", "1", "yes", "on")
-
-    @staticmethod
     def _config_str(value: Any) -> Any:
         """Unwrap a shared Config field to its plain string value.
         Config fields like ``precision`` use a ``ModelPrecision`` enum, whose
@@ -72,7 +66,7 @@ class GetiPlugin(ModelDownloadPlugin):
     def _build_session(self, resolved_config: Dict[str, Any]) -> _GetiSession:
         return _GetiSession(
             resolved_config.get("GETI_HOST"),
-            self._parse_bool(os.getenv("GETI_SERVER_SSL_VERIFY", "False"), ignore_empty=True),
+            parse_bool(os.getenv("GETI_SERVER_SSL_VERIFY", "False"), ignore_empty=True),
         )
 
     def _session_from_kwargs(self, kwargs: Dict[str, Any]) -> _GetiSession:
@@ -252,6 +246,37 @@ class GetiPlugin(ModelDownloadPlugin):
         return task or project.get("task_type")
 
     @staticmethod
+    def _task_labels(project: Dict[str, Any]) -> List[str]:
+        """Read label names from the project's task definition."""
+        task = project.get("task")
+        labels = task.get("labels") if isinstance(task, dict) else None
+        return [label["name"] for label in labels or [] if isinstance(label, dict) and label.get("name")]
+
+    @staticmethod
+    def _training_device(model: Dict[str, Any]) -> Optional[str]:
+        """Read the device type (cpu, xpu, cuda) the model was trained on; older models have none."""
+        training_info = model.get("training_info")
+        device = training_info.get("device") if isinstance(training_info, dict) else None
+        device_type = device.get("type") if isinstance(device, dict) else None
+        return device_type if isinstance(device_type, str) and device_type else None
+
+    def _variant_summary(self, variant: Dict[str, Any]) -> Dict[str, Any]:
+        # Metric names differ per task, so keep them generic; only the "testing" subset is reported.
+        testing = next((item for item in variant.get("evaluations") or []
+                        if isinstance(item, dict) and item.get("subset") == "testing"), {})
+        metrics = [metric for metric in testing.get("metrics") or [] if isinstance(metric, dict) and "name" in metric]
+        primary = next((metric for metric in metrics if metric.get("primary")), None)
+        return {
+            "variant_id": variant.get("id", variant.get("variant_id")),
+            "model_format": self._variant_format(variant),
+            "precision": variant.get("precision"),
+            "weights_size": variant.get("weights_size"),
+            "optimal_confidence_threshold": variant.get("optimal_confidence_threshold"),
+            "metrics": {metric["name"]: metric.get("value") for metric in metrics},
+            "primary_metric": {"name": primary["name"], "value": primary.get("value")} if primary else None,
+        }
+
+    @staticmethod
     def _training_status(model: Dict[str, Any]) -> Optional[str]:
         training_info = model.get("training_info")
         if not isinstance(training_info, dict):
@@ -280,6 +305,27 @@ class GetiPlugin(ModelDownloadPlugin):
             if not isinstance(requested_training_status, str) or not requested_training_status.strip():
                 raise ValueError("training_status must be a non-empty string.")
             requested_training_status = requested_training_status.lower()
+        requested_training_device = filters.get("training_device")
+        if requested_training_device is not None:
+            if (not isinstance(requested_training_device, str)
+                    or requested_training_device.strip().lower() not in GETI_TRAINING_DEVICE_TYPES):
+                raise ValueError(
+                    f"training_device must be one of: {', '.join(GETI_TRAINING_DEVICE_TYPES)}. "
+                    "Use 'xpu' for Intel GPUs or 'cuda' for NVIDIA GPUs (Geti has no 'gpu' or 'npu' device type)."
+                )
+            requested_training_device = requested_training_device.strip().lower()
+        variant_ranges = [(bounds, getter) for bounds, getter in (
+            (parse_numeric_range("weights_size", filters.get("weights_size"), minimum=0, integer=True),
+             lambda item: item["weights_size"]),
+            (parse_numeric_range(
+                "optimal_confidence_threshold", filters.get("optimal_confidence_threshold"), minimum=0, maximum=1),
+             lambda item: item["optimal_confidence_threshold"]),
+            (parse_numeric_range("primary_metric", filters.get("primary_metric"), minimum=0, maximum=1),
+             lambda item: (item["primary_metric"] or {}).get("value")),
+        ) if bounds is not None]
+        has_variant_filter = bool(variant_ranges) or bool(filters.get("variant_id")) or any(
+            filters.get(key) is not None for key in ("model_format", "precision")
+        )
         projects = await self.get_projects(session, filters.get("project_id"))
         project_name = str(filters["project_name"]).lower() if filters.get("project_name") is not None else None
         model_name = str(filters["model_name"]).lower() if filters.get("model_name") is not None else None
@@ -300,6 +346,11 @@ class GetiPlugin(ModelDownloadPlugin):
                     model_training_status is None or model_training_status.lower() != requested_training_status
                 ):
                     continue
+                model_training_device = self._training_device(model)
+                if requested_training_device is not None and (
+                    model_training_device is None or model_training_device.lower() != requested_training_device
+                ):
+                    continue
                 variants = self._variants(model)
                 if variant_id:
                     variants = [
@@ -308,8 +359,11 @@ class GetiPlugin(ModelDownloadPlugin):
                     ]
                 if model_format is not None or precision is not None:
                     variants, _ = self._filter_variants(variants, model_format, precision)
+                summaries = [self._variant_summary(variant) for variant in variants]
+                for bounds, getter in variant_ranges:
+                    summaries = [item for item in summaries if in_numeric_range(getter(item), bounds)]
                 # If any variant filter was given, drop models with no surviving variant.
-                if (variant_id or model_format is not None or precision is not None) and not variants:
+                if has_variant_filter and not summaries:
                     continue
                 task = model.get("task", model.get("task_type", self._project_task_type(project["project"])))
                 items.append({
@@ -319,12 +373,9 @@ class GetiPlugin(ModelDownloadPlugin):
                     "metadata": {"project_id": project["id"], "project_name": project["name"],
                                  "model_id": model.get("id"),
                                  "training_status": model_training_status,
-                                 "variants": [
-                                     {"variant_id": variant.get("id", variant.get("variant_id")),
-                                      "model_format": self._variant_format(variant),
-                                      "precision": variant.get("precision")}
-                                     for variant in variants
-                                 ],
+                                 "training_device": model_training_device,
+                                 "task_labels": self._task_labels(project["project"]),
+                                 "variants": summaries,
                                  "architecture": model.get("architecture")},
                 })
         return {"items": items[offset:offset + limit], "total": len(items)}

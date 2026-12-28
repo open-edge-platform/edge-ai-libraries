@@ -481,7 +481,13 @@ components:
             model's library. These values are null when unavailable.
             For Geti, `training_status` is the status
             reported by Geti (for example, `successful`, `failed`, or `in_progress`),
-            or null when unavailable.
+            or null when unavailable. `training_device` is the device type the model
+            was trained on (`cpu`, `xpu`, or `cuda`), or null for older models.
+            `task_labels` lists the project's label names. Each entry in `variants`
+            reports `weights_size` (bytes), `optimal_confidence_threshold` (null
+            unless Geti provides one, for example for `pytorch` variants), `metrics`
+            (testing-subset metric values keyed by name), and `primary_metric`
+            (`name` and `value`, or null).
 
     ModelListRequest:
       type: object
@@ -587,7 +593,7 @@ paths:
         - `huggingface`: `author`, `search`, `tags`
         - `ultralytics`: `search`
         - `pipeline-zoo-models`: `search`
-        - `geti`: `project_id`, `project_name`, `model_name`, `precision`, `model_format`, `architecture`, `variant_id`, `training_status`
+        - `geti`: `project_id`, `project_name`, `model_name`, `precision`, `model_format`, `architecture`, `variant_id`, `training_status`, `training_device`, `weights_size`, `primary_metric`, `optimal_confidence_threshold`
 
         For `huggingface`, `author` is the repository namespace and accepts a
         user, owner, or organization name (for example, `microsoft` or
@@ -597,6 +603,14 @@ paths:
         `training_status` filter takes a non-empty string and matches the full
         status case-insensitively (for example, `successful`, `failed`, or
         `in_progress`). Omit it or pass null to include all statuses.
+        `training_device` takes `cpu`, `xpu` (Intel XPU, for example Intel GPUs),
+        or `cuda` (NVIDIA GPU), case-insensitive, and excludes models with no recorded device. `weights_size` (whole
+        number of bytes, minimum 0; Geti reports 0 when the size is unknown), `optimal_confidence_threshold` (0 to 1), and `primary_metric`
+        (0 to 1, the value of the variant's primary metric) each take a number or
+        a range object such as `{"min": 0.7, "max": 0.9}`; `min` and `max` are
+        inclusive and optional. These three filter variants: non-matching
+        variants are removed and models left with none are omitted. Variants
+        with a null value never match.
 
         Use `GET /api/v1/plugins` to discover each plugin's `listing_filter_fields`.
 

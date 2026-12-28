@@ -14,7 +14,7 @@ BOLD='\033[1m'        # Bold
 
 # Default values
 DEFAULT_MODEL_PATH="$HOME/models/"
-DEFAULT_OVMS_RELEASE_TAG="v2025.4.1"
+DEFAULT_OVMS_RELEASE_TAG="v2026.5.2"
 BUILD=false
 BUILD_ONLY=false
 REBUILD=false
@@ -58,7 +58,7 @@ show_usage() {
     echo -e "  ${CYAN}--model-path${NC} <path>         Set custom model path (default: $DEFAULT_MODEL_PATH)"
     echo -e "  ${CYAN}--plugins${NC} <list>            Comma-separated list of plugins to enable (e.g., huggingface,ollama,ultralytics,geti,hls) or 'all' to enable all"
     echo -e "  ${CYAN}--mcp${NC}                       Start in MCP server mode instead of REST API"
-    echo -e "  ${CYAN}--ovms-release-tag${NC} <tag>    Set OVMS release tag (e.g., v2025.4.1) (default: $DEFAULT_OVMS_RELEASE_TAG)"
+    echo -e "  ${CYAN}--ovms-release-tag${NC} <tag>    Set OVMS release tag (e.g., v2026.5.2) (default: $DEFAULT_OVMS_RELEASE_TAG)"
     echo -e "  ${CYAN}--help${NC}                      Show this help message"
 }
 
