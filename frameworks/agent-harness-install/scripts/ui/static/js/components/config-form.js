@@ -84,10 +84,10 @@ const ConfigForm = (function () {
       id: 'advanced-toggle', type: 'button', class: 'btn btn-secondary btn-sm', 'aria-controls': 'advanced',
     });
     toggle.addEventListener('click', () => setAdvanced(!advancedOpen));
-    form.append(toggle, advanced);
+    form.append(toggle, el('p', { id: 'hidden-note', class: 'hint', hidden: true }), advanced);
     applyVisibility();
     const changed = state.schema.fields.some((f) => !state.schema.groups.find((g) => g.id === f.group).essential
-      && state.base[f.key] !== undefined && AppState.isVisible(f));
+      && state.base[f.key] !== undefined && (f.auto || state.base[f.key] !== f.default) && AppState.isVisible(f));
     setAdvanced(advancedOpen || changed);
   }
 
@@ -98,6 +98,11 @@ const ConfigForm = (function () {
     for (const section of document.querySelectorAll('#form section')) {
       section.hidden = !section.querySelector('.field:not([hidden])');
     }
+    // A value that does not apply is kept in the form but is not written to the profile.
+    const unused = Object.keys(state.base).filter((key) => !AppState.isVisible(AppState.fieldOf(key)));
+    const note = $('hidden-note');
+    note.hidden = unused.length === 0;
+    note.textContent = `Left out of the profile because it does not apply to the current choices: ${unused.join(', ')}.`;
   }
 
   // The server decides what is mandatory; the form only shows it.
