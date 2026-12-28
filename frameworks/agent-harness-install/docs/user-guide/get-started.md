@@ -664,6 +664,7 @@ and [Uninstall](./get-started/uninstall.md) for the rest of the usage surface.
 
 ./get-started/run-without-a-checkout.md
 ./get-started/uninstall.md
+./get-started/deployment-ui-notes.md
 
 :::
 hide_directive-->
