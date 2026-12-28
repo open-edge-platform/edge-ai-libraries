@@ -74,6 +74,9 @@ const RunResult = (function () {
     const parts = [el('h3', { class: 'result-title', text: `${ACTIONS[result.action] || result.action} ${word}` })];
     if (result.error) parts.push(el('p', { class: 'error', text: result.error }));
     if (result.warnings) parts.push(el('p', { class: 'result-warn', text: `${plural(result.warnings)} in the log below.` }));
+    if (result.action === 'status' && result.outcome === 'succeeded' && !result.warnings) {
+      parts.push(el('p', { class: 'note-ok', text: 'No warnings. The status output is in the log below.' }));
+    }
     if (HINTS[result.outcome]) parts.push(el('p', { class: 'hint', text: HINTS[result.outcome] }));
     parts.push(...facts(result));
     if (result.endpoints) {
