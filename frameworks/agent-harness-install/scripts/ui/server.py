@@ -135,10 +135,6 @@ def _not(key, value):
     return {"key": key, "not": value}
 
 
-def _set(key):
-    return {"key": key, "set": True}
-
-
 def _any(*conditions):
     return {"any": list(conditions)}
 
@@ -177,8 +173,9 @@ _f("HARNESS_OVMS_EXPORTER", "select", "model", "Exporter",
    "How the model is obtained and converted. Automatic picks docker-pull, hf-snapshot for the OpenShell default model, "
    "or model-download for a non-openvino hub.", "docker-pull",
    ["docker-pull", "export-model-py", "model-download", "hf-snapshot"], auto=True)
-_f("HARNESS_LLM_MODEL", "token", "model", "External endpoint model", "Model name served by an external endpoint.",
-   show_if=_set("HARNESS_LLM_ROUTER_ENDPOINT"))
+_f("HARNESS_LLM_MODEL", "token", "model", "Router model name",
+   "The model name the Router targets. Required with an external endpoint; otherwise an optional override of the "
+   "name the local OVMS serves (for example after a download from a non-openvino hub).")
 
 _f("HARNESS_LLM_PROVIDER", "select", "inference", "Provider", "The backend this installer manages itself.", "ovms", ["ovms"])
 _f("HARNESS_LLM_ROUTER_ENDPOINT", "url", "inference", "External endpoint",
