@@ -18,6 +18,8 @@ const RunResult = (function () {
   // The last install or inference card, kept so a status check adds to it instead of replacing it.
   let kept = null;
 
+  const plural = (count) => `${count} warning${count === 1 ? '' : 's'}`;
+
   function clear() {
     $('run-result').hidden = true;
     $('run-result').replaceChildren();
@@ -71,8 +73,10 @@ const RunResult = (function () {
       kept = result.action === 'install' || result.action === 'inference' ? result : null;
     }
     const box = $('run-result');
-    const parts = [el('h3', { class: 'result-title', text: `${ACTIONS[result.action] || result.action} ${result.outcome}` })];
+    const word = result.action === 'status' && result.outcome === 'succeeded' ? 'finished' : result.outcome;
+    const parts = [el('h3', { class: 'result-title', text: `${ACTIONS[result.action] || result.action} ${word}` })];
     if (result.error) parts.push(el('p', { class: 'error', text: result.error }));
+    if (result.warnings) parts.push(el('p', { class: 'result-warn', text: `${plural(result.warnings)} in the log below.` }));
     if (HINTS[result.outcome]) parts.push(el('p', { class: 'hint', text: HINTS[result.outcome] }));
     parts.push(...facts(result));
     if (result.endpoints) {
@@ -87,8 +91,10 @@ const RunResult = (function () {
     }
     if (result.action === 'install' || result.action === 'inference') {
       if (status) {
-        const ok = status.outcome === 'succeeded';
-        parts.push(el('p', { class: ok ? 'note-ok' : 'error', text: `Status check ${status.outcome}. ${status.error || 'Its output is in the log below.'}` }));
+        const failed = status.outcome !== 'succeeded';
+        const text = failed ? `Status check ${status.outcome}. ${status.error || 'Its output is in the log below.'}`
+          : (status.warnings ? `Status check finished: ${plural(status.warnings)} in the log below.` : 'Status check finished with no warnings.');
+        parts.push(el('p', { class: failed ? 'error' : (status.warnings ? 'result-warn' : 'note-ok'), text }));
       }
       const check = el('button', { type: 'button', class: 'btn btn-secondary btn-sm', text: 'Check status' });
       check.addEventListener('click', callbacks.onStatus);

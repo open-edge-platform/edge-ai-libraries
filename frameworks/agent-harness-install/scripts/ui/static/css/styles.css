@@ -209,6 +209,7 @@ pre {
 .result--stopped { border-left-color: var(--status-warn); }
 .result-title { margin: 0 0 6px; font-size: 1rem; }
 .result-sub { margin: 12px 0 4px; font-size: 0.85rem; }
+.result-warn { margin: 6px 0; color: var(--status-warn); }
 .result .error { min-height: 0; }
 .result-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 8px 16px; margin: 8px 0; }
 .result-facts div { min-width: 0; }

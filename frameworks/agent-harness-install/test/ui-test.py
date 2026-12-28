@@ -329,6 +329,12 @@ class RunResultTests(unittest.TestCase):
         for action in ("status", "uninstall"):
             self.assertEqual(self.result({}, action=action), {"action": action, "outcome": "succeeded"})
 
+    def test_warnings_of_a_succeeded_run_are_counted_because_status_always_exits_zero(self):
+        lines = ["[INFO] x", "[WARN] Docker is not running or not installed", "[WARNING] y"]
+        self.assertEqual(self.result({}, action="status", lines=lines), {"action": "status", "outcome": "succeeded", "warnings": 2})
+        self.assertNotIn("warnings", self.result({}, action="status", lines=["[INFO] x"]))
+        self.assertNotIn("warnings", self.result({}, status="failed", lines=lines))
+
     def test_a_failed_run_reports_its_first_error_line(self):
         result = self.result({}, status="failed", lines=["[INFO] start", "[ERROR] first", "[ERROR] second"])
         self.assertEqual(result, {"action": "install", "outcome": "failed", "error": "first"})

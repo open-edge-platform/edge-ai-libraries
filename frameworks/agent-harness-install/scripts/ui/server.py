@@ -712,6 +712,11 @@ def run_result(action, status, values, lines):
             if line.startswith("[ERROR]"):
                 result["error"] = line[len("[ERROR]"):].strip()[:300]
                 break
+    if status == "succeeded":
+        # Status always exits 0, so its warnings are the only sign of a problem.
+        warnings = sum(1 for line in lines if line.startswith("[WARN"))
+        if warnings:
+            result["warnings"] = warnings
     if status != "succeeded" or action not in ("install", "inference"):
         return result
     host = _advertised_host(values)
