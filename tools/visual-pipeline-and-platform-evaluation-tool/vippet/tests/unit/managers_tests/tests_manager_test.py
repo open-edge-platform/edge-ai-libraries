@@ -919,6 +919,36 @@ class TestTestsManager(unittest.TestCase):
         self.assertNotIn(job_id, manager.runners)
 
     @patch("managers.tests_manager.Benchmark")
+    def test_partial_density_startup_reports_lower_bound(
+        self, benchmark: MagicMock
+    ) -> None:
+        benchmark.return_value.runner.is_cancelled.return_value = False
+        benchmark.return_value.run.return_value = BenchmarkResult(
+            n_streams=64,
+            streams_per_pipeline=[],
+            per_stream_fps=32,
+            video_output_paths={},
+            startup_timeout_at_streams=128,
+        )
+        with patch("managers.tests_manager.PipelineManager"):
+            manager = TestsManager()
+        spec = create_internal_density_test_spec()
+        job = InternalDensityJobStatus(
+            id="partial-startup",
+            request=spec.original_request,
+            start_time=0,
+            state=InternalTestJobState.RUNNING,
+        )
+        manager.jobs[job.id] = job
+
+        manager._execute_density_test(job.id, spec)
+
+        self.assertEqual(job.state, InternalTestJobState.COMPLETED)
+        self.assertEqual(job.total_streams, 64)
+        self.assertIn("128 streams", job.details[-1])
+        self.assertIn("maximum was not established", job.details[-1])
+
+    @patch("managers.tests_manager.Benchmark")
     @patch("managers.tests_manager.PipelineManager")
     def test_execute_density_test_cancelled_marks_failed(
         self, mock_pipeline_manager_cls, mock_benchmark_cls

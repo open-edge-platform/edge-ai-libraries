@@ -1089,6 +1089,12 @@ class TestsManager:
                         job.details = ["Density test completed successfully"]
                         if latency_requested and not enable_latency_metrics:
                             job.details.append(LATENCY_NOT_COLLECTED_DETAIL)
+                        if results.startup_timeout_at_streams is not None:
+                            job.details.append(
+                                f"Startup timed out at {results.startup_timeout_at_streams} streams. "
+                                f"The reported {results.n_streams} streams met the FPS target; "
+                                "the maximum was not established."
+                            )
 
                         job.total_fps = None
                         job.per_stream_fps = results.per_stream_fps

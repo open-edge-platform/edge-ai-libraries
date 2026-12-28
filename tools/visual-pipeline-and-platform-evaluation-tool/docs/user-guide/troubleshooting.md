@@ -273,6 +273,11 @@ for the setup. The following limitations apply:
   server stops it only after the validation ends. Every run, stopped or not, also ends only once the server has
   torn down its pipelines, which ViPPET waits for up to 30 seconds, so the next test does not share a device
   with them.
+- **Some streams do not produce a first frame during a density test.** This can happen on CPU or GPU.
+  Each new stream that produces a first frame gives the remaining streams more time to start.
+  If startup stops making progress, check the job details. If an earlier count met the FPS target,
+  ViPPET reports that measured count as a lower bound, not a maximum. Without a passing run, the test fails.
+  A `No frames from stream(s)` timeout alone does not indicate an out-of-memory failure.
 - **Known issue: a VLM density test on CPU can make every later run fail.** The server runs all pipelines in
   one shared worker process, and each CPU VLM stream needs several gigabytes of memory. A density test of a
   VLM pipeline on CPU, such as Alerting VLM, can run that process out of memory, and every test, validation or

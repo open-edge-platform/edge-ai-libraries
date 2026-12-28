@@ -8,7 +8,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 
-from dlsps2_runner import Dlsps2PipelineRunner
+from dlsps2_runner import Dlsps2PipelineRunner, PartialStartupTimeout
 from internal_types import (
     InternalExecutionConfig,
     InternalOutputMode,
@@ -49,6 +49,8 @@ class BenchmarkResult:
               best-configuration run produced no samples.
         min_stream_fps: FPS of the slowest stream in the same run, or
             ``None`` when the runner reports totals only.
+        startup_timeout_at_streams: Stream count at which startup stalled, when
+            the result is a measured lower bound rather than a completed search.
     """
 
     n_streams: int
@@ -57,6 +59,7 @@ class BenchmarkResult:
     video_output_paths: dict[str, str]
     latency_tracer_metrics: dict[str, LatencyTracerSample] | None = None
     min_stream_fps: float | None = None
+    startup_timeout_at_streams: int | None = None
 
     def __repr__(self):
         return (
@@ -285,6 +288,7 @@ class Benchmark:
         lower_bound = 1
         # We'll set this once we fall below the fps_floor
         higher_bound = -1
+        startup_timeout_at_streams: int | None = None
         # Snapshot of the best-performing iteration observed so far.
         # `n_streams=0` marks "nothing has met fps_floor yet".
         best_config = _BestConfig()
@@ -340,14 +344,24 @@ class Benchmark:
             # parsing to the user-facing streams declared by this run
             # so the density job's `latency_tracer_metrics` never
             # reports internal sinks.
-            result = self.runner.run(
-                pipeline_command,
-                n_streams,
-                allowed_stream_ids=set(pipeline_cmd.all_stream_ids),
-                stream_commands=pipeline_cmd.stream_commands,
-                validation_stream_ids=set(pipeline_cmd.validation_stream_ids) or None,
-                stream_cpu_cores=pipeline_cmd.stream_cpu_cores,
-            )
+            try:
+                result = self.runner.run(
+                    pipeline_command,
+                    n_streams,
+                    allowed_stream_ids=set(pipeline_cmd.all_stream_ids),
+                    stream_commands=pipeline_cmd.stream_commands,
+                    validation_stream_ids=set(pipeline_cmd.validation_stream_ids)
+                    or None,
+                    stream_cpu_cores=pipeline_cmd.stream_cpu_cores,
+                )
+            except PartialStartupTimeout as exc:
+                if not best_config.n_streams:
+                    raise
+                self.logger.warning(
+                    "Density startup stalled at %d streams: %s", n_streams, exc
+                )
+                startup_timeout_at_streams = n_streams
+                break
 
             # Check for cancellation
             if result.cancelled:
@@ -446,6 +460,7 @@ class Benchmark:
                 video_output_paths=best_config.video_output_paths,
                 latency_tracer_metrics=best_config.latency_tracer_metrics,
                 min_stream_fps=best_config.min_stream_fps,
+                startup_timeout_at_streams=startup_timeout_at_streams,
             )
         else:
             # Fallback to last attempt - build streams_per_pipeline from last run.

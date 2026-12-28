@@ -12,7 +12,16 @@ export const mockDemoApi = async (page: Page) => {
                 description: "Pipeline used by the demo smoke tests.",
                 source: "PREDEFINED",
                 type: "vision",
-                variants: [],
+                variants: [
+                  {
+                    id: "cpu",
+                    name: "CPU",
+                    pipeline_graph: { nodes: [], edges: [] },
+                    pipeline_graph_simple: { nodes: [], edges: [] },
+                    created_at: "2026-01-01T00:00:00Z",
+                    modified_at: "2026-01-01T00:00:00Z",
+                  },
+                ],
                 created_at: "2026-01-01T00:00:00Z",
                 modified_at: "2026-01-01T00:00:00Z",
               },
