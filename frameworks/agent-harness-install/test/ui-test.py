@@ -323,6 +323,41 @@ class RunResultTests(unittest.TestCase):
         custom = self.result({"HARNESS_RUNTIME": "openshell", "HARNESS_OPENSHELL_GATEWAY": "gw1", "HARNESS_STATE_DIRNAME": ".s1"})
         self.assertIn("HARNESS_STATE_DIRNAME=.s1 HARNESS_OPENSHELL_GATEWAY=gw1 ./install.sh connect", custom["next"][0]["command"])
 
+    def test_an_ipv6_host_is_bracketed_in_urls_unless_it_already_is(self):
+        for host, shown in (("fe80::1", "[fe80::1]"), ("[fe80::1]", "[fe80::1]")):
+            urls = [e["url"] for e in self.result({"HARNESS_ADVERTISED_HOST": host})["endpoints"]]
+            self.assertEqual(urls, ["http://%s:8010/v1" % shown, "http://%s:8000/v3" % shown])
+
+    def test_a_status_check_belongs_to_the_install_it_looks_at(self):
+        app = server.AppState()
+        self.addCleanup(shutil.rmtree, app.tmpdir, ignore_errors=True)
+
+        def finish(action, values, status="succeeded"):
+            run = server.Run(str(len(app.runs) + 1), action, [], values=values)
+            run.status = status
+            app.runs[run.id] = run
+            return run
+
+        mine = {"HARNESS_AGENT": "hermes", "HARNESS_HF_MODEL": "org/m"}
+        self.assertIsNone(app.last_deployment())
+        finish("install", mine)
+        previous = app.last_deployment()
+        self.assertEqual(previous["model"], "org/m")
+        self.assertTrue(server.deployment_matches(previous, mine))
+        self.assertFalse(server.deployment_matches(previous, {**mine, "HARNESS_HF_MODEL": "org/other"}))
+        self.assertFalse(server.deployment_matches(previous, {**mine, "HARNESS_RUNTIME": "openshell"}))
+        status = server.Run("9", "status", [], values=mine)
+        status.status = "succeeded"
+        self.assertNotIn("deployment", status.summary()["result"])
+        status.previous = previous
+        self.assertEqual(status.summary()["result"]["deployment"], previous)
+        finish("status", mine)
+        self.assertEqual(app.last_deployment(), previous)
+        finish("uninstall", {}, status="failed")
+        self.assertEqual(app.last_deployment(), previous)
+        finish("uninstall", {})
+        self.assertIsNone(app.last_deployment())
+
     def test_only_installs_and_inference_setups_describe_a_deployment(self):
         self.assertNotIn("agent", self.result({}, action="inference"))
         self.assertIn("endpoints", self.result({}, action="inference"))

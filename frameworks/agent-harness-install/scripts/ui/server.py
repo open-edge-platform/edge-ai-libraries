@@ -720,6 +720,8 @@ def run_result(action, status, values, lines):
     if status != "succeeded" or action not in ("install", "inference"):
         return result
     host = _advertised_host(values)
+    if ":" in host and not host.startswith("["):
+        host = "[%s]" % host
     external = _setting(values, "HARNESS_LLM_ROUTER_ENDPOINT")
     endpoints = [{"label": "Inference Router", "url": "http://%s:%s/v1" % (host, _setting(values, "HARNESS_IR_PORT"))}]
     if not external:
@@ -740,6 +742,16 @@ def run_result(action, status, values, lines):
     return result
 
 
+def deployment_matches(previous, values):
+    """True when a status check with these settings looks at the deployment an earlier install result describes."""
+    now = {
+        "agent": _setting(values, "HARNESS_AGENT"),
+        "runtime": _setting(values, "HARNESS_RUNTIME"),
+        "model": _setting(values, "HARNESS_HF_MODEL") or _setting(values, "HARNESS_LLM_MODEL"),
+    }
+    return all(previous[key] == now[key] for key in now if key in previous)
+
+
 class Run:
     """One installer subprocess whose output is kept for SSE readers."""
 
@@ -749,6 +761,7 @@ class Run:
         self.argv = argv
         self.workdir = workdir
         self.values = values or {}
+        self.previous = None
         self.lines = []
         self.notices = []
         self.status = "running"
@@ -834,6 +847,8 @@ class Run:
             # A notice means the installer stopped early, so exit 0 is not a success to celebrate.
             if self.status != "running" and not self.notices:
                 summary["result"] = run_result(self.action, self.status, self.values, self.lines)
+                if self.previous and self.action == "status":
+                    summary["result"]["deployment"] = self.previous
             return summary
 
 
@@ -858,6 +873,17 @@ class AppState:
 
     def session_ok(self, candidate):
         return hmac.compare_digest(candidate.encode(), self.session.encode())
+
+    def last_deployment(self):
+        """The result of the latest install or inference run, unless an uninstall removed it since."""
+        for run in reversed(list(self.runs.values())):
+            if run.status == "running":
+                continue
+            if run.action == "uninstall" and run.status == "succeeded":
+                return None
+            if run.action in ("install", "inference"):
+                return run.summary().get("result")
+        return None
 
     def new_dir(self):
         with self.lock:
@@ -1218,6 +1244,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._error(409, "another run is still in progress")
             run_id = str(len(app.runs) + 1)
             run = Run(run_id, action, argv, workdir, values)
+            if action == "status":
+                previous = app.last_deployment()
+                run.previous = previous if previous and deployment_matches(previous, values) else None
             app.runs[run_id] = run
             app.current = run
         try:

@@ -15,8 +15,6 @@ const RunResult = (function () {
     failed: 'The full output is in the log below.',
     stopped: 'The run was stopped part-way, so the deployment may be half-finished. Check the status, or run it again.',
   };
-  // The last install or inference card, kept so a status check adds to it instead of replacing it.
-  let kept = null;
 
   const plural = (count) => `${count} warning${count === 1 ? '' : 's'}`;
 
@@ -65,12 +63,11 @@ const RunResult = (function () {
 
   function render(result, callbacks) {
     if (!result) return clear();
+    // A status check of the deployment the last install made adds to that install's card instead of replacing it.
     let status = null;
-    if (result.action === 'status' && kept) {
+    if (result.action === 'status' && result.deployment) {
       status = result;
-      result = kept;
-    } else {
-      kept = result.action === 'install' || result.action === 'inference' ? result : null;
+      result = result.deployment;
     }
     const box = $('run-result');
     const word = result.action === 'status' && result.outcome === 'succeeded' ? 'finished' : result.outcome;
