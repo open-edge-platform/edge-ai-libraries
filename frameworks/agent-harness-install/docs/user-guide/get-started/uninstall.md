@@ -73,7 +73,8 @@ port-forwarding commands. Stop those processes separately after uninstall.
 > Inference Router, OVMS container and backend network are still removed.
 
 Removes the Inference Router container and, if this install started one, the
-OpenVINO Model Server container, the private backend network, the
+OpenVINO Model Server container, the private backend network (kept with a
+warning if another container, such as Open WebUI, is still attached to it), the
 installed agent (its actual package — e.g., `npm uninstall -g openclaw`,
 `uv tool uninstall deepagents-code`, or Hermes's own data directory `~/.hermes`
 — not just its CLI shim), and the `~/.agent-harness-install` state directory.

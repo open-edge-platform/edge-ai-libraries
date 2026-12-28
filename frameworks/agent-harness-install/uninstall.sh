@@ -286,11 +286,17 @@ remove_deployment_container() {
 }
 
 remove_deployment_network() {
-  local networks
+  local networks attached
   networks="$(docker network ls --format '{{.Name}}')" || error "Cannot inspect backend networks."
   if grep -Fxq "$HARNESS_BACKEND_NETWORK" <<<"$networks"; then
+    attached="$(docker network inspect "$HARNESS_BACKEND_NETWORK" --format '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null || true)"
+    # Other containers (for example an Open WebUI) may share the network; they are not ours to stop.
+    if [[ -n "${attached// /}" ]]; then
+      warn "Keeping the private backend network ${HARNESS_BACKEND_NETWORK}: still used by ${attached% }."
+      return 0
+    fi
     docker network rm "$HARNESS_BACKEND_NETWORK" \
-      || error "Could not remove the private backend network; other containers may still use it."
+      || error "Could not remove the private backend network ${HARNESS_BACKEND_NETWORK}."
   fi
 }
 

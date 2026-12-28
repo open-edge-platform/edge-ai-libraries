@@ -295,6 +295,26 @@ failed_uninstall() {
   expect_failure 'Docker removal denied' main --runtime openshell --yes
   [[ -f "$HARNESS_MODELS_DIR/weights" && -f "$(harness_state_root)/openshell-model" ]]
 }
+shared_network_is_kept() {
+  fixture
+  . "$SCRIPT_DIR/uninstall.sh"
+  ATTACHED='webui other '
+  docker() {
+    case "$1 $2" in
+      'network ls') printf '%s\n' "$HARNESS_BACKEND_NETWORK" ;;
+      'network inspect') printf '%s' "$ATTACHED" ;;
+      'network rm') printf 'network rm\n' >>"$ACTIONS" ;;
+      *) return 1 ;;
+    esac
+  }
+  local output
+  output="$(remove_deployment_network 2>&1)"
+  [[ "$output" == *'still used by webui other'* ]]
+  [[ ! -s "$ACTIONS" ]]
+  ATTACHED=''
+  remove_deployment_network
+  grep -Fxq 'network rm' "$ACTIONS"
+}
 scoped_uninstall() {
   uninstall_fixture
   remove_openshell_agent() { printf 'one sandbox\n' >>"$ACTIONS"; }
@@ -579,6 +599,7 @@ run_case 'complete uninstall removes all owned deployment data by default' compl
 run_case 'explicit host harness selection wins over recorded installed agent' explicit_host_agent_selection
 run_case 'full OpenShell uninstall ignores sandbox selectors when choosing the recorded host agent' full_openshell_with_host_agent
 run_case 'uninstall failure retains models and recovery state' failed_uninstall
+run_case 'uninstall keeps a backend network that other containers still use' shared_network_is_kept
 run_case 'explicit sandbox-only removal preserves shared services and model data' scoped_uninstall
 run_case 'owned OpenShell gateway service, package and state are removed' owned_runtime_remove
 run_case 'owned OpenShell runtime cleanup loads Node before ownership inspection' owned_runtime_loads_node

@@ -42,7 +42,7 @@ counts must not be added to the outer count as independent top-level results.
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 78; see [runtime behavior coverage](README.md#installer-runtime-regression) |
 | Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 80, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
-| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
+| Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 41 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
 | Agent model defaults | `node --test test/model-defaults-test.mjs` | 7 offline; 9 with `HARNESS_TEST_REQUIRE_HERMES=1` in the Hermes image |
 
@@ -277,6 +277,7 @@ real sandbox operations.
 | `explicit_host_agent_selection` | Explicit host harness | Prefer explicit selection to the recorded installed agent. |
 | `full_openshell_with_host_agent` | Recorded host agent in full cleanup | Do not use the sandbox selector to choose which recorded host agent is removed. |
 | `failed_uninstall` | Cleanup failure | Retain models and recovery information. |
+| `shared_network_is_kept` | Backend network shared with other containers | Warn and keep the network instead of failing; remove it when nothing else is attached. |
 | `scoped_uninstall` | Sandbox-only removal | Preserve shared services and model data. |
 | `owned_runtime_remove` | Owned OpenShell runtime | Remove its gateway service, package and state. |
 | `owned_runtime_loads_node` | Cleanup dependency ordering | Load Node before inspecting runtime ownership. |
