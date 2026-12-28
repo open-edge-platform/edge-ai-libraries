@@ -15,6 +15,8 @@ const RunResult = (function () {
     failed: 'The full output is in the log below.',
     stopped: 'The run was stopped part-way, so the deployment may be half-finished. Check the status, or run it again.',
   };
+  // The last install or inference card, kept so a status check adds to it instead of replacing it.
+  let kept = null;
 
   function clear() {
     $('run-result').hidden = true;
@@ -61,6 +63,13 @@ const RunResult = (function () {
 
   function render(result, callbacks) {
     if (!result) return clear();
+    let status = null;
+    if (result.action === 'status' && kept) {
+      status = result;
+      result = kept;
+    } else {
+      kept = result.action === 'install' || result.action === 'inference' ? result : null;
+    }
     const box = $('run-result');
     const parts = [el('h3', { class: 'result-title', text: `${ACTIONS[result.action] || result.action} ${result.outcome}` })];
     if (result.error) parts.push(el('p', { class: 'error', text: result.error }));
@@ -77,9 +86,13 @@ const RunResult = (function () {
       }
     }
     if (result.action === 'install' || result.action === 'inference') {
-      const status = el('button', { type: 'button', class: 'btn btn-secondary btn-sm', text: 'Check status' });
-      status.addEventListener('click', callbacks.onStatus);
-      parts.push(el('div', { class: 'result-actions' }, status));
+      if (status) {
+        const ok = status.outcome === 'succeeded';
+        parts.push(el('p', { class: ok ? 'note-ok' : 'error', text: `Status check ${status.outcome}. ${status.error || 'Its output is in the log below.'}` }));
+      }
+      const check = el('button', { type: 'button', class: 'btn btn-secondary btn-sm', text: 'Check status' });
+      check.addEventListener('click', callbacks.onStatus);
+      parts.push(el('div', { class: 'result-actions' }, check));
     }
     box.className = `result result--${result.outcome}`;
     box.replaceChildren(...parts);

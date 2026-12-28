@@ -91,6 +91,10 @@ const RunPanel = (function () {
   function checkStatus() {
     $('run-action').value = 'status';
     $('run-action').dispatchEvent(new Event('change'));
+    if ($('run-start').disabled) {
+      $('run-error').textContent = 'Fix the invalid settings first, then check status.';
+      return;
+    }
     $('run-start').click();
   }
 
