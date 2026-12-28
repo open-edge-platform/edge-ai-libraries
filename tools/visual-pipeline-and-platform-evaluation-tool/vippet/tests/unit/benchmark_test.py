@@ -8,7 +8,7 @@ from benchmark import (
     Benchmark,
     BenchmarkResult,
 )
-from dlsps2_runner import Dlsps2PipelineRunner
+from dlsps2_runner import Dlsps2PipelineRunner, PartialStartupTimeout
 from graph import Graph, Node, Edge
 from internal_types import (
     InternalExecutionConfig,
@@ -149,6 +149,59 @@ class TestBenchmark(unittest.TestCase):
             )
 
             self.assertEqual(result, expected_result)
+
+    @patch("benchmark.PipelineManager")
+    def test_partial_startup_timeout_returns_only_the_last_measured_pass(
+        self, manager: MagicMock
+    ) -> None:
+        manager.return_value.build_pipeline_command.return_value = MagicMock()
+        specs = [create_internal_density_spec("vlm", "video-captioning-vlm")]
+        passes = [
+            PipelineResult(
+                total_fps=32 * count, per_stream_fps=32, num_streams=count, exit_code=0
+            )
+            for count in (1, 2, 4, 8, 16, 32, 64)
+        ]
+        with patch.object(
+            self.benchmark.runner,
+            "run",
+            side_effect=[*passes, PartialStartupTimeout("tail did not start")],
+        ) as run:
+            result = self.benchmark.run(
+                specs, self.fps_floor, create_internal_execution_config(), self.job_id
+            )
+
+        self.assertEqual(run.call_args.args[1], 128)
+        self.assertEqual(result.startup_timeout_at_streams, 128)
+        self.assertEqual((result.n_streams, result.per_stream_fps), (64, 32))
+        self.assertEqual([spec.streams for spec in result.streams_per_pipeline], [64])
+
+    @patch("benchmark.PipelineManager")
+    def test_startup_timeout_without_a_pass_and_runtime_failures_propagate(
+        self, manager: MagicMock
+    ) -> None:
+        manager.return_value.build_pipeline_command.return_value = MagicMock()
+        specs = [create_internal_density_spec("vlm", "video-captioning-vlm")]
+        passed = PipelineResult(
+            total_fps=32, per_stream_fps=32, num_streams=1, exit_code=0
+        )
+        for runs, failure in (
+            ([], PartialStartupTimeout("startup stalled")),
+            ([passed], RuntimeError("lost contact")),
+        ):
+            with (
+                self.subTest(failure=failure),
+                patch.object(
+                    self.benchmark.runner, "run", side_effect=[*runs, failure]
+                ),
+                self.assertRaisesRegex(type(failure), str(failure)),
+            ):
+                self.benchmark.run(
+                    specs,
+                    self.fps_floor,
+                    create_internal_execution_config(),
+                    self.job_id,
+                )
 
     def test_benchmark_completion_status_uses_completed(self):
         self.assertEqual(

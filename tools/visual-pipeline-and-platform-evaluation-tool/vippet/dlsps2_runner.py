@@ -487,6 +487,10 @@ def stop_leftover_instances(
 _TERMINAL_STATES = frozenset({"COMPLETED", "ERROR", "ABORTED"})
 
 
+class PartialStartupTimeout(RuntimeError):
+    """Some streams produced frames, but the rest made no startup progress."""
+
+
 class Dlsps2PipelineRunner:
     """Executes pipelines via a running DLSPS 2.0 instance's REST API.
 
@@ -1539,7 +1543,8 @@ class Dlsps2PipelineRunner:
                             ) from exc
 
                     last_contact = time.monotonic()
-                    last_frame = dict.fromkeys(instances, last_contact)
+                    last_startup_progress = last_contact
+                    last_frame: dict[str, float] = {}
                     playing_since: float | None = None
 
                     while not self.cancelled:
@@ -1611,6 +1616,11 @@ class Dlsps2PipelineRunner:
                         )
 
                         for sid in instances:
+                            if sid not in last_frame and (
+                                statuses[sid].get("first_frame_time") is not None
+                                or statuses[sid]["frame_count"] > 0
+                            ):
+                                last_frame[sid] = last_startup_progress = now
                             read_at = statuses[sid].get("frame_count_time")
                             if read_at is None:
                                 continue
@@ -1635,13 +1645,19 @@ class Dlsps2PipelineRunner:
                             sid
                             for sid in instances
                             if states.get(sid) != "COMPLETED"
-                            and now - last_frame[sid] > self.inactivity_timeout
+                            and now - last_frame.get(sid, last_startup_progress)
+                            > self.inactivity_timeout
                         ]
                         if stalled:
-                            raise RuntimeError(
+                            message = (
                                 f"No frames from stream(s) {', '.join(stalled)} on "
                                 f"DLSPS 2.0 for over {self.inactivity_timeout}s"
                             )
+                            if last_frame and all(
+                                sid not in last_frame for sid in stalled
+                            ):
+                                raise PartialStartupTimeout(message)
+                            raise RuntimeError(message)
 
                         # Mean per stream for the live chart.
                         self._push_fps_metric(

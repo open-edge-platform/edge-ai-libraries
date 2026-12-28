@@ -566,6 +566,7 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
         with self.assertRaises(RuntimeError) as ctx:
             self._run_streams(self._runner(inactivity_timeout=3), fake)
 
+        self.assertNotIsInstance(ctx.exception, dlsps2_runner.PartialStartupTimeout)
         self.assertIn("No frames from stream(s) b", str(ctx.exception))
         self.assertEqual(len(fake.calls("DELETE")), 2)
 
@@ -780,10 +781,31 @@ class TestDlsps2RunnerNormal(Dlsps2RunnerTestBase):
         self.assertIn("HTTP 404: not found", str(ctx.exception))
         self.assertEqual(fake.pipeline_requests, [])
 
+    def test_staggered_first_frames_can_span_multiple_inactivity_windows(self) -> None:
+        waiting = _running(0.0)
+        completed = {"state": "COMPLETED", "avg_fps": 30.0}
+        fake = _FakeStreamSet(
+            [[waiting, waiting]] * 2
+            + [[_running(30.0), waiting]] * 3
+            + [[_running(30.0), _running(30.0)], [completed, completed]]
+        )
+
+        result = self._run_streams(
+            self._runner(max_runtime=0, inactivity_timeout=3), fake
+        )
+
+        self.assertGreater(result.total_fps, 0)
+
+    def test_no_first_frame_from_any_stream_is_not_partial_startup(self) -> None:
+        fake = _FakeStreamSet([[_running(0.0), _running(0.0)]])
+        with self.assertRaisesRegex(RuntimeError, "No frames from stream") as ctx:
+            self._run_streams(self._runner(inactivity_timeout=3), fake)
+        self.assertNotIsInstance(ctx.exception, dlsps2_runner.PartialStartupTimeout)
+
     def test_stream_without_frames_beyond_inactivity_timeout_raises(self):
         fake = _FakeStreamSet([[_running(30.0), _running(0.0)]])
 
-        with self.assertRaises(RuntimeError) as ctx:
+        with self.assertRaises(dlsps2_runner.PartialStartupTimeout) as ctx:
             self._run_streams(self._runner(inactivity_timeout=3), fake)
 
         self.assertIn("No frames from stream(s) b", str(ctx.exception))

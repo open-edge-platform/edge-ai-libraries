@@ -67,6 +67,7 @@ export const DensityTests = () => {
     total_streams: number | null;
     streams_per_pipeline: PipelineStreamSpec[] | null;
     video_output_paths: { [key: string]: string[] } | null;
+    details: string[];
   } | null>(null);
   const [loopingEnabled, setLoopingEnabled] = useState(false);
   const [loopingRuntimeSeconds, setLoopingRuntimeSeconds] = useState(
@@ -138,6 +139,9 @@ export const DensityTests = () => {
         total_streams: status.total_streams,
         streams_per_pipeline: status.streams_per_pipeline,
         video_output_paths: status.video_output_paths,
+        details: (status.details ?? []).filter(
+          (detail) => detail !== "Density test completed successfully",
+        ),
       });
       setErrorMessage(null);
       freezeSnapshot({
@@ -384,9 +388,14 @@ export const DensityTests = () => {
         {testResult && (
           <div className="status-success m-4 p-3 bg-status-bg border border-status-border">
             <p className="text-sm font-medium text-status-fg mb-2">
-              Test Completed Successfully
+              Density Test Result
             </p>
             <div className="space-y-1 text-sm">
+              {testResult.details.map((detail) => (
+                <p key={detail} className="text-status-fg">
+                  {detail}
+                </p>
+              ))}
               <p className="text-status-fg">
                 <span className="font-medium">Per Stream FPS:</span>{" "}
                 {testResult.per_stream_fps?.toFixed(2) ?? "N/A"}
