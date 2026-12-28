@@ -2,7 +2,7 @@
  * SPDX-FileCopyrightText: (C) 2026 Intel Corporation
  * SPDX-License-Identifier: Apache-2.0
  *
- * Header status row (python, bash, docker, sudo, installed deployment, environment overrides) and the sudo help.
+ * Header status row (python, bash, docker, CPU/GPU/NPU, sudo, installed deployment, environment overrides) and the sudo help.
  */
 'use strict';
 
@@ -35,12 +35,30 @@ const Preflight = (function () {
     return Object.entries(state.preflight.sudo_steps || {}).filter(([key]) => !skipped(key)).map(([, why]) => why);
   }
 
+  // What the model can run on, read from the machine that runs the installer.
+  function hardwareChips(hardware) {
+    if (!hardware) return [];
+    const chips = [chip(hardware.cpu ? `cpu: ${hardware.cpu}` : 'cpu', 'good', 'Models run on the CPU when no Intel GPU is available.')];
+    if (!hardware.detectable) {
+      chips.push(chip('GPU and NPU not detectable here', '', 'The GPU and NPU are only looked up on Linux, the system the installer runs on.'));
+      return chips;
+    }
+    chips.push(hardware.gpus
+      ? chip(`Intel GPU found${hardware.gpus > 1 ? ` (${hardware.gpus})` : ''}`, 'good', 'The installer serves the model on the GPU.')
+      : chip('no Intel GPU', '', 'No Intel GPU render node was found, so the model is served on the CPU.'));
+    chips.push(hardware.npus
+      ? chip(`Intel NPU found${hardware.npus > 1 ? ` (${hardware.npus})` : ''}`, 'good', 'Detected, but the installer serves models on the GPU or CPU and does not use the NPU yet.')
+      : chip('no Intel NPU', '', 'No Intel NPU device was found.'));
+    return chips;
+  }
+
   function render() {
     const info = state.preflight;
     const chips = [
       chip(`python ${info.python}`, 'good', 'Python running this UI server'),
       chip(info.bash ? 'bash found' : 'bash missing', info.bash ? 'good' : 'bad'),
       chip(info.docker ? 'docker found' : 'docker not installed yet', info.docker ? 'good' : ''),
+      ...hardwareChips(info.hardware),
     ];
     if (info.is_root) chips.push(chip('running as root', 'bad'));
     const needs = sudoNeeds();

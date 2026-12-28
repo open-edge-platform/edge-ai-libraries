@@ -210,6 +210,36 @@ class SudoStepsTests(unittest.TestCase):
         self.assertNotIn("SKIP_DOCKER", server.sudo_steps())
 
 
+class HardwareTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="ahi-ui-hw-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def put(self, path, text=""):
+        full = self.root + path
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+
+    def test_cpu_model_is_cleaned_up_and_nothing_else_is_found_on_a_bare_machine(self):
+        self.put("/proc/cpuinfo", "processor\t: 0\nmodel name\t: Intel(R) Core(TM)  Ultra 7 265H\n")
+        self.assertEqual(server.hardware(self.root), {"cpu": "Intel Core Ultra 7 265H", "gpus": 0, "npus": 0, "detectable": True})
+
+    def test_only_intel_nodes_that_exist_in_dev_count(self):
+        self.put("/sys/class/drm/renderD128/device/vendor", "0x8086\n")
+        self.put("/dev/dri/renderD128")
+        self.put("/sys/class/drm/renderD129/device/vendor", "0x10de\n")
+        self.put("/dev/dri/renderD129")
+        self.put("/sys/class/drm/renderD130/device/vendor", "0x8086\n")
+        self.put("/sys/class/accel/accel0/device/vendor", "0x8086\n")
+        self.put("/dev/accel/accel0")
+        found = server.hardware(self.root)
+        self.assertEqual((found["gpus"], found["npus"]), (1, 1))
+
+    def test_the_preflight_reports_the_hardware(self):
+        self.assertEqual(set(server.preflight()["hardware"]), {"cpu", "gpus", "npus", "detectable"})
+
+
 class DeploymentStateTests(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="ahi-ui-home-")

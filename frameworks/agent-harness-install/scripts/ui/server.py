@@ -17,6 +17,7 @@ ever starts argv lists it builds itself (never a shell).
 import argparse
 import base64
 import getpass
+import glob
 import hmac
 import http.cookies
 import http.server
@@ -24,6 +25,7 @@ import io
 import ipaddress
 import json
 import os
+import platform
 import re
 import secrets
 import shlex
@@ -638,6 +640,39 @@ def deployment_state(form_dirname=None):
     return state
 
 
+def _read_text(path, limit=256):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read(limit).strip()
+    except OSError:
+        return ""
+
+
+def hardware(root=""):
+    """The CPU and the Intel GPU and NPU nodes this machine offers, read from sysfs the way the installer finds them."""
+    cpu = ""
+    for line in _read_text(root + "/proc/cpuinfo", 16384).splitlines():
+        if line.startswith("model name"):
+            cpu = line.partition(":")[2].strip()
+            break
+    cpu = re.sub(r"\s+", " ", re.sub(r"\((?:R|TM)\)", "", cpu or platform.processor())).strip()
+
+    def intel_nodes(sysfs, devdir):
+        found = []
+        for path in sorted(glob.glob(root + sysfs)):
+            name = os.path.basename(path)
+            if _read_text(path + "/device/vendor") == "0x8086" and os.path.exists("%s/dev/%s/%s" % (root, devdir, name)):
+                found.append(name)
+        return found
+
+    return {
+        "cpu": cpu,
+        "gpus": len(intel_nodes("/sys/class/drm/renderD*", "dri")),
+        "npus": len(intel_nodes("/sys/class/accel/accel*", "accel")),
+        "detectable": sys.platform.startswith("linux") or bool(root),
+    }
+
+
 def preflight():
     info = {
         "python": "%d.%d.%d" % sys.version_info[:3],
@@ -650,6 +685,7 @@ def preflight():
         "is_root": hasattr(os, "geteuid") and os.geteuid() == 0,
         "deployment": deployment_state(),
         "env_overrides": sorted(k for k in FIELD_BY_KEY if k in os.environ),
+        "hardware": hardware(),
     }
     if info["sudo"]:
         try:

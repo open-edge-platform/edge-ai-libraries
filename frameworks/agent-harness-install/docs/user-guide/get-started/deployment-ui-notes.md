@@ -52,6 +52,11 @@ do is also possible with the script and a text editor.
   single-use login link, checks Host and Origin, serves a fixed set of static
   files and starts only argument lists it builds itself. It runs one job at a
   time. To use it on a remote host, forward the port over `ssh`.
+- **Hardware at a glance.** The header shows the CPU and whether an Intel GPU
+  and an Intel NPU are present, next to the Docker and Python checks. They are
+  read from `/sys` the way the installer finds its GPU render nodes. The
+  installer serves the model on the GPU when one is found and on the CPU
+  otherwise; it does not use the NPU yet, and the chip says so.
 - **Essentials first.** The form always shows the three settings most
   deployments need (agent harness, agent isolation and model). Isolation is
   the choice between running the agent on the host and in an OpenShell
