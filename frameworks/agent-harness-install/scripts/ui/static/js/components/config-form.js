@@ -20,7 +20,7 @@ const ConfigForm = (function () {
       const select = el('select', { class: 'input', 'aria-label': field.key });
       if (!(prefill && field.default)) select.append(el('option', { value: '', text: emptyLabel }));
       for (const choice of choices) {
-        const label = field.kind === 'flag' ? 'Yes' : choice;
+        const label = field.kind === 'flag' ? 'Yes' : (field.choice_labels[choice] || choice);
         select.append(el('option', { value: choice, text: label }));
       }
       select.value = shown;

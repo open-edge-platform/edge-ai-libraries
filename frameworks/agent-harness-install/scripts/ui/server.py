@@ -100,6 +100,7 @@ GROUPS = [
     ("model", "Model options"),
     ("inference", "Inference"),
     ("network", "Network and proxies"),
+    ("security", "Security options"),
     ("installer", "Installer behavior"),
     ("observability", "Observability"),
     ("advanced", "Names, ports and paths"),
@@ -109,7 +110,7 @@ FIELDS = []
 HOME = os.path.expanduser("~")
 
 
-def _f(key, kind, group, label, help_text, default="", choices=None, show_if=None, auto=False):
+def _f(key, kind, group, label, help_text, default="", choices=None, show_if=None, auto=False, choice_labels=None):
     FIELDS.append(
         {
             "key": key,
@@ -119,6 +120,8 @@ def _f(key, kind, group, label, help_text, default="", choices=None, show_if=Non
             "help": help_text,
             "default": default,
             "choices": choices or [],
+            # What the form shows for a choice; the profile always holds the choice itself.
+            "choice_labels": choice_labels or {},
             "show_if": show_if,
             # The installer treats an unset value differently from an explicit one, so never pre-fill it.
             "auto": auto,
@@ -141,9 +144,11 @@ def _any(*conditions):
 
 _f("HARNESS_AGENT", "select", ESSENTIALS_GROUP, "Agent harness", "The agent to install.", "openclaw",
    ["openclaw", "deepagents-code", "hermes"])
-_f("HARNESS_RUNTIME", "select", ESSENTIALS_GROUP, "Runtime",
-   "host installs on the machine; openshell runs the agent in an OpenShell sandbox.", "host", ["host", "openshell"])
-_f("HARNESS_OPENSHELL_GATEWAY", "name", "advanced", "OpenShell gateway", "OpenShell gateway name.", "openshell",
+_f("HARNESS_RUNTIME", "select", ESSENTIALS_GROUP, "Agent isolation",
+   "Where the agent runs. On the host installs it on this machine; an OpenShell sandbox runs it in an OpenShell "
+   "sandbox, which limits what the agent can reach.", "host", ["host", "openshell"],
+   choice_labels={"host": "Run on the host", "openshell": "OpenShell sandbox"})
+_f("HARNESS_OPENSHELL_GATEWAY", "name", "security", "OpenShell gateway", "OpenShell gateway name.", "openshell",
    show_if=_is("HARNESS_RUNTIME", "openshell"))
 
 _NOT_OPENVINO_HUB = _not("HARNESS_MODEL_HUB", "openvino")

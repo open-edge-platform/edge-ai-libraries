@@ -53,8 +53,11 @@ do is also possible with the script and a text editor.
   files and starts only argument lists it builds itself. It runs one job at a
   time. To use it on a remote host, forward the port over `ssh`.
 - **Essentials first.** The form always shows the three settings most
-  deployments need (agent harness, runtime and model). Everything else sits
-  behind one "Show advanced settings" button, in short sections, and a field
+  deployments need (agent harness, agent isolation and model). Isolation is
+  the choice between running the agent on the host and in an OpenShell
+  sandbox; the sandbox's own settings sit in a "Security options" section, where
+  later security options will go. Everything else sits behind one "Show
+  advanced settings" button, in short sections, and a field
   that only applies to a chosen option (for example the model download
   settings for a remote model hub) appears only then. Hidden fields are never
   written to the profile. The advanced area opens by itself when an imported

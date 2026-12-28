@@ -97,6 +97,20 @@ class SchemaTests(unittest.TestCase):
         flags = set(re.search(r'_HARNESS_CONFIG_FLAG_KEYS="([^"]*)"', text).group(1).split())
         self.assertEqual(flags, server.FLAG_KEYS)
 
+    def test_choice_labels_name_real_choices(self):
+        for field in server.FIELDS:
+            self.assertLessEqual(set(field["choice_labels"]), set(field["choices"]), field["key"])
+
+    def test_openshell_is_presented_as_security(self):
+        runtime = server.FIELD_BY_KEY["HARNESS_RUNTIME"]
+        self.assertEqual(runtime["label"], "Agent isolation")
+        self.assertEqual(runtime["choices"], ["host", "openshell"])
+        self.assertEqual(runtime["choice_labels"], {"host": "Run on the host", "openshell": "OpenShell sandbox"})
+        gateway = server.FIELD_BY_KEY["HARNESS_OPENSHELL_GATEWAY"]
+        self.assertEqual(gateway["group"], "security")
+        groups = {g["id"]: g for g in server.schema_payload()["groups"]}
+        self.assertFalse(groups["security"]["essential"])
+
     def test_every_select_default_is_a_choice(self):
         for field in server.FIELDS:
             if field["kind"] == "select" and field["default"]:
