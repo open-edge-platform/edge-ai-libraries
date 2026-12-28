@@ -2,13 +2,13 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-# The exporter requirements support Python 3.11. Keep this environment separate
+# The exporter requirements support Python 3.12. Keep this environment separate
 # from any existing venv, which may use an incompatible Python version.
-if [ ! -d "venv-py311" ]; then
-    python3.11 -m venv venv-py311 || return 1 2>/dev/null || exit 1
+if [ ! -d "venv-py312" ]; then
+    python3.12 -m venv venv-py312 || return 1 2>/dev/null || exit 1
 fi
 
-source venv-py311/bin/activate
+source venv-py312/bin/activate
 
 # Setup OpenTelemetry and OpenLit Configurations 
 export OTEL_SERVICE_NAME=document-summarization
@@ -28,7 +28,7 @@ mkdir -p "$HF_HOME"
 
 # Install requirements for model export
 python -m pip install "jinja2==3.1.6" -r https://raw.githubusercontent.com/openvinotoolkit/model_server/refs/heads/releases/2026/5/demos/common/export_models/requirements.txt || {
-    echo "Failed to install model-export requirements; check Python 3.11 and network access." >&2
+    echo "Failed to install model-export requirements; check Python 3.12 and network access." >&2
     return 1 2>/dev/null || exit 1
 }
 
