@@ -58,7 +58,12 @@ const ConfigForm = (function () {
     if (!panel || !toggle) return;
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
-    toggle.textContent = open ? 'Hide advanced settings' : 'Show advanced settings';
+    const attention = !open && [...flagged].some((key) => {
+      const row = document.querySelector(`#advanced .field[data-key="${key}"]`);
+      return row && !row.hidden;
+    });
+    toggle.textContent = open ? 'Hide advanced settings'
+      : (attention ? 'Show advanced settings (needs attention)' : 'Show advanced settings');
   }
 
   // A field that needs attention must not sit behind the closed toggle; it is revealed once per problem,
@@ -136,6 +141,7 @@ const ConfigForm = (function () {
       }
     }
     revealed = new Set([...revealed].filter((key) => flagged.has(key)));
+    setAdvanced(advancedOpen);
   }
 
   // Returns the messages that belong to no field.
