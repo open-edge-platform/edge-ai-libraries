@@ -449,8 +449,15 @@ safe_agent_data_dir() {
 }
 
 remove_dcode_package() {
+  # dcode's installer puts uv in ~/.local/bin, which a shell that has not reloaded its profile may lack.
+  local uv_cmd=""
   if command_exists uv; then
-    if uv tool uninstall deepagents-code >/dev/null 2>&1; then
+    uv_cmd=uv
+  elif [[ -x "$HOME/.local/bin/uv" ]]; then
+    uv_cmd="$HOME/.local/bin/uv"
+  fi
+  if [[ -n "$uv_cmd" ]]; then
+    if "$uv_cmd" tool uninstall deepagents-code >/dev/null 2>&1; then
       ok "dcode removed"
     else
       warn "Could not uv-uninstall deepagents-code; remove it manually if needed."

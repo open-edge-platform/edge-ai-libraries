@@ -130,7 +130,7 @@ lifecycle acceptance. Its result is reported separately from the required static
 
 ### Installer runtime regression
 
-The offline job runs `bash test/installer-runtime-test.sh`. Its 78 cases
+The offline job runs `bash test/installer-runtime-test.sh`. Its 80 cases
 execute production functions with disposable HOME/TMPDIR directories, a local
 Git fixture and command doubles. It never invokes real Docker, sudo, OpenShell,
 downloads or agent installation.
@@ -148,6 +148,7 @@ downloads or agent installation.
 | Deployment profiles | `--config` merge order, environment and flag precedence, CRLF/quoting, every rejection rule (unknown/secret/unverified keys, duplicates, expansion, URL credentials, flag values, file mode/symlink/missing), `--print-config`, source-time library defaults and `*_WAS_SET`, the exporter-ignored warning, and the real `install.sh`/`uninstall.sh` entry points |
 | Profile observability | `HARNESS_OBS_*` switch values, the generated `observability enable` arguments, refusal of settings without `HARNESS_OBS_ENABLE=1` and of invalid backend/target/endpoint/agent combinations, no hook without settings, hook arguments, and a failing hook failing the install |
 | Example profiles | `examples/profiles` base and host files load through the real loader, merge in order, and yield the expected agent, model and observability arguments |
+| dcode uninstall | `uv tool uninstall` is found in `~/.local/bin` when `uv` is not on PATH; with no `uv` at all the uninstall warns and carries on |
 | Profile UI | `python3 test/ui-test.py` (skipped without `python3`): schema against the installer allowlist, the Essentials/Advanced grouping and conditional-field rules, profile round trip, agreement with the real loader, login token and cookie, Host/Origin/CSP checks, fixed static files, export zip, and runs through a fake installer (arguments, private profile files, uninstall confirmation, one run at a time) |
 
 These complement existing startup/lifecycle tests: Hermes staging cases here

@@ -555,6 +555,26 @@ ui_server_tests() {
   "$py" "$SCRIPT_DIR/test/ui-test.py" >"$HOME/ui-test.log" 2>&1 || { cat "$HOME/ui-test.log"; return 1; }
 }
 
+dcode_remove_uv() {
+  local mode="$1" out
+  fixture
+  KEEP_AGENT_DATA=1
+  if [[ "$mode" == found ]]; then
+    mkdir -p "$HOME/.local/bin"
+    printf '#!/bin/sh\nprintf "uv %%s\\n" "$*" >>"%s"\n' "$ACTIONS" >"$HOME/.local/bin/uv"
+    chmod +x "$HOME/.local/bin/uv"
+  fi
+  # A PATH holding only an empty directory keeps a real uv out of reach; the stub is a #! script, so it needs no PATH.
+  out="$(PATH="$HOME/nopath" remove_dcode_package 2>&1)"
+  if [[ "$mode" == found ]]; then
+    [[ "$(cat "$ACTIONS")" == 'uv tool uninstall deepagents-code' ]]
+    [[ "$out" != *'uv not found'* ]]
+  else
+    [[ ! -s "$ACTIONS" ]]
+    [[ "$out" == *'uv not found'* ]]
+  fi
+}
+
 printf 'TAP version 13\n'
 run_case 'proxy env args do not abort under set -e when no_proxy is unset' proxy_env_args_without_no_proxy
 run_case 'OVMS model files are made readable by the container uid and a missing dir is tolerated' ovms_models_readable_by_other_uid
@@ -627,4 +647,6 @@ run_case 'the example base profile loads and enables observability with Jaeger' 
 run_case 'the small-host example overrides the model and keeps the base observability' example_profiles edge-small hermes Qwen/Qwen3-4B '--target all --backend jaeger'
 run_case 'the OpenClaw host example drops Jaeger so a preview is allowed' example_profiles edge-openclaw openclaw Qwen/Qwen3-8B '--target all --content preview'
 run_case 'the profile UI passes its own test suite' ui_server_tests
+run_case 'dcode uninstall finds uv in ~/.local/bin when it is not on PATH' dcode_remove_uv found
+run_case 'dcode uninstall warns and carries on when uv is nowhere' dcode_remove_uv missing
 finish_tests
