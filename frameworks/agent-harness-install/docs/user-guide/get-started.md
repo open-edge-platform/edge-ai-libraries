@@ -222,6 +222,10 @@ status or uninstall on this machine, and exports the files as a zip. It needs
 - The UI writes private profile files and starts the installer with
   `--config`; it never builds a shell command line. One run at a time; Stop
   ends the run's process group.
+- When a run ends, a result card shows whether it succeeded, failed or was
+  stopped. After an install it lists the Inference Router and model server
+  addresses, and the command that opens the agent in a terminal. A "Check
+  status" button runs the status check.
 - A run needs passwordless `sudo`: a run cannot type a password, and a `sudo -v`
   ticket from your terminal is not shared with it. When sudo asks for a password,
   the page shows a command that adds a validated `/etc/sudoers.d/ahi-ui` rule;

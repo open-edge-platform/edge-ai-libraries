@@ -26,6 +26,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -55,6 +56,7 @@ STATIC_FILES = {
     "/static/js/components/config-form.js": ("js/components/config-form.js", _JS),
     "/static/js/components/preflight.js": ("js/components/preflight.js", _JS),
     "/static/js/components/profile-import.js": ("js/components/profile-import.js", _JS),
+    "/static/js/components/run-result.js": ("js/components/run-result.js", _JS),
     "/static/js/components/run-panel.js": ("js/components/run-panel.js", _JS),
     "/static/js/app.js": ("js/app.js", _JS),
 }
@@ -607,11 +609,15 @@ def sudo_steps():
 AGENT_NAMES = {a for a in FIELD_BY_KEY["HARNESS_AGENT"]["choices"] if a}
 
 
-def deployment_state(form_dirname=None):
-    """What this machine's state directory says is deployed: the host agent, OpenShell agents, or inference only."""
+def state_root(form_dirname=None):
     # The environment beats the form, as it does for the installer.
     dirname = os.environ.get("HARNESS_STATE_DIRNAME") or (form_dirname if DIRNAME_RE.match(form_dirname or "") else None)
-    root = os.path.join(os.path.expanduser("~"), dirname or ".agent-harness-install")
+    return os.path.join(os.path.expanduser("~"), dirname or ".agent-harness-install")
+
+
+def deployment_state(form_dirname=None):
+    """What this machine's state directory says is deployed: the host agent, OpenShell agents, or inference only."""
+    root = state_root(form_dirname)
     state = {"agent": None, "openshell_agents": [], "inference": False}
     try:
         with open(os.path.join(root, "installed-agent"), encoding="utf-8") as handle:
@@ -657,14 +663,87 @@ def preflight():
     return info
 
 
+# How to talk to each agent from a terminal on the machine it was installed on.
+AGENT_COMMANDS = {
+    "openclaw": "openclaw tui",
+    "hermes": "hermes",
+    "deepagents-code": "HARNESS_DCODE_API_KEY=not-needed dcode",
+}
+
+
+def _setting(values, key):
+    """One setting as the installer sees it: the environment, then the profile, then the default."""
+    return os.environ.get(key) or values.get(key) or FIELD_BY_KEY[key].get("default") or ""
+
+
+def _advertised_host(values):
+    # Mirrors resolve_advertised_host in state.sh: an explicit value, else the host saved by an earlier install.
+    explicit = os.environ.get("HARNESS_ADVERTISED_HOST") or values.get("HARNESS_ADVERTISED_HOST")
+    if explicit:
+        return explicit
+    try:
+        with open(os.path.join(state_root(values.get("HARNESS_STATE_DIRNAME")), "advertised-host"), encoding="utf-8") as handle:
+            saved = handle.read(256).strip()
+        if saved and re.fullmatch(r"[A-Za-z0-9._:-]+", saved):
+            return saved
+    except (OSError, ValueError):
+        pass
+    return FIELD_BY_KEY["HARNESS_ADVERTISED_HOST"]["default"]
+
+
+def _connect_command(values, agent):
+    """The command that opens the agent, run from a terminal on this machine."""
+    if _setting(values, "HARNESS_RUNTIME") != "openshell":
+        return AGENT_COMMANDS[agent]
+    # A non-default state directory or gateway has to be repeated, or connect would look somewhere else.
+    prefix = "".join(
+        "%s=%s " % (key, shlex.quote(_setting(values, key)))
+        for key in ("HARNESS_STATE_DIRNAME", "HARNESS_OPENSHELL_GATEWAY")
+        if _setting(values, key) != FIELD_BY_KEY[key].get("default")
+    )
+    return "cd %s && %s./install.sh connect --runtime openshell --harness %s" % (shlex.quote(ROOT), prefix, agent)
+
+
+def run_result(action, status, values, lines):
+    """What a finished run means for the person who started it: the outcome, a first error, and what to do next."""
+    result = {"action": action, "outcome": status}
+    if status == "failed":
+        for line in lines:
+            if line.startswith("[ERROR]"):
+                result["error"] = line[len("[ERROR]"):].strip()[:300]
+                break
+    if status != "succeeded" or action not in ("install", "inference"):
+        return result
+    host = _advertised_host(values)
+    external = _setting(values, "HARNESS_LLM_ROUTER_ENDPOINT")
+    endpoints = [{"label": "Inference Router", "url": "http://%s:%s/v1" % (host, _setting(values, "HARNESS_IR_PORT"))}]
+    if not external:
+        endpoints.append({"label": "OpenVINO Model Server", "url": "http://%s:%s/v3" % (host, _setting(values, "HARNESS_OVMS_REST_PORT"))})
+    if (_setting(values, "HARNESS_OBS_ENABLE") == "1" and _setting(values, "HARNESS_OBS_BACKEND") == "jaeger"
+            and not _setting(values, "HARNESS_OBS_ENDPOINT")):
+        endpoints.append({"label": "Jaeger UI", "url": "http://127.0.0.1:%s" % _setting(values, "HARNESS_JAEGER_UI_PORT"), "link": True})
+    result["endpoints"] = endpoints
+    model = _setting(values, "HARNESS_HF_MODEL") or _setting(values, "HARNESS_LLM_MODEL")
+    if model:
+        result["model"] = model
+    if action == "install":
+        agent = _setting(values, "HARNESS_AGENT")
+        result["agent"] = agent
+        result["runtime"] = _setting(values, "HARNESS_RUNTIME")
+        if agent in AGENT_COMMANDS:
+            result["next"] = [{"label": "Chat with the agent in a terminal on this machine", "command": _connect_command(values, agent)}]
+    return result
+
+
 class Run:
     """One installer subprocess whose output is kept for SSE readers."""
 
-    def __init__(self, run_id, action, argv, workdir=None):
+    def __init__(self, run_id, action, argv, workdir=None, values=None):
         self.id = run_id
         self.action = action
         self.argv = argv
         self.workdir = workdir
+        self.values = values or {}
         self.lines = []
         self.notices = []
         self.status = "running"
@@ -746,7 +825,11 @@ class Run:
 
     def summary(self):
         with self.cond:
-            return {"id": self.id, "action": self.action, "status": self.status, "code": self.code, "notices": list(self.notices)}
+            summary = {"id": self.id, "action": self.action, "status": self.status, "code": self.code, "notices": list(self.notices)}
+            # A notice means the installer stopped early, so exit 0 is not a success to celebrate.
+            if self.status != "running" and not self.notices:
+                summary["result"] = run_result(self.action, self.status, self.values, self.lines)
+            return summary
 
 
 class AppState:
@@ -956,7 +1039,7 @@ def build_run(app, payload):
         argv = ["bash", INSTALL_SCRIPT] + config_args(paths) + ["--non-interactive"]
         if action != "install":
             argv.append(action)
-    return action, argv, directory
+    return action, argv, directory, effective_values(base, host)
 
 
 # ----------------------------------------------------------------- server --
@@ -1123,13 +1206,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with app.lock:
             if app.current is not None and app.current.status == "running":
                 return self._error(409, "another run is still in progress")
-        action, argv, workdir = build_run(app, payload)
+        action, argv, workdir, values = build_run(app, payload)
         with app.lock:
             if app.current is not None and app.current.status == "running":
                 shutil.rmtree(workdir, ignore_errors=True)
                 return self._error(409, "another run is still in progress")
             run_id = str(len(app.runs) + 1)
-            run = Run(run_id, action, argv, workdir)
+            run = Run(run_id, action, argv, workdir, values)
             app.runs[run_id] = run
             app.current = run
         try:

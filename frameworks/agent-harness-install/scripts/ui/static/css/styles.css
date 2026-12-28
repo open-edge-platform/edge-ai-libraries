@@ -195,6 +195,41 @@ pre {
 #run-log .l-head { color: color-mix(in srgb, var(--status-ok) 80%, var(--text)); font-weight: 700; }
 #run-log .l-info { color: var(--accent); }
 
+/* ------------------------------------------------------ result card -- */
+.result {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--muted);
+  border-radius: 8px;
+}
+.result--succeeded { border-left-color: var(--status-ok); }
+.result--failed { border-left-color: var(--status-error); }
+.result--stopped { border-left-color: var(--status-warn); }
+.result-title { margin: 0 0 6px; font-size: 1rem; }
+.result-sub { margin: 12px 0 4px; font-size: 0.85rem; }
+.result .error { min-height: 0; }
+.result-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 8px 16px; margin: 8px 0; }
+.result-facts div { min-width: 0; }
+.result-facts dt { color: var(--muted); font-size: 0.75rem; }
+.result-facts dd { margin: 0; overflow-wrap: anywhere; }
+.result-facts code, .result-cmd code { color: var(--text); }
+.result-facts a { color: var(--accent); }
+.result-cmd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 0 8px;
+  padding: 6px 10px;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+}
+.result-cmd code { min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.result-actions { margin-top: 10px; }
+
 /* ------------------------------------------------------ status dots -- */
 .status-dot {
   display: inline-flex;

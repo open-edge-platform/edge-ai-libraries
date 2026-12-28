@@ -41,6 +41,7 @@ const RunPanel = (function () {
   function attach(id, from, running = true) {
     if (stream) stream.close();
     if (from === 0) $('run-log').textContent = '';
+    RunResult.clear();
     const run = { id, done: !running };
     state.run = run;
     setRunning(running, running ? 'running' : '');
@@ -50,6 +51,7 @@ const RunPanel = (function () {
         run.done = true;
         setRunning(false, `${summary.status} (exit ${summary.code})`, summary.status);
         $('run-notices').replaceChildren(...summary.notices.map((text) => el('li', { text })));
+        RunResult.render(summary.result, { onStatus: checkStatus });
         handlers.onFinished();
       },
       onLost() {
@@ -83,6 +85,13 @@ const RunPanel = (function () {
   async function stopRun() {
     if (!state.run || !confirm('Stopping a run part-way can leave a half-finished deployment. Stop anyway?')) return;
     try { await ApiService.stopRun(state.run.id); } catch (error) { $('run-error').textContent = error.message; }
+  }
+
+  // Switches to the Status action and runs it, from the result card.
+  function checkStatus() {
+    $('run-action').value = 'status';
+    $('run-action').dispatchEvent(new Event('change'));
+    $('run-start').click();
   }
 
   // Picks up a run that is already going, for example after a page reload.

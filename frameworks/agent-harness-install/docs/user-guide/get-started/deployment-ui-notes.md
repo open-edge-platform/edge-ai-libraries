@@ -65,6 +65,16 @@ do is also possible with the script and a text editor.
 - **Mistakes are caught early.** Cross-field rules, such as an observability
   endpoint needing the Jaeger backend, are checked in the UI and again by the
   installer, before anything is installed.
+- **A finished run says what happened.** When a run ends, the Run section
+  shows a result card: succeeded, failed or stopped, the first `[ERROR]` line
+  of a failed run, and, after an install, the agent, the isolation, the model,
+  the Inference Router and model server addresses, a Jaeger UI link when the
+  profile starts Jaeger, and the command that opens the agent in a terminal
+  (`connect` for an OpenShell sandbox). A "Check status" button runs the status
+  check. The addresses come from the profile, the server's environment and the
+  host saved by an earlier install, the same way the installer resolves them;
+  the card is not a health check, which is what Status is for. The card is
+  also shown again after a page reload.
 
 ## Scope
 
@@ -87,7 +97,8 @@ Not in scope:
   allowed keys.
 
 Possible later work: user-defined OpenShell sandbox egress rules (network and
-file access) in the UI and in profiles.
+file access) in the UI and in profiles, and a button on the result card that
+opens a browser chat UI for the installed agent.
 
 ## Keeping it consistent
 

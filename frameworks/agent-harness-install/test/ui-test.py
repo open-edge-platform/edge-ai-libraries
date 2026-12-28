@@ -264,6 +264,78 @@ class DeploymentStateTests(unittest.TestCase):
         self.assertIsNone(server.deployment_state()["agent"])
 
 
+class RunResultTests(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="ahi-ui-home-")
+        self.saved_env = dict(os.environ)
+        for key in [k for k in os.environ if k.startswith("HARNESS_")]:
+            del os.environ[key]
+        self.saved_expanduser = os.path.expanduser
+        os.path.expanduser = lambda path: self.home
+
+    def tearDown(self):
+        os.path.expanduser = self.saved_expanduser
+        os.environ.clear()
+        os.environ.update(self.saved_env)
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def result(self, values, action="install", status="succeeded", lines=()):
+        return server.run_result(action, status, values, list(lines))
+
+    def test_a_host_install_lists_the_endpoints_and_the_command_to_open_the_agent(self):
+        result = self.result({"HARNESS_AGENT": "hermes", "HARNESS_HF_MODEL": "org/m"})
+        self.assertEqual((result["outcome"], result["agent"], result["runtime"], result["model"]), ("succeeded", "hermes", "host", "org/m"))
+        self.assertEqual(
+            [(e["label"], e["url"]) for e in result["endpoints"]],
+            [("Inference Router", "http://127.0.0.1:8010/v1"), ("OpenVINO Model Server", "http://127.0.0.1:8000/v3")],
+        )
+        self.assertEqual([s["command"] for s in result["next"]], ["hermes"])
+        self.assertEqual(self.result({"HARNESS_AGENT": "deepagents-code"})["next"][0]["command"], "HARNESS_DCODE_API_KEY=not-needed dcode")
+        self.assertEqual(self.result({})["next"][0]["command"], "openclaw tui")
+
+    def test_endpoints_follow_the_settings_and_the_environment_wins(self):
+        values = {"HARNESS_IR_PORT": "9010", "HARNESS_ADVERTISED_HOST": "10.1.2.3", "HARNESS_LLM_ROUTER_ENDPOINT": "http://up:1/v1"}
+        urls = {e["label"]: e["url"] for e in self.result(values)["endpoints"]}
+        self.assertEqual(urls, {"Inference Router": "http://10.1.2.3:9010/v1"})
+        os.environ["HARNESS_IR_PORT"] = "9999"
+        self.assertEqual(self.result(values)["endpoints"][0]["url"], "http://10.1.2.3:9999/v1")
+
+    def test_the_host_saved_by_an_earlier_install_is_used_unless_one_is_set(self):
+        root = os.path.join(self.home, ".agent-harness-install")
+        os.makedirs(root)
+        with open(os.path.join(root, "advertised-host"), "w", encoding="utf-8") as handle:
+            handle.write("192.168.1.5\n")
+        self.assertEqual(self.result({})["endpoints"][0]["url"], "http://192.168.1.5:8010/v1")
+        self.assertEqual(self.result({"HARNESS_ADVERTISED_HOST": "127.0.0.1"})["endpoints"][0]["url"], "http://127.0.0.1:8010/v1")
+
+    def test_a_jaeger_ui_link_appears_only_for_the_managed_jaeger_backend(self):
+        values = {"HARNESS_OBS_ENABLE": "1", "HARNESS_OBS_BACKEND": "jaeger", "HARNESS_JAEGER_UI_PORT": "17000"}
+        links = [e for e in self.result(values)["endpoints"] if e.get("link")]
+        self.assertEqual([(e["label"], e["url"]) for e in links], [("Jaeger UI", "http://127.0.0.1:17000")])
+        for other in ({}, {**values, "HARNESS_OBS_BACKEND": "sqlite"}, {**values, "HARNESS_OBS_ENDPOINT": "http://j:4318"}):
+            self.assertFalse([e for e in self.result(other)["endpoints"] if e.get("link")], other)
+
+    def test_an_openshell_install_connects_through_the_installer(self):
+        command = self.result({"HARNESS_AGENT": "hermes", "HARNESS_RUNTIME": "openshell"})["next"][0]["command"]
+        self.assertIn("./install.sh connect --runtime openshell --harness hermes", command)
+        self.assertTrue(command.startswith("cd "))
+        self.assertNotIn("HARNESS_STATE_DIRNAME", command)
+        custom = self.result({"HARNESS_RUNTIME": "openshell", "HARNESS_OPENSHELL_GATEWAY": "gw1", "HARNESS_STATE_DIRNAME": ".s1"})
+        self.assertIn("HARNESS_STATE_DIRNAME=.s1 HARNESS_OPENSHELL_GATEWAY=gw1 ./install.sh connect", custom["next"][0]["command"])
+
+    def test_only_installs_and_inference_setups_describe_a_deployment(self):
+        self.assertNotIn("agent", self.result({}, action="inference"))
+        self.assertIn("endpoints", self.result({}, action="inference"))
+        for action in ("status", "uninstall"):
+            self.assertEqual(self.result({}, action=action), {"action": action, "outcome": "succeeded"})
+
+    def test_a_failed_run_reports_its_first_error_line(self):
+        result = self.result({}, status="failed", lines=["[INFO] start", "[ERROR] first", "[ERROR] second"])
+        self.assertEqual(result, {"action": "install", "outcome": "failed", "error": "first"})
+        self.assertEqual(self.result({}, status="stopped"), {"action": "install", "outcome": "stopped"})
+        self.assertEqual(len(self.result({}, status="failed", lines=["[ERROR] " + "x" * 900])["error"]), 300)
+
+
 class ProfileTests(unittest.TestCase):
     def test_round_trip_quotes_values(self):
         values = {
@@ -706,6 +778,18 @@ class RunTests(ServerTestCase):
         self.assertIn("--config", lines[0])
         self.assertEqual((done["status"], done["code"]), ("failed", 3))
         self.assertTrue(done["notices"])
+        self.assertNotIn("result", done)
+
+    def test_the_done_event_carries_a_result_for_the_card(self):
+        self.script("echo '[ERROR] no space left'\nexit 1\n")
+        _, run = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_HF_MODEL": "org/m"}})
+        _, done = self.events(run["id"])
+        self.assertEqual(done["result"], {"action": "install", "outcome": "failed", "error": "no space left"})
+        self.script("echo ok\n")
+        _, run = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_AGENT": "hermes", "HARNESS_HF_MODEL": "org/m"}})
+        _, done = self.events(run["id"])
+        self.assertEqual((done["result"]["outcome"], done["result"]["agent"]), ("succeeded", "hermes"))
+        self.assertEqual(self.client.json("GET", "/api/runs/current")[1]["result"]["agent"], "hermes")
 
     def test_install_and_inference_are_refused_without_the_required_settings(self):
         for action in ("install", "inference"):
