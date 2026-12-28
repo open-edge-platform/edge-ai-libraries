@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Local web UI for agent-harness-install deployment profiles.
 
-Started by `./install.sh ui`. It builds a base profile plus optional per-host
-override files (the format scripts/lib/config.sh reads through --config), can
+Started by `./install.sh ui`. It builds a base profile (the format
+scripts/lib/config.sh reads through --config), can
 run install/inference/status/uninstall on this machine and streams the output,
-and exports the profiles as a zip for other hosts. Standard library only.
+and exports the profile as a zip for other hosts. Standard library only.
 
 Security model: the server binds to loopback only, hands out a single-use
 login token that is exchanged for an HttpOnly cookie, rejects Host and Origin
@@ -62,6 +62,7 @@ BAD_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f$`]")
 URL_CREDENTIALS_RE = re.compile(r"://[^/@\s\"']*@")
 HOST_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+DIRNAME_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$")
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$")
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$")
 VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+){0,2}$")
@@ -199,7 +200,7 @@ _f("HARNESS_OVMS_CONTAINER", "name", "advanced", "OVMS container", "Container na
 _f("HARNESS_BACKEND_NETWORK", "name", "advanced", "Backend network", "Docker network joining OVMS and the Router.",
    "agent-harness-install-backend")
 _f("HARNESS_IR_CONTAINER", "name", "advanced", "Router container", "Container name.", "agent-harness-install-ir")
-_f("HARNESS_STATE_DIRNAME", "name", "advanced", "State directory name", "Directory name under your home.",
+_f("HARNESS_STATE_DIRNAME", "dirname", "advanced", "State directory name", "Directory name under your home.",
    ".agent-harness-install")
 _f("HARNESS_SHIM_DIR", "path", "advanced", "Shim directory", "Absolute path for the agent CLI shims.", HOME + "/.local/bin")
 _f("HARNESS_JAEGER_IMAGE", "image", "advanced", "Jaeger image", "Managed Jaeger image.", "jaegertracing/all-in-one:1.76.0")
@@ -241,6 +242,8 @@ def _check_kind(field, value):
         return None if PROXY_RE.match(value) else "must look like http://host:port, without credentials"
     if kind == "name":
         return None if NAME_RE.match(value) else "use letters, digits, '.', '_' and '-'"
+    if kind == "dirname":
+        return None if DIRNAME_RE.match(value) else "use letters, digits, '.', '_' and '-' (not '.' or '..')"
     if kind == "image":
         return None if IMAGE_RE.match(value) else "must be an image reference such as repo/name:tag"
     if kind == "host":
@@ -347,7 +350,7 @@ def required_rules(values):
     endpoint = values.get("HARNESS_LLM_ROUTER_ENDPOINT")
     hub = values.get("HARNESS_MODEL_HUB") or "openvino"
     if (values.get("HARNESS_RUNTIME") or "host") != "openshell" and not endpoint:
-        rules["HARNESS_HF_MODEL"] = "Required for a host install, unless a model is already exported on this machine."
+        rules["HARNESS_HF_MODEL"] = "Required for a host install."
     if endpoint and not values.get("HARNESS_HF_MODEL"):
         rules["HARNESS_LLM_MODEL"] = "Required with an external endpoint: the model name that endpoint serves."
     if hub == "remote-url" and not endpoint:
@@ -357,30 +360,18 @@ def required_rules(values):
     return rules
 
 
-def models_ready(values):
-    """True when this machine already has an exported model (the installer then needs no --model)."""
-    path = os.path.join(values.get("HARNESS_MODELS_DIR") or FIELD_BY_KEY["HARNESS_MODELS_DIR"]["default"], "config.json")
-    try:
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            return '"base_path"' in handle.read()
-    except OSError:
-        return False
-
-
-def missing_required(values, local=True):
-    """Required settings that are empty. local=True lets an already exported model stand in for the model name."""
+def missing_required(values):
+    """Required settings that are empty."""
     missing = [key for key in required_rules(values) if not values.get(key)]
     # The installer rejects a remote-url config without a "url" key.
     config = values.get("HARNESS_MODEL_CONFIG_JSON")
     if "HARNESS_MODEL_CONFIG_JSON" in required_rules(values) and config and '"url"' not in config:
         missing.append("HARNESS_MODEL_CONFIG_JSON")
-    if local and "HARNESS_HF_MODEL" in missing and models_ready(values):
-        missing.remove("HARNESS_HF_MODEL")
     return missing
 
 
-def require_filled(values, what, local=True):
-    missing = missing_required(values, local)
+def require_filled(values, what):
+    missing = missing_required(values)
     if missing:
         raise ProfileError("%s: required settings are empty: %s" % (what, ", ".join(missing)))
 
@@ -537,6 +528,70 @@ def _base_env():
     return env
 
 
+def _probe(argv, timeout=20):
+    try:
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=timeout, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _docker_group_stale():
+    """True when this user is already in the docker group but the current shell predates it (the installer then re-runs itself under sg, no sudo)."""
+    if not (shutil.which("docker") and shutil.which("sg") and _probe(["systemctl", "is-active", "--quiet", "docker"])):
+        return False
+    try:
+        groups = subprocess.run(["id", "-nG", getpass.getuser()], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=5, check=False).stdout.decode().split()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "docker" in groups
+
+
+def sudo_steps():
+    """Prerequisite steps of startup.sh that would call sudo here, keyed by the SKIP_* flag that bypasses each."""
+    steps = {}
+    if not (shutil.which("curl") and shutil.which("git")) or (
+            shutil.which("apt-get") and not os.access("/etc/ssl/certs/ca-certificates.crt", os.R_OK)):
+        steps["SKIP_BASE"] = "install base tools (curl, git, CA certificates)"
+    if not _probe(["docker", "info"]) and not _docker_group_stale():
+        steps["SKIP_DOCKER"] = "install or start Docker and add you to the docker group"
+    with tempfile.TemporaryDirectory() as probe_dir:
+        python_ready = _probe(["python3", "-m", "venv", os.path.join(probe_dir, "venv")]) and _probe(["python3", "-c", "import yaml"])
+    if not python_ready:
+        steps["SKIP_PYTHON"] = "install Python packages (python3-venv, PyYAML)"
+    # startup.sh skips a step for any non-empty value, including 0.
+    return {key: why for key, why in steps.items() if not os.environ.get(key)}
+
+
+AGENT_NAMES = {a for a in FIELD_BY_KEY["HARNESS_AGENT"]["choices"] if a}
+
+
+def deployment_state(form_dirname=None):
+    """What this machine's state directory says is deployed: the host agent, OpenShell agents, or inference only."""
+    # The environment beats the form, as it does for the installer.
+    dirname = os.environ.get("HARNESS_STATE_DIRNAME") or (form_dirname if DIRNAME_RE.match(form_dirname or "") else None)
+    root = os.path.join(os.path.expanduser("~"), dirname or ".agent-harness-install")
+    state = {"agent": None, "openshell_agents": [], "inference": False}
+    try:
+        with open(os.path.join(root, "installed-agent"), encoding="utf-8") as handle:
+            name = handle.read(64).strip()
+        if name in AGENT_NAMES:
+            state["agent"] = name
+    except (OSError, ValueError):
+        pass
+    for name in sorted(AGENT_NAMES):
+        if os.path.isfile(os.path.join(root, "openshell", name, "profile.json")):
+            state["openshell_agents"].append(name)
+    # The installer writes 1 when it runs OVMS itself and 0 when it routes to an external endpoint.
+    try:
+        with open(os.path.join(root, "ovms-managed"), encoding="utf-8") as handle:
+            state["inference"] = handle.read(8).strip() == "1"
+    except (OSError, ValueError):
+        pass
+    return state
+
+
 def preflight():
     info = {
         "python": "%d.%d.%d" % sys.version_info[:3],
@@ -547,9 +602,7 @@ def preflight():
         "sudo": bool(shutil.which("sudo")),
         "sudo_without_password": None,
         "is_root": hasattr(os, "geteuid") and os.geteuid() == 0,
-        "state_dir_exists": os.path.isdir(
-            os.path.join(os.path.expanduser("~"), os.environ.get("HARNESS_STATE_DIRNAME") or ".agent-harness-install")
-        ),
+        "deployment": deployment_state(),
         "env_overrides": sorted(k for k in FIELD_BY_KEY if k in os.environ),
     }
     if info["sudo"]:
@@ -560,6 +613,7 @@ def preflight():
             ).returncode == 0
         except (OSError, subprocess.SubprocessError):
             info["sudo_without_password"] = False
+    info["sudo_steps"] = sudo_steps() if info["sudo_without_password"] is False else {}
     return info
 
 
@@ -747,10 +801,7 @@ def preview(app, payload):
         "base_text": "", "host_text": "", "effective": "", "loader_ok": None,
         "required": required_rules(effective),
         "missing": missing_required(effective),
-        "missing_export": missing_required(effective, local=False),
         "models_dir": effective.get("HARNESS_MODELS_DIR") or FIELD_BY_KEY["HARNESS_MODELS_DIR"]["default"],
-        "uses_exported_model": "HARNESS_HF_MODEL" in required_rules(effective)
-        and not effective.get("HARNESS_HF_MODEL") and models_ready(effective),
     }
     try:
         result["base_text"] = build_profile(base)
@@ -787,7 +838,7 @@ def build_export(payload):
     errors = profile_issues(base, None)[0]
     if errors:
         raise ProfileError("fix the base profile first: " + "; ".join("%s: %s" % kv for kv in errors.items()))
-    require_filled(base, "base profile", local=False)
+    require_filled(base, "base profile")
     buffer = io.BytesIO()
     commands = []
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -801,7 +852,7 @@ def build_export(payload):
             host_errors = {**errors, **host_errors}
             if host_errors:
                 raise ProfileError("host %s: %s" % (name, "; ".join("%s: %s" % kv for kv in host_errors.items())))
-            require_filled(effective_values(base, values), "host %s" % name, local=False)
+            require_filled(effective_values(base, values), "host %s" % name)
             archive.writestr(
                 "hosts/%s.profile" % name,
                 build_profile(values, "Per-host overrides for " + name + "; an empty value removes a setting", override=True),
@@ -975,6 +1026,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json(schema_payload())
         if url.path == "/api/preflight":
             return self._json(preflight())
+        if url.path == "/api/deployment":
+            return self._json(deployment_state(query.get("state_dirname", [""])[0]))
         if url.path == "/api/runs/current":
             return self._json(self.app.current.summary() if self.app.current else None)
         match = re.fullmatch(r"/api/runs/(\d+)/events", url.path)

@@ -23,7 +23,7 @@ second installer:
   from the UI or by passing it to the installer script with `--config`. A
   profile built in the UI and one written by hand are interchangeable.
 - For a fleet, a **base profile** holds what every host shares, and a small
-  **override file per host** holds what differs.
+  **override file per host** (written by hand) holds what differs.
 
 The UI is a convenience for building and applying profiles. Everything it can
 do is also possible with the script and a text editor.
@@ -60,8 +60,8 @@ do is also possible with the script and a text editor.
 
 In scope:
 
-- Building, importing and exporting a base profile and per-host overrides.
-- Previewing the effective settings of a host.
+- Building, importing and exporting a profile.
+- Previewing the effective settings.
 - Running install, status and uninstall on the machine the UI runs on.
 - Install-time observability settings (`HARNESS_OBS_*`).
 

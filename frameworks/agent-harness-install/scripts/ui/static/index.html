@@ -20,10 +20,9 @@
       <h2 class="nav-title">Steps</h2>
       <a href="#profile"><span>1</span>Base profile</a>
       <div id="subnav" class="subnav"></div>
-      <a href="#hosts"><span>2</span>Host overrides</a>
-      <a href="#preview"><span>3</span>Preview</a>
-      <a href="#run"><span>4</span>Run</a>
-      <a href="#export"><span>5</span>Export</a>
+      <a href="#preview"><span>2</span>Preview</a>
+      <a href="#run"><span>3</span>Run</a>
+      <a href="#export"><span>4</span>Export</a>
     </nav>
   </aside>
 
@@ -44,7 +43,7 @@
         <span class="step">1</span>
         <div>
           <h2>Base profile</h2>
-          <p class="hint">Settings shared by every host. Leave a field empty to keep the installer default.
+          <p class="hint">Leave a field empty to keep the installer default.
             Secrets such as tokens and API keys are not stored in profiles; keep them in the environment.</p>
         </div>
       </div>
@@ -52,35 +51,16 @@
         <summary>Import an existing profile</summary>
         <input id="import-file" type="file" accept=".profile,.txt,.zip,text/plain,application/zip">
         <p id="import-note" class="hint"></p>
-        <textarea id="import-text" rows="6" spellcheck="false" placeholder="HARNESS_AGENT=hermes&#10;HARNESS_HF_MODEL=OpenVINO/Qwen3-8B-int4-ov"></textarea>
+        <textarea id="import-text" rows="6" spellcheck="false" placeholder="Paste the contents of a profile file here"></textarea>
         <button id="import-apply" type="button" class="secondary">Load into the form</button>
-        <button id="import-host" type="button" class="secondary">Load into the selected host override</button>
         <p id="import-error" class="error" role="alert"></p>
       </details>
       <div id="form"></div>
     </section>
 
-    <section id="hosts" class="card">
-      <div class="card-head">
-        <span class="step">2</span>
-        <div>
-          <h2>Per-host overrides <span class="hint">(optional)</span></h2>
-          <p class="hint">An override file is applied after the base profile on one host. An empty value removes a base setting there.</p>
-        </div>
-      </div>
-      <div class="row">
-        <select id="host-select" aria-label="Host"></select>
-        <input id="host-name" type="text" placeholder="new host name" aria-label="New host name" maxlength="63">
-        <button id="host-add" type="button" class="secondary">Add host</button>
-        <button id="host-remove" type="button" class="secondary">Remove host</button>
-      </div>
-      <p id="host-error" class="error" role="alert"></p>
-      <div id="host-editor"></div>
-    </section>
-
     <section id="preview" class="card">
       <div class="card-head">
-        <span class="step">3</span>
+        <span class="step">2</span>
         <div>
           <h2>Preview</h2>
           <p id="preview-status" class="hint"></p>
@@ -89,41 +69,36 @@
       <ul id="preview-warnings" class="warnings"></ul>
       <div class="columns">
         <div>
-          <h3>Shared settings <small>(base.profile)</small></h3>
-          <p class="hint">The file for every host. Only values you changed from the defaults are listed.</p>
+          <h3>Profile <small>(base.profile)</small></h3>
+          <p class="hint">The file the installer will read. Only values you changed from the defaults are listed.</p>
           <pre id="preview-base"></pre>
-        </div>
-        <div id="preview-host-col" hidden>
-          <h3>Selected host only <small>(hosts/&lt;name&gt;.profile)</small></h3>
-          <p class="hint">Overrides applied on top of the shared settings for the host selected above.</p>
-          <pre id="preview-host"></pre>
-        </div>
-        <div>
-          <h3>Final result</h3>
-          <p class="hint">What the installer will use after combining the shared settings, the host overrides and its defaults.</p>
-          <pre id="preview-effective"></pre>
         </div>
       </div>
     </section>
 
     <section id="run" class="card">
       <div class="card-head">
-        <span class="step">4</span>
+        <span class="step">3</span>
         <div>
           <h2>Run on this machine</h2>
-          <p class="hint">Runs the installer here with the base profile and the host selected above. It must not need a sudo password:
-            run <code>sudo -v</code> first or use passwordless sudo. Output streams below.</p>
+          <p class="hint">Runs the installer here with the base profile. It must not need a sudo password,
+            because a run from here cannot type one. Output streams below.</p>
         </div>
+      </div>
+      <div id="sudo-help" hidden>
+        <p id="sudo-why" class="hint"></p>
+        <pre id="sudo-grant"></pre>
+        <button id="sudo-copy" type="button" class="secondary">Copy command</button>
+        <p class="hint">To undo it afterwards: <code>sudo rm /etc/sudoers.d/ahi-ui</code></p>
       </div>
       <div class="row">
         <select id="run-action" aria-label="Action">
           <option value="install">Install</option>
-          <option value="inference">Provision inference only</option>
           <option value="status">Status</option>
           <option value="uninstall">Uninstall</option>
         </select>
         <button id="run-start" type="button" class="go">Start</button>
-        <button id="run-stop" type="button" class="secondary" disabled>Stop</button>
+        <button id="run-stop" type="button" class="secondary stop" disabled>Stop</button>
         <span id="run-status" class="status"></span>
       </div>
       <fieldset id="uninstall-options" hidden>
@@ -140,7 +115,6 @@
         <label>Type <code>uninstall</code> to confirm <input id="opt-confirm" type="text" autocomplete="off"></label>
       </fieldset>
       <p id="run-blocked" class="error" role="status"></p>
-      <p id="run-note" class="hint"></p>
       <p id="run-error" class="error" role="alert"></p>
       <ul id="run-notices" class="warnings"></ul>
       <pre id="run-log" aria-live="off"></pre>
@@ -148,10 +122,10 @@
 
     <section id="export" class="card">
       <div class="card-head">
-        <span class="step">5</span>
+        <span class="step">4</span>
         <div>
           <h2>Export for other hosts</h2>
-          <p class="hint">Downloads a zip with <code>base.profile</code>, one file per host under <code>hosts/</code>, and the commands to run.</p>
+          <p class="hint">Downloads a zip with <code>base.profile</code> and the commands to run.</p>
         </div>
       </div>
       <button id="export-zip" type="button" class="go">Download zip</button>

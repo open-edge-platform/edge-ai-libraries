@@ -133,6 +133,96 @@ class TunnelHintTests(unittest.TestCase):
                 os.environ["SSH_CONNECTION"] = saved
 
 
+class SudoStepsTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = (server._probe, shutil.which, dict(os.environ), server._docker_group_stale)
+        server._docker_group_stale = lambda: False
+        for key in ("SKIP_BASE", "SKIP_DOCKER", "SKIP_PYTHON"):
+            os.environ.pop(key, None)
+
+    def tearDown(self):
+        server._probe, shutil.which, _, server._docker_group_stale = self.saved
+        os.environ.clear()
+        os.environ.update(self.saved[2])
+
+    def test_nothing_missing_needs_no_sudo(self):
+        server._probe = lambda argv, timeout=20: True
+        shutil.which = lambda name: "/usr/bin/" + name
+        steps = server.sudo_steps()
+        self.assertNotIn("SKIP_DOCKER", steps)
+        self.assertNotIn("SKIP_PYTHON", steps)
+
+    def test_missing_docker_and_python_are_reported_and_env_skip_wins(self):
+        server._probe = lambda argv, timeout=20: False
+        shutil.which = lambda name: "/usr/bin/" + name
+        self.assertTrue({"SKIP_DOCKER", "SKIP_PYTHON"} <= set(server.sudo_steps()))
+        os.environ["SKIP_DOCKER"] = "1"
+        self.assertNotIn("SKIP_DOCKER", server.sudo_steps())
+        os.environ["SKIP_DOCKER"] = "0"
+        self.assertNotIn("SKIP_DOCKER", server.sudo_steps())
+
+    def test_docker_group_member_with_a_stale_shell_needs_no_sudo(self):
+        server._probe = lambda argv, timeout=20: argv[0] != "docker"
+        shutil.which = lambda name: "/usr/bin/" + name
+        self.assertIn("SKIP_DOCKER", server.sudo_steps())
+        server._docker_group_stale = lambda: True
+        self.assertNotIn("SKIP_DOCKER", server.sudo_steps())
+
+
+class DeploymentStateTests(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="ahi-ui-home-")
+        self.saved = (os.path.expanduser, os.environ.get("HARNESS_STATE_DIRNAME"))
+        os.path.expanduser = lambda path: self.home
+        os.environ["HARNESS_STATE_DIRNAME"] = ".ahi-state"
+        self.root = os.path.join(self.home, ".ahi-state")
+
+    def tearDown(self):
+        os.path.expanduser = self.saved[0]
+        if self.saved[1] is None:
+            os.environ.pop("HARNESS_STATE_DIRNAME", None)
+        else:
+            os.environ["HARNESS_STATE_DIRNAME"] = self.saved[1]
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def touch(self, *parts, text=""):
+        path = os.path.join(self.root, *parts)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def test_reports_what_is_installed(self):
+        self.assertEqual(server.deployment_state(), {"agent": None, "openshell_agents": [], "inference": False})
+        self.touch("models", "config.json")
+        self.assertEqual(server.deployment_state()["agent"], None)
+        self.touch("ovms-managed", text="1")
+        self.assertTrue(server.deployment_state()["inference"])
+        self.touch("installed-agent", text="hermes\n")
+        self.assertEqual(server.deployment_state()["agent"], "hermes")
+        self.touch("openshell", "openclaw", "profile.json", text="{}")
+        self.assertEqual(server.deployment_state()["openshell_agents"], ["openclaw"])
+
+    def test_the_form_directory_is_used_unless_the_environment_sets_one(self):
+        os.makedirs(os.path.join(self.home, "form-state"))
+        with open(os.path.join(self.home, "form-state", "installed-agent"), "w", encoding="utf-8") as handle:
+            handle.write("openclaw")
+        self.assertIsNone(server.deployment_state("form-state")["agent"])
+        del os.environ["HARNESS_STATE_DIRNAME"]
+        self.assertEqual(server.deployment_state("form-state")["agent"], "openclaw")
+        self.assertIsNone(server.deployment_state("../form-state")["agent"])
+
+    def test_an_unreadable_marker_does_not_break_the_report(self):
+        os.makedirs(self.root)
+        with open(os.path.join(self.root, "installed-agent"), "wb") as handle:
+            handle.write(b"\xff\xfe\x00")
+        self.touch("ovms-managed", text="0\n")
+        self.assertEqual(server.deployment_state(), {"agent": None, "openshell_agents": [], "inference": False})
+
+    def test_an_unknown_recorded_agent_is_ignored(self):
+        self.touch("installed-agent", text="../evil")
+        self.assertIsNone(server.deployment_state()["agent"])
+
+
 class ProfileTests(unittest.TestCase):
     def test_round_trip_quotes_values(self):
         values = {
@@ -257,6 +347,7 @@ class ProfileTests(unittest.TestCase):
             archive.writestr("hosts/A.profile", "")
         with self.assertRaises(server.ProfileError):
             server.parse_profile_zip(base64.b64encode(buffer.getvalue()).decode())
+
     def test_required_settings_follow_the_other_choices(self):
         rules = server.required_rules
         self.assertEqual(set(rules({})), {"HARNESS_HF_MODEL"})
@@ -275,28 +366,9 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(server.missing_required({**base, "HARNESS_MODEL_CONFIG_JSON": '{"task":"x"}'}), ["HARNESS_MODEL_CONFIG_JSON"])
         self.assertEqual(server.missing_required({**base, "HARNESS_MODEL_CONFIG_JSON": '{"url":"https://e.com/{name}.tar"}'}), [])
 
-    def test_an_exported_model_stands_in_for_the_model_name_locally(self):
-        saved = server.models_ready
-        try:
-            server.models_ready = lambda values: True
-            self.assertEqual(server.missing_required({}), [])
-            self.assertEqual(server.missing_required({}, local=False), ["HARNESS_HF_MODEL"])
-            server.models_ready = lambda values: False
-            self.assertEqual(server.missing_required({}), ["HARNESS_HF_MODEL"])
-            self.assertEqual(server.missing_required({"HARNESS_HF_MODEL": "org/m"}), [])
-        finally:
-            server.models_ready = saved
-
-    def test_models_ready_reads_the_models_config(self):
-        directory = tempfile.mkdtemp(prefix="ahi-ui-models-")
-        try:
-            values = {"HARNESS_MODELS_DIR": directory}
-            self.assertFalse(server.models_ready(values))
-            with open(os.path.join(directory, "config.json"), "w", encoding="utf-8") as handle:
-                handle.write('{"model_config_list":[{"config":{"name":"m","base_path":"m"}}]}')
-            self.assertTrue(server.models_ready(values))
-        finally:
-            shutil.rmtree(directory, ignore_errors=True)
+    def test_the_model_is_required_even_when_one_is_already_exported(self):
+        self.assertEqual(server.missing_required({}), ["HARNESS_HF_MODEL"])
+        self.assertEqual(server.missing_required({"HARNESS_HF_MODEL": "org/m"}), [])
         _, warnings = server.validate_values({"HARNESS_HF_MODEL": "org/model"})
         self.assertFalse(warnings)
 
@@ -313,6 +385,14 @@ class ProfileTests(unittest.TestCase):
     def test_clean_values_refuses_unknown_keys(self):
         with self.assertRaises(server.ProfileError):
             server.clean_values({"EVIL": "1"})
+
+    def test_state_dirname_may_start_with_a_dot_but_not_be_a_path(self):
+        for good in (".agent-harness-install", ".ahi-test", "ahi_state"):
+            self.assertEqual(server.validate_values({"HARNESS_STATE_DIRNAME": good})[0], {}, good)
+        for bad in (".", "..", "a/b", ""):
+            if bad:
+                self.assertIn("HARNESS_STATE_DIRNAME", server.validate_values({"HARNESS_STATE_DIRNAME": bad})[0], bad)
+        self.assertIn("HARNESS_OVMS_CONTAINER", server.validate_values({"HARNESS_OVMS_CONTAINER": ".x"})[0])
 
 
 @unittest.skipUnless(HAVE_BASH, "bash is required")
@@ -451,17 +531,6 @@ class HttpSecurityTests(ServerTestCase):
         _, both = self.client.json("POST", "/api/preview", {"base": {"HARNESS_IR_PORT": "8888"}, "host": {}})
         self.assertIn("# base", both["effective"])
 
-    def test_preview_flags_use_of_the_exported_model(self):
-        self.login()
-        saved = server.models_ready
-        try:
-            for ready, base, expected in ((True, {}, True), (True, {"HARNESS_HF_MODEL": "org/m"}, False), (False, {}, False)):
-                server.models_ready = lambda values, ready=ready: ready
-                _, data = self.client.json("POST", "/api/preview", {"base": base})
-                self.assertEqual(data["uses_exported_model"], expected)
-        finally:
-            server.models_ready = saved
-
     def test_export_zip_imports_back(self):
         self.login()
         body = {"base": {"HARNESS_AGENT": "hermes", "HARNESS_HF_MODEL": "org/m"}, "hosts": {"edge-01": {"HARNESS_IR_PORT": "9000", "HARNESS_AGENT": ""}}}
@@ -526,12 +595,7 @@ class HttpSecurityTests(ServerTestCase):
         status, _, data = self.client.request("POST", "/api/export", body)
         self.assertEqual(status, 400)
         self.assertIn(b"HARNESS_MODEL_TYPE", data)
-        saved = server.models_ready
-        server.models_ready = lambda values: False
-        try:
-            _, preview = self.client.json("POST", "/api/preview", {"base": {}})
-        finally:
-            server.models_ready = saved
+        _, preview = self.client.json("POST", "/api/preview", {"base": {}})
         self.assertEqual(preview["missing"], ["HARNESS_HF_MODEL"])
         self.assertIn("HARNESS_HF_MODEL", preview["required"])
 
@@ -547,14 +611,13 @@ class RunTests(ServerTestCase):
         super().setUp()
         self.fake_dir = tempfile.mkdtemp(prefix="ahi-ui-fake-")
         self.fake = os.path.join(self.fake_dir, "fake.sh")
-        self.saved = (server.INSTALL_SCRIPT, server.UNINSTALL_SCRIPT, server.loader_effective, server.models_ready)
+        self.saved = (server.INSTALL_SCRIPT, server.UNINSTALL_SCRIPT, server.loader_effective)
         server.INSTALL_SCRIPT = server.UNINSTALL_SCRIPT = self.fake
         server.loader_effective = lambda paths, labels: (True, "")
-        server.models_ready = lambda values: True
         self.login()
 
     def tearDown(self):
-        server.INSTALL_SCRIPT, server.UNINSTALL_SCRIPT, server.loader_effective, server.models_ready = self.saved
+        server.INSTALL_SCRIPT, server.UNINSTALL_SCRIPT, server.loader_effective = self.saved
         super().tearDown()
         shutil.rmtree(self.fake_dir, ignore_errors=True)
 
@@ -575,7 +638,7 @@ class RunTests(ServerTestCase):
 
     def test_install_run_streams_output_and_reports_status(self):
         self.script("printf 'args:%s\\n' \"$*\"\necho \"Docker group membership was just granted but isn't active in this shell\"\nexit 3\n")
-        status, run = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_AGENT": "hermes"}})
+        status, run = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_AGENT": "hermes", "HARNESS_HF_MODEL": "org/m"}})
         self.assertEqual(status, 200, run)
         lines, done = self.events(run["id"])
         self.assertIn("--non-interactive", lines[0])
@@ -584,25 +647,19 @@ class RunTests(ServerTestCase):
         self.assertTrue(done["notices"])
 
     def test_install_and_inference_are_refused_without_the_required_settings(self):
-        saved = server.models_ready
-        server.models_ready = lambda values: False
-        try:
-            for action in ("install", "inference"):
-                status, body = self.client.json("POST", "/api/run", {"action": action, "base": {"HARNESS_AGENT": "hermes"}})
-                self.assertEqual(status, 400, action)
-                self.assertIn("HARNESS_HF_MODEL", body["error"])
-            self.assertEqual(os.listdir(self.app.tmpdir), [])
-            server.models_ready = lambda values: True
-            self.script("echo ok\n")
-            status, run = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_AGENT": "hermes"}})
-            self.assertEqual(status, 200, run)
-            self.events(run["id"])
-        finally:
-            server.models_ready = saved
+        for action in ("install", "inference"):
+            status, body = self.client.json("POST", "/api/run", {"action": action, "base": {"HARNESS_AGENT": "hermes"}})
+            self.assertEqual(status, 400, action)
+            self.assertIn("HARNESS_HF_MODEL", body["error"])
+        self.assertEqual(os.listdir(self.app.tmpdir), [])
+        self.script("echo ok\n")
+        status, run = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_AGENT": "hermes", "HARNESS_HF_MODEL": "org/m"}})
+        self.assertEqual(status, 200, run)
+        self.events(run["id"])
 
     def test_action_arguments(self):
         self.script("printf 'args:%s\\n' \"$*\"\n")
-        _, run = self.client.json("POST", "/api/run", {"action": "inference", "base": {}})
+        _, run = self.client.json("POST", "/api/run", {"action": "inference", "base": {"HARNESS_HF_MODEL": "org/m"}})
         lines, done = self.events(run["id"])
         self.assertTrue(lines[0].endswith("inference"), lines)
         self.assertEqual(done["status"], "succeeded")
@@ -642,16 +699,16 @@ class RunTests(ServerTestCase):
     @unittest.skipIf(os.name == "nt", "process groups are POSIX only")
     def test_one_run_at_a_time_and_stop(self):
         self.script("echo started\nexec sleep 60\n")
-        status, run = self.client.json("POST", "/api/run", {"action": "install", "base": {}})
+        status, run = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_HF_MODEL": "org/m"}})
         self.assertEqual(status, 200, run)
-        self.assertEqual(self.client.json("POST", "/api/run", {"action": "install", "base": {}})[0], 409)
+        self.assertEqual(self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_HF_MODEL": "org/m"}})[0], 409)
         self.client.json("POST", "/api/runs/%s/stop" % run["id"], {})
         _, done = self.events(run["id"])
         self.assertEqual(done["status"], "stopped")
 
     def test_profile_files_are_private_and_removed_after_the_run(self):
         self.script("cat \"$2\"\nstat -c %a \"$2\"\n")
-        _, run = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_AGENT": "hermes"}})
+        _, run = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_AGENT": "hermes", "HARNESS_HF_MODEL": "org/m"}})
         lines, _ = self.events(run["id"])
         self.assertIn("HARNESS_AGENT=hermes", lines)
         if os.name != "nt":
@@ -668,7 +725,7 @@ class RunTests(ServerTestCase):
 
     def test_rejected_profile_leaves_no_job_directory(self):
         server.loader_effective = lambda paths, labels: (False, "nope")
-        status, _ = self.client.json("POST", "/api/run", {"action": "install", "base": {}})
+        status, _ = self.client.json("POST", "/api/run", {"action": "install", "base": {"HARNESS_HF_MODEL": "org/m"}})
         self.assertEqual(status, 400)
         self.assertEqual(os.listdir(self.app.tmpdir), [])
 

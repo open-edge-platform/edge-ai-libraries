@@ -206,8 +206,8 @@ HARNESS_OVMS_EXTRA_ARGS="--log_level DEBUG"
 
 ### Web UI
 
-`./install.sh ui` starts a local web page that builds a base profile and
-per-host override files, shows what the installer would apply, runs install,
+`./install.sh ui` starts a local web page that builds a profile, shows what the
+installer would apply, runs install,
 status or uninstall on this machine, and exports the files as a zip. It needs
 `python3` only. The intent and boundaries of the UI are described in the
 [design notes](get-started/deployment-ui-notes.md).
@@ -222,12 +222,15 @@ status or uninstall on this machine, and exports the files as a zip. It needs
 - The UI writes private profile files and starts the installer with
   `--config`; it never builds a shell command line. One run at a time; Stop
   ends the run's process group.
-- A run needs passwordless `sudo`, or run `sudo -v` in the terminal first.
+- A run needs passwordless `sudo`: a run cannot type a password, and a `sudo -v`
+  ticket from your terminal is not shared with it. When sudo asks for a password,
+  the page shows a command that adds a validated `/etc/sudoers.d/ahi-ui` rule;
+  remove it with `sudo rm /etc/sudoers.d/ahi-ui` when you are done.
   Secrets are not stored in profiles, and environment variables still override
   them, as with `--config`.
-- To install many hosts, download the zip, copy `base.profile` and
-  `hosts/<name>.profile` to each host, and run
-  `./install.sh --config base.profile --config <name>.profile --non-interactive`.
+- To install many hosts, download the zip, copy `base.profile` to each host,
+  and run `./install.sh --config base.profile --non-interactive`. For settings
+  that differ per host, add a hand-written override file (see below).
 
 ### Observability in a profile
 
@@ -268,7 +271,7 @@ examples/profiles/
     └── edge-openclaw.profile     # OpenClaw instead of Hermes, local-store telemetry
 ```
 
-The Web UI produces the same layout in its zip export. To roll it out:
+The Web UI exports the base profile. Write the per-host files by hand. To roll it out:
 
 1. Check what a host would get, on any machine, before installing anything.
    Nothing is installed, and format errors in either file are reported here:
