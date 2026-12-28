@@ -93,14 +93,16 @@ class ProfileError(ValueError):
 
 
 # ----------------------------------------------------------------- schema --
+# The essentials group is always shown; every other group sits behind the form's advanced toggle.
+ESSENTIALS_GROUP = "essentials"
 GROUPS = [
-    ("deployment", "Deployment"),
-    ("model", "Model"),
+    (ESSENTIALS_GROUP, "Essentials"),
+    ("model", "Model options"),
     ("inference", "Inference"),
     ("network", "Network and proxies"),
     ("installer", "Installer behavior"),
     ("observability", "Observability"),
-    ("advanced", "Advanced"),
+    ("advanced", "Names, ports and paths"),
 ]
 
 FIELDS = []
@@ -124,14 +126,34 @@ def _f(key, kind, group, label, help_text, default="", choices=None, show_if=Non
     )
 
 
-_f("HARNESS_AGENT", "select", "deployment", "Agent harness", "The agent to install.", "openclaw",
-   ["openclaw", "deepagents-code", "hermes"])
-_f("HARNESS_RUNTIME", "select", "deployment", "Runtime",
-   "host installs on the machine; openshell runs the agent in an OpenShell sandbox.", "host", ["host", "openshell"])
-_f("HARNESS_OPENSHELL_GATEWAY", "name", "deployment", "OpenShell gateway", "OpenShell gateway name.", "openshell",
-   show_if={"key": "HARNESS_RUNTIME", "value": "openshell"})
+# A show_if is a leaf condition or an all/any of them. An unset field counts as its default (an automatic one as empty).
+def _is(key, value):
+    return {"key": key, "value": value}
 
-_f("HARNESS_HF_MODEL", "token", "model", "Model",
+
+def _not(key, value):
+    return {"key": key, "not": value}
+
+
+def _set(key):
+    return {"key": key, "set": True}
+
+
+def _any(*conditions):
+    return {"any": list(conditions)}
+
+
+_f("HARNESS_AGENT", "select", ESSENTIALS_GROUP, "Agent harness", "The agent to install.", "openclaw",
+   ["openclaw", "deepagents-code", "hermes"])
+_f("HARNESS_RUNTIME", "select", ESSENTIALS_GROUP, "Runtime",
+   "host installs on the machine; openshell runs the agent in an OpenShell sandbox.", "host", ["host", "openshell"])
+_f("HARNESS_OPENSHELL_GATEWAY", "name", "advanced", "OpenShell gateway", "OpenShell gateway name.", "openshell",
+   show_if=_is("HARNESS_RUNTIME", "openshell"))
+
+_NOT_OPENVINO_HUB = _not("HARNESS_MODEL_HUB", "openvino")
+_MODEL_DOWNLOAD = _any(_NOT_OPENVINO_HUB, _is("HARNESS_OVMS_EXPORTER", "model-download"))
+
+_f("HARNESS_HF_MODEL", "token", ESSENTIALS_GROUP, "Model",
    "Model to serve, named as its hub names it (a Hugging Face id such as org/name for the default hub). "
    "Host installs need one; OpenShell has a default.")
 _f("HARNESS_MODEL_HUB", "select", "model", "Model hub",
@@ -140,18 +162,23 @@ _f("HARNESS_MODEL_HUB", "select", "model", "Model hub",
 _f("HARNESS_MODEL_PRECISION", "select", "model", "Precision", "Weight precision.", "int8", ["int4", "int8", "fp16", "fp32"])
 _f("HARNESS_MODEL_DEVICE", "token", "model", "Conversion device",
    "Only used by the model-download exporter: CPU, GPU, NPU or HETERO:... The docker-pull and hf-snapshot "
-   "exporters use the Intel GPU automatically when one is detected, otherwise CPU.", "GPU")
-_f("HARNESS_MODEL_TYPE", "token", "model", "Model type", "For example llm (model-download exporter).")
+   "exporters use the Intel GPU automatically when one is detected, otherwise CPU.", "GPU", show_if=_MODEL_DOWNLOAD)
+_f("HARNESS_MODEL_TYPE", "token", "model", "Model type", "For example llm (model-download exporter).",
+   show_if=_MODEL_DOWNLOAD)
 _f("HARNESS_MODEL_CONFIG_JSON", "json", "model", "Hub settings (JSON)",
-   'A JSON object, for example {"url":"https://example.com/{name}.tar"} for remote-url.')
-_f("HARNESS_MODEL_DOWNLOAD_REVISION", "token", "model", "Download revision", "Branch, tag or commit (model-download exporter).")
-_f("HARNESS_HF_MODEL_REVISION", "token", "model", "Hugging Face revision", "Exact revision for the hf-snapshot exporter.")
-_f("HARNESS_MODEL_PLUGINS", "text", "model", "Model Download plugins", "Plugins to enable (default: the hub).")
+   'A JSON object, for example {"url":"https://example.com/{name}.tar"} for remote-url.', show_if=_NOT_OPENVINO_HUB)
+_f("HARNESS_MODEL_DOWNLOAD_REVISION", "token", "model", "Download revision", "Branch, tag or commit (model-download exporter).",
+   show_if=_MODEL_DOWNLOAD)
+_f("HARNESS_HF_MODEL_REVISION", "token", "model", "Hugging Face revision", "Exact revision for the hf-snapshot exporter.",
+   show_if=_any(_is("HARNESS_MODEL_HUB", "openvino"), _is("HARNESS_OVMS_EXPORTER", "hf-snapshot")))
+_f("HARNESS_MODEL_PLUGINS", "text", "model", "Model Download plugins", "Plugins to enable (default: the hub).",
+   show_if=_MODEL_DOWNLOAD)
 _f("HARNESS_OVMS_EXPORTER", "select", "model", "Exporter",
    "How the model is obtained and converted. Automatic picks docker-pull, hf-snapshot for the OpenShell default model, "
    "or model-download for a non-openvino hub.", "docker-pull",
    ["docker-pull", "export-model-py", "model-download", "hf-snapshot"], auto=True)
-_f("HARNESS_LLM_MODEL", "token", "model", "External endpoint model", "Model name served by an external endpoint.")
+_f("HARNESS_LLM_MODEL", "token", "model", "External endpoint model", "Model name served by an external endpoint.",
+   show_if=_set("HARNESS_LLM_ROUTER_ENDPOINT"))
 
 _f("HARNESS_LLM_PROVIDER", "select", "inference", "Provider", "The backend this installer manages itself.", "ovms", ["ovms"])
 _f("HARNESS_LLM_ROUTER_ENDPOINT", "url", "inference", "External endpoint",
@@ -192,7 +219,7 @@ _f("SKIP_PYTHON", "flag", "installer", "Skip Python setup", "Skip startup.sh Pyt
 _f("MIN_NODE_VERSION", "version", "installer", "Minimum Node.js", "Minimum acceptable Node.js version.", "24.16.0")
 _f("HARNESS_NODE_VERSION", "version", "installer", "Node.js version", "Node.js version installed through nvm.", "24.21.0")
 
-_OBS_ON = {"key": "HARNESS_OBS_ENABLE", "value": "1"}
+_OBS_ON = _is("HARNESS_OBS_ENABLE", "1")
 _f("HARNESS_OBS_ENABLE", "flag", "observability", "Enable observability",
    "Run 'observability enable' at the end of a full install (not for the inference-only action).")
 _f("HARNESS_OBS_TARGET", "select", "observability", "Target",
@@ -228,7 +255,7 @@ FLAG_KEYS = {f["key"] for f in FIELDS if f["kind"] == "flag"}
 
 
 def schema_payload():
-    return {"groups": [{"id": g, "label": l} for g, l in GROUPS], "fields": FIELDS}
+    return {"groups": [{"id": g, "label": l, "essential": g == ESSENTIALS_GROUP} for g, l in GROUPS], "fields": FIELDS}
 
 
 # ------------------------------------------------------------- validation --

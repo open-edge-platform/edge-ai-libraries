@@ -14,9 +14,25 @@ const AppState = (function () {
 
   const fieldOf = (key) => data.schema.fields.find((f) => f.key === key);
 
+  // An unset field counts as its default; an automatic one as empty.
+  function effective(key) {
+    if (key in data.base) return data.base[key];
+    const field = fieldOf(key);
+    return field.auto ? '' : field.default;
+  }
+
+  function holds(rule) {
+    if (rule.all) return rule.all.every(holds);
+    if (rule.any) return rule.any.some(holds);
+    const value = effective(rule.key);
+    if ('value' in rule) return value === rule.value;
+    if ('not' in rule) return value !== rule.not;
+    return value !== '';
+  }
+
   // A hidden field (its show_if is not met) is left out of every request.
   function isVisible(field) {
-    return !field.show_if || data.base[field.show_if.key] === field.show_if.value;
+    return !field.show_if || holds(field.show_if);
   }
 
   function payloadBase() {

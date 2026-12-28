@@ -119,6 +119,33 @@ class SchemaTests(unittest.TestCase):
             self.assertIn(field["default"], found[field["key"]], field["key"])
         self.assertGreater(checked, 15)
 
+    def test_only_the_three_essentials_are_always_shown(self):
+        schema = server.schema_payload()
+        essential = [g["id"] for g in schema["groups"] if g["essential"]]
+        self.assertEqual(essential, [server.ESSENTIALS_GROUP])
+        shown = [f["key"] for f in schema["fields"] if f["group"] == server.ESSENTIALS_GROUP]
+        self.assertEqual(shown, ["HARNESS_AGENT", "HARNESS_RUNTIME", "HARNESS_HF_MODEL"])
+        self.assertTrue(all(f["show_if"] is None for f in schema["fields"] if f["key"] in shown))
+        self.assertTrue({f["group"] for f in schema["fields"]} <= {g["id"] for g in schema["groups"]})
+
+    def test_show_if_rules_name_real_fields_and_values(self):
+        def leaves(rule):
+            for sub in rule.get("all", []) + rule.get("any", []):
+                yield from leaves(sub)
+            if "key" in rule:
+                yield rule
+
+        conditional = [f for f in server.FIELDS if f["show_if"]]
+        self.assertGreaterEqual(len(conditional), 10)
+        for field in conditional:
+            for leaf in leaves(field["show_if"]):
+                target = server.FIELD_BY_KEY[leaf["key"]]
+                self.assertNotEqual(leaf["key"], field["key"])
+                self.assertEqual(sum(name in leaf for name in ("value", "not", "set")), 1, field["key"])
+                for name in ("value", "not"):
+                    if name in leaf and target["kind"] == "select":
+                        self.assertIn(leaf[name], target["choices"], field["key"])
+
 
 class TunnelHintTests(unittest.TestCase):
     def test_tunnel_command_uses_the_address_the_client_connected_to(self):

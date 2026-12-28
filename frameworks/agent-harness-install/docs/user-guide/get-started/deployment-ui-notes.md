@@ -52,6 +52,13 @@ do is also possible with the script and a text editor.
   single-use login link, checks Host and Origin, serves a fixed set of static
   files and starts only argument lists it builds itself. It runs one job at a
   time. To use it on a remote host, forward the port over `ssh`.
+- **Essentials first.** The form always shows the three settings most
+  deployments need (agent harness, runtime and model). Everything else sits
+  behind one "Show advanced settings" button, in short sections, and a field
+  that only applies to a chosen option (for example the model download
+  settings for a remote model hub) appears only then. Hidden fields are never
+  written to the profile. The advanced area opens by itself when an imported
+  profile sets an advanced value or when a validation error is inside it.
 - **Mistakes are caught early.** Cross-field rules, such as an observability
   endpoint needing the Jaeger backend, are checked in the UI and again by the
   installer, before anything is installed.

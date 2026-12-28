@@ -2,7 +2,7 @@
  * SPDX-FileCopyrightText: (C) 2026 Intel Corporation
  * SPDX-License-Identifier: Apache-2.0
  *
- * The profile form: one collapsible group per schema group, one row per field.
+ * The profile form: an always-visible Essentials section and, behind one toggle, the advanced sections.
  */
 'use strict';
 
@@ -49,23 +49,54 @@ const ConfigForm = (function () {
     );
   }
 
+  let advancedOpen = false;
+
+  function setAdvanced(open) {
+    advancedOpen = open;
+    const panel = $('advanced');
+    const toggle = $('advanced-toggle');
+    if (!panel || !toggle) return;
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? 'Hide advanced settings' : 'Show advanced settings';
+  }
+
+  // A field that needs attention must not sit behind the closed toggle.
+  function revealField(key) {
+    const row = document.querySelector(`#advanced .field[data-key="${key}"]`);
+    if (row && !row.hidden && !advancedOpen) setAdvanced(true);
+  }
+
   function build() {
     const form = $('form');
     form.replaceChildren();
-    for (const group of state.schema.groups) {
-      const details = el('details', { id: `group-${group.id}`, class: 'group' }, el('summary', { text: group.label }));
-      details.open = group.id === 'deployment' || group.id === 'model';
+    const sections = (group) => {
       const fields = el('div', { class: 'fields' });
       for (const field of state.schema.fields.filter((f) => f.group === group.id)) fields.append(fieldRow(field));
-      details.append(fields);
-      form.append(details);
+      return el('section', { id: `group-${group.id}`, class: group.essential ? 'essentials' : 'adv-section' },
+        el('h3', { class: 'section-title', text: group.label }), fields);
+    };
+    const advanced = el('div', { id: 'advanced', hidden: true });
+    for (const group of state.schema.groups) {
+      if (group.essential) form.append(sections(group)); else advanced.append(sections(group));
     }
+    const toggle = el('button', {
+      id: 'advanced-toggle', type: 'button', class: 'btn btn-secondary btn-sm', 'aria-controls': 'advanced',
+    });
+    toggle.addEventListener('click', () => setAdvanced(!advancedOpen));
+    form.append(toggle, advanced);
     applyVisibility();
+    const changed = state.schema.fields.some((f) => !state.schema.groups.find((g) => g.id === f.group).essential
+      && state.base[f.key] !== undefined && AppState.isVisible(f));
+    setAdvanced(advancedOpen || changed);
   }
 
   function applyVisibility() {
     for (const row of document.querySelectorAll('#form .field')) {
       row.hidden = !AppState.isVisible(AppState.fieldOf(row.dataset.key));
+    }
+    for (const section of document.querySelectorAll('#form section')) {
+      section.hidden = !section.querySelector('.field:not([hidden])');
     }
   }
 
@@ -88,6 +119,7 @@ const ConfigForm = (function () {
       if (data.missing.includes(key)) {
         const span = row.querySelector('.error');
         if (!span.textContent) span.textContent = 'Required.';
+        revealField(key);
       }
     }
   }
@@ -98,7 +130,7 @@ const ConfigForm = (function () {
     const general = [];
     for (const [key, message] of Object.entries(errors)) {
       const span = document.querySelector(`[data-error="${key}"]`);
-      if (span) span.textContent = message; else general.push(message);
+      if (span) { span.textContent = message; revealField(key); } else general.push(message);
     }
     return general;
   }

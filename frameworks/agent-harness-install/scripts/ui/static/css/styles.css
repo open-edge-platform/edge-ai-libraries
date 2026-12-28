@@ -137,7 +137,7 @@ code { font-size: 0.8em; color: var(--muted); }
 textarea.input { font-size: 0.8rem; margin: 8px 0; }
 .field-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
 .field-row .input { width: auto; }
-.fields { display: grid; gap: 4px; padding: 4px 12px 10px; }
+.fields { display: grid; gap: 4px; padding: 4px 0 6px; }
 .field { display: grid; gap: 4px; padding: 6px 0; align-content: start; }
 .field .label { font-weight: 600; }
 .field .label code { display: block; font-weight: 400; font-size: 0.7rem; }
@@ -148,21 +148,13 @@ textarea.input { font-size: 0.8rem; margin: 8px 0; }
 input[type=checkbox] { accent-color: var(--accent); margin-right: 6px; vertical-align: -2px; }
 input[type=file] { color: var(--muted); font-size: 0.85rem; }
 
-.group { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); margin: 0 0 8px; }
-.group > summary, #import > summary { cursor: pointer; user-select: none; list-style: none; }
-.group > summary::-webkit-details-marker, #import > summary::-webkit-details-marker { display: none; }
-.group > summary { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-weight: 600; }
-.group > summary::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-right: 2px solid var(--muted);
-  border-bottom: 2px solid var(--muted);
-  transform: rotate(-45deg);
-  transition: transform 0.15s ease;
-}
-.group[open] > summary::before { transform: rotate(45deg); }
-.group > summary:hover { background: var(--panel-strong); border-radius: 8px; }
+.essentials { padding: 4px 0 8px; }
+#advanced-toggle { margin: 6px 0 12px; }
+.adv-section { margin: 0 0 8px; }
+.section-title { margin: 12px 0 0; padding-bottom: 4px; font-size: 0.95rem; border-bottom: 1px solid var(--border); }
+.essentials .section-title { margin-top: 0; color: var(--accent); }
+#import > summary { cursor: pointer; user-select: none; list-style: none; }
+#import > summary::-webkit-details-marker { display: none; }
 #import { margin-top: 10px; }
 #import > summary { display: inline-block; }
 #import > :not(summary) { margin-top: 8px; }
