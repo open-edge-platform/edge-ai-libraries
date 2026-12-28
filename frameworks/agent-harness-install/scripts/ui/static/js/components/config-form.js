@@ -61,10 +61,18 @@ const ConfigForm = (function () {
     toggle.textContent = open ? 'Hide advanced settings' : 'Show advanced settings';
   }
 
-  // A field that needs attention must not sit behind the closed toggle.
+  // A field that needs attention must not sit behind the closed toggle; it is revealed once per problem,
+  // so closing the toggle again is not undone by the next preview.
+  let revealed = new Set();
+  let flagged = new Set();
+
   function revealField(key) {
+    flagged.add(key);
+    if (revealed.has(key)) return;
     const row = document.querySelector(`#advanced .field[data-key="${key}"]`);
-    if (row && !row.hidden && !advancedOpen) setAdvanced(true);
+    if (!row || row.hidden) return;
+    revealed.add(key);
+    if (!advancedOpen) setAdvanced(true);
   }
 
   function build() {
@@ -127,11 +135,13 @@ const ConfigForm = (function () {
         revealField(key);
       }
     }
+    revealed = new Set([...revealed].filter((key) => flagged.has(key)));
   }
 
   // Returns the messages that belong to no field.
   function showErrors(errors) {
     for (const span of document.querySelectorAll('[data-error]')) span.textContent = '';
+    flagged = new Set();
     const general = [];
     for (const [key, message] of Object.entries(errors)) {
       const span = document.querySelector(`[data-error="${key}"]`);
