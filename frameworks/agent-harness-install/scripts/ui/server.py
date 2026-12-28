@@ -42,10 +42,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 INSTALL_SCRIPT = os.path.join(ROOT, "scripts", "install.sh")
 UNINSTALL_SCRIPT = os.path.join(ROOT, "uninstall.sh")
+_JS = "text/javascript; charset=utf-8"
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
-    "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/static/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/static/css/styles.css": ("css/styles.css", "text/css; charset=utf-8"),
+    "/static/js/utils/theme.js": ("js/utils/theme.js", _JS),
+    "/static/js/utils/dom.js": ("js/utils/dom.js", _JS),
+    "/static/js/state.js": ("js/state.js", _JS),
+    "/static/js/services/api.js": ("js/services/api.js", _JS),
+    "/static/js/services/stream.js": ("js/services/stream.js", _JS),
+    "/static/js/components/status-dot.js": ("js/components/status-dot.js", _JS),
+    "/static/js/components/config-form.js": ("js/components/config-form.js", _JS),
+    "/static/js/components/preflight.js": ("js/components/preflight.js", _JS),
+    "/static/js/components/profile-import.js": ("js/components/profile-import.js", _JS),
+    "/static/js/components/run-panel.js": ("js/components/run-panel.js", _JS),
+    "/static/js/app.js": ("js/app.js", _JS),
 }
 
 DEFAULT_PORT = 8765

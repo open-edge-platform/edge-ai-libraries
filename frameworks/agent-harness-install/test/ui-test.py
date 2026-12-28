@@ -482,13 +482,33 @@ class HttpSecurityTests(ServerTestCase):
 
     def test_static_files_are_a_fixed_set_with_a_strict_policy(self):
         self.login()
-        status, headers, body = self.client.request("GET", "/static/app.js")
+        status, headers, body = self.client.request("GET", "/static/js/app.js")
         self.assertEqual(status, 200)
         self.assertIn("javascript", headers["Content-Type"])
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
+        status, headers, _ = self.client.request("GET", "/static/css/styles.css")
+        self.assertEqual(status, 200)
+        self.assertIn("text/css", headers["Content-Type"])
         self.assertIn(b"agent-harness-install", self.client.request("GET", "/")[2])
-        for path in ("/static/../server.py", "/static/server.py", "/..%2fserver.py", "/etc/passwd"):
+        for path in ("/static/../server.py", "/static/server.py", "/..%2fserver.py", "/etc/passwd",
+                     "/static/app.js", "/static/app.css", "/static/js/../../server.py"):
             self.assertEqual(self.client.request("GET", path)[0], 404, path)
+
+    def test_every_asset_the_page_references_is_served(self):
+        self.login()
+        page = self.client.request("GET", "/")[2].decode()
+        refs = re.findall(r'(?:src|href)="(/static/[^"]+)"', page)
+        self.assertTrue(refs)
+        for path in refs:
+            self.assertEqual(self.client.request("GET", path)[0], 200, path)
+        # Every file in the served set exists and is referenced by the page, so nothing is dead or missing.
+        served = {path for path in server.STATIC_FILES if path != "/"}
+        self.assertEqual(served, set(refs))
+        for name, _ in server.STATIC_FILES.values():
+            self.assertTrue(os.path.isfile(os.path.join(server.STATIC_DIR, name)), name)
+        on_disk = {os.path.relpath(os.path.join(d, f), server.STATIC_DIR).replace(os.sep, "/")
+                   for d, _, files in os.walk(server.STATIC_DIR) for f in files}
+        self.assertEqual(on_disk, {name for name, _ in server.STATIC_FILES.values()})
 
     def test_schema_and_parse(self):
         self.login()
