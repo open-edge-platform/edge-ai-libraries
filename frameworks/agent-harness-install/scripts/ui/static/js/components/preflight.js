@@ -44,11 +44,11 @@ const Preflight = (function () {
       return chips;
     }
     chips.push(hardware.gpus
-      ? chip(`Intel GPU found${hardware.gpus > 1 ? ` (${hardware.gpus})` : ''}`, 'good', 'The installer serves the model on the GPU.')
-      : chip('no Intel GPU', '', 'No Intel GPU render node was found, so the model is served on the CPU.'));
+      ? chip(`Intel GPU found${hardware.gpus > 1 ? ` (${hardware.gpus})` : ''}`, 'good', 'A model the installer serves on this machine runs on the GPU.')
+      : chip('no Intel GPU', '', 'No Intel GPU render node was found, so a model served on this machine runs on the CPU.'));
     chips.push(hardware.npus
       ? chip(`Intel NPU found${hardware.npus > 1 ? ` (${hardware.npus})` : ''}`, 'good', 'Detected, but the installer serves models on the GPU or CPU and does not use the NPU yet.')
-      : chip('no Intel NPU', '', 'No Intel NPU device was found.'));
+      : chip('no Intel NPU', '', 'No Intel NPU device was found (or its driver is not loaded).'));
     return chips;
   }
 

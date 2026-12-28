@@ -237,6 +237,11 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual((found["gpus"], found["npus"]), (1, 1))
 
     def test_the_preflight_reports_the_hardware(self):
+        saved = (server.sudo_steps, server.deployment_state, shutil.which)
+        self.addCleanup(lambda: setattr(server, "sudo_steps", saved[0]) or setattr(server, "deployment_state", saved[1]) or setattr(shutil, "which", saved[2]))
+        server.sudo_steps = lambda: {}
+        server.deployment_state = lambda *args: {}
+        shutil.which = lambda name: None
         self.assertEqual(set(server.preflight()["hardware"]), {"cpu", "gpus", "npus", "detectable"})
 
 
