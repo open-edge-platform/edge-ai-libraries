@@ -134,6 +134,10 @@ def _initialize_in_background(app: FastAPI) -> None:
         # request hits POST /images/upload.
         ImagesManager()
 
+        # After VideosManager(): parsing filesrc nodes would otherwise
+        # initialize it, converting videos on the server's startup path.
+        asyncio.run(seed_predefined_pipelines(database.async_session_maker))
+
         # Initialize PipelineManager - loads predefined pipelines
         PipelineManager()
 
@@ -222,7 +226,6 @@ async def lifespan(app: FastAPI):
     # each node's model file path to a display name via
     # SupportedModelsManager, so the cache must already reflect the DB.
     await SupportedModelsManager().reload_async()
-    await seed_predefined_pipelines(database.async_session_maker)
 
     # Start initialization in background thread
     init_thread = threading.Thread(

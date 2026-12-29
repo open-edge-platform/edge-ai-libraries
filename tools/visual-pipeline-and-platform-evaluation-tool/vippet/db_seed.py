@@ -738,7 +738,7 @@ async def seed_predefined_pipelines(
     A row that already has a pipeline's id is never updated, so YAML changes
     reach only pipelines that are new to the database. Separate from
     ``seed_initial_data`` because graph parsing needs the model catalog cache
-    to be loaded from the database first.
+    loaded from the database and ``VideosManager`` initialized first.
 
     Returns:
         int: Number of pipelines inserted.

@@ -4,12 +4,13 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import MagicMock, call, patch
 
 import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import database
 from api import main
 from api.dependencies.audio_jobs import (
     _reset_audio_pipeline_job_manager_for_tests,
@@ -68,6 +69,7 @@ class VoiceInitializationTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+        self.main_mocks = {}
         for target in (
             "get_cpu_topology",
             "_release_pipeline_execution",
@@ -76,7 +78,10 @@ class VoiceInitializationTests(unittest.TestCase):
             "PipelineTemplateManager",
             "ModelManager",
         ):
-            self.enterContext(patch.object(main, target))
+            self.main_mocks[target] = self.enterContext(patch.object(main, target))
+        self.seed_pipelines = self.enterContext(
+            patch.object(main, "seed_predefined_pipelines")
+        )
         self.enterContext(patch.object(AppStateManager, "_instance", None))
         self.enterContext(patch.object(PipelineManager, "_instance", None))
         self.enterContext(patch.object(AudioAssetsManager, "_instance", None))
@@ -233,6 +238,31 @@ class VoiceInitializationTests(unittest.TestCase):
             ),
             self.assertLogs(level="ERROR"),
         ):
+            main._initialize_in_background(self.app)
+
+        self.assertEqual(AppStateManager().status, InternalAppStatus.SHUTDOWN)
+
+    def test_pipelines_are_seeded_after_videos_and_before_pipeline_manager(
+        self,
+    ) -> None:
+        steps = MagicMock()
+        steps.attach_mock(self.main_mocks["VideosManager"], "videos")
+        steps.attach_mock(self.seed_pipelines, "seed")
+        with patch.object(main, "PipelineManager") as pipeline_manager:
+            steps.attach_mock(pipeline_manager, "pipelines")
+
+            main._initialize_in_background(self.app)
+
+        self.assertEqual(
+            steps.mock_calls,
+            [call.videos(), call.seed(database.async_session_maker), call.pipelines()],
+        )
+        self.seed_pipelines.assert_awaited_once()
+
+    def test_pipeline_seed_failure_is_fatal(self) -> None:
+        self.seed_pipelines.side_effect = yaml.YAMLError("broken pipeline")
+
+        with self.assertLogs(level="ERROR"):
             main._initialize_in_background(self.app)
 
         self.assertEqual(AppStateManager().status, InternalAppStatus.SHUTDOWN)
