@@ -45,7 +45,8 @@ For deliberately scoped removal without removing shared inference/OpenShell:
 ./uninstall.sh --runtime openshell --sandbox-only --harness deepagents-code --yes
 ```
 
-This mode retains `removed-profile.json` and `removed-provider.json` for audit and does not uninstall host
+This mode retains `removed-profile.json` and `removed-provider.json` for audit
+and does not uninstall host
 agents. `--harness` selects one sandbox only in this scoped mode; full uninstall
 removes all owned sandbox profiles. The OpenShell prepared-runner test suite
 uses this scoped mode for cleanup.
@@ -73,8 +74,9 @@ port-forwarding commands. Stop those processes separately after uninstall.
 > Inference Router, OVMS container and backend network are still removed.
 
 Removes the Inference Router container and, if this install started one, the
-OpenVINO Model Server container, the private backend network (kept with a
-warning if another container, such as Open WebUI, is still attached to it), the
+OpenVINO Model Server container, the private backend network (the installer
+keeps the network and prints a warning if another container, such as Open
+WebUI, is still attached to it), the
 installed agent (its actual package — e.g., `npm uninstall -g openclaw`,
 `uv tool uninstall deepagents-code`, or Hermes's own data directory `~/.hermes`
 — not just its CLI shim), and the `~/.agent-harness-install` state directory.

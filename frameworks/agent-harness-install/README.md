@@ -91,8 +91,8 @@ for details.
 - [Get Started](./docs/user-guide/get-started.md): install flow, usage and
   [model sources](./docs/user-guide/get-started.md#model-sources) (Hugging Face,
   Ollama, remote URL and the other Model Download hubs), plus
-  [deployment profiles](./docs/user-guide/get-started.md#deployment-profiles)
-  and [rolling out to many hosts](./docs/user-guide/get-started.md#rolling-out-to-many-hosts).
+  [deployment profiles](./docs/user-guide/get-started/deployment-profiles.md)
+  and [rolling out to many hosts](./docs/user-guide/get-started/rolling-out-to-many-hosts.md).
 - [Run Without a Checkout](./docs/user-guide/get-started/run-without-a-checkout.md):
   the standalone `curl | bash` bootstrap path.
 - [Uninstall](./docs/user-guide/get-started/uninstall.md).

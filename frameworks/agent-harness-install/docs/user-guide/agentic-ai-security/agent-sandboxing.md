@@ -102,18 +102,28 @@ the Docker socket. Runtime egress is limited to the attached inference provider.
 Web search, external browsing, Model Context Protocol (MCP), package downloads,
 updates, and messaging need explicit additional policy and any required tool
 dependencies/credentials.
-Behind a TLS-inspecting proxy, some build-time downloads (for example GitHub
-release assets) are re-signed by the proxy's root CA, which the base image does
-not trust. The installer therefore adds the certificates found under
-`/usr/local/share/ca-certificates` on the build host (the directory
-`update-ca-certificates` reads) to the image trust store during the build. Install
-the proxy root CA there as a `.crt` file and run `sudo update-ca-certificates`
-before installing; no other setting is needed. Only public certificates are
-copied, and a manual `docker build` without them is unchanged. Every `.crt`
-file in that directory becomes trusted inside the sandbox image, and there is
-no setting to opt out: remove a certificate from the directory if the sandbox
-should not trust it. If adding the certificates fails, the image build fails
-instead of continuing without them.
+A TLS-inspecting proxy re-signs some build-time downloads, for example GitHub
+release assets. The base image does not trust the proxy root CA. During the
+build, the installer adds the certificates from `/usr/local/share/ca-certificates`
+on the build host to the image trust store. This is the directory that
+`update-ca-certificates` reads.
+
+To trust the proxy root CA in the sandbox image:
+
+1. Copy the proxy root CA to `/usr/local/share/ca-certificates` as a `.crt` file.
+2. Run `sudo update-ca-certificates`.
+3. Install as usual. No other setting is needed.
+
+The installer copies public certificates only. A manual `docker build` without
+them is unchanged.
+
+> **Warning:** The sandbox image trusts every `.crt` file in that directory. No
+> setting turns this off. Remove a certificate from the directory if the sandbox
+> must not trust it.
+
+If the installer cannot add the certificates, the image build fails. It does not
+continue without them.
+
 Working LLM inference does not establish external web-tool connectivity.
 The host `mcp`/`skill` helpers reject OpenShell mode rather than modifying the
 wrong agent.
