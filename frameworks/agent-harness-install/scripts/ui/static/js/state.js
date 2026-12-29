@@ -9,7 +9,7 @@
 const AppState = (function () {
   const data = {
     schema: null, base: {}, run: null, preflight: null, modelsDir: '',
-    previewTimer: null, previewSeq: 0, deploymentSeq: 0, missing: [], profileInvalid: false,
+    previewTimer: null, previewSeq: 0, deploymentSeq: 0, missing: [], profileInvalid: false, installError: '',
   };
 
   const fieldOf = (key) => data.schema.fields.find((f) => f.key === key);

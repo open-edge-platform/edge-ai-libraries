@@ -31,7 +31,7 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 bash test/installer-runtime-test.sh | tee installer-runtime.tap
 ```
 
-The outer suite currently reports 85 cases. Three are wrapper cases that run
+The outer suite currently reports 87 cases. Three are wrapper cases that run
 the managed-inference, lifecycle and model-default suites below. Their case
 counts must not be added to the outer count as independent top-level results.
 
@@ -39,8 +39,8 @@ counts must not be added to the outer count as independent top-level results.
 
 | Scope | Command | Current cases |
 |---|---|---|
-| Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 80; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 85, including three nested-suite wrappers |
+| Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 83; see [runtime behavior coverage](README.md#installer-runtime-regression) |
+| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 87, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 41 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |

@@ -576,6 +576,7 @@ _install_openshell_agent() {
       || error "This profile uses model '${OPENSHELL_MODEL}'; refusing to change it implicitly."
     if openshell_resource_exists sandbox; then
       openshell_assert_owned
+      rm -f -- "$dir/sandbox-pending"
       ok "Owned OpenShell sandbox already exists: ${OPENSHELL_NAME}; not replacing its state."
       return
     fi
@@ -670,6 +671,8 @@ JS
     openshell provider create --name "$name" --type "$name" -g "$gateway"
   fi
   policy="$(openshell_policy_path "$agent")"
+  # Present from here until the sandbox exists, so a failed create is not mistaken for an installed agent.
+  atomic_write_file "$dir/sandbox-pending" "$name"
   openshell sandbox create --name "$name" --from "$image" --provider "$name" \
     --policy "$policy" \
     --label "agent-harness.owner=$owner" --label "agent-harness.agent=$agent" \
@@ -677,6 +680,7 @@ JS
     --detach -g "$gateway" -- /usr/local/bin/harness-agent-start \
     || error "Sandbox creation failed. Profile retained at ${dir}; inspect it before retrying."
   openshell_assert_owned
+  rm -f -- "$dir/sandbox-pending"
   ok "$(agent_display_name "$agent") provisioned in OpenShell sandbox ${name}."
 }
 
@@ -937,6 +941,7 @@ _remove_openshell_agent_locked() {
   mv -- "$dir/profile.json" "$dir/removed-profile.json"
   # An active provider.json marks a finished image build, so the removed one must not outlive its profile.
   [[ ! -e "$dir/provider.json" ]] || mv -- "$dir/provider.json" "$dir/removed-provider.json"
+  rm -f -- "$dir/sandbox-pending"
   openshell_forget_harness_telemetry "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
   info "Owned sandbox/provider removed. Shared inference, host agents and OpenShell gateway were not removed."
   info "Ownership record retained at ${dir}/removed-profile.json."

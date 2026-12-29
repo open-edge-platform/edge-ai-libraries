@@ -327,6 +327,35 @@ unregistered_model_listing() {
   [[ "$listing" == $'  fixture-model\t(hub: huggingface, not served by OVMS)' ]]
 }
 
+config_keys_from_file() {
+  local expected_keys expected_flags
+  expected_keys=" $(sed -e 's/\r$//' -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/[[:space:]].*//' \
+    "$SCRIPT_DIR/scripts/lib/config-keys" | paste -sd' ') "
+  expected_flags=" $(sed -e 's/\r$//' -n -e 's/^\([A-Z0-9_]*\)[[:space:]]\{1,\}flag$/\1/p' \
+    "$SCRIPT_DIR/scripts/lib/config-keys" | paste -sd' ') "
+  [[ "$_HARNESS_CONFIG_KEYS" == "$expected_keys" ]]
+  [[ "$_HARNESS_CONFIG_FLAG_KEYS" == "$expected_flags" ]]
+  [[ "$_HARNESS_CONFIG_FLAG_KEYS" == *" HARNESS_OBS_ENABLE "* && "$_HARNESS_CONFIG_KEYS" == *" HARNESS_AGENT "* ]]
+  # A switch is a key, and a plain setting is not a switch.
+  [[ "$_HARNESS_CONFIG_FLAG_KEYS" != *" HARNESS_AGENT "* ]]
+}
+
+config_keys_load_from_another_directory() {
+  fixture
+  cd "$HOME"
+  local keys
+  keys="$(bash -c '. "$1/scripts/lib/colors.sh"; . "$1/scripts/lib/config.sh"; printf "%s" "$_HARNESS_CONFIG_KEYS"' _ "$SCRIPT_DIR")"
+  [[ "$keys" == "$_HARNESS_CONFIG_KEYS" && "$keys" == *" HARNESS_HF_MODEL "* ]]
+}
+
+host_agents_are_recorded_once_each() {
+  fixture
+  record_host_agent hermes
+  record_host_agent openclaw
+  record_host_agent hermes
+  [[ "$(cat "$(harness_state_root)/host-agents")" == $'hermes\nopenclaw' ]]
+}
+
 # The libraries leave non-exported shell variables behind, which harness_config_apply
 # would mistake for environment overrides; real runs load the profile first.
 config_clear_env() {
@@ -608,6 +637,9 @@ run_case 'Hermes staging failure preserves config and cleans staged files' herme
 run_case 'Hermes child Bash preserves installer arguments and retries a transient failure' hermes_child_retry
 run_case 'unregistered model listing executes its literal JavaScript with the registry argument' unregistered_model_listing
 run_case 'profiles merge in order, let the environment win and let an empty value remove a key' config_precedence
+run_case 'the profile key list is read from scripts/lib/config-keys, switches included' config_keys_from_file
+run_case 'the profile key list loads from any working directory' config_keys_load_from_another_directory
+run_case 'every host agent install is recorded once for the deployment UI' host_agents_are_recorded_once_each
 run_case 'profiles accept CRLF, comments, blank lines and literal quoted values' config_formats
 run_case 'profiles reject a version line, which is not a setting' config_rejects 'not a profile setting' version=1
 run_case 'profiles reject a key that is not a setting' config_rejects 'not a profile setting' HARNESS_NOPE=1

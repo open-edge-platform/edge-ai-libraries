@@ -113,6 +113,7 @@ for details.
 │   └── lib/
 │       ├── colors.sh               # logging/spinner helpers
 │       ├── config.sh               # --config deployment profile loader
+│       ├── config-keys             # allowed profile keys (read by config.sh and the UI server)
 │       ├── state.sh                # state dir, symlink-safe path assertions, atomic writes
 │       ├── sudo.sh                 # non-interactive-safe sudo authorization
 │       ├── verify.sh               # HTTPS-only, checksum-verified downloads of third-party scripts

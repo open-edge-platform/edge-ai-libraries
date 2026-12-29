@@ -109,7 +109,11 @@ not trust. The installer therefore adds the certificates found under
 `update-ca-certificates` reads) to the image trust store during the build. Install
 the proxy root CA there as a `.crt` file and run `sudo update-ca-certificates`
 before installing; no other setting is needed. Only public certificates are
-copied, and a manual `docker build` without them is unchanged.
+copied, and a manual `docker build` without them is unchanged. Every `.crt`
+file in that directory becomes trusted inside the sandbox image, and there is
+no setting to opt out: remove a certificate from the directory if the sandbox
+should not trust it. If adding the certificates fails, the image build fails
+instead of continuing without them.
 Working LLM inference does not establish external web-tool connectivity.
 The host `mcp`/`skill` helpers reject OpenShell mode rather than modifying the
 wrong agent.

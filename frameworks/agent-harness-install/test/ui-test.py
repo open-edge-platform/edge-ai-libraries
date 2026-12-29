@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -89,13 +90,23 @@ class ServerTestCase(unittest.TestCase):
 
 class SchemaTests(unittest.TestCase):
     def test_schema_matches_the_installer_allowlist(self):
-        with open(os.path.join(ROOT, "scripts", "lib", "config.sh"), encoding="utf-8") as handle:
-            text = handle.read()
-        block = re.search(r'_HARNESS_CONFIG_KEYS=" \\\n(.*?)"\n', text, re.S).group(1)
-        allowlist = set(block.replace("\\", " ").split())
-        self.assertEqual(allowlist, set(server.FIELD_BY_KEY))
-        flags = set(re.search(r'_HARNESS_CONFIG_FLAG_KEYS="([^"]*)"', text).group(1).split())
+        keys, flags = server.load_config_keys()
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(set(keys), set(server.FIELD_BY_KEY))
         self.assertEqual(flags, server.FLAG_KEYS)
+        self.assertEqual(flags, {f["key"] for f in server.FIELDS if f["kind"] == "flag"})
+
+    def test_the_key_file_is_read_with_crlf_and_comments_and_refuses_junk(self):
+        path = os.path.join(tempfile.mkdtemp(prefix="ahi-ui-keys-"), "config-keys")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), ignore_errors=True)
+        with open(path, "wb") as handle:
+            handle.write(b"# comment\r\n\r\nHARNESS_A\r\n  # indented comment\r\nSKIP_B flag\r\n")
+        self.assertEqual(server.load_config_keys(path), (["HARNESS_A", "SKIP_B"], {"SKIP_B"}))
+        for junk in (b"A B\n", b"A flag extra\n"):
+            with open(path, "wb") as handle:
+                handle.write(junk)
+            with self.assertRaises(ValueError):
+                server.load_config_keys(path)
 
     def test_choice_labels_name_real_choices(self):
         for field in server.FIELDS:
@@ -202,6 +213,27 @@ class SudoStepsTests(unittest.TestCase):
         os.environ["SKIP_DOCKER"] = "0"
         self.assertNotIn("SKIP_DOCKER", server.sudo_steps())
 
+    def test_the_python_check_is_one_import_and_creates_no_venv(self):
+        seen = []
+        server._probe = lambda argv, timeout=20: seen.append(argv) or True
+        shutil.which = lambda name: "/usr/bin/" + name
+        server.sudo_steps()
+        self.assertIn(["python3", "-c", "import venv, ensurepip, yaml"], seen)
+        self.assertFalse([argv for argv in seen if "-m" in argv])
+
+    def test_repeated_preflights_reuse_the_probe_until_a_run_finishes(self):
+        calls = []
+        saved = server.sudo_steps
+        self.addCleanup(lambda: setattr(server, "sudo_steps", saved) or server.sudo_steps_forget())
+        server.sudo_steps = lambda: calls.append(1) or {"SKIP_DOCKER": "x"}
+        server.sudo_steps_forget()
+        self.assertEqual(server.sudo_steps_cached(), {"SKIP_DOCKER": "x"})
+        server.sudo_steps_cached()
+        self.assertEqual(len(calls), 1)
+        server.sudo_steps_forget()
+        server.sudo_steps_cached()
+        self.assertEqual(len(calls), 2)
+
     def test_docker_group_member_with_a_stale_shell_needs_no_sudo(self):
         server._probe = lambda argv, timeout=20: argv[0] != "docker"
         shutil.which = lambda name: "/usr/bin/" + name
@@ -280,6 +312,16 @@ class DeploymentStateTests(unittest.TestCase):
         self.touch("openshell", "openclaw", "provider.json", text="{}")
         self.assertEqual(server.deployment_state()["openshell_agents"], ["openclaw"])
 
+    def test_a_sandbox_that_was_never_created_is_not_installed(self):
+        self.touch("openshell", "hermes", "profile.json", text="{}")
+        self.touch("openshell", "hermes", "provider.json", text="{}")
+        self.assertEqual(server.deployment_state()["openshell_agents"], ["hermes"])
+        # The installer leaves this marker from just before sandbox creation until it succeeded.
+        self.touch("openshell", "hermes", "sandbox-pending", text="ahi-x")
+        self.assertEqual(server.deployment_state()["openshell_agents"], [])
+        os.remove(os.path.join(self.root, "openshell", "hermes", "sandbox-pending"))
+        self.assertEqual(server.deployment_state()["openshell_agents"], ["hermes"])
+
     def test_the_form_directory_is_used_unless_the_environment_sets_one(self):
         os.makedirs(os.path.join(self.home, "form-state"))
         with open(os.path.join(self.home, "form-state", "installed-agent"), "w", encoding="utf-8") as handle:
@@ -296,7 +338,7 @@ class DeploymentStateTests(unittest.TestCase):
         self.touch("ovms-managed", text="0\n")
         self.assertEqual(server.deployment_state(), {"agent": None, "host_agents": [], "openshell_agents": [], "inference": False})
 
-    def test_every_host_agent_with_a_cli_is_reported(self):
+    def test_every_recorded_host_agent_is_reported_and_a_cli_alone_is_not(self):
         self.touch("installed-agent", text="hermes\n")
         for cli in ("openclaw", "dcode"):
             path = os.path.join(self.home, ".local", "bin", cli)
@@ -305,22 +347,11 @@ class DeploymentStateTests(unittest.TestCase):
                 handle.write("#!/bin/sh\n")
             os.chmod(path, 0o755 if os.name != "nt" else 0o666)
         state = server.deployment_state()
-        self.assertEqual(state["agent"], "hermes")
-        if os.name != "nt":
-            self.assertEqual(state["host_agents"], ["deepagents-code", "hermes", "openclaw"])
-        if os.name != "nt":
-            custom = os.path.join(self.home, "custom-bin")
-            os.makedirs(custom)
-            path = os.path.join(custom, "openclaw")
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write("#!/bin/sh\n")
-            os.chmod(path, 0o755)
-            os.remove(os.path.join(self.home, ".local", "bin", "openclaw"))
-            state = server.deployment_state(form_shim_dir=custom)
-            # dcode stays in ~/.local/bin; a relative form value is ignored.
-            self.assertEqual(state["host_agents"], ["deepagents-code", "hermes", "openclaw"])
-            self.assertEqual(server.deployment_state(form_shim_dir="custom-bin")["host_agents"], ["deepagents-code", "hermes"])
+        self.assertEqual((state["agent"], state["host_agents"]), ("hermes", ["hermes"]))
+        self.touch("host-agents", text="openclaw\r\ndeepagents-code\n../evil\nnot-an-agent\n")
+        self.assertEqual(server.deployment_state()["host_agents"], ["deepagents-code", "hermes", "openclaw"])
         os.remove(os.path.join(self.root, "installed-agent"))
+        os.remove(os.path.join(self.root, "host-agents"))
         self.assertEqual(server.deployment_state()["host_agents"], [])
 
     def test_an_unknown_recorded_agent_is_ignored(self):
@@ -412,6 +443,24 @@ class RunResultTests(unittest.TestCase):
         finish("uninstall", {})
         self.assertIsNone(app.last_deployment())
 
+    def test_a_failed_or_stopped_install_is_not_replaced_by_an_older_one(self):
+        app = server.AppState()
+        self.addCleanup(shutil.rmtree, app.tmpdir, ignore_errors=True)
+        mine = {"HARNESS_AGENT": "hermes", "HARNESS_HF_MODEL": "org/m"}
+
+        def finish(action, status):
+            run = server.Run(str(len(app.runs) + 1), action, [], values=mine)
+            run.status = status
+            app.runs[run.id] = run
+
+        finish("install", "succeeded")
+        self.assertIsNotNone(app.last_deployment())
+        for status in ("stopped", "failed"):
+            finish("install", status)
+            self.assertIsNone(app.last_deployment(), status)
+        finish("install", "succeeded")
+        self.assertIsNotNone(app.last_deployment())
+
     def test_only_installs_and_inference_setups_describe_a_deployment(self):
         self.assertNotIn("agent", self.result({}, action="inference"))
         self.assertIn("endpoints", self.result({}, action="inference"))
@@ -492,14 +541,14 @@ class ProfileTests(unittest.TestCase):
                 merged = server.effective_values(base, load("hosts", name))
                 self.assertIsNone(server.observability_error(merged))
 
-    def test_preview_blocks_an_inconsistent_observability_setup(self):
+    def test_preview_flags_an_inconsistent_observability_setup_for_an_install_only(self):
         app = server.AppState()
         try:
             result = server.preview(app, {"base": {"HARNESS_OBS_ENABLE": "1", "HARNESS_OBS_ENDPOINT": "http://c.invalid:4318/v1/traces"}})
         finally:
             app.cleanup()
-        self.assertIn("_", result["errors"])
-        self.assertIsNone(result["loader_ok"])
+        self.assertEqual(result["errors"], {})
+        self.assertIn("jaeger", result["install_error"])
 
     def test_parser_rejections(self):
         cases = {
@@ -916,11 +965,38 @@ class RunTests(ServerTestCase):
         self.assertIn("--yes", lines[0])
         self.assertIn("--keep-models", lines[0])
 
+    def test_uninstall_keeps_models_unless_told_otherwise(self):
+        self.script("printf 'args:%s\\n' \"$*\"\n")
+        _, run = self.client.json("POST", "/api/run", {"action": "uninstall", "base": {}, "options": {"confirm": "uninstall"}})
+        lines, _ = self.events(run["id"])
+        self.assertIn("--keep-models", lines[0])
+        self.assertNotIn("--delete-models", lines[0])
+
+    def test_an_inconsistent_observability_setup_blocks_an_install_but_not_a_status_check_or_an_uninstall(self):
+        base = {"HARNESS_HF_MODEL": "org/m", "HARNESS_OBS_BACKEND": "jaeger"}
+        status, body = self.client.json("POST", "/api/run", {"action": "install", "base": base})
+        self.assertEqual(status, 400)
+        self.assertIn("Enable observability", body["error"])
+        self.script("echo ok\n")
+        _, run = self.client.json("POST", "/api/run", {"action": "status", "base": base})
+        self.assertEqual(self.events(run["id"])[1]["status"], "succeeded")
+        _, run = self.client.json("POST", "/api/run", {"action": "uninstall", "base": base, "options": {"confirm": "uninstall"}})
+        self.assertEqual(self.events(run["id"])[1]["status"], "succeeded")
+        self.assertEqual(self.client.request("POST", "/api/export", {"base": base, "hosts": {}})[0], 400)
+
+    def test_stopping_a_run_before_its_process_exists_is_harmless(self):
+        run = server.Run("1", "install", ["true"])
+        self.assertIsNone(run.proc)
+        run.stop()
+        run._signal(signal.SIGTERM)
+        run._kill_if_alive()
+        self.assertTrue(run.stopped)
+
     def test_uninstall_options_follow_uninstall_sh(self):
         def run(base, options):
             return self.client.json("POST", "/api/run", {"action": "uninstall", "base": base, "options": {"confirm": "uninstall", **options}})
         self.script("printf 'args:%s\\n' \"$*\"\n")
-        _, started = run({}, {"harness": "hermes", "keep_agent_data": True})
+        _, started = run({}, {"harness": "hermes", "keep_agent_data": True, "keep_models": False})
         lines, _ = self.events(started["id"])
         for flag in ("--yes", "--delete-models", "--keep-agent-data", "--harness hermes"):
             self.assertIn(flag, lines[0])

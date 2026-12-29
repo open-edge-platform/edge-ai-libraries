@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import webbrowser
 import zipfile
@@ -257,7 +258,33 @@ _f("HARNESS_IR_TELEMETRY_FILE_MODE", "select", "advanced", "Telemetry file mode"
    ["664", "666"])
 
 FIELD_BY_KEY = {f["key"]: f for f in FIELDS}
-FLAG_KEYS = {f["key"] for f in FIELDS if f["kind"] == "flag"}
+
+
+def load_config_keys(path=None):
+    """The profile keys the installer accepts, from scripts/lib/config-keys (the file config.sh reads too): (all keys, flag keys)."""
+    keys, flags = [], set()
+    with open(path or os.path.join(ROOT, "scripts", "lib", "config-keys"), encoding="utf-8") as handle:
+        for line in handle:
+            line = line.rstrip("\r\n")
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            parts = line.split()
+            if len(parts) > 2 or (len(parts) == 2 and parts[1] != "flag"):
+                raise ValueError("config-keys: expected KEY or 'KEY flag', got: " + line)
+            keys.append(parts[0])
+            if len(parts) == 2:
+                flags.add(parts[0])
+    return keys, flags
+
+
+CONFIG_KEYS, FLAG_KEYS = load_config_keys()
+# A key added to only one side would make the form and the loader disagree, so refuse to start rather than wait for a test.
+if set(CONFIG_KEYS) != set(FIELD_BY_KEY) or len(CONFIG_KEYS) != len(set(CONFIG_KEYS)) or FLAG_KEYS != {f["key"] for f in FIELDS if f["kind"] == "flag"}:
+    raise SystemExit(
+        "scripts/lib/config-keys and the field schema in server.py disagree: only in the file: %s; only in the schema: %s; flags differ: %s"
+        % (sorted(set(CONFIG_KEYS) - set(FIELD_BY_KEY)), sorted(set(FIELD_BY_KEY) - set(CONFIG_KEYS)),
+           sorted(FLAG_KEYS ^ {f["key"] for f in FIELDS if f["kind"] == "flag"}))
+    )
 
 
 def schema_payload():
@@ -370,11 +397,12 @@ def profile_issues(base, host):
         for key, message in merged_errors.items():
             if key not in errors:
                 host_errors.setdefault(key, message)
-    if not errors and not host_errors:
-        message = observability_error(effective_values(base, host))
-        if message:
-            errors["_"] = message
     return errors, host_errors, warnings
+
+
+def install_issue(base, host):
+    """The observability problem that stops an install (not a status check or an uninstall) with these settings, or None."""
+    return observability_error(effective_values(base, host))
 
 
 def effective_values(base, host):
@@ -593,24 +621,43 @@ def _docker_group_stale():
 
 
 def sudo_steps():
-    """Prerequisite steps of startup.sh that would call sudo here, keyed by the SKIP_* flag that bypasses each."""
+    """Prerequisite steps of startup.sh that would call sudo here, keyed by the SKIP_* flag that bypasses each.
+
+    Only cheap probes: docker info and one python3 import. A venv is not created here; Debian and Ubuntu ship
+    ensurepip, which a venv needs, in the python3-venv package, so importing it tells whether that package is there.
+    """
     steps = {}
     if not (shutil.which("curl") and shutil.which("git")) or (
             shutil.which("apt-get") and not os.access("/etc/ssl/certs/ca-certificates.crt", os.R_OK)):
         steps["SKIP_BASE"] = "install base tools (curl, git, CA certificates)"
     if not _probe(["docker", "info"]) and not _docker_group_stale():
         steps["SKIP_DOCKER"] = "install or start Docker and add you to the docker group"
-    with tempfile.TemporaryDirectory() as probe_dir:
-        python_ready = _probe(["python3", "-m", "venv", os.path.join(probe_dir, "venv")]) and _probe(["python3", "-c", "import yaml"])
-    if not python_ready:
+    if not _probe(["python3", "-c", "import venv, ensurepip, yaml"]):
         steps["SKIP_PYTHON"] = "install Python packages (python3-venv, PyYAML)"
     # startup.sh skips a step for any non-empty value, including 0.
     return {key: why for key, why in steps.items() if not os.environ.get(key)}
 
 
+_SUDO_CACHE = {"at": 0.0, "steps": None}
+_SUDO_CACHE_SECONDS = 60
+_SUDO_CACHE_LOCK = threading.Lock()
+
+
+def sudo_steps_cached():
+    """sudo_steps() for repeated preflight requests; a finished run drops the cache because it may have installed something."""
+    with _SUDO_CACHE_LOCK:
+        if _SUDO_CACHE["steps"] is None or time.monotonic() - _SUDO_CACHE["at"] > _SUDO_CACHE_SECONDS:
+            _SUDO_CACHE["steps"] = sudo_steps()
+            _SUDO_CACHE["at"] = time.monotonic()
+        return dict(_SUDO_CACHE["steps"])
+
+
+def sudo_steps_forget():
+    with _SUDO_CACHE_LOCK:
+        _SUDO_CACHE["steps"] = None
+
+
 AGENT_NAMES = {a for a in FIELD_BY_KEY["HARNESS_AGENT"]["choices"] if a}
-# agent_cli_bin in agents.sh
-AGENT_CLIS = {"openclaw": "openclaw", "deepagents-code": "dcode", "hermes": "hermes"}
 
 
 def state_root(form_dirname=None):
@@ -619,7 +666,7 @@ def state_root(form_dirname=None):
     return os.path.join(os.path.expanduser("~"), dirname or ".agent-harness-install")
 
 
-def deployment_state(form_dirname=None, form_shim_dir=None):
+def deployment_state(form_dirname=None):
     """What this machine's state directory says is deployed: the host agents, OpenShell agents, or inference only."""
     root = state_root(form_dirname)
     state = {"agent": None, "host_agents": [], "openshell_agents": [], "inference": False}
@@ -630,21 +677,21 @@ def deployment_state(form_dirname=None, form_shim_dir=None):
             state["agent"] = name
     except (OSError, ValueError):
         pass
-    # installed-agent keeps only the last host install, so the other agents are found by their CLI.
-    # Without that record a CLI may be unrelated to this installer (or left over from an uninstall).
-    # dcode's own installer always uses ~/.local/bin, whatever the shim directory is.
-    local_bin = os.path.join(os.path.expanduser("~"), ".local", "bin")
-    form_shim_dir = form_shim_dir if form_shim_dir and os.path.isabs(form_shim_dir) else None
-    shim_dirs = {os.environ.get("HARNESS_SHIM_DIR") or form_shim_dir or local_bin, local_bin}
+    # installed-agent keeps only the last host install; host-agents lists every agent the installer put on the host.
+    # A CLI of the same name is not proof: it may be an unrelated program, or left over from an uninstall.
+    recorded = {state["agent"]} if state["agent"] else set()
+    try:
+        with open(os.path.join(root, "host-agents"), encoding="utf-8") as handle:
+            recorded |= {line.strip() for line in handle.read(1024).splitlines()} & AGENT_NAMES
+    except (OSError, ValueError):
+        pass
+    state["host_agents"] = sorted(recorded)
     for name in sorted(AGENT_NAMES):
-        clis = [os.path.join(folder, AGENT_CLIS.get(name, name)) for folder in shim_dirs]
-        found = any(os.path.isfile(cli) and os.access(cli, os.X_OK) for cli in clis)
-        if name == state["agent"] or (state["agent"] and found):
-            state["host_agents"].append(name)
-    for name in sorted(AGENT_NAMES):
-        # profile.json is written before the image build; provider.json only after the build succeeded.
+        # profile.json is written before the image build and provider.json before the sandbox is created;
+        # sandbox-pending exists from just before sandbox creation until it succeeds.
         folder = os.path.join(root, "openshell", name)
-        if os.path.isfile(os.path.join(folder, "profile.json")) and os.path.isfile(os.path.join(folder, "provider.json")):
+        if (os.path.isfile(os.path.join(folder, "profile.json")) and os.path.isfile(os.path.join(folder, "provider.json"))
+                and not os.path.lexists(os.path.join(folder, "sandbox-pending"))):
             state["openshell_agents"].append(name)
     # The installer writes 1 when it runs OVMS itself and 0 when it routes to an external endpoint.
     try:
@@ -710,7 +757,7 @@ def preflight():
             ).returncode == 0
         except (OSError, subprocess.SubprocessError):
             info["sudo_without_password"] = False
-    info["sudo_steps"] = sudo_steps() if info["sudo_without_password"] is False else {}
+    info["sudo_steps"] = sudo_steps_cached() if info["sudo_without_password"] is False else {}
     return info
 
 
@@ -804,6 +851,9 @@ class Run:
             cwd=ROOT, env=_base_env(), start_new_session=True,
         )
         threading.Thread(target=self._pump, daemon=True).start()
+        if self.stopped:
+            # Stop arrived after the run was published but before the process existed.
+            self._signal(signal.SIGTERM)
 
     def _append(self, line):
         with self.cond:
@@ -827,6 +877,7 @@ class Run:
         self.proc.stdout.close()
         if self.workdir:
             shutil.rmtree(self.workdir, ignore_errors=True)
+        sudo_steps_forget()
         with self.cond:
             self.code = code
             self.status = "stopped" if self.stopped else ("succeeded" if code == 0 else "failed")
@@ -860,11 +911,14 @@ class Run:
             self._signal(getattr(signal, "SIGKILL", signal.SIGTERM))
 
     def _signal(self, sig):
+        proc = self.proc
+        if proc is None:
+            return
         try:
             if hasattr(os, "killpg"):
-                os.killpg(self.proc.pid, sig)
+                os.killpg(proc.pid, sig)
             else:
-                self.proc.send_signal(sig)
+                proc.send_signal(sig)
         except (OSError, ProcessLookupError):
             pass
 
@@ -902,14 +956,17 @@ class AppState:
         return hmac.compare_digest(candidate.encode(), self.session.encode())
 
     def last_deployment(self):
-        """The result of the latest install or inference run, unless an uninstall removed it since."""
+        """The result of the latest install or inference run, if it succeeded and no uninstall removed it since.
+
+        A failed or stopped setup may be half done, so a status check is not tied to it or to an older install.
+        """
         for run in reversed(list(self.runs.values())):
             if run.status == "running":
                 continue
             if run.action == "uninstall" and run.status == "succeeded":
                 return None
             if run.action in ("install", "inference"):
-                return run.summary().get("result")
+                return run.summary().get("result") if run.status == "succeeded" else None
         return None
 
     def new_dir(self):
@@ -979,6 +1036,8 @@ def preview(app, payload):
     effective = effective_values(base, host)
     result = {
         "errors": errors, "host_errors": host_errors, "warnings": warnings,
+        # Blocks an install and an export, not a status check or an uninstall.
+        "install_error": "" if errors or host_errors else (install_issue(base, host) or ""),
         "base_text": "", "host_text": "", "effective": "", "loader_ok": None,
         "required": required_rules(effective),
         "missing": missing_required(effective),
@@ -1020,6 +1079,9 @@ def build_export(payload):
     if errors:
         raise ProfileError("fix the base profile first: " + "; ".join("%s: %s" % kv for kv in errors.items()))
     require_filled(base, "base profile")
+    message = install_issue(base, None)
+    if message:
+        raise ProfileError("base profile: " + message)
     buffer = io.BytesIO()
     commands = []
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -1034,6 +1096,9 @@ def build_export(payload):
             if host_errors:
                 raise ProfileError("host %s: %s" % (name, "; ".join("%s: %s" % kv for kv in host_errors.items())))
             require_filled(effective_values(base, values), "host %s" % name)
+            message = install_issue(base, values)
+            if message:
+                raise ProfileError("host %s: %s" % (name, message))
             archive.writestr(
                 "hosts/%s.profile" % name,
                 build_profile(values, "Per-host overrides for " + name + "; an empty value removes a setting", override=True),
@@ -1066,6 +1131,10 @@ def build_run(app, payload):
         raise ProfileError("options must be an object")
     if action in ("install", "inference"):
         require_filled(effective_values(base, host), "cannot %s" % action)
+    if action == "install":
+        message = install_issue(base, host)
+        if message:
+            raise ProfileError("cannot install: " + message)
     if action == "uninstall" and options.get("confirm") != "uninstall":
         raise ProfileError("type 'uninstall' to confirm")
     directory = app.new_dir()
@@ -1086,7 +1155,8 @@ def build_run(app, payload):
         if options.get("keep_agent_data") and openshell:
             raise ProfileError("--keep-agent-data cannot keep an OpenShell sandbox's data; back it up first")
         argv = ["bash", UNINSTALL_SCRIPT] + config_args(paths) + ["--yes"]
-        argv.append("--keep-models" if options.get("keep_models") else "--delete-models")
+        # Models are kept unless the caller explicitly turns that off.
+        argv.append("--delete-models" if options.get("keep_models") is False else "--keep-models")
         if options.get("keep_agent_data"):
             argv.append("--keep-agent-data")
         if options.get("sandbox_only"):
@@ -1208,7 +1278,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if url.path == "/api/preflight":
             return self._json(preflight())
         if url.path == "/api/deployment":
-            return self._json(deployment_state(query.get("state_dirname", [""])[0], query.get("shim_dir", [""])[0]))
+            return self._json(deployment_state(query.get("state_dirname", [""])[0]))
         if url.path == "/api/runs/current":
             return self._json(self.app.current.summary() if self.app.current else None)
         match = re.fullmatch(r"/api/runs/(\d+)/events", url.path)

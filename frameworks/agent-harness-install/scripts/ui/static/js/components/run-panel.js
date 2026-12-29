@@ -102,6 +102,7 @@ const RunPanel = (function () {
       handlers.onChange();
     });
     $('opt-confirm').addEventListener('input', () => handlers.onChange());
+    $('opt-keep-models').addEventListener('change', () => handlers.onChange());
     $('run-start').addEventListener('click', startRun);
     $('run-stop').addEventListener('click', stopRun);
   }

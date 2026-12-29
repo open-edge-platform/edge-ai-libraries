@@ -23,7 +23,7 @@ const Preflight = (function () {
     const parts = [];
     if (deployment.host_agents.length) parts.push(`${deployment.host_agents.map(label).join(', ')} on host`);
     if (deployment.openshell_agents.length) parts.push(`${deployment.openshell_agents.map(label).join(', ')} in OpenShell`);
-    if (parts.length) return chip(`installed: ${parts.join(' + ')}`, 'good', 'Read from the installer state and the agent commands on this machine.');
+    if (parts.length) return chip(`installed: ${parts.join(' + ')}`, 'good', 'Read from the installer state on this machine.');
     if (deployment.inference) return chip('installed: inference only', 'good', 'The model server is set up but no agent is installed.');
     return chip('no agent harness installed', '', 'This machine has no agent harness or inference deployment from this installer.');
   }
@@ -93,7 +93,7 @@ const Preflight = (function () {
   async function refreshDeployment() {
     if (!state.preflight) return;
     const seq = ++state.deploymentSeq;
-    const deployment = await ApiService.deployment(state.base.HARNESS_STATE_DIRNAME, state.base.HARNESS_SHIM_DIR);
+    const deployment = await ApiService.deployment(state.base.HARNESS_STATE_DIRNAME);
     if (seq !== state.deploymentSeq) return;
     state.preflight.deployment = deployment;
     render();

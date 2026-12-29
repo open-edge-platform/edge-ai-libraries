@@ -408,7 +408,21 @@ install_selected_agent() {
   verify_agent_cli "$(agent_cli_bin "$agent")" \
     || error "$(agent_display_name "$agent") did not verify as runnable after install."
   atomic_write_file "$(ensure_state_dir)/installed-agent" "$agent"
+  record_host_agent "$agent"
   ok "$(agent_display_name "$agent") installed"
+}
+
+# record_host_agent agent -- adds the agent to <state>/host-agents, one name per line. installed-agent holds only the
+# latest host install; this list is what the deployment UI reads to show every agent this installer put on the host,
+# since a CLI of the same name on PATH could be an unrelated program. A full uninstall removes the state directory.
+record_host_agent() {
+  local file agents
+  file="$(ensure_state_dir)/host-agents"
+  agents="$(cat "$file" 2>/dev/null || true)"
+  if grep -qxF -- "$1" <<<"$agents"; then
+    return 0
+  fi
+  atomic_write_file "$file" "${agents:+${agents}$'\n'}$1"
 }
 
 # remove_agent_package agent — undoes install_selected_agent's actual package

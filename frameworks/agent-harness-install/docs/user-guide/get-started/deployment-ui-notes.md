@@ -70,7 +70,17 @@ do is also possible with the script and a text editor.
   profile sets an advanced value or when a validation error is inside it.
 - **Mistakes are caught early.** Cross-field rules, such as an observability
   endpoint needing the Jaeger backend, are checked in the UI and again by the
-  installer, before anything is installed.
+  installer, before anything is installed. Such a rule blocks an install and
+  an export only; Status and Uninstall still work for a deployment whose
+  settings are inconsistent.
+- **What is shown as installed is what the installer recorded.** The
+  deployment chip reads the installer's state directory: every host agent the
+  installer installed (`host-agents`), and each OpenShell sandbox whose
+  provider and profile records exist and whose creation finished (a
+  `sandbox-pending` marker is present only while a create is running or after
+  it failed). A command of the same name on `PATH` does not count. Uninstall
+  from the UI keeps downloaded models unless "Keep downloaded models" is
+  cleared, which is safer than the command line default of deleting them.
 - **A finished run says what happened.** When a run ends, the Run section
   shows a result card: succeeded, failed or stopped, the first `[ERROR]` line
   of a failed run, and, after an install, the agent, the isolation, the model,
@@ -108,9 +118,11 @@ opens a browser chat UI for the installed agent.
 
 ## Keeping it consistent
 
-- The list of profile keys lives in `scripts/lib/config.sh`. The UI's field
-  schema in `scripts/ui/server.py` must match it; `test/ui-test.py` fails
-  when they differ.
+- The list of profile keys lives in `scripts/lib/config-keys`, one key per
+  line (a trailing `flag` marks a switch that accepts only `1`). The shell
+  loader and the UI server both read that file. The UI's field schema in
+  `scripts/ui/server.py` must list the same keys: the server refuses to start
+  when they differ, and `test/ui-test.py` fails too.
 - Rules that exist in both the shell and the UI (observability combinations)
   are tested on both sides.
 - Example profiles live in `examples/profiles` and are loaded by the runtime

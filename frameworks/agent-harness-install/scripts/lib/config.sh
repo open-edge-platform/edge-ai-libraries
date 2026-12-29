@@ -15,32 +15,36 @@
 # Precedence: command-line flag > environment > later --config file >
 # earlier --config file > built-in default.
 
-# Settings a profile may carry. Secrets, installer-source overrides and every
+# The settings a profile may carry live in config-keys, next to this file (one
+# KEY per line, "KEY flag" for a setting that may only say 1), so the profile UI
+# reads the same list. Secrets, installer-source overrides and every
 # *_ALLOW_UNVERIFIED_* switch are deliberately absent and stay environment-only.
-_HARNESS_CONFIG_KEYS=" \
-HARNESS_AGENT HARNESS_RUNTIME HARNESS_OPENSHELL_GATEWAY \
-NON_INTERACTIVE SKIP_GPU_CHECK SKIP_BASE SKIP_DOCKER SKIP_NODEJS SKIP_PYTHON \
-HARNESS_HF_MODEL HARNESS_LLM_MODEL HARNESS_MODEL_HUB HARNESS_MODEL_TYPE \
-HARNESS_MODEL_PRECISION HARNESS_MODEL_DEVICE HARNESS_MODEL_CONFIG_JSON \
-HARNESS_MODEL_DOWNLOAD_REVISION HARNESS_HF_MODEL_REVISION HARNESS_MODEL_PLUGINS \
-HARNESS_OVMS_EXPORTER \
-HARNESS_LLM_PROVIDER HARNESS_LLM_ROUTER_ENDPOINT HARNESS_OVMS_IMAGE \
-HARNESS_OVMS_EXPORT_IMAGE HARNESS_OVMS_REST_PORT HARNESS_OVMS_CONTAINER \
-HARNESS_OVMS_EXTRA_ARGS HARNESS_MODELS_DIR HARNESS_BACKEND_NETWORK \
-HARNESS_IR_IMAGE HARNESS_IR_CONTAINER HARNESS_IR_PORT HARNESS_IR_WORKSPACE_DIR \
-HARNESS_IR_PROVIDER_TYPE HARNESS_IR_ROUTING_POLICY \
-HARNESS_ADVERTISED_HOST HARNESS_BIND_HOST \
-HARNESS_STATE_DIRNAME HARNESS_SHIM_DIR \
-HARNESS_JAEGER_IMAGE HARNESS_JAEGER_CONTAINER HARNESS_JAEGER_UI_PORT \
-HARNESS_JAEGER_OTLP_PORT HARNESS_OTLP_RECEIVER_PORT \
-HARNESS_IR_TELEMETRY_MAX_BYTES HARNESS_IR_TELEMETRY_FILE_MODE \
-HARNESS_OBS_ENABLE HARNESS_OBS_TARGET HARNESS_OBS_BACKEND HARNESS_OBS_ENDPOINT HARNESS_OBS_CONTENT \
-MIN_NODE_VERSION HARNESS_NODE_VERSION \
-HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy "
+# Both lists are space-delimited with a space at each end, to match " KEY ".
+_HARNESS_CONFIG_KEYS=" "
+_HARNESS_CONFIG_FLAG_KEYS=" "
 
-# Their consumers test for "1" or for any non-empty value, so SKIP_DOCKER=0
-# would silently mean "skip"; a profile may only say 1.
-_HARNESS_CONFIG_FLAG_KEYS=" NON_INTERACTIVE SKIP_GPU_CHECK SKIP_BASE SKIP_DOCKER SKIP_NODEJS SKIP_PYTHON HARNESS_OBS_ENABLE "
+# _harness_config_load_keys -- fills the two lists from config-keys.
+_harness_config_load_keys() {
+  local file="${BASH_SOURCE[0]}" line key flag
+  [[ "$file" == */* ]] || file="./${file}"
+  file="${file%/*}/config-keys"
+  [[ -r "$file" ]] || error "Missing ${file}, the list of profile settings."
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
+      continue
+    fi
+    flag=""
+    read -r key flag <<<"$line"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && ( -z "$flag" || "$flag" == flag ) ]] \
+      || error "${file}: expected KEY or 'KEY flag', got: ${line}"
+    _HARNESS_CONFIG_KEYS+="${key} "
+    if [[ "$flag" == flag ]]; then
+      _HARNESS_CONFIG_FLAG_KEYS+="${key} "
+    fi
+  done <"$file"
+}
+_harness_config_load_keys
 
 declare -gA _HARNESS_CONFIG_VALUES=()
 declare -gA _HARNESS_CONFIG_SOURCES=()

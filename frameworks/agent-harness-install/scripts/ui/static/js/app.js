@@ -14,11 +14,14 @@
 
   function syncActions() {
     const blocked = AppState.needsModel() && state.missing.length > 0;
+    // The observability setup only has to be consistent for an install and for an export.
+    const installBlocked = AppState.needsModel() && !!state.installError;
     const running = RunPanel.isRunning();
     const unconfirmed = $('run-action').value === 'uninstall' && $('opt-confirm').value.trim() !== 'uninstall';
-    $('run-start').disabled = running || blocked || unconfirmed || state.profileInvalid;
-    $('run-blocked').textContent = blocked ? `Fill in the required settings (*) first: ${labels(state.missing)}.` : '';
-    $('export-zip').disabled = running || state.profileInvalid || state.missing.length > 0;
+    $('run-start').disabled = running || blocked || installBlocked || unconfirmed || state.profileInvalid;
+    $('run-blocked').textContent = blocked ? `Fill in the required settings (*) first: ${labels(state.missing)}.`
+      : (installBlocked ? `An install is not possible with these settings: ${state.installError}` : '');
+    $('export-zip').disabled = running || state.profileInvalid || state.missing.length > 0 || !!state.installError;
     for (const control of document.querySelectorAll('#form input, #form select, #import input, #import-toggle')) {
       control.disabled = running;
     }
@@ -26,9 +29,9 @@
     $('opt-sandbox-only').disabled = !openshell;
     $('opt-keep-data').disabled = openshell;
     $('uninstall-models').textContent = state.modelsDir
-      ? `Downloaded models in ${state.modelsDir} are deleted unless you keep them.` : '';
+      ? `Downloaded models in ${state.modelsDir} are ${$('opt-keep-models').checked ? 'kept' : 'deleted'}.` : '';
     $('export-error').textContent = state.missing.length > 0
-      ? `Fill in the required settings (*) first: ${labels(state.missing)}.` : '';
+      ? `Fill in the required settings (*) first: ${labels(state.missing)}.` : (state.installError || '');
     if (state.preflight) Preflight.render();
   }
 
@@ -54,7 +57,7 @@
     const reason = (data.effective || '').split('\n').find((line) => line.trim());
     $('preview-status').textContent = bad
       ? `Fix the highlighted fields. ${general.join(' ')}`
-      : (data.loader_ok ? ''
+      : (data.loader_ok ? (data.install_error || '')
         : data.loader_ok === null
           ? `Could not check these settings, because the installer check did not run.${reason ? ` ${reason.trim()}` : ''}`
           : `The installer rejected these settings.${reason ? ` ${reason.trim()}` : ''}`);
@@ -62,6 +65,7 @@
     $('preview-base').textContent = data.base_text;
     $('preview-settings').hidden = !data.base_text;
     state.profileInvalid = bad;
+    state.installError = data.install_error || '';
     state.missing = data.missing;
     state.modelsDir = data.models_dir;
     ConfigForm.applyRequired(data);
@@ -106,7 +110,7 @@
     ConfigForm.init({
       onEdit: (key) => {
         schedulePreview();
-        if (key === 'HARNESS_STATE_DIRNAME' || key === 'HARNESS_SHIM_DIR') Preflight.refreshDeployment().catch(() => {});
+        if (key === 'HARNESS_STATE_DIRNAME') Preflight.refreshDeployment().catch(() => {});
       },
     });
     ProfileImport.init({ onLoaded: () => { ConfigForm.build(); schedulePreview(); } });

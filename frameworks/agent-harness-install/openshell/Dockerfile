@@ -16,11 +16,17 @@ RUN apt-get update \
 # Host-trusted CAs (base64 PEM, from /usr/local/share/ca-certificates on the build host), so downloads verify behind a
 # TLS-inspecting proxy. Empty (the default, and for a manual build) leaves the image trust store unchanged.
 ARG HARNESS_HOST_CA_B64=
+# Each step must succeed: a corrupt or empty value fails the build instead of silently leaving the trust store unchanged.
 RUN if [ -n "$HARNESS_HOST_CA_B64" ]; then \
-        printf '%s' "$HARNESS_HOST_CA_B64" | base64 -d \
-        | awk '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > (sprintf("/usr/local/share/ca-certificates/harness-host-%02d.crt", n)) }' \
-        && update-ca-certificates; \
+        set -e; \
+        printf '%s' "$HARNESS_HOST_CA_B64" | base64 -d > /tmp/harness-host-ca.pem; \
+        awk '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > (sprintf("/usr/local/share/ca-certificates/harness-host-%02d.crt", n)) }' /tmp/harness-host-ca.pem; \
+        rm -f /tmp/harness-host-ca.pem; \
+        ls /usr/local/share/ca-certificates/harness-host-*.crt >/dev/null; \
+        update-ca-certificates; \
     fi
+# The value is only needed above; an empty ENV stops later RUN steps from seeing the build argument.
+ENV HARNESS_HOST_CA_B64=
 COPY scripts/lib/colors.sh scripts/lib/verify.sh scripts/lib/state.sh scripts/lib/sudo.sh scripts/lib/shim.sh scripts/lib/nodejs.sh scripts/lib/agents.sh /opt/harness/lib/
 USER node
 ENV NPM_CONFIG_PREFIX=/home/node/.local

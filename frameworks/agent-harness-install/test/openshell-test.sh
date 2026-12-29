@@ -624,6 +624,27 @@ removed_sandbox_allows_ir_port_change() {
   HARNESS_IR_PORT=8011
   openshell_validate_recorded_ir_port
 }
+removal_clears_sandbox_pending_marker() {
+  mock_lifecycle
+  atomic_write_file "$(openshell_profile_dir)/sandbox-pending" "$OPENSHELL_NAME"
+  remove_openshell_agent
+  [[ ! -e "$(openshell_profile_dir)/sandbox-pending" ]]
+}
+# The marker marks the window in which a sandbox may be missing, which the deployment UI reads as "not installed".
+sandbox_pending_marker_brackets_creation() {
+  local file="$SCRIPT_DIR/scripts/lib/openshell.sh" write create line
+  local -a clears=()
+  write="$(grep -n 'atomic_write_file "\$dir/sandbox-pending"' "$file" | cut -d: -f1)"
+  create="$(grep -n '^  openshell sandbox create ' "$file" | cut -d: -f1)"
+  [[ "$write" =~ ^[0-9]+$ && "$create" =~ ^[0-9]+$ ]]
+  (( write < create ))
+  while IFS= read -r line; do
+    clears+=("$line")
+  done < <(grep -n 'rm -f -- "\$dir/sandbox-pending"' "$file" | cut -d: -f1)
+  # Cleared when a retry finds the owned sandbox, right after the create succeeded, and on removal.
+  (( ${#clears[@]} == 3 ))
+  (( clears[0] < write && clears[1] > create && clears[1] - create < 15 && clears[2] > clears[1] ))
+}
 removal_unowned() {
   mock_lifecycle
   MOCK_OWNER=someone-else
@@ -776,6 +797,8 @@ run_case 'malformed model JSON rejected' model_response 200 '{' fail
 run_case 'owned removal deletes in order and archives state' removal_success
 run_case 'removed sandbox does not block inference-router port changes' removed_sandbox_allows_ir_port_change
 run_case 'unowned removal performs no deletion' removal_unowned
+run_case 'removal clears the sandbox-pending marker' removal_clears_sandbox_pending_marker
+run_case 'a failed sandbox creation stays marked pending until it succeeds' sandbox_pending_marker_brackets_creation
 run_case 'pending removal retains ownership and provider' removal_pending
 run_case 'orphaned provider profile is removed when the provider is absent' removal_deletes_orphaned_profile
 run_case 'profile deletion failure retains ownership record for retry' removal_profile_failure_retains_identity_for_retry
@@ -797,6 +820,9 @@ run_case 'sandbox image build trusts the host local CAs, de-duplicated and PEM-o
 run_case 'sandbox image build wiring passes host CAs and keeps manual builds unchanged' bash -c '
   grep -Fq "ARG HARNESS_HOST_CA_B64=" "$1/openshell/Dockerfile"
   grep -Fq "update-ca-certificates" "$1/openshell/Dockerfile"
+  # A failing step fails the build, and the build argument is not visible to later RUN steps.
+  grep -Fq "set -e; \\" "$1/openshell/Dockerfile"
+  grep -Fq "ENV HARNESS_HOST_CA_B64=" "$1/openshell/Dockerfile"
   grep -Fq "HARNESS_HOST_CA_B64=" "$1/scripts/lib/openshell.sh"
 ' _ "$SCRIPT_DIR"
 run_case 'Dcode provider policy allows its pinned Python and avoids nested interpreter' bash -c '
