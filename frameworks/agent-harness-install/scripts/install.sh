@@ -101,7 +101,7 @@ usage() {
     --model-revision <rev>             Branch, tag or commit (model-download and hf-snapshot exporters)
     --model-type <type>                Model type, e.g. llm (model-download exporter; hls needs 3d-pose|rppg|ai-ecg)
     --model-precision <int4|int8|fp16|fp32>  Weight precision (default: int8; model-download, docker-pull and export-model-py exporters)
-    --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: GPU)
+    --model-device <CPU|GPU|NPU|HETERO:…>    Conversion target device (model-download exporter; default: GPU when an Intel GPU is found, else CPU)
     --help, -h                        Show this help message and exit
 
   Observability options (./install.sh observability ...):

@@ -24,10 +24,10 @@ token in the terminal before you start the Web UI. The installer that a run
 starts inherits the environment. Environment variables still override profile
 values, as with `--config`.
 
-> **Warning:** A run needs passwordless `sudo`. When `sudo` asks for a
-> password, the page shows a command that adds the rule
-> `<user> ALL=(ALL) NOPASSWD:ALL` in `/etc/sudoers.d/ahi-ui`. The rule lets your
-> user run every command with `sudo` without a password until you remove it.
+> **Note:** A run cannot type a `sudo` password. When a run needs `sudo` and
+> your account needs a password for it, the page shows the command
+> `bash startup.sh`. Run it once in your terminal to install the prerequisites.
+> The Web UI never changes your `sudo` configuration.
 
 1. Optional: export the token.
 
@@ -51,9 +51,8 @@ values, as with `--config`.
 4. In the page, build a profile and preview the settings that the installer
    would apply.
 5. Run install, status, or uninstall on this machine.
-6. If the page shows a `sudo` command, run it in your terminal. A run cannot
-   type a password, and it does not share the `sudo -v` ticket of your
-   terminal.
+6. If the page shows the `bash startup.sh` command, run it in the installer
+   directory in your terminal. Then reload the page.
 7. To use the profile on other hosts, export the files as a zip.
 
 The Web UI writes private profile files and starts the installer with
@@ -64,16 +63,9 @@ Stop ends the process group of the run.
 
 When a run ends, a result card shows if the run succeeded, failed, or stopped.
 After an install, the card lists the Inference Router and model server
-addresses and the command that opens the agent in a terminal. Click "Check
-status" to run the status check.
-
-## Clean Up
-
-When you are done, remove the `sudo` rule:
-
-```bash
-sudo rm /etc/sudoers.d/ahi-ui
-```
+addresses. It also lists the Jaeger UI address when a managed Jaeger runs. To check the deployment, select **Status**
+and run it. The result of a status check for the same deployment joins the
+install card.
 
 ## Next Steps
 

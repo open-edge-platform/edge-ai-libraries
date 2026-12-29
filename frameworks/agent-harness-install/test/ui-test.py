@@ -431,6 +431,11 @@ class RunResultTests(unittest.TestCase):
         self.assertTrue(server.deployment_matches(previous, mine))
         self.assertFalse(server.deployment_matches(previous, {**mine, "HARNESS_HF_MODEL": "org/other"}))
         self.assertFalse(server.deployment_matches(previous, {**mine, "HARNESS_RUNTIME": "openshell"}))
+        # Another state directory, port, container or gateway is another deployment, even for the same agent and model.
+        for key, value in (("HARNESS_STATE_DIRNAME", ".other"), ("HARNESS_IR_PORT", "9010"), ("HARNESS_OVMS_REST_PORT", "9000"),
+                           ("HARNESS_OVMS_CONTAINER", "other-ovms"), ("HARNESS_IR_CONTAINER", "other-ir"),
+                           ("HARNESS_BACKEND_NETWORK", "other-net"), ("HARNESS_OPENSHELL_GATEWAY", "other")):
+            self.assertFalse(server.deployment_matches(previous, {**mine, key: value}), key)
         status = server.Run("9", "status", [], values=mine)
         status.status = "succeeded"
         self.assertNotIn("deployment", status.summary()["result"])
@@ -650,6 +655,41 @@ class ProfileTests(unittest.TestCase):
             if bad:
                 self.assertIn("HARNESS_STATE_DIRNAME", server.validate_values({"HARNESS_STATE_DIRNAME": bad})[0], bad)
         self.assertIn("HARNESS_OVMS_CONTAINER", server.validate_values({"HARNESS_OVMS_CONTAINER": ".x"})[0])
+
+    def test_downloader_values_cannot_carry_code(self):
+        # get_model.sh pastes these into a Python script, so only plain tokens may pass.
+        bad = {
+            "HARNESS_MODEL_TYPE": ('llm";print(1);#', "LLM", "-x", "a b"),
+            "HARNESS_MODEL_DEVICE": ('GPU";import os;#', "gpu", "HETERO:", "HETERO:GPU,", "CPU,GPU", "GPU x"),
+            "HARNESS_MODEL_DOWNLOAD_REVISION": ('main";x=1;#', "a/../b", "..", "-rev", "a b", "a'b"),
+            "HARNESS_HF_MODEL_REVISION": ('main";x=1;#', "a..b"),
+            "HARNESS_MODEL_CONFIG_JSON": ("{\"a\":\"x'''+__import__('os')+'''\"}", "[]", "{bad"),
+        }
+        for key, values in bad.items():
+            for value in values:
+                self.assertIn(key, server.validate_values({key: value})[0], (key, value))
+        good = {
+            "HARNESS_MODEL_TYPE": ("llm", "text-to-image"),
+            "HARNESS_MODEL_DEVICE": ("CPU", "GPU", "GPU.1", "NPU", "HETERO:GPU,CPU", "AUTO:GPU,CPU"),
+            "HARNESS_MODEL_DOWNLOAD_REVISION": ("main", "v1.2.3", "refs/pr/3", "0123abcd"),
+            "HARNESS_MODEL_CONFIG_JSON": ('{"url":"https://example.invalid/{name}.tar"}',),
+        }
+        for key, values in good.items():
+            for value in values:
+                self.assertNotIn(key, server.validate_values({key: value})[0], (key, value))
+
+    def test_the_conversion_device_is_automatic_and_hub_settings_follow_the_exporter(self):
+        device = server.FIELD_BY_KEY["HARNESS_MODEL_DEVICE"]
+        self.assertTrue(device["auto"])
+        self.assertEqual(device["default"], "")
+        self.assertEqual(server.FIELD_BY_KEY["HARNESS_MODEL_CONFIG_JSON"]["show_if"], server.FIELD_BY_KEY["HARNESS_MODEL_TYPE"]["show_if"])
+
+    def test_the_observability_endpoint_must_be_a_plain_url_with_a_valid_port(self):
+        key = "HARNESS_OBS_ENDPOINT"
+        for bad in ("http://h:4318/v1/traces?x=1", "http://h:0/", "http://h:65536/", "http://u:p@h:1/", "ftp://h/", "http://h/a b"):
+            self.assertIn(key, server.validate_values({key: bad})[0], bad)
+        for good in ("http://h:4318/v1/traces", "https://collector.example.com", "http://[::1]:4318/v1/traces"):
+            self.assertNotIn(key, server.validate_values({key: good})[0], good)
 
 
 @unittest.skipUnless(HAVE_BASH, "bash is required")
@@ -1046,6 +1086,11 @@ class RunTests(ServerTestCase):
         if os.name != "nt":
             self.assertIn("600", lines)
         self.assertFalse(os.path.exists(os.path.join(self.app.tmpdir, "job-1")))
+
+    def test_a_rejected_run_leaves_no_job_directory(self):
+        with self.assertRaises(server.ProfileError):
+            server.build_run(self.app, {"action": "uninstall", "base": {}, "options": {"confirm": "uninstall", "harness": "bogus"}})
+        self.assertEqual([name for name in os.listdir(self.app.tmpdir) if name.startswith("job-")], [])
 
     def test_current_run_can_be_found_again(self):
         self.assertEqual(self.client.json("GET", "/api/runs/current"), (200, None))

@@ -431,7 +431,11 @@ config_rejects_file() {
       chmod 666 "$file"
       # Filesystems that ignore chmod (e.g. NTFS under Git Bash) cannot exercise this.
       [[ "$(stat -c %a "$file")" == 666 ]] || return 0
-      pattern='world-writable' ;;
+      pattern='writable by its group or by others' ;;
+    group-writable)
+      chmod 664 "$file"
+      [[ "$(stat -c %a "$file")" == 664 ]] || return 0
+      pattern='writable by its group or by others' ;;
   esac
   expect_failure "$pattern" harness_config_apply --config "$file"
 }
@@ -492,6 +496,44 @@ config_model_option_warning() {
   else
     ! grep -Fq 'is ignored by' <<<"$out"
   fi
+}
+
+# Values that reach get_model.sh's Python heredoc must be plain tokens.
+config_model_value_rejected() {
+  local line="$1" out
+  fixture
+  config_write p.profile HARNESS_HF_MODEL=org/m "$line"
+  if out="$(config_fresh_libraries "$HOME/p.profile" 'apply_model_source_defaults')"; then
+    return 1
+  fi
+  grep -Fq 'Invalid model option' <<<"$out"
+}
+
+# A profile value cannot hold a single quote, so this reaches the check through the environment.
+config_model_config_rejected() {
+  local out
+  fixture
+  config_write p.profile HARNESS_HF_MODEL=org/m
+  if out="$(config_fresh_libraries "$HOME/p.profile" 'HARNESS_MODEL_CONFIG_JSON=$(printf "{\"a\":\"x\\x27\"}"); apply_model_source_defaults')"; then
+    return 1
+  fi
+  grep -Fq 'Invalid model option' <<<"$out"
+}
+
+config_model_value_accepted() {
+  fixture
+  config_write p.profile HARNESS_HF_MODEL=org/m "$@"
+  config_fresh_libraries "$HOME/p.profile" 'apply_model_source_defaults' >/dev/null
+}
+
+# The conversion device is the explicit setting, else GPU only when an Intel render node exists.
+config_conversion_device() {
+  local setting="$1" gpu="$2" expected="$3" out snippet
+  fixture
+  config_write p.profile HARNESS_HF_MODEL=org/m "$setting"
+  snippet="intel_gpu_docker_device_args() { printf '%s' '${gpu}'; }; model_conversion_device"
+  out="$(config_fresh_libraries "$HOME/p.profile" "$snippet")"
+  [[ "$out" == "$expected" ]]
 }
 
 config_entrypoint() {
@@ -653,7 +695,7 @@ run_case 'profiles reject command substitution' config_rejects 'are not allowed'
 run_case 'profiles reject credentials embedded in a URL' config_rejects 'embeds credentials' 'HARNESS_LLM_ROUTER_ENDPOINT=http://user:pw@host/v1'
 run_case 'profile switches accept only 1' config_rejects 'must be 1' SKIP_DOCKER=0
 run_case 'profiles reject an unquoted value with spaces' config_rejects 'quote a value' 'HARNESS_OVMS_EXTRA_ARGS=--log_level DEBUG'
-for kind in missing symlink writable; do
+for kind in missing symlink writable group-writable; do
   run_case "profiles reject a $kind file" config_rejects_file "$kind"
 done
 run_case '--print-config lists settings and sources without exporting them' config_print
@@ -661,6 +703,14 @@ run_case '--help is not blocked by a bad --config' config_help_skips_load
 run_case 'libraries read profile values and WAS_SET flags at source time' config_libraries_see_profile
 run_case 'a profile model option an exporter ignores produces the usual warning' config_model_option_warning HARNESS_MODEL_DEVICE=GPU
 run_case 'a profile model option the exporter honors produces no warning' config_model_option_warning HARNESS_MODEL_PRECISION=int4
+run_case 'a model type with a quote and a statement is rejected' config_model_value_rejected 'HARNESS_MODEL_TYPE='"'"'llm";print(123);#'"'"
+run_case 'a model device with a quote is rejected' config_model_value_rejected 'HARNESS_MODEL_DEVICE='"'"'GPU";import os;#'"'"
+run_case 'a model revision with a quote is rejected' config_model_value_rejected 'HARNESS_MODEL_DOWNLOAD_REVISION='"'"'main";x=1;#'"'"
+run_case 'a model config with a single quote is rejected' config_model_config_rejected
+run_case 'plain model type, device list and revision are accepted' config_model_value_accepted HARNESS_MODEL_TYPE=llm 'HARNESS_MODEL_DEVICE=HETERO:GPU,CPU' HARNESS_MODEL_DOWNLOAD_REVISION=refs/pr/1
+run_case 'the conversion device is CPU when no Intel GPU is present' config_conversion_device HARNESS_MODEL_PRECISION=int8 '' CPU
+run_case 'the conversion device is GPU when an Intel render node exists' config_conversion_device HARNESS_MODEL_PRECISION=int8 ' --device=/dev/dri/renderD128' GPU
+run_case 'an explicit conversion device wins over detection' config_conversion_device HARNESS_MODEL_DEVICE=NPU '' NPU
 run_case 'install.sh applies a profile before validation' config_entrypoint profile
 run_case 'an install.sh flag overrides the profile' config_entrypoint flag
 run_case 'uninstall.sh reads the same profile' config_uninstall_print

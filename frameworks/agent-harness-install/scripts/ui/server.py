@@ -82,6 +82,12 @@ HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$")
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$")
 VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+){0,2}$")
 URL_RE = re.compile(r"^https?://[^\s/@]+(/\S*)?$")
+# Mirror the downloader checks in openvino.sh (validate_model_download_values) and metrics.sh (METRICS_ENDPOINT_RE).
+OBS_ENDPOINT_RE = re.compile(r"^https?://([A-Za-z0-9._-]+|\[[0-9A-Fa-f:]+\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?$")
+MODEL_TYPE_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+MODEL_REVISION_RE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/-]*$")
+_DEVICE = r"(?:CPU|GPU(?:\.[0-9]+)?|NPU)"
+MODEL_DEVICE_RE = re.compile(r"^(?:%s|(?:HETERO|AUTO|MULTI):%s(?:,%s)*)$" % (_DEVICE, _DEVICE, _DEVICE))
 PROXY_RE = re.compile(r"^(https?|socks5h?)://[^\s/@]+/?$")
 NOTICES = (
     (
@@ -166,16 +172,17 @@ _f("HARNESS_MODEL_HUB", "select", "model", "Model hub",
    "openvino = Hugging Face plus conversion. Any other hub uses the Model Download exporter.", "openvino",
    ["openvino", "huggingface", "ollama", "remote-url", "ultralytics", "geti", "pipeline-zoo-models", "omz", "hls"])
 _f("HARNESS_MODEL_PRECISION", "select", "model", "Precision", "Weight precision.", "int8", ["int4", "int8", "fp16", "fp32"])
-_f("HARNESS_MODEL_DEVICE", "token", "model", "Conversion device",
-   "Only used by the model-download exporter: CPU, GPU, NPU or HETERO:... The docker-pull and hf-snapshot "
-   "exporters use the Intel GPU automatically when one is detected, otherwise CPU.", "GPU", show_if=_MODEL_DOWNLOAD)
-_f("HARNESS_MODEL_TYPE", "token", "model", "Model type", "For example llm (model-download exporter).",
+_f("HARNESS_MODEL_DEVICE", "model-device", "model", "Conversion device",
+   "Only used by the model-download exporter: CPU, GPU, NPU or HETERO:<device>,... Left empty, it is GPU when an "
+   "Intel GPU is found, otherwise CPU.", show_if=_MODEL_DOWNLOAD, auto=True)
+_f("HARNESS_MODEL_TYPE", "model-type", "model", "Model type", "For example llm (model-download exporter).",
    show_if=_MODEL_DOWNLOAD)
 _f("HARNESS_MODEL_CONFIG_JSON", "json", "model", "Hub settings (JSON)",
-   'A JSON object, for example {"url":"https://example.com/{name}.tar"} for remote-url.', show_if=_NOT_OPENVINO_HUB)
-_f("HARNESS_MODEL_DOWNLOAD_REVISION", "token", "model", "Download revision", "Branch, tag or commit (model-download exporter).",
+   'A JSON object without single quotes, for example {"url":"https://example.com/{name}.tar"} for remote-url.',
    show_if=_MODEL_DOWNLOAD)
-_f("HARNESS_HF_MODEL_REVISION", "token", "model", "Hugging Face revision", "Exact revision for the hf-snapshot exporter.",
+_f("HARNESS_MODEL_DOWNLOAD_REVISION", "revision", "model", "Download revision",
+   "Branch, tag or commit (model-download exporter).", show_if=_MODEL_DOWNLOAD)
+_f("HARNESS_HF_MODEL_REVISION", "revision", "model", "Hugging Face revision", "Exact revision for the hf-snapshot exporter.",
    show_if=_any(_is("HARNESS_MODEL_HUB", "openvino"), _is("HARNESS_OVMS_EXPORTER", "hf-snapshot")))
 _f("HARNESS_MODEL_PLUGINS", "text", "model", "Model Download plugins", "Plugins to enable (default: the hub).",
    show_if=_MODEL_DOWNLOAD)
@@ -234,7 +241,7 @@ _f("HARNESS_OBS_TARGET", "select", "observability", "Target",
 _f("HARNESS_OBS_BACKEND", "select", "observability", "Harness backend",
    "sqlite keeps a local store; jaeger uses a managed loopback Jaeger or the endpoint below.", "sqlite",
    ["sqlite", "jaeger"], show_if=_OBS_ON)
-_f("HARNESS_OBS_ENDPOINT", "url", "observability", "Jaeger endpoint",
+_f("HARNESS_OBS_ENDPOINT", "obs-url", "observability", "Jaeger endpoint",
    "OTLP/HTTP traces URL of an existing Jaeger, for example http://host:4318/v1/traces. Needs the jaeger backend.",
    show_if=_OBS_ON)
 _f("HARNESS_OBS_CONTENT", "select", "observability", "Recorded text",
@@ -309,6 +316,14 @@ def _check_kind(field, value):
         return None
     if kind == "url":
         return None if URL_RE.match(value) else "must be an http(s) URL without credentials"
+    if kind == "obs-url":
+        if not OBS_ENDPOINT_RE.match(value):
+            return "must be a plain http(s) URL without credentials or query string"
+        authority = value.split("://", 1)[1].split("/", 1)[0]
+        port = re.search(r":([0-9]+)$", authority)
+        if port and not 1 <= int(port.group(1)) <= 65535:
+            return "the port must be between 1 and 65535"
+        return None
     if kind == "proxy":
         return None if PROXY_RE.match(value) else "must look like http://host:port, without credentials"
     if kind == "name":
@@ -327,7 +342,17 @@ def _check_kind(field, value):
         return None if VERSION_RE.match(value) else "must look like 24 or 24.21.0"
     if kind == "token":
         return None if not re.search(r"\s", value) else "must not contain spaces"
+    if kind == "model-type":
+        return None if MODEL_TYPE_RE.match(value) else "use lowercase letters, digits and '-', for example llm"
+    if kind == "model-device":
+        return None if MODEL_DEVICE_RE.match(value) else "must be CPU, GPU, NPU, GPU.<n> or HETERO/AUTO/MULTI:<device>,..."
+    if kind == "revision":
+        if MODEL_REVISION_RE.match(value):
+            return None
+        return "use letters, digits, '.', '_', '-' and '/' (not '..')"
     if kind == "json":
+        if "'" in value:
+            return "must not contain a single quote"
         try:
             ok = isinstance(json.loads(value), dict)
         except ValueError:
@@ -687,8 +712,8 @@ def deployment_state(form_dirname=None):
         pass
     state["host_agents"] = sorted(recorded)
     for name in sorted(AGENT_NAMES):
-        # profile.json is written before the image build and provider.json before the sandbox is created;
-        # sandbox-pending exists from just before sandbox creation until it succeeds.
+        # profile.json is written before the image build; sandbox-pending is written before provider.json and
+        # stays until the sandbox exists, so a failed create never looks installed.
         folder = os.path.join(root, "openshell", name)
         if (os.path.isfile(os.path.join(folder, "profile.json")) and os.path.isfile(os.path.join(folder, "provider.json"))
                 and not os.path.lexists(os.path.join(folder, "sandbox-pending"))):
@@ -813,17 +838,29 @@ def run_result(action, status, values, lines):
     if action == "install":
         result["agent"] = _setting(values, "HARNESS_AGENT")
         result["runtime"] = _setting(values, "HARNESS_RUNTIME")
+    result["identity"] = deployment_identity(values)
     return result
+
+
+# The settings that decide which deployment a run looks at: the state directory, the containers, the network, the
+# published ports and the OpenShell gateway, besides the agent, the runtime and the model.
+IDENTITY_KEYS = (
+    "HARNESS_AGENT", "HARNESS_RUNTIME", "HARNESS_STATE_DIRNAME", "HARNESS_OVMS_CONTAINER", "HARNESS_BACKEND_NETWORK",
+    "HARNESS_IR_CONTAINER", "HARNESS_OVMS_REST_PORT", "HARNESS_IR_PORT", "HARNESS_OPENSHELL_GATEWAY",
+)
+
+
+def deployment_identity(values):
+    identity = {key: _setting(values, key) for key in IDENTITY_KEYS}
+    identity["model"] = _setting(values, "HARNESS_HF_MODEL") or _setting(values, "HARNESS_LLM_MODEL")
+    return identity
 
 
 def deployment_matches(previous, values):
     """True when a status check with these settings looks at the deployment an earlier install result describes."""
-    now = {
-        "agent": _setting(values, "HARNESS_AGENT"),
-        "runtime": _setting(values, "HARNESS_RUNTIME"),
-        "model": _setting(values, "HARNESS_HF_MODEL") or _setting(values, "HARNESS_LLM_MODEL"),
-    }
-    return all(previous[key] == now[key] for key in now if key in previous)
+    now = deployment_identity(values)
+    before = previous.get("identity") or {}
+    return all(before.get(key) == now[key] for key in now)
 
 
 class Run:
@@ -1113,7 +1150,8 @@ def build_export(payload):
             "install.sh to bash -s -- with the same arguments.\n"
             "Remove a deployment with ./uninstall.sh --config <same files> --yes.\n"
             "Secrets (tokens, API keys) are never stored in profiles; export them in the environment.\n"
-            "Keep profile files owned by you and not world-writable, or the installer refuses them.\n",
+            "Keep profile files owned by you, and run chmod 600 on them after copying (unzip can leave them group-writable);\n"
+            "the installer refuses a profile that its group or others can write.\n",
         )
     return buffer.getvalue()
 
@@ -1138,35 +1176,39 @@ def build_run(app, payload):
     if action == "uninstall" and options.get("confirm") != "uninstall":
         raise ProfileError("type 'uninstall' to confirm")
     directory = app.new_dir()
-    base_text = build_profile(base)
-    host_text = build_profile(host, "Per-host overrides", override=True) if host is not None else None
-    paths = write_profile_files(directory, base_text, host_text)
-    ok, text = loader_effective(paths, ["base", "host"][: len(paths)])
-    if not ok:
+    try:
+        base_text = build_profile(base)
+        host_text = build_profile(host, "Per-host overrides", override=True) if host is not None else None
+        paths = write_profile_files(directory, base_text, host_text)
+        ok, text = loader_effective(paths, ["base", "host"][: len(paths)])
+        if not ok:
+            raise ProfileError(text or "the installer rejected the profile")
+        if action == "uninstall":
+            openshell = (effective_values(base, host).get("HARNESS_RUNTIME") or "host") == "openshell"
+            harness = options.get("harness") or ""
+            if harness not in ("", *FIELD_BY_KEY["HARNESS_AGENT"]["choices"]):
+                raise ProfileError("unknown agent to remove")
+            if options.get("sandbox_only") and not openshell:
+                raise ProfileError("--sandbox-only needs the openshell runtime")
+            if options.get("keep_agent_data") and openshell:
+                raise ProfileError("--keep-agent-data cannot keep an OpenShell sandbox's data; back it up first")
+            argv = ["bash", UNINSTALL_SCRIPT] + config_args(paths) + ["--yes"]
+            # Models are kept unless the caller explicitly turns that off.
+            argv.append("--delete-models" if options.get("keep_models") is False else "--keep-models")
+            if options.get("keep_agent_data"):
+                argv.append("--keep-agent-data")
+            if options.get("sandbox_only"):
+                argv.append("--sandbox-only")
+            if harness:
+                argv += ["--harness", harness]
+        else:
+            argv = ["bash", INSTALL_SCRIPT] + config_args(paths) + ["--non-interactive"]
+            if action != "install":
+                argv.append(action)
+    except BaseException:
+        # A rejected profile must not leave its job directory (and the profile text) behind.
         shutil.rmtree(directory, ignore_errors=True)
-        raise ProfileError(text or "the installer rejected the profile")
-    if action == "uninstall":
-        openshell = (effective_values(base, host).get("HARNESS_RUNTIME") or "host") == "openshell"
-        harness = options.get("harness") or ""
-        if harness not in ("", *FIELD_BY_KEY["HARNESS_AGENT"]["choices"]):
-            raise ProfileError("unknown agent to remove")
-        if options.get("sandbox_only") and not openshell:
-            raise ProfileError("--sandbox-only needs the openshell runtime")
-        if options.get("keep_agent_data") and openshell:
-            raise ProfileError("--keep-agent-data cannot keep an OpenShell sandbox's data; back it up first")
-        argv = ["bash", UNINSTALL_SCRIPT] + config_args(paths) + ["--yes"]
-        # Models are kept unless the caller explicitly turns that off.
-        argv.append("--delete-models" if options.get("keep_models") is False else "--keep-models")
-        if options.get("keep_agent_data"):
-            argv.append("--keep-agent-data")
-        if options.get("sandbox_only"):
-            argv.append("--sandbox-only")
-        if harness:
-            argv += ["--harness", harness]
-    else:
-        argv = ["bash", INSTALL_SCRIPT] + config_args(paths) + ["--non-interactive"]
-        if action != "install":
-            argv.append(action)
+        raise
     return action, argv, directory, effective_values(base, host)
 
 

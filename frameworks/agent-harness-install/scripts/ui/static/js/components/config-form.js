@@ -11,7 +11,7 @@ const ConfigForm = (function () {
   const state = AppState.data;
   let onEdit = () => {};
 
-  // With prefill, the installer default is shown as the value; leaving it unchanged adds nothing to the profile.
+  // With prefill, the installer default is shown as the value; an untouched control adds nothing to the profile.
   function makeControl(field, value, emptyLabel, onChange, prefill) {
     prefill = prefill && !field.auto;
     const shown = value || (prefill ? field.default : '');
@@ -38,7 +38,9 @@ const ConfigForm = (function () {
     const star = el('span', { class: 'req', text: ' *' });
     star.hidden = true;
     const control = makeControl(field, state.base[field.key], field.kind === 'flag' ? 'No' : (field.auto ? '(automatic)' : ''), (value) => {
-      if (value === '' || (!field.auto && value === field.default)) delete state.base[field.key]; else state.base[field.key] = value;
+      // An edit is always kept, even when it equals the default: the installer treats an explicit value differently
+      // from an unset one (for example 127.0.0.1 replaces a saved LAN address). Untouched controls stay absent.
+      if (value === '') delete state.base[field.key]; else state.base[field.key] = value;
       applyVisibility();
       onEdit(field.key);
     }, true);

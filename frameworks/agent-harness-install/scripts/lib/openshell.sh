@@ -664,6 +664,8 @@ console.log(JSON.stringify({
 }));
 JS
   )"
+  # Present from before provider.json exists (that file makes the UI show the agent as installed) until the sandbox exists.
+  atomic_write_file "$dir/sandbox-pending" "$name"
   atomic_write_file "$dir/provider.json" "$provider"
   openshell profile lint -f "$dir/provider.json" -g "$gateway"
   if ! openshell_resource_exists provider; then
@@ -671,8 +673,6 @@ JS
     openshell provider create --name "$name" --type "$name" -g "$gateway"
   fi
   policy="$(openshell_policy_path "$agent")"
-  # Present from here until the sandbox exists, so a failed create is not mistaken for an installed agent.
-  atomic_write_file "$dir/sandbox-pending" "$name"
   openshell sandbox create --name "$name" --from "$image" --provider "$name" \
     --policy "$policy" \
     --label "agent-harness.owner=$owner" --label "agent-harness.agent=$agent" \

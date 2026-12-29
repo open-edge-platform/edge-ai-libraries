@@ -111,8 +111,9 @@ the user, outside the product.
   the state directory of the installer.
   - It shows every host agent that the installer installed (`host-agents`).
   - It shows each OpenShell sandbox that has provider and profile records and
-    whose creation finished. A `sandbox-pending` marker exists only while a
-    create runs or after a create fails.
+    whose creation finished. A `sandbox-pending` marker exists from before the
+    provider record is written until the create succeeds, so a failed create
+    never counts as installed.
   - A command with the same name on `PATH` does not count.
   - Uninstall from the Web UI keeps the downloaded models, unless you clear
     "Keep downloaded models". This is safer than the default of the command
@@ -125,11 +126,10 @@ the user, outside the product.
     - the agent, the isolation, and the model
     - the addresses of the Inference Router and the model server
     - a Jaeger UI link, when the profile starts Jaeger
-    - the command that opens the agent in a terminal (`connect` for an OpenShell
-      sandbox)
-  - The "Check status" button runs the status check. The addresses come from the
-    profile, the environment of the UI Server, and the host that an earlier
-    install saved. The installer resolves them in the same way.
+  - To check the deployment, select Status and run it. The result of a status
+    check for the same deployment joins the install card. The addresses come
+    from the profile, the environment of the UI Server, and the host that an
+    earlier install saved. The installer resolves them in the same way.
   - The card is not a health check. Use Status for that. The card also appears
     again after a page reload.
 - **Help stays out of the way.** The explanation for a setting or a section is

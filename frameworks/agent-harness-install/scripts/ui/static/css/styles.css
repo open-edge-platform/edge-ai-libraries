@@ -36,6 +36,8 @@
   --shadow: 0 12px 28px rgba(0, 0, 0, 0.12);
   --input-bg: #eef2fb;
   --input-border: rgba(0, 0, 0, 0.12);
+  --status-ok: #15803d; /* darker green: #22c55e is 2.3:1 on white */
+  --status-error: #b91c1c; /* darker red: #ef4444 is 3.8:1 on white */
   --status-warn: #9a5b00; /* darker amber: #fbbc04 is 1.7:1 on white */
 }
 

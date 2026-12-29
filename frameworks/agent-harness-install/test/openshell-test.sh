@@ -631,13 +631,15 @@ removal_clears_sandbox_pending_marker() {
   [[ ! -e "$(openshell_profile_dir)/sandbox-pending" ]]
 }
 # The marker marks the window in which a sandbox may be missing, which the deployment UI reads as "not installed".
+# It must exist before provider.json does, because that file is what makes the UI show an agent as installed.
 sandbox_pending_marker_brackets_creation() {
-  local file="$SCRIPT_DIR/scripts/lib/openshell.sh" write create line
+  local file="$SCRIPT_DIR/scripts/lib/openshell.sh" write provider create line
   local -a clears=()
   write="$(grep -n 'atomic_write_file "\$dir/sandbox-pending"' "$file" | cut -d: -f1)"
+  provider="$(grep -n 'atomic_write_file "\$dir/provider.json"' "$file" | cut -d: -f1)"
   create="$(grep -n '^  openshell sandbox create ' "$file" | cut -d: -f1)"
-  [[ "$write" =~ ^[0-9]+$ && "$create" =~ ^[0-9]+$ ]]
-  (( write < create ))
+  [[ "$write" =~ ^[0-9]+$ && "$provider" =~ ^[0-9]+$ && "$create" =~ ^[0-9]+$ ]]
+  (( write < provider && provider < create ))
   while IFS= read -r line; do
     clears+=("$line")
   done < <(grep -n 'rm -f -- "\$dir/sandbox-pending"' "$file" | cut -d: -f1)

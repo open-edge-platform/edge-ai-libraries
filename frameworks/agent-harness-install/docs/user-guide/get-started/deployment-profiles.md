@@ -36,8 +36,9 @@ HARNESS_OVMS_EXTRA_ARGS="--log_level DEBUG"
 - The installer parses a profile as data. It never sources the file.
 - Values are literal (no `$` or backticks), and values with spaces need quotes.
   The installer refuses unknown keys, duplicate keys, and malformed lines.
-- A profile must be a regular file. It cannot be a symlink or world-writable.
-  You or root must own it, and it must be under 64 KiB.
+- A profile must be a regular file. It cannot be a symlink, and its group and
+  other users cannot have write access. You or root must own it, and it must be
+  under 64 KiB. Run `chmod 600 <file>` after you copy or unzip a profile.
 - The installer does not accept secrets (tokens, API keys, credentials in
   URLs), installer-source overrides, or the `*_ALLOW_UNVERIFIED_*` switches.
   Keep them in the environment.

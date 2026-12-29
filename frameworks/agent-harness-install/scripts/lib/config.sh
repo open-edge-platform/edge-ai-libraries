@@ -57,8 +57,8 @@ _harness_config_check_file() {
   [[ ! -L "$file" ]] || error "Refusing profile ${file}: it is a symlink."
   [[ -f "$file" && -r "$file" ]] || error "Profile ${file} is not a readable regular file."
   mode="$(stat -c %a -- "$file" 2>/dev/null)" || error "Could not read the permissions of profile ${file}."
-  if ((8#$mode & 2)); then
-    error "Refusing profile ${file}: it is world-writable (mode ${mode})."
+  if ((8#$mode & 022)); then
+    error "Refusing profile ${file}: it is writable by its group or by others (mode ${mode}). Run: chmod go-w ${file}"
   fi
   owner="$(stat -c %u -- "$file" 2>/dev/null)" || error "Could not read the owner of profile ${file}."
   [[ "$owner" == "$(id -u)" || "$owner" == 0 ]] \

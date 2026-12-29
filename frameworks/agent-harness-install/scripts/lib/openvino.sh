@@ -451,7 +451,8 @@ HARNESS_MODEL_HUB="${HARNESS_MODEL_HUB:-openvino}"
 HARNESS_MODEL_TYPE="${HARNESS_MODEL_TYPE:-}"
 HARNESS_MODEL_DOWNLOAD_REVISION="${HARNESS_MODEL_DOWNLOAD_REVISION:-}"
 HARNESS_MODEL_PRECISION="${HARNESS_MODEL_PRECISION:-int8}"
-HARNESS_MODEL_DEVICE="${HARNESS_MODEL_DEVICE:-GPU}"
+# Empty means automatic: see model_conversion_device.
+HARNESS_MODEL_DEVICE="${HARNESS_MODEL_DEVICE:-}"
 HARNESS_MODEL_CONFIG_JSON="${HARNESS_MODEL_CONFIG_JSON:-}"
 HARNESS_MODEL_PLUGINS="${HARNESS_MODEL_PLUGINS:-}"
 # Space-separated list of model options given on the command line
@@ -534,6 +535,40 @@ validate_model_for_hub() {
   esac
 }
 
+# model_conversion_device -- the device get_model.sh converts for: the explicit
+# setting, else GPU when an Intel render node exists, else CPU.
+model_conversion_device() {
+  if [[ -n "$HARNESS_MODEL_DEVICE" ]]; then
+    printf '%s' "$HARNESS_MODEL_DEVICE"
+  elif [[ -n "$(intel_gpu_docker_device_args)" ]]; then
+    printf 'GPU'
+  else
+    printf 'CPU'
+  fi
+}
+
+# validate_model_download_values -- get_model.sh pastes these values into a
+# Python heredoc, so a quote in one of them runs as code. Allows plain tokens
+# only; prints the reason on failure.
+validate_model_download_values() {
+  local dev='(CPU|GPU(\.[0-9]+)?|NPU)' dev_re type_re='^[a-z0-9][a-z0-9-]*$' rev_re='^[A-Za-z0-9][A-Za-z0-9._/-]*$'
+  dev_re="^(${dev}|(HETERO|AUTO|MULTI):${dev}(,${dev})*)\$"
+  [[ -z "$HARNESS_MODEL_TYPE" || "$HARNESS_MODEL_TYPE" =~ $type_re ]] \
+    || { printf "the model type must use lower-case letters, digits and '-' only (for example llm)"; return 1; }
+  [[ -z "$HARNESS_MODEL_DEVICE" || "$HARNESS_MODEL_DEVICE" =~ $dev_re ]] \
+    || { printf "the model device must be CPU, GPU, NPU or HETERO:<device>[,<device>...]"; return 1; }
+  [[ -z "$HARNESS_MODEL_DOWNLOAD_REVISION" || ( "$HARNESS_MODEL_DOWNLOAD_REVISION" =~ $rev_re && "$HARNESS_MODEL_DOWNLOAD_REVISION" != *..* ) ]] \
+    || { printf "the model revision must use letters, digits, '.', '_', '-' and '/' only"; return 1; }
+  case "$HARNESS_MODEL_PRECISION" in
+    int4 | int8 | fp16 | fp32) ;;
+    *) printf "the model precision must be int4, int8, fp16 or fp32"; return 1 ;;
+  esac
+  if [[ -n "$HARNESS_MODEL_CONFIG_JSON" ]]; then
+    [[ "$HARNESS_MODEL_CONFIG_JSON" == \{*\} && "$HARNESS_MODEL_CONFIG_JSON" != *"'"* ]] \
+      || { printf "the model config must be a JSON object without single quotes"; return 1; }
+  fi
+}
+
 # apply_model_source_defaults -- called once after option parsing. Validates
 # --model-hub, makes an explicit non-default hub select the Model Download
 # exporter on its own, and reports model options the chosen exporter ignores.
@@ -545,6 +580,8 @@ apply_model_source_defaults() {
     int4 | int8 | fp16 | fp32) ;;
     *) error "Invalid model precision '${HARNESS_MODEL_PRECISION}' (expected int4, int8, fp16 or fp32)." ;;
   esac
+  local invalid_value
+  invalid_value="$(validate_model_download_values)" || error "Invalid model option: ${invalid_value}."
 
   if [[ -n "$HARNESS_MODEL_HUB_WAS_SET" && "$hub" != "openvino" ]]; then
     if [[ -z "$HARNESS_OVMS_EXPORTER_WAS_SET" ]]; then
@@ -671,7 +708,10 @@ model_download_docker_config() {
 
 export_model_via_model_download() {
   local hf_model_id="$1" model_name="${2:-$(model_dir_name "$1")}" script_url script out result_line
-  local hub="$HARNESS_MODEL_HUB" plugins="$HARNESS_MODEL_PLUGINS"
+  local hub="$HARNESS_MODEL_HUB" plugins="$HARNESS_MODEL_PLUGINS" invalid
+  # Checked again here because a saved OpenShell model source reaches this point without option parsing.
+  invalid="$(validate_model_download_values && validate_model_for_hub "$hub" "$hf_model_id")" \
+    || error "Invalid model option: ${invalid}."
   command_exists docker || error "Docker is required by the Model Download microservice's ephemeral container."
   command_exists python3 || error "python3 is required by get_model.sh (builds/parses its
 request payloads) -- was it skipped via SKIP_PYTHON=1? Run ./startup.sh --skip-docker --skip-nodejs."
@@ -744,7 +784,7 @@ known-good version for reproducible exports."
   # own runtimes consume directly (Ollama, vision pipelines, etc.), not
   # something OVMS can load.
   if [[ "$hub" == "openvino" ]]; then
-    model_args+=(--is-ovms --precision "$HARNESS_MODEL_PRECISION" --device "$HARNESS_MODEL_DEVICE")
+    model_args+=(--is-ovms --precision "$HARNESS_MODEL_PRECISION" --device "$(model_conversion_device)")
   fi
 
   out="$(mktemp)"

@@ -12,9 +12,8 @@ const Preflight = (function () {
   const AGENT_LABELS = { openclaw: 'OpenClaw', 'deepagents-code': 'Deep Agents Code', hermes: 'Hermes' };
   const LEVELS = { good: 'connected', bad: 'disconnected', '': 'idle' };
 
-  // Validates the rule before installing it, so a typo cannot break sudo.
-  const SUDO_GRANT = 'f=$(mktemp) && echo "$USER ALL=(ALL) NOPASSWD:ALL" > "$f" && sudo visudo -cf "$f" '
-    + '&& sudo install -m 0440 -o root -g root "$f" /etc/sudoers.d/ahi-ui; rm -f "$f"';
+  // Installs the prerequisites once; it asks for the sudo password in the terminal, so nothing is granted permanently.
+  const SETUP_COMMAND = 'bash startup.sh';
 
   const chip = (text, level, tooltip) => StatusDot.create(LEVELS[level || ''], text, tooltip);
 
@@ -72,8 +71,9 @@ const Preflight = (function () {
     const needs = sudoNeeds();
     $('sudo-help').hidden = !needs.length;
     $('sudo-why').textContent = `This run needs sudo to ${needs.join(', ')}, and this account needs a password for sudo. `
-      + 'In a terminal on this machine, run this once to allow passwordless sudo for your user, then reload this page. '
-      + 'Or install those prerequisites yourself with ./startup.sh and set the matching Skip options in the form.';
+      + 'In a terminal on this machine, in the agent-harness-install directory, run this command. '
+      + 'It asks for your sudo password and installs the prerequisites. Then reload this page. '
+      + 'Alternatively, install the prerequisites yourself and set the matching Skip options in the form.';
     if (info.deployment) chips.push(deploymentChip(info.deployment));
     renderChat(info.deployment);
     const proxies = info.env_overrides.filter((key) => /proxy$/i.test(key));
@@ -104,10 +104,9 @@ const Preflight = (function () {
     render();
     await refreshDeployment();
   }
-
-  async function copySudoGrant() {
+etupCommand() {
     try {
-      await navigator.clipboard.writeText(SUDO_GRANT);
+      await navigator.clipboard.writeText(SETUP_COMMAND);
       $('sudo-copy').textContent = 'Copied';
     } catch (_) {
       window.getSelection().selectAllChildren($('sudo-grant'));
@@ -116,7 +115,8 @@ const Preflight = (function () {
   }
 
   function init() {
-    $('sudo-grant').textContent = SUDO_GRANT;
+    $('sudo-grant').textContent = SETUP_COMMAND;
+    $('sudo-copy').addEventListener('click', copySetupCommand
     $('sudo-copy').addEventListener('click', copySudoGrant);
   }
 

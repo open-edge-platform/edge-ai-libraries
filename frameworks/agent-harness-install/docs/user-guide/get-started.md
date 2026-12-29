@@ -519,6 +519,13 @@ on whatever OVMS already serves, so one model is served at a time.
 Options that an exporter does not use (for example `--model-device` with the
 default exporter) are reported as ignored.
 
+The installer checks the values that the Model Download exporter passes on.
+`--model-type` takes lowercase letters, digits, and `-`. `--model-revision`
+takes letters, digits, `.`, `_`, `-`, and `/`, but not `..`. `--model-device`
+takes `CPU`, `GPU`, `NPU`, or `HETERO:`, `AUTO:`, or `MULTI:` with a device
+list. `--model-config` takes a JSON object without a single quote. The
+installer rejects any other value.
+
 Other commands:
 
 ```bash
