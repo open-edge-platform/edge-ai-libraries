@@ -1206,6 +1206,7 @@ function NewActProgressSnapshot {
         $Percent = $null,
         [string[]]$Highlights = @(),
         [string[]]$Attention = @(),
+        [bool[]]$AttentionCentered = @(),
         [long]$AttentionUntil = 0,
         [int]$AttentionCountdown = -1,
         [string]$AttentionFormat = '',
@@ -1227,6 +1228,7 @@ function NewActProgressSnapshot {
         Percent = $boundedPercent
         Highlights = @($Highlights | Select-Object -Last 2)
         Attention = @($Attention)
+        AttentionCentered = @($AttentionCentered)
         AttentionUntil = $AttentionUntil
         AttentionCountdown = $AttentionCountdown
         AttentionFormat = $AttentionFormat
@@ -1272,12 +1274,60 @@ public sealed class OepCliProgressWindow
         public int Percent = -1;
         public string[] Highlights = new string[0];
         public string[] Attention = new string[0];
+        public bool[] AttentionCentered = new bool[0];
         public long AttentionUntil;
         public int AttentionCountdown = -1;
         public string AttentionFormat = "";
         public DateTime StartedAt = DateTime.UtcNow;
         public DateTime UpdatedAt = DateTime.UtcNow;
         public bool Completed;
+    }
+
+    private sealed class AttentionTextLabel : Label
+    {
+        private bool[] centeredLines = new bool[0];
+
+        public bool[] CenteredLines
+        {
+            get { return centeredLines; }
+            set { centeredLines = value ?? new bool[0]; Invalidate(); }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaintBackground(e);
+            Rectangle bounds = new Rectangle(
+                ClientRectangle.Left + Padding.Left,
+                ClientRectangle.Top + Padding.Top,
+                ClientRectangle.Width - Padding.Horizontal,
+                ClientRectangle.Height - Padding.Vertical);
+            if (bounds.Width <= 0 || bounds.Height <= 0) return;
+
+            string[] paragraphs = (Text ?? "").Split(new string[] { Environment.NewLine }, StringSplitOptions.None);
+            TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+            int[] heights = new int[paragraphs.Length];
+            int totalHeight = 0;
+            for (int i = 0; i < paragraphs.Length; i++)
+            {
+                heights[i] = paragraphs[i].Length == 0 ? Font.Height :
+                    TextRenderer.MeasureText(paragraphs[i], Font, new Size(bounds.Width, 0), flags).Height;
+                totalHeight += heights[i];
+            }
+
+            int y = bounds.Top + Math.Max(0, (bounds.Height - totalHeight) / 2);
+            for (int i = 0; i < paragraphs.Length && y < bounds.Bottom; i++)
+            {
+                int height = Math.Min(heights[i], bounds.Bottom - y);
+                if (paragraphs[i].Length > 0 && height > 0)
+                {
+                    bool centered = i < centeredLines.Length && centeredLines[i];
+                    TextFormatFlags alignment = centered ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left;
+                    TextRenderer.DrawText(e.Graphics, paragraphs[i], Font,
+                        new Rectangle(bounds.Left, y, bounds.Width, height), ForeColor, flags | alignment);
+                }
+                y += heights[i];
+            }
+        }
     }
 
     private readonly object gate = new object();
@@ -1463,7 +1513,7 @@ public sealed class OepCliProgressWindow
         components.Columns.Add("Status", 130, HorizontalAlignment.Right);
         components.Resize += delegate { if (components.ClientSize.Width > 150) components.Columns[0].Width = components.ClientSize.Width - 145; };
         layout.Controls.Add(components, 0, 5);
-        Label attention = new Label { Name = "Attention", Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        AttentionTextLabel attention = new AttentionTextLabel { Name = "Attention", Dock = DockStyle.Fill };
         layout.Controls.Add(attention, 0, 6);
         Panel footer = new Panel { Dock = DockStyle.Fill };
         Button details = new Button { Name = "Details", AccessibleName = "Details", Text = "Details", Dock = DockStyle.Left, Width = 95, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft, ImageAlign = ContentAlignment.MiddleLeft, TextImageRelation = TextImageRelation.ImageBeforeText };
@@ -1604,6 +1654,7 @@ public sealed class OepCliProgressWindow
             TimeSpan duration = (frame.Completed ? frame.UpdatedAt : DateTime.UtcNow) - frame.StartedAt.ToUniversalTime();
             elapsed.Text = duration.TotalHours >= 1 ? duration.ToString(@"hh\:mm\:ss") : duration.ToString(@"mm\:ss");
             string message = String.Join("  ", frame.Highlights);
+            bool[] centeredNotices = new bool[0];
             bool attentionActive = frame.Attention.Length > 0 && (frame.AttentionUntil == 0 || DateTimeOffset.UtcNow.ToUnixTimeSeconds() < frame.AttentionUntil);
             if (attentionActive) {
                 string[] notices = (string[])frame.Attention.Clone();
@@ -1612,7 +1663,14 @@ public sealed class OepCliProgressWindow
                     notices[frame.AttentionCountdown] = frame.AttentionFormat.Replace("%s", TimeSpan.FromSeconds(seconds).ToString(@"mm\:ss"));
                 }
                 List<string> visibleNotices = new List<string>();
-                foreach (string notice in notices) if (!String.IsNullOrWhiteSpace(notice)) visibleNotices.Add(notice);
+                List<bool> visibleCentered = new List<bool>();
+                for (int i = 0; i < notices.Length; i++) {
+                    if (!String.IsNullOrWhiteSpace(notices[i])) {
+                        visibleNotices.Add(notices[i]);
+                        visibleCentered.Add(frame.AttentionCentered != null && i < frame.AttentionCentered.Length && frame.AttentionCentered[i]);
+                    }
+                }
+                centeredNotices = visibleCentered.ToArray();
                 message = String.Join(Environment.NewLine, visibleNotices.ToArray());
             }
             int attentionHeight = 44;
@@ -1627,6 +1685,7 @@ public sealed class OepCliProgressWindow
             }
             attention.Padding = attentionActive ? new Padding(12) : Padding.Empty;
             attention.BackColor = attentionActive ? ColorTranslator.FromHtml(dark ? "#3C3E42" : "#FFF8E6") : Color.Transparent;
+            attention.CenteredLines = attentionActive ? centeredNotices : new bool[0];
             attention.Text = message;
             attention.ForeColor = failed > 0 ? failure : accent;
             tips.SetToolTip(attention, message);
@@ -1688,6 +1747,7 @@ function UpdateActProgressWindow {
     $frame.Percent = if ($null -eq $Snapshot.Percent) { -1 } else { $Snapshot.Percent }
     $frame.Highlights = [string[]]$Snapshot.Highlights
     $frame.Attention = [string[]]$Snapshot.Attention
+    $frame.AttentionCentered = [bool[]]$Snapshot.AttentionCentered
     $frame.AttentionUntil = $Snapshot.AttentionUntil
     $frame.AttentionCountdown = $Snapshot.AttentionCountdown
     $frame.AttentionFormat = $Snapshot.AttentionFormat
@@ -1740,6 +1800,7 @@ public static class OepCliDashboardHeartbeat
     private static string[] PanelLines;
     private static ConsoleColor[][] PanelColors;
     private static string[] AttentionLines;
+    private static bool[] AttentionCentered;
     private static long AttentionUntil;
     private static int AttentionCountdown = -1;
     private static string AttentionFormat;
@@ -1800,7 +1861,7 @@ public static class OepCliDashboardHeartbeat
         return frame;
     }
 
-    public static void OverlayAttention(Frame frame, string[] lines, long until, int countdown, string format, long now)
+    public static void OverlayAttention(Frame frame, string[] lines, bool[] centered, long until, int countdown, string format, long now)
     {
         if (lines == null || lines.Length == 0 || (until > 0 && now >= until)) return;
         int height = frame.Lines.Length;
@@ -1842,7 +1903,8 @@ public static class OepCliDashboardHeartbeat
             {
                 string value = body[row - 1];
                 int length = Math.Min(value.Length, boxWidth - 4);
-                int start = left + (boxWidth - length) / 2;
+                bool centerLine = centered != null && row - 1 < centered.Length && centered[row - 1];
+                int start = centerLine ? left + (boxWidth - length) / 2 : left + 2;
                 for (int column = 0; column < length; column++)
                 {
                     text[start + column] = Char.IsControl(value[column]) ? ' ' : value[column];
@@ -1853,11 +1915,12 @@ public static class OepCliDashboardHeartbeat
         }
     }
 
-    public static void UpdateAttention(string[] lines, long until, int countdown, string format)
+    public static void UpdateAttention(string[] lines, bool[] centered, long until, int countdown, string format)
     {
         lock (Sync)
         {
             AttentionLines = lines;
+            AttentionCentered = centered;
             AttentionUntil = until;
             AttentionCountdown = countdown;
             AttentionFormat = format;
@@ -1958,6 +2021,7 @@ public static class OepCliDashboardHeartbeat
             PanelLines = null;
             PanelColors = null;
             AttentionLines = null;
+            AttentionCentered = null;
         }
     }
 
@@ -1988,7 +2052,7 @@ public static class OepCliDashboardHeartbeat
                 if (height <= 0 || width <= 0) return;
 
                 Frame frame = Reflow(Lines, Colors, PanelLines, PanelColors, width, height);
-                OverlayAttention(frame, AttentionLines, AttentionUntil, AttentionCountdown, AttentionFormat, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                OverlayAttention(frame, AttentionLines, AttentionCentered, AttentionUntil, AttentionCountdown, AttentionFormat, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                 if (resized) ClearViewport();
                 WriteFrame(frame, Top, width, height);
                 Console.SetCursorPosition(0, Math.Min(Top + height, Console.WindowHeight - 1));
@@ -2231,6 +2295,7 @@ function ActSequentialLogs {
         }.GetNewClosure()
         $failureLogLines = New-Object System.Collections.ArrayList
         $attentionLines = New-Object System.Collections.ArrayList
+        $attentionCentered = New-Object System.Collections.ArrayList
         $attentionUntil = 0L
         $attentionCountdown = -1
         $attentionFormat = ''
@@ -2373,7 +2438,7 @@ function ActSequentialLogs {
             if ($null -ne $guiWindow) {
                 try {
                     $currentHighlights = if ($highlightsByComponent.ContainsKey($currentComponent)) { @($highlightsByComponent[$currentComponent]) } else { @() }
-                    $snapshot = NewActProgressSnapshot -Components @($componentOrder) -Statuses $statusByComponent -CurrentComponent $currentComponent -Step $currentStep -Percent $currentPercent -Highlights $currentHighlights -Attention @($attentionLines) -AttentionUntil $attentionUntil -AttentionCountdown $attentionCountdown -AttentionFormat $attentionFormat -StartedAt $wallStart -Completed $guiCompleted
+                    $snapshot = NewActProgressSnapshot -Components @($componentOrder) -Statuses $statusByComponent -CurrentComponent $currentComponent -Step $currentStep -Percent $currentPercent -Highlights $currentHighlights -Attention @($attentionLines) -AttentionCentered @($attentionCentered) -AttentionUntil $attentionUntil -AttentionCountdown $attentionCountdown -AttentionFormat $attentionFormat -StartedAt $wallStart -Completed $guiCompleted
                     UpdateActProgressWindow -Window $guiWindow -Snapshot $snapshot
                 }
                 catch {
@@ -2683,22 +2748,33 @@ function ActSequentialLogs {
         $attentionNow = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         if (($attentionUntil -gt 0) -and ($attentionNow -ge $attentionUntil)) {
             $attentionLines.Clear()
+            $attentionCentered.Clear()
             $attentionUntil = 0L
             $attentionCountdown = -1
             $attentionFormat = ''
             $renderState.LastFrame = @()
             if ($isInteractive -and ($null -ne $script:ActDashboardHeartbeatType)) {
-                $script:ActDashboardHeartbeatType::UpdateAttention([string[]]@(), 0, -1, '')
+                $script:ActDashboardHeartbeatType::UpdateAttention([string[]]@(), [bool[]]@(), 0, -1, '')
             }
         }
 
         if ($line -match '^@@ATTENTION(?:\s+(.*))?$') {
             $payload = if ($Matches.ContainsKey(1)) { [string]$Matches[1] } else { '' }
             $payload = $payload -replace '[\x00-\x1f\x7f]', ''
+            $centered = $false
+            if ($payload.StartsWith('@@CENTER ')) {
+                $centered = $true
+                $payload = $payload.Substring(9).TrimStart()
+            }
             if ([string]::IsNullOrWhiteSpace($payload)) { return }
             if ($payload -eq '@@BR') {
                 [void]$attentionLines.Add('')
+                [void]$attentionCentered.Add($centered)
                 Write-CompactEvent -Text ''
+            }
+            elseif ($payload -eq '@@LEFT') {
+                # Left alignment is the default; ignore the legacy marker.
+                return
             }
             elseif ($payload.StartsWith('@@UNTIL ')) {
                 $untilMatch = [regex]::Match($payload, '^@@UNTIL\s+(\+?\d+)(?:\s+(.*))?$')
@@ -2712,17 +2788,19 @@ function ActSequentialLogs {
                 $attentionCountdown = $attentionLines.Count
                 $attentionFormat = if ($untilMatch.Groups[2].Success) { $untilMatch.Groups[2].Value } else { 'Closing in %s' }
                 [void]$attentionLines.Add('')
+                [void]$attentionCentered.Add($centered)
                 $remaining = [Math]::Max(0L, $attentionUntil - $attentionNow)
                 $time = '{0}:{1:00}' -f [Math]::Floor($remaining / 60), ($remaining % 60)
                 Write-CompactEvent -Text $attentionFormat.Replace('%s', $time)
             }
             else {
                 [void]$attentionLines.Add($payload)
+                [void]$attentionCentered.Add($centered)
                 Write-CompactEvent -Text $payload
             }
             if ($isInteractive) {
                 InitializeDashboardHeartbeat
-                $script:ActDashboardHeartbeatType::UpdateAttention([string[]]$attentionLines.ToArray(), $attentionUntil, $attentionCountdown, $attentionFormat)
+                $script:ActDashboardHeartbeatType::UpdateAttention([string[]]$attentionLines.ToArray(), [bool[]]$attentionCentered.ToArray(), $attentionUntil, $attentionCountdown, $attentionFormat)
             }
             Render-Dashboard
             return
@@ -5753,14 +5831,22 @@ Set-StrictMode -Version 2.0
 function ConfigureReboot {
     param([string[]]$Arguments)
 
-    EnsureProp -Operation Set -Key 'reboot_requested' -Value 'true'
+    EnsureProp -Operation Set -Key 'installed/reboot/requested' -Value 'true'
+    $messages = @()
+    $existingMessages = [string](EnsureProp -Operation Get -Key 'installed/reboot/messages')
+    if (-not [string]::IsNullOrEmpty($existingMessages)) {
+        $messages += @($existingMessages -split "\r?\n" | Where-Object { $_.Length -gt 0 })
+    }
+    $messages += @($Arguments)
+    EnsureProp -Operation Set -Key 'installed/reboot/messages' -Value ($messages -join "`n")
 }
 
 function Windows29InstallReboot {
     param([string[]]$Arguments)
 
-    if ((EnsureProp -Operation Get -Key 'reboot_requested') -ne 'true') { return }
-    if (@(ActGetResumeCommand).Count -eq 0) { throw 'Nothing to resume. Reboot deferred.' }
+    if ((EnsureProp -Operation Get -Key 'installed/reboot/requested') -ne 'true') { return }
+    EnsureProp -Operation Remove -Key 'installed/reboot/requested'
+    if (@(ActGetResumeCommand).Count -eq 0) { throw 'Nothing to resume? Reboot deferred!' }
 
     foreach ($line in @(SubcommandSetup -Context $null -Arguments @())) {
         if ($line -is [int]) {
@@ -5775,18 +5861,29 @@ function Windows29InstallReboot {
     $delaySeconds = 120
 
     Write-Output '@@ATTENTION @@BR'
-    Write-Output '@@ATTENTION SYSTEM REBOOT REQUIRED'
-    Write-Output '@@ATTENTION Save your work. Windows will restart in two minutes.'
-    Write-Output ('@@ATTENTION Log back in after the reboot and run: {0} resume' -f $installerName)
-    Write-Output '@@ATTENTION Cancel the scheduled reboot from an administrator terminal: shutdown /a'
-    Write-Output ('@@HIGHLIGHT After reboot, log back in and run {0} resume' -f $installerName)
+    Write-Output '@@ATTENTION @@CENTER SYSTEM REBOOT REQUIRED'
+    Write-Output '@@ATTENTION @@BR'
+
+    $existingMessages = [string](EnsureProp -Operation Get -Key 'installed/reboot/messages')
+    EnsureProp -Operation Remove -Key 'installed/reboot/messages'
+    if (-not [string]::IsNullOrEmpty($existingMessages)) {
+        foreach ($message in @($existingMessages -split "\r?\n" | Where-Object { $_.Length -gt 0 })) {
+            Write-Output ('@@ATTENTION {0}' -f $message)
+        }
+    }
+
+    Write-Output ('@@ATTENTION RERUN ''{0} resume'' AFTER SYSTEM IS BACK.' -f $installerName)
+    Write-Output '@@ATTENTION @@BR'
+    Write-Output ('@@ATTENTION @@CENTER @@UNTIL +{0} Rebooting in %s (cancel: shutdown /a)' -f $delaySeconds)
+    Write-Output '@@ATTENTION @@BR'
+
+    Write-Output ('@@HIGHLIGHT RERUN {0} resume' -f $installerName)
 
     $shutdownPath = Join-Path $env:SystemRoot 'System32/shutdown.exe'
     $result = EnsureSudo -FilePath $shutdownPath -ArgumentList @('/r', '/t', [string]$delaySeconds)
     foreach ($line in $result.Output) { Write-Output ([string]$line) }
     if ($result.ExitCode -ne 0) { throw ('Windows reboot scheduling failed with exit code {0}.' -f $result.ExitCode) }
-    EnsureProp -Operation Remove -Key 'reboot_requested'
-    Write-Output ('@@ATTENTION @@UNTIL +{0} Rebooting in %s' -f $delaySeconds)
+
     $pending = New-Object System.Threading.ManualResetEventSlim($false)
     try { while (-not $pending.Wait(1000)) { } }
     finally { $pending.Dispose() }

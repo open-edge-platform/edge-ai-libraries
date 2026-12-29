@@ -617,12 +617,25 @@ std::vector<float> OpenCLGaussianBlur::downsample_by_two(
 void OpenCLGaussianBlur::build_pyramid(
     const std::vector<float> &image, std::vector<GaussianLevel> &gaussian,
     std::vector<DoGLevel> &differences,
+    const std::vector<std::vector<float>> &kernels, int intervals,
+    std::vector<_cl_mem *> *device_differences,
+    std::vector<_cl_mem *> *device_gaussian, bool wait_for_completion) {
+  build_pyramid(image.data(), image.size(), gaussian, differences, kernels,
+                intervals, device_differences, device_gaussian,
+                wait_for_completion);
+}
+
+void OpenCLGaussianBlur::build_pyramid(
+    const float *image, size_t image_floats, std::vector<GaussianLevel> &gaussian,
+    std::vector<DoGLevel> &differences,
   const std::vector<std::vector<float>> &kernels, int intervals,
   std::vector<_cl_mem *> *device_differences,
   std::vector<_cl_mem *> *device_gaussian, bool wait_for_completion) {
-  const size_t image_bytes = image.size() * sizeof(float);
-  cl_mem input = impl_->ensure_buffer(impl_->pyramid_input,
-    CL_MEM_READ_ONLY | CL_MEM_ALLOC_HOST_PTR, image_bytes);
+  if (!image && image_floats != 0)
+    throw std::invalid_argument("Pyramid image pointer is null");
+  const size_t image_bytes = image_floats * sizeof(float);
+  cl_mem input = impl_->ensure_buffer(impl_->pyramid_input, CL_MEM_READ_ONLY,
+                                      image_bytes);
   cl_mem temporary = impl_->ensure_buffer(impl_->temporary, CL_MEM_READ_WRITE,
                                          image_bytes);
   impl_->gaussian_levels.resize(std::max(impl_->gaussian_levels.size(), gaussian.size()));
@@ -759,17 +772,13 @@ void OpenCLGaussianBlur::build_pyramid(
         if (entry.second) clReleaseEvent(entry.second);
     }
   } profile;
-  void *mapped_input = nullptr;
   try {
     const auto upload_start = std::chrono::steady_clock::now();
-    cl_int map_status = CL_SUCCESS;
-    mapped_input = clEnqueueMapBuffer(impl_->queue, input, CL_TRUE,
-      CL_MAP_WRITE_INVALIDATE_REGION, 0, image_bytes, 0, nullptr, nullptr, &map_status);
-    check_opencl(map_status, "clEnqueueMapBuffer(pyramid input)");
-    std::copy(image.begin(), image.end(), static_cast<float *>(mapped_input));
-    check_opencl(clEnqueueUnmapMemObject(impl_->queue, input, mapped_input,
-      0, nullptr, nullptr), "clEnqueueUnmapMemObject(pyramid input)");
-    mapped_input = nullptr;
+    // Non-blocking write: in-order queue makes later NDRanges wait. Avoids a
+    // host map/copy round trip that dominated upload on Arc.
+    check_opencl(clEnqueueWriteBuffer(impl_->queue, input, CL_FALSE, 0, image_bytes,
+                                      image, 0, nullptr, nullptr),
+                 "clEnqueueWriteBuffer(pyramid input)");
     const auto upload_end = std::chrono::steady_clock::now();
     const size_t levels_per_octave = static_cast<size_t>(intervals + 3);
     for (size_t index = 0; index < gaussian.size(); ++index) {
@@ -893,8 +902,6 @@ void OpenCLGaussianBlur::build_pyramid(
         std::chrono::duration<double, std::milli>(finish_end - submit_end).count());
     }
   } catch (...) {
-    if (mapped_input)
-      clEnqueueUnmapMemObject(impl_->queue, input, mapped_input, 0, nullptr, nullptr);
     clFinish(impl_->queue);
     throw;
   }

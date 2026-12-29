@@ -40,7 +40,7 @@ configure_edge_pack () {
 }
 
 debian_39_profile_edge_pack () {
-  echo "curl gnupg edge_pack_kernel_image"
+  echo "curl gnupg edge_pack_kernel_image secure_boot_signing_key"
 }
 
 verify_edge_pack () {

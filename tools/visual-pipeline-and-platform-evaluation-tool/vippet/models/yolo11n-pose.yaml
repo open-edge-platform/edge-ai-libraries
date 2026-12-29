@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: yolo11n-pose
-display_name: YOLO 11n Pose
+display_name: Ultralytics YOLO 11n Pose
 description: "YOLO11 nano pose-estimation model that detects people and estimates their body keypoints for lightweight, real-time pose tracking."
 source: public
 hub: ultralytics
+license: AGPL-3.0
 type: pose_estimation
 precisions:
   - precision: FP32

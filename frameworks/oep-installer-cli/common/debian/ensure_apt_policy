@@ -2,8 +2,9 @@
 # package [component...]
 ensure_apt_policy_version () {
   local pkg="$1" c; shift
+  [ ${#@} -gt 0 ] || set -- $(apt-cache show "$pkg" | sed -n '/Depends:/{s/([^)]*)//g;s/Depends://;s/,/ /g;p;q}')
   for c in "$@"; do
-    echo "$c=$(apt-cache show "$pkg" | sed -n -E "/Depends:.*$c/{s/.*$c \\(= ([^)]+)\\).*/\\1/;p;q}")"
+    apt-cache show "$pkg" | sed -n -E "/Depends:.*$c *[(]=/{s/.*$c \\(= ([^)]+)\\).*/$c=\\1/;p;q}"
   done
 }
 

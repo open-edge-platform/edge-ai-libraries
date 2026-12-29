@@ -1,0 +1,127 @@
+name: "[Agent Harness] OpenShell publisher test"
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full commit SHA of the reviewed OpenShell publisher PR head
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: agent-harness-openshell-publisher-test-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  validate-candidate:
+    name: Validate OpenShell publisher candidate
+    if: github.ref == 'refs/heads/main' && github.repository == 'open-edge-platform/edge-ai-libraries'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      candidate_sha: ${{ steps.candidate.outputs.candidate_sha }}
+      version: ${{ steps.release.outputs.version }}
+      checksum: ${{ steps.release.outputs.checksum }}
+      release_commit: ${{ steps.release.outputs.releaseCommit }}
+    steps:
+      - name: Validate requested PR head
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "candidate_sha must be a full lowercase commit SHA"
+            exit 1
+          fi
+          matches=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+            --jq ".[] | select(.head.sha == \"$CANDIDATE_SHA\" and .base.repo.full_name == \"$GITHUB_REPOSITORY\") | .number")
+          count=$(printf '%s\n' "$matches" | sed '/^$/d' | wc -l)
+          if [[ "$count" -ne 1 ]]; then
+            echo "candidate_sha must identify exactly one open upstream PR head"
+            exit 1
+          fi
+          echo "candidate_sha=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ steps.candidate.outputs.candidate_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.21.0
+
+      - name: Discover the OpenShell release pinned by the candidate
+        id: release
+        run: |
+          set -euo pipefail
+          node frameworks/agent-harness-install/test/hosted-openshell-report.mjs discover \
+            frameworks/agent-harness-install/scripts/lib/openshell.sh
+          if [[ "$(grep '^available=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)" != "true" ]]; then
+            echo "The candidate does not pin a newer supported OpenShell release"
+            exit 1
+          fi
+
+      - name: Confirm the requested PR head is still current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$CANDIDATE_SHA" ]]; then
+            echo "Checkout does not match the requested candidate SHA"
+            exit 1
+          fi
+          matches=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+            --jq ".[] | select(.head.sha == \"$CANDIDATE_SHA\" and .base.repo.full_name == \"$GITHUB_REPOSITORY\") | .number")
+          count=$(printf '%s\n' "$matches" | sed '/^$/d' | wc -l)
+          if [[ "$count" -ne 1 ]]; then
+            echo "The requested PR head changed or is no longer open"
+            exit 1
+          fi
+
+  publish-test:
+    name: Create a draft OpenShell publisher test PR
+    needs: validate-candidate
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'open-edge-platform/edge-ai-libraries' &&
+      needs.validate-candidate.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: openshell-publication-test
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.validate-candidate.outputs.candidate_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.21.0
+
+      - name: Create the test-only draft PR
+        env:
+          UPSTREAM_GH_TOKEN: ${{ github.token }}
+          BRANCH_GH_TOKEN: ${{ secrets.SIV_USER_TOKEN_GH }}
+          CANDIDATE_VERSION: ${{ needs.validate-candidate.outputs.version }}
+          CANDIDATE_CHECKSUM: ${{ needs.validate-candidate.outputs.checksum }}
+          CANDIDATE_RELEASE_COMMIT: ${{ needs.validate-candidate.outputs.release_commit }}
+          CANDIDATE_SHA: ${{ needs.validate-candidate.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BRANCH_GH_TOKEN" ]]; then
+            echo "SIV_USER_TOKEN_GH must be configured"
+            exit 1
+          fi
+          node frameworks/agent-harness-install/test/hosted-openshell-report.mjs \
+            open-pr-test frameworks/agent-harness-install/scripts/lib/openshell.sh "$CANDIDATE_SHA"

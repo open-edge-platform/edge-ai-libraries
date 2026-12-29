@@ -26,8 +26,8 @@ are mounted read-only, so no rebuild is needed after a code change.
 
 ### REST API (`src/api`)
 
-| File | Checks |
-|------|--------|
+| Test File Name | Checks |
+|----------------|--------|
 | `test_pipelines_router.py` | `/pipelines` routes with a mocked manager: start and the options passed through, empty pipeline rejected, status list, summary, status and stop (200, 404, 409), pipeline catalog, named-pipeline start (503, 404, 400, 200) and `config.json` autostart. |
 | `test_pipelines_router_validation.py` | Path parameters: a non-UUID instance ID and invalid characters in name or version are rejected with 422 and never reach the handler. |
 | `test_validate_router.py` | `/validate` routes: submit with the default and a custom timeout, empty pipeline, missing manager (503), status list, status by ID, unknown ID (404). |
@@ -39,8 +39,8 @@ are mounted read-only, so no rebuild is needed after a code change.
 
 ### Legacy `config.json` support (`src/config`)
 
-| File | Checks |
-|------|--------|
+| Test File Name | Checks |
+|----------------|--------|
 | `test_config_models.py` | Pydantic models: publisher settings, pipeline parameters, pipeline entries, the full config and pipeline lookup by name. |
 | `test_config_loader.py` | Loading and validating a `config.json` file. |
 | `test_config_converter.py` | Building a pipeline string from a config entry and injecting request parameters as element properties. |
@@ -49,8 +49,8 @@ are mounted read-only, so no rebuild is needed after a code change.
 
 ### Pipeline engine (`src/core`)
 
-| File | Checks |
-|------|--------|
+| Test File Name | Checks |
+|----------------|--------|
 | `test_pipeline_manager.py` | State machine for stop and restart: stop of queued, running, stopping and restarting instances, a stop racing a failed start, error versus end of stream, restart only after teardown, `max_attempts`, and no restart after a cancel. |
 | `test_validation_skip.py` | `validate_pipeline` on or off, with valid and invalid pipelines, and the initial `QUEUED` state. |
 | `test_worker_recycle.py` | Idle recycling of the unpinned GStreamer worker: configured by environment, disabled by 0, not applied to busy workers, once per pipeline run. |
@@ -60,15 +60,15 @@ are mounted read-only, so no rebuild is needed after a code change.
 
 ### Optimizer (`src/core`)
 
-| File | Checks |
-|------|--------|
+| Test File Name | Checks |
+|----------------|--------|
 | `test_optimizer.py` | The `/optimize` request schema (defaults and invalid values), worker configuration for each profile and mode with a fake DL Streamer optimizer, the event stream, cancel and search budget, and preprocess. |
 | `test_optimizer_manager.py` | Job lifecycle with a fake worker process: submit, busy and shutdown rules, cancel with the kill timer, worker I/O and unexpected exit, final states, and preprocess errors. |
 
 ### Metrics and telemetry (`src/core`)
 
-| File | Checks |
-|------|--------|
+| Test File Name | Checks |
+|----------------|--------|
 | `test_metrics.py` | The DL Streamer bus-message contract: latency windows, merging, distributions and GenAI values. |
 | `test_telemetry.py` | OpenTelemetry export: which metrics are exported, retention of finished pipelines, flush when a pipeline finishes, the collection snapshot, and real OTLP JSON delivery to a local HTTP collector. |
 

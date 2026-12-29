@@ -30,16 +30,17 @@ debian_90_install_smart_tolling () {
 
     local delay=30
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION VIDEOS AND SCENES REQUIRED"
+    echo "@@ATTENTION @@CENTER VIDEOS AND SCENES REQUIRED"
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION Install videos and scenes following document:"
+    echo "@@ATTENTION @@CENTER Install videos and scenes following document:"
+    echo "@@ATTENTION @@BR"
     echo "@@ATTENTION ${repository%.git}/"
     echo "@@ATTENTION blob/$version/metro-vision-ai-app-recipe/smart-tolling/"
     echo "@@ATTENTION docs/user-guide/get-started/bring-your-own-data.md"
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION RUN '$installer_name start' to resume setup."
+    echo "@@ATTENTION @@CENTER RUN '$installer_name start' to resume setup."
     echo "@@ATTENTION @@BR"
-    echo "@@ATTENTION @@UNTIL +$delay Dismiss in %s "
+    echo "@@ATTENTION @@CENTER @@UNTIL +$delay Dismiss in %s "
     echo "@@ATTENTION @@BR"
     sleep $delay
 

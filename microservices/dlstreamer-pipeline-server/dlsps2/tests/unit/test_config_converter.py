@@ -4,7 +4,7 @@
 
 import pytest
 
-from config.converter import _inject_element_property, build_pipeline_string
+from config.converter import _inject_element_property, build_pipeline_string, check_no_placeholders
 from config.models import (
     PipelineConfig, PipelineParameters, PipelineParameterElement,
     PipelineParameterProperty
@@ -126,6 +126,35 @@ class TestInjectElementProperty:
         result = _inject_element_property(pipeline, "undistort", "settings", value)
 
         assert 'settings="<?xml version=\\"1.0\\"?> a\\\\b" ! fakesink' in result
+
+    @pytest.mark.parametrize("baked", [
+        "file-path=/tmp/baked.json",
+        "file-path = /tmp/baked.json",
+        'file-path="/tmp/my baked.json"',
+        "file-path='/tmp/baked.json'",
+    ])
+    def test_inject_replaces_value_from_pipeline_definition(self, baked):
+        """The request value replaces a baked one instead of being added as a duplicate."""
+        pipeline = f"videotestsrc ! gvametapublish name=destination method=file {baked} file-format=json ! fakesink"
+        result = _inject_element_property(pipeline, "destination", "file-path", "/tmp/request.json")
+
+        assert result == (
+            "videotestsrc ! gvametapublish name=destination method=file file-format=json "
+            "file-path=/tmp/request.json ! fakesink"
+        )
+
+    def test_inject_does_not_touch_similar_property_names(self):
+        pipeline = "videotestsrc ! gvametapublish name=destination file-path=/tmp/a.json ! fakesink"
+        result = _inject_element_property(pipeline, "destination", "path", "x")
+
+        assert "file-path=/tmp/a.json" in result
+        assert "path=x" in result
+
+    def test_inject_does_not_touch_other_elements(self):
+        pipeline = "gvadetect name=a device=CPU ! gvadetect name=b device=CPU ! fakesink"
+        result = _inject_element_property(pipeline, "b", "device", "GPU")
+
+        assert result == "gvadetect name=a device=CPU ! gvadetect name=b device=GPU ! fakesink"
 
 
 class TestBuildPipelineString:
@@ -445,3 +474,134 @@ class TestParameterInjectionCompat:
         result = build_pipeline_string(config, parameters={"count": 3})
 
         assert "count=3" in result
+
+
+def _config(pipeline: str, properties: dict | None = None) -> PipelineConfig:
+    """Build a PipelineConfig the way config.json is loaded (plain dicts)."""
+    data = {"name": "test", "pipeline": pipeline}
+    if properties is not None:
+        data["parameters"] = {"type": "object", "properties": properties}
+    return PipelineConfig.model_validate(data)
+
+
+DETECT = "videotestsrc ! gvadetect name=detection ! fakesink"
+
+
+class TestSchemaDefaults:
+    def test_default_applied_when_parameter_omitted(self):
+        config = _config(DETECT, {
+            "threshold": {"type": "number", "default": 0.3,
+                          "element": {"name": "detection", "property": "threshold"}},
+        })
+        assert "threshold=0.3" in build_pipeline_string(config)
+
+    def test_request_value_beats_default(self):
+        config = _config(DETECT, {
+            "threshold": {"type": "number", "default": 0.3,
+                          "element": {"name": "detection", "property": "threshold"}},
+        })
+        result = build_pipeline_string(config, parameters={"threshold": 0.7})
+        assert "threshold=0.7" in result
+        assert "threshold=0.3" not in result
+
+    def test_default_from_environment(self, monkeypatch):
+        monkeypatch.setenv("DETECTION_DEVICE", "GPU")
+        config = _config(DETECT, {
+            "detection-device": {"type": "string", "default": "{env[DETECTION_DEVICE]}",
+                                 "element": {"name": "detection", "property": "device"}},
+        })
+        assert "device=GPU" in build_pipeline_string(config)
+
+    def test_default_with_unset_environment_variable_is_dropped(self, monkeypatch):
+        monkeypatch.delenv("DETECTION_DEVICE", raising=False)
+        config = _config(DETECT, {
+            "detection-device": {"type": "string", "default": "{env[DETECTION_DEVICE]}",
+                                 "element": {"name": "detection", "property": "device"}},
+        })
+        assert build_pipeline_string(config) == DETECT
+
+    def test_non_string_type_default_is_json_decoded(self, monkeypatch):
+        monkeypatch.setenv("BATCH", "4")
+        config = _config("{{ parameters.batch + 1 }}", {
+            "batch": {"type": "integer", "default": "{env[BATCH]}"},
+        })
+        assert build_pipeline_string(config) == "5"
+
+    def test_explicit_null_default_is_applied(self):
+        config = _config("videotestsrc ! fakesink", {"x": {"default": None}})
+        assert build_pipeline_string(config) == "videotestsrc ! fakesink"
+
+
+class TestInlineTemplates:
+    PIPELINE = (
+        "{auto_source} ! videoscale ! video/x-raw,width={{ parameters.width }},height={{ parameters.height }} "
+        "! gvadetect name=detection model=/models/{{ parameters.model }}/FP16/model.xml ! fakesink"
+    )
+
+    def test_parameters_rendered_inline(self):
+        result = build_pipeline_string(
+            _config(self.PIPELINE), parameters={"width": 1280, "height": 720, "model": "yolo11s"}
+        )
+        assert result == (
+            "{auto_source} ! videoscale ! video/x-raw,width=1280,height=720 "
+            "! gvadetect name=detection model=/models/yolo11s/FP16/model.xml ! fakesink"
+        )
+
+    def test_default_used_inline(self):
+        config = _config(self.PIPELINE, {"width": {"type": "integer", "default": 640},
+                                         "height": {"type": "integer", "default": 480}})
+        result = build_pipeline_string(config, parameters={"model": "m"})
+        assert "width=640,height=480" in result
+
+    def test_bool_rendered_lowercase(self):
+        assert build_pipeline_string(_config("fakesink sync={{ parameters.s }}"), {"s": False}) == "fakesink sync=false"
+
+    def test_request_sections_available(self):
+        config = _config("fakesink name={{ tags.camera }}")
+        assert build_pipeline_string(config, request={"tags": {"camera": "cam1"}}) == "fakesink name=cam1"
+
+    def test_missing_parameter_is_rejected(self):
+        with pytest.raises(ValueError, match="width"):
+            build_pipeline_string(_config(self.PIPELINE), parameters={"height": 720, "model": "m"})
+
+    @pytest.mark.parametrize("value", ["m ! filesink location=/tmp/x", "a b", 'a"b', "a'b", "a\\b", "x\ny"])
+    def test_unsafe_string_value_is_rejected(self, value):
+        with pytest.raises(ValueError, match="inline"):
+            build_pipeline_string(_config(self.PIPELINE), parameters={"width": 1, "height": 1, "model": value})
+
+    @pytest.mark.parametrize("value", [{"a": 1}, [1, 2], None])
+    def test_non_scalar_value_is_rejected(self, value):
+        with pytest.raises(ValueError, match="inline"):
+            build_pipeline_string(_config("fakesink x={{ parameters.v }}"), parameters={"v": value})
+
+    def test_sandbox_blocks_unsafe_attribute_access(self):
+        with pytest.raises(ValueError, match="template"):
+            build_pipeline_string(_config("fakesink x={{ parameters.__class__.__mro__ }}"), parameters={})
+
+    def test_syntax_error_is_rejected(self):
+        with pytest.raises(ValueError, match="template"):
+            build_pipeline_string(_config("fakesink x={{ parameters. }}"))
+
+    def test_pipeline_without_template_markers_is_untouched(self):
+        pipeline = "videotestsrc ! video/x-raw,format={ NV12, I420 } ! fakesink"
+        assert build_pipeline_string(_config(pipeline)) == pipeline
+
+
+class TestCheckNoPlaceholders:
+    @pytest.mark.parametrize("pipeline", [
+        "fakesink x={{ parameters.width }}",
+        "fakesink {% if x %}",
+        "gvadetect model={models[object_detection][yolo][network]} ! fakesink",
+        "{auto_source} ! fakesink",
+    ])
+    def test_unresolved_placeholder_is_rejected(self, pipeline):
+        with pytest.raises(ValueError, match="placeholder"):
+            check_no_placeholders(pipeline)
+
+    @pytest.mark.parametrize("pipeline", [
+        "videotestsrc ! video/x-raw,format={ NV12, I420 } ! fakesink",
+        "videotestsrc ! video/x-raw,format={NV12} ! fakesink",
+        'gvapython kwarg="{\\"a\\": 1}" ! fakesink',
+    ])
+    def test_valid_braces_are_accepted(self, pipeline):
+        check_no_placeholders(pipeline)

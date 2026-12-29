@@ -3,9 +3,13 @@
 #pragma once
 
 // Shared OpenCL SIFT match kernel source (extractor residency + OpenCLMatcher).
+// Default path mirrors SYCL MatchSiftDataSoAGlobal: one WI per query, dense
+// global descriptor stream, no local tile / barriers. On Arc NEO this scales
+// with feature count like SYCL L0 nolt (~2x vs the prior TILE=16 local kernel
+// at OpenCV-aligned ~6.6k feats).
 inline constexpr const char *kOpenCLSiftMatchKernelSource = R"CLC(
-#define TILE 16
 #define DESCRIPTOR_SIZE 128
+#define WG 16
 
 __kernel void match_sift_descriptors(
     __global const float *query_desc,
@@ -18,75 +22,45 @@ __kernel void match_sift_descriptors(
     __global float *match_y,
     const int query_count,
     const int train_count) {
-  __local float train_tile[TILE * DESCRIPTOR_SIZE];
-  const int lane = get_local_id(0);
-  const int query_index = get_group_id(0) * TILE + lane;
+  const int query_index = get_global_id(0);
+  if (query_index >= query_count)
+    return;
 
-  float query[DESCRIPTOR_SIZE];
+  const __global float *query =
+      query_desc + (size_t)query_index * DESCRIPTOR_SIZE;
   float best = -1.0f;
   float second = -1.0f;
   int best_index = -1;
 
-  if (query_index < query_count) {
-    const int base = query_index * DESCRIPTOR_SIZE;
-    for (int d = 0; d < DESCRIPTOR_SIZE; d += 4) {
-      query[d + 0] = query_desc[base + d + 0];
-      query[d + 1] = query_desc[base + d + 1];
-      query[d + 2] = query_desc[base + d + 2];
-      query[d + 3] = query_desc[base + d + 3];
+  for (int t = 0; t < train_count; ++t) {
+    const __global float *train =
+        train_desc + (size_t)t * DESCRIPTOR_SIZE;
+    float4 acc = (float4)(0.0f);
+    for (int i = 0; i < 32; ++i) {
+      const int d = i * 4;
+      const float4 q = (float4)(query[d + 0], query[d + 1], query[d + 2],
+                                query[d + 3]);
+      const float4 c = (float4)(train[d + 0], train[d + 1], train[d + 2],
+                                train[d + 3]);
+      acc += q * c;
+    }
+    const float dot = acc.x + acc.y + acc.z + acc.w;
+    if (dot > best) {
+      second = best;
+      best = dot;
+      best_index = t;
+    } else if (dot > second) {
+      second = dot;
     }
   }
 
-  for (int base = 0; base < train_count; base += TILE) {
-    const int load_index = base + lane;
-    if (load_index < train_count) {
-      const int src = load_index * DESCRIPTOR_SIZE;
-      const int dst = lane * DESCRIPTOR_SIZE;
-      for (int d = 0; d < DESCRIPTOR_SIZE; d += 4) {
-        train_tile[dst + d + 0] = train_desc[src + d + 0];
-        train_tile[dst + d + 1] = train_desc[src + d + 1];
-        train_tile[dst + d + 2] = train_desc[src + d + 2];
-        train_tile[dst + d + 3] = train_desc[src + d + 3];
-      }
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-
-    const int tile_count = min(TILE, train_count - base);
-    if (query_index < query_count) {
-      for (int candidate = 0; candidate < tile_count; ++candidate) {
-        float dot = 0.0f;
-        const int cand_base = candidate * DESCRIPTOR_SIZE;
-        for (int d = 0; d < DESCRIPTOR_SIZE; d += 4) {
-          float4 q = (float4)(query[d + 0], query[d + 1], query[d + 2],
-                              query[d + 3]);
-          float4 t = (float4)(train_tile[cand_base + d + 0],
-                              train_tile[cand_base + d + 1],
-                              train_tile[cand_base + d + 2],
-                              train_tile[cand_base + d + 3]);
-          float4 p = q * t;
-          dot += p.x + p.y + p.z + p.w;
-        }
-        if (dot > best) {
-          second = best;
-          best = dot;
-          best_index = base + candidate;
-        } else if (dot > second) {
-          second = dot;
-        }
-      }
-    }
-    barrier(CLK_LOCAL_MEM_FENCE);
-  }
-
-  if (query_index < query_count) {
-    match_index[query_index] = best_index;
-    best_score[query_index] = best;
-    ambiguity[query_index] =
-        (second >= 0.0f) ? (second / (best + 1.0e-6f)) : 1.0f;
-    match_x[query_index] =
-        (best_index >= 0) ? train_xy[best_index * 2 + 0] : 0.0f;
-    match_y[query_index] =
-        (best_index >= 0) ? train_xy[best_index * 2 + 1] : 0.0f;
-  }
+  match_index[query_index] = best_index;
+  best_score[query_index] = best;
+  ambiguity[query_index] =
+      (second >= 0.0f) ? (second / (best + 1.0e-6f)) : 1.0f;
+  match_x[query_index] =
+      (best_index >= 0) ? train_xy[best_index * 2 + 0] : 0.0f;
+  match_y[query_index] =
+      (best_index >= 0) ? train_xy[best_index * 2 + 1] : 0.0f;
 }
 )CLC";

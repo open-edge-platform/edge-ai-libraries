@@ -18,7 +18,9 @@ act_panelled_logs () {(
 #                           report anchored to the BOTTOM.
 #   @@FOCUS      <name>     pin the right pane to <name>
 #   @@FOCUS                 (no argument) release the pin
-#   @@ATTENTION <text>      add a line to a centred overlay box on top of the panels
+#   @@ATTENTION <text>      add a left-aligned line to a centered overlay box
+#                           on top of the panels
+#   @@ATTENTION @@CENTER <text> add a centered line; may prefix @@UNTIL
 #   @@ATTENTION @@BR        add a blank line to the box
 #   @@ATTENTION @@UNTIL <t> [fmt]
 #                           add a countdown line at this position and close the
@@ -151,6 +153,7 @@ FAIL_TITLE=""
 declare -a FAILROWS=()
 
 declare -a AT_LINES=()   # non-empty => attention overlay is showing
+declare -A AT_CENTER=()  # line indexes that should be centered
 declare -A AT_SEG=()     # screen row -> box segment for this frame
 AT_UNTIL=0               # epoch seconds when it closes (0 = stays up)
 AT_CD=-1                 # index of the countdown line in AT_LINES
@@ -629,7 +632,7 @@ _clear_highlight() {
 }
 
 _attention_close() {
-  AT_LINES=(); AT_UNTIL=0; AT_CD=-1; AT_FMT=""; AT_SEG=()
+  AT_LINES=(); AT_CENTER=(); AT_UNTIL=0; AT_CD=-1; AT_FMT=""; AT_SEG=()
   AT_GUARD=$(( ${EPOCHREALTIME%.*} + 10 ))   # keep wiping late wall/console text
   FULL_CLEAR=1; LEFT_VALID=0
 }
@@ -1111,7 +1114,12 @@ _attention_build() {
     line=${body[i]}
     _dwidth "$line"; w=$REPLY
     if (( w > bw - 4 )); then _fit_v $(( bw - 4 )) "$line" 1; line=$FITTED; w=$(( bw - 4 )); fi
-    pl=$(( (bw - 2 - w) / 2 )); pr=$(( bw - 2 - w - pl ))
+    if [[ ${AT_CENTER[$i]:-0} == 1 ]]; then
+      pl=$(( (bw - 2 - w) / 2 ))
+    else
+      pl=1
+    fi
+    pr=$(( bw - 2 - w - pl ))
     printf -v "AT_SEG[$(( top + i + 1 ))]" '\033[%d;%dH%s%s%s%*s%s%s%s%*s%s%s%s' \
       $(( top + i + 1 )) $lc "$C_RED" "$BC_V" "$C_RESET" $pl '' \
       "$C_BOLD$C_YELLOW" "$line" "$C_RESET" $pr '' "$C_RED" "$BC_V" "$C_RESET"
@@ -1184,6 +1192,12 @@ _handle_line() {
       else _touch_comp "$rest"; FOCUS=$rest; fi
       _draw 1; return ;;
     @@ATTENTION)
+      local centered=0 center_index
+      if [[ $rest == '@@CENTER '* ]]; then
+        centered=1
+        rest=${rest#@@CENTER }
+        rest=${rest#"${rest%%[![:space:]]*}"}
+      fi
       case $rest in
         '')    return ;;
         @@BR)  AT_LINES+=("") ;;
@@ -1194,8 +1208,12 @@ _handle_line() {
           if   [[ $t == ++([0-9]) ]]; then AT_UNTIL=$(( ${EPOCHREALTIME%.*} + ${t#+} ))
           elif [[ $t == +([0-9])  ]]; then AT_UNTIL=$t
           else return; fi
-          AT_FMT=$fmt; AT_CD=${#AT_LINES[@]}; AT_LINES+=("") ;;
-        *)     AT_LINES+=("$rest") ;;
+          AT_FMT=$fmt; AT_CD=${#AT_LINES[@]}; AT_LINES+=("")
+          if (( centered )); then AT_CENTER[$AT_CD]=1; fi ;;
+        *)
+          center_index=${#AT_LINES[@]}
+          AT_LINES+=("$rest")
+          if (( centered )); then AT_CENTER[$center_index]=1; fi ;;
       esac
       _draw 1; return ;;
     @@OK|@@FAIL)

@@ -1,0 +1,2 @@
+This is an intentionally invalid file used to test the upload validation error path.
+The VSS application should reject this file because it is not a video format.

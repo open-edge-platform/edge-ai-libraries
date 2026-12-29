@@ -26,6 +26,7 @@ import { useAsyncJob } from "@/hooks/useAsyncJob";
 import { formatElapsedTimeMillis } from "@/lib/timeUtils";
 import { ModelInstallStatusIndicator } from "@/features/models/ModelInstallStatusIndicator";
 import { asString } from "@/lib/utils";
+import { ModelLicense } from "@/features/models/ModelLicense";
 import {
   handleApiError,
   handleAsyncJobError,
@@ -33,6 +34,7 @@ import {
 } from "@/lib/apiUtils.ts";
 
 const ITEMS_PER_PAGE = 13;
+const ULTRALYTICS_LICENSE = "AGPL-3.0";
 
 const getModelDocsUrl = (name: string): string | null => {
   const match = name.match(/^(yolov\d+|yolo\d+)/i);
@@ -80,7 +82,11 @@ export const UltralyticsBrowser = ({
     setInstallingName(name);
     try {
       await runInstall({
-        modelDownloadRequest: { names: [name], hub: "ultralytics" },
+        modelDownloadRequest: {
+          names: [name],
+          hub: "ultralytics",
+          license: getModelDocsUrl(name) ? ULTRALYTICS_LICENSE : undefined,
+        },
       });
       dispatch(api.util.invalidateTags(["models"]));
       toast.success(`Model "${name}" installed successfully.`);
@@ -187,6 +193,7 @@ export const UltralyticsBrowser = ({
             <TableRow>
               <TableHead>Name</TableHead>
               <TableHead>Model Page</TableHead>
+              <TableHead>License</TableHead>
               <TableHead className="w-56 text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -214,6 +221,12 @@ export const UltralyticsBrowser = ({
                     ) : (
                       "—"
                     )}
+                  </TableCell>
+                  <TableCell>
+                    <ModelLicense
+                      license={docsUrl ? ULTRALYTICS_LICENSE : null}
+                      iconPosition="left"
+                    />
                   </TableCell>
                   <TableCell className="text-right">
                     {!name ? null : installedNames.has(name) ? (

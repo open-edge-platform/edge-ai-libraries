@@ -335,7 +335,9 @@ in its broker's loopback classification, causing `Permission denied` during
 server bind/connect and preventing agent startup before model inference.
 New dcode sandboxes set `FF_INMEM_CORE=false` to select LangGraph's Python
 in-memory compatibility runtime and `PYTHON_GRPC_BIND_HOST=::1` to keep any
-remaining Python checkpoint-service listener on native loopback. These are
+remaining Python checkpoint-service listener on native loopback. The dcode
+sandbox image constrains `langgraph-api` to the validated `0.19.0` version so
+fresh builds do not silently select a newer transitive release. These are
 sandbox-local runtime settings, not disabled security checks: filesystem and
 network policies, privilege dropping and the integrated OpenShell pin remain
 unchanged. Existing sandbox creation environments are immutable; back up their
@@ -431,11 +433,34 @@ a version mismatch cannot pass. Preserve the workflow URL and uploaded
 upgrade PR. Passing acceptance is not a security review or a guarantee for
 other models, hardware or deployments.
 
-The separate upgrade workflow discovers only the latest stable release. PR
-validation runs that latest candidate without write permissions. A push to
-`main`, the weekly schedule, or manual dispatch runs the same acceptance; only
-a successful latest-candidate run on `main` can commit the version/checksum pin
-and create an upgrade PR. The workflow does not replay historical releases.
+The separate upgrade workflow targets the stable release `v0.1.12`, pinned in
+`hosted-openshell-report.mjs`. It does not discover later releases automatically;
+maintainers must update the target pin to test a newer release. PR validation
+runs the pinned candidate without write permissions. A push to `main`, the
+weekly schedule, or manual dispatch runs the same acceptance; only a successful
+candidate run on `main` can commit the version/checksum pin and create an
+upgrade PR.
+If `main` advances during validation, unrelated changes are tolerated and the
+upgrade branch uses the newer base. Changes to AHI or its OpenShell workflows,
+divergent history, or incomplete comparison results dispatch a fresh workflow
+run on latest `main`, which repeats discovery and live acceptance before
+publishing. Automatic stale-acceptance retries are limited to two; after that,
+the publisher fails closed. If a relevant change races with branch creation,
+cleanup uses a Git SHA lease to delete only a branch still pointing at this
+run's own pin commit. Failed pin writes also clean up an unchanged branch.
+If PR creation fails, a later run can reuse an orphan branch only when its base
+and single pin-only commit match the newly validated candidate exactly; other
+orphan branches require manual review. An ambiguous PR creation response is
+reconciled against open PRs before reporting failure.
+Upgrade publication uses a dedicated fork. Configure the repository variable
+`OPENSHELL_UPGRADE_FORK_OWNER` and the Actions secret
+`OPENSHELL_UPGRADE_FORK_TOKEN`, a token with contents write access to that fork.
+Set repository variable `OPENSHELL_UPGRADE_FORK_REPO` to the fork repository name. It defaults to `edge-ai-libraries`; a differently named fork must set this value to its repository name without the owner prefix.
+The publisher uses the job's `GITHUB_TOKEN` for upstream PR creation and
+stale-validation dispatch. Upstream repository settings must allow GitHub
+Actions to create pull requests; PR workflows created by `GITHUB_TOKEN` may
+require maintainer approval. Fork writes are rejected unless GitHub reports the
+configured repository as a fork of this upstream.
 
 The schedule then runs without manual intervention. GitHub scheduling can be
 delayed; public-repository schedules can also be disabled after prolonged
@@ -450,7 +475,7 @@ Retain evidence of repeated unattended passing runs, including a cold run (this
 workflow currently restores no caches), and confirm a deliberate acceptance
 failure prevents success. The separate candidate-version runs in #4219
 from the initial implementation remain historical evidence; the current
-workflow validates the latest stable release only.
+workflow validates only its pinned stable release.
 The reporter's offline tests exercise failure, missing/truncated TAP, skipped
 cases, missing receipts and failed executable launch. They do not replace a
 negative live run. Add merge requirements only after this qualification;

@@ -100,7 +100,9 @@ class VideoSummarizer:
                                 f"should match with total levels: {self.total_levels}"
                     ).model_dump()
                 )
-        logger.info(f"Multi-level config: levels={self.total_levels}, level_sizes={self.level_sizes}")
+        safe_levels = str(self.total_levels).replace("\r", "").replace("\n", "")
+        safe_sizes = str(self.level_sizes).replace("\r", "").replace("\n", "")
+        logger.info(f"Multi-level config: levels={safe_levels}, level_sizes={safe_sizes}")
 
         # Parse processor_kwargs from user's request
         self.chunking_method = chunking_method

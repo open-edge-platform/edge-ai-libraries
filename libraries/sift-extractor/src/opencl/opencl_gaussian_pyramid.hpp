@@ -49,9 +49,14 @@ public:
       const std::vector<GaussianLevel> &gaussian_levels, int octave_count,
       int intervals);
     GaussianDoGPyramid build_with_differences(
+      const float *image, std::size_t image_floats, int width, int height,
+      int octave_count, int intervals, float base_sigma,
+      bool keep_on_device = false, bool wait_for_completion = true,
+      bool assume_finite = false);
+    GaussianDoGPyramid build_with_differences(
       const std::vector<float> &image, int width, int height, int octave_count,
       int intervals, float base_sigma, bool keep_on_device = false,
-      bool wait_for_completion = true);
+      bool wait_for_completion = true, bool assume_finite = false);
 
 private:
   OpenCLGaussianBlur primitives_;

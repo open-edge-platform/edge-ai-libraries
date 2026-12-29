@@ -87,6 +87,7 @@ class ModelCatalogSpec(TypedDict):
     unsupported_devices: str | None
     link: str | None
     gated: str | None
+    license: str | None
     precisions: list[ModelPrecisionSpec]
     extra_model_procs: list[str]
     download_request: dict[str, Any] | None
@@ -415,6 +416,12 @@ def _validate_model_catalog_spec(
                 ", ".join(_VALID_GATED_VALUES),
             )
         gated = None
+    license_raw = loaded.get("license")
+    license_ = (
+        license_raw.strip()
+        if isinstance(license_raw, str) and license_raw.strip()
+        else None
+    )
     extra_model_procs_raw = loaded.get("extra_model_procs")
     extra_model_procs = (
         [p.strip() for p in extra_model_procs_raw if isinstance(p, str) and p.strip()]
@@ -436,6 +443,7 @@ def _validate_model_catalog_spec(
         unsupported_devices=unsupported_devices,
         link=link,
         gated=gated,
+        license=license_,
         precisions=valid_precisions,
         extra_model_procs=extra_model_procs,
         download_request=download_request,
@@ -678,6 +686,7 @@ async def _seed_models(
             unsupported_devices=spec["unsupported_devices"],
             link=spec["link"],
             gated=spec["gated"],
+            license=spec["license"],
             is_custom=False,
             install_status="installed" if model_installed else "not_installed",
             installed_at=now if model_installed else None,

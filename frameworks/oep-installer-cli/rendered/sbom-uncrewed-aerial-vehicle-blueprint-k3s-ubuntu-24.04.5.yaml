@@ -1,7 +1,7 @@
 "schema-version": "1"
-"cli-version": "90404c3c94c7a42aac5cb4bbe78a841009f2fb25"
-"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/90404c3c94c7a42aac5cb4bbe78a841009f2fb25/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
-"cli-sha256": "43b682de61542cf25f2e6b069b2f9f1040c266a290b1f4370a27670f0dcdac42"
+"cli-version": "e92018f94c45ab86c8e4a48cece44ee132e8e154"
+"cli-url": "https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/e92018f94c45ab86c8e4a48cece44ee132e8e154/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace"
+"cli-sha256": "1e8523b58929796d1684ca0bfc6c8c764641832931cb676b3880a2cf88aa47f8"
 "install-cmdline": ["openedge-cli","install","uncrewed_aerial_vehicle_blueprint","--edgepack","--k3s"]
 "module-list": ["uncrewed_aerial_vehicle_blueprint"]
 ---
@@ -23,7 +23,7 @@
 "pkg-list": ["linux-image-7.0.0-42-generic","linux-headers-7.0.0-42-generic"]
 "kernel-cmdline": ["xe.max_vfs=7","xe.force_probe=*","modprobe.blacklist=i915","udmabuf.list_limit=8192"]
 ---
-"pkg-list": ["ubuntu-server","-ubuntu-desktop","-ubuntu-desktop-minimal","-gdm3"]
+"pkg-list": ["mokutil","shim-signed"]
 ---
 "pkg-list": ["autoconf"]
 ---

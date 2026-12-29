@@ -682,6 +682,23 @@ runner_failure_propagation() {
   ' _ "$SCRIPT_DIR"
 }
 
+dcode_constraint_pinned() {
+  local dockerfile="$1"
+  grep -Fq 'if [[ "$1" == deepagents-code ]]; then' "$dockerfile" || return 1
+  grep -Fq 'langgraph-api==0.19.0' "$dockerfile" || return 1
+  grep -Fq 'export UV_CONSTRAINT=/tmp/harness-dcode-constraints.txt' "$dockerfile"
+}
+
+dcode_constraint_rejects_incomplete() {
+  local dockerfile="$TEST_ROOT/incomplete-dcode.Dockerfile"
+  printf '%s\n' 'export UV_CONSTRAINT=/tmp/harness-dcode-constraints.txt' >"$dockerfile"
+  refute dcode_constraint_pinned "$dockerfile"
+  printf '%s\n' 'if [[ "$1" == deepagents-code ]]; then' 'export UV_CONSTRAINT=/tmp/harness-dcode-constraints.txt' >"$dockerfile"
+  refute dcode_constraint_pinned "$dockerfile"
+  printf '%s\n' 'langgraph-api==0.19.0' 'export UV_CONSTRAINT=/tmp/harness-dcode-constraints.txt' >"$dockerfile"
+  refute dcode_constraint_pinned "$dockerfile"
+}
+
 printf 'TAP version 13\n'
 run_case 'OpenClaw startup exports private SQLite temp before Node and initializes FTS5' startup_fresh
 run_case 'OpenClaw startup replaces an inherited SQLite temp path' startup_inherited_temp
@@ -755,6 +772,8 @@ run_case 'Docker build context includes model configuration helper' bash -c '
   grep -Fxq "COPY openshell/model-config.mjs /opt/harness/model-config.mjs" "$1/openshell/Dockerfile"
   grep -Fq "deepagents-code) install_dcode" "$1/openshell/Dockerfile"
 ' _ "$SCRIPT_DIR"
+run_case 'Deep Agents sandbox pins the validated LangGraph API dependency' dcode_constraint_pinned "$SCRIPT_DIR/openshell/Dockerfile"
+run_case 'Deep Agents sandbox pin check rejects incomplete configuration' dcode_constraint_rejects_incomplete
 run_case 'Docker build context ships the sandbox telemetry helper and the OpenClaw exporter plugin' bash -c '
   grep -Fxq "!openshell/observability-config.mjs" "$1/.dockerignore"
   grep -Fxq "COPY openshell/observability-config.mjs /opt/harness/observability-config.mjs" "$1/openshell/Dockerfile"

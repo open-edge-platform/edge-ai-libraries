@@ -189,6 +189,8 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `removal_uses_installation_lock` | Concurrent install/removal | Use the per-agent installation lock during removal. |
 | `runner_failure_propagation` | Intermediate assertion failure | Ensure an earlier failed assertion cannot be masked by a later successful command. |
 | Docker build context includes model configuration helper | Build-input wiring | Check the helper's inclusion, Dockerfile copy and Dcode installer dispatch text; this is not an image build. |
+| Deep Agents sandbox pins the validated LangGraph API dependency | Build-input wiring | Check that the sandbox-only installer constraint is present; this is not an image build. |
+| Deep Agents sandbox pin check rejects incomplete configuration | Negative build-input checks | Reject missing agent guard or dependency version even when the constraint export is present. |
 | Dcode provider policy allows its pinned Python and avoids nested interpreter | Dcode runtime wiring | Check provider-policy and connection-command text for pinned Python, transient key/update flags and `--no-interpreter`; this is not a live network check. |
 | installer documents runtime | Installer help | Keep the runtime option in CLI help. |
 | uninstaller documents runtime | Uninstaller help | Keep the runtime option in CLI help. |

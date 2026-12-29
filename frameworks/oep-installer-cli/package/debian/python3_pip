@@ -1,0 +1,8 @@
+
+debian_30_install_python3_pip () {
+  ensure_apt_install_package python3-pip
+}
+
+debian_30_sbom_python3_pip () {
+  ensure_sbom_format pkg-list python3-pip
+}

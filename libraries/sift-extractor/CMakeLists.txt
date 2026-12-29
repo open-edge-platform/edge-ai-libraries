@@ -49,6 +49,7 @@ if(SIFT_ENABLE_OPENCL)
     src/opencl/opencl_device.cpp
     src/opencl/opencl_gaussian_blur.cpp
     src/opencl/opencl_gaussian_pyramid.cpp
+    src/opencl/opencl_cudasift_pyramid.cpp
     src/opencl/opencl_extrema.cpp
     src/opencl/opencl_matcher.cpp
     src/opencl_extractor.cpp

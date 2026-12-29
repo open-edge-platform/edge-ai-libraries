@@ -1,0 +1,60 @@
+{
+  "test_summary_contract": [
+    {
+      "DESCRIPTION": "Summary completes with exactly 2 chunks of 4 frames each for the 60 s clip",
+      "SCENARIO": "Positive",
+      "MARKERS": ["summary"],
+      "CHECK": "chunks_frames"
+    },
+    {
+      "DESCRIPTION": "Audio transcription ran as part of the summary",
+      "SCENARIO": "Positive",
+      "MARKERS": ["summary"],
+      "CHECK": "audio"
+    },
+    {
+      "DESCRIPTION": "Object detection (evam) pipeline settings were applied to the summary",
+      "SCENARIO": "Positive",
+      "MARKERS": ["summary"],
+      "CHECK": "object_detection"
+    },
+    {
+      "DESCRIPTION": "Custom prompts were stored with the summary and a non-empty summary was produced",
+      "SCENARIO": "Positive",
+      "MARKERS": ["summary"],
+      "CHECK": "custom_prompts"
+    }
+  ],
+  "test_search_contract": [
+    {
+      "DESCRIPTION": "Text query is accepted after the shared ingest and the video is listed in search results",
+      "SCENARIO": "Positive",
+      "MARKERS": ["search"],
+      "PAYLOAD": {"query": "A car driving"},
+      "EXPECTED_RESULT": 201
+    },
+    {
+      "DESCRIPTION": "Text query with a time filter is accepted",
+      "SCENARIO": "Positive",
+      "MARKERS": ["search"],
+      "PAYLOAD": {"query": "Car seen in last 2 minutes"},
+      "EXPECTED_RESULT": 201
+    }
+  ],
+  "test_search_rejects_invalid_file": [
+    {
+      "DESCRIPTION": "Uploading a non-video file for embedding is rejected",
+      "SCENARIO": "Negative",
+      "MARKERS": ["search", "negative"],
+      "FILEPATH": "testdata/files/not-a-video.txt",
+      "EXPECTED_RESULT": 422
+    }
+  ],
+  "test_summary_and_search_share_video": [
+    {
+      "DESCRIPTION": "The same uploaded video backs both the summary and the search ingest",
+      "SCENARIO": "Positive",
+      "MARKERS": ["summary", "search"]
+    }
+  ]
+}

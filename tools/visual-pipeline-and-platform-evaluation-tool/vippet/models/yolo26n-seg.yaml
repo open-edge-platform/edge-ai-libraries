@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: yolo26n-seg
-display_name: YOLO 26n Segmentation
+display_name: Ultralytics YOLO 26n Segmentation
 description: "YOLO26 nano instance-segmentation model producing per-object pixel masks for the 80 COCO categories with minimal compute."
 source: public
 hub: ultralytics
+license: AGPL-3.0
 type: image_segmentation
 precisions:
   - precision: FP32

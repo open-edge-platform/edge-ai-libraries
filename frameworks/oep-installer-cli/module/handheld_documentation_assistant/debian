@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+configure_handheld_documentation_assistant () {
+  workspace="$(ensure_project_path)/handheld_documentation_assistant"
+  app_dir="$workspace/soldier/applications/documentation-assistant"
+  version="$(ensure_parse_value_option version --version=main "$@")"
+  repository=https://github.com/open-edge-platform/federal-and-aerospace-ai-suite.git
+  port=8090
+  used_ports=("$port")
+}
+
+verify_handheld_documentation_assistant () {
+  [ -r "$app_dir/Makefile" ] &&
+    [ -r "$app_dir/compose/compose.yaml" ] &&
+    [ -r "$app_dir/config/images.env" ] &&
+    [ -r "$app_dir/.env" ] &&
+    [ -r "$app_dir/data/host/prereq-host.json" ]
+}
+
+debian_90_profile_handheld_documentation_assistant () {
+  echo "curl git make docker_io edge_base"
+}
+
+debian_90_install_handheld_documentation_assistant () {
+  configure_handheld_documentation_assistant "$@"
+  if verify_handheld_documentation_assistant && ! ensure_parse_reinstall "$@"; then
+    echo "handheld_documentation_assistant is installed." >&2
+  else
+    ensure_disk_size 35000
+    ensure_container_namespace install handheld_documentation_assistant "${used_ports[@]/#/port:}"
+
+    echo "@@STEP Cloning repository"
+    ensure_git_clone "$workspace" "$version" "$repository" soldier/applications/documentation-assistant
+
+    echo "@@STEP Preparing application and models"
+    cd "$app_dir"
+    make prereq
+    make check
+    verify_handheld_documentation_assistant
+  fi
+
+  echo "@@HIGHLIGHT workspace: ${workspace/#"$HOME"/~}"
+  echo "@@HIGHLIGHT $installer_name start|remove"
+}
+
+debian_90_start_handheld_documentation_assistant () {
+  configure_handheld_documentation_assistant "$@"
+  ensure_container_namespace start handheld_documentation_assistant "${used_ports[@]/#/port:}"
+  cd "$app_dir"
+  make run
+  echo "@@HIGHLIGHT URL: http://127.0.0.1:$port/"
+  echo "@@HIGHLIGHT $installer_name stop|remove"
+}
+
+debian_90_stop_handheld_documentation_assistant () {
+  configure_handheld_documentation_assistant "$@"
+  cd "$app_dir" && make stop
+}
+
+debian_90_remove_handheld_documentation_assistant () {
+  configure_handheld_documentation_assistant "$@"
+  cd "$app_dir" && {
+    make stop || true
+    make clean || true
+  }
+  ensure_rm "$workspace"
+}

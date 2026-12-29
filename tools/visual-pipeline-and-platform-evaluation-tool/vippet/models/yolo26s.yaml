@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: yolo26s
-display_name: YOLO 26s
+display_name: Ultralytics YOLO 26s
 description: "YOLO26 small object detector delivering real-time detection and classification of the 80 COCO object categories."
 source: public
 hub: ultralytics
+license: AGPL-3.0
 type: object_detection
 precisions:
   - precision: INT8

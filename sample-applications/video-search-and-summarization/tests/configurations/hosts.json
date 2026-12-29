@@ -1,0 +1,13 @@
+{
+  "API_ENDPOINTS": {
+    "STREAMS": "/manager/streams",
+    "FRAMES": "/manager/frames",
+    "UPLOAD": "/manager/videos",
+    "SUMMARY": "/manager/summary",
+    "STATES": "/manager/states",
+    "SEARCH": "/manager/search",
+    "SEARCH_QUERY": "/manager/search/query",
+    "EMBEDDING": "/manager/videos/search-embeddings",
+    "HEALTH": "/manager/health"
+  }
+}
