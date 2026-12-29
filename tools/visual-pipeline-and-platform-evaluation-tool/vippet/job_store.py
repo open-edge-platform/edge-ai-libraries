@@ -13,9 +13,10 @@ import threading
 import time
 from collections.abc import Callable
 from enum import StrEnum
-from typing import Protocol
+from typing import Protocol, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import database
@@ -78,7 +79,7 @@ class JobStore:
             end_time: End time in milliseconds since epoch, or None while running.
             payload: JSON-safe job data, usually from ``job_codec.encode``.
         """
-        self._mark_written(job_id)
+        self._mark_written(job_id, state)
         async with _session_maker()() as session:
             await session.merge(
                 JobRow(
@@ -120,8 +121,11 @@ class JobStore:
         payload: dict,
     ) -> bool:
         """
-        Synchronous save that is skipped while the job was written less than
-        ``JOB_FLUSH_INTERVAL_S`` ago, for progress updates of running jobs.
+        Synchronous save for progress updates of running jobs.
+
+        Skipped while the job was written less than ``JOB_FLUSH_INTERVAL_S`` ago.
+        It never replaces a stored job that is no longer running, so a progress
+        update racing with the final save of the job cannot undo it.
 
         Uses ``asyncio.run``, so it must not be called from a running event loop.
 
@@ -134,8 +138,22 @@ class JobStore:
             if last is not None and now - last < JOB_FLUSH_INTERVAL_S:
                 return False
             self._last_write[job_id] = now
-        self.save(job_type, job_id, state, start_time, end_time, payload)
-        return True
+        written = asyncio.run(
+            _save_unless_finished(
+                JobRow(
+                    id=job_id,
+                    type=str(job_type),
+                    state=state,
+                    start_time=start_time,
+                    end_time=end_time,
+                    payload=payload,
+                )
+            )
+        )
+        if not written:
+            with self._lock:
+                self._last_write.pop(job_id, None)
+        return written
 
     async def get_async(self, job_type: JobType, job_id: str) -> dict | None:
         """Return the payload of the stored job, or None if there is none."""
@@ -221,9 +239,46 @@ class JobStore:
             )
         )
 
-    def _mark_written(self, job_id: str) -> None:
+    def _mark_written(self, job_id: str, state: str) -> None:
         with self._lock:
-            self._last_write[job_id] = time.monotonic()
+            if state == _RUNNING:
+                self._last_write[job_id] = time.monotonic()
+            else:
+                self._last_write.pop(job_id, None)
+
+
+async def _save_unless_finished(row: JobRow) -> bool:
+    """
+    Update the job only while its stored state is running, or insert it if missing.
+
+    The conditional UPDATE and the INSERT that fails on an existing id are each
+    atomic, so a job finished by a concurrent save is never written over.
+    """
+    async with _session_maker()() as session:
+        result = cast(
+            CursorResult,
+            await session.execute(
+                update(JobRow)
+                .where(JobRow.id == row.id, JobRow.state == _RUNNING)
+                .values(
+                    type=row.type,
+                    state=row.state,
+                    start_time=row.start_time,
+                    end_time=row.end_time,
+                    payload=row.payload,
+                )
+            ),
+        )
+        if result.rowcount:
+            await session.commit()
+            return True
+        session.add(row)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return False
+        return True
 
 
 class _Identified(Protocol):

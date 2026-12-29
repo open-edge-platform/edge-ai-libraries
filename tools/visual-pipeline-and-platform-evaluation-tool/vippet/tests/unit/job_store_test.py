@@ -3,6 +3,7 @@
 """Unit tests for the job store, the running/stored page merge and restart reconciliation."""
 
 import asyncio
+import time
 import unittest
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -107,6 +108,73 @@ class TestJobStoreSaveAndGet(_StoreTestCase):
                 )
             )
             self.assertEqual(self.store.get(JobType.PERFORMANCE, "job-1"), {"v": 3})
+
+    def test_save_throttled_keeps_finished_job(self) -> None:
+        self._save("job-1", "RUNNING", 100)
+        self._save("job-1", "COMPLETED", 100)
+
+        written = self.store.save_throttled(
+            JobType.PERFORMANCE,
+            "job-1",
+            "RUNNING",
+            100,
+            None,
+            _payload("job-1", "RUNNING", 100),
+        )
+
+        self.assertFalse(written)
+        self.assertEqual(
+            self.store.get(JobType.PERFORMANCE, "job-1"),
+            _payload("job-1", "COMPLETED", 100),
+        )
+        self.assertNotIn("job-1", self.store._last_write)
+
+    def test_save_throttled_loses_race_with_final_save(self) -> None:
+        self._save("job-1", "RUNNING", 100)
+        finisher = JobStore()
+        clock = time.monotonic
+        calls = 0
+
+        def finish_job_during_throttle_check() -> float:
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                return clock()
+            finisher.save(
+                JobType.PERFORMANCE,
+                "job-1",
+                "COMPLETED",
+                100,
+                101,
+                _payload("job-1", "COMPLETED", 100),
+            )
+            return clock()
+
+        with patch(
+            "job_store.time.monotonic", side_effect=finish_job_during_throttle_check
+        ):
+            written = self.store.save_throttled(
+                JobType.PERFORMANCE,
+                "job-1",
+                "RUNNING",
+                100,
+                None,
+                _payload("job-1", "RUNNING", 100),
+            )
+
+        self.assertFalse(written)
+        self.assertEqual(
+            self.store.get(JobType.PERFORMANCE, "job-1"),
+            _payload("job-1", "COMPLETED", 100),
+        )
+
+    def test_save_throttled_inserts_new_job(self) -> None:
+        self.assertTrue(
+            self.store.save_throttled(
+                JobType.DENSITY, "new", "RUNNING", 1, None, {"id": "new"}
+            )
+        )
+        self.assertEqual(self.store.get(JobType.DENSITY, "new"), {"id": "new"})
 
     def test_save_async_from_event_loop(self) -> None:
         async def scenario() -> dict | None:
