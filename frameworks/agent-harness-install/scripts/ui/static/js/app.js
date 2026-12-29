@@ -18,6 +18,7 @@
     const installBlocked = AppState.needsModel() && !!state.installError;
     const running = RunPanel.isRunning();
     const unconfirmed = $('run-action').value === 'uninstall' && $('opt-confirm').value.trim() !== 'uninstall';
+    $('run-action').disabled = running;
     $('run-start').disabled = running || blocked || installBlocked || unconfirmed || state.profileInvalid;
     $('run-blocked').textContent = blocked ? `Fill in the required settings (*) first: ${labels(state.missing)}.`
       : (installBlocked ? `An install is not possible with these settings: ${state.installError}` : '');
@@ -28,8 +29,8 @@
     const openshell = (state.base.HARNESS_RUNTIME || 'host') === 'openshell';
     $('opt-sandbox-only').disabled = !openshell;
     $('opt-keep-data').disabled = openshell;
-    $('uninstall-models').textContent = state.modelsDir
-      ? `Downloaded models in ${state.modelsDir} are ${$('opt-keep-models').checked ? 'kept' : 'deleted'}.` : '';
+    Dom.setInfo($('uninstall-info'), 'Uninstall removes the deployment, its containers and state.'
+      + (state.modelsDir ? ` Downloaded models in ${state.modelsDir} are ${$('opt-keep-models').checked ? 'kept' : 'deleted'}.` : ''));
     $('export-error').textContent = state.missing.length > 0
       ? `Fill in the required settings (*) first: ${labels(state.missing)}.` : (state.installError || '');
     if (state.preflight) Preflight.render();
@@ -102,6 +103,7 @@
   }
 
   async function init() {
+    Dom.initInfo();
     const toggle = $('themeToggle');
     ThemeManager.syncToggle(document.documentElement.getAttribute('data-theme'), toggle);
     toggle.addEventListener('click', () => ThemeManager.toggleTheme(toggle));

@@ -12,8 +12,9 @@ const RunPanel = (function () {
   const OUTCOME_STATUS = { succeeded: 'connected', failed: 'disconnected', stopped: 'disconnected' };
   let handlers = { onChange() {}, onFinished() {} };
   let stream = null;
+  let starting = false; // true from the Start click until the run is attached or refused
 
-  const isRunning = () => !!(state.run && !state.run.done);
+  const isRunning = () => starting || !!(state.run && !state.run.done);
 
   function setRunning(running, label, outcome) {
     $('run-stop').disabled = !running;
@@ -62,6 +63,16 @@ const RunPanel = (function () {
     });
   }
 
+  // Output belongs to the action that produced it, so switching action starts from a clean panel.
+  function clearOutput() {
+    if (isRunning()) return;
+    $('run-log').textContent = '';
+    $('run-error').textContent = '';
+    $('run-notices').replaceChildren();
+    RunResult.clear();
+    setRunning(false, '');
+  }
+
   async function startRun() {
     $('run-error').textContent = '';
     $('run-notices').replaceChildren();
@@ -73,12 +84,16 @@ const RunPanel = (function () {
       confirm: $('opt-confirm').value.trim(),
     };
     $('opt-confirm').value = '';
+    starting = true;
     handlers.onChange();
     try {
       const run = await ApiService.startRun($('run-action').value, AppState.payloadBase(), options);
       attach(run.id, 0);
     } catch (error) {
       $('run-error').textContent = error.message;
+    } finally {
+      starting = false;
+      handlers.onChange();
     }
   }
 
@@ -99,6 +114,7 @@ const RunPanel = (function () {
     $('run-action').addEventListener('change', () => {
       $('uninstall-options').hidden = $('run-action').value !== 'uninstall';
       $('opt-confirm').value = '';
+      clearOutput();
       handlers.onChange();
     });
     $('opt-confirm').addEventListener('input', () => handlers.onChange());

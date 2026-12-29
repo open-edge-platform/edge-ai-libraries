@@ -20,5 +20,22 @@ const Dom = (function () {
     return node;
   }
 
-  return { $, el };
+  // An (i) button: the CSS tooltip shows on hover and focus, and the label gives screen readers the same text.
+  function setInfo(button, text) {
+    button.hidden = !text;
+    button.dataset.tooltip = text;
+    button.setAttribute('aria-label', text);
+  }
+
+  function info(text) {
+    const button = el('button', { type: 'button', class: 'icon-button info-btn', text: 'i' });
+    setInfo(button, text);
+    return button;
+  }
+
+  function initInfo() {
+    for (const button of document.querySelectorAll('.info-btn')) setInfo(button, button.dataset.tooltip || '');
+  }
+
+  return { $, el, info, setInfo, initInfo };
 })();

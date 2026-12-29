@@ -55,9 +55,9 @@ const Preflight = (function () {
   // The launch button stays off until the installer can start the chat UI (Open WebUI add-on); the hint says why.
   function renderChat(deployment) {
     const installed = !!deployment && !!(deployment.host_agents.length || deployment.openshell_agents.length);
-    $('chat-hint').textContent = installed
+    Dom.setInfo($('chat-info'), installed
       ? 'Opens a chat in your browser for the installed agent harness. This installer cannot start the chat UI yet.'
-      : 'Work in progress.';
+      : 'Work in progress.');
   }
 
   function render() {

@@ -91,6 +91,12 @@ do is also possible with the script and a text editor.
   host saved by an earlier install, the same way the installer resolves them;
   the card is not a health check, which is what Status is for. The card is
   also shown again after a page reload.
+- **Help stays out of the way.** The explanation for a setting or a section
+  is behind its (i) button and appears on hover or keyboard focus; the same
+  text is the button's accessible name. Errors, warnings, the required-setting
+  reasons and the sudo command stay on screen. Changing the action
+  (Install, Status, Uninstall) clears the previous output and result card,
+  unless a run is still going.
 
 ## Scope
 

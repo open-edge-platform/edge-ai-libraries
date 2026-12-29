@@ -767,6 +767,22 @@ class HttpSecurityTests(ServerTestCase):
                    for d, _, files in os.walk(server.STATIC_DIR) for f in files}
         self.assertEqual(on_disk, {name for name, _ in server.STATIC_FILES.values()})
 
+    def test_help_text_lives_in_tooltips_and_action_change_clears_output(self):
+        self.login()
+        page = self.client.request("GET", "/")[2].decode()
+        # Help is an (i) button, never a hint paragraph that stays on screen.
+        buttons = re.findall(r"<button[^>]*info-btn[^>]*>", page)
+        self.assertGreaterEqual(len(buttons), 4)
+        for button in buttons:
+            self.assertIn("data-tooltip=", button)
+        for gone in ("uninstall-models", "chat-hint"):
+            self.assertNotIn(gone, page)
+        js = self.client.request("GET", "/static/js/components/run-panel.js")[2].decode()
+        self.assertRegex(js, r"function clearOutput[\s\S]*?RunResult\.clear\(\)")
+        self.assertRegex(js, r"'run-action'\)\.addEventListener\('change'[\s\S]{0,300}clearOutput\(\)")
+        app = self.client.request("GET", "/static/js/app.js")[2].decode()
+        self.assertIn("$('run-action').disabled = running", app)
+
     def test_schema_and_parse(self):
         self.login()
         status, schema = self.client.json("GET", "/api/schema")

@@ -38,7 +38,10 @@
       <section id="preview" class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Preview</h2>
+            <div class="title-row">
+              <h2 class="card-title">Preview</h2>
+              <button type="button" class="icon-button info-btn" data-tooltip="Choose values in the Configuration section, or import a saved profile (.profile or .zip). An import replaces the values already set in the form. The box below lists the settings the installer will read; only values changed from the defaults are shown. The zip holds these settings and the commands to run on other hosts.">i</button>
+            </div>
             <p id="preview-status" class="hint"></p>
           </div>
           <div class="card-actions">
@@ -46,18 +49,13 @@
             <button id="export-zip" type="button" class="btn btn-primary">Download zip</button>
           </div>
         </div>
-        <p class="hint">Choose values in the Configuration section, or import a saved profile.
-          An imported profile replaces the values already set in the form.</p>
         <div id="import" hidden>
-          <p class="hint">Choose a profile file (.profile or .zip). It loads into the form right away.</p>
-          <input id="import-file" type="file" accept=".profile,.txt,.zip,text/plain,application/zip">
+          <input id="import-file" type="file" accept=".profile,.txt,.zip,text/plain,application/zip" aria-label="Profile file (.profile or .zip)">
           <p id="import-note" class="hint note-ok"></p>
           <p id="import-error" class="error" role="alert"></p>
         </div>
         <ul id="preview-warnings" class="warnings"></ul>
         <div id="preview-settings" hidden>
-          <p class="hint">The settings the installer will read. Only values you changed from the defaults are listed.
-            The zip holds these settings and the commands to run on other hosts.</p>
           <pre id="preview-base"></pre>
         </div>
         <p id="export-error" class="error" role="alert"></p>
@@ -65,9 +63,9 @@
 
       <section id="run" class="card">
         <div class="card-head">
-          <div>
+          <div class="title-row">
             <h2 class="card-title">Install Agent Harness</h2>
-            <p class="hint">Runs the installer here with the settings above. Output streams below.</p>
+            <button type="button" class="icon-button info-btn" data-tooltip="Runs the installer here with the settings above. Output streams below.">i</button>
           </div>
         </div>
         <div id="sudo-help" hidden>
@@ -87,7 +85,7 @@
           <span id="run-status" class="chip status-dot" role="status"></span>
         </div>
         <fieldset id="uninstall-options" hidden>
-          <legend>Uninstall removes the deployment, its containers and state</legend>
+          <legend>Uninstall options<button id="uninstall-info" type="button" class="icon-button info-btn" data-tooltip="">i</button></legend>
           <label><input id="opt-keep-models" type="checkbox" checked> Keep downloaded models (--keep-models)</label>
           <label><input id="opt-keep-data" type="checkbox"> Keep agent data, ~/.hermes or ~/.deepagents (--keep-agent-data)</label>
           <label><input id="opt-sandbox-only" type="checkbox"> Remove only the agent sandbox (--sandbox-only, when the agent runs in an OpenShell sandbox)</label>
@@ -96,7 +94,6 @@
               <option value="">As in the profile, else the installed agent</option>
             </select>
           </label>
-          <p id="uninstall-models" class="hint"></p>
           <label>Type <code>uninstall</code> to confirm <input id="opt-confirm" class="input" type="text" autocomplete="off"></label>
         </fieldset>
         <p id="run-blocked" class="error" role="status"></p>
@@ -108,11 +105,11 @@
 
       <section id="chat" class="card">
         <div class="card-head">
-          <div>
+          <div class="title-row">
             <h2 class="card-title">Chat UI</h2>
-            <p id="chat-hint" class="hint"></p>
+            <button id="chat-info" type="button" class="icon-button info-btn" data-tooltip="">i</button>
           </div>
-          <button id="chat-launch" type="button" class="btn btn-primary" aria-describedby="chat-hint" disabled>Launch chat UI</button>
+          <button id="chat-launch" type="button" class="btn btn-primary" disabled>Launch chat UI</button>
         </div>
       </section>
     </div>

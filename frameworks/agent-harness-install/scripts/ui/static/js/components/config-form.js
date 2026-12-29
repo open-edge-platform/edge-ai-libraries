@@ -37,14 +37,17 @@ const ConfigForm = (function () {
   function fieldRow(field) {
     const star = el('span', { class: 'req', text: ' *' });
     star.hidden = true;
-    return el('label', { class: 'field', 'data-key': field.key },
-      el('span', { class: 'label' }, field.label, star, el('code', { text: field.key })),
-      makeControl(field, state.base[field.key], field.kind === 'flag' ? 'No' : (field.auto ? '(automatic)' : ''), (value) => {
-        if (value === '' || (!field.auto && value === field.default)) delete state.base[field.key]; else state.base[field.key] = value;
-        applyVisibility();
-        onEdit(field.key);
-      }, true),
-      el('span', { class: 'help', text: field.help }),
+    const control = makeControl(field, state.base[field.key], field.kind === 'flag' ? 'No' : (field.auto ? '(automatic)' : ''), (value) => {
+      if (value === '' || (!field.auto && value === field.default)) delete state.base[field.key]; else state.base[field.key] = value;
+      applyVisibility();
+      onEdit(field.key);
+    }, true);
+    control.id = `field-${field.key}`;
+    return el('div', { class: 'field', 'data-key': field.key },
+      el('div', { class: 'field-head' },
+        el('label', { class: 'label', for: control.id }, field.label, star, el('code', { text: field.key })),
+        ...(field.help ? [Dom.info(field.help)] : [])),
+      control,
       el('span', { class: 'error', 'data-error': field.key }),
     );
   }

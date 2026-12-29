@@ -79,6 +79,14 @@ code { font-size: 0.8em; color: var(--muted); }
 .icon-button svg { display: block; }
 .icon-button .icon-moon, [data-theme="light"] .icon-button .icon-sun { display: none; }
 [data-theme="light"] .icon-button .icon-moon { display: block; }
+.info-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 1.15rem; height: 1.15rem; padding: 0; margin-left: 6px;
+  font-family: inherit; font-size: 0.7rem; font-style: normal; font-weight: 700; line-height: 1; /* the tooltip pseudo-element inherits this font */
+  color: var(--muted); border: 1px solid var(--muted); border-radius: 50%; cursor: help; vertical-align: middle;
+}
+.info-btn:hover, .info-btn:focus-visible { color: var(--accent); border-color: var(--accent); }
+.title-row .info-btn, .field-head .info-btn { margin-left: 0; }
 
 /* ------------------------------------------------------------ layout -- */
 .content {
@@ -144,8 +152,9 @@ code { font-size: 0.8em; color: var(--muted); }
 .field { display: grid; gap: 4px; padding: 6px 0; align-content: start; }
 .field .label { font-weight: 600; }
 .field .label code { display: block; font-weight: 400; font-size: 0.7rem; }
+.field-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.title-row { display: flex; align-items: center; gap: 8px; }
 .field .req { color: var(--status-error); font-weight: 700; cursor: help; }
-.field .help { font-size: 0.8rem; color: var(--muted); }
 .field .error { min-height: 0; margin: 0; }
 .field .error:empty { display: none; }
 input[type=checkbox] { accent-color: var(--accent); margin-right: 6px; vertical-align: -2px; }
@@ -253,6 +262,7 @@ pre {
   line-height: 1.4;
   text-align: left;
   white-space: normal;
+  overflow-wrap: anywhere; /* a long models path has no break points */
   color: var(--text);
   background: var(--panel-strong);
   border: 1px solid var(--border);
@@ -261,6 +271,10 @@ pre {
 }
 .header-actions [data-tooltip]:hover::after, .header-actions [data-tooltip]:focus-visible::after { left: auto; right: 0; }
 .field .req[data-tooltip]:hover::after, .field .req[data-tooltip]:focus-visible::after { max-width: 14rem; }
+/* A field's (i) sits at the right edge of the narrow form, so its tooltip opens leftwards. */
+.field-head .info-btn:hover::after, .field-head .info-btn:focus-visible::after { left: auto; right: 0; max-width: min(16rem, 75vw); }
+/* Result-card tooltips open rightwards from near the card's left edge, so leave room for it on a narrow screen. */
+.result-facts .info-btn:hover::after, .result-facts .info-btn:focus-visible::after { max-width: min(22rem, calc(100vw - 8rem)); }
 
 .stopped { padding: 20px; }
 

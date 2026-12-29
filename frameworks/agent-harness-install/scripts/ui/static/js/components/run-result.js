@@ -11,9 +11,10 @@ const RunResult = (function () {
   const ACTIONS = { install: 'Install', inference: 'Inference setup', status: 'Status check', uninstall: 'Uninstall' };
   const AGENT_LABELS = { openclaw: 'OpenClaw', 'deepagents-code': 'Deep Agents Code', hermes: 'Hermes' };
   const HINTS = {
-    failed: 'The full output is in the log below.',
     stopped: 'The run was stopped part-way, so the deployment may be half-finished. Check the status, or run it again.',
   };
+  const TUNNEL_NOTE = 'These addresses are on the machine that runs the installer. '
+    + 'If you reach it through an SSH tunnel, forward the port before opening a link.';
 
   const plural = (count) => `${count} warning${count === 1 ? '' : 's'}`;
 
@@ -22,8 +23,8 @@ const RunResult = (function () {
     $('run-result').replaceChildren();
   }
 
-  function fact(name, value) {
-    return el('div', {}, el('dt', { text: name }), el('dd', {}, value));
+  function fact(name, value, note) {
+    return el('div', {}, el('dt', {}, name, ...(note ? [Dom.info(note)] : [])), el('dd', {}, value));
   }
 
   function endpointValue(endpoint) {
@@ -39,7 +40,7 @@ const RunResult = (function () {
       rows.push(fact('Isolation', labels[result.runtime] || result.runtime));
     }
     if (result.model) rows.push(fact('Model', el('code', { text: result.model })));
-    for (const endpoint of result.endpoints || []) rows.push(fact(endpoint.label, endpointValue(endpoint)));
+    for (const endpoint of result.endpoints || []) rows.push(fact(endpoint.label, endpointValue(endpoint), TUNNEL_NOTE));
     return rows.length ? [el('dl', { class: 'result-facts' }, ...rows)] : [];
   }
 
@@ -53,7 +54,8 @@ const RunResult = (function () {
     }
     const box = $('run-result');
     const word = result.action === 'status' && result.outcome === 'succeeded' ? 'finished' : result.outcome;
-    const parts = [el('h3', { class: 'result-title', text: `${ACTIONS[result.action] || result.action} ${word}` })];
+    const parts = [el('h3', { class: 'result-title' }, `${ACTIONS[result.action] || result.action} ${word}`,
+      ...(result.outcome === 'failed' ? [Dom.info('The full output is in the log below.')] : []))];
     if (result.error) parts.push(el('p', { class: 'error', text: result.error }));
     if (result.warnings) parts.push(el('p', { class: 'result-warn', text: `${plural(result.warnings)} in the log below.` }));
     if (result.action === 'status' && result.outcome === 'succeeded' && !result.warnings) {
@@ -61,10 +63,6 @@ const RunResult = (function () {
     }
     if (HINTS[result.outcome]) parts.push(el('p', { class: 'hint', text: HINTS[result.outcome] }));
     parts.push(...facts(result));
-    if (result.endpoints) {
-      parts.push(el('p', { class: 'hint', text: 'These addresses are on the machine that runs the installer. '
-        + 'If you reach it through an SSH tunnel, forward the port before opening a link.' }));
-    }
     if (result.action === 'install' || result.action === 'inference') {
       if (status) {
         const failed = status.outcome !== 'succeeded';
