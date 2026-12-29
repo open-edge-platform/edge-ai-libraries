@@ -20,6 +20,7 @@ from job_store import (
     JobStore,
     JobType,
     merge_page,
+    merge_page_async,
     reconcile_interrupted_jobs,
 )
 from orm_models import (
@@ -188,6 +189,35 @@ class TestJobStoreSaveAndGet(_StoreTestCase):
         self.assertEqual(asyncio.run(scenario()), {"status": "RUNNING"})
 
 
+class TestJobStoreFinishedWithPayloadValue(_StoreTestCase):
+    def _save_audio(
+        self, job_id: str, state: str, end_time: int | None, path: str | None
+    ) -> None:
+        self.store.save(
+            JobType.AUDIO,
+            job_id,
+            state,
+            1,
+            end_time,
+            {"id": job_id, "artifact_path": path},
+        )
+
+    def test_returns_finished_jobs_with_value_after_offset_newest_first(self) -> None:
+        self._save_audio("oldest", "FAILED", 2, "a")
+        self._save_audio("middle", "COMPLETED", 3, "b")
+        self._save_audio("newest", "COMPLETED", 4, "c")
+        self._save_audio("cleared", "COMPLETED", 5, None)
+        self._save_audio("running", "RUNNING", None, "d")
+
+        payloads = asyncio.run(
+            self.store.finished_with_payload_value_async(
+                JobType.AUDIO, "artifact_path", offset=1
+            )
+        )
+
+        self.assertEqual([p["id"] for p in payloads], ["middle", "oldest"])
+
+
 class TestJobStorePage(_StoreTestCase):
     def test_page_orders_newest_first_and_counts(self) -> None:
         self._save("b", start_time=200)
@@ -311,6 +341,30 @@ class TestJobPersistence(_StoreTestCase):
         self.assertEqual(self.forgotten, [])
         self.assertIn("Failed to store finished validation job job", logs.output[0])
 
+    def test_persist_finished_async_forgets_stored_job_under_lock(self) -> None:
+        stored = asyncio.run(
+            self.persistence.persist_finished_async(
+                _StoredJob("job"), forget=self._forget
+            )
+        )
+
+        self.assertTrue(stored)
+        self.assertEqual(self.forgotten, [True])
+        self.assertIsNotNone(self.store.get(JobType.VALIDATION, "job"))
+
+    def test_persist_finished_async_keeps_job_that_cannot_be_stored(self) -> None:
+        with patch.object(self.store, "save_async", side_effect=OSError("disk")):
+            with self.assertLogs("job_store", level="ERROR") as logs:
+                stored = asyncio.run(
+                    self.persistence.persist_finished_async(
+                        _StoredJob("job"), forget=self._forget
+                    )
+                )
+
+        self.assertFalse(stored)
+        self.assertEqual(self.forgotten, [])
+        self.assertIn("Failed to store finished validation job job", logs.output[0])
+
     def test_extra_keys_and_custom_columns(self) -> None:
         persistence = JobPersistence(
             JobType.AUDIO,
@@ -383,6 +437,25 @@ class TestMergePage(unittest.TestCase):
         jobs, total = merge_page(self.running, self.db.page, limit=4, offset=20)
 
         self.assertEqual((jobs, total), ([], 8))
+
+
+class TestMergePageAsync(unittest.TestCase):
+    def test_merge_page_async_window_spans_memory_and_db(self) -> None:
+        calls: list[tuple[int | None, int, set[str]]] = []
+
+        async def db_page(
+            limit: int | None, offset: int, exclude_ids: set[str]
+        ) -> tuple[list[_Job], int]:
+            calls.append((limit, offset, exclude_ids))
+            return [_Job("stored")], 4
+
+        jobs, total = asyncio.run(
+            merge_page_async([_Job("a"), _Job("b")], db_page, limit=2, offset=1)
+        )
+
+        self.assertEqual([job.id for job in jobs], ["b", "stored"])
+        self.assertEqual(total, 6)
+        self.assertEqual(calls, [(1, 0, {"a", "b"})])
 
 
 class TestReconcileInterruptedJobs(_StoreTestCase):

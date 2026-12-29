@@ -726,13 +726,9 @@ class ModelManager:
         except Exception as exc:
             # No helper thread here: starting threads may be what just failed.
             self._mark_failed(job.id, str(exc))
-            try:
-                await self._persistence.save_async(job)
-            except Exception:
-                logger.exception("Failed to store finished job %s", job.id)
-            else:
-                with self._jobs_lock:
-                    self._jobs.pop(job.id, None)
+            await self._persistence.persist_finished_async(
+                job, forget=lambda: self._jobs.pop(job.id, None)
+            )
             raise
 
     async def _start_hub_download(

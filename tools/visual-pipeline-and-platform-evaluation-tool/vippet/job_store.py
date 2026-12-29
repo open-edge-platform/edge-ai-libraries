@@ -11,7 +11,7 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext
 from enum import StrEnum
 from typing import NamedTuple, Protocol, cast
@@ -238,6 +238,33 @@ class JobStore:
             )
             return list(payloads), total or 0
 
+    async def finished_with_payload_value_async(
+        self, job_type: JobType, key: str, *, offset: int
+    ) -> list[dict]:
+        """
+        Return finished jobs whose payload has a non-null value under ``key``.
+
+        Args:
+            job_type: Type of the jobs.
+            key: Top-level payload key that must hold a value.
+            offset: Number of newest matching jobs to skip.
+
+        Returns:
+            list[dict]: Payloads ordered by end time then id, both descending.
+        """
+        async with _session_maker()() as session:
+            payloads = await session.scalars(
+                select(JobRow.payload)
+                .where(
+                    JobRow.type == str(job_type),
+                    JobRow.state != _RUNNING,
+                    JobRow.payload[key].as_string().is_not(None),
+                )
+                .order_by(JobRow.end_time.desc(), JobRow.id.desc())
+                .offset(offset)
+            )
+            return list(payloads)
+
     def page(
         self,
         job_type: JobType,
@@ -349,13 +376,29 @@ class JobPersistence:
         try:
             self.save(job)
         except Exception:
-            self._log.exception(
-                "Failed to store finished %s job %s", self._job_type, job.id
-            )
+            self._log_unstored(job)
             return False
         with self._lock:
             forget()
         return True
+
+    async def persist_finished_async(
+        self, job: _Identified, *, forget: Callable[[], object]
+    ) -> bool:
+        """``persist_finished`` for code running in an event loop."""
+        try:
+            await self.save_async(job)
+        except Exception:
+            self._log_unstored(job)
+            return False
+        with self._lock:
+            forget()
+        return True
+
+    def _log_unstored(self, job: _Identified) -> None:
+        self._log.exception(
+            "Failed to store finished %s job %s", self._job_type, job.id
+        )
 
 
 async def _save_unless_finished(row: JobRow) -> bool:
@@ -416,12 +459,32 @@ def merge_page[T: _Identified](
     Returns:
         tuple[list[T], int]: The jobs in the window and the total number of jobs.
     """
+    taken, db_limit, db_offset = _split_window(running, limit, offset)
+    stored, db_total = db_page(db_limit, db_offset, {job.id for job in running})
+    return taken + stored, len(running) + db_total
+
+
+async def merge_page_async[T: _Identified](
+    running: list[T],
+    db_page: Callable[[int | None, int, set[str]], Awaitable[tuple[list[T], int]]],
+    *,
+    limit: int | None,
+    offset: int,
+) -> tuple[list[T], int]:
+    """``merge_page`` with a ``db_page`` that is awaited."""
+    taken, db_limit, db_offset = _split_window(running, limit, offset)
+    stored, db_total = await db_page(db_limit, db_offset, {job.id for job in running})
+    return taken + stored, len(running) + db_total
+
+
+def _split_window[T](
+    running: list[T], limit: int | None, offset: int
+) -> tuple[list[T], int | None, int]:
+    """Return the in-memory part of the window, and the database limit and offset."""
     end = None if limit is None else offset + limit
     taken = running[offset:end]
     db_limit = None if limit is None else limit - len(taken)
-    db_offset = max(0, offset - len(running))
-    stored, db_total = db_page(db_limit, db_offset, {job.id for job in running})
-    return taken + stored, len(running) + db_total
+    return taken, db_limit, max(0, offset - len(running))
 
 
 async def reconcile_interrupted_jobs(

@@ -1862,10 +1862,6 @@ class TestSingletonAndJobAccessors(unittest.TestCase):
         self.assertEqual(summary.source, InternalModelSource.ULTRALYTICS)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ----------------------------------------------------------------------
 # Job persistence
 # ----------------------------------------------------------------------
@@ -2037,3 +2033,7 @@ class TestDownloadJobPersistence(unittest.TestCase):
             [(j.state, j.details) for j in jobs],
             [(InternalModelDownloadJobState.FAILED, ["no threads"])],
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

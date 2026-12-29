@@ -1115,6 +1115,18 @@ class VoiceRoutesTests(unittest.TestCase):
                 json={"recording": "sample.wav", "language": "en"},
             )
 
+    def test_download_pruned_artifact_returns_409(self) -> None:
+        job = SimpleNamespace(
+            status=InternalAudioJobState.COMPLETED,
+            artifact_path=None,
+            artifact_filename=None,
+        )
+        self.use_audio_jobs(SimpleNamespace(get_job=AsyncMock(return_value=job)))
+
+        response = self.client.get("/voice/jobs/job-1/artifact")
+
+        self.assertEqual(response.status_code, 409)
+
     def test_downloads_completed_tts_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             artifact = Path(directory) / "job-1.wav"

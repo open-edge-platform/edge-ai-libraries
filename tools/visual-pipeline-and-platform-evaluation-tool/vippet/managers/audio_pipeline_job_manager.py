@@ -35,6 +35,8 @@ from internal_types import (
     InternalAudioPipelineRecordingInput,
     InternalAudioPipelineSTTInput,
 )
+from job_codec import decode
+from job_store import JobPersistence, JobStore, JobType, merge_page_async
 from managers.audio_pipeline_manager import AudioPipelineManager
 
 logger = logging.getLogger("audio_pipeline_jobs")
@@ -61,6 +63,21 @@ _ALLOWED_TRANSITIONS = {
 }
 
 
+def _job_columns(payload: dict) -> tuple[str, int, int | None]:
+    """Read the ``state``, ``start_time`` and ``end_time`` columns from a payload."""
+    status = payload["status"]
+    finished = InternalAudioJobState(status) in TERMINAL_STATUSES
+    return (
+        status,
+        _epoch_ms(payload["created_at"]),
+        _epoch_ms(payload["modified_at"]) if finished else None,
+    )
+
+
+def _epoch_ms(iso_timestamp: str) -> int:
+    return int(datetime.fromisoformat(iso_timestamp).timestamp() * 1000)
+
+
 @dataclass(frozen=True)
 class _StagedSTTInput:
     """Manager-owned upload copy that outlives the incoming HTTP request."""
@@ -72,11 +89,12 @@ class _StagedSTTInput:
 
 
 class AudioPipelineJobManager:
-    """Coordinate in-memory speech jobs, background tasks, and owned files.
+    """Coordinate speech jobs, background tasks, and owned files.
 
     Injected callbacks perform speech conversion without tying the manager to
-    HTTP. A lock protects job bookkeeping; completed task references and owned
-    temporary inputs are cleaned up independently of request lifetimes.
+    HTTP. Running jobs are held in memory and finished ones in the database. A
+    lock protects job bookkeeping; completed task references and owned temporary
+    inputs are cleaned up independently of request lifetimes.
     """
 
     _instance: "AudioPipelineJobManager | None" = None
@@ -99,6 +117,10 @@ class AudioPipelineJobManager:
             self.synthesize: Synthesize
             self._configured = False
             self._jobs: dict[str, InternalAudioPipelineJob] = {}
+            self._job_store = JobStore()
+            self._persistence = JobPersistence(
+                JobType.AUDIO, self._job_store, log=logger, columns=_job_columns
+            )
             self._tasks: dict[str, asyncio.Task[None]] = {}
             self._cleanup_tasks: set[asyncio.Task[None]] = set()
             self._started_job_ids: set[str] = set()
@@ -119,8 +141,8 @@ class AudioPipelineJobManager:
     ) -> None:
         """Bind speech callbacks and retention policy once before starting jobs.
 
-        Repeating the same configuration is a no-op. Retention bounds completed
-        and failed records; pruning also removes their audio artifacts.
+        Repeating the same configuration is a no-op. Retention bounds how many
+        finished jobs keep their audio artifact; job records are never removed.
 
         Raises:
             ValueError: The terminal-job retention limit is negative.
@@ -235,6 +257,7 @@ class AudioPipelineJobManager:
             else None
         )
         try:
+            await self._persistence.save_async(job)
             async with self._lock:
                 self._jobs[job.id] = job
                 task = asyncio.create_task(
@@ -360,39 +383,19 @@ class AudioPipelineJobManager:
 
             async with self._lock:
                 job = self._jobs.get(job_id)
-                if job is None or job.status in TERMINAL_STATUSES:
-                    cleanup_paths: list[str] = []
-                else:
+                if job is not None and job.status not in TERMINAL_STATUSES:
                     job.transcript = transcript
                     job.artifact_path = artifact_path
                     job.artifact_filename = artifact_filename
                     job.service_round_trip_ms = duration
                     self._transition_locked(job, InternalAudioJobState.COMPLETED)
                     uncommitted_artifact_path = None
-                    cleanup_paths = self._prune_terminal_jobs_locked()
-            await self._delete_artifacts(
-                cleanup_paths
-                + (
-                    [uncommitted_artifact_path]
-                    if uncommitted_artifact_path is not None
-                    else []
-                )
-            )
         except asyncio.CancelledError:
             # A cancelled job without a result completes; it carries no transcript or artifact.
             async with self._lock:
                 job = self._jobs.get(job_id)
                 if job is not None and job.status not in TERMINAL_STATUSES:
                     self._transition_locked(job, InternalAudioJobState.COMPLETED)
-                cleanup_paths = self._prune_terminal_jobs_locked()
-            await self._delete_artifacts(
-                cleanup_paths
-                + (
-                    [uncommitted_artifact_path]
-                    if uncommitted_artifact_path is not None
-                    else []
-                )
-            )
             raise
         except Exception as exc:
             reason = str(exc) if isinstance(exc, SpeechServiceError) else None
@@ -407,18 +410,14 @@ class AudioPipelineJobManager:
                 if job is not None and job.status not in TERMINAL_STATUSES:
                     job.error = "Audio pipeline execution failed."
                     self._transition_locked(job, InternalAudioJobState.FAILED)
-                cleanup_paths = self._prune_terminal_jobs_locked()
-            await self._delete_artifacts(
-                cleanup_paths
-                + (
-                    [uncommitted_artifact_path]
-                    if uncommitted_artifact_path is not None
-                    else []
-                )
-            )
         finally:
             self._started_job_ids.discard(job_id)
-            await self._delete_staged_input(stt_input)
+            try:
+                await self._persist_if_finished(job_id)
+            finally:
+                if uncommitted_artifact_path is not None:
+                    await self._delete_artifacts([uncommitted_artifact_path])
+                await self._delete_staged_input(stt_input)
 
     async def _execute_stt(
         self,
@@ -509,23 +508,40 @@ class AudioPipelineJobManager:
         job.status = status
         job.modified_at = datetime.now(timezone.utc)
 
-    def _prune_terminal_jobs_locked(self) -> list[str]:
-        """Evict the oldest terminal records and return artifacts to delete.
+    async def _persist_if_finished(self, job_id: str) -> None:
+        """Move a finished job from memory to the database, then prune artifacts.
 
-        The caller must hold the manager lock and delete the returned paths
-        after releasing it. Active jobs do not count toward the retention limit.
+        A job that cannot be stored stays in memory.
         """
-        terminal_jobs = sorted(
-            (job for job in self._jobs.values() if job.status in TERMINAL_STATUSES),
-            key=lambda candidate: candidate.modified_at,
-            reverse=True,
+        async with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None or job.status not in TERMINAL_STATUSES:
+            return
+        stored = await self._persistence.persist_finished_async(
+            job, forget=lambda: self._jobs.pop(job_id, None)
         )
-        artifact_paths: list[str] = []
-        for job in terminal_jobs[self._max_terminal_jobs :]:
-            removed = self._jobs.pop(job.id, None)
-            if removed is not None and removed.artifact_path is not None:
-                artifact_paths.append(removed.artifact_path)
-        return artifact_paths
+        if stored and job.artifact_path is not None:
+            await self._prune_artifacts()
+
+    async def _prune_artifacts(self) -> None:
+        """Delete the artifacts of all but the newest finished jobs that have one.
+
+        The job records are kept. Failures are logged and retried by the next
+        pruning.
+        """
+        try:
+            payloads = await self._job_store.finished_with_payload_value_async(
+                JobType.AUDIO, "artifact_path", offset=self._max_terminal_jobs
+            )
+            for payload in payloads:
+                job = decode(InternalAudioPipelineJob, payload)
+                if job.artifact_path is not None:
+                    await self._delete_artifacts([job.artifact_path])
+                job.artifact_path = None
+                job.artifact_filename = None
+                await self._persistence.save_async(job)
+        except Exception:
+            logger.exception("Failed to prune Audio artifacts")
 
     async def _delete_artifacts(self, artifact_paths: list[str]) -> None:
         """Best-effort removal of artifacts confined to the configured output tree.
@@ -617,10 +633,15 @@ class AudioPipelineJobManager:
                 self._tasks.pop(job_id, None)
 
     async def get_job(self, job_id: str) -> InternalAudioPipelineJob | None:
-        """Return a job snapshot, or None when unknown or already pruned."""
+        """Return a job snapshot, or None when unknown."""
         async with self._lock:
             job = self._jobs.get(job_id)
-            return replace(job) if job is not None else None
+            if job is not None:
+                return replace(job)
+        payload = await self._job_store.get_async(JobType.AUDIO, job_id)
+        if payload is None:
+            return None
+        return decode(InternalAudioPipelineJob, payload)
 
     async def cancel_job(self, job_id: str) -> InternalAudioPipelineJob:
         """Stop an active job and return its completed snapshot without a result.
@@ -629,25 +650,30 @@ class AudioPipelineJobManager:
         input cleanup rather than being cancelled before its finally block runs.
 
         Raises:
-            AudioJobNotFoundError: The job is unknown or has been pruned.
+            AudioJobNotFoundError: The job is unknown.
             AudioJobNotRunningError: The job is already in a terminal state.
         """
+        was_started = False
+        task: asyncio.Task[None] | None = None
         async with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
+            if job is not None and job.status not in TERMINAL_STATUSES:
+                # A task that has not started would skip its own cleanup if cancelled.
+                was_started = job_id in self._started_job_ids
+                task = self._tasks.get(job_id)
+                if not was_started or task is None:
+                    self._transition_locked(job, InternalAudioJobState.COMPLETED)
+            else:
+                job = None
+        if job is None:
+            finished = await self.get_job(job_id)
+            if finished is None:
                 raise AudioJobNotFoundError(f"Audio pipeline job '{job_id}' not found.")
-            if job.status in TERMINAL_STATUSES:
-                raise AudioJobNotRunningError(
-                    f"Audio pipeline job '{job_id}' is not running "
-                    f"(state: {job.status.value})."
-                )
-            # A task that has not started would skip its own cleanup if cancelled.
-            was_started = job_id in self._started_job_ids
-            task = self._tasks.get(job_id)
-            if not was_started or task is None:
-                self._transition_locked(job, InternalAudioJobState.COMPLETED)
-            cleanup_paths = self._prune_terminal_jobs_locked()
-        await self._delete_artifacts(cleanup_paths)
+            raise AudioJobNotRunningError(
+                f"Audio pipeline job '{job_id}' is not running "
+                f"(state: {finished.status.value})."
+            )
+        await self._persist_if_finished(job_id)
         if task is not None:
             if was_started:
                 task.cancel()
@@ -656,26 +682,64 @@ class AudioPipelineJobManager:
             return replace(job)
 
     async def list_jobs(self) -> list[InternalAudioPipelineJob]:
-        """Return retained job snapshots in ascending creation-time order."""
+        """Return all job snapshots in ascending creation-time order."""
+        jobs, _ = await self.list_jobs_page()
+        return sorted(jobs, key=lambda job: job.created_at)
+
+    async def list_jobs_page(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        status: InternalAudioJobState | None = None,
+    ) -> tuple[list[InternalAudioPipelineJob], int]:
+        """
+        Return one page of jobs and the number of matching jobs.
+
+        Args:
+            limit: Maximum number of jobs, or None for all.
+            offset: Number of matching jobs to skip.
+            status: Only jobs with this status, or None for any status.
+
+        Returns:
+            tuple[list, int]: Jobs held in memory followed by stored ones, each
+            newest first, and the total number of matching jobs.
+        """
         async with self._lock:
-            return [
-                replace(job)
-                for job in sorted(
-                    self._jobs.values(),
-                    key=lambda candidate: candidate.created_at,
-                )
-            ]
+            in_memory = [replace(job) for job in self._jobs.values()]
+        matching = sorted(
+            (job for job in in_memory if status is None or job.status == status),
+            key=lambda job: (job.created_at, job.id),
+            reverse=True,
+        )
+        # Every job in memory is excluded, not only the matching ones: its stored
+        # row may be older than the job and still have a different status.
+        in_memory_ids = {job.id for job in in_memory}
+
+        async def stored_page(
+            db_limit: int | None, db_offset: int, _: set[str]
+        ) -> tuple[list[InternalAudioPipelineJob], int]:
+            payloads, total = await self._job_store.page_async(
+                JobType.AUDIO,
+                limit=db_limit,
+                offset=db_offset,
+                state=None if status is None else status.value,
+                exclude_ids=in_memory_ids,
+            )
+            return [decode(InternalAudioPipelineJob, p) for p in payloads], total
+
+        return await merge_page_async(matching, stored_page, limit=limit, offset=offset)
 
     async def wait(self, job_id: str) -> None:
         """Wait for execution and remove its task reference without returning a result.
 
         Execution errors are reflected in the job state rather than re-raised.
-        An unknown or already pruned job raises AudioJobNotFoundError.
+        An unknown job raises AudioJobNotFoundError.
         """
         async with self._lock:
             task = self._tasks.get(job_id)
             job = self._jobs.get(job_id)
-        if task is None and job is None:
+        if task is None and job is None and await self.get_job(job_id) is None:
             raise AudioJobNotFoundError(f"Audio pipeline job '{job_id}' not found.")
         if task is None:
             return
@@ -685,17 +749,15 @@ class AudioPipelineJobManager:
     async def shutdown(self) -> None:
         """Complete active jobs, cancel executions, and release staging storage.
 
-        Await execution and retained cleanup tasks before removing the temporary
-        input directory. Artifacts of retained completed jobs are not deleted
-        merely because the manager shuts down.
+        Await execution and retained cleanup tasks, and store the jobs still in
+        memory, before removing the temporary input directory. Artifacts of
+        completed jobs are not deleted merely because the manager shuts down.
         """
         async with self._lock:
             tasks = list(self._tasks.items())
             for job in self._jobs.values():
                 if job.status not in TERMINAL_STATUSES:
                     self._transition_locked(job, InternalAudioJobState.COMPLETED)
-            cleanup_paths = self._prune_terminal_jobs_locked()
-        await self._delete_artifacts(cleanup_paths)
         for _, task in tasks:
             task.cancel()
         await asyncio.gather(
@@ -704,5 +766,8 @@ class AudioPipelineJobManager:
         )
         for job_id, task in tasks:
             await self._remove_task(job_id, task)
+        # Catches jobs whose task never ran or was cancelled while storing them.
+        for job_id in list(self._jobs):
+            await self._persist_if_finished(job_id)
         await asyncio.gather(*self._cleanup_tasks, return_exceptions=True)
         await asyncio.to_thread(self._input_directory_owner.cleanup)
