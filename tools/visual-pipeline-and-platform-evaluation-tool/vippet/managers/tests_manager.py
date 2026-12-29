@@ -4,7 +4,7 @@ import os
 import threading
 import time
 import uuid
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
 import httpx
 from graph import Graph
 
@@ -28,8 +28,8 @@ from internal_types import (
 from dlsps2_runner import Dlsps2PipelineRunner, dlsps2_latency_configured
 from pipeline_runner import LatencyTracerSample, PipelineEvent
 from benchmark import Benchmark
-from job_codec import decode, encode
-from job_store import JobStore, JobType, merge_page
+from job_codec import decode
+from job_store import JobPersistence, JobStore, JobType, merge_page
 from managers.execution_coordinator import (
     ExecutionCoordinator,
     ExecutionLease,
@@ -302,6 +302,16 @@ class TestsManager:
         # Pipeline manager instance
         self.pipeline_manager = PipelineManager()
         self._job_store = JobStore()
+        self._persistence = {
+            status_class: JobPersistence(
+                job_type,
+                self._job_store,
+                lock=self._jobs_lock,
+                log=self.logger,
+                extra=self._metrics_payload,
+            )
+            for status_class, job_type in _JOB_TYPES.items()
+        }
 
     def _start_metrics_stream_collection(self, job_id: str) -> None:
         if not METRICS_MANAGER_URL:
@@ -357,49 +367,24 @@ class TestsManager:
         stored = self._load_payload(job_id)
         return None if stored is None else stored[1].get(METRICS_PAYLOAD_KEY)
 
-    def _encode_job(
-        self, job: InternalPerformanceJobStatus | InternalDensityJobStatus
-    ) -> dict[str, Any]:
-        """Build the stored payload of a job. The caller must hold ``_jobs_lock``."""
-        payload = cast(dict[str, Any], encode(job))
-        metrics_json_text = self._metrics_json_text.get(job.id)
-        if metrics_json_text is not None:
-            payload[METRICS_PAYLOAD_KEY] = metrics_json_text
-        return payload
-
-    def _save_job(
-        self, job: InternalPerformanceJobStatus | InternalDensityJobStatus
-    ) -> None:
-        with self._jobs_lock:
-            payload = self._encode_job(job)
-        self._job_store.save(
-            _JOB_TYPES[type(job)],
-            job.id,
-            payload["state"],
-            payload["start_time"],
-            payload["end_time"],
-            payload,
-        )
+    def _metrics_payload(self, job_id: str) -> dict[str, str]:
+        """Extra payload of a stored job. The caller must hold ``_jobs_lock``."""
+        metrics_json_text = self._metrics_json_text.get(job_id)
+        if metrics_json_text is None:
+            return {}
+        return {METRICS_PAYLOAD_KEY: metrics_json_text}
 
     def _persist_finished_job(self, job_id: str) -> None:
-        """Store a finished job and drop it from memory.
-
-        A job that cannot be stored stays in memory, so it can still be read.
-        """
         with self._jobs_lock:
             job = self.jobs.get(job_id)
         if job is None:
             return
 
-        try:
-            self._save_job(job)
-        except Exception:
-            self.logger.exception("Failed to store finished job %s", job_id)
-            return
-
-        with self._jobs_lock:
+        def forget() -> None:
             self.jobs.pop(job_id, None)
             self._metrics_json_text.pop(job_id, None)
+
+        self._persistence[type(job)].persist_finished(job, forget=forget)
 
     def _load_payload(self, job_id: str) -> tuple[type, dict[str, Any]] | None:
         for status_class, job_type in _JOB_TYPES.items():
@@ -462,7 +447,7 @@ class TestsManager:
 
             with self._jobs_lock:
                 self.jobs[job_id] = job
-            self._save_job(job)
+            self._persistence[type(job)].save(job)
             stored = True
 
             # Start execution in background thread
@@ -532,7 +517,7 @@ class TestsManager:
         with self._jobs_lock:
             self.jobs[job_id] = job
         try:
-            self._save_job(job)
+            self._persistence[type(job)].save(job)
         except Exception:
             with self._jobs_lock:
                 self.jobs.pop(job_id, None)
@@ -583,7 +568,7 @@ class TestsManager:
 
             with self._jobs_lock:
                 self.jobs[job_id] = job
-            self._save_job(job)
+            self._persistence[type(job)].save(job)
             stored = True
 
             # Start execution in background thread
@@ -1077,17 +1062,10 @@ class TestsManager:
                 del job.events[:-MAX_PIPELINE_EVENTS_PER_JOB]
             if job.state != InternalTestJobState.RUNNING:
                 return
-            payload = self._encode_job(job)
+            record = self._persistence[type(job)].build_record(job)
 
         try:
-            self._job_store.save_throttled(
-                JobType.PERFORMANCE,
-                job_id,
-                payload["state"],
-                payload["start_time"],
-                payload["end_time"],
-                payload,
-            )
+            self._job_store.save_throttled(*record)
         except Exception:
             self.logger.exception("Failed to store progress of job %s", job_id)
 

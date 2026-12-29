@@ -2,7 +2,6 @@ import logging
 import threading
 import time
 import uuid
-from typing import cast
 
 from internal_types import (
     InternalPipelineValidation,
@@ -12,8 +11,8 @@ from internal_types import (
     InternalValidationJobSummary,
 )
 from dlsps2_runner import Dlsps2PipelineRunner
-from job_codec import decode, encode
-from job_store import JobStore, JobType, merge_page
+from job_codec import decode
+from job_store import JobPersistence, JobStore, JobType, merge_page
 from managers.execution_coordinator import (
     ExecutionCoordinator,
     ExecutionLease,
@@ -65,6 +64,12 @@ class ValidationManager:
         self._jobs_lock = threading.Lock()
         self.logger = logging.getLogger("ValidationManager")
         self._job_store = JobStore()
+        self._persistence = JobPersistence(
+            JobType.VALIDATION,
+            self._job_store,
+            lock=self._jobs_lock,
+            log=self.logger,
+        )
 
     @staticmethod
     def _generate_job_id() -> str:
@@ -147,7 +152,7 @@ class ValidationManager:
 
             with self._jobs_lock:
                 self.jobs[job_id] = job
-            self._save_job(job)
+            self._persistence.save(job)
             stored = True
 
             self.logger.info(
@@ -260,36 +265,13 @@ class ValidationManager:
             if execution_lease is not None:
                 ExecutionCoordinator().release(execution_lease)
 
-    def _save_job(self, job: InternalValidationJob) -> None:
-        with self._jobs_lock:
-            payload = cast(dict, encode(job))
-        self._job_store.save(
-            JobType.VALIDATION,
-            job.id,
-            payload["state"],
-            payload["start_time"],
-            payload["end_time"],
-            payload,
-        )
-
     def _persist_finished_job(self, job_id: str) -> None:
-        """Store a finished job and drop it from memory.
-
-        A job that cannot be stored stays in memory, so it can still be read.
-        """
         with self._jobs_lock:
             job = self.jobs.get(job_id)
-        if job is None:
-            return
-
-        try:
-            self._save_job(job)
-        except Exception:
-            self.logger.exception("Failed to store finished job %s", job_id)
-            return
-
-        with self._jobs_lock:
-            self.jobs.pop(job_id, None)
+        if job is not None:
+            self._persistence.persist_finished(
+                job, forget=lambda: self.jobs.pop(job_id, None)
+            )
 
     def _update_job_error(self, job_id: str, error_message: str) -> None:
         """

@@ -3,6 +3,7 @@
 """Unit tests for the job store, the running/stored page merge and restart reconciliation."""
 
 import asyncio
+import threading
 import time
 import unittest
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ import database
 from job_store import (
     INTERRUPTED_DETAIL,
     JOB_FLUSH_INTERVAL_S,
+    JobPersistence,
     JobStore,
     JobType,
     merge_page,
@@ -237,6 +239,79 @@ class TestJobStorePage(_StoreTestCase):
         )
 
         self.assertEqual((rows, total), ([], 1))
+
+
+@dataclass
+class _StoredJob:
+    id: str
+    state: str = "COMPLETED"
+    start_time: int = 1
+    end_time: int | None = 2
+
+
+class TestJobPersistence(_StoreTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.lock = threading.Lock()
+        self.forgotten: list[bool] = []
+        self.persistence = JobPersistence(
+            JobType.VALIDATION, self.store, lock=self.lock
+        )
+
+    def _forget(self) -> None:
+        self.forgotten.append(self.lock.locked())
+
+    def test_save_stores_payload_and_columns(self) -> None:
+        self.persistence.save(_StoredJob("job", state="RUNNING", end_time=None))
+
+        self.assertEqual(
+            self.store.get(JobType.VALIDATION, "job"),
+            {"id": "job", "state": "RUNNING", "start_time": 1, "end_time": None},
+        )
+        _, total = self.store.page(
+            JobType.VALIDATION, limit=1, offset=0, state="RUNNING", exclude_ids=set()
+        )
+        self.assertEqual(total, 1)
+
+    def test_save_raises_when_the_job_cannot_be_stored(self) -> None:
+        with patch.object(self.store, "save", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                self.persistence.save(_StoredJob("job"))
+
+    def test_persist_finished_forgets_stored_job_under_lock(self) -> None:
+        stored = self.persistence.persist_finished(
+            _StoredJob("job"), forget=self._forget
+        )
+
+        self.assertTrue(stored)
+        self.assertEqual(self.forgotten, [True])
+        self.assertIsNotNone(self.store.get(JobType.VALIDATION, "job"))
+
+    def test_persist_finished_keeps_job_that_cannot_be_stored(self) -> None:
+        with patch.object(self.store, "save", side_effect=OSError("disk")):
+            with self.assertLogs("job_store", level="ERROR") as logs:
+                stored = self.persistence.persist_finished(
+                    _StoredJob("job"), forget=self._forget
+                )
+
+        self.assertFalse(stored)
+        self.assertEqual(self.forgotten, [])
+        self.assertIn("Failed to store finished validation job job", logs.output[0])
+
+    def test_extra_keys_and_custom_columns(self) -> None:
+        persistence = JobPersistence(
+            JobType.AUDIO,
+            self.store,
+            extra=lambda job_id: {"note": job_id},
+            columns=lambda payload: ("FAILED", 5, None),
+        )
+
+        record = persistence.build_record(_StoredJob("job"))
+
+        self.assertEqual(record.payload["note"], "job")
+        self.assertEqual(
+            (record.state, record.start_time, record.end_time), ("FAILED", 5, None)
+        )
 
 
 @dataclass

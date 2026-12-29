@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TypeVar, cast
+from typing import TypeVar
 
 from sqlalchemy import select
 
@@ -24,8 +24,8 @@ from internal_types import (
     InternalPipelinePerformanceSpec,
     InternalTestJobState,
 )
-from job_codec import decode, encode
-from job_store import JobStore, JobType, merge_page
+from job_codec import decode
+from job_store import JobPersistence, JobStore, JobType, merge_page
 from managers import benchmark_metrics as metrics
 from managers import benchmark_scoring as scoring
 from managers.pipeline_manager import PipelineManager
@@ -104,6 +104,9 @@ class BenchmarkManager:
         self._cancel_requested: set[str] = set()
         self._jobs_lock = threading.Lock()
         self._job_store = JobStore()
+        self._persistence = JobPersistence(
+            JobType.BENCHMARK, self._job_store, lock=self._jobs_lock, log=logger
+        )
 
     @staticmethod
     def _generate_job_id() -> str:
@@ -166,7 +169,7 @@ class BenchmarkManager:
             self.jobs[job_id] = job
 
         try:
-            self._save_job(job)
+            self._persistence.save(job)
             thread = threading.Thread(
                 target=self._execute_benchmark_plan,
                 args=(job_id, plan),
@@ -188,23 +191,11 @@ class BenchmarkManager:
             job.details = [reason]
         try:
             self._run_db(self._update_suite_run_status(suite_run_id, "failed"))
-            self._save_job(job)
+            self._persistence.save(job)
         except Exception:
             logger.exception("Failed to store unstarted benchmark job %s", job.id)
         with self._jobs_lock:
             self.jobs.pop(job.id, None)
-
-    def _save_job(self, job: InternalBenchmarkJobStatus) -> None:
-        with self._jobs_lock:
-            payload = cast(dict, encode(job))
-        self._job_store.save(
-            JobType.BENCHMARK,
-            job.id,
-            payload["state"],
-            payload["start_time"],
-            payload["end_time"],
-            payload,
-        )
 
     def _save_progress(self, job_id: str) -> None:
         with self._jobs_lock:
@@ -212,29 +203,18 @@ class BenchmarkManager:
         if job is None:
             return
         try:
-            self._save_job(job)
+            self._persistence.save(job)
         except Exception:
             logger.exception("Failed to store progress of benchmark job %s", job_id)
 
     def _persist_finished_job(self, job_id: str) -> None:
-        """Store a finished job and drop it from memory.
-
-        A job that cannot be stored stays in memory, so it can still be read.
-        """
         with self._jobs_lock:
             job = self.jobs.get(job_id)
             self._cancel_requested.discard(job_id)
-        if job is None:
-            return
-
-        try:
-            self._save_job(job)
-        except Exception:
-            logger.exception("Failed to store finished benchmark job %s", job_id)
-            return
-
-        with self._jobs_lock:
-            self.jobs.pop(job_id, None)
+        if job is not None:
+            self._persistence.persist_finished(
+                job, forget=lambda: self.jobs.pop(job_id, None)
+            )
 
     async def _create_benchmark_plan(
         self, suite_slug: str, job_id: str

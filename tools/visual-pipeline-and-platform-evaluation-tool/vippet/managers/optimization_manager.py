@@ -4,7 +4,6 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import cast
 
 from dlsps2_optimizer import Dlsps2Optimizer, Dlsps2OptimizerCancelled
 from graph import Graph
@@ -16,8 +15,8 @@ from internal_types import (
     InternalPipelineRequestOptimize,
     InternalVariant,
 )
-from job_codec import decode, encode
-from job_store import JobStore, JobType, merge_page
+from job_codec import decode
+from job_store import JobPersistence, JobStore, JobType, merge_page
 from managers.execution_coordinator import (
     ExecutionCoordinator,
     ExecutionLease,
@@ -208,6 +207,12 @@ class OptimizationManager:
         self._jobs_lock = threading.Lock()
         self.logger = logging.getLogger("OptimizationManager")
         self._job_store = JobStore()
+        self._persistence = JobPersistence(
+            JobType.OPTIMIZATION,
+            self._job_store,
+            lock=self._jobs_lock,
+            log=self.logger,
+        )
 
     @staticmethod
     def _generate_job_id() -> str:
@@ -329,7 +334,7 @@ class OptimizationManager:
             with self._jobs_lock:
                 self.jobs[job_id] = job
                 self.runners[job_id] = runner
-            self._save_job(job)
+            self._persistence.save(job)
             stored = True
 
             # Start execution in background thread. The variant name is passed
@@ -361,36 +366,13 @@ class OptimizationManager:
 
         return job_id
 
-    def _save_job(self, job: InternalOptimizationJobStatus) -> None:
-        with self._jobs_lock:
-            payload = cast(dict, encode(job))
-        self._job_store.save(
-            JobType.OPTIMIZATION,
-            job.id,
-            payload["state"],
-            payload["start_time"],
-            payload["end_time"],
-            payload,
-        )
-
     def _persist_finished_job(self, job_id: str) -> None:
-        """Store a finished job and drop it from memory.
-
-        A job that cannot be stored stays in memory, so it can still be read.
-        """
         with self._jobs_lock:
             job = self.jobs.get(job_id)
-        if job is None:
-            return
-
-        try:
-            self._save_job(job)
-        except Exception:
-            self.logger.exception("Failed to store finished job %s", job_id)
-            return
-
-        with self._jobs_lock:
-            self.jobs.pop(job_id, None)
+        if job is not None:
+            self._persistence.persist_finished(
+                job, forget=lambda: self.jobs.pop(job_id, None)
+            )
 
     def get_all_job_statuses(self) -> list[InternalOptimizationJobStatus]:
         """

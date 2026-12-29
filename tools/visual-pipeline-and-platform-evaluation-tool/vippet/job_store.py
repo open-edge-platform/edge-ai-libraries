@@ -12,14 +12,16 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from enum import StrEnum
-from typing import Protocol, cast
+from typing import NamedTuple, Protocol, cast
 
 from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import database
+from job_codec import encode
 from orm_models import (
     BenchmarkSuiteRun,
     BenchmarkTestCaseRun,
@@ -45,6 +47,27 @@ class JobType(StrEnum):
     VALIDATION = "validation"
     MODEL_DOWNLOAD = "model_download"
     AUDIO = "audio"
+
+
+class _Identified(Protocol):
+    @property
+    def id(self) -> str: ...
+
+
+class JobRecord(NamedTuple):
+    """One job row, in the argument order of ``JobStore.save``."""
+
+    job_type: JobType
+    job_id: str
+    state: str
+    start_time: int | None
+    end_time: int | None
+    payload: dict
+
+
+def state_columns(payload: dict) -> tuple[str, int | None, int | None]:
+    """Read the ``state``, ``start_time`` and ``end_time`` columns from a payload."""
+    return payload["state"], payload["start_time"], payload["end_time"]
 
 
 class JobStore:
@@ -247,6 +270,88 @@ class JobStore:
                 self._last_write.pop(job_id, None)
 
 
+class JobPersistence:
+    """
+    Stores the jobs a manager holds in memory.
+
+    A finished job is dropped from memory only once it is stored, so a job that
+    cannot be stored stays readable.
+    """
+
+    def __init__(
+        self,
+        job_type: JobType,
+        store: JobStore,
+        *,
+        lock: AbstractContextManager[object] | None = None,
+        log: logging.Logger = logger,
+        extra: Callable[[str], dict] | None = None,
+        columns: Callable[[dict], tuple[str, int | None, int | None]] = state_columns,
+    ) -> None:
+        """
+        Args:
+            job_type: Type of the stored jobs.
+            store: Store of the manager.
+            lock: Lock guarding the in-memory jobs; None if no thread can change
+                them concurrently. It must not be held when calling ``save`` or
+                ``persist_finished``.
+            log: Logger for failures to store a finished job.
+            extra: Returns additional payload keys for a job id; called like
+                ``build_record``, so under ``lock``.
+            columns: Reads the state, start time and end time from a payload.
+        """
+        self._job_type = job_type
+        self._store = store
+        self._lock = nullcontext() if lock is None else lock
+        self._log = log
+        self._extra = extra
+        self._columns = columns
+
+    def build_record(self, job: _Identified) -> JobRecord:
+        """Snapshot a job into its row. The caller must hold the lock."""
+        payload = cast(dict, encode(job))
+        if self._extra is not None:
+            payload |= self._extra(job.id)
+        return JobRecord(self._job_type, job.id, *self._columns(payload), payload)
+
+    def save(self, job: _Identified) -> None:
+        """
+        Store the current state of a job; errors are raised.
+
+        Uses ``asyncio.run``, so it must not be called from a running event loop.
+        """
+        with self._lock:
+            record = self.build_record(job)
+        self._store.save(*record)
+
+    def persist_finished(
+        self, job: _Identified, *, forget: Callable[[], object]
+    ) -> bool:
+        """
+        Store a finished job and then drop it from memory.
+
+        Uses ``asyncio.run``, so it must not be called from a running event loop.
+
+        Args:
+            job: The finished job.
+            forget: Removes the job from memory; called under the lock, and only
+                if the job was stored.
+
+        Returns:
+            bool: False if the job could not be stored; the error is logged.
+        """
+        try:
+            self.save(job)
+        except Exception:
+            self._log.exception(
+                "Failed to store finished %s job %s", self._job_type, job.id
+            )
+            return False
+        with self._lock:
+            forget()
+        return True
+
+
 async def _save_unless_finished(row: JobRow) -> bool:
     """
     Update the job only while its stored state is running, or insert it if missing.
@@ -279,11 +384,6 @@ async def _save_unless_finished(row: JobRow) -> bool:
             await session.rollback()
             return False
         return True
-
-
-class _Identified(Protocol):
-    @property
-    def id(self) -> str: ...
 
 
 def merge_page[T: _Identified](
