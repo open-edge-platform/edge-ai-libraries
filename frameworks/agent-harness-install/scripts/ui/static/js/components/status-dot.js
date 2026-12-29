@@ -13,7 +13,7 @@ const StatusDot = (function () {
   function render(node, status, text, tooltip) {
     const safe = STATES.includes(status) ? status : 'disconnected';
     node.textContent = text === undefined ? safe : text;
-    node.className = `status-dot status-dot--${safe}`;
+    node.className = `chip status-dot status-dot--${safe}`;
     if (tooltip) node.dataset.tooltip = tooltip; else delete node.dataset.tooltip;
   }
 

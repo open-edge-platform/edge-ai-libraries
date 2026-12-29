@@ -27,7 +27,6 @@ const ThemeManager = (function () {
     const label = theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode';
     themeToggle.setAttribute('aria-label', label);
     themeToggle.dataset.tooltip = label;
-    themeToggle.textContent = theme === 'light' ? '\u263e' : '\u263c';
   }
 
   function applyTheme(theme, themeToggle) {

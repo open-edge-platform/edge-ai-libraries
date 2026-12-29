@@ -230,8 +230,12 @@ status or uninstall on this machine, and exports the files as a zip. It needs
   ticket from your terminal is not shared with it. When sudo asks for a password,
   the page shows a command that adds a validated `/etc/sudoers.d/ahi-ui` rule;
   remove it with `sudo rm /etc/sudoers.d/ahi-ui` when you are done.
-  Secrets are not stored in profiles, and environment variables still override
-  them, as with `--config`.
+- The UI has no field for secrets, and profiles never store them. For a gated
+  Hugging Face model, or to avoid the "unauthenticated requests to the HF Hub"
+  warning and its lower rate limits, export `HF_TOKEN` in the terminal before
+  you start the UI: `export HF_TOKEN=<token>` then `./install.sh ui`. The
+  installer a run starts inherits the UI's environment, and environment
+  variables still override profile values, as with `--config`.
 - To install many hosts, download the zip, copy `base.profile` to each host,
   and run `./install.sh --config base.profile --non-interactive`. For settings
   that differ per host, add a hand-written override file (see below).

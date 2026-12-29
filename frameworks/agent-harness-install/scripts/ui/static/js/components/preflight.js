@@ -2,7 +2,7 @@
  * SPDX-FileCopyrightText: (C) 2026 Intel Corporation
  * SPDX-License-Identifier: Apache-2.0
  *
- * Header status row (python, bash, docker, CPU/GPU/NPU, sudo, installed deployment, environment overrides) and the sudo help.
+ * Header status row (python, bash, docker, CPU/GPU/NPU, installed deployment, environment overrides) and the sudo help.
  */
 'use strict';
 
@@ -21,9 +21,9 @@ const Preflight = (function () {
   function deploymentChip(deployment) {
     const label = (name) => AGENT_LABELS[name] || name;
     const parts = [];
-    if (deployment.agent) parts.push(`${label(deployment.agent)} on host`);
+    if (deployment.host_agents.length) parts.push(`${deployment.host_agents.map(label).join(', ')} on host`);
     if (deployment.openshell_agents.length) parts.push(`${deployment.openshell_agents.map(label).join(', ')} in OpenShell`);
-    if (parts.length) return chip(`installed: ${parts.join(' + ')}`, 'good', 'Read from the installer state on this machine.');
+    if (parts.length) return chip(`installed: ${parts.join(' + ')}`, 'good', 'Read from the installer state and the agent commands on this machine.');
     if (deployment.inference) return chip('installed: inference only', 'good', 'The model server is set up but no agent is installed.');
     return chip('no agent harness installed', '', 'This machine has no agent harness or inference deployment from this installer.');
   }
@@ -44,34 +44,38 @@ const Preflight = (function () {
       return chips;
     }
     chips.push(hardware.gpus
-      ? chip(`Intel GPU found${hardware.gpus > 1 ? ` (${hardware.gpus})` : ''}`, 'good', 'A model the installer serves on this machine runs on the GPU.')
+      ? chip(`Intel GPU${hardware.gpus > 1 ? ` (${hardware.gpus})` : ''}`, 'good', 'A model the installer serves on this machine runs on the GPU.')
       : chip('no Intel GPU', '', 'No Intel GPU render node was found, so a model served on this machine runs on the CPU.'));
     chips.push(hardware.npus
-      ? chip(`Intel NPU found${hardware.npus > 1 ? ` (${hardware.npus})` : ''}`, 'good', 'Detected, but the installer serves models on the GPU or CPU and does not use the NPU yet.')
+      ? chip(`Intel NPU${hardware.npus > 1 ? ` (${hardware.npus})` : ''}`, 'good', 'Detected, but the installer serves models on the GPU or CPU and does not use the NPU yet.')
       : chip('no Intel NPU', '', 'No Intel NPU device was found (or its driver is not loaded).'));
     return chips;
+  }
+
+  // The launch button stays off until the installer can start the chat UI (Open WebUI add-on); the hint says why.
+  function renderChat(deployment) {
+    const installed = !!deployment && !!(deployment.host_agents.length || deployment.openshell_agents.length);
+    $('chat-hint').textContent = installed
+      ? 'Opens a chat in your browser for the installed agent harness. This installer cannot start the chat UI yet.'
+      : 'Work in progress.';
   }
 
   function render() {
     const info = state.preflight;
     const chips = [
       chip(`python ${info.python}`, 'good', 'Python running this UI server'),
-      chip(info.bash ? 'bash found' : 'bash missing', info.bash ? 'good' : 'bad'),
-      chip(info.docker ? 'docker found' : 'docker not installed yet', info.docker ? 'good' : ''),
+      chip(info.bash ? 'bash' : 'bash missing', info.bash ? 'good' : 'bad'),
+      chip(info.docker ? 'docker' : 'docker not installed yet', info.docker ? 'good' : ''),
       ...hardwareChips(info.hardware),
     ];
     if (info.is_root) chips.push(chip('running as root', 'bad'));
     const needs = sudoNeeds();
-    if (info.sudo_without_password === false && needs.length) {
-      chips.push(chip('sudo needs a password', 'bad', 'A run from here cannot type a sudo password. See the commands in the Run section.'));
-    } else if (info.sudo_without_password) {
-      chips.push(chip('sudo ready', 'good'));
-    }
     $('sudo-help').hidden = !needs.length;
     $('sudo-why').textContent = `This run needs sudo to ${needs.join(', ')}, and this account needs a password for sudo. `
       + 'In a terminal on this machine, run this once to allow passwordless sudo for your user, then reload this page. '
       + 'Or install those prerequisites yourself with ./startup.sh and set the matching Skip options in the form.';
     if (info.deployment) chips.push(deploymentChip(info.deployment));
+    renderChat(info.deployment);
     const proxies = info.env_overrides.filter((key) => /proxy$/i.test(key));
     const others = info.env_overrides.filter((key) => !/proxy$/i.test(key));
     if (proxies.length) {
@@ -89,7 +93,7 @@ const Preflight = (function () {
   async function refreshDeployment() {
     if (!state.preflight) return;
     const seq = ++state.deploymentSeq;
-    const deployment = await ApiService.deployment(state.base.HARNESS_STATE_DIRNAME);
+    const deployment = await ApiService.deployment(state.base.HARNESS_STATE_DIRNAME, state.base.HARNESS_SHIM_DIR);
     if (seq !== state.deploymentSeq) return;
     state.preflight.deployment = deployment;
     render();

@@ -2,8 +2,7 @@
  * SPDX-FileCopyrightText: (C) 2026 Intel Corporation
  * SPDX-License-Identifier: Apache-2.0
  *
- * The card shown when a run finishes: the outcome, a first error, what was set up and what to do next.
- * Further follow-up actions belong in result.next (commands) or in the action row at the bottom.
+ * The card shown when a run finishes: the outcome, a first error and what was set up.
  */
 'use strict';
 
@@ -44,24 +43,7 @@ const RunResult = (function () {
     return rows.length ? [el('dl', { class: 'result-facts' }, ...rows)] : [];
   }
 
-  async function copy(button, text) {
-    try {
-      await navigator.clipboard.writeText(text);
-      button.textContent = 'Copied';
-    } catch (_) {
-      button.textContent = 'Select and copy';
-    }
-  }
-
-  function nextStep(step) {
-    const button = el('button', { type: 'button', class: 'btn btn-secondary btn-sm', text: 'Copy' });
-    button.addEventListener('click', () => copy(button, step.command));
-    return el('div', { class: 'result-step' },
-      el('p', { class: 'hint', text: step.label }),
-      el('div', { class: 'result-cmd' }, el('code', { text: step.command }), button));
-  }
-
-  function render(result, callbacks) {
+  function render(result) {
     if (!result) return clear();
     // A status check of the deployment the last install made adds to that install's card instead of replacing it.
     let status = null;
@@ -83,12 +65,6 @@ const RunResult = (function () {
       parts.push(el('p', { class: 'hint', text: 'These addresses are on the machine that runs the installer. '
         + 'If you reach it through an SSH tunnel, forward the port before opening a link.' }));
     }
-    if (result.next && result.next.length) {
-      parts.push(el('h4', { class: 'result-sub', text: 'Next steps' }), ...result.next.map(nextStep));
-      if (result.runtime === 'host') {
-        parts.push(el('p', { class: 'hint', text: 'If the command is not found, open a new terminal so the updated PATH applies.' }));
-      }
-    }
     if (result.action === 'install' || result.action === 'inference') {
       if (status) {
         const failed = status.outcome !== 'succeeded';
@@ -96,9 +72,6 @@ const RunResult = (function () {
           : (status.warnings ? `Status check finished: ${plural(status.warnings)} in the log below.` : 'Status check finished with no warnings.');
         parts.push(el('p', { class: failed ? 'error' : (status.warnings ? 'result-warn' : 'note-ok'), text }));
       }
-      const check = el('button', { type: 'button', class: 'btn btn-secondary btn-sm', text: 'Check status' });
-      check.addEventListener('click', callbacks.onStatus);
-      parts.push(el('div', { class: 'result-actions' }, check));
     }
     box.className = `result result--${result.outcome}`;
     box.replaceChildren(...parts);

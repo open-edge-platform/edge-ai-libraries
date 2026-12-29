@@ -14,12 +14,15 @@
   <header class="topbar">
     <div class="brand">
       <h1>Agent Harness Installer</h1>
-      <span class="subtitle">Deployment profiles</span>
+      <span class="brand-mark">Open Edge Platform</span>
     </div>
     <div id="preflight" class="status-row" aria-live="polite"></div>
     <div class="header-actions">
-      <button id="themeToggle" type="button" class="icon-button" aria-label="Switch to light mode" data-tooltip="Switch to light mode">&#9788;</button>
-      <button id="quit" type="button" class="btn btn-secondary btn-sm">Quit UI</button>
+      <button id="themeToggle" type="button" class="icon-button" aria-label="Switch to light mode" data-tooltip="Switch to light mode">
+        <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+      <button id="quit" type="button" class="btn btn-primary">Quit UI</button>
     </div>
   </header>
 
@@ -27,16 +30,6 @@
     <section id="profile" class="card config-card">
       <div>
         <h2 class="card-title">Configuration</h2>
-        <p class="hint">Leave a field empty to keep the installer default.
-          Secrets such as tokens and API keys are not stored in profiles; keep them in the environment.</p>
-        <details id="import">
-          <summary class="btn btn-secondary btn-sm">Import profile&hellip;</summary>
-          <input id="import-file" type="file" accept=".profile,.txt,.zip,text/plain,application/zip">
-          <p id="import-note" class="hint note-ok"></p>
-          <textarea id="import-text" class="input" rows="6" spellcheck="false" placeholder="Paste the contents of a profile file here"></textarea>
-          <button id="import-apply" type="button" class="btn btn-secondary btn-sm">Load into the form</button>
-          <p id="import-error" class="error" role="alert"></p>
-        </details>
       </div>
       <div id="form" class="config-body"></div>
     </section>
@@ -45,30 +38,42 @@
       <section id="preview" class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Preview &mdash; base.profile</h2>
+            <h2 class="card-title">Preview</h2>
             <p id="preview-status" class="hint"></p>
           </div>
-          <button id="export-zip" type="button" class="btn btn-primary btn-sm">Download zip</button>
+          <div class="card-actions">
+            <button id="import-toggle" type="button" class="btn btn-primary" aria-expanded="false" aria-controls="import">Import profile</button>
+            <button id="export-zip" type="button" class="btn btn-primary">Download zip</button>
+          </div>
+        </div>
+        <p class="hint">Choose values in the Configuration section, or import a saved profile.
+          An imported profile replaces the values already set in the form.</p>
+        <div id="import" hidden>
+          <p class="hint">Choose a profile file (.profile or .zip). It loads into the form right away.</p>
+          <input id="import-file" type="file" accept=".profile,.txt,.zip,text/plain,application/zip">
+          <p id="import-note" class="hint note-ok"></p>
+          <p id="import-error" class="error" role="alert"></p>
         </div>
         <ul id="preview-warnings" class="warnings"></ul>
-        <p class="hint">The file the installer will read. Only values you changed from the defaults are listed.
-          The zip holds <code>base.profile</code> and the commands to run on other hosts.</p>
-        <pre id="preview-base"></pre>
+        <div id="preview-settings" hidden>
+          <p class="hint">The settings the installer will read. Only values you changed from the defaults are listed.
+            The zip holds these settings and the commands to run on other hosts.</p>
+          <pre id="preview-base"></pre>
+        </div>
         <p id="export-error" class="error" role="alert"></p>
       </section>
 
       <section id="run" class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Run on this machine</h2>
-            <p class="hint">Runs the installer here with the base profile. It must not need a sudo password,
-              because a run from here cannot type one. Output streams below.</p>
+            <h2 class="card-title">Install Agent Harness</h2>
+            <p class="hint">Runs the installer here with the settings above. Output streams below.</p>
           </div>
         </div>
         <div id="sudo-help" hidden>
           <p id="sudo-why" class="hint"></p>
           <pre id="sudo-grant"></pre>
-          <button id="sudo-copy" type="button" class="btn btn-secondary btn-sm">Copy command</button>
+          <button id="sudo-copy" type="button" class="btn btn-primary">Copy command</button>
           <p class="hint">To undo it afterwards: <code>sudo rm /etc/sudoers.d/ahi-ui</code></p>
         </div>
         <div class="field-row">
@@ -79,7 +84,7 @@
           </select>
           <button id="run-start" type="button" class="btn btn-primary">Start</button>
           <button id="run-stop" type="button" class="btn btn-danger" disabled>Stop</button>
-          <span id="run-status" class="status-dot" role="status"></span>
+          <span id="run-status" class="chip status-dot" role="status"></span>
         </div>
         <fieldset id="uninstall-options" hidden>
           <legend>Uninstall removes the deployment, its containers and state</legend>
@@ -99,6 +104,16 @@
         <ul id="run-notices" class="warnings"></ul>
         <section id="run-result" class="result" aria-live="polite" hidden></section>
         <pre id="run-log" aria-live="off"></pre>
+      </section>
+
+      <section id="chat" class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Chat UI</h2>
+            <p id="chat-hint" class="hint"></p>
+          </div>
+          <button id="chat-launch" type="button" class="btn btn-primary" aria-describedby="chat-hint" disabled>Launch chat UI</button>
+        </div>
       </section>
     </div>
   </main>

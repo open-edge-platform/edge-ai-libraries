@@ -2,7 +2,7 @@
  * SPDX-FileCopyrightText: (C) 2026 Intel Corporation
  * SPDX-License-Identifier: Apache-2.0
  *
- * The profile form: an always-visible Essentials section and, behind one toggle, the advanced sections.
+ * The profile form: an always-visible Quick Setup section and, behind one toggle, the advanced sections.
  */
 'use strict';
 
@@ -94,7 +94,7 @@ const ConfigForm = (function () {
       if (group.essential) form.append(sections(group)); else advanced.append(sections(group));
     }
     const toggle = el('button', {
-      id: 'advanced-toggle', type: 'button', class: 'btn btn-secondary btn-sm', 'aria-controls': 'advanced',
+      id: 'advanced-toggle', type: 'button', class: 'btn btn-primary', 'aria-controls': 'advanced',
     });
     toggle.addEventListener('click', () => setAdvanced(!advancedOpen));
     form.append(toggle, el('p', { id: 'hidden-note', class: 'hint', hidden: true }), advanced);

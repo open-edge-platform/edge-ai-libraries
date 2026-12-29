@@ -39,7 +39,8 @@ do is also possible with the script and a text editor.
 - **No secrets in profiles.** Tokens, API keys and credentials in URLs are
   refused, as are installer-source overrides and the `*_ALLOW_UNVERIFIED_*`
   switches. Profiles are meant to be copied and shared; secrets stay in each
-  host's environment.
+  host's environment, so the UI has no token field (export `HF_TOKEN` before
+  `./install.sh ui` for gated models; the installer a run starts inherits it).
 - **Same precedence everywhere.** Command-line flag, then environment, then a
   later profile, then an earlier profile, then the built-in default. A
   per-host file is just a later profile.
@@ -57,7 +58,7 @@ do is also possible with the script and a text editor.
   read from `/sys` the way the installer finds its GPU render nodes. The
   installer serves the model on the GPU when one is found and on the CPU
   otherwise; it does not use the NPU yet, and the chip says so.
-- **Essentials first.** The form always shows the three settings most
+- **Quick Setup first.** The form always shows the three settings most
   deployments need (agent harness, agent isolation and model). Isolation is
   the choice between running the agent on the host and in an OpenShell
   sandbox; the sandbox's own settings sit in a "Security options" section, where

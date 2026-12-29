@@ -268,7 +268,7 @@ class DeploymentStateTests(unittest.TestCase):
             handle.write(text)
 
     def test_reports_what_is_installed(self):
-        self.assertEqual(server.deployment_state(), {"agent": None, "openshell_agents": [], "inference": False})
+        self.assertEqual(server.deployment_state(), {"agent": None, "host_agents": [], "openshell_agents": [], "inference": False})
         self.touch("models", "config.json")
         self.assertEqual(server.deployment_state()["agent"], None)
         self.touch("ovms-managed", text="1")
@@ -276,6 +276,8 @@ class DeploymentStateTests(unittest.TestCase):
         self.touch("installed-agent", text="hermes\n")
         self.assertEqual(server.deployment_state()["agent"], "hermes")
         self.touch("openshell", "openclaw", "profile.json", text="{}")
+        self.assertEqual(server.deployment_state()["openshell_agents"], [])
+        self.touch("openshell", "openclaw", "provider.json", text="{}")
         self.assertEqual(server.deployment_state()["openshell_agents"], ["openclaw"])
 
     def test_the_form_directory_is_used_unless_the_environment_sets_one(self):
@@ -292,7 +294,34 @@ class DeploymentStateTests(unittest.TestCase):
         with open(os.path.join(self.root, "installed-agent"), "wb") as handle:
             handle.write(b"\xff\xfe\x00")
         self.touch("ovms-managed", text="0\n")
-        self.assertEqual(server.deployment_state(), {"agent": None, "openshell_agents": [], "inference": False})
+        self.assertEqual(server.deployment_state(), {"agent": None, "host_agents": [], "openshell_agents": [], "inference": False})
+
+    def test_every_host_agent_with_a_cli_is_reported(self):
+        self.touch("installed-agent", text="hermes\n")
+        for cli in ("openclaw", "dcode"):
+            path = os.path.join(self.home, ".local", "bin", cli)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+            os.chmod(path, 0o755 if os.name != "nt" else 0o666)
+        state = server.deployment_state()
+        self.assertEqual(state["agent"], "hermes")
+        if os.name != "nt":
+            self.assertEqual(state["host_agents"], ["deepagents-code", "hermes", "openclaw"])
+        if os.name != "nt":
+            custom = os.path.join(self.home, "custom-bin")
+            os.makedirs(custom)
+            path = os.path.join(custom, "openclaw")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+            os.chmod(path, 0o755)
+            os.remove(os.path.join(self.home, ".local", "bin", "openclaw"))
+            state = server.deployment_state(form_shim_dir=custom)
+            # dcode stays in ~/.local/bin; a relative form value is ignored.
+            self.assertEqual(state["host_agents"], ["deepagents-code", "hermes", "openclaw"])
+            self.assertEqual(server.deployment_state(form_shim_dir="custom-bin")["host_agents"], ["deepagents-code", "hermes"])
+        os.remove(os.path.join(self.root, "installed-agent"))
+        self.assertEqual(server.deployment_state()["host_agents"], [])
 
     def test_an_unknown_recorded_agent_is_ignored(self):
         self.touch("installed-agent", text="../evil")
@@ -317,16 +346,14 @@ class RunResultTests(unittest.TestCase):
     def result(self, values, action="install", status="succeeded", lines=()):
         return server.run_result(action, status, values, list(lines))
 
-    def test_a_host_install_lists_the_endpoints_and_the_command_to_open_the_agent(self):
+    def test_a_host_install_lists_the_endpoints(self):
         result = self.result({"HARNESS_AGENT": "hermes", "HARNESS_HF_MODEL": "org/m"})
         self.assertEqual((result["outcome"], result["agent"], result["runtime"], result["model"]), ("succeeded", "hermes", "host", "org/m"))
         self.assertEqual(
             [(e["label"], e["url"]) for e in result["endpoints"]],
             [("Inference Router", "http://127.0.0.1:8010/v1"), ("OpenVINO Model Server", "http://127.0.0.1:8000/v3")],
         )
-        self.assertEqual([s["command"] for s in result["next"]], ["hermes"])
-        self.assertEqual(self.result({"HARNESS_AGENT": "deepagents-code"})["next"][0]["command"], "HARNESS_DCODE_API_KEY=not-needed dcode")
-        self.assertEqual(self.result({})["next"][0]["command"], "openclaw tui")
+        self.assertNotIn("next", result)
 
     def test_endpoints_follow_the_settings_and_the_environment_wins(self):
         values = {"HARNESS_IR_PORT": "9010", "HARNESS_ADVERTISED_HOST": "10.1.2.3", "HARNESS_LLM_ROUTER_ENDPOINT": "http://up:1/v1"}
@@ -349,14 +376,6 @@ class RunResultTests(unittest.TestCase):
         self.assertEqual([(e["label"], e["url"]) for e in links], [("Jaeger UI", "http://127.0.0.1:17000")])
         for other in ({}, {**values, "HARNESS_OBS_BACKEND": "sqlite"}, {**values, "HARNESS_OBS_ENDPOINT": "http://j:4318"}):
             self.assertFalse([e for e in self.result(other)["endpoints"] if e.get("link")], other)
-
-    def test_an_openshell_install_connects_through_the_installer(self):
-        command = self.result({"HARNESS_AGENT": "hermes", "HARNESS_RUNTIME": "openshell"})["next"][0]["command"]
-        self.assertIn("./install.sh connect --runtime openshell --harness hermes", command)
-        self.assertTrue(command.startswith("cd "))
-        self.assertNotIn("HARNESS_STATE_DIRNAME", command)
-        custom = self.result({"HARNESS_RUNTIME": "openshell", "HARNESS_OPENSHELL_GATEWAY": "gw1", "HARNESS_STATE_DIRNAME": ".s1"})
-        self.assertIn("HARNESS_STATE_DIRNAME=.s1 HARNESS_OPENSHELL_GATEWAY=gw1 ./install.sh connect", custom["next"][0]["command"])
 
     def test_an_ipv6_host_is_bracketed_in_urls_unless_it_already_is(self):
         for host, shown in (("fe80::1", "[fe80::1]"), ("[fe80::1]", "[fe80::1]")):
@@ -540,7 +559,7 @@ class ProfileTests(unittest.TestCase):
     def test_required_settings_follow_the_other_choices(self):
         rules = server.required_rules
         self.assertEqual(set(rules({})), {"HARNESS_HF_MODEL"})
-        self.assertEqual(set(rules({"HARNESS_RUNTIME": "openshell"})), set())
+        self.assertEqual(set(rules({"HARNESS_RUNTIME": "openshell"})), {"HARNESS_HF_MODEL"})
         self.assertEqual(set(rules({"HARNESS_LLM_ROUTER_ENDPOINT": "http://h:1/v1"})), {"HARNESS_LLM_MODEL"})
         self.assertEqual(set(rules({"HARNESS_LLM_ROUTER_ENDPOINT": "http://h:1/v1", "HARNESS_HF_MODEL": "m"})), set())
         self.assertIn("HARNESS_MODEL_CONFIG_JSON", rules({"HARNESS_MODEL_HUB": "remote-url", "HARNESS_HF_MODEL": "m"}))

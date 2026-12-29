@@ -29,7 +29,8 @@ const ApiService = (function () {
     preview: (base) => json('/api/preview', { base }),
     parse: (payload) => json('/api/parse', payload),
     preflight: () => json('/api/preflight'),
-    deployment: (stateDirname) => json(`/api/deployment?state_dirname=${encodeURIComponent(stateDirname || '')}`),
+    deployment: (stateDirname, shimDir) => json(
+      `/api/deployment?state_dirname=${encodeURIComponent(stateDirname || '')}&shim_dir=${encodeURIComponent(shimDir || '')}`),
     currentRun: () => json('/api/runs/current'),
     startRun: (action, base, options) => json('/api/run', { action, base, options }),
     stopRun: (id) => request(`/api/runs/${id}/stop`, {}),

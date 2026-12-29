@@ -28,7 +28,6 @@ import os
 import platform
 import re
 import secrets
-import shlex
 import shutil
 import signal
 import socket
@@ -100,7 +99,7 @@ class ProfileError(ValueError):
 # The essentials group is always shown; every other group sits behind the form's advanced toggle.
 ESSENTIALS_GROUP = "essentials"
 GROUPS = [
-    (ESSENTIALS_GROUP, "Essentials"),
+    (ESSENTIALS_GROUP, "Quick Setup"),
     ("model", "Model options"),
     ("inference", "Inference"),
     ("network", "Network and proxies"),
@@ -159,8 +158,9 @@ _NOT_OPENVINO_HUB = _not("HARNESS_MODEL_HUB", "openvino")
 _MODEL_DOWNLOAD = _any(_NOT_OPENVINO_HUB, _is("HARNESS_OVMS_EXPORTER", "model-download"))
 
 _f("HARNESS_HF_MODEL", "token", ESSENTIALS_GROUP, "Model",
-   "Model to serve, named as its hub names it (a Hugging Face id such as org/name for the default hub). "
-   "Host installs need one; OpenShell has a default.")
+   "Model to serve, named as its hub names it. Examples: OpenVINO/Qwen3.5-9B-int8-ov (already converted to "
+   "OpenVINO, used as is) or Qwen/Qwen2.5-0.5B-Instruct (not converted; the installer converts it using the "
+   "Precision setting under Model options in the advanced settings).")
 _f("HARNESS_MODEL_HUB", "select", "model", "Model hub",
    "openvino = Hugging Face plus conversion. Any other hub uses the Model Download exporter.", "openvino",
    ["openvino", "huggingface", "ollama", "remote-url", "ultralytics", "geti", "pipeline-zoo-models", "omz", "hls"])
@@ -393,8 +393,8 @@ def required_rules(values):
     rules = {}
     endpoint = values.get("HARNESS_LLM_ROUTER_ENDPOINT")
     hub = values.get("HARNESS_MODEL_HUB") or "openvino"
-    if (values.get("HARNESS_RUNTIME") or "host") != "openshell" and not endpoint:
-        rules["HARNESS_HF_MODEL"] = "Required for a host install."
+    if not endpoint:
+        rules["HARNESS_HF_MODEL"] = "Required: the model to serve."
     if endpoint and not values.get("HARNESS_HF_MODEL"):
         rules["HARNESS_LLM_MODEL"] = "Required with an external endpoint: the model name that endpoint serves."
     if hub == "remote-url" and not endpoint:
@@ -609,6 +609,8 @@ def sudo_steps():
 
 
 AGENT_NAMES = {a for a in FIELD_BY_KEY["HARNESS_AGENT"]["choices"] if a}
+# agent_cli_bin in agents.sh
+AGENT_CLIS = {"openclaw": "openclaw", "deepagents-code": "dcode", "hermes": "hermes"}
 
 
 def state_root(form_dirname=None):
@@ -617,10 +619,10 @@ def state_root(form_dirname=None):
     return os.path.join(os.path.expanduser("~"), dirname or ".agent-harness-install")
 
 
-def deployment_state(form_dirname=None):
-    """What this machine's state directory says is deployed: the host agent, OpenShell agents, or inference only."""
+def deployment_state(form_dirname=None, form_shim_dir=None):
+    """What this machine's state directory says is deployed: the host agents, OpenShell agents, or inference only."""
     root = state_root(form_dirname)
-    state = {"agent": None, "openshell_agents": [], "inference": False}
+    state = {"agent": None, "host_agents": [], "openshell_agents": [], "inference": False}
     try:
         with open(os.path.join(root, "installed-agent"), encoding="utf-8") as handle:
             name = handle.read(64).strip()
@@ -628,8 +630,21 @@ def deployment_state(form_dirname=None):
             state["agent"] = name
     except (OSError, ValueError):
         pass
+    # installed-agent keeps only the last host install, so the other agents are found by their CLI.
+    # Without that record a CLI may be unrelated to this installer (or left over from an uninstall).
+    # dcode's own installer always uses ~/.local/bin, whatever the shim directory is.
+    local_bin = os.path.join(os.path.expanduser("~"), ".local", "bin")
+    form_shim_dir = form_shim_dir if form_shim_dir and os.path.isabs(form_shim_dir) else None
+    shim_dirs = {os.environ.get("HARNESS_SHIM_DIR") or form_shim_dir or local_bin, local_bin}
     for name in sorted(AGENT_NAMES):
-        if os.path.isfile(os.path.join(root, "openshell", name, "profile.json")):
+        clis = [os.path.join(folder, AGENT_CLIS.get(name, name)) for folder in shim_dirs]
+        found = any(os.path.isfile(cli) and os.access(cli, os.X_OK) for cli in clis)
+        if name == state["agent"] or (state["agent"] and found):
+            state["host_agents"].append(name)
+    for name in sorted(AGENT_NAMES):
+        # profile.json is written before the image build; provider.json only after the build succeeded.
+        folder = os.path.join(root, "openshell", name)
+        if os.path.isfile(os.path.join(folder, "profile.json")) and os.path.isfile(os.path.join(folder, "provider.json")):
             state["openshell_agents"].append(name)
     # The installer writes 1 when it runs OVMS itself and 0 when it routes to an external endpoint.
     try:
@@ -699,14 +714,6 @@ def preflight():
     return info
 
 
-# How to talk to each agent from a terminal on the machine it was installed on.
-AGENT_COMMANDS = {
-    "openclaw": "openclaw tui",
-    "hermes": "hermes",
-    "deepagents-code": "HARNESS_DCODE_API_KEY=not-needed dcode",
-}
-
-
 def _setting(values, key):
     """One setting as the installer sees it: the environment, then the profile, then the default."""
     return os.environ.get(key) or values.get(key) or FIELD_BY_KEY[key].get("default") or ""
@@ -727,21 +734,8 @@ def _advertised_host(values):
     return FIELD_BY_KEY["HARNESS_ADVERTISED_HOST"]["default"]
 
 
-def _connect_command(values, agent):
-    """The command that opens the agent, run from a terminal on this machine."""
-    if _setting(values, "HARNESS_RUNTIME") != "openshell":
-        return AGENT_COMMANDS[agent]
-    # A non-default state directory or gateway has to be repeated, or connect would look somewhere else.
-    prefix = "".join(
-        "%s=%s " % (key, shlex.quote(_setting(values, key)))
-        for key in ("HARNESS_STATE_DIRNAME", "HARNESS_OPENSHELL_GATEWAY")
-        if _setting(values, key) != FIELD_BY_KEY[key].get("default")
-    )
-    return "cd %s && %s./install.sh connect --runtime openshell --harness %s" % (shlex.quote(ROOT), prefix, agent)
-
-
 def run_result(action, status, values, lines):
-    """What a finished run means for the person who started it: the outcome, a first error, and what to do next."""
+    """What a finished run means for the person who started it: the outcome, a first error, and what was set up."""
     result = {"action": action, "outcome": status}
     if status == "failed":
         for line in lines:
@@ -770,11 +764,8 @@ def run_result(action, status, values, lines):
     if model:
         result["model"] = model
     if action == "install":
-        agent = _setting(values, "HARNESS_AGENT")
-        result["agent"] = agent
+        result["agent"] = _setting(values, "HARNESS_AGENT")
         result["runtime"] = _setting(values, "HARNESS_RUNTIME")
-        if agent in AGENT_COMMANDS:
-            result["next"] = [{"label": "Chat with the agent in a terminal on this machine", "command": _connect_command(values, agent)}]
     return result
 
 
@@ -956,7 +947,7 @@ def config_args(paths):
 
 
 def loader_effective(paths, labels):
-    """Runs the real loader over the files; returns (ok, text)."""
+    """Runs the real loader over the files; returns (ok, text). ok is None when the loader could not be started."""
     argv = ["bash", INSTALL_SCRIPT] + config_args(paths) + ["--print-config"]
     try:
         result = subprocess.run(
@@ -964,7 +955,7 @@ def loader_effective(paths, labels):
             env=_base_env(), cwd=ROOT, timeout=30, check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return False, "Could not run the profile loader: %s" % exc
+        return None, "Could not run the profile loader: %s" % exc
     text = ANSI_RE.sub("", result.stdout.decode("utf-8", "replace"))
     for path, label in zip(paths, labels):
         text = text.replace(path, label)
@@ -1217,7 +1208,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if url.path == "/api/preflight":
             return self._json(preflight())
         if url.path == "/api/deployment":
-            return self._json(deployment_state(query.get("state_dirname", [""])[0]))
+            return self._json(deployment_state(query.get("state_dirname", [""])[0], query.get("shim_dir", [""])[0]))
         if url.path == "/api/runs/current":
             return self._json(self.app.current.summary() if self.app.current else None)
         match = re.fullmatch(r"/api/runs/(\d+)/events", url.path)

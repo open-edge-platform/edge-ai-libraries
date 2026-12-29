@@ -19,7 +19,7 @@
     $('run-start').disabled = running || blocked || unconfirmed || state.profileInvalid;
     $('run-blocked').textContent = blocked ? `Fill in the required settings (*) first: ${labels(state.missing)}.` : '';
     $('export-zip').disabled = running || state.profileInvalid || state.missing.length > 0;
-    for (const control of document.querySelectorAll('#form input, #form select, #import input, #import textarea, #import-apply')) {
+    for (const control of document.querySelectorAll('#form input, #form select, #import input, #import-toggle')) {
       control.disabled = running;
     }
     const openshell = (state.base.HARNESS_RUNTIME || 'host') === 'openshell';
@@ -51,11 +51,16 @@
     if (seq !== state.previewSeq) return;
     const general = ConfigForm.showErrors(data.errors);
     const bad = Object.keys(data.errors).length > 0;
+    const reason = (data.effective || '').split('\n').find((line) => line.trim());
     $('preview-status').textContent = bad
       ? `Fix the highlighted fields. ${general.join(' ')}`
-      : (data.loader_ok ? 'Profile is valid.' : 'Profile rejected by the installer.');
+      : (data.loader_ok ? ''
+        : data.loader_ok === null
+          ? `Could not check these settings, because the installer check did not run.${reason ? ` ${reason.trim()}` : ''}`
+          : `The installer rejected these settings.${reason ? ` ${reason.trim()}` : ''}`);
     $('preview-warnings').replaceChildren(...data.warnings.map((text) => el('li', { text })));
-    $('preview-base').textContent = data.base_text || '(no settings)';
+    $('preview-base').textContent = data.base_text;
+    $('preview-settings').hidden = !data.base_text;
     state.profileInvalid = bad;
     state.missing = data.missing;
     state.modelsDir = data.models_dir;
@@ -101,7 +106,7 @@
     ConfigForm.init({
       onEdit: (key) => {
         schedulePreview();
-        if (key === 'HARNESS_STATE_DIRNAME') Preflight.refreshDeployment().catch(() => {});
+        if (key === 'HARNESS_STATE_DIRNAME' || key === 'HARNESS_SHIM_DIR') Preflight.refreshDeployment().catch(() => {});
       },
     });
     ProfileImport.init({ onLoaded: () => { ConfigForm.build(); schedulePreview(); } });

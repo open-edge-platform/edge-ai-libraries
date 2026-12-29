@@ -149,7 +149,7 @@ downloads or agent installation.
 | Profile observability | `HARNESS_OBS_*` switch values, the generated `observability enable` arguments, refusal of settings without `HARNESS_OBS_ENABLE=1` and of invalid backend/target/endpoint/agent combinations, no hook without settings, hook arguments, and a failing hook failing the install |
 | Example profiles | `examples/profiles` base and host files load through the real loader, merge in order, and yield the expected agent, model and observability arguments |
 | dcode uninstall | `uv tool uninstall` is found in `~/.local/bin` when `uv` is not on PATH; with no `uv` at all the uninstall warns and carries on |
-| Profile UI | `python3 test/ui-test.py` (skipped without `python3`): schema against the installer allowlist, the Essentials/Advanced grouping and conditional-field rules, profile round trip, agreement with the real loader, login token and cookie, Host/Origin/CSP checks, fixed static files, export zip, and runs through a fake installer (arguments, private profile files, uninstall confirmation, one run at a time), and the result card a finished run returns (outcome, first error, endpoints, command to open the agent), and the hardware chips (CPU, Intel GPU and NPU nodes read from a fake `/sys`) |
+| Profile UI | `python3 test/ui-test.py` (skipped without `python3`): schema against the installer allowlist, the Quick Setup/Advanced grouping and conditional-field rules, profile round trip, agreement with the real loader, login token and cookie, Host/Origin/CSP checks, fixed static files, export zip, and runs through a fake installer (arguments, private profile files, uninstall confirmation, one run at a time), and the result card a finished run returns (outcome, first error, endpoints, command to open the agent), and the hardware chips (CPU, Intel GPU and NPU nodes read from a fake `/sys`) |
 
 These complement existing startup/lifecycle tests: Hermes staging cases here
 check parent-environment isolation and injected failure, whereas the startup
@@ -181,7 +181,7 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 ```
 
 The command above retains the all-in-one local behavior. In CI, named steps
-run each suite once: the core suite uses `HARNESS_TEST_SKIP_NESTED=1` (77 direct
+run each suite once: the core suite uses `HARNESS_TEST_SKIP_NESTED=1` (82 direct
 cases), followed by managed inference (33), lifecycle/CLI (41), telemetry (63
 unit cases plus 9 CLI entry-point cases in a separate step), and model
 defaults (7 executed offline cases; two explicit Hermes image-required skips). A separate
