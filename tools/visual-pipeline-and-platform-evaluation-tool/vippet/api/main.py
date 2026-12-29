@@ -29,6 +29,7 @@ from dlsps2_optimizer import cancel_leftover_optimizations
 from dlsps2_runner import stop_leftover_instances
 from images import ImagesManager
 from internal_types import InternalAppStatus
+from job_store import reconcile_interrupted_jobs
 from managers.app_state_manager import AppStateManager
 from managers.audio_pipeline_job_manager import AudioPipelineJobManager
 from managers.audio_pipeline_manager import AudioPipelineManager
@@ -219,6 +220,7 @@ async def lifespan(app: FastAPI):
 
     # Initialize database before serving requests that depend on sessions.
     await init_db()
+    await reconcile_interrupted_jobs(database.async_session_maker)
 
     # Warm the model-catalog cache before the background thread below seeds
     # predefined pipelines: pipeline ingestion resolves
