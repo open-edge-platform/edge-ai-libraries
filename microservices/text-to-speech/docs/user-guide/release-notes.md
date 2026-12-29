@@ -5,6 +5,11 @@ recent release is listed first; older entries are preserved for history.
 
 ## Unreleased
 
+**Fixed:**
+
+- Numbers that touch a letter are now spoken instead of dropped, for example
+  "8AM", "500ml", "8:30PM", and "A4".
+
 **Documentation:**
 
 - Corrected the documented default model to Kokoro and clarified current
