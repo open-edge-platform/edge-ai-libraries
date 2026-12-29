@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import os
+import threading
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
@@ -2526,9 +2528,30 @@ class TestPipelinePersistence(unittest.TestCase):
         saved = database.async_session_maker
         database.async_session_maker = None
         try:
-            PipelineManager()
+            self.assertIsInstance(PipelineManager(), PipelineManager)
+            self.assertIsNone(database.async_session_maker)
         finally:
             database.async_session_maker = saved
+
+    def test_async_read_filters_variants_off_the_event_loop(self):
+        # The first device check may request the device list over HTTP.
+        PipelineManager().add_pipeline(
+            create_pipeline_definition(name="Foo", description="Test")
+        )
+        self.db.seed_predefined_pipelines()
+        check_threads: set[threading.Thread] = set()
+
+        def record_thread(variant_name: str) -> bool:
+            check_threads.add(threading.current_thread())
+            return True
+
+        with patch(
+            "managers.pipeline_manager.is_variant_supported", side_effect=record_thread
+        ):
+            asyncio.run(PipelineManager().get_pipelines_async())
+
+        self.assertTrue(check_threads)
+        self.assertNotIn(threading.current_thread(), check_threads)
 
     def test_user_pipeline_id_has_user_prefix(self):
         added = PipelineManager().add_pipeline(

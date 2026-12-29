@@ -34,7 +34,11 @@ class TempDatabase:
             f"sqlite+aiosqlite:///{os.path.join(self._tmpdir, 'test.db')}"
         )
         os.environ["DB_SEED_ON_STARTUP"] = "false"
-        asyncio.run(database.init_db())
+        try:
+            asyncio.run(database.init_db())
+        except BaseException:
+            self.stop()
+            raise
 
     def stop(self) -> None:
         asyncio.run(database.close_db())

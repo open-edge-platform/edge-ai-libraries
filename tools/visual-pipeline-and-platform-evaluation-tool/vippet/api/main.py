@@ -138,15 +138,14 @@ def _initialize_in_background(app: FastAPI) -> None:
         # initialize it, converting videos on the server's startup path.
         asyncio.run(seed_predefined_pipelines(database.async_session_maker))
 
-        # Initialize PipelineManager - pipelines are read from the database
         PipelineManager()
 
         # Initialize PipelineTemplateManager - loads pipeline templates
         PipelineTemplateManager()
 
         # Initialize ModelManager - the model-catalog cache itself was
-        # already warmed in the lifespan (before PipelineManager loaded
-        # predefined pipelines); this just sets up job bookkeeping.
+        # already warmed in the lifespan (before the predefined pipelines
+        # were seeded); this just sets up job bookkeeping.
         ModelManager()
 
         # Register remaining routers after VideosManager, PipelineManager, and PipelineTemplateManager are initialized
@@ -221,8 +220,8 @@ async def lifespan(app: FastAPI):
     # Initialize database before serving requests that depend on sessions.
     await init_db()
 
-    # Warm the model-catalog cache before PipelineManager loads predefined
-    # pipelines in the background thread below: pipeline ingestion resolves
+    # Warm the model-catalog cache before the background thread below seeds
+    # predefined pipelines: pipeline ingestion resolves
     # each node's model file path to a display name via
     # SupportedModelsManager, so the cache must already reflect the DB.
     await SupportedModelsManager().reload_async()

@@ -41,7 +41,16 @@ from internal_types import (
     InternalModelUploadSpec,
 )
 from managers.model_manager import ModelManager
+from internal_types import (
+    InternalPipeline,
+    InternalPipelineSource,
+    InternalPipelineType,
+    InternalVariant,
+)
+from graph import Graph
+from managers.pipeline_manager import PipelineManager
 from models import SupportedModelsManager
+from pipeline_codec import pipeline_to_row
 from orm_models import Model, ModelVariant
 
 
@@ -484,6 +493,66 @@ class TestListModels(_AsyncDBTestCase):
 # ----------------------------------------------------------------------
 # start_download — entry-point that picks the right worker
 # ----------------------------------------------------------------------
+
+
+class TestListModelsWithDbPipelines(_AsyncDBTestCase):
+    """``list_models`` with a real ``PipelineManager`` inside the event loop."""
+
+    async def test_list_models_with_db_backed_pipelines(self) -> None:
+        await self._add_model(name="yolo11n", display_name="YOLO 11n")
+        await _insert_pipeline_using_model("YOLO 11n (FP16)")
+
+        PipelineManager._instance = None
+        self.addCleanup(setattr, PipelineManager, "_instance", None)
+
+        # As in the app, the manager is built outside the event loop.
+        manager = await asyncio.to_thread(ModelManager)
+        models = await manager.list_models()
+
+        self.assertEqual(models[0].used_by_pipelines, ["user-detect"])
+
+
+async def _insert_pipeline_using_model(model_display_name: str) -> None:
+    graph = Graph.from_dict(
+        {
+            "nodes": [
+                {"id": "0", "type": "fakesrc", "data": {}},
+                {
+                    "id": "1",
+                    "type": "gvadetect",
+                    "data": {"model": model_display_name},
+                },
+            ],
+            "edges": [{"id": "0", "source": "0", "target": "1"}],
+        }
+    )
+    now = datetime.now(timezone.utc)
+    pipeline = InternalPipeline(
+        id="user-detect",
+        name="Detect",
+        description="desc",
+        source=InternalPipelineSource.USER_CREATED,
+        type=InternalPipelineType.VISION,
+        tags=[],
+        variants=[
+            InternalVariant(
+                id="cpu",
+                name="CPU",
+                read_only=False,
+                pipeline_graph=graph,
+                pipeline_graph_simple=graph,
+                created_at=now,
+                modified_at=now,
+            )
+        ],
+        thumbnail=None,
+        created_at=now,
+        modified_at=now,
+    )
+    assert database.async_session_maker is not None
+    async with database.async_session_maker() as session:
+        session.add(pipeline_to_row(pipeline))
+        await session.commit()
 
 
 class TestStartDownload(_AsyncDBTestCase):

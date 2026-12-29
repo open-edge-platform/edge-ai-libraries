@@ -300,14 +300,18 @@ class PipelineManager:
         """Return all pipelines with only the variants this platform shows."""
         async with _session() as session:
             pipelines = await pipeline_repository.list_pipelines(session)
-        return [self._visible(pipeline) for pipeline in pipelines]
+        # The first device check may request the device list over HTTP and
+        # retry, which must not stall the caller's event loop.
+        return await asyncio.to_thread(
+            lambda: [self._visible(pipeline) for pipeline in pipelines]
+        )
 
     def get_pipeline_names_by_id(self) -> dict[str, str]:
-        """Return a lightweight mapping of pipeline id to pipeline name."""
+        """Return a mapping of pipeline id to pipeline name."""
         return self._run_db(self.get_pipeline_names_by_id_async())
 
     async def get_pipeline_names_by_id_async(self) -> dict[str, str]:
-        """Return a lightweight mapping of pipeline id to pipeline name."""
+        """Return a mapping of pipeline id to pipeline name."""
         async with _session() as session:
             pipelines = await pipeline_repository.list_pipelines(session)
         return {pipeline.id: pipeline.name for pipeline in pipelines}
