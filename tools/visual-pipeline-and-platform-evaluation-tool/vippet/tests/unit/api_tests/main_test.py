@@ -90,13 +90,13 @@ class VoiceInitializationTests(unittest.TestCase):
         self.enterContext(patch("audio_assets.OUTPUT_AUDIO_DIR", str(root / "output")))
         self.enterContext(
             patch(
-                "managers.pipeline_manager.PipelineLoader.list",
+                "predefined_pipelines.PipelineLoader.list",
                 side_effect=lambda: sorted(self.pipeline_dir.glob("*.yaml")),
             )
         )
         self.enterContext(
             patch(
-                "managers.pipeline_manager.PipelineLoader.get_pipelines_directory",
+                "predefined_pipelines.PipelineLoader.get_pipelines_directory",
                 return_value=str(self.pipeline_dir),
             )
         )

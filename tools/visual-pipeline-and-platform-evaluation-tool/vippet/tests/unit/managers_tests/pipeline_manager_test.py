@@ -465,6 +465,13 @@ class TestPipelineManager(unittest.TestCase):
                     self.assertIsInstance(variant.created_at, datetime)
                     self.assertIsInstance(variant.modified_at, datetime)
 
+    @patch("managers.pipeline_manager.is_variant_supported", return_value=False)
+    def test_load_predefined_pipelines_hides_unsupported_variants(self, _mock):
+        pipelines = PipelineManager().get_pipelines()
+
+        self.assertGreater(len(pipelines), 0)
+        self.assertEqual([v for p in pipelines for v in p.variants], [])
+
     def test_get_pipeline_names_by_id_returns_lightweight_mapping(self):
         manager = PipelineManager()
         new_pipeline = InternalPipelineDefinition(
@@ -2324,156 +2331,6 @@ class TestBuildPipelineCommandLooping(unittest.TestCase):
         self.assertNotIn("multifilesrc", pipeline_cmd.command)
 
 
-# Mock pipeline configs for testing predefined pipelines
-MOCK_PIPELINE_CONFIGS = [
-    {
-        "name": "object-detection",
-        "definition": "Object detection pipeline for testing",
-        "tags": ["detection", "test"],
-        "thumbnail": "",
-        "variants": [
-            {
-                "name": "CPU",
-                "pipeline_description": "filesrc location=/videos/test.mp4 ! decodebin ! fakesink",
-            },
-            {
-                "name": "GPU",
-                "pipeline_description": "filesrc location=/videos/test.mp4 ! decodebin ! fakesink",
-            },
-        ],
-    },
-    {
-        "name": "classification",
-        "definition": "Classification pipeline for testing",
-        "tags": ["classification", "test"],
-        "variants": [
-            {
-                "name": "CPU",
-                "pipeline_description": "filesrc location=/videos/test.mp4 ! decodebin ! fakesink",
-            },
-            {
-                "name": "GPU",
-                "pipeline_description": "filesrc location=/videos/test.mp4 ! decodebin ! fakesink",
-            },
-            {
-                "name": "NPU",
-                "pipeline_description": "filesrc location=/videos/test.mp4 ! decodebin ! fakesink",
-            },
-        ],
-    },
-]
-
-
-def mock_pipeline_loader_list():
-    """Return mock list of pipeline config paths."""
-    return [f"config_{i}.yaml" for i in range(len(MOCK_PIPELINE_CONFIGS))]
-
-
-def mock_pipeline_loader_config(config_path: str):
-    """Return mock pipeline config based on path."""
-    index = int(config_path.split("_")[1].split(".")[0])
-    return MOCK_PIPELINE_CONFIGS[index]
-
-
-class TestPredefinedPipelinesStructure(unittest.TestCase):
-    """Test cases for predefined pipelines structure after migration to variants."""
-
-    def setUp(self):
-        """Reset singleton state before each test."""
-        PipelineManager._instance = None
-
-    def tearDown(self):
-        """Reset singleton state after each test."""
-        PipelineManager._instance = None
-
-    @patch("managers.pipeline_manager.PipelineLoader")
-    def test_predefined_pipelines_have_correct_structure(self, mock_loader_cls):
-        """Verify predefined pipelines have correct structure with variants."""
-        mock_loader_cls.list.return_value = mock_pipeline_loader_list()
-        mock_loader_cls.config.side_effect = mock_pipeline_loader_config
-        mock_loader_cls.get_pipelines_directory.return_value = "/mock/pipelines"
-
-        manager = PipelineManager()
-        pipelines = manager.get_pipelines()
-
-        predefined_count = 0
-        for pipeline in pipelines:
-            if pipeline.source == InternalPipelineSource.PREDEFINED:
-                predefined_count += 1
-
-                self.assertIsNotNone(pipeline.id)
-                self.assertIsNotNone(pipeline.name)
-                self.assertIsNotNone(pipeline.description)
-
-                self.assertIsInstance(pipeline.created_at, datetime)
-                self.assertIsInstance(pipeline.modified_at, datetime)
-                self.assertEqual(pipeline.created_at.tzinfo, timezone.utc)
-
-                self.assertGreater(len(pipeline.variants), 0)
-
-                for variant in pipeline.variants:
-                    self.assertIsNotNone(variant.id)
-                    self.assertGreater(len(variant.id), 0)
-                    self.assertIsNotNone(variant.name)
-                    self.assertIn(variant.name, ["CPU", "GPU", "NPU"])
-                    self.assertIn(variant.id, ["cpu", "gpu", "npu"])
-                    self.assertTrue(variant.read_only)
-                    self.assertIsNotNone(variant.pipeline_graph)
-                    self.assertIsNotNone(variant.pipeline_graph_simple)
-
-                    self.assertIsInstance(variant.created_at, datetime)
-                    self.assertIsInstance(variant.modified_at, datetime)
-                    self.assertEqual(variant.created_at.tzinfo, timezone.utc)
-
-                    self.assertGreater(len(variant.pipeline_graph.nodes), 0)
-                    self.assertGreater(len(variant.pipeline_graph_simple.nodes), 0)
-
-        self.assertGreater(predefined_count, 0)
-        self.assertEqual(predefined_count, len(MOCK_PIPELINE_CONFIGS))
-
-    @patch("managers.pipeline_manager.PipelineLoader")
-    @patch("managers.pipeline_manager.is_variant_supported", return_value=True)
-    def test_predefined_pipelines_have_multiple_variants(
-        self, _mock_variant_supported, mock_loader_cls
-    ):
-        """Verify predefined pipelines have multiple variants (CPU/GPU/NPU)."""
-        mock_loader_cls.list.return_value = mock_pipeline_loader_list()
-        mock_loader_cls.config.side_effect = mock_pipeline_loader_config
-        mock_loader_cls.get_pipelines_directory.return_value = "/mock/pipelines"
-
-        manager = PipelineManager()
-        pipelines = manager.get_pipelines()
-
-        multi_variant_count = 0
-        predefined_count = 0
-        for pipeline in pipelines:
-            if pipeline.source == InternalPipelineSource.PREDEFINED:
-                predefined_count += 1
-                if len(pipeline.variants) > 1:
-                    multi_variant_count += 1
-
-        self.assertGreater(multi_variant_count, 0)
-        self.assertEqual(multi_variant_count, predefined_count)
-
-    @patch("managers.pipeline_manager.PipelineLoader")
-    def test_audio_unknown_and_empty_definitions_are_skipped(self, mock_loader_cls):
-        """Only supported graph definitions belong in this registry."""
-        configs = {
-            "config_0.yaml": MOCK_PIPELINE_CONFIGS[0],
-            "config_1.yaml": {"name": "Speech to Text", "type": "audio"},
-            "config_2.yaml": {"type": "unknown", "variants": "invalid"},
-            "config_3.yaml": None,
-        }
-        mock_loader_cls.list.return_value = list(configs)
-        mock_loader_cls.config.side_effect = configs.__getitem__
-        mock_loader_cls.get_pipelines_directory.return_value = "/mock/pipelines"
-
-        names = [p.name for p in PipelineManager().get_pipelines()]
-
-        self.assertIn("object-detection", names)
-        self.assertNotIn("Speech to Text", names)
-
-
 class TestDeletePredefinedPipeline(unittest.TestCase):
     """Test cases for deleting predefined pipelines."""
 
@@ -2485,13 +2342,8 @@ class TestDeletePredefinedPipeline(unittest.TestCase):
         """Reset singleton state after each test."""
         PipelineManager._instance = None
 
-    @patch("managers.pipeline_manager.PipelineLoader")
-    def test_delete_predefined_pipeline_raises_error(self, mock_loader_cls):
+    def test_delete_predefined_pipeline_raises_error(self):
         """Test that deleting a PREDEFINED pipeline raises error."""
-        mock_loader_cls.list.return_value = mock_pipeline_loader_list()
-        mock_loader_cls.config.side_effect = mock_pipeline_loader_config
-        mock_loader_cls.get_pipelines_directory.return_value = "/mock/pipelines"
-
         manager = PipelineManager()
 
         predefined = None

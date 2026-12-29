@@ -50,12 +50,17 @@ class OrmTablesTest(unittest.IsolatedAsyncioTestCase):
         database.DATABASE_URL = (
             f"sqlite+aiosqlite:///{os.path.join(self._tmpdir, 'test.db')}"
         )
+        self._orig_seed = os.environ.get("DB_SEED_ON_STARTUP")
         os.environ["DB_SEED_ON_STARTUP"] = "false"
         await database.init_db()
 
     async def asyncTearDown(self) -> None:
         await database.close_db()
         database.DATABASE_URL = self._orig_database_url
+        if self._orig_seed is None:
+            os.environ.pop("DB_SEED_ON_STARTUP", None)
+        else:
+            os.environ["DB_SEED_ON_STARTUP"] = self._orig_seed
         shutil.rmtree(self._tmpdir, ignore_errors=True)
 
     async def _save(self, *pipelines: PipelineRow) -> None:

@@ -8,8 +8,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional, List
 
-import yaml
-
 from graph import Graph, OUTPUT_PLACEHOLDER, graph_is_metadata_only
 from device import (
     DeviceDiscovery,
@@ -25,17 +23,15 @@ from internal_types import (
     InternalPipelineDefinition,
     InternalPipelinePerformanceSpec,
     InternalPipelineSource,
-    InternalPipelineType,
     InternalStreamInfo,
     InternalVariant,
 )
-from pipelines.loader import PipelineLoader
 from utils import (
     generate_unique_id,
     get_current_timestamp,
-    load_thumbnail_as_base64,
     make_output_dir,
 )
+from predefined_pipelines import parse_predefined_pipelines
 from video_decoder import split_device_target
 from video_encoder import VideoEncoder
 from videos import OUTPUT_VIDEO_DIR
@@ -445,154 +441,22 @@ class PipelineManager:
             self.pipelines.remove(pipeline)
             self.logger.debug(f"Pipeline deleted: {pipeline}")
 
-    def load_predefined_pipelines(self):
-        """
-        Load predefined pipelines from configuration files.
-
-        For each pipeline:
-        * Parse each variant's pipeline_description from variants field
-        * Generate advanced and simple graphs for each variant
-        * Set read_only=true for all variants of predefined pipelines
-        * Set created_at and modified_at timestamps
-        * Load thumbnail from file if specified and valid
-        * Validate that name is non-empty
-        * Validate that variant names and pipeline descriptions are non-empty
-
-        Returns:
-            list[InternalPipeline]: List of predefined pipelines with both graph views.
-
-        Raises:
-            ValueError: If name, variant name, or variant pipeline_description is empty.
-        """
-        predefined_pipelines = []
-
-        # Get the pipelines directory for resolving relative thumbnail paths
-        pipelines_base_path = PipelineLoader.get_pipelines_directory()
-
-        for config_path in PipelineLoader.list():
-            try:
-                config = PipelineLoader.config(config_path)
-            except (OSError, UnicodeError, yaml.YAMLError):
-                self.logger.warning(
-                    "Skipping unreadable pipeline config: %s", config_path
-                )
-                continue
-            if not isinstance(config, dict):
-                self.logger.warning(
-                    "Skipping non-mapping pipeline config: %s", config_path
-                )
-                continue
-            pipeline_type_str = config.get("type", InternalPipelineType.VISION.value)
-            if pipeline_type_str == InternalPipelineType.AUDIO.value:
-                continue
-            if pipeline_type_str not in (
-                InternalPipelineType.VISION.value,
-                InternalPipelineType.TIME_SERIES.value,
-            ):
-                self.logger.warning(
-                    "Skipping unknown pipeline type in: %s", config_path
-                )
-                continue
-            pipeline_type = InternalPipelineType(pipeline_type_str)
-
-            pipeline_name = config.get("name", "").strip()
-            if not pipeline_name:
-                raise ValueError(
-                    f"Pipeline name cannot be empty in config: {config_path}"
-                )
-
-            pipeline_description = config.get("definition", "")
-            # Description can be empty, no validation needed
-
-            # Set timestamps for predefined pipelines
-            current_time = get_current_timestamp()
-
-            variants_config = config.get("variants", [])
-            variants_list = []
-
-            # Collect existing variant IDs for collision check
-            existing_variant_ids: List[str] = []
-
-            # Parse each variant
-            for variant_config in variants_config:
-                variant_name = variant_config.get("name", "").strip()
-                if not variant_name:
-                    raise ValueError(
-                        f"Variant name cannot be empty in pipeline '{pipeline_name}'"
-                    )
-
-                if not is_variant_supported(variant_name):
+    def load_predefined_pipelines(self) -> list[InternalPipeline]:
+        """Return the built-in pipelines with only the variants this host can run."""
+        pipelines = parse_predefined_pipelines()
+        for pipeline in pipelines:
+            supported = []
+            for variant in pipeline.variants:
+                if variant.read_only and not is_variant_supported(variant.name):
                     self.logger.info(
                         "Skipping variant '%s' of pipeline '%s': not supported on this platform",
-                        variant_name,
-                        pipeline_name,
+                        variant.name,
+                        pipeline.name,
                     )
                     continue
-
-                variant_pipeline_desc = variant_config.get(
-                    "pipeline_description", ""
-                ).strip()
-                if not variant_pipeline_desc:
-                    raise ValueError(
-                        f"Variant pipeline_description cannot be empty for variant '{variant_name}' in pipeline '{pipeline_name}'"
-                    )
-
-                # Parse variant pipeline description into advanced graph
-                variant_graph = Graph.from_pipeline_description(variant_pipeline_desc)
-                variant_graph.set_cpu_pinning(variant_config.get("cpu_pinning", []))
-
-                # Generate simple view for variant
-                variant_simple_graph = variant_graph.to_simple_view()
-
-                # Generate variant ID from variant name
-                variant_id = generate_unique_id(variant_name, existing_variant_ids)
-                existing_variant_ids.append(variant_id)
-
-                variants_list.append(
-                    InternalVariant(
-                        id=variant_id,
-                        name=variant_name,
-                        read_only=True,  # All predefined variants are read-only
-                        pipeline_graph=variant_graph,
-                        pipeline_graph_simple=variant_simple_graph,
-                        created_at=current_time,
-                        modified_at=current_time,
-                    )
-                )
-
-            # Read tags from config, default to empty list
-            tags = config.get("tags", [])
-            if not isinstance(tags, list):
-                tags = []
-
-            # Load thumbnail if specified, using pipelines directory as base path
-            thumbnail_path = config.get("thumbnail", "")
-            thumbnail_base64 = load_thumbnail_as_base64(
-                thumbnail_path, pipeline_name, base_path=pipelines_base_path
-            )
-
-            # Get existing pipeline IDs for collision check
-            existing_pipeline_ids = [p.id for p in predefined_pipelines]
-
-            # Generate pipeline ID from pipeline name
-            pipeline_id = generate_unique_id(pipeline_name, existing_pipeline_ids)
-
-            predefined_pipelines.append(
-                InternalPipeline(
-                    id=pipeline_id,
-                    name=pipeline_name,
-                    description=pipeline_description,
-                    source=InternalPipelineSource.PREDEFINED,
-                    type=pipeline_type,
-                    tags=tags,
-                    variants=variants_list,
-                    thumbnail=thumbnail_base64,
-                    created_at=current_time,
-                    modified_at=current_time,
-                )
-            )
-        self.logger.debug("Loaded predefined pipelines: %s", predefined_pipelines)
-        return predefined_pipelines
+                supported.append(variant)
+            pipeline.variants = supported
+        return pipelines
 
     def build_pipeline_command(
         self,

@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 
+import database
 from audio_assets import AudioAssetsManager
 from audio_service_client import execute_synthesis, execute_transcription
 from api.dependencies.audio_jobs import (
@@ -23,6 +24,7 @@ from api.routes import health
 from app_version import VIPPET_VERSION
 from cpu_topology import get_cpu_topology
 from database import close_db, init_db
+from db_seed import seed_predefined_pipelines
 from dlsps2_optimizer import cancel_leftover_optimizations
 from dlsps2_runner import stop_leftover_instances
 from images import ImagesManager
@@ -220,6 +222,7 @@ async def lifespan(app: FastAPI):
     # each node's model file path to a display name via
     # SupportedModelsManager, so the cache must already reflect the DB.
     await SupportedModelsManager().reload_async()
+    await seed_predefined_pipelines(database.async_session_maker)
 
     # Start initialization in background thread
     init_thread = threading.Thread(
