@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for the benchmark database schema."""
+"""SQLAlchemy ORM models for the ViPPET database schema."""
 
 from datetime import datetime
 
@@ -14,7 +14,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database import Base
 
@@ -234,3 +234,70 @@ class ModelVariant(Base):
     installed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class PipelineRow(Base):
+    """Pipeline definition, predefined or user-created."""
+
+    __tablename__ = "pipelines"
+
+    pk: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    type: Mapped[str] = mapped_column(String(20), nullable=False)
+    tags: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    thumbnail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    modified_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    variants: Mapped[list["PipelineVariantRow"]] = relationship(
+        "PipelineVariantRow",
+        order_by="PipelineVariantRow.pk",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+
+class PipelineVariantRow(Base):
+    """One hardware variant of a `PipelineRow`; ``id`` is unique within its pipeline."""
+
+    __tablename__ = "pipeline_variants"
+    __table_args__ = (
+        UniqueConstraint("pipeline_pk", "id", name="uq_pipeline_variant_id"),
+    )
+
+    pk: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    pipeline_pk: Mapped[int] = mapped_column(
+        ForeignKey("pipelines.pk", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    id: Mapped[str] = mapped_column(String(255), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    read_only: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    pipeline_graph: Mapped[dict] = mapped_column(JSON, nullable=False)
+    pipeline_graph_simple: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    modified_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class JobRow(Base):
+    """Job of any type; ``payload`` holds the type-specific data."""
+
+    __tablename__ = "jobs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    type: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    state: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    start_time: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    end_time: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
