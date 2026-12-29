@@ -191,6 +191,12 @@ _RUPEE_WORD_RE = re.compile(
     r"\b(?:Rs\.?|INR|USD)\s*(?P<whole>\d{1,3}(?:,\d{2,3})*|\d+)(?:\.(?P<frac>\d{1,2}))?",
     re.IGNORECASE,
 )
+# "8AM", "500ml" and "A4" have no word boundary between the digit and the letter,
+# so the \b-anchored patterns below would skip them and the final scrub would
+# then delete the digits. Ordinals ("1st") are left whole for _ORDINAL_RE.
+_DIGIT_LETTER_EDGE_RE = re.compile(
+    r"(?<=\d)(?!(?:st|nd|rd|th)\b)(?=[^\W\d])|(?<=[^\W\d])(?=\d)", re.IGNORECASE
+)
 _CLOCK_RE = re.compile(r"\b(?P<h>\d{1,2}):(?P<m>\d{2})\b")
 _RANGE_RE = re.compile(r"(?<=\d)\s*[–—-]\s*(?=\d)")
 _ORDINAL_RE = re.compile(r"\b(?P<n>\d+)(?:st|nd|rd|th)\b", re.IGNORECASE)
@@ -233,6 +239,7 @@ def normalize_for_speech(text: str, *, restrict_to_vocab: bool = True) -> str:
     out = _RANGE_RE.sub(" to ", out)
     out = _CURRENCY_RE.sub(_money, out)
     out = _RUPEE_WORD_RE.sub(_money, out)
+    out = _DIGIT_LETTER_EDGE_RE.sub(" ", out)
     out = _CLOCK_RE.sub(_clock, out)
     out = _ORDINAL_RE.sub(_ordinal, out)
     out = _DECIMAL_RE.sub(_decimal, out)
