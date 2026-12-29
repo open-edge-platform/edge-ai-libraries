@@ -273,6 +273,19 @@ class TestJobPersistence(_StoreTestCase):
         )
         self.assertEqual(total, 1)
 
+    def test_save_async_stores_payload_and_columns(self) -> None:
+        asyncio.run(
+            self.persistence.save_async(
+                _StoredJob("job", state="RUNNING", end_time=None)
+            )
+        )
+
+        self.assertEqual(
+            self.store.get(JobType.VALIDATION, "job"),
+            {"id": "job", "state": "RUNNING", "start_time": 1, "end_time": None},
+        )
+        self.assertFalse(self.lock.locked())
+
     def test_save_raises_when_the_job_cannot_be_stored(self) -> None:
         with patch.object(self.store, "save", side_effect=OSError("disk")):
             with self.assertRaises(OSError):

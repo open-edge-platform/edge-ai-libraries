@@ -1905,15 +1905,14 @@ def _model_job_summary_to_api(
     summary="List all model download jobs",
     response_model=list[schemas.ModelDownloadJobStatus],
 )
-async def get_model_download_statuses():
+def get_model_download_statuses():
     """
     # List Model Download Jobs
 
     Return the current status of every model download job created via
-    `POST /models/download`. Jobs live in memory only (mirrors the
-    optimization/validation pattern) and are lost on restart, but
-    completed downloads are still reflected by `GET /models` via the
-    installed-models registry.
+    `POST /models/download`: unfinished jobs first, then finished ones,
+    each newest first. Jobs are stored in the database and survive a
+    restart.
     """
     return [_model_job_to_api_status(j) for j in ModelManager().get_all_jobs()]
 
@@ -1933,7 +1932,7 @@ async def get_model_download_statuses():
         },
     },
 )
-async def get_model_download_job_summary(job_id: str):
+def get_model_download_job_summary(job_id: str):
     """
     # Get Model Download Job Summary
 
@@ -1966,7 +1965,7 @@ async def get_model_download_job_summary(job_id: str):
         },
     },
 )
-async def get_model_download_job_status(job_id: str):
+def get_model_download_job_status(job_id: str):
     """
     # Get Model Download Job Status
 

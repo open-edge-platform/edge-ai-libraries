@@ -36,6 +36,8 @@ from internal_types import (
     InternalValidationJobSummary,
 )
 from api.routes.jobs import router as jobs_router
+from managers.model_manager import ModelManager
+from tests.unit.db_test_utils import use_temp_database
 
 
 class TestAudioJobsAPI(unittest.TestCase):
@@ -1273,6 +1275,23 @@ class TestModelDownloadJobsAPI(unittest.TestCase):
             progress_message=progress_message,
             model_path=model_path,
         )
+
+    def test_routes_read_stored_jobs(self):
+        """The real manager reaches the database from outside the event loop."""
+        use_temp_database(self)
+        self.addCleanup(setattr, ModelManager, "_instance", None)
+        ModelManager._instance = None
+        job = self._make_job(job_id="mdl-stored", end_time=1_000_500)
+        with patch("managers.model_manager.SupportedModelsManager"):
+            manager = ModelManager()
+        manager._persistence.save(job)
+
+        for url in (
+            "/jobs/models/status",
+            "/jobs/models/mdl-stored",
+            "/jobs/models/mdl-stored/status",
+        ):
+            self.assertEqual(self.client.get(url).status_code, 200, url)
 
     # ------------------------------------------------------------------
     # GET /jobs/models/status — list all

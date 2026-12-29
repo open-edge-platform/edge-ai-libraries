@@ -39,19 +39,18 @@ from internal_types import (
     InternalModelInstallStatus,
     InternalModelSource,
     InternalModelUploadSpec,
-)
-from managers.model_manager import ModelManager
-from internal_types import (
     InternalPipeline,
     InternalPipelineSource,
     InternalPipelineType,
     InternalVariant,
 )
+from managers.model_manager import ModelManager
 from graph import Graph
 from managers.pipeline_manager import PipelineManager
 from models import SupportedModelsManager
 from pipeline_codec import pipeline_to_row
 from orm_models import Model, ModelVariant
+from tests.unit.db_test_utils import use_temp_database
 
 
 # ----------------------------------------------------------------------
@@ -67,6 +66,13 @@ def _reset_manager() -> None:
 def _reset_supported_models_manager() -> None:
     """Drop the ``SupportedModelsManager`` singleton (in-memory DB cache)."""
     SupportedModelsManager._instance = None
+
+
+def _new_manager() -> ModelManager:
+    """A fresh manager that does not load the model cache."""
+    _reset_manager()
+    with patch("managers.model_manager.SupportedModelsManager"):
+        return ModelManager()
 
 
 def _make_running_job(
@@ -343,11 +349,7 @@ class TestListModels(_AsyncDBTestCase):
         self._pipeline_cls.return_value.get_model_display_names_used_by_pipelines_async = AsyncMock(
             return_value={}
         )
-        self.mgr = ModelManager.__new__(ModelManager)
-        self.mgr._jobs = {}
-        import threading
-
-        self.mgr._jobs_lock = threading.Lock()
+        self.mgr = _new_manager()
 
     async def asyncTearDown(self) -> None:
         self._pipeline_patcher.stop()
@@ -483,7 +485,9 @@ class TestListModels(_AsyncDBTestCase):
 
     async def test_list_models_running_job_overlays_installing(self) -> None:
         await self._add_model(name="yolo11n", install_status="not_installed")
-        self.mgr._jobs["job-1"] = _make_running_job(model_name="yolo11n")
+        self.mgr._latest_job_by_model["yolo11n"] = _make_running_job(
+            model_name="yolo11n"
+        )
         models = await self.mgr.list_models()
         self.assertEqual(
             models[0].install_status, InternalModelInstallStatus.INSTALLING
@@ -560,11 +564,7 @@ class TestStartDownload(_AsyncDBTestCase):
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        self.mgr = ModelManager.__new__(ModelManager)
-        self.mgr._jobs = {}
-        import threading
-
-        self.mgr._jobs_lock = threading.Lock()
+        self.mgr = _new_manager()
 
     async def test_returns_404_for_unknown_model(self) -> None:
         job_id, status, msg = await self.mgr.start_download("nope")
@@ -918,11 +918,7 @@ class TestPrecisionIsComplete(_ModelsPathTestCase):
 class TestStartDownloadFromHub(_AsyncDBTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        self.mgr = ModelManager.__new__(ModelManager)
-        self.mgr._jobs = {}
-        import threading
-
-        self.mgr._jobs_lock = threading.Lock()
+        self.mgr = _new_manager()
 
     async def test_rejects_unsupported_hub(self) -> None:
         job_id, status, _ = await self.mgr.start_download("x", "omz")
@@ -1113,6 +1109,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
 
     def setUp(self) -> None:
         _reset_manager()
+        use_temp_database(self)
         self._tmpdir = tempfile.mkdtemp(prefix="vippet-mm-remote-")
         self._supported_patcher = patch("managers.model_manager.SupportedModelsManager")
         self._supported_cls = self._supported_patcher.start()
@@ -1132,7 +1129,8 @@ class TestExecuteRemoteDownload(unittest.TestCase):
         _reset_manager()
 
     def _seed_job(self, job_id: str = "job-1") -> None:
-        self.mgr._jobs[job_id] = _make_running_job(job_id=job_id, model_name="yolo11n")
+        self.job = _make_running_job(job_id=job_id, model_name="yolo11n")
+        self.mgr._jobs[job_id] = self.job
 
     def test_completes_when_external_job_succeeds(self) -> None:
         self._seed_job()
@@ -1150,7 +1148,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
         self.assertEqual(
             client.posts[0][1]["json"], {"models": [{"model_id": "yolo11n"}]}
         )
-        self.assertEqual(self.mgr._jobs["job-1"].external_job_id, "ext-1")
+        self.assertEqual(self.job.external_job_id, "ext-1")
         fin.assert_called_once_with("job-1", "yolo11n")
 
     def test_submits_speecht5_checkpoint_request_to_catalog_path(self) -> None:
@@ -1187,7 +1185,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             self.mgr._execute_remote_download(
                 "job-1", "yolo11n", {"model_id": "yolo11n"}
             )
-        job = self.mgr._jobs["job-1"]
+        job = self.job
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
         self.assertIn("job id", job.details[0])
 
@@ -1200,7 +1198,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             self.mgr._execute_remote_download(
                 "job-1", "yolo11n", {"model_id": "yolo11n"}
             )
-        job = self.mgr._jobs["job-1"]
+        job = self.job
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
         self.assertIn("job id", job.details[0])
 
@@ -1214,7 +1212,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             self.mgr._execute_remote_download(
                 "job-1", "yolo11n", {"model_id": "yolo11n"}
             )
-        job = self.mgr._jobs["job-1"]
+        job = self.job
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
         self.assertIn("not found", job.details[0])
 
@@ -1225,7 +1223,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             self.mgr._execute_remote_download(
                 "job-1", "yolo11n", {"model_id": "yolo11n"}
             )
-        job = self.mgr._jobs["job-1"]
+        job = self.job
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
         self.assertIn("HTTP error", job.details[0])
 
@@ -1245,7 +1243,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             self.mgr._execute_remote_download(
                 "job-1", "yolo11n", {"model_id": "yolo11n"}
             )
-        job = self.mgr._jobs["job-1"]
+        job = self.job
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
         self.assertIn("timed out", job.details[0])
 
@@ -1308,7 +1306,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
                 for p in ("fp16", "int8")
             ],
         )
-        self.assertEqual(self.mgr._jobs["job-1"].external_job_id, "ext-1,ext-2")
+        self.assertEqual(self.job.external_job_id, "ext-1,ext-2")
         on_success.assert_called_once_with("job-1", "YOLOX-Tiny (09e2b40d)")
 
     def test_geti_request_with_precision_is_not_expanded(self) -> None:
@@ -1335,7 +1333,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             self.mgr._execute_remote_download(
                 "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, MagicMock()
             )
-        job = self.mgr._jobs["job-1"]
+        job = self.job
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
         self.assertIn("No OpenVINO precisions", job.details[0])
 
@@ -1372,7 +1370,7 @@ class TestExecuteRemoteDownload(unittest.TestCase):
             self.mgr._execute_remote_download(
                 "job-1", "YOLOX-Tiny (09e2b40d)", self._GETI_REQUEST, on_success
             )
-        job = self.mgr._jobs["job-1"]
+        job = self.job
         self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
         self.assertEqual(job.details, ["int8: boom"])
         on_success.assert_not_called()
@@ -1388,11 +1386,7 @@ class TestUploadModel(_AsyncDBTestCase):
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        self.mgr = ModelManager.__new__(ModelManager)
-        self.mgr._jobs = {}
-        import threading
-
-        self.mgr._jobs_lock = threading.Lock()
+        self.mgr = _new_manager()
         self._payload = os.path.join(self._tmpdir, "model.zip")
         with open(self._payload, "wb") as f:
             f.write(b"PK\x03\x04 fake zip")
@@ -1587,11 +1581,7 @@ class TestJobLifecycle(unittest.TestCase):
         os.environ["DB_SEED_ON_STARTUP"] = "false"
         asyncio.run(database.init_db())
 
-        self.mgr = ModelManager.__new__(ModelManager)
-        self.mgr._jobs = {}
-        import threading
-
-        self.mgr._jobs_lock = threading.Lock()
+        self.mgr = _new_manager()
 
     def tearDown(self) -> None:
         asyncio.run(database.close_db())
@@ -1833,6 +1823,7 @@ class TestSingletonAndJobAccessors(unittest.TestCase):
 
     def setUp(self) -> None:
         _reset_manager()
+        use_temp_database(self)
         self._supported_patcher = patch("managers.model_manager.SupportedModelsManager")
         self._supported_patcher.start()
 
@@ -1873,3 +1864,176 @@ class TestSingletonAndJobAccessors(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ----------------------------------------------------------------------
+# Job persistence
+# ----------------------------------------------------------------------
+
+
+def _restarted_manager() -> ModelManager:
+    """The manager of a new process: same database, empty memory."""
+    return _new_manager()
+
+
+class TestDownloadJobPersistence(unittest.TestCase):
+    def setUp(self) -> None:
+        self.addCleanup(_reset_manager)
+        use_temp_database(self)
+        self.mgr = _new_manager()
+
+    def _start(self, name: str = "yolo11n") -> str:
+        """Start a hub download without running its worker."""
+        with patch("managers.model_manager.threading.Thread"):
+            job_id, status, _ = asyncio.run(
+                self.mgr.start_download(name, "ultralytics")
+            )
+        self.assertEqual(status, 202)
+        assert job_id is not None
+        return job_id
+
+    def _fail(self, job_id: str, message: str = "boom") -> None:
+        with self.assertLogs("model_manager", level="ERROR"):
+            self.mgr._fail_job(job_id, message)
+
+    def _db_status(self) -> InternalModelInstallStatus:
+        db_model = MagicMock()
+        db_model.install_status = "not_installed"
+        return ModelManager._compute_install_status(
+            name="yolo11n",
+            db_model=db_model,
+            active_jobs=self.mgr._active_jobs_by_model(),
+        )
+
+    def test_started_download_job_is_stored(self) -> None:
+        job_id = self._start()
+
+        job = _restarted_manager().get_job(job_id)
+
+        assert job is not None
+        self.assertEqual(job.state, InternalModelDownloadJobState.RUNNING)
+        self.assertEqual(job.model_name, "yolo11n")
+
+    def test_finished_download_job_read_from_db_after_restart(self) -> None:
+        job_id = self._start()
+        self.mgr._jobs[job_id].external_job_id = "ext-1"
+        self._fail(job_id)
+        self.assertNotIn(job_id, self.mgr._jobs)
+
+        mgr = _restarted_manager()
+        job = mgr.get_job(job_id)
+
+        assert job is not None
+        self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
+        self.assertEqual(job.source, InternalModelSource.ULTRALYTICS)
+        self.assertEqual(job.details, ["boom"])
+        self.assertEqual(job.external_job_id, "ext-1")
+        self.assertIsNotNone(job.end_time)
+        self.assertEqual(mgr.get_all_jobs(), [job])
+        summary = mgr.get_job_summary(job_id)
+        assert summary is not None
+        self.assertEqual(summary.model_name, "yolo11n")
+
+    def test_failed_job_still_overlays_install_status_until_restart(self) -> None:
+        self._fail(self._start())
+
+        self.assertEqual(self._db_status(), InternalModelInstallStatus.FAILED)
+
+    def test_older_failed_job_does_not_overlay_a_completed_retry(self) -> None:
+        self._fail(self._start())
+        self.mgr._complete_job(self._start(), "installed", "/models/yolo11n.xml")
+
+        self.assertEqual(self._db_status(), InternalModelInstallStatus.NOT_INSTALLED)
+
+    def test_install_status_ignores_db_only_failed_job(self) -> None:
+        self._fail(self._start())
+
+        self.mgr = _restarted_manager()
+
+        self.assertEqual(len(self.mgr.get_all_jobs()), 1)
+        self.assertEqual(self._db_status(), InternalModelInstallStatus.NOT_INSTALLED)
+
+    def test_page_running_first(self) -> None:
+        with patch("managers.model_manager.time.time", return_value=1.0):
+            running = self._start("a")
+        with patch("managers.model_manager.time.time", return_value=2.0):
+            older = self._start("b")
+        with patch("managers.model_manager.time.time", return_value=3.0):
+            newer = self._start("c")
+        self._fail(older)
+        self._fail(newer)
+
+        jobs, total = self.mgr.get_jobs_page()
+        self.assertEqual([j.id for j in jobs], [running, newer, older])
+        self.assertEqual(total, 3)
+
+        jobs, total = self.mgr.get_jobs_page(limit=1, offset=1)
+        self.assertEqual([j.id for j in jobs], [newer])
+        self.assertEqual(total, 3)
+
+        jobs, total = self.mgr.get_jobs_page(state=InternalModelDownloadJobState.FAILED)
+        self.assertEqual([j.id for j in jobs], [newer, older])
+        self.assertEqual(total, 2)
+
+    def test_progress_of_running_job_is_stored(self) -> None:
+        job_id = self._start()
+        self.mgr._jobs[job_id].progress_message = "downloading"
+
+        with patch("job_store.JOB_FLUSH_INTERVAL_S", 0):
+            self.mgr._save_progress(job_id)
+
+        job = _restarted_manager().get_job(job_id)
+        assert job is not None
+        self.assertEqual(job.progress_message, "downloading")
+
+    def test_failed_progress_write_does_not_interrupt_the_download(self) -> None:
+        job_id = self._start()
+
+        with patch.object(
+            self.mgr._job_store, "save_throttled", side_effect=OSError("disk")
+        ):
+            with self.assertLogs("model_manager", level="WARNING"):
+                self.mgr._save_progress(job_id)
+
+        self.assertEqual(
+            self.mgr._jobs[job_id].state, InternalModelDownloadJobState.RUNNING
+        )
+
+    def test_finished_job_that_cannot_be_stored_stays_readable(self) -> None:
+        job_id = self._start()
+
+        with patch.object(self.mgr._job_store, "save", side_effect=OSError("disk")):
+            with self.assertLogs("model_manager", level="ERROR"):
+                self.mgr._fail_job(job_id, "boom")
+
+        job = self.mgr.get_job(job_id)
+        assert job is not None
+        self.assertEqual(job.state, InternalModelDownloadJobState.FAILED)
+        self.assertEqual([j.id for j in self.mgr.get_all_jobs()], [job_id])
+
+    def test_job_that_cannot_be_stored_is_not_started(self) -> None:
+        with (
+            patch.object(
+                self.mgr._job_store, "save_async", side_effect=OSError("disk")
+            ),
+            patch("managers.model_manager.threading.Thread") as thread,
+        ):
+            with self.assertRaises(OSError):
+                asyncio.run(self.mgr.start_download("yolo11n", "ultralytics"))
+
+        thread.assert_not_called()
+        self.assertEqual(self.mgr.get_all_jobs(), [])
+        self.assertEqual(self.mgr._active_jobs_by_model(), {})
+
+    def test_job_whose_worker_cannot_start_is_stored_as_failed(self) -> None:
+        with patch("managers.model_manager.threading.Thread") as thread:
+            thread.return_value.start.side_effect = RuntimeError("no threads")
+            with self.assertLogs("model_manager", level="ERROR"):
+                with self.assertRaises(RuntimeError):
+                    asyncio.run(self.mgr.start_download("yolo11n", "ultralytics"))
+
+        jobs = _restarted_manager().get_all_jobs()
+        self.assertEqual(
+            [(j.state, j.details) for j in jobs],
+            [(InternalModelDownloadJobState.FAILED, ["no threads"])],
+        )

@@ -324,6 +324,12 @@ class JobPersistence:
             record = self.build_record(job)
         self._store.save(*record)
 
+    async def save_async(self, job: _Identified) -> None:
+        """``save`` for code running in an event loop."""
+        with self._lock:
+            record = self.build_record(job)
+        await self._store.save_async(*record)
+
     def persist_finished(
         self, job: _Identified, *, forget: Callable[[], object]
     ) -> bool:
