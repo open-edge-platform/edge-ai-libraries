@@ -37,11 +37,12 @@ export const RunBenchmarkButton = ({
   const [stopBenchmark, { isLoading: isStopping }] =
     useStopBenchmarkJobMutation();
 
-  const { data: allStatuses } = useGetBenchmarkStatusesQuery(undefined, {
-    pollingInterval: 2000,
-  });
+  const { data: runningJobs } = useGetBenchmarkStatusesQuery(
+    { state: "RUNNING" },
+    { pollingInterval: 2000 },
+  );
 
-  const runningJob = allStatuses?.find((job) => job.state === "RUNNING");
+  const runningJob = runningJobs?.[0];
   const isThisSuiteRunning = runningJob?.suite_slug === suiteSlug;
   const isOtherSuiteRunning = !!runningJob && !isThisSuiteRunning;
 
