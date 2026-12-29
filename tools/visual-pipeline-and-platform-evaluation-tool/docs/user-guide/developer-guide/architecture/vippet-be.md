@@ -154,10 +154,11 @@ tails the metadata files and streams records to the UI through SSE.
 ### Persistence
 
 Pipelines and jobs of every type are stored in the SQLite database. `pipeline_repository.py` and
-`pipeline_codec.py` map pipelines to rows. Managers keep running jobs in memory and write them to the `jobs` table
-through `job_store.py` on state changes and periodically while running; finished jobs are read back from the
-database. At startup, jobs left `RUNNING` become `FAILED`. Job history is never deleted automatically. Job list
-endpoints are paged with `limit`, `offset` and a state filter, and return the total in `X-Total-Count`.
+`pipeline_codec.py` map pipelines to rows. Managers write running jobs to the `jobs` table through
+`job_store.py` on every state change; performance-test and model-download jobs also save progress periodically
+(at most every 5 s). Running jobs are kept in memory and finished jobs are read back from the database. At startup,
+jobs left `RUNNING` become `FAILED`. Job history is never deleted automatically. Job list endpoints are paged with
+`limit`, `offset` and a state filter, and return the total in `X-Total-Count`.
 
 ## Managers
 
