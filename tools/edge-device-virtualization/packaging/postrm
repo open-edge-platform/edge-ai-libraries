@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+if [ "$1" = purge ]; then
+	rm -f /etc/cdi/intel.com-gpu.yaml /etc/cdi/intel.com-npu.yaml
+fi
+
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || echo "Warning: systemctl daemon-reload failed" >&2
+	udevadm control --reload-rules || echo "Warning: could not reload udev rules; run 'udevadm control --reload-rules'" >&2
+fi
+
+exit 0

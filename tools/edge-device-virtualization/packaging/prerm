@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+	systemctl disable --now intel-cdi-regenerate.timer
+	systemctl disable --now intel-cdi-regenerate.service
+	systemctl disable --now intel-sriov-vf.service
+fi
+
+exit 0
