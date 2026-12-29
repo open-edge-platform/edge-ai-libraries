@@ -45,7 +45,7 @@ For deliberately scoped removal without removing shared inference/OpenShell:
 ./uninstall.sh --runtime openshell --sandbox-only --harness deepagents-code --yes
 ```
 
-This mode retains `removed-profile.json` for audit and does not uninstall host
+This mode retains `removed-profile.json` and `removed-provider.json` for audit and does not uninstall host
 agents. `--harness` selects one sandbox only in this scoped mode; full uninstall
 removes all owned sandbox profiles. The OpenShell prepared-runner test suite
 uses this scoped mode for cleanup.

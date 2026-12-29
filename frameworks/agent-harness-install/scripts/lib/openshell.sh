@@ -175,8 +175,7 @@ openshell_validate_recorded_ir_port() {
     HARNESS_AGENT="$agent"
     dir="$(openshell_profile_dir)"
     profile="$dir/profile.json"
-    # Scoped removal archives the profile but keeps provider.json for audit;
-    # only an active, validated profile should pin the shared inference port.
+    # Removal archives both records; only an active, validated profile should pin the shared inference port.
     [[ -e "$profile" || -L "$profile" ]] || continue
     openshell_load_profile
     provider="$dir/provider.json"
@@ -539,6 +538,21 @@ JS
   fi
 }
 
+# PEM blocks of the CAs installed locally on this host (the update-ca-certificates
+# directory), de-duplicated. A TLS-inspecting proxy re-signs some download hosts
+# (for example GitHub release assets) with such a CA, which the base image lacks.
+openshell_host_ca_pem() {
+  local dir="${1:-/usr/local/share/ca-certificates}"
+  [[ -d "$dir" ]] || return 0
+  # shellcheck disable=SC2016 # awk program, not shell expansion
+  find -L "$dir" -type f -name '*.crt' -size -64k -print0 2>/dev/null | sort -z \
+    | xargs -0 -r awk '{ sub(/\r$/, "") }
+      /^-----BEGIN CERTIFICATE-----$/ { block = ""; inside = 1 }
+      inside { block = block $0 "\n" }
+      /^-----END CERTIFICATE-----$/ { if (inside && !(block in seen)) { seen[block] = 1; printf "%s", block } inside = 0 }' \
+    2>/dev/null || true
+}
+
 install_openshell_agent() {
   # Serialize one agent's provisioning without blocking installation of the other agent.
   with_state_lock "openshell-$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" _install_openshell_agent
@@ -602,10 +616,24 @@ _install_openshell_agent() {
     pin_args+=(--build-arg "HERMES_OTEL_PLUGIN=${HARNESS_HERMES_OTEL_PLUGIN:-hermes_otel}"
       --build-arg "HERMES_OTEL_REF=${otel_ref}")
   fi
+  # Trust the host's locally installed CAs inside the image, so build-time downloads verify behind a TLS-inspecting proxy.
+  # 90000 bytes of PEM stay under the 128 KiB limit for one environment string once base64-encoded.
+  local host_ca
+  host_ca="$(openshell_host_ca_pem)"
+  if [[ -n "$host_ca" ]]; then
+    if (( ${#host_ca} > 90000 )); then
+      warn "The CA certificates in /usr/local/share/ca-certificates exceed 90 KB, so none were added to the sandbox image; keep only your proxy root CA there if the build fails on certificate verification."
+    else
+      info "Adding $(grep -c -- '-----BEGIN CERTIFICATE-----' <<<"$host_ca") locally trusted CA certificate(s) to the sandbox image."
+      pin_args+=(--build-arg "HARNESS_HOST_CA_B64=$(base64 -w0 <<<"$host_ca")")
+    fi
+  fi
   docker build --build-arg "HARNESS_AGENT=$agent" "${pin_args[@]}" \
     --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg http_proxy --build-arg https_proxy \
     -f "${SCRIPT_DIR}/openshell/Dockerfile" -t "$image" "$SCRIPT_DIR" \
-    || error "Could not build the ${agent} sandbox image. Ownership record retained at ${dir}."
+    || error "Could not build the ${agent} sandbox image. Ownership record retained at ${dir}.
+If the log shows a certificate error (for example curl: (60)), install your proxy root CA as a .crt file in
+/usr/local/share/ca-certificates, run 'sudo update-ca-certificates' and retry."
   local provider policy
   local -a agent_env
   agent_env=(--env "HARNESS_AGENT=$agent" --env "HARNESS_SANDBOX_MODEL=$model"
@@ -907,6 +935,8 @@ _remove_openshell_agent_locked() {
   dir="$(openshell_profile_dir)"
   # Only active profile.json records block host uninstall; preserve the removed identity for audit.
   mv -- "$dir/profile.json" "$dir/removed-profile.json"
+  # An active provider.json marks a finished image build, so the removed one must not outlive its profile.
+  [[ ! -e "$dir/provider.json" ]] || mv -- "$dir/provider.json" "$dir/removed-provider.json"
   openshell_forget_harness_telemetry "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")"
   info "Owned sandbox/provider removed. Shared inference, host agents and OpenShell gateway were not removed."
   info "Ownership record retained at ${dir}/removed-profile.json."

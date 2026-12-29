@@ -13,6 +13,14 @@ RUN apt-get update \
        curl ca-certificates git iproute2 python3 python3-venv build-essential pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o node -g node /sandbox /opt/harness
+# Host-trusted CAs (base64 PEM, from /usr/local/share/ca-certificates on the build host), so downloads verify behind a
+# TLS-inspecting proxy. Empty (the default, and for a manual build) leaves the image trust store unchanged.
+ARG HARNESS_HOST_CA_B64=
+RUN if [ -n "$HARNESS_HOST_CA_B64" ]; then \
+        printf '%s' "$HARNESS_HOST_CA_B64" | base64 -d \
+        | awk '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > (sprintf("/usr/local/share/ca-certificates/harness-host-%02d.crt", n)) }' \
+        && update-ca-certificates; \
+    fi
 COPY scripts/lib/colors.sh scripts/lib/verify.sh scripts/lib/state.sh scripts/lib/sudo.sh scripts/lib/shim.sh scripts/lib/nodejs.sh scripts/lib/agents.sh /opt/harness/lib/
 USER node
 ENV NPM_CONFIG_PREFIX=/home/node/.local

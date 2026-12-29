@@ -102,6 +102,14 @@ the Docker socket. Runtime egress is limited to the attached inference provider.
 Web search, external browsing, Model Context Protocol (MCP), package downloads,
 updates, and messaging need explicit additional policy and any required tool
 dependencies/credentials.
+Behind a TLS-inspecting proxy, some build-time downloads (for example GitHub
+release assets) are re-signed by the proxy's root CA, which the base image does
+not trust. The installer therefore adds the certificates found under
+`/usr/local/share/ca-certificates` on the build host (the directory
+`update-ca-certificates` reads) to the image trust store during the build. Install
+the proxy root CA there as a `.crt` file and run `sudo update-ca-certificates`
+before installing; no other setting is needed. Only public certificates are
+copied, and a manual `docker build` without them is unchanged.
 Working LLM inference does not establish external web-tool connectivity.
 The host `mcp`/`skill` helpers reject OpenShell mode rather than modifying the
 wrong agent.

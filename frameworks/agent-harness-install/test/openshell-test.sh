@@ -563,7 +563,7 @@ JS
 }
 mock_lifecycle() {
   write_profile "$valid_profile"
-  rm -f -- "$(openshell_profile_dir)/removed-profile.json"
+  rm -f -- "$(openshell_profile_dir)/removed-profile.json" "$(openshell_profile_dir)/removed-provider.json"
   MOCK_SANDBOX_PRESENT=1
   MOCK_PROVIDER_PRESENT=1
   MOCK_OWNER="$OPENSHELL_OWNER"
@@ -620,7 +620,7 @@ removed_sandbox_allows_ir_port_change() {
   remove_openshell_agent
   local provider
   provider="$(openshell_profile_dir)/provider.json"
-  [[ -f "$provider" ]]
+  [[ ! -e "$provider" && -f "$(openshell_profile_dir)/removed-provider.json" ]]
   HARNESS_IR_PORT=8011
   openshell_validate_recorded_ir_port
 }
@@ -697,6 +697,20 @@ dcode_constraint_rejects_incomplete() {
   refute dcode_constraint_pinned "$dockerfile"
   printf '%s\n' 'langgraph-api==0.19.0' 'export UV_CONSTRAINT=/tmp/harness-dcode-constraints.txt' >"$dockerfile"
   refute dcode_constraint_pinned "$dockerfile"
+}
+
+host_ca_collected() {
+  local dir="$TEST_ROOT/host-ca" out cert_a cert_b
+  cert_a=$'-----BEGIN CERTIFICATE-----\nQUFB\n-----END CERTIFICATE-----'
+  cert_b=$'-----BEGIN CERTIFICATE-----\nQkJC\n-----END CERTIFICATE-----'
+  mkdir -p "$dir/nested"
+  printf 'comment\n%s\n' "$cert_a" >"$dir/proxy (1).crt"
+  printf '%s\r\n%s\r\n' "${cert_a//$'\n'/$'\r\n'}" "$cert_b" >"$dir/nested/proxy-copy.crt"
+  printf '%s\n' "$cert_b" >"$dir/ignored.sh"
+  printf 'not a certificate\n' >"$dir/junk.crt"
+  out="$(openshell_host_ca_pem "$dir")"
+  [[ "$out" == "$cert_a"$'\n'"$cert_b" || "$out" == "$cert_b"$'\n'"$cert_a" ]] || return 1
+  [[ -z "$(openshell_host_ca_pem "$TEST_ROOT/no-such-dir")" ]]
 }
 
 printf 'TAP version 13\n'
@@ -778,6 +792,12 @@ run_case 'Docker build context ships the sandbox telemetry helper and the OpenCl
   grep -Fxq "!openshell/observability-config.mjs" "$1/.dockerignore"
   grep -Fxq "COPY openshell/observability-config.mjs /opt/harness/observability-config.mjs" "$1/openshell/Dockerfile"
   grep -Fq "diagnostics-otel@" "$1/openshell/Dockerfile"
+' _ "$SCRIPT_DIR"
+run_case 'sandbox image build trusts the host local CAs, de-duplicated and PEM-only' host_ca_collected
+run_case 'sandbox image build wiring passes host CAs and keeps manual builds unchanged' bash -c '
+  grep -Fq "ARG HARNESS_HOST_CA_B64=" "$1/openshell/Dockerfile"
+  grep -Fq "update-ca-certificates" "$1/openshell/Dockerfile"
+  grep -Fq "HARNESS_HOST_CA_B64=" "$1/scripts/lib/openshell.sh"
 ' _ "$SCRIPT_DIR"
 run_case 'Dcode provider policy allows its pinned Python and avoids nested interpreter' bash -c '
   grep -Fq "/home/node/.local/share/uv/python/cpython-*/bin/python*" "$1/scripts/lib/openshell.sh"
