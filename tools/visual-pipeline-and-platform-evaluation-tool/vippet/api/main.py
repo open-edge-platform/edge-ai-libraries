@@ -138,7 +138,7 @@ def _initialize_in_background(app: FastAPI) -> None:
         # initialize it, converting videos on the server's startup path.
         asyncio.run(seed_predefined_pipelines(database.async_session_maker))
 
-        # Initialize PipelineManager - loads predefined pipelines
+        # Initialize PipelineManager - pipelines are read from the database
         PipelineManager()
 
         # Initialize PipelineTemplateManager - loads pipeline templates

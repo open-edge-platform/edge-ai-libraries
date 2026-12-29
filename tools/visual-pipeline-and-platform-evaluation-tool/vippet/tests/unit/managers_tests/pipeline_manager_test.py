@@ -8,17 +8,21 @@ from unittest.mock import MagicMock, patch
 
 from device import DeviceDiscoveryError, DeviceFamily, DeviceInfo
 from graph import Graph
+import database
 from internal_types import (
     InternalExecutionConfig,
     InternalMetadataMode,
     InternalOutputMode,
+    InternalPipeline,
     InternalPipelineDefinition,
     InternalPipelinePerformanceSpec,
     InternalPipelineSource,
     InternalPipelineType,
+    InternalVariant,
     InternalVariantCreate,
 )
 from managers.pipeline_manager import PipelineManager, METADATA_DIR
+from tests.unit.db_test_utils import use_temp_database
 from videos import OUTPUT_VIDEO_DIR
 
 
@@ -281,11 +285,11 @@ class TestPipelineManager(unittest.TestCase):
     def setUp(self):
         """Reset singleton state before each test."""
         PipelineManager._instance = None
+        self.db = use_temp_database(self)
         self.job_id = "test-job-123"
 
     def test_add_pipeline_valid(self):
         manager = PipelineManager()
-        manager.pipelines = []
         initial_count = len(manager.get_pipelines())
 
         new_pipeline = create_pipeline_definition(
@@ -302,8 +306,8 @@ class TestPipelineManager(unittest.TestCase):
         # Verify the added pipeline has an ID and correct attributes
         self.assertIsNotNone(added_pipeline.id)
         self.assertGreater(len(added_pipeline.id), 0)
-        # ID should be a slugified version of the name
-        self.assertEqual(added_pipeline.id, "user-defined-pipelines")
+        # ID is the slugified name with the user prefix
+        self.assertEqual(added_pipeline.id, "user-user-defined-pipelines")
         self.assertEqual(added_pipeline.name, "user-defined-pipelines")
         self.assertEqual(len(added_pipeline.variants), 1)
 
@@ -334,7 +338,6 @@ class TestPipelineManager(unittest.TestCase):
     def test_add_pipeline_with_multiple_variants(self):
         """Test adding a pipeline with multiple variants."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="multi-variant-pipeline",
@@ -375,7 +378,6 @@ class TestPipelineManager(unittest.TestCase):
     def test_get_variant_by_ids_success(self):
         """Test successful retrieval of variant by pipeline and variant IDs."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Add a test pipeline with a variant
         new_pipeline = create_pipeline_definition(
@@ -396,7 +398,6 @@ class TestPipelineManager(unittest.TestCase):
     def test_get_variant_by_ids_pipeline_not_found(self):
         """Test get_variant_by_ids raises error when pipeline not found."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         with self.assertRaises(ValueError) as context:
             manager.get_variant_by_ids("nonexistent-pipeline", "some-variant")
@@ -409,7 +410,6 @@ class TestPipelineManager(unittest.TestCase):
     def test_get_variant_by_ids_variant_not_found(self):
         """Test get_variant_by_ids raises error when variant not found."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-variant-lookup",
@@ -428,7 +428,6 @@ class TestPipelineManager(unittest.TestCase):
     def test_get_variant_by_ids_returns_copy(self):
         """Test that get_variant_by_ids returns a copy, not the original."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-variant-copy",
@@ -446,13 +445,14 @@ class TestPipelineManager(unittest.TestCase):
         original_variant = manager.get_variant_by_ids(added.id, variant_id)
         self.assertEqual(original_variant.name, "CPU")
 
-    def test_load_predefined_pipelines(self):
+    def test_get_pipelines_returns_seeded_predefined(self):
+        self.db.seed_predefined_pipelines()
         manager = PipelineManager()
         pipelines = manager.get_pipelines()
         self.assertIsInstance(pipelines, list)
         self.assertGreaterEqual(len(pipelines), 1)
 
-        # Variants unsupported on the current platform are filtered out on load,
+        # Variants unsupported on the current platform are hidden on read,
         # so a predefined pipeline may legitimately expose no variants here.
         for pipeline in pipelines:
             if pipeline.source == InternalPipelineSource.PREDEFINED:
@@ -466,7 +466,8 @@ class TestPipelineManager(unittest.TestCase):
                     self.assertIsInstance(variant.modified_at, datetime)
 
     @patch("managers.pipeline_manager.is_variant_supported", return_value=False)
-    def test_load_predefined_pipelines_hides_unsupported_variants(self, _mock):
+    def test_seeded_predefined_hides_unsupported_variants(self, _mock):
+        self.db.seed_predefined_pipelines()
         pipelines = PipelineManager().get_pipelines()
 
         self.assertGreater(len(pipelines), 0)
@@ -491,7 +492,6 @@ class TestPipelineManager(unittest.TestCase):
 
     def test_build_pipeline_command_single_pipeline_single_stream(self):
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Build command using internal types directly
         pipeline_id = "/pipelines/test-pipelines/variants/cpu"
@@ -520,7 +520,6 @@ class TestPipelineManager(unittest.TestCase):
     def test_build_pipeline_command_with_inline_graph(self):
         """Test building pipeline command with inline graph format."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Build command using inline graph format (synthetic ID)
         pipeline_performance_specs = [
@@ -545,7 +544,6 @@ class TestPipelineManager(unittest.TestCase):
 
     def test_build_pipeline_command_single_pipeline_multiple_streams(self):
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Create Graph object with tee element
         tee_graph = Graph.from_dict(
@@ -590,7 +588,6 @@ class TestPipelineManager(unittest.TestCase):
 
     def test_build_pipeline_command_multiple_pipelines(self):
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Create two different Graph objects
         graph1 = Graph.from_dict(
@@ -673,7 +670,6 @@ class TestPipelineManager(unittest.TestCase):
 
     def test_update_pipeline_description_and_name(self):
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="original-name",
@@ -708,7 +704,6 @@ class TestPipelineManager(unittest.TestCase):
     def test_update_pipeline_tags(self):
         """Test updating pipeline tags."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-tags",
@@ -727,7 +722,6 @@ class TestPipelineManager(unittest.TestCase):
 
     def test_update_pipeline_not_found_raises(self):
         manager = PipelineManager()
-        manager.pipelines = []
 
         with self.assertRaises(ValueError) as context:
             manager.update_pipeline(pipeline_id="nonexistent", name="new-name")
@@ -739,7 +733,6 @@ class TestPipelineManager(unittest.TestCase):
     def test_delete_pipeline_user_created(self):
         """Test deleting user-created pipeline succeeds."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="to-delete",
@@ -752,27 +745,9 @@ class TestPipelineManager(unittest.TestCase):
         with self.assertRaises(ValueError):
             manager.get_pipeline_by_id(added.id)
 
-    def test_delete_pipeline_predefined_raises_error(self):
-        """Test that deleting a PREDEFINED pipeline raises error."""
-        manager = PipelineManager()
-
-        predefined = None
-        for p in manager.get_pipelines():
-            if p.source == InternalPipelineSource.PREDEFINED:
-                predefined = p
-                break
-
-        assert predefined is not None
-
-        with self.assertRaises(ValueError) as context:
-            manager.delete_pipeline_by_id(predefined.id)
-
-        self.assertIn("PREDEFINED", str(context.exception))
-
     def test_build_pipeline_command_with_video_output_enabled(self):
         """Test building pipeline command with video output enabled (file mode)."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         graph = Graph.from_dict(
             {
@@ -825,7 +800,6 @@ class TestPipelineManager(unittest.TestCase):
     def test_pipeline_id_format_variant_reference(self):
         """Test that variant reference format produces correct pipeline ID."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         pipeline_id = "/pipelines/test-id-format/variants/cpu"
         pipeline_performance_specs = [
@@ -859,12 +833,12 @@ class TestBuildPipelineCommandStreamIdentifiers(unittest.TestCase):
 
     def setUp(self):
         PipelineManager._instance = None
+        self.db = use_temp_database(self)
         self.job_id = "test-job-stream-ids"
 
     def test_single_stream_gets_named_source_and_sink(self):
         """For a single stream the command contains exactly one source/sink name pair."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         graph = Graph.from_dict(
             {
@@ -906,7 +880,6 @@ class TestBuildPipelineCommandStreamIdentifiers(unittest.TestCase):
     def test_multiple_streams_have_unique_source_and_sink_names(self):
         """All streams of a single pipeline get distinct source/sink names."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         graph = Graph.from_dict(
             {
@@ -958,7 +931,6 @@ class TestBuildPipelineCommandStreamIdentifiers(unittest.TestCase):
     def test_multiple_pipelines_produce_unique_stream_ids(self):
         """Different pipelines use different pipeline_index, giving disjoint names."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         g1 = Graph.from_dict(
             {
@@ -1031,7 +1003,6 @@ class TestBuildPipelineCommandStreamIdentifiers(unittest.TestCase):
     def test_tee_branch_sink_is_not_given_stream_sink_name(self):
         """Tee-branch sinks are not renamed — only the main-branch sink is."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Main branch goes through the first outgoing edge of the tee.
         # The second outgoing edge leads to a separately-named fakesink that
@@ -1092,7 +1063,6 @@ class TestBuildPipelineCommandStreamIdentifiers(unittest.TestCase):
     def test_sink_name_is_injected_into_output_subpipeline_for_stream_zero(self):
         """When the placeholder is replaced by filesink, the sink name is appended."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         graph = Graph.from_dict(
             {
@@ -1135,7 +1105,6 @@ class TestBuildPipelineCommandStreamIdentifiers(unittest.TestCase):
     def test_default_output_sink_marker_is_preserved_for_stream_zero(self):
         """`default_output_sink` still triggers placeholder conversion (no interference)."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         # A second fakesink with an unrelated name must not trip placeholder
         # selection: only the one with name=default_output_sink is promoted.
@@ -1204,7 +1173,6 @@ class TestBuildPipelineCommandStreamIdentifiers(unittest.TestCase):
         "elements don't share a common ancestor" linking error.
         """
         manager = PipelineManager()
-        manager.pipelines = []
 
         graph = Graph.from_dict(
             {
@@ -1281,7 +1249,6 @@ class TestBuildPipelineCommandStreamIdentifiers(unittest.TestCase):
         splitmuxsink on the inline branch.
         """
         manager = PipelineManager()
-        manager.pipelines = []
 
         graph = Graph.from_dict(
             {
@@ -1366,11 +1333,11 @@ class TestVariantCRUD(unittest.TestCase):
 
     def setUp(self):
         PipelineManager._instance = None
+        self.db = use_temp_database(self)
 
     def test_add_variant_to_pipeline(self):
         """Test adding a new variant to an existing pipeline."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-add-variant",
@@ -1424,7 +1391,6 @@ class TestVariantCRUD(unittest.TestCase):
     def test_add_variant_to_nonexistent_pipeline(self):
         """Test that adding variant to nonexistent pipeline raises error."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         with self.assertRaises(ValueError) as context:
             manager.add_variant(
@@ -1439,7 +1405,6 @@ class TestVariantCRUD(unittest.TestCase):
     def test_delete_variant(self):
         """Test deleting a variant from a pipeline."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-delete-variant",
@@ -1471,7 +1436,6 @@ class TestVariantCRUD(unittest.TestCase):
     def test_delete_last_variant_raises_error(self):
         """Test that deleting the last variant raises error."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-last-variant",
@@ -1487,7 +1451,6 @@ class TestVariantCRUD(unittest.TestCase):
     def test_delete_nonexistent_variant_raises_error(self):
         """Test that deleting a nonexistent variant raises error."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-nonexistent",
@@ -1503,7 +1466,6 @@ class TestVariantCRUD(unittest.TestCase):
     def test_update_variant_name(self):
         """Test updating variant name."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-update-variant",
@@ -1535,7 +1497,6 @@ class TestVariantCRUD(unittest.TestCase):
     def test_update_variant_pipeline_graph(self):
         """Test updating variant with new pipeline graph."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-update-graph",
@@ -1573,7 +1534,6 @@ class TestVariantCRUD(unittest.TestCase):
     def test_update_variant_both_graphs_raises_error(self):
         """Test that providing both graph types raises error."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-both-graphs",
@@ -1599,11 +1559,11 @@ class TestGraphConversionMethods(unittest.TestCase):
 
     def setUp(self):
         PipelineManager._instance = None
+        self.db = use_temp_database(self)
 
     def test_validate_and_convert_advanced_to_simple_success(self):
         """Test successful conversion from advanced to simple graph."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Create an advanced graph with some hidden elements (use videotestsrc, not filesrc)
         advanced_graph = Graph.from_dict(
@@ -1630,7 +1590,6 @@ class TestGraphConversionMethods(unittest.TestCase):
     def test_validate_and_convert_advanced_to_simple_empty_nodes_raises_error(self):
         """Test that empty nodes in advanced graph raises error."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Create empty graph
         empty_graph = Graph(nodes=[], edges=[])
@@ -1643,7 +1602,6 @@ class TestGraphConversionMethods(unittest.TestCase):
     def test_validate_and_convert_simple_to_advanced_success(self):
         """Test successful conversion from simple to advanced graph."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Create variant with both graphs (use videotestsrc, not filesrc)
         graph = Graph.from_dict(
@@ -1715,7 +1673,6 @@ class TestGraphConversionMethods(unittest.TestCase):
     ):
         """Test that structural changes in simple graph raise error."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         graph = Graph.from_dict(
             {
@@ -1767,7 +1724,6 @@ class TestGraphConversionMethods(unittest.TestCase):
     def test_validate_and_convert_simple_to_advanced_empty_nodes_raises_error(self):
         """Test that empty nodes in simple graph raises error."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-conversion",
@@ -1790,8 +1746,8 @@ class TestBuildPipelineCommandExecutionConfig(unittest.TestCase):
 
     def setUp(self):
         PipelineManager._instance = None
+        self.db = use_temp_database(self)
         self.manager = PipelineManager()
-        self.manager.pipelines = []
         self.job_id = "test-job-456"
 
         # Create internal specs for all tests
@@ -2242,8 +2198,8 @@ class TestBuildPipelineCommandLooping(unittest.TestCase):
 
     def setUp(self):
         PipelineManager._instance = None
+        self.db = use_temp_database(self)
         self.manager = PipelineManager()
-        self.manager.pipelines = []
         self.job_id = "test-job-789"
 
         # Create internal specs for looping tests
@@ -2331,45 +2287,16 @@ class TestBuildPipelineCommandLooping(unittest.TestCase):
         self.assertNotIn("multifilesrc", pipeline_cmd.command)
 
 
-class TestDeletePredefinedPipeline(unittest.TestCase):
-    """Test cases for deleting predefined pipelines."""
-
-    def setUp(self):
-        """Reset singleton state before each test."""
-        PipelineManager._instance = None
-
-    def tearDown(self):
-        """Reset singleton state after each test."""
-        PipelineManager._instance = None
-
-    def test_delete_predefined_pipeline_raises_error(self):
-        """Test that deleting a PREDEFINED pipeline raises error."""
-        manager = PipelineManager()
-
-        predefined = None
-        for p in manager.get_pipelines():
-            if p.source == InternalPipelineSource.PREDEFINED:
-                predefined = p
-                break
-
-        assert predefined is not None
-
-        with self.assertRaises(ValueError) as context:
-            manager.delete_pipeline_by_id(predefined.id)
-
-        self.assertIn("PREDEFINED", str(context.exception))
-
-
 class TestNameTrimmingAndValidation(unittest.TestCase):
     """Test cases for name trimming and validation in pipeline and variant operations."""
 
     def setUp(self):
         PipelineManager._instance = None
+        self.db = use_temp_database(self)
 
     def test_add_pipeline_trims_variant_names(self):
         """Test that variant names are trimmed when adding a pipeline."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-pipeline",
@@ -2391,7 +2318,6 @@ class TestNameTrimmingAndValidation(unittest.TestCase):
         Whitespace-only names pass Pydantic but are rejected by manager.
         """
         manager = PipelineManager()
-        manager.pipelines = []
 
         # Use whitespace-only name (passes Pydantic min_length=1 but fails manager validation)
         new_pipeline = create_pipeline_definition(
@@ -2408,7 +2334,6 @@ class TestNameTrimmingAndValidation(unittest.TestCase):
     def test_add_variant_trims_name(self):
         """Test that variant name is trimmed when adding a variant."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-add-variant",
@@ -2432,7 +2357,6 @@ class TestNameTrimmingAndValidation(unittest.TestCase):
     def test_add_variant_empty_name_raises_error(self):
         """Test that empty variant name raises ValueError."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-add-variant",
@@ -2454,7 +2378,6 @@ class TestNameTrimmingAndValidation(unittest.TestCase):
     def test_add_variant_whitespace_only_name_raises_error(self):
         """Test that whitespace-only variant name raises ValueError."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-add-variant",
@@ -2476,7 +2399,6 @@ class TestNameTrimmingAndValidation(unittest.TestCase):
     def test_update_variant_trims_name(self):
         """Test that variant name is trimmed when updating."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-update-variant",
@@ -2497,7 +2419,6 @@ class TestNameTrimmingAndValidation(unittest.TestCase):
     def test_update_variant_empty_name_raises_error(self):
         """Test that empty variant name raises ValueError when updating."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-update-variant",
@@ -2518,7 +2439,6 @@ class TestNameTrimmingAndValidation(unittest.TestCase):
     def test_update_variant_whitespace_only_name_raises_error(self):
         """Test that whitespace-only variant name raises ValueError when updating."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         new_pipeline = create_pipeline_definition(
             name="test-update-variant",
@@ -2535,3 +2455,195 @@ class TestNameTrimmingAndValidation(unittest.TestCase):
             )
 
         self.assertIn("Variant name cannot be empty", str(context.exception))
+
+
+_FIXTURE_TIME = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+
+def _detect_graph(model: str) -> Graph:
+    return Graph.from_dict(
+        {
+            "nodes": [
+                {"id": "0", "type": "fakesrc", "data": {}},
+                {"id": "1", "type": "gvadetect", "data": {"model": model}},
+                {"id": "2", "type": "fakesink", "data": {"name": "out"}},
+            ],
+            "edges": [
+                {"id": "0", "source": "0", "target": "1"},
+                {"id": "1", "source": "1", "target": "2"},
+            ],
+        }
+    )
+
+
+def _predefined_pipeline() -> InternalPipeline:
+    """Predefined pipeline with read-only CPU and GPU variants using distinct models."""
+    return InternalPipeline(
+        id="predef",
+        name="Predefined",
+        description="Built-in pipeline",
+        source=InternalPipelineSource.PREDEFINED,
+        type=InternalPipelineType.VISION,
+        tags=["builtin"],
+        variants=[
+            InternalVariant(
+                id=name.lower(),
+                name=name,
+                read_only=True,
+                pipeline_graph=_detect_graph(f"{name.lower()}-model"),
+                pipeline_graph_simple=_detect_graph(f"{name.lower()}-model"),
+                created_at=_FIXTURE_TIME,
+                modified_at=_FIXTURE_TIME,
+            )
+            for name in ("CPU", "GPU")
+        ],
+        thumbnail=None,
+        created_at=_FIXTURE_TIME,
+        modified_at=_FIXTURE_TIME,
+    )
+
+
+def _without_gpu(name: str) -> bool:
+    return name != "GPU"
+
+
+class TestPipelinePersistence(unittest.TestCase):
+    """Pipelines live in the database and read paths hide unsupported variants."""
+
+    def setUp(self):
+        PipelineManager._instance = None
+        self.addCleanup(setattr, PipelineManager, "_instance", None)
+        self.db = use_temp_database(self)
+
+    def _hide_gpu(self) -> None:
+        patcher = patch(
+            "managers.pipeline_manager.is_variant_supported", side_effect=_without_gpu
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_init_does_not_touch_database(self):
+        saved = database.async_session_maker
+        database.async_session_maker = None
+        try:
+            PipelineManager()
+        finally:
+            database.async_session_maker = saved
+
+    def test_user_pipeline_id_has_user_prefix(self):
+        added = PipelineManager().add_pipeline(
+            create_pipeline_definition(name="Foo", description="Test")
+        )
+
+        self.assertEqual(added.id, "user-foo")
+
+    def test_data_survives_new_manager_instance(self):
+        added = PipelineManager().add_pipeline(
+            create_pipeline_definition(name="Persisted", description="Test")
+        )
+
+        PipelineManager._instance = None
+        stored = PipelineManager().get_pipeline_by_id(added.id)
+
+        self.assertEqual(stored, added)
+
+    def test_unsupported_read_only_variant_hidden(self):
+        self.db.insert_pipelines(_predefined_pipeline())
+        self._hide_gpu()
+        manager = PipelineManager()
+
+        [listed] = manager.get_pipelines()
+        self.assertEqual([v.id for v in listed.variants], ["cpu"])
+        self.assertEqual(
+            [v.id for v in manager.get_pipeline_by_id("predef").variants], ["cpu"]
+        )
+        self.assertEqual(manager.get_variant_by_ids("predef", "cpu").name, "CPU")
+        with self.assertRaises(ValueError) as context:
+            manager.get_variant_by_ids("predef", "gpu")
+        self.assertIn(
+            "Variant 'gpu' not found in pipeline 'predef'.", str(context.exception)
+        )
+        self.assertEqual(
+            manager.get_model_display_names_used_by_pipelines(),
+            {"cpu-model": ["predef"]},
+        )
+
+    def test_user_variant_named_gpu_never_hidden(self):
+        self._hide_gpu()
+        manager = PipelineManager()
+        added = manager.add_pipeline(
+            create_pipeline_definition(
+                name="Mine", description="Test", variants=[create_variant_create("CPU")]
+            )
+        )
+
+        variant = manager.add_variant(
+            added.id, "GPU", create_simple_graph(), create_simple_graph()
+        )
+
+        [listed] = manager.get_pipelines()
+        self.assertEqual([v.name for v in listed.variants], ["CPU", "GPU"])
+        self.assertEqual(
+            [v.name for v in manager.get_pipeline_by_id(added.id).variants],
+            ["CPU", "GPU"],
+        )
+        self.assertEqual(manager.get_variant_by_ids(added.id, variant.id), variant)
+
+    def test_unsupported_variant_reappears_when_supported(self):
+        self.db.insert_pipelines(_predefined_pipeline())
+        manager = PipelineManager()
+        with patch(
+            "managers.pipeline_manager.is_variant_supported", side_effect=_without_gpu
+        ):
+            self.assertEqual(
+                [v.id for v in manager.get_pipeline_by_id("predef").variants], ["cpu"]
+            )
+
+        with patch("managers.pipeline_manager.is_variant_supported", return_value=True):
+            self.assertEqual(
+                [v.id for v in manager.get_pipeline_by_id("predef").variants],
+                ["cpu", "gpu"],
+            )
+            self.assertEqual(manager.get_variant_by_ids("predef", "gpu").name, "GPU")
+
+    def test_cannot_delete_predefined_pipeline_or_read_only_variant(self):
+        self.db.insert_pipelines(_predefined_pipeline())
+        manager = PipelineManager()
+
+        with self.assertRaises(ValueError) as context:
+            manager.delete_pipeline_by_id("predef")
+        self.assertIn("PREDEFINED", str(context.exception))
+        with self.assertRaises(ValueError) as context:
+            manager.delete_variant("predef", "cpu")
+        self.assertIn("read-only", str(context.exception))
+
+        stored = manager.get_pipeline_by_id("predef")
+        self.assertEqual([v.id for v in stored.variants], ["cpu", "gpu"])
+
+    def test_cannot_delete_last_visible_variant(self):
+        pipeline = _predefined_pipeline()
+        pipeline.variants[0].read_only = False
+        self.db.insert_pipelines(pipeline)
+        self._hide_gpu()
+
+        with self.assertRaises(ValueError) as context:
+            PipelineManager().delete_variant("predef", "cpu")
+
+        self.assertIn("last variant", str(context.exception))
+
+    def test_can_edit_predefined_name_and_add_variant(self):
+        self.db.insert_pipelines(_predefined_pipeline())
+        manager = PipelineManager()
+
+        manager.update_pipeline("predef", name="Renamed")
+        added = manager.add_variant(
+            "predef", "Custom", create_simple_graph(), create_simple_graph()
+        )
+
+        PipelineManager._instance = None
+        stored = PipelineManager().get_pipeline_by_id("predef")
+        self.assertEqual(stored.name, "Renamed")
+        self.assertEqual(stored.description, "Built-in pipeline")
+        self.assertEqual([v.id for v in stored.variants], ["cpu", "gpu", added.id])
+        self.assertFalse(stored.variants[-1].read_only)
+        self.assertGreater(stored.modified_at, _FIXTURE_TIME)

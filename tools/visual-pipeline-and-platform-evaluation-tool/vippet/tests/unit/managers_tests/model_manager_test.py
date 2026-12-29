@@ -28,7 +28,7 @@ import time
 import unittest
 from datetime import datetime, timezone
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import database
 import managers.model_manager as mm_module
@@ -331,7 +331,9 @@ class TestListModels(_AsyncDBTestCase):
         await super().asyncSetUp()
         self._pipeline_patcher = patch("managers.model_manager.PipelineManager")
         self._pipeline_cls = self._pipeline_patcher.start()
-        self._pipeline_cls.return_value.get_model_display_names_used_by_pipelines.return_value = {}
+        self._pipeline_cls.return_value.get_model_display_names_used_by_pipelines_async = AsyncMock(
+            return_value={}
+        )
         self.mgr = ModelManager.__new__(ModelManager)
         self.mgr._jobs = {}
         import threading
@@ -454,7 +456,7 @@ class TestListModels(_AsyncDBTestCase):
                 }
             ],
         )
-        self._pipeline_cls.return_value.get_model_display_names_used_by_pipelines.return_value = {
+        self._pipeline_cls.return_value.get_model_display_names_used_by_pipelines_async.return_value = {
             "YOLO 11n (FP16)": ["smart-nvr", "goods-detection"]
         }
 

@@ -26,7 +26,7 @@ def pipeline_to_row(pipeline: InternalPipeline) -> PipelineRow:
         thumbnail=pipeline.thumbnail,
         created_at=pipeline.created_at,
         modified_at=pipeline.modified_at,
-        variants=[_variant_to_row(variant) for variant in pipeline.variants],
+        variants=[variant_to_row(variant) for variant in pipeline.variants],
     )
 
 
@@ -46,7 +46,8 @@ def row_to_pipeline(row: PipelineRow) -> InternalPipeline:
     )
 
 
-def _variant_to_row(variant: InternalVariant) -> PipelineVariantRow:
+def variant_to_row(variant: InternalVariant) -> PipelineVariantRow:
+    """Build a new variant row, not yet attached to a pipeline row."""
     return PipelineVariantRow(
         id=variant.id,
         name=variant.name,

@@ -27,11 +27,10 @@ router = APIRouter()
 logger = logging.getLogger("api.routes.benchmarks")
 
 
-def _build_pipeline_name_by_id_map() -> dict[str, str]:
+async def _build_pipeline_name_by_id_map() -> dict[str, str]:
     """Best-effort map of pipeline id to display name."""
-    # TODO: Read pipeline names from the pipelines table once pipelines are persisted in DB.
     try:
-        return PipelineManager().get_pipeline_names_by_id()
+        return await PipelineManager().get_pipeline_names_by_id_async()
     except Exception:
         logger.warning("Failed to resolve pipeline names for CSV export", exc_info=True)
         return {}
@@ -502,7 +501,7 @@ async def export_benchmark_suite_run_csv(
             .order_by(BenchmarkWorkloadRun.id)
         )
         workload_runs = workload_runs_result.scalars().all()
-        pipeline_name_by_id = _build_pipeline_name_by_id_map()
+        pipeline_name_by_id = await _build_pipeline_name_by_id_map()
 
         workload_ids = [workload_run.workload_id for workload_run in workload_runs]
         workloads_by_id: dict[int, BenchmarkWorkload] = {}

@@ -38,7 +38,6 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
         ValueError: If a pipeline name, variant name or variant
             pipeline_description is empty.
     """
-    # Get the pipelines directory for resolving relative thumbnail paths
     pipelines_base_path = PipelineLoader.get_pipelines_directory()
     predefined_pipelines: list[InternalPipeline] = []
 
@@ -67,18 +66,14 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
             raise ValueError(f"Pipeline name cannot be empty in config: {config_path}")
 
         pipeline_description = config.get("definition", "")
-        # Description can be empty, no validation needed
 
-        # Set timestamps for predefined pipelines
         current_time = get_current_timestamp()
 
         variants_config = config.get("variants", [])
         variants_list = []
 
-        # Collect existing variant IDs for collision check
         existing_variant_ids: list[str] = []
 
-        # Parse each variant
         for variant_config in variants_config:
             variant_name = variant_config.get("name", "").strip()
             if not variant_name:
@@ -94,14 +89,11 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
                     f"Variant pipeline_description cannot be empty for variant '{variant_name}' in pipeline '{pipeline_name}'"
                 )
 
-            # Parse variant pipeline description into advanced graph
             variant_graph = Graph.from_pipeline_description(variant_pipeline_desc)
             variant_graph.set_cpu_pinning(variant_config.get("cpu_pinning", []))
 
-            # Generate simple view for variant
             variant_simple_graph = variant_graph.to_simple_view()
 
-            # Generate variant ID from variant name
             variant_id = generate_unique_id(variant_name, existing_variant_ids)
             existing_variant_ids.append(variant_id)
 
@@ -109,7 +101,7 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
                 InternalVariant(
                     id=variant_id,
                     name=variant_name,
-                    read_only=True,  # All predefined variants are read-only
+                    read_only=True,
                     pipeline_graph=variant_graph,
                     pipeline_graph_simple=variant_simple_graph,
                     created_at=current_time,
@@ -117,21 +109,17 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
                 )
             )
 
-        # Read tags from config, default to empty list
         tags = config.get("tags", [])
         if not isinstance(tags, list):
             tags = []
 
-        # Load thumbnail if specified, using pipelines directory as base path
         thumbnail_path = config.get("thumbnail", "")
         thumbnail_base64 = load_thumbnail_as_base64(
             thumbnail_path, pipeline_name, base_path=pipelines_base_path
         )
 
-        # Get existing pipeline IDs for collision check
         existing_pipeline_ids = [p.id for p in predefined_pipelines]
 
-        # Generate pipeline ID from pipeline name
         pipeline_id = generate_unique_id(pipeline_name, existing_pipeline_ids)
 
         predefined_pipelines.append(

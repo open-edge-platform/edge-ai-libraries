@@ -371,7 +371,9 @@ class ModelManager:
         from database import async_session_maker
         from orm_models import Model, ModelVariant
 
-        used_by_display = PipelineManager().get_model_display_names_used_by_pipelines()
+        used_by_display = (
+            await PipelineManager().get_model_display_names_used_by_pipelines_async()
+        )
         active_jobs = self._active_jobs_by_model()
 
         result: list[InternalSupportedModel] = []

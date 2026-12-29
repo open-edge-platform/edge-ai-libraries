@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from unittest.mock import MagicMock, call, patch
 import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import database
 from api import main
@@ -19,10 +21,17 @@ from api.dependencies.audio_jobs import (
 from api.middleware import InitializationMiddleware
 from api.routes import health
 from audio_assets import AudioAssetsManager
+from db_seed import seed_predefined_pipelines
 from internal_types import InternalAppStatus
 from managers import audio_pipeline_manager
 from managers.app_state_manager import AppStateManager
 from managers.pipeline_manager import PipelineManager
+from tests.unit.db_test_utils import use_temp_database
+
+
+async def _seed_from_yaml(session_maker: async_sessionmaker[AsyncSession]) -> int:
+    with patch.dict(os.environ, {"DB_SEED_ON_STARTUP": "true"}):
+        return await seed_predefined_pipelines(session_maker)
 
 
 class VoiceInitializationTests(unittest.TestCase):
@@ -79,8 +88,9 @@ class VoiceInitializationTests(unittest.TestCase):
             "ModelManager",
         ):
             self.main_mocks[target] = self.enterContext(patch.object(main, target))
+        use_temp_database(self)
         self.seed_pipelines = self.enterContext(
-            patch.object(main, "seed_predefined_pipelines")
+            patch.object(main, "seed_predefined_pipelines", side_effect=_seed_from_yaml)
         )
         self.enterContext(patch.object(AppStateManager, "_instance", None))
         self.enterContext(patch.object(PipelineManager, "_instance", None))

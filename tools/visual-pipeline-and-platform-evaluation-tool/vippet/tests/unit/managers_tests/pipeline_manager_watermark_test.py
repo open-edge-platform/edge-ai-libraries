@@ -173,7 +173,6 @@ class TestWatermarkHandlingInBuildPipelineCommand(unittest.TestCase):
         """With output_mode=disabled and a fakesink-only graph the watermark
         must be removed from the generated pipeline command."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         pipeline_cmd = manager.build_pipeline_command(
             _performance_spec(_watermark_graph_single_fakesink()),
@@ -191,7 +190,6 @@ class TestWatermarkHandlingInBuildPipelineCommand(unittest.TestCase):
         OUTPUT_PLACEHOLDER and replaced by the encoder subpipeline, so the
         watermark must stay (the user will see it in the produced file)."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         pipeline_cmd = manager.build_pipeline_command(
             _performance_spec(_watermark_graph_single_fakesink()),
@@ -207,7 +205,6 @@ class TestWatermarkHandlingInBuildPipelineCommand(unittest.TestCase):
         """With output_mode=live_stream the watermark must stay so the live
         viewer sees the overlay."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         pipeline_cmd = manager.build_pipeline_command(
             _performance_spec(_watermark_graph_single_fakesink()),
@@ -227,7 +224,6 @@ class TestWatermarkHandlingInBuildPipelineCommand(unittest.TestCase):
         watermark must be kept even with output_mode=disabled, because the
         recorded file is itself a visible output for the user."""
         manager = PipelineManager()
-        manager.pipelines = []
 
         pipeline_cmd = manager.build_pipeline_command(
             _performance_spec(_watermark_graph_with_intermediate_filesink()),
