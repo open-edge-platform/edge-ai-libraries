@@ -1,0 +1,27 @@
+{
+  "name": "chatqna-core-desktop",
+  "productName": "Chat Q&A Core",
+  "version": "0.1.0",
+  "description": "Windows desktop app and installer for the Chat Q&A Core sample application",
+  "author": "Intel Corporation",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "export-requirements": "node scripts/export-requirements.cjs",
+    "build:ui": "node scripts/build-ui.cjs",
+    "prepare-assets": "npm run export-requirements && npm run build:ui",
+    "start": "npm run prepare-assets && electron .",
+    "start:quick": "electron .",
+    "pack": "npm run prepare-assets && electron-builder --win nsis --dir",
+    "dist": "npm run prepare-assets && electron-builder --win nsis"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "http-proxy-middleware": "^3.0.11"
+  },
+  "devDependencies": {
+    "electron": "^43.2.0",
+    "electron-builder": "^26.15.3"
+  }
+}

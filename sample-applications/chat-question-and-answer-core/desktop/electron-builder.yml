@@ -1,0 +1,49 @@
+appId: com.intel.openedgeplatform.edgeailibraries.chatqnacore
+productName: Chat Q&A Core
+copyright: Copyright © 2026 Intel Corporation
+directories:
+  output: release
+  buildResources: build
+
+# The Electron layer only. The built UI and the Python backend are shipped as
+# extraResources so they stay plain files on disk (the backend is executed
+# from there by the Python environment created on first run).
+files:
+  - electron/**/*
+  - build/icon.png
+  - package.json
+
+extraResources:
+  # vite build output of ../ui, built with VITE_BACKEND_URL=/api (scripts/build-ui.cjs).
+  - from: ../ui/dist
+    to: ui
+  # Backend source. The Python environment, models, documents and configuration
+  # live under %LOCALAPPDATA%\ChatQnACore, never inside the install folder.
+  - from: ..
+    to: backend
+    filter:
+      - app/**/*
+      - model_config/**/*
+      - pyproject.toml
+      - uv.lock
+      - '!**/__pycache__/**'
+      - '!**/*.py[cod]'
+  # pip requirements exported from uv.lock (scripts/export-requirements.cjs).
+  - from: build/requirements.txt
+    to: backend/requirements.txt
+
+win:
+  target:
+    - nsis
+  # build/icon.ico is picked up automatically from buildResources.
+  # Unsigned. Add signtoolOptions here when a signing service is available.
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Chat Q&A Core
+  artifactName: ChatQnACore-${version}-setup.exe
+  include: build/installer.nsh

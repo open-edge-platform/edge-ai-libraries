@@ -57,11 +57,11 @@ class Settings(BaseSettings):
         _ENABLE_RERANK (bool): Whether reranking is enabled.
         _SEARCH_METHOD (str): Search method used for retrieval.
         _FETCH_K (int): Number of documents to fetch during retrieval.
-        _CACHE_DIR (str): Directory for model cache.
-        _HF_DATASETS_CACHE (str): Directory for Hugging Face datasets cache.
-        _TMP_FILE_PATH (str): Temporary file path for documents.
-        _DEFAULT_MODEL_CONFIG (str): Path to the default model configuration YAML.
-        _MODEL_CONFIG_PATH (str): Path to the user-provided model configuration YAML.
+        _CACHE_DIR (str): Directory for model cache (env: CHATQNA_MODEL_CACHE_DIR).
+        _HF_DATASETS_CACHE (str): Directory for Hugging Face datasets cache (env: CHATQNA_MODEL_CACHE_DIR).
+        _TMP_FILE_PATH (str): Temporary file path for documents (env: CHATQNA_DOCUMENTS_DIR).
+        _DEFAULT_MODEL_CONFIG (str): Path to the default model configuration YAML (env: CHATQNA_DEFAULT_MODEL_CONFIG).
+        _MODEL_CONFIG_PATH (str): Path to the user-provided model configuration YAML (env: CHATQNA_MODEL_CONFIG_PATH).
 
     Methods:
         __init__(**kwargs): Initializes settings, loads configuration from YAML, and validates settings.
@@ -119,11 +119,13 @@ class Settings(BaseSettings):
     _ENABLE_RERANK: bool = PrivateAttr(True)
     _SEARCH_METHOD: str = PrivateAttr("mmr")
     _FETCH_K: int = PrivateAttr(10)
-    _CACHE_DIR: str = PrivateAttr("/tmp/model_cache")
-    _HF_DATASETS_CACHE: str = PrivateAttr("/tmp/model_cache")
-    _TMP_FILE_PATH: str = PrivateAttr("/tmp/chatqna/documents")
-    _DEFAULT_MODEL_CONFIG: str = PrivateAttr("/tmp/model_config/default_model.yaml")
-    _MODEL_CONFIG_PATH: str = PrivateAttr("/tmp/model_config/config.yaml")
+    # Storage locations. The Linux defaults match the container layout; a native
+    # (e.g. Windows desktop) deployment relocates them with the CHATQNA_* variables.
+    _CACHE_DIR: str = PrivateAttr(default_factory=lambda: os.environ.get("CHATQNA_MODEL_CACHE_DIR", "/tmp/model_cache"))
+    _HF_DATASETS_CACHE: str = PrivateAttr(default_factory=lambda: os.environ.get("CHATQNA_MODEL_CACHE_DIR", "/tmp/model_cache"))
+    _TMP_FILE_PATH: str = PrivateAttr(default_factory=lambda: os.environ.get("CHATQNA_DOCUMENTS_DIR", "/tmp/chatqna/documents"))
+    _DEFAULT_MODEL_CONFIG: str = PrivateAttr(default_factory=lambda: os.environ.get("CHATQNA_DEFAULT_MODEL_CONFIG", "/tmp/model_config/default_model.yaml"))
+    _MODEL_CONFIG_PATH: str = PrivateAttr(default_factory=lambda: os.environ.get("CHATQNA_MODEL_CONFIG_PATH", "/tmp/model_config/config.yaml"))
 
 
     def __init__(self, **kwargs):

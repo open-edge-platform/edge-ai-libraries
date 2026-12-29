@@ -139,8 +139,9 @@ class OpenVINOBackend:
             return
 
         logger.info(f"Converting {model_id} model to OpenVINO™ toolkit format...")
-        # 'main' is the only available revision and already handled in huggingfacehub module
-        hf_tokenizer = AutoTokenizer.from_pretrained(model_id)  # nosec B615
+        # 'main' is the only available revision and already handled in huggingfacehub module.
+        # cache_dir is the folder download_huggingface_model() filled, so the weights are not fetched again.
+        hf_tokenizer = AutoTokenizer.from_pretrained(model_id, cache_dir=cache_dir)  # nosec B615
         hf_tokenizer.save_pretrained(model_path)
         ov_tokenizer = convert_tokenizer(hf_tokenizer, add_special_tokens=False)
         ov.save_model(ov_tokenizer, f"{model_path}/openvino_tokenizer.xml")
@@ -149,14 +150,16 @@ class OpenVINOBackend:
             model = OVModelForFeatureExtraction.from_pretrained(
                 model_id,
                 export=True,
-                trust_remote_code=True
+                trust_remote_code=True,
+                cache_dir=cache_dir,
             )
 
         elif model_type == "reranker":
             model = OVModelForSequenceClassification.from_pretrained(
                 model_id,
                 export=True,
-                trust_remote_code=True
+                trust_remote_code=True,
+                cache_dir=cache_dir,
             )
 
         elif model_type == "llm":
@@ -164,7 +167,8 @@ class OpenVINOBackend:
                 model_id,
                 export=True,
                 weight_format="int8",
-                trust_remote_code=True
+                trust_remote_code=True,
+                cache_dir=cache_dir,
             )
 
         else:
@@ -195,13 +199,14 @@ class OpenVINOBackend:
 
         logger.info(f"Converting {model_id} to OpenVINO™ int4 channel-wise for NPU...")
         # 'main' is the only available revision and already handled in huggingfacehub module
-        hf_tokenizer = AutoTokenizer.from_pretrained(model_id)  # nosec B615
+        hf_tokenizer = AutoTokenizer.from_pretrained(model_id, cache_dir=self.cache_dir)  # nosec B615
         model = OVModelForCausalLM.from_pretrained(
             model_id,
             export=True,
             compile=False,
             quantization_config=OVWeightQuantizationConfig(bits=4, sym=True, group_size=-1, ratio=1.0),
             trust_remote_code=True,
+            cache_dir=self.cache_dir,
         )
         model.save_pretrained(model_path)
         hf_tokenizer.save_pretrained(model_path)

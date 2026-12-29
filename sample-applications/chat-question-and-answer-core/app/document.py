@@ -78,7 +78,9 @@ def load_file_document(file_path):
         loader = Docx2txtLoader(file_path)
     else:
         loader = TextLoader(
-            file_path=file_path
+            file_path=file_path,
+            encoding="utf-8",
+            autodetect_encoding=True,
         )
 
     docs = loader.load()

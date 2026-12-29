@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <title>Network settings</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 24px; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: #161616; background: #f4f4f4; }
+    h1 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+    p { margin: 0 0 14px; color: #525252; }
+    label { display: block; font-weight: 600; margin: 12px 0 4px; }
+    input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid #8d8d8d; border-radius: 2px; background: #fff; }
+    small { color: #6f6f6f; }
+    #result { margin: 14px 0 0; padding: 10px 12px; border-left: 4px solid #c6c6c6; background: #fff; white-space: pre-wrap; font-size: 13px; min-height: 42px; }
+    #result.ok { border-color: #24a148; }
+    #result.bad { border-color: #da1e28; }
+    .actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+    button { font: inherit; padding: 8px 16px; border: 1px solid #0f62fe; border-radius: 2px; background: #0f62fe; color: #fff; cursor: pointer; }
+    button.secondary { background: #fff; color: #0f62fe; }
+    button:disabled { opacity: .5; cursor: default; }
+  </style>
+</head>
+<body>
+  <h1>Network settings</h1>
+  <p id="intro">The package index (pypi.org) and the model hub (huggingface.co) could not be reached. If this computer uses a proxy, enter it below. The setting is saved for this app only.</p>
+
+  <label for="http">HTTP proxy</label>
+  <input id="http" placeholder="http://proxy.example.com:8080" spellcheck="false" />
+
+  <label for="https">HTTPS proxy</label>
+  <input id="https" placeholder="http://proxy.example.com:8080" spellcheck="false" />
+  <small id="detected"></small>
+
+  <label for="noproxy">No proxy for</label>
+  <input id="noproxy" value="localhost,127.0.0.1" spellcheck="false" />
+  <small>Comma-separated hosts or domains that are reached directly.</small>
+
+  <div id="result">Not tested yet.</div>
+
+  <div class="actions">
+    <button id="test" class="secondary">Test connection</button>
+    <button id="save">Save and continue</button>
+    <button id="skip" class="secondary">Continue without proxy</button>
+    <button id="cancel" class="secondary" style="display:none">Cancel</button>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const api = window.chatqnaDesktop.network;
+    let mode = 'setup';
+
+    api.onInit(({ settingsMode, current, detected }) => {
+      mode = settingsMode ? 'settings' : 'setup';
+      if (settingsMode) {
+        $('intro').textContent = 'Proxy used by this app for package and model downloads. Leave both fields empty to connect directly.';
+        $('save').textContent = 'Save';
+        $('skip').style.display = 'none';
+        $('cancel').style.display = '';
+      }
+      if (current?.httpProxy) $('http').value = current.httpProxy;
+      if (current?.httpsProxy) $('https').value = current.httpsProxy;
+      if (current?.noProxy) $('noproxy').value = current.noProxy;
+      if (detected?.httpProxy || detected?.httpsProxy) {
+        $('detected').textContent = `Windows proxy setting: http ${detected.httpProxy || '-'}, https ${detected.httpsProxy || '-'}`;
+        if (!$('http').value) $('http').value = detected.httpProxy || detected.httpsProxy;
+        if (!$('https').value) $('https').value = detected.httpsProxy || detected.httpProxy;
+      } else if (detected?.pac) {
+        $('detected').textContent = `Windows uses an automatic configuration script (${detected.pac}); ask your IT for the proxy host and port.`;
+      }
+    });
+
+    // Typing only the HTTP proxy fills the HTTPS one with the same value until it is edited.
+    let httpsTouched = false;
+    $('https').addEventListener('input', () => { httpsTouched = true; });
+    $('http').addEventListener('input', () => { if (!httpsTouched) $('https').value = $('http').value; });
+
+    const values = () => ({ httpProxy: $('http').value.trim(), httpsProxy: $('https').value.trim(), noProxy: $('noproxy').value.trim() });
+
+    async function test() {
+      $('test').disabled = true;
+      $('result').className = '';
+      $('result').textContent = 'Testing…';
+      const outcome = await api.test(values());
+      $('result').className = outcome.ok ? 'ok' : 'bad';
+      $('result').textContent = outcome.results
+        .map((r) => `${r.status ? `HTTP ${r.status}` : 'unreachable'}  ${r.url}${r.error && !r.status ? `  (${r.error})` : ''}`)
+        .join('\n');
+      $('test').disabled = false;
+      return outcome.ok;
+    }
+
+    $('test').addEventListener('click', test);
+    $('save').addEventListener('click', async () => {
+      $('save').disabled = true;
+      const ok = await test();
+      if (ok || mode === 'settings' || confirm('The connection test failed. Save this setting anyway?')) {
+        api.save(values());
+      } else {
+        $('save').disabled = false;
+      }
+    });
+    $('skip').addEventListener('click', () => api.skip());
+    $('cancel').addEventListener('click', () => api.cancel());
+  </script>
+</body>
+</html>

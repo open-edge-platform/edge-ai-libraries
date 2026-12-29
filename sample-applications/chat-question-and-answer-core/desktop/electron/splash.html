@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <title>Chat Q&amp;A Core</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; height: 100vh; display: flex; flex-direction: column;
+      font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: #161616; background: #f4f4f4;
+    }
+    header { background: #0071c5; color: #fff; padding: 18px 28px; }
+    header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    header p { margin: 4px 0 0; opacity: .85; font-size: 13px; }
+    main { flex: 1; display: flex; flex-direction: column; padding: 24px 28px; gap: 16px; min-height: 0; }
+    #status { font-size: 16px; font-weight: 600; }
+    #hint { color: #525252; }
+    ol { margin: 0; padding: 0; list-style: none; display: flex; gap: 18px; flex-wrap: wrap; }
+    li { display: flex; align-items: center; gap: 8px; color: #8d8d8d; }
+    li::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #c6c6c6; }
+    li.active { color: #0f62fe; font-weight: 600; }
+    li.active::before { background: #0f62fe; animation: pulse 1.2s infinite; }
+    li.done { color: #24a148; }
+    li.done::before { background: #24a148; }
+    li.failed { color: #da1e28; }
+    li.failed::before { background: #da1e28; }
+    @keyframes pulse { 50% { opacity: .3; } }
+    pre {
+      flex: 1; margin: 0; overflow: auto; background: #161616; color: #e0e0e0;
+      padding: 12px 14px; border-radius: 4px; font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
+      white-space: pre-wrap; word-break: break-all;
+    }
+    #error {
+      display: none; background: #fff1f1; border-left: 4px solid #da1e28; padding: 12px 16px;
+    }
+    #error.visible { display: block; }
+    #error strong { display: block; margin-bottom: 4px; }
+    .actions { display: flex; gap: 8px; }
+    button {
+      font: inherit; padding: 8px 16px; border: 1px solid #0f62fe; border-radius: 2px;
+      background: #0f62fe; color: #fff; cursor: pointer;
+    }
+    button.secondary { background: #fff; color: #0f62fe; }
+    footer { padding: 10px 28px; color: #6f6f6f; font-size: 12px; border-top: 1px solid #e0e0e0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Chat Q&amp;A Core</h1>
+    <p>Preparing the application. The first start installs the Python environment and downloads the models; later starts take seconds.</p>
+  </header>
+  <main>
+    <div>
+      <div id="status">Starting…</div>
+      <div id="hint"></div>
+    </div>
+    <ol id="phases">
+      <li data-phase="network">Network</li>
+      <li data-phase="python">Python</li>
+      <li data-phase="venv">Environment</li>
+      <li data-phase="deps">Dependencies</li>
+      <li data-phase="config">Configuration</li>
+      <li data-phase="backend">Backend &amp; models</li>
+    </ol>
+    <div id="error">
+      <strong id="error-message"></strong>
+      <div id="error-hint"></div>
+    </div>
+    <div class="actions">
+      <button id="retry" style="display:none">Retry</button>
+      <button id="logs" class="secondary">Open log folder</button>
+      <button id="data" class="secondary">Open data folder</button>
+      <button id="quit" class="secondary" style="display:none">Quit</button>
+    </div>
+    <pre id="log"></pre>
+  </main>
+  <footer>Data folder: <span id="data-dir"></span></footer>
+
+  <script>
+    const ORDER = ['network', 'python', 'venv', 'deps', 'config', 'backend'];
+    const MAX_LINES = 400;
+    const $ = (id) => document.getElementById(id);
+    const logEl = $('log');
+    const lines = [];
+
+    function setPhase(phase, state) {
+      const index = ORDER.indexOf(phase);
+      document.querySelectorAll('#phases li').forEach((li) => {
+        const i = ORDER.indexOf(li.dataset.phase);
+        li.className = i < index ? 'done' : i === index ? state : '';
+      });
+      if (state === 'done') document.querySelectorAll('#phases li').forEach((li) => { li.className = 'done'; });
+    }
+
+    function appendLine(text) {
+      lines.push(text);
+      if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
+      const stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 8;
+      logEl.textContent = lines.join('\n');
+      if (stick) logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    window.chatqnaDesktop.onStatus((status) => {
+      if (status.dataDir) $('data-dir').textContent = status.dataDir;
+      if (status.line) appendLine(status.line);
+      if (status.message) {
+        $('status').textContent = status.message;
+        appendLine(`> ${status.message}`);
+      }
+      if (status.hint !== undefined) $('hint').textContent = status.hint || '';
+      if (status.phase) setPhase(status.phase, status.state || 'active');
+      const failed = status.state === 'failed';
+      $('error').classList.toggle('visible', failed);
+      $('retry').style.display = failed ? '' : 'none';
+      $('quit').style.display = failed ? '' : 'none';
+      if (failed) {
+        $('error-message').textContent = status.message || 'Setup failed';
+        $('error-hint').textContent = status.hint || '';
+        $('status').textContent = 'Setup failed';
+      }
+    });
+
+    $('retry').addEventListener('click', () => { lines.length = 0; logEl.textContent = ''; window.chatqnaDesktop.retry(); });
+    $('logs').addEventListener('click', () => window.chatqnaDesktop.openLogs());
+    $('data').addEventListener('click', () => window.chatqnaDesktop.openDataFolder());
+    $('quit').addEventListener('click', () => window.chatqnaDesktop.quit());
+  </script>
+</body>
+</html>

@@ -643,7 +643,7 @@ def get_document_from_vectordb():
 
     vstore = vectorstore.docstore._dict
 
-    docs = {vstore[key].metadata["source"].split("/")[-1] for key in vstore.keys()}
+    docs = {os.path.basename(vstore[key].metadata["source"]) for key in vstore.keys()}
 
     return list(docs)
 
@@ -674,7 +674,7 @@ def delete_embedding_from_vectordb(document: str = "", delete_all: bool = False)
     data_rows = []
 
     for key in vstore.keys():
-        doc_name = vstore[key].metadata["source"].split("/")[-1]
+        doc_name = os.path.basename(vstore[key].metadata["source"])
         content = vstore[key].page_content
         data_rows.append(
             {

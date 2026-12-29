@@ -91,6 +91,9 @@ Detailed metrics and analysis can be found in [the benchmark report](./benchmark
 
 get-started
 build-from-source
+run-natively-on-windows
+build-windows-desktop-app
+architecture-linux-windows
 deploy-with-helm
 benchmarks
 api-reference
