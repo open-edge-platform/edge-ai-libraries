@@ -392,7 +392,9 @@ def get_pipelines():
             "Filtering pipelines: returning only vision type (timeseries service unavailable)"
         )
         internal_pipelines = [
-            p for p in internal_pipelines if p.type == InternalPipelineType.VISION
+            p
+            for p in internal_pipelines
+            if p.type != InternalPipelineType.TIME_SERIES
         ]
     else:
         logger.debug("Returning all pipelines (timeseries service available)")

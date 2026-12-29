@@ -4959,6 +4959,81 @@ class TestUnifyModelInstanceIds(unittest.TestCase):
             result.nodes[0].data["model-instance-id"], "gpu_yolov8_detector"
         )
 
+    # TODO: batch-size workaround
+    # Covers the "_bs<N>" suffix added in Graph.unify_model_instance_ids because DLSPS keeps
+    # the batch-size of the first element that created a shared model instance. Remove this
+    # test together with the workaround in graph.py.
+    def test_different_batch_size_get_different_instance_id(self):
+        """Nodes differing only in batch-size must not share a model instance."""
+        graph = Graph(
+            nodes=[
+                Node(
+                    id="0",
+                    type="gvadetect",
+                    data={
+                        "device": "GPU",
+                        "model": "yolov8_detector",
+                        "batch-size": "1",
+                    },
+                ),
+                Node(
+                    id="1",
+                    type="gvadetect",
+                    data={
+                        "device": "GPU",
+                        "model": "yolov8_detector",
+                        "batch-size": "8",
+                    },
+                ),
+            ],
+            edges=[],
+        )
+
+        result = graph.unify_model_instance_ids()
+
+        self.assertEqual(
+            result.nodes[0].data["model-instance-id"], "gpu_yolov8_detector_bs1"
+        )
+        self.assertEqual(
+            result.nodes[1].data["model-instance-id"], "gpu_yolov8_detector_bs8"
+        )
+
+    # TODO: batch-size workaround
+    # Guards that the "_bs<N>" suffix does not split instances of nodes with the same batch-size.
+    # Adjust or remove together with the workaround in graph.py.
+    def test_same_batch_size_get_same_instance_id(self):
+        """Nodes with identical device, model and batch-size still share an instance."""
+        graph = Graph(
+            nodes=[
+                Node(
+                    id="0",
+                    type="gvadetect",
+                    data={
+                        "device": "GPU",
+                        "model": "yolov8_detector",
+                        "batch-size": "8",
+                    },
+                ),
+                Node(
+                    id="1",
+                    type="gvaclassify",
+                    data={
+                        "device": "GPU",
+                        "model": "yolov8_detector",
+                        "batch-size": "8",
+                    },
+                ),
+            ],
+            edges=[],
+        )
+
+        result = graph.unify_model_instance_ids()
+
+        self.assertEqual(
+            result.nodes[0].data["model-instance-id"],
+            result.nodes[1].data["model-instance-id"],
+        )
+
     def test_other_node_types_not_modified(self):
         """Test that non-gva inference nodes are not modified."""
         graph = Graph(

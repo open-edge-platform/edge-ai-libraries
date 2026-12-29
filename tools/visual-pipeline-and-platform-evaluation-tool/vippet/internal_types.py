@@ -42,11 +42,13 @@ class InternalPipelineType(str, Enum):
         VISION: Pipeline processes video/image data using GStreamer and DLStreamer.
         TIME_SERIES: Pipeline processes time-series data using the Time Series Analytics Microservice.
         AUDIO: Pipeline performs speech-to-text or text-to-speech conversion.
+        VISION_WL: Vision workload pipeline (GStreamer and DLStreamer) listed in the dedicated Vision WL tab.
     """
 
     VISION = "vision"
     TIME_SERIES = "time_series"
     AUDIO = "audio"
+    VISION_WL = "vision_wl"
 
 
 class InternalAppStatus(str, Enum):

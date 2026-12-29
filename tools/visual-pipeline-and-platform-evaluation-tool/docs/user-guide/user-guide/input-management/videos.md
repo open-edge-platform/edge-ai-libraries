@@ -20,6 +20,25 @@ continues even if you leave the Videos page.
 The conversion uses the VA-API encoder (`vah265enc`), so it needs an Intel GPU available to the
 pipeline server, which means starting ViPPET with the `gpu` or `npu` profile. Otherwise, the clip is
 marked **HEVC unsupported** and only the original video is kept.
+By default, the encoder uses its own settings (frame rate, size and bitrate of the source). To
+get a reproducible input, for example for benchmarks, an entry in `default_recordings.yaml` can
+include an optional `hevc` mapping that the conversion applies:
+
+```yaml
+- url: "https://videos.pexels.com/video-files/18856748/18856748-uhd_3840_2160_60fps.mp4"
+  filename: bears.mp4
+  hevc:
+    width: 1920        # width and height must be set together
+    height: 1080
+    framerate: 30      # frames per second
+    bitrate: 2000      # kbit/s
+    b_frames: 0
+    key_int_max: 60
+```
+
+All values are integers and every key is optional (keys that are not set keep the encoder
+defaults). Entries with unknown keys or invalid values are skipped with a warning. The converted
+file keeps the `<name>_h265.mp4` naming.
 If a pipeline's input video is not available, the pipeline editor opens a dialog listing the
 required videos with a **Download** button for each sample clip. Until the video is available, the
 Input node's video field stays empty and **Run** is disabled.

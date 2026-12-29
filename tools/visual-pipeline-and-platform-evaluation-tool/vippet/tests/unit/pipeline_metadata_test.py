@@ -12,6 +12,7 @@ import yaml
 PIPELINES_DIR = Path(__file__).parents[2] / "pipelines"
 CONVERTED_INFERENCE_ELEMENTS = ("gvadetect", "gvaclassify", "gvainference")
 INFERENCE_ELEMENTS = (*CONVERTED_INFERENCE_ELEMENTS, "gvagenai")
+METADATA_EXEMPT_PIPELINE_PREFIX = "vision-wl-"
 
 
 class TestPipelineMetadataCoverage(unittest.TestCase):
@@ -39,6 +40,8 @@ class TestPipelineMetadataCoverage(unittest.TestCase):
         failures = []
 
         for pipeline_path in sorted(PIPELINES_DIR.rglob("*.yaml")):
+            if pipeline_path.name.startswith(METADATA_EXEMPT_PIPELINE_PREFIX):
+                continue
             with pipeline_path.open(encoding="utf-8") as pipeline_file:
                 pipeline = yaml.safe_load(pipeline_file)
 

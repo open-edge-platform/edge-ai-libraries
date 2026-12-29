@@ -1345,10 +1345,10 @@ class Graph:
 
     def unify_model_instance_ids(self) -> "Graph":
         """
-        Unify model-instance-id for nodes with the same device and model.
+        Unify model-instance-id for nodes with the same device, model and batch size.
 
         Finds gvadetect and gvaclassify nodes and assigns the same model-instance-id
-        to nodes that share identical device and model properties.
+        to nodes that share identical device, model and batch-size properties.
         This ensures model instances are properly reused when their configuration matches
         across multiple pipelines.
 
@@ -1358,7 +1358,16 @@ class Graph:
         Note:
             Model-instance-id is created by combining device and model values,
             with all characters lowercased and invalid characters replaced by underscores.
+            When the node sets an explicit ``batch-size``, ``_bs<batch-size>`` is appended.
+            A shared model instance keeps the batch size of the element that created it
+            (and DL Streamer Pipeline Server keeps instances alive between runs), so
+            nodes that differ in batch size must not share an instance; otherwise a later
+            run with another batch size silently reuses the earlier batch size.
             This ensures consistent IDs across different pipelines with matching configurations.
+
+            TODO: batch-size workaround - the ``_bs<batch-size>`` suffix is a temporary
+            workaround for DLSPS ignoring the batch-size of an already existing model
+            instance. See the TODO inside the loop below.
         """
         modified_graph = copy.deepcopy(self)
 
@@ -1376,10 +1385,23 @@ class Graph:
 
             model_instance_id = f"{sanitized_device}_{sanitized_model}"
 
+            # TODO: batch-size workaround
+            # DL Streamer Pipeline Server reuses an existing model instance for the same
+            # model-instance-id and silently keeps the batch-size of the element that created
+            # it; the batch-size of later pipelines is ignored (the worker keeps instances
+            # alive between runs). Without this suffix, benchmark variants that differ only
+            # in batch-size (e.g. gpu vs gpu-bs8) report the batch-size of whichever ran first.
+            # Remove this block (and the "_bs<N>" expectations in graph_test.py) once DLSPS
+            # honours the batch-size of each launch string or includes it in the instance key.
+            batch_size = str(node.data.get("batch-size", "")).strip()
+            if batch_size:
+                sanitized_batch = re.sub(r"[^a-z0-9_-]", "_", batch_size.lower())
+                model_instance_id = f"{model_instance_id}_bs{sanitized_batch}"
+
             node.data["model-instance-id"] = model_instance_id
             logger.debug(
                 f"Assigned model-instance-id={model_instance_id} to node {node.id} "
-                f"(device={device}, model={model})"
+                f"(device={device}, model={model}, batch-size={batch_size or 'default'})"
             )
 
         return modified_graph

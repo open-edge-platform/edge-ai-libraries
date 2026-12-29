@@ -78,6 +78,44 @@ HEVC_ENCODERS: Tuple[Tuple[str, str], ...] = (
 )
 
 
+# Optional per-recording HEVC conversion settings in default_recordings.yaml
+# (``hevc:`` mapping). Key -> minimum allowed value. All values are integers.
+# ``bitrate`` is in kbit/s and ``framerate`` in frames per second.
+HEVC_CONVERSION_OPTIONS: Dict[str, int] = {
+    "width": 1,
+    "height": 1,
+    "framerate": 1,
+    "bitrate": 1,
+    "b_frames": 0,
+    "key_int_max": 0,
+}
+
+
+def _validate_hevc_options(options: object) -> Optional[Dict[str, int]]:
+    """Return validated HEVC conversion options, or None when they are invalid.
+
+    Unknown keys, non-integer (or boolean) values and values below the minimum
+    make the whole mapping invalid. ``width`` and ``height`` must be given
+    together.
+    """
+    if not isinstance(options, dict) or not options:
+        return None
+    validated: Dict[str, int] = {}
+    for key, value in options.items():
+        minimum = HEVC_CONVERSION_OPTIONS.get(key)
+        if (
+            minimum is None
+            or isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < minimum
+        ):
+            return None
+        validated[key] = value
+    if ("width" in validated) != ("height" in validated):
+        return None
+    return validated
+
+
 class HevcEncoderUnavailableError(RuntimeError):
     """No HEVC encoder is available in the pipeline server."""
 
@@ -334,7 +372,17 @@ class VideosManager:
             ):
                 logger.warning("Invalid recording entry in default_recordings.yaml")
                 continue
-            valid_recordings.append({"url": url, "filename": filename})
+            valid_recording: dict = {"url": url, "filename": filename}
+            if "hevc" in recording:
+                hevc_options = _validate_hevc_options(recording["hevc"])
+                if hevc_options is None:
+                    logger.warning(
+                        "Invalid hevc conversion options for '%s' in default_recordings.yaml",
+                        filename,
+                    )
+                    continue
+                valid_recording["hevc"] = hevc_options
+            valid_recordings.append(valid_recording)
         return valid_recordings
 
     @staticmethod
@@ -384,11 +432,17 @@ class VideosManager:
         Raises:
             HevcEncoderUnavailableError: If DLSPS has no HEVC encoder.
         """
-        if not any(
-            recording["filename"] == filename
-            for recording in self.get_default_recordings()
-        ) or not self.default_video_exists(filename):
+        recording = next(
+            (
+                entry
+                for entry in self.get_default_recordings()
+                if entry["filename"] == filename
+            ),
+            None,
+        )
+        if recording is None or not self.default_video_exists(filename):
             return None
+        hevc_options = recording.get("hevc")
 
         output_filename = self.default_hevc_filename(filename)
         output_path = os.path.join(AUTO_VIDEO_DIR, output_filename)
@@ -414,7 +468,7 @@ class VideosManager:
         temp_path = f"{output_path}.partial"
         try:
             source_path = os.path.join(AUTO_VIDEO_DIR, filename)
-            if not self._convert_to_hevc(source_path, temp_path, encoder):
+            if not self._convert_to_hevc(source_path, temp_path, encoder, hevc_options):
                 return None
             if not os.path.isfile(temp_path) or os.path.getsize(temp_path) == 0:
                 logger.error("HEVC conversion produced no output for '%s'", filename)
@@ -999,13 +1053,73 @@ class VideosManager:
         )
 
     @staticmethod
-    def _convert_to_hevc(source_path: str, output_path: str, encoder: str) -> bool:
-        """Transcode video to HEVC on DLSPS with the given encoder sub-pipeline."""
+    def _hevc_options_pipeline(encoder: str, options: Dict[str, int]) -> str:
+        """Build the conversion part between decoder and ``h265parse``.
+
+        Converts frame rate and size on the GPU (``videorate``, ``vapostproc``)
+        and encodes with the VA encoder using the given settings. Options that are
+        not set are left to the encoder defaults.
+
+        Raises:
+            ValueError: If the encoder is not a VA encoder (the encoder
+                properties used here are specific to ``vah265enc``).
+        """
+        element = encoder.rsplit("!", 1)[-1].strip()
+        if not element.startswith("va"):
+            raise ValueError(
+                f"HEVC conversion options need a VA encoder, got '{element}'"
+            )
+
+        stages = ["videorate"] if "framerate" in options else []
+        if "framerate" in options:
+            stages.append(f"video/x-raw,framerate={options['framerate']}/1")
+        stages.append("vapostproc")
+
+        caps = ["video/x-raw(memory:VAMemory)", "pixel-aspect-ratio=1/1"]
+        if "width" in options:
+            caps += [f"width={options['width']}", f"height={options['height']}"]
+        if "framerate" in options:
+            caps.append(f"framerate={options['framerate']}/1")
+        stages.append(f'capsfilter caps="{",".join(caps)}"')
+
+        encoder_properties = [
+            f"{prop}={options[key]}"
+            for key, prop in (
+                ("bitrate", "bitrate"),
+                ("b_frames", "b-frames"),
+                ("key_int_max", "key-int-max"),
+            )
+            if key in options
+        ]
+        stages.append(" ".join([element, *encoder_properties]))
+        return " ! ".join(stages)
+
+    @staticmethod
+    def _convert_to_hevc(
+        source_path: str,
+        output_path: str,
+        encoder: str,
+        options: Optional[Dict[str, int]] = None,
+    ) -> bool:
+        """Transcode video to HEVC on DLSPS with the given encoder sub-pipeline.
+
+        Without ``options`` the encoder defaults are used. With ``options`` (see
+        ``HEVC_CONVERSION_OPTIONS``) frame rate, size, bitrate, B-frames and
+        key-frame interval are set explicitly.
+        """
         source = VideosManager._gst_location(source_path)
         output = VideosManager._gst_location(output_path)
+        if options:
+            try:
+                conversion = VideosManager._hevc_options_pipeline(encoder, options)
+            except ValueError as exc:
+                logger.error("Cannot convert '%s' to HEVC: %s", source_path, exc)
+                return False
+        else:
+            conversion = f"videoconvert ! {encoder}"
         pipeline_command = (
             f"filesrc location={source} ! decodebin3 caps=video/x-raw ! "
-            f"videoconvert ! {encoder} ! h265parse ! "
+            f"{conversion} ! h265parse ! "
             f"mp4mux ! filesink location={output}"
         )
         try:

@@ -488,6 +488,7 @@ class PipelineManager:
             if pipeline_type_str not in (
                 InternalPipelineType.VISION.value,
                 InternalPipelineType.TIME_SERIES.value,
+                InternalPipelineType.VISION_WL.value,
             ):
                 self.logger.warning(
                     "Skipping unknown pipeline type in: %s", config_path
