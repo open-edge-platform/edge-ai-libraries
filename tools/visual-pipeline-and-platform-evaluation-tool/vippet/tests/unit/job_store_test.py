@@ -13,12 +13,15 @@ from unittest.mock import patch
 from sqlalchemy import select
 
 import database
+from internal_types import InternalAudioJobState
 from job_store import (
     INTERRUPTED_DETAIL,
     JOB_FLUSH_INTERVAL_S,
     JobPersistence,
     JobStore,
     JobType,
+    decode_stored,
+    decode_stored_page,
     merge_page,
     merge_page_async,
     reconcile_interrupted_jobs,
@@ -60,6 +63,34 @@ class _StoreTestCase(unittest.TestCase):
             end_time,
             _payload(job_id, state, start_time),
         )
+
+
+@dataclass
+class _Decodable:
+    id: str
+    state: InternalAudioJobState
+
+
+class TestDecodeStored(unittest.TestCase):
+    def test_page_skips_and_logs_undecodable_rows(self) -> None:
+        payloads = [
+            {"id": "good", "state": "COMPLETED"},
+            {"id": "removed-enum-value", "state": "GONE"},
+            {"id": "missing-field"},
+        ]
+
+        with self.assertLogs("job_store", level="ERROR") as logs:
+            jobs = decode_stored_page(_Decodable, payloads)
+
+        self.assertEqual([job.id for job in jobs], ["good"])
+        self.assertIn("removed-enum-value", logs.output[0])
+        self.assertIn("missing-field", logs.output[1])
+
+    def test_single_undecodable_row_is_none(self) -> None:
+        with self.assertLogs("job_store", level="ERROR"):
+            job = decode_stored(_Decodable, {"id": "bad", "state": "GONE"})
+
+        self.assertIsNone(job)
 
 
 class TestJobStoreSaveAndGet(_StoreTestCase):

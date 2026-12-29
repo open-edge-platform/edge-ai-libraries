@@ -35,8 +35,14 @@ from internal_types import (
     InternalAudioPipelineRecordingInput,
     InternalAudioPipelineSTTInput,
 )
-from job_codec import decode
-from job_store import JobPersistence, JobStore, JobType, merge_page_async
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    decode_stored_page,
+    merge_page_async,
+)
 from managers.audio_pipeline_manager import AudioPipelineManager
 
 logger = logging.getLogger("audio_pipeline_jobs")
@@ -526,15 +532,18 @@ class AudioPipelineJobManager:
     async def _prune_artifacts(self) -> None:
         """Delete the artifacts of all but the newest finished jobs that have one.
 
-        The job records are kept. Failures are logged and retried by the next
-        pruning.
+        The job records are kept. A failed file deletion is logged and the path is
+        cleared anyway, so it is not retried. Any other failure is logged and ends
+        this pruning; jobs that still hold a path are handled by the next one.
         """
         try:
             payloads = await self._job_store.finished_with_payload_value_async(
                 JobType.AUDIO, "artifact_path", offset=self._max_terminal_jobs
             )
             for payload in payloads:
-                job = decode(InternalAudioPipelineJob, payload)
+                job = decode_stored(InternalAudioPipelineJob, payload)
+                if job is None:
+                    continue
                 if job.artifact_path is not None:
                     await self._delete_artifacts([job.artifact_path])
                 job.artifact_path = None
@@ -641,7 +650,7 @@ class AudioPipelineJobManager:
         payload = await self._job_store.get_async(JobType.AUDIO, job_id)
         if payload is None:
             return None
-        return decode(InternalAudioPipelineJob, payload)
+        return decode_stored(InternalAudioPipelineJob, payload)
 
     async def cancel_job(self, job_id: str) -> InternalAudioPipelineJob:
         """Stop an active job and return its completed snapshot without a result.
@@ -726,7 +735,7 @@ class AudioPipelineJobManager:
                 state=None if status is None else status.value,
                 exclude_ids=in_memory_ids,
             )
-            return [decode(InternalAudioPipelineJob, p) for p in payloads], total
+            return decode_stored_page(InternalAudioPipelineJob, payloads), total
 
         return await merge_page_async(matching, stored_page, limit=limit, offset=offset)
 

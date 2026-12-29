@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import database
-from job_codec import encode
+from job_codec import decode, encode
 from orm_models import (
     BenchmarkSuiteRun,
     BenchmarkTestCaseRun,
@@ -68,6 +68,39 @@ class JobRecord(NamedTuple):
 def state_columns(payload: dict) -> tuple[str, int | None, int | None]:
     """Read the ``state``, ``start_time`` and ``end_time`` columns from a payload."""
     return payload["state"], payload["start_time"], payload["end_time"]
+
+
+def decode_stored[T](cls: type[T], payload: dict) -> T | None:
+    """
+    Decode a stored job payload.
+
+    Args:
+        cls: Job status class.
+        payload: Stored job data.
+
+    Returns:
+        T | None: The job, or None if the row does not fit ``cls`` (e.g. it holds
+        an enum value this version no longer has); the error is logged with the
+        job id.
+    """
+    try:
+        return decode(cls, payload)
+    except Exception:
+        logger.exception("Cannot decode stored job %s", payload.get("id"))
+        return None
+
+
+def decode_stored_page[T](cls: type[T], payloads: list[dict]) -> list[T]:
+    """
+    Decode a page of stored job payloads, leaving out the undecodable ones.
+
+    One bad row thereby does not break a whole list. The total counted by the
+    database still includes the skipped rows, so it can exceed the number of jobs
+    that can be listed, and a page can be shorter than its limit.
+    """
+    return [
+        job for payload in payloads if (job := decode_stored(cls, payload)) is not None
+    ]
 
 
 class JobStore:

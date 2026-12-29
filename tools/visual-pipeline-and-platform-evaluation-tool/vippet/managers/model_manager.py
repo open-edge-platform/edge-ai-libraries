@@ -59,8 +59,14 @@ from internal_types import (
     InternalModelVariant,
     InternalSupportedModel,
 )
-from job_codec import decode
-from job_store import JobPersistence, JobStore, JobType, merge_page
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    decode_stored_page,
+    merge_page,
+)
 from managers.pipeline_manager import PipelineManager
 from models import GENAI_SENTINEL_FILE, MODELS_PATH, SupportedModelsManager
 
@@ -580,7 +586,7 @@ class ModelManager:
                 state=None if state is None else state.value,
                 exclude_ids=in_memory_ids,
             )
-            return [decode(InternalModelDownloadJobStatus, p) for p in payloads], total
+            return decode_stored_page(InternalModelDownloadJobStatus, payloads), total
 
         return merge_page(matching, stored_page, limit=limit, offset=offset)
 
@@ -592,7 +598,7 @@ class ModelManager:
         payload = self._job_store.get(JobType.MODEL_DOWNLOAD, job_id)
         if payload is None:
             return None
-        return decode(InternalModelDownloadJobStatus, payload)
+        return decode_stored(InternalModelDownloadJobStatus, payload)
 
     def get_job_summary(self, job_id: str) -> InternalModelDownloadJobSummary | None:
         job = self.get_job(job_id)

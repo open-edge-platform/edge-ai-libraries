@@ -24,8 +24,14 @@ from internal_types import (
     InternalPipelinePerformanceSpec,
     InternalTestJobState,
 )
-from job_codec import decode
-from job_store import JobPersistence, JobStore, JobType, merge_page
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    decode_stored_page,
+    merge_page,
+)
 from managers import benchmark_metrics as metrics
 from managers import benchmark_scoring as scoring
 from managers.pipeline_manager import PipelineManager
@@ -189,13 +195,13 @@ class BenchmarkManager:
             job.state = InternalTestJobState.FAILED
             job.end_time = int(time.time() * 1000)
             job.details = [reason]
+        self._persist_finished_job(job.id)
         try:
             self._run_db(self._update_suite_run_status(suite_run_id, "failed"))
-            self._persistence.save(job)
         except Exception:
-            logger.exception("Failed to store unstarted benchmark job %s", job.id)
-        with self._jobs_lock:
-            self.jobs.pop(job.id, None)
+            logger.exception(
+                "Failed to mark suite run of benchmark job %s failed", job.id
+            )
 
     def _save_progress(self, job_id: str) -> None:
         with self._jobs_lock:
@@ -956,7 +962,7 @@ class BenchmarkManager:
                 state=None if state is None else state.value,
                 exclude_ids=in_memory_ids,
             )
-            return [decode(InternalBenchmarkJobStatus, p) for p in payloads], total
+            return decode_stored_page(InternalBenchmarkJobStatus, payloads), total
 
         return merge_page(matching, stored_page, limit=limit, offset=offset)
 
@@ -968,7 +974,7 @@ class BenchmarkManager:
         payload = self._job_store.get(JobType.BENCHMARK, job_id)
         if payload is None:
             return None
-        return decode(InternalBenchmarkJobStatus, payload)
+        return decode_stored(InternalBenchmarkJobStatus, payload)
 
     def get_job_summary(self, job_id: str) -> InternalBenchmarkJobSummary | None:
         job = self.get_job_status(job_id)
@@ -988,6 +994,10 @@ class BenchmarkManager:
         with self._jobs_lock:
             if job.state != InternalTestJobState.RUNNING:
                 return False, f"Job {job_id} is not running (state: {job.state})"
+            # A stored job can read as running if its final save failed earlier;
+            # nothing would ever consume a cancel request for it.
+            if job_id not in self.jobs:
+                return False, f"Job {job_id} is not running"
 
             self._cancel_requested.add(job_id)
             active_performance_job_id = job.current_performance_job_id

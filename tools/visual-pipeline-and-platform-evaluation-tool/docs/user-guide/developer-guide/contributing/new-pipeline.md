@@ -132,7 +132,9 @@ so the UI can display it on the Pipelines page.
 
 Add or extend a unit test in
 `vippet/tests/unit/predefined_pipelines_test.py`, at minimum make sure the new
-YAML is parsed successfully by `parse_predefined_pipelines()`. Then run:
+YAML is parsed successfully by `parse_predefined_pipelines()`. The same file
+pins the ids of the built-in pipelines and their variants, so adding a YAML
+requires adding its id to `_EXPECTED_IDS` there. Then run:
 
 ```bash
 make test

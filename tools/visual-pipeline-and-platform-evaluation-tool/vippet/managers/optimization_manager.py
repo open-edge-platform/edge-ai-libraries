@@ -15,8 +15,14 @@ from internal_types import (
     InternalPipelineRequestOptimize,
     InternalVariant,
 )
-from job_codec import decode
-from job_store import JobPersistence, JobStore, JobType, merge_page
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    decode_stored_page,
+    merge_page,
+)
 from managers.execution_coordinator import (
     ExecutionCoordinator,
     ExecutionLease,
@@ -425,7 +431,7 @@ class OptimizationManager:
                 state=None if state is None else state.value,
                 exclude_ids=in_memory_ids,
             )
-            return [decode(InternalOptimizationJobStatus, p) for p in payloads], total
+            return decode_stored_page(InternalOptimizationJobStatus, payloads), total
 
         return merge_page(matching, stored_page, limit=limit, offset=offset)
 
@@ -442,7 +448,9 @@ class OptimizationManager:
             payload = self._job_store.get(JobType.OPTIMIZATION, job_id)
             if payload is None:
                 return None
-            job = decode(InternalOptimizationJobStatus, payload)
+            job = decode_stored(InternalOptimizationJobStatus, payload)
+            if job is None:
+                return None
         self.logger.debug(f"Pipeline optimization job status for {job_id}: {job}")
         return job
 

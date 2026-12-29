@@ -749,7 +749,7 @@ class PipelineCreationResponse(BaseModel):
     ### Example
     ```json
     {
-      "id": "pipeline-a3f5d9e1"
+      "id": "user-vehicle-detection"
     }
     ```
     """

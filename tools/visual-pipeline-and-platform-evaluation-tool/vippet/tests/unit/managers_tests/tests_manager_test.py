@@ -2530,6 +2530,50 @@ class TestJobPersistence(_TempDbTestCase):
         stored = _stored_job(manager, "never-started")
         self.assertEqual(stored.state, InternalTestJobState.FAILED)
 
+    def test_unstarted_job_kept_in_memory_when_failed_save_fails(self):
+        manager = TestsManager()
+        save = manager._job_store.save
+
+        def fail_terminal_save(job_type, job_id, state, *args):
+            if state != "RUNNING":
+                raise OSError("disk full")
+            save(job_type, job_id, state, *args)
+
+        with (
+            patch.object(manager._job_store, "save", side_effect=fail_terminal_save),
+            patch("managers.tests_manager.threading.Thread") as thread_cls,
+            self.assertLogs("TestsManager", level="ERROR"),
+            self.assertRaises(RuntimeError),
+        ):
+            thread_cls.return_value.start.side_effect = RuntimeError("no threads")
+            manager.test_performance(
+                create_internal_performance_test_spec(), job_id="never-started"
+            )
+
+        job = manager.get_job_status("never-started")
+        assert job is not None
+        self.assertEqual(job.state, InternalTestJobState.FAILED)
+        self.assertIn("never-started", manager.jobs)
+
+    def test_undecodable_stored_job_is_skipped(self):
+        self._store_finished("good", 1)
+        JobStore().save(
+            JobType.PERFORMANCE,
+            "bad",
+            "COMPLETED",
+            2,
+            3,
+            {"id": "bad", "state": "REMOVED", "start_time": 2, "request": {}},
+        )
+        manager = TestsManager()
+
+        with self.assertLogs("job_store", level="ERROR"):
+            jobs = manager.get_job_statuses_by_type(InternalPerformanceJobStatus)
+            job = manager.get_job_status("bad")
+
+        self.assertEqual([j.id for j in jobs], ["good"])
+        self.assertIsNone(job)
+
     def test_metrics_json_text_persisted(self):
         manager = TestsManager()
 

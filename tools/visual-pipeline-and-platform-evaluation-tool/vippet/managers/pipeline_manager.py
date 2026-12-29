@@ -8,7 +8,6 @@ from collections.abc import Coroutine
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional, List, TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,8 +43,6 @@ from videos import OUTPUT_VIDEO_DIR
 from managers.metadata_manager import METADATA_DIR
 
 logger = logging.getLogger("pipeline_manager")
-
-_T = TypeVar("_T")
 
 
 def _session() -> AsyncSession:
@@ -183,7 +180,7 @@ class PipelineManager:
     * Track creation and modification timestamps for pipelines and variants
     """
 
-    _instance: Optional["PipelineManager"] = None
+    _instance: "PipelineManager | None" = None
     _lock = threading.Lock()
 
     def __new__(cls) -> "PipelineManager":
@@ -205,7 +202,7 @@ class PipelineManager:
         self._pipelines_lock = threading.Lock()
 
     @staticmethod
-    def _run_db(coro: Coroutine[object, object, _T]) -> _T:
+    def _run_db[T](coro: Coroutine[object, object, T]) -> T:
         return asyncio.run(coro)
 
     @staticmethod
@@ -443,9 +440,9 @@ class PipelineManager:
     def update_pipeline(
         self,
         pipeline_id: str,
-        name: Optional[str] = None,
-        description: Optional[str] = None,
-        tags: Optional[List[str]] = None,
+        name: str | None = None,
+        description: str | None = None,
+        tags: list[str] | None = None,
     ) -> InternalPipeline:
         """Update selected fields of an existing pipeline.
 
@@ -924,9 +921,9 @@ class PipelineManager:
         self,
         pipeline_id: str,
         variant_id: str,
-        name: Optional[str] = None,
-        pipeline_graph: Optional[Graph] = None,
-        pipeline_graph_simple: Optional[Graph] = None,
+        name: str | None = None,
+        pipeline_graph: Graph | None = None,
+        pipeline_graph_simple: Graph | None = None,
     ) -> InternalVariant:
         """
         Update an existing variant.

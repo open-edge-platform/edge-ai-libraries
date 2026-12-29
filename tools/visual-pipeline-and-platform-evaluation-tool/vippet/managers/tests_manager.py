@@ -28,8 +28,13 @@ from internal_types import (
 from dlsps2_runner import Dlsps2PipelineRunner, dlsps2_latency_configured
 from pipeline_runner import LatencyTracerSample, PipelineEvent
 from benchmark import Benchmark
-from job_codec import decode
-from job_store import JobPersistence, JobStore, JobType, merge_page
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    merge_page,
+)
 from managers.execution_coordinator import (
     ExecutionCoordinator,
     ExecutionLease,
@@ -394,8 +399,8 @@ class TestsManager:
         return None
 
     @staticmethod
-    def _decode_job(status_class: type[_T], payload: dict[str, Any]) -> _T:
-        return decode(
+    def _decode_job(status_class: type[_T], payload: dict[str, Any]) -> _T | None:
+        return decode_stored(
             status_class,
             {k: v for k, v in payload.items() if k != METRICS_PAYLOAD_KEY},
         )
@@ -591,6 +596,7 @@ class TestsManager:
         if stored:
             self._update_job_failed(job_id, reason)
             self._persist_finished_job(job_id)
+            return
         with self._jobs_lock:
             self.jobs.pop(job_id, None)
 
@@ -1291,7 +1297,8 @@ class TestsManager:
                 state=None if state is None else state.value,
                 exclude_ids=in_memory_ids,
             )
-            return [self._decode_job(job_type, p) for p in payloads], total
+            decoded = (self._decode_job(job_type, p) for p in payloads)
+            return [job for job in decoded if job is not None], total
 
         return merge_page(matching, stored_page, limit=limit, offset=offset)
 

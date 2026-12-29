@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for the pipeline and job tables in ``orm_models``."""
 

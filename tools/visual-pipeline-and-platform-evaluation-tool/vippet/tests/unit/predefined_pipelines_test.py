@@ -141,6 +141,42 @@ class ParsedPipelineStructureTest(unittest.TestCase):
 
         self.assertEqual([p.name for p in pipelines], ["object-detection"])
 
+    def test_later_file_with_colliding_pipeline_slug_is_skipped(self) -> None:
+        duplicate = {
+            **_MOCK_CONFIGS["config_1.yaml"],
+            "name": "Object Detection",
+        }
+
+        with self.assertLogs("predefined_pipelines", level="ERROR") as logs:
+            pipelines = _parse_configs(
+                {
+                    "config_0.yaml": _MOCK_CONFIGS["config_0.yaml"],
+                    "config_1.yaml": duplicate,
+                }
+            )
+
+        self.assertEqual([p.id for p in pipelines], ["object-detection"])
+        self.assertEqual(pipelines[0].name, "object-detection")
+        self.assertIn("config_0.yaml", logs.output[0])
+        self.assertIn("config_1.yaml", logs.output[0])
+
+    def test_later_variant_with_duplicate_id_is_skipped(self) -> None:
+        config = {
+            **_MOCK_CONFIGS["config_0.yaml"],
+            "variants": [
+                {"name": name, "pipeline_description": _PIPELINE}
+                for name in ("CPU", "cpu", "GPU")
+            ],
+        }
+
+        with self.assertLogs("predefined_pipelines", level="ERROR"):
+            (pipeline,) = _parse_configs({"config_0.yaml": config})
+
+        self.assertEqual(
+            [(v.id, v.name) for v in pipeline.variants],
+            [("cpu", "CPU"), ("gpu", "GPU")],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

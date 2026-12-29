@@ -447,7 +447,8 @@ curl --noproxy '*' -sS -o speech.wav \
 ```
 
 A completed TTS WAV stays retrievable through this endpoint after a backend
-restart.
+restart unless it has been pruned (only the newest 500 finished jobs keep their
+audio files) or cleaned up.
 
 Backend service locations are configured with `AUDIO_ANALYZER_URL` (default
 `http://audio-analyzer:8010`) and `TEXT_TO_SPEECH_URL` (default

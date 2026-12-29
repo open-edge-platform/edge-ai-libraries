@@ -31,6 +31,11 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
     run them; filtering by hardware is left to the reader. Audio, unknown and
     unreadable definitions are skipped.
 
+    Ids are the plain slugs of the names, so they are the same at every start.
+    A file whose pipeline slug is already taken, and a variant whose slug repeats
+    within its file, are logged and skipped: a generated suffix would differ on
+    each start and seeding would insert another copy every time.
+
     Returns:
         list[InternalPipeline]: Pipelines with advanced and simple graphs.
 
@@ -40,6 +45,7 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
     """
     pipelines_base_path = PipelineLoader.get_pipelines_directory()
     predefined_pipelines: list[InternalPipeline] = []
+    config_path_by_id: dict[str, object] = {}
 
     for config_path in PipelineLoader.list():
         try:
@@ -65,6 +71,17 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
         if not pipeline_name:
             raise ValueError(f"Pipeline name cannot be empty in config: {config_path}")
 
+        pipeline_id = generate_unique_id(pipeline_name, [])
+        if pipeline_id in config_path_by_id:
+            logger.error(
+                "Skipping %s: pipeline id '%s' is already used by %s",
+                config_path,
+                pipeline_id,
+                config_path_by_id[pipeline_id],
+            )
+            continue
+        config_path_by_id[pipeline_id] = config_path
+
         pipeline_description = config.get("definition", "")
 
         current_time = get_current_timestamp()
@@ -72,7 +89,7 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
         variants_config = config.get("variants", [])
         variants_list = []
 
-        existing_variant_ids: list[str] = []
+        variant_ids: set[str] = set()
 
         for variant_config in variants_config:
             variant_name = variant_config.get("name", "").strip()
@@ -80,6 +97,17 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
                 raise ValueError(
                     f"Variant name cannot be empty in pipeline '{pipeline_name}'"
                 )
+
+            variant_id = generate_unique_id(variant_name, [])
+            if variant_id in variant_ids:
+                logger.error(
+                    "Skipping variant '%s' in %s: variant id '%s' is already used",
+                    variant_name,
+                    config_path,
+                    variant_id,
+                )
+                continue
+            variant_ids.add(variant_id)
 
             variant_pipeline_desc = variant_config.get(
                 "pipeline_description", ""
@@ -93,9 +121,6 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
             variant_graph.set_cpu_pinning(variant_config.get("cpu_pinning", []))
 
             variant_simple_graph = variant_graph.to_simple_view()
-
-            variant_id = generate_unique_id(variant_name, existing_variant_ids)
-            existing_variant_ids.append(variant_id)
 
             variants_list.append(
                 InternalVariant(
@@ -117,10 +142,6 @@ def parse_predefined_pipelines() -> list[InternalPipeline]:
         thumbnail_base64 = load_thumbnail_as_base64(
             thumbnail_path, pipeline_name, base_path=pipelines_base_path
         )
-
-        existing_pipeline_ids = [p.id for p in predefined_pipelines]
-
-        pipeline_id = generate_unique_id(pipeline_name, existing_pipeline_ids)
 
         predefined_pipelines.append(
             InternalPipeline(

@@ -11,8 +11,14 @@ from internal_types import (
     InternalValidationJobSummary,
 )
 from dlsps2_runner import Dlsps2PipelineRunner
-from job_codec import decode
-from job_store import JobPersistence, JobStore, JobType, merge_page
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    decode_stored_page,
+    merge_page,
+)
 from managers.execution_coordinator import (
     ExecutionCoordinator,
     ExecutionLease,
@@ -367,7 +373,7 @@ class ValidationManager:
                 state=None if state is None else state.value,
                 exclude_ids=in_memory_ids,
             )
-            jobs = (decode(InternalValidationJob, p) for p in payloads)
+            jobs = decode_stored_page(InternalValidationJob, payloads)
             return [self._build_job_status(job) for job in jobs], total
 
         return merge_page(matching, stored_page, limit=limit, offset=offset)
@@ -376,7 +382,7 @@ class ValidationManager:
         payload = self._job_store.get(JobType.VALIDATION, job_id)
         if payload is None:
             return None
-        return decode(InternalValidationJob, payload)
+        return decode_stored(InternalValidationJob, payload)
 
     def get_job_status(self, job_id: str) -> InternalValidationJobStatus | None:
         """

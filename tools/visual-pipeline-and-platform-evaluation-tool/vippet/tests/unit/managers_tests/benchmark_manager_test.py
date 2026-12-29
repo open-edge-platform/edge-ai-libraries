@@ -251,6 +251,58 @@ class TestBenchmarkJobPersistence(unittest.TestCase):
         assert job is not None
         self.assertEqual(job.state, InternalTestJobState.COMPLETED)
 
+    def test_unstarted_job_kept_in_memory_when_failed_save_fails(self):
+        real_save = JobStore.save
+
+        def save(store, job_type, job_id, state, *args):
+            if state != "RUNNING":
+                raise OSError("disk full")
+            real_save(store, job_type, job_id, state, *args)
+
+        with (
+            patch.object(JobStore, "save", save),
+            patch(
+                f"{_MODULE}.threading.Thread", side_effect=RuntimeError("no threads")
+            ),
+            self.assertLogs("benchmark_manager", level="ERROR"),
+            self.assertRaises(RuntimeError),
+        ):
+            BenchmarkManager().start_suite(SUITE_SLUG)
+
+        (job_id,) = BenchmarkManager().jobs
+        job = BenchmarkManager().get_job_status(job_id)
+        assert job is not None
+        self.assertEqual(job.state, InternalTestJobState.FAILED)
+        self.assertEqual(job.details, ["no threads"])
+
+    def test_unstarted_job_stored_when_suite_run_update_fails(self):
+        with (
+            patch(
+                f"{_MODULE}.threading.Thread", side_effect=RuntimeError("no threads")
+            ),
+            patch.object(
+                BenchmarkManager,
+                "_update_suite_run_status",
+                side_effect=OSError("disk full"),
+            ),
+            self.assertLogs("benchmark_manager", level="ERROR"),
+            self.assertRaises(RuntimeError),
+        ):
+            BenchmarkManager().start_suite(SUITE_SLUG)
+
+        self.assertEqual(BenchmarkManager().jobs, {})
+        (job,) = BenchmarkManager().get_job_statuses()
+        self.assertEqual(job.state, InternalTestJobState.FAILED)
+
+    def test_stop_of_job_not_in_memory_leaves_no_cancel_request(self):
+        _store(JobType.BENCHMARK, _job("phantom", 1, InternalTestJobState.RUNNING))
+        manager = BenchmarkManager()
+
+        success, _ = manager.stop_job("phantom")
+
+        self.assertFalse(success)
+        self.assertEqual(manager._cancel_requested, set())
+
     def test_page_running_first(self):
         _store(JobType.BENCHMARK, _job("old", 1))
         _store(JobType.BENCHMARK, _job("new", 3, InternalTestJobState.FAILED))
