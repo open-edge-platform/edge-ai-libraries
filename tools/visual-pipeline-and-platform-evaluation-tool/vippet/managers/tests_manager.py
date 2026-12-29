@@ -4,7 +4,7 @@ import os
 import threading
 import time
 import uuid
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 import httpx
 from graph import Graph
 
@@ -28,6 +28,8 @@ from internal_types import (
 from dlsps2_runner import Dlsps2PipelineRunner, dlsps2_latency_configured
 from pipeline_runner import LatencyTracerSample, PipelineEvent
 from benchmark import Benchmark
+from job_codec import decode, encode
+from job_store import JobStore, JobType, merge_page
 from managers.execution_coordinator import (
     ExecutionCoordinator,
     ExecutionLease,
@@ -85,6 +87,8 @@ MAX_PIPELINE_EVENTS_PER_JOB = 200
 MAX_PIPELINE_EVENT_TEXT_CHARS = 4096
 MAX_PIPELINE_EVENT_PROMPT_CHARS = 1024
 PIPELINE_EVENT_TRUNCATION_SUFFIX = "... [truncated]"
+# Key of the stored job payload holding the metrics collected during the run.
+METRICS_PAYLOAD_KEY = "metrics_json_text"
 
 
 def _truncate_event_field(value: str | None, max_chars: int) -> str | None:
@@ -235,6 +239,13 @@ def _map_latency_tracer_samples(
 
 _T = TypeVar("_T", InternalPerformanceJobStatus, InternalDensityJobStatus)
 
+_JOB_TYPES: dict[
+    type[InternalPerformanceJobStatus] | type[InternalDensityJobStatus], JobType
+] = {
+    InternalPerformanceJobStatus: JobType.PERFORMANCE,
+    InternalDensityJobStatus: JobType.DENSITY,
+}
+
 
 class TestsManager:
     """
@@ -247,7 +258,11 @@ class TestsManager:
 
     * create and track :class:`InternalPerformanceJobStatus` and :class:`InternalDensityJobStatus` instances,
     * run tests asynchronously in background threads,
+    * persist jobs, keeping only unfinished ones in memory,
     * expose job status and summaries in a thread-safe manner.
+
+    The methods that read or write jobs access the database with
+    ``asyncio.run``, so they must not be called from a running event loop.
 
     This manager works exclusively with internal types. Conversion to API
     types happens in the route layer.
@@ -270,7 +285,7 @@ class TestsManager:
             return
         self._initialized = True
 
-        # All known jobs keyed by job id
+        # Unfinished jobs (and finished ones that could not be stored) by job id
         self.jobs: dict[
             str, InternalPerformanceJobStatus | InternalDensityJobStatus
         ] = {}
@@ -286,6 +301,7 @@ class TestsManager:
         self.logger = logging.getLogger("TestsManager")
         # Pipeline manager instance
         self.pipeline_manager = PipelineManager()
+        self._job_store = JobStore()
 
     def _start_metrics_stream_collection(self, job_id: str) -> None:
         if not METRICS_MANAGER_URL:
@@ -332,9 +348,72 @@ class TestsManager:
 
         if metrics_json_text is not None:
             return metrics_json_text
-        if collector is None:
-            return None
-        return self._serialize_metrics_events(collector.snapshot())
+        if collector is not None:
+            return self._serialize_metrics_events(collector.snapshot())
+
+        with self._jobs_lock:
+            if job_id in self.jobs:
+                return None
+        stored = self._load_payload(job_id)
+        return None if stored is None else stored[1].get(METRICS_PAYLOAD_KEY)
+
+    def _encode_job(
+        self, job: InternalPerformanceJobStatus | InternalDensityJobStatus
+    ) -> dict[str, Any]:
+        """Build the stored payload of a job. The caller must hold ``_jobs_lock``."""
+        payload = cast(dict[str, Any], encode(job))
+        metrics_json_text = self._metrics_json_text.get(job.id)
+        if metrics_json_text is not None:
+            payload[METRICS_PAYLOAD_KEY] = metrics_json_text
+        return payload
+
+    def _save_job(
+        self, job: InternalPerformanceJobStatus | InternalDensityJobStatus
+    ) -> None:
+        with self._jobs_lock:
+            payload = self._encode_job(job)
+        self._job_store.save(
+            _JOB_TYPES[type(job)],
+            job.id,
+            payload["state"],
+            payload["start_time"],
+            payload["end_time"],
+            payload,
+        )
+
+    def _persist_finished_job(self, job_id: str) -> None:
+        """Store a finished job and drop it from memory.
+
+        A job that cannot be stored stays in memory, so it can still be read.
+        """
+        with self._jobs_lock:
+            job = self.jobs.get(job_id)
+        if job is None:
+            return
+
+        try:
+            self._save_job(job)
+        except Exception:
+            self.logger.exception("Failed to store finished job %s", job_id)
+            return
+
+        with self._jobs_lock:
+            self.jobs.pop(job_id, None)
+            self._metrics_json_text.pop(job_id, None)
+
+    def _load_payload(self, job_id: str) -> tuple[type, dict[str, Any]] | None:
+        for status_class, job_type in _JOB_TYPES.items():
+            payload = self._job_store.get(job_type, job_id)
+            if payload is not None:
+                return status_class, payload
+        return None
+
+    @staticmethod
+    def _decode_job(status_class: type[_T], payload: dict[str, Any]) -> _T:
+        return decode(
+            status_class,
+            {k: v for k, v in payload.items() if k != METRICS_PAYLOAD_KEY},
+        )
 
     @staticmethod
     def _generate_job_id() -> str:
@@ -371,6 +450,7 @@ class TestsManager:
             groups=[PIPELINE_EXECUTION_GROUP],
         )
 
+        stored = False
         try:
             # Create job record with original request dict from internal spec
             job = InternalPerformanceJobStatus(
@@ -382,6 +462,8 @@ class TestsManager:
 
             with self._jobs_lock:
                 self.jobs[job_id] = job
+            self._save_job(job)
+            stored = True
 
             # Start execution in background thread
             if collect_metrics:
@@ -395,9 +477,8 @@ class TestsManager:
                 daemon=True,
             )
             thread.start()
-        except Exception:
-            with self._jobs_lock:
-                self.jobs.pop(job_id, None)
+        except Exception as e:
+            self._discard_unstarted_job(job_id, str(e), stored)
             ExecutionCoordinator().release(execution_lease)
             raise
 
@@ -418,6 +499,8 @@ class TestsManager:
         multiple performance tests sequentially and consume each finished
         test result (for example: total_fps, metrics, job_id) before
         starting the next one.
+
+        The job is stored like the ones started by :meth:`test_performance`.
 
         Cancellation is still supported: the running job is registered in
         ``self.jobs`` / ``self.runners`` and can be cancelled by calling
@@ -448,6 +531,12 @@ class TestsManager:
 
         with self._jobs_lock:
             self.jobs[job_id] = job
+        try:
+            self._save_job(job)
+        except Exception:
+            with self._jobs_lock:
+                self.jobs.pop(job_id, None)
+            raise
 
         self.logger.info(f"Performance test started synchronously for job {job_id}")
 
@@ -482,6 +571,7 @@ class TestsManager:
             groups=[PIPELINE_EXECUTION_GROUP],
         )
 
+        stored = False
         try:
             # Create job record with original request dict from internal spec
             job = InternalDensityJobStatus(
@@ -493,6 +583,8 @@ class TestsManager:
 
             with self._jobs_lock:
                 self.jobs[job_id] = job
+            self._save_job(job)
+            stored = True
 
             # Start execution in background thread
             thread = threading.Thread(
@@ -501,15 +593,21 @@ class TestsManager:
                 daemon=True,
             )
             thread.start()
-        except Exception:
-            with self._jobs_lock:
-                self.jobs.pop(job_id, None)
+        except Exception as e:
+            self._discard_unstarted_job(job_id, str(e), stored)
             ExecutionCoordinator().release(execution_lease)
             raise
 
         self.logger.info(f"Density test started for job {job_id}")
 
         return job_id
+
+    def _discard_unstarted_job(self, job_id: str, reason: str, stored: bool) -> None:
+        if stored:
+            self._update_job_failed(job_id, reason)
+            self._persist_finished_job(job_id)
+        with self._jobs_lock:
+            self.jobs.pop(job_id, None)
 
     def _validate_execution_config(
         self, execution_config: InternalExecutionConfig, is_density_test: bool = False
@@ -736,7 +834,7 @@ class TestsManager:
                     job_id,
                     "At least one stream must be specified to run the pipeline.",
                 )
-                return self._build_performance_execution_result(job_id)
+                return self._complete_performance_test(job_id, collect_metrics)
 
             # Build pipeline command from specs.
             # `pipeline_cmd` carries the pipeline string plus all
@@ -926,7 +1024,7 @@ class TestsManager:
             # Stop tailing metadata files now that the pipeline has finished
             MetadataManager().stop_tailing(job_id)
 
-            return self._build_performance_execution_result(job_id)
+            return self._complete_performance_test(job_id, collect_metrics)
 
         except Exception as e:
             # Clean up runner on error
@@ -934,12 +1032,20 @@ class TestsManager:
                 self.runners.pop(job_id, None)
             MetadataManager().stop_tailing(job_id)
             self._update_job_failed(job_id, str(e))
-            return self._build_performance_execution_result(job_id)
+            return self._complete_performance_test(job_id, collect_metrics)
         finally:
-            if collect_metrics:
-                self._stop_metrics_stream_collection(job_id)
             if execution_lease is not None:
                 ExecutionCoordinator().release(execution_lease)
+
+    def _complete_performance_test(
+        self, job_id: str, collect_metrics: bool
+    ) -> dict[str, Any]:
+        """Store the finished job and return its execution result."""
+        if collect_metrics:
+            self._stop_metrics_stream_collection(job_id)
+        result = self._build_performance_execution_result(job_id)
+        self._persist_finished_job(job_id)
+        return result
 
     def _record_pipeline_event(self, job_id: str, event: PipelineEvent) -> None:
         """Append a live pipeline event to the job status (bounded).
@@ -969,6 +1075,21 @@ class TestsManager:
             )
             if len(job.events) > MAX_PIPELINE_EVENTS_PER_JOB:
                 del job.events[:-MAX_PIPELINE_EVENTS_PER_JOB]
+            if job.state != InternalTestJobState.RUNNING:
+                return
+            payload = self._encode_job(job)
+
+        try:
+            self._job_store.save_throttled(
+                JobType.PERFORMANCE,
+                job_id,
+                payload["state"],
+                payload["start_time"],
+                payload["end_time"],
+                payload,
+            )
+        except Exception:
+            self.logger.exception("Failed to store progress of job %s", job_id)
 
     def _build_performance_execution_result(self, job_id: str) -> dict[str, Any]:
         """Build final performance execution payload for orchestration callers."""
@@ -1115,6 +1236,7 @@ class TestsManager:
                 self.runners.pop(job_id, None)
             self._update_job_failed(job_id, str(e))
         finally:
+            self._persist_finished_job(job_id)
             if execution_lease is not None:
                 ExecutionCoordinator().release(execution_lease)
 
@@ -1141,18 +1263,59 @@ class TestsManager:
         Return internal job status objects for all jobs of a specific type.
 
         The ``job_type`` parameter should be either :class:`InternalPerformanceJobStatus`
-        or :class:`InternalDensityJobStatus`. Access is protected by a lock to avoid
-        reading partial updates.
+        or :class:`InternalDensityJobStatus`. Unfinished jobs come first, then
+        stored ones, each newest first.
 
         Returns internal types. Conversion to API types happens in the route layer.
         """
+        statuses, _ = self.get_job_statuses_page(job_type)
+        return statuses
+
+    def get_job_statuses_page(
+        self,
+        job_type: type[_T],
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        state: InternalTestJobState | None = None,
+    ) -> tuple[list[_T], int]:
+        """
+        Return one page of jobs of a type and the number of matching jobs.
+
+        Args:
+            job_type: Status class of the jobs.
+            limit: Maximum number of jobs, or None for all.
+            offset: Number of matching jobs to skip.
+            state: Only jobs in this state, or None for any state.
+
+        Returns:
+            tuple[list, int]: Jobs held in memory followed by stored ones, each
+            newest first, and the total number of matching jobs.
+        """
         with self._jobs_lock:
-            statuses: list[_T] = []
-            for job in self.jobs.values():
-                if isinstance(job, job_type):
-                    statuses.append(job)
-            self.logger.debug(f"Current job statuses for type {job_type}: {statuses}")
-            return statuses
+            in_memory = [job for job in self.jobs.values() if isinstance(job, job_type)]
+        matching = sorted(
+            (job for job in in_memory if state is None or job.state == state),
+            key=lambda job: (job.start_time, job.id),
+            reverse=True,
+        )
+        # Every job in memory is excluded, not only the matching ones: its stored
+        # row may be older than the job and still have a different state.
+        in_memory_ids = {job.id for job in in_memory}
+
+        def stored_page(
+            db_limit: int | None, db_offset: int, _: set[str]
+        ) -> tuple[list[_T], int]:
+            payloads, total = self._job_store.page(
+                _JOB_TYPES[job_type],
+                limit=db_limit,
+                offset=db_offset,
+                state=None if state is None else state.value,
+                exclude_ids=in_memory_ids,
+            )
+            return [self._decode_job(job_type, p) for p in payloads], total
+
+        return merge_page(matching, stored_page, limit=limit, offset=offset)
 
     def get_job_status(
         self, job_id: str
@@ -1165,11 +1328,13 @@ class TestsManager:
         Returns internal types. Conversion to API types happens in the route layer.
         """
         with self._jobs_lock:
-            if job_id not in self.jobs:
-                return None
-            job = self.jobs[job_id]
-            self.logger.debug(f"Test job status for {job_id}: {job}")
-            return job
+            job = self.jobs.get(job_id)
+        if job is None:
+            stored = self._load_payload(job_id)
+            if stored is not None:
+                job = self._decode_job(*stored)
+        self.logger.debug(f"Test job status for {job_id}: {job}")
+        return job
 
     def get_job_summary(
         self, job_id: str
@@ -1181,26 +1346,24 @@ class TestsManager:
 
         Returns internal types. Conversion to API types happens in the route layer.
         """
-        with self._jobs_lock:
-            if job_id not in self.jobs:
-                return None
+        job = self.get_job_status(job_id)
+        if job is None:
+            return None
 
-            job = self.jobs[job_id]
+        if isinstance(job, InternalPerformanceJobStatus):
+            job_summary = InternalPerformanceJobSummary(
+                id=job.id,
+                request=job.request,
+            )
+        else:  # InternalDensityJobStatus
+            job_summary = InternalDensityJobSummary(
+                id=job.id,
+                request=job.request,
+            )
 
-            if isinstance(job, InternalPerformanceJobStatus):
-                job_summary = InternalPerformanceJobSummary(
-                    id=job.id,
-                    request=job.request,
-                )
-            else:  # InternalDensityJobStatus
-                job_summary = InternalDensityJobSummary(
-                    id=job.id,
-                    request=job.request,
-                )
+        self.logger.debug(f"Test job summary for {job_id}: {job_summary}")
 
-            self.logger.debug(f"Test job summary for {job_id}: {job_summary}")
-
-            return job_summary
+        return job_summary
 
     def stop_job(self, job_id: str) -> tuple[bool, str]:
         """
@@ -1209,14 +1372,13 @@ class TestsManager:
         Returns a tuple of (success, message) indicating whether the
         cancellation was successful and a human-readable status message.
         """
+        job = self.get_job_status(job_id)
+        if job is None:
+            msg = f"Job {job_id} not found"
+            self.logger.warning(msg)
+            return False, msg
+
         with self._jobs_lock:
-            if job_id not in self.jobs:
-                msg = f"Job {job_id} not found"
-                self.logger.warning(msg)
-                return False, msg
-
-            job = self.jobs[job_id]
-
             if job.state != InternalTestJobState.RUNNING:
                 msg = f"Job {job_id} is not running (state: {job.state})"
                 self.logger.warning(msg)

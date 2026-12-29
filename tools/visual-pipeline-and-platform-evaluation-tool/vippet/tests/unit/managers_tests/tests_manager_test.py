@@ -1,10 +1,12 @@
 import time
 import unittest
+from typing import cast
 from unittest.mock import ANY, patch, MagicMock
 
 from benchmark import BenchmarkResult
 from dlsps2_runner import Dlsps2PipelineRunner
 from graph import Graph
+from job_codec import encode
 from internal_types import (
     InternalDensityJobStatus,
     InternalDensityJobSummary,
@@ -31,6 +33,8 @@ from managers.tests_manager import (
 )
 from managers.pipeline_manager import PipelineManager, PipelineCommand
 from pipeline_runner import PipelineEvent, PipelineResult
+from job_store import JobStore, JobType
+from tests.unit.db_test_utils import TempDatabase
 
 
 def create_simple_graph() -> Graph:
@@ -70,6 +74,13 @@ def create_gige_camera_graph(camera_name: str) -> Graph:
             "edges": [{"id": "0", "source": "0", "target": "1"}],
         }
     )
+
+
+def _stored_job(manager: TestsManager, job_id: str):
+    """Status of a finished job, which the manager keeps only in the database."""
+    job = manager.get_job_status(job_id)
+    assert job is not None
+    return job
 
 
 def create_internal_execution_config(
@@ -157,9 +168,19 @@ def create_internal_density_test_spec(
     )
 
 
-class TestTestsManager(unittest.TestCase):
+class _TempDbTestCase(unittest.TestCase):
+    """Gives every test its own database, which TestsManager persists jobs to."""
+
+    def setUp(self):
+        temp_database = TempDatabase()
+        temp_database.start()
+        self.addCleanup(temp_database.stop)
+
+
+class TestTestsManager(_TempDbTestCase):
     def setUp(self):
         """Reset singleton state before each test."""
+        super().setUp()
         TestsManager._instance = None
         PipelineManager._instance = None
         # Workers are mocked out here, so they never release their execution
@@ -611,7 +632,7 @@ class TestTestsManager(unittest.TestCase):
             ),
         ):
             manager._execute_performance_test(job_id, internal_spec)
-            self.assertIn(job_id, manager.jobs)
+            self.assertIsNotNone(manager.get_job_status(job_id))
             mock_run.assert_called_once()
             # Verify build_pipeline_command was called with job_id
             mock_pipeline_manager_instance.build_pipeline_command.assert_called_once()
@@ -675,7 +696,7 @@ class TestTestsManager(unittest.TestCase):
         ):
             manager._execute_performance_test(job_id, internal_spec)
 
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.COMPLETED)
         self.assertEqual(updated.details, ["Pipeline completed successfully"])
         self.assertEqual(updated.total_fps, 300.0)
@@ -750,7 +771,7 @@ class TestTestsManager(unittest.TestCase):
         ):
             manager._execute_performance_test(job_id, internal_spec)
 
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.COMPLETED)
         self.assertEqual(updated.details, ["Cancelled by user"])
         # Result data should be saved
@@ -813,7 +834,7 @@ class TestTestsManager(unittest.TestCase):
         ):
             manager._execute_performance_test(job_id, internal_spec)
 
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.FAILED)
         self.assertIn("Cancelled by user", updated.details)
         self.assertNotIn(job_id, manager.runners)
@@ -843,7 +864,7 @@ class TestTestsManager(unittest.TestCase):
 
         manager._execute_performance_test(job_id, internal_spec)
 
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.FAILED)
         self.assertIsInstance(updated.details, list)
         self.assertTrue(len(updated.details) > 0)
@@ -910,7 +931,7 @@ class TestTestsManager(unittest.TestCase):
         call_kwargs = mock_benchmark_instance.run.call_args[1]
         self.assertEqual(call_kwargs["job_id"], job_id)
 
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.COMPLETED)
         self.assertEqual(updated.details, ["Density test completed successfully"])
         self.assertEqual(updated.per_stream_fps, 90.0)
@@ -960,7 +981,7 @@ class TestTestsManager(unittest.TestCase):
         ):
             manager._execute_density_test(job_id, internal_spec)
 
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.FAILED)
         self.assertEqual(updated.details, ["Cancelled by user"])
         self.assertNotIn(job_id, manager.runners)
@@ -991,7 +1012,7 @@ class TestTestsManager(unittest.TestCase):
 
         manager._execute_density_test(job_id, internal_spec)
 
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.FAILED)
         self.assertIsInstance(updated.details, list)
         self.assertTrue(len(updated.details) > 0)
@@ -999,11 +1020,12 @@ class TestTestsManager(unittest.TestCase):
         self.assertNotIn(job_id, manager.runners)
 
 
-class TestExecutionConfigValidation(unittest.TestCase):
+class TestExecutionConfigValidation(_TempDbTestCase):
     """Test cases for ExecutionConfig validation in TestsManager."""
 
     def setUp(self):
         """Reset singleton state before each test."""
+        super().setUp()
         TestsManager._instance = None
         PipelineManager._instance = None
 
@@ -1160,10 +1182,11 @@ class TestExecutionConfigValidation(unittest.TestCase):
         manager._validate_execution_config(execution_config, is_density_test=False)
 
 
-class TestUSBCameraValidation(unittest.TestCase):
+class TestUSBCameraValidation(_TempDbTestCase):
     """Test cases for USB camera validation in TestsManager."""
 
     def setUp(self):
+        super().setUp()
         TestsManager._instance = None
         PipelineManager._instance = None
 
@@ -1383,10 +1406,11 @@ class TestUSBCameraValidation(unittest.TestCase):
         manager._validate_no_usb_camera_for_density([spec])
 
 
-class TestLiveStreamUrlsInPerformanceJob(unittest.TestCase):
+class TestLiveStreamUrlsInPerformanceJob(_TempDbTestCase):
     """Test cases for live_stream_urls handling in performance tests."""
 
     def setUp(self):
+        super().setUp()
         TestsManager._instance = None
         PipelineManager._instance = None
 
@@ -1499,15 +1523,16 @@ class TestLiveStreamUrlsInPerformanceJob(unittest.TestCase):
             ),
         ):
             manager._execute_performance_test(job_id, internal_spec)
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         assert isinstance(updated, InternalPerformanceJobStatus)
         self.assertEqual(updated.live_stream_urls, expected_urls)
 
 
-class TestExecutionConfigWithMaxRuntime(unittest.TestCase):
+class TestExecutionConfigWithMaxRuntime(_TempDbTestCase):
     """Test cases for max_runtime behavior in tests."""
 
     def setUp(self):
+        super().setUp()
         TestsManager._instance = None
         PipelineManager._instance = None
 
@@ -1566,10 +1591,11 @@ class TestExecutionConfigWithMaxRuntime(unittest.TestCase):
         )
 
 
-class TestRecordPipelineEvent(unittest.TestCase):
+class TestRecordPipelineEvent(_TempDbTestCase):
     """Live pipeline events are appended to the performance job (bounded)."""
 
     def setUp(self):
+        super().setUp()
         TestsManager._instance = None
         pipeline_manager_patcher = patch("managers.tests_manager.PipelineManager")
         pipeline_manager_patcher.start()
@@ -1657,10 +1683,11 @@ class TestRecordPipelineEvent(unittest.TestCase):
         self.assertIsNone(recorded.prompt)
 
 
-class TestInlineGraphSupport(unittest.TestCase):
+class TestInlineGraphSupport(_TempDbTestCase):
     """Test cases for inline graph support in tests."""
 
     def setUp(self):
+        super().setUp()
         TestsManager._instance = None
         PipelineManager._instance = None
         # Workers are mocked out here, so they never release their execution
@@ -1782,7 +1809,7 @@ class TestInlineGraphSupport(unittest.TestCase):
             ),
         ):
             manager._execute_performance_test(job_id, internal_spec)
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.COMPLETED)
         self.assertEqual(updated.details, ["Pipeline completed successfully"])
         self.assertIsNotNone(updated.streams_per_pipeline)
@@ -1840,7 +1867,7 @@ class TestInlineGraphSupport(unittest.TestCase):
             ),
         ):
             manager._execute_performance_test(job_id, internal_spec)
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.COMPLETED)
         self.assertEqual(updated.details, ["Pipeline completed successfully"])
         self.assertIsNotNone(updated.streams_per_pipeline)
@@ -1851,10 +1878,11 @@ class TestInlineGraphSupport(unittest.TestCase):
             self.assertEqual(spec.id, "/pipelines/my-pipeline/variants/my-variant")
 
 
-class TestPipelineStreamSpecInResults(unittest.TestCase):
+class TestPipelineStreamSpecInResults(_TempDbTestCase):
     """Test cases for InternalPipelineStreamSpec format in job results."""
 
     def setUp(self):
+        super().setUp()
         TestsManager._instance = None
         PipelineManager._instance = None
 
@@ -1958,10 +1986,11 @@ class TestPipelineStreamSpecInResults(unittest.TestCase):
         self.assertEqual(spec.streams, 3)
 
 
-class TestMetadataStreamUrlsInPerformanceJob(unittest.TestCase):
+class TestMetadataStreamUrlsInPerformanceJob(_TempDbTestCase):
     """Test cases for metadata_stream_urls handling in performance tests."""
 
     def setUp(self):
+        super().setUp()
         TestsManager._instance = None
         PipelineManager._instance = None
 
@@ -2094,7 +2123,7 @@ class TestMetadataStreamUrlsInPerformanceJob(unittest.TestCase):
         ):
             manager._execute_performance_test(job_id, internal_spec)
 
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         assert isinstance(updated, InternalPerformanceJobStatus)
         self.assertIsNotNone(updated.metadata_stream_urls)
         assert updated.metadata_stream_urls is not None
@@ -2179,14 +2208,15 @@ class TestMetadataStreamUrlsInPerformanceJob(unittest.TestCase):
         manager._execute_performance_test(job_id, internal_spec)
 
         mock_metadata_manager_instance.stop_tailing.assert_called_once_with(job_id)
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.FAILED)
 
 
-class TestDlsps2Backend(unittest.TestCase):
+class TestDlsps2Backend(_TempDbTestCase):
     """Every performance and density test runs on DLSPS 2.0, one instance per stream."""
 
     def setUp(self):
+        super().setUp()
         TestsManager._instance = None
         PipelineManager._instance = None
 
@@ -2241,7 +2271,7 @@ class TestDlsps2Backend(unittest.TestCase):
             mock_dlsps2_run.call_args.kwargs["stream_commands"], stream_commands
         )
         self.assertEqual(mock_dlsps2_run.call_args.kwargs["total_streams"], 2)
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.COMPLETED)
         self.assertEqual(updated.per_stream_fps, 25.0)
         self.assertEqual(updated.min_stream_fps, 20.0)
@@ -2270,7 +2300,7 @@ class TestDlsps2Backend(unittest.TestCase):
 
         self.assertFalse(mock_runner_cls.call_args.kwargs["enable_latency_metrics"])
         self.assertTrue(any("latency" in m for m in cm.output))
-        updated = manager.jobs[job_id]
+        updated = _stored_job(manager, job_id)
         self.assertEqual(updated.state, InternalTestJobState.COMPLETED)
         self.assertEqual(
             updated.details,
@@ -2302,7 +2332,7 @@ class TestDlsps2Backend(unittest.TestCase):
             "allowed_stream_ids", mock_runner_cls.return_value.run.call_args.kwargs
         )
         self.assertEqual(
-            manager.jobs[job_id].details, ["Pipeline completed successfully"]
+            _stored_job(manager, job_id).details, ["Pipeline completed successfully"]
         )
 
     @patch("managers.tests_manager.dlsps2_latency_configured")
@@ -2351,7 +2381,271 @@ class TestDlsps2Backend(unittest.TestCase):
         ):
             manager._execute_density_test(job_id, internal_spec)
 
-        return mock_benchmark_cls.call_args.kwargs, manager.jobs[job_id].details
+        return mock_benchmark_cls.call_args.kwargs, _stored_job(manager, job_id).details
+
+
+class TestJobPersistence(_TempDbTestCase):
+    def setUp(self):
+        super().setUp()
+        self._reset_singletons()
+        self.addCleanup(self._reset_singletons)
+
+        pipeline_manager_patch = patch("managers.tests_manager.PipelineManager")
+        pipeline_manager_cls = pipeline_manager_patch.start()
+        self.addCleanup(pipeline_manager_patch.stop)
+        pipeline_manager_cls.return_value.build_pipeline_command.return_value = (
+            PipelineCommand(
+                command="fakesrc ! fakesink",
+                video_output_paths={},
+                live_stream_urls={},
+                metadata_file_paths={},
+                streams_per_pipeline={},
+            )
+        )
+
+        outputs_patch = patch(
+            "managers.tests_manager.collect_video_outputs_from_dirs",
+            return_value={},
+        )
+        outputs_patch.start()
+        self.addCleanup(outputs_patch.stop)
+
+    @staticmethod
+    def _reset_singletons():
+        TestsManager._instance = None
+        PipelineManager._instance = None
+        ExecutionCoordinator._instance = None
+
+    def _restart(self) -> TestsManager:
+        self._reset_singletons()
+        return TestsManager()
+
+    def _run_performance(self, manager: TestsManager, **kwargs) -> dict:
+        with patch.object(
+            Dlsps2PipelineRunner,
+            "run",
+            return_value=PipelineResult(
+                total_fps=100.0, per_stream_fps=100.0, num_streams=1, exit_code=0
+            ),
+        ):
+            return manager.test_performance_sync(
+                create_internal_performance_test_spec(), **kwargs
+            )
+
+    def _start_performance(self, manager: TestsManager, start_ms: int) -> str:
+        with (
+            patch.object(manager, "_execute_performance_test"),
+            patch("managers.tests_manager.time.time", return_value=start_ms / 1000),
+        ):
+            job_id = manager.test_performance(create_internal_performance_test_spec())
+        ExecutionCoordinator._instance = None
+        return job_id
+
+    def _store_finished(
+        self,
+        job_id: str,
+        start_ms: int,
+        state: InternalTestJobState = InternalTestJobState.COMPLETED,
+    ) -> None:
+        job = InternalPerformanceJobStatus(
+            id=job_id, request={}, state=state, start_time=start_ms
+        )
+        JobStore().save(
+            JobType.PERFORMANCE,
+            job_id,
+            state.value,
+            start_ms,
+            start_ms + 1,
+            cast(dict, encode(job)),
+        )
+
+    def test_finished_performance_job_read_from_db_after_restart(self):
+        manager = TestsManager()
+        job_id = self._run_performance(manager)["job_id"]
+        before = manager.get_job_status(job_id)
+
+        restarted = self._restart()
+
+        after = restarted.get_job_status(job_id)
+        self.assertEqual(after, before)
+        assert isinstance(after, InternalPerformanceJobStatus)
+        self.assertEqual(after.state, InternalTestJobState.COMPLETED)
+        self.assertEqual(after.total_fps, 100.0)
+        summary = restarted.get_job_summary(job_id)
+        self.assertEqual(
+            summary,
+            InternalPerformanceJobSummary(id=job_id, request=after.request),
+        )
+
+    def test_running_job_served_from_memory(self):
+        manager = TestsManager()
+        job_id = self._start_performance(manager, 1000)
+
+        self.assertIs(manager.get_job_status(job_id), manager.jobs[job_id])
+        stored = JobStore().get(JobType.PERFORMANCE, job_id)
+        assert stored is not None
+        self.assertEqual(stored["state"], "RUNNING")
+
+    def test_finished_job_removed_from_memory(self):
+        manager = TestsManager()
+
+        result = self._run_performance(manager)
+
+        self.assertEqual(result["state"], InternalTestJobState.COMPLETED)
+        self.assertEqual(result["total_fps"], 100.0)
+        self.assertNotIn(result["job_id"], manager.jobs)
+        self.assertNotIn(result["job_id"], manager.runners)
+
+    def test_job_kept_in_memory_when_final_save_fails(self):
+        manager = TestsManager()
+        save = manager._job_store.save
+
+        def fail_terminal_save(job_type, job_id, state, *args):
+            if state != "RUNNING":
+                raise OSError("disk full")
+            save(job_type, job_id, state, *args)
+
+        with (
+            patch.object(manager._job_store, "save", side_effect=fail_terminal_save),
+            self.assertLogs("TestsManager", level="ERROR"),
+        ):
+            result = self._run_performance(manager)
+
+        self.assertEqual(result["state"], InternalTestJobState.COMPLETED)
+        self.assertIn(result["job_id"], manager.jobs)
+
+    def test_job_stored_as_failed_when_thread_does_not_start(self):
+        manager = TestsManager()
+
+        with (
+            patch("managers.tests_manager.threading.Thread") as thread_cls,
+            self.assertRaises(RuntimeError),
+        ):
+            thread_cls.return_value.start.side_effect = RuntimeError("no threads")
+            manager.test_performance(
+                create_internal_performance_test_spec(), job_id="never-started"
+            )
+
+        self.assertEqual(manager.jobs, {})
+        stored = _stored_job(manager, "never-started")
+        self.assertEqual(stored.state, InternalTestJobState.FAILED)
+
+    def test_metrics_json_text_persisted(self):
+        manager = TestsManager()
+
+        with patch("managers.tests_manager._MetricsSSECollector") as collector_cls:
+            collector_cls.return_value.snapshot.return_value = ['{"cpu": 1}']
+            result = self._run_performance(manager, collect_metrics=True)
+
+        self.assertEqual(result["metrics"], '[{"cpu": 1}]')
+        self.assertEqual(manager._metrics_json_text, {})
+        restarted = self._restart()
+        self.assertEqual(
+            restarted._get_metrics_json_text_for_job(result["job_id"]),
+            '[{"cpu": 1}]',
+        )
+
+    def test_pipeline_events_of_running_job_persisted_throttled(self):
+        manager = TestsManager()
+        job_id = self._start_performance(manager, 1000)
+        event = PipelineEvent(timestamp_ms=1, source="vlm", text="hello")
+
+        with patch("job_store.JOB_FLUSH_INTERVAL_S", 0.0):
+            manager._record_pipeline_event(job_id, event)
+
+        stored = JobStore().get(JobType.PERFORMANCE, job_id)
+        assert stored is not None
+        self.assertEqual([e["text"] for e in stored["events"]], ["hello"])
+
+    def test_page_running_first_then_db(self):
+        manager = TestsManager()
+        self._store_finished("old", 1000)
+        self._store_finished("new", 3000)
+        running = self._start_performance(manager, 2000)
+
+        jobs, total = manager.get_job_statuses_page(InternalPerformanceJobStatus)
+        self.assertEqual([job.id for job in jobs], [running, "new", "old"])
+        self.assertEqual(total, 3)
+
+        jobs, total = manager.get_job_statuses_page(
+            InternalPerformanceJobStatus, limit=2, offset=1
+        )
+        self.assertEqual([job.id for job in jobs], ["new", "old"])
+        self.assertEqual(total, 3)
+        self.assertEqual(
+            [
+                job.id
+                for job in manager.get_job_statuses_by_type(
+                    InternalPerformanceJobStatus
+                )
+            ],
+            [running, "new", "old"],
+        )
+        self.assertEqual(manager.get_job_statuses_by_type(InternalDensityJobStatus), [])
+
+    def test_page_state_filter(self):
+        manager = TestsManager()
+        self._store_finished("done", 1000)
+        self._store_finished("broken", 2000, InternalTestJobState.FAILED)
+        running = self._start_performance(manager, 3000)
+
+        for state, expected in (
+            (InternalTestJobState.RUNNING, [running]),
+            (InternalTestJobState.FAILED, ["broken"]),
+            (InternalTestJobState.COMPLETED, ["done"]),
+        ):
+            jobs, total = manager.get_job_statuses_page(
+                InternalPerformanceJobStatus, state=state
+            )
+            self.assertEqual([job.id for job in jobs], expected)
+            self.assertEqual(total, len(expected))
+
+    @patch("managers.tests_manager.Benchmark")
+    def test_density_job_persisted(self, benchmark_cls):
+        benchmark = benchmark_cls.return_value
+        benchmark.run.return_value = BenchmarkResult(
+            n_streams=2,
+            streams_per_pipeline=[InternalPipelineStreamSpec(id="p", streams=2)],
+            per_stream_fps=30.0,
+            video_output_paths={},
+        )
+        benchmark.runner.is_cancelled.return_value = False
+        manager = TestsManager()
+
+        with patch("managers.tests_manager.threading.Thread") as thread_cls:
+            job_id = manager.test_density(create_internal_density_test_spec())
+        stored = JobStore().get(JobType.DENSITY, job_id)
+        assert stored is not None
+        self.assertEqual(stored["state"], "RUNNING")
+
+        manager._execute_density_test(*thread_cls.call_args.kwargs["args"])
+
+        self.assertNotIn(job_id, manager.jobs)
+        restarted = self._restart()
+        job = _stored_job(restarted, job_id)
+        assert isinstance(job, InternalDensityJobStatus)
+        self.assertEqual(job.state, InternalTestJobState.COMPLETED)
+        self.assertEqual(job.total_streams, 2)
+        self.assertEqual(
+            job.streams_per_pipeline,
+            [InternalPipelineStreamSpec(id="p", streams=2)],
+        )
+        jobs, total = restarted.get_job_statuses_page(InternalDensityJobStatus)
+        self.assertEqual(([j.id for j in jobs], total), ([job_id], 1))
+
+    def test_stop_unknown_job_unchanged(self):
+        manager = TestsManager()
+
+        self.assertEqual(manager.stop_job("missing"), (False, "Job missing not found"))
+
+    def test_stop_stored_job_reports_not_running(self):
+        manager = TestsManager()
+        self._store_finished("done", 1000)
+
+        success, message = manager.stop_job("done")
+
+        self.assertFalse(success)
+        self.assertIn("Job done is not running", message)
 
 
 if __name__ == "__main__":

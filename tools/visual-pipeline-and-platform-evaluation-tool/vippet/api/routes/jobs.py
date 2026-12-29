@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import logging
 import time
 from typing import Annotated
@@ -754,7 +755,7 @@ async def stream_performance_job_metadata(
     | 404  | Job id is unknown or no metadata is available for this job |
     """
     if not MetadataManager().job_exists(job_id):
-        internal_status = TestsManager().get_job_status(job_id)
+        internal_status = await asyncio.to_thread(TestsManager().get_job_status, job_id)
         if internal_status is None:
             return JSONResponse(
                 content=schemas.MessageResponse(
