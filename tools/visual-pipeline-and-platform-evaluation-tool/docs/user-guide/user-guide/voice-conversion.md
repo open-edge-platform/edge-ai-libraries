@@ -336,7 +336,7 @@ For GPU/NPU/WSL, use the same profile and override files as at startup.
 ## API
 
 Voice runs are managed pipeline jobs: run endpoints return `202` and create
-tracked process-local Audio jobs.
+tracked Audio jobs, stored in the application database.
 
 ### Managed pipeline runs
 
@@ -368,15 +368,17 @@ Managed Text to Speech runs require both `input` and `voice`:
 The TTS body rejects unknown fields, unsupported voices, blank input, and input
 longer than 200 characters. Sending this body to an STT pipeline returns 400.
 A request without a body returns 415. YAML `defaults` only prefill the UI form.
-Job state is process-local and is lost when the ViPPET backend restarts. TTS
-artifacts remain on the mounted Audio output directory until deployment cleanup
-removes them.
+Jobs survive a ViPPET backend restart; a job still running at restart is marked
+`FAILED`. TTS artifacts remain on the mounted Audio output directory until
+deployment cleanup removes them or they fall outside the 500 newest.
 
 ### Audio job status and artifacts
 
 - `GET /api/v1/jobs/audio/status` lists Audio job operational metadata without
   transcript content, Text to Speech input text, uploaded filenames, or local
-  paths. Jobs are ordered oldest first, matching the Vision job list.
+  paths. Running jobs come first, then finished ones, both newest first. It
+  accepts `limit` (1-500), `offset` and `status`, and returns the match count in
+  `X-Total-Count`.
 - `GET /api/v1/jobs/audio/{job_id}/status` returns `state` (`RUNNING`,
   `COMPLETED`, or `FAILED`), selected variant metadata,
   and, when available, the transcript or the public WAV `artifact_url`. A job
@@ -444,9 +446,8 @@ curl --noproxy '*' -sS -o speech.wav \
   http://127.0.0.1/api/v1/voice/jobs/<job_id>/artifact
 ```
 
-A backend restart discards job lookup state, so
-even a persisted TTS WAV is no longer retrievable through the job endpoint
-after that restart.
+A completed TTS WAV stays retrievable through this endpoint after a backend
+restart.
 
 Backend service locations are configured with `AUDIO_ANALYZER_URL` (default
 `http://audio-analyzer:8010`) and `TEXT_TO_SPEECH_URL` (default
@@ -535,8 +536,8 @@ jobs. Define deployment cleanup for these files.
 `make clean` also removes those files and the whole `shared/audio/input` tree,
 including downloaded sample recordings; see [Deployment](#deployment) for
 everything else it removes. Job metadata
-and STT transcripts are process-local. A backend restart leaves completed WAV
-files on disk but removes the job lookup required by the artifact endpoint.
+and STT transcripts are stored in the application database (`shared/db/app.db`)
+and are never deleted automatically, so include it in your data cleanup policy.
 
 Both direct adapter responses use `Cache-Control: no-store`. The upstream TTS
 service has output persistence disabled. Audio-analyzer still writes recordings/transcripts into its

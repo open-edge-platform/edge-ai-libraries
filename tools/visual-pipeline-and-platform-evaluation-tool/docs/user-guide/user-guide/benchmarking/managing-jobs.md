@@ -5,8 +5,8 @@
 
 Every performance test, density test, and managed Audio pipeline run creates a **job** — a tracked
 unit of work with a unique ID, state, timing information, and results. The Jobs page lets you monitor
-running work, review completed results, and stop supported test jobs that are no longer needed. The
-Audio list is ordered from oldest to newest, matching the Vision job list.
+running work, review completed results, and stop supported test jobs that are no longer needed. Each
+list shows 20 jobs per page, with running jobs first and then finished jobs, both newest first.
 
 ![Jobs](../../_assets/ViPPET-UI-Jobs-light.png)
 
@@ -48,14 +48,16 @@ Click on a completed job to view its detailed results:
 - **Latency metrics** — If latency metrics were enabled for the job, the results include avg/min/max latency
   values (in milliseconds) per reporting interval.
 
-## Audio job retention
+## Job history
 
-Audio job state is process-local and is cleared when the ViPPET backend
-restarts. The manager retains every active Audio job and at most 500 terminal
-jobs. The list remains ordered from oldest to newest among retained jobs. When
-an older terminal Text to Speech job is evicted, ViPPET removes its managed WAV
-artifact. Other Audio Analyzer storage and deployment cleanup remain governed
-by the retention guidance in the [Audio Pipelines guide](../voice-conversion.md).
+Jobs are stored in the application database and survive a ViPPET restart. A job that was still running
+at restart is marked `FAILED` with the detail `Interrupted by application restart`. Job history is never
+deleted automatically; only a [database reset](../../troubleshooting.md#4-stored-pipelines-and-jobs-and-resetting-the-database)
+removes it.
+
+For Audio, only the 500 newest finished Text to Speech jobs keep their WAV artifact. ViPPET deletes
+older managed WAV files but keeps the job entries. Other Audio Analyzer storage and deployment cleanup
+remain governed by the retention guidance in the [Audio Pipelines guide](../voice-conversion.md).
 
 ## Stopping a running test job
 
@@ -97,5 +99,9 @@ Jobs can also be managed programmatically via the REST API:
 | List all Audio jobs        | `/api/v1/jobs/audio/status`                      | GET    |
 | Get Audio job status       | `/api/v1/jobs/audio/{job_id}/status`             | GET    |
 | Stop Audio job             | `/api/v1/jobs/audio/{job_id}`                    | DELETE |
+
+The list endpoints accept optional `limit` (1-500), `offset` and `state` (`status` for Audio) query
+parameters. Without `limit` they return all matching jobs. The `X-Total-Count` response header holds the
+number of matching jobs.
 
 For full API documentation, see the auto-generated OpenAPI docs at `/docs` on the backend service.

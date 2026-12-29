@@ -207,6 +207,7 @@ async def get_audio_statuses(
 
     ## Operation
     Return job summaries without transcripts or internal artifact paths.
+    Running jobs come first, then finished ones, both newest first.
 
     ## Parameters
     - `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted

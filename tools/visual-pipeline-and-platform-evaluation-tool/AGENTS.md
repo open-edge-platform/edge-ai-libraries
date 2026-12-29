@@ -14,6 +14,7 @@ tools/visual-pipeline-and-platform-evaluation-tool/
 │   ├── api/              # REST API (FastAPI, port 7860)
 │   │   ├── main.py       # App entrypoint, router registration
 │   │   ├── api_schemas.py # Pydantic request/response models
+│   │   ├── pagination.py # limit/offset parameters and X-Total-Count header
 │   │   └── routes/       # API route handlers (pipelines, models, jobs, etc.)
 │   ├── managers/         # Business logic managers (pipeline, camera, job)
 │   ├── pipelines/        # Built-in GStreamer pipeline definitions (YAML)
@@ -21,6 +22,11 @@ tools/visual-pipeline-and-platform-evaluation-tool/
 │   ├── benchmarks/       # Built-in benchmark suite definitions (YAML)
 │   ├── db_seed.py        # Startup DB seeding from pipelines/, benchmarks/, models/
 │   ├── database.py       # Async SQLAlchemy engine/session setup
+│   ├── predefined_pipelines.py # Parses pipelines/*.yaml for seeding
+│   ├── pipeline_repository.py # Pipeline and variant queries
+│   ├── pipeline_codec.py # Pipeline to/from database row conversion
+│   ├── job_store.py      # Persistence of all job types, restart reconciliation
+│   ├── job_codec.py      # Job dataclass to/from JSON payload
 │   ├── orm_models.py     # SQLAlchemy ORM models
 │   ├── benchmark.py      # Density benchmarking logic
 │   ├── dlsps2_runner.py  # Runs pipelines on DL Streamer Pipeline Server 2.0 (REST)
@@ -38,6 +44,8 @@ tools/visual-pipeline-and-platform-evaluation-tool/
 │   │   ├── routes.ts     # React Router configuration
 │   │   ├── features/     # Feature-based modules (metrics, pipelines, etc.)
 │   │   ├── components/   # Shared UI components
+│   │   ├── api/          # API clients; jobsPagination.ts adds paged job lists
+│   │   ├── hooks/        # Shared hooks; usePagedJobs.ts pages the Jobs page
 │   │   ├── store/        # Redux store + redux-persist
 │   │   └── config/       # Navigation and app config
 │   ├── vite.config.ts    # Vite config with API proxy rules
@@ -228,6 +236,12 @@ The REST API is not published on the host otherwise.
 - The model catalog lives in `vippet/models/` (one YAML file per model), baked into the
   image at build time and synced insert-only into the DB at startup via `db_seed.py`;
   adding/editing a model requires an image rebuild (`make build`), not just a restart
+- Pipelines and all job types live in the SQLite database (`shared/db/app.db`) and survive restarts. Predefined
+  pipelines are seeded insert-only from `vippet/pipelines/*.yaml`: a new pipeline is added at the next start, but
+  a seeded one is never updated or removed, so changing its YAML needs a database reset. Jobs still running at
+  restart become `FAILED`. Job history is never deleted automatically
+- Job list endpoints accept `limit` (1-500), `offset` and `state` (`status` for Audio), list running jobs first,
+  then finished ones, newest first, and return the match count in `X-Total-Count`
 - Video input sources: files from `shared/videos/input/`, USB cameras (`/dev/video*`), RTSP/ONVIF cameras,
   custom RTSP URLs (validated by `vippet/rtsp_utils.py`, codec probed with `gst-discoverer-1.0`)
 

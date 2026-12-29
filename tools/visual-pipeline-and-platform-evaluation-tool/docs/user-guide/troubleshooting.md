@@ -13,8 +13,9 @@ For more information about DL Streamer Optimizer behavior and limitations, see t
 Optimizer limitations section in the DL Streamer documentation:
 [DL Streamer Optimizer limitations](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/dev_guide/optimizer.html#limitations).
 
-**If ViPPET or the server is restarted while DL Streamer Optimizer is running**, the optimization job is interrupted
-and its results are lost. When ViPPET starts or stops, it cancels any optimizer job still running on the server.
+**If ViPPET or the server is restarted while DL Streamer Optimizer is running**, the optimization job fails and has
+no results. After a ViPPET restart the job stays in the job history as `FAILED`. When ViPPET starts or stops, it
+cancels any optimizer job still running on the server.
 
 ---
 
@@ -42,17 +43,22 @@ re‑establish the connection to the backend.
 
 ---
 
-## 4. Application restart removes user-created pipelines and jobs
+## 4. Stored pipelines and jobs, and resetting the database
 
-In the current release, restarting the ViPPET application removes:
+Pipelines and all types of jobs are stored in the application database (`shared/db/app.db`) and survive a restart.
+A job that was still running when ViPPET restarted is marked `FAILED` with the detail
+`Interrupted by application restart`; run it again.
 
-- All **pipelines created by the user**, and
-- All types of **jobs** (tests, optimization runs, validation runs, and similar).
+Predefined pipelines are copied into the database when ViPPET first sees them and are not updated afterwards. A
+newer image can add pipelines, but changes to an already stored predefined pipeline (for example a new variant or a
+changed description) appear only after a database reset. A reset **permanently deletes** user-created pipelines and
+variants, job history and everything else in the database:
 
-After a restart, only **predefined pipelines** remain available.
-If a restart happens during a long‑running operation (for example, during DL Streamer Optimizer
-runs), the in‑progress job is lost, and you need to recreate or reimport your custom pipelines
-and rerun the jobs.
+```bash
+make stop
+rm shared/db/app.db
+make run
+```
 
 ---
 

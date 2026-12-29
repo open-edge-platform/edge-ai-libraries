@@ -71,7 +71,7 @@ flowchart TB
     direction TB
     spa["Browser UI<br/>[Container: React / TypeScript]<br/>Audio catalog, execution, Jobs, notifications, model installation and metrics"]:::internal
     web["UI web server<br/>[Container: Nginx :80]<br/>Serves assets and proxies API / SSE"]:::internal
-    api["Backend<br/>[Container: FastAPI / Python :7860]<br/>Catalog, process-local jobs and artifacts"]:::internal
+    api["Backend<br/>[Container: FastAPI / Python :7860]<br/>Catalog, jobs and artifacts"]:::internal
     spa -->|"Assets, API requests and SSE<br/>HTTP; HTTPS at deployment edge"| web
     web -->|"/api/v1/voice/*, /api/v1/jobs/audio/* and model APIs<br/>HTTP :7860"| api
   end
@@ -143,7 +143,7 @@ Environment HTTP proxy settings are not used for these calls.
 - ViPPET stores the registered STT recordings and every completed managed TTS
   job artifact in the mounted `shared/audio` tree. TTS runs use UUID-named files
   under `shared/audio/output`. Audio job metadata
-  and STT transcripts are process-local. Uploaded or recorded managed STT input
+  and STT transcripts are stored in the application database. Uploaded or recorded managed STT input
   is copied to a UUID-named file in a private manager-owned temporary directory
   and removed after success, failure, cancellation, registration failure, or
   shutdown. `make clean` removes generated TTS artifacts and the whole
@@ -152,7 +152,7 @@ Environment HTTP proxy settings are not used for these calls.
   removes. Browser results and per-conversion timings remain
   in React state; blob URLs are revoked during cleanup.
 - Clients use the ViPPET API through Nginx. Run requests return `202`, then
-  clients poll process-local job state.
+  clients poll job state.
 - Hardware overrides determine the default service devices and which device
   nodes are mounted. Each Audio variant selects among compatible,
   visible devices. Telemetry reflects the whole host and can include unrelated
@@ -171,7 +171,7 @@ flowchart TB
     recorder["Recording adapter<br/>[Component: Web Audio]<br/>captureWav prepares local PCM WAV"]:::internal
     audio["VoiceAudio<br/>[Component: Web Audio / Recharts]<br/>Waveform and native audio playback"]:::internal
     timings["VoiceMetrics<br/>[Component: React]<br/>Request and service round-trip timings"]:::internal
-    jobs["Jobs / Audio tab<br/>[Component: React / RTK Query]<br/>Oldest-first Audio job list polled every 2 seconds"]:::internal
+    jobs["Jobs / Audio tab<br/>[Component: React / RTK Query]<br/>Paged, newest-first Audio job list polled every 2 seconds"]:::internal
     detail["AudioJobDetail<br/>[Component: React / RTK Query]<br/>Polls status and displays transcript or WAV link"]:::internal
     notifications["Toaster / shared toast<br/>[Component: Sonner]<br/>Audio run lifecycle notifications"]:::internal
     stream["MetricsProvider / useMetricsStream<br/>[Component: EventSource]<br/>Shared SSE subscription and reconnect"]:::internal
@@ -208,7 +208,8 @@ conversion uses a managed job polled through
 `GET /api/v1/jobs/audio/{job_id}/status`; TTS retrieves its persisted artifact
 after completion.
 
-The Audio tab on the shared Jobs page polls oldest-first operational summaries.
+The Audio tab on the shared Jobs page polls pages of operational summaries, running jobs first,
+then finished ones, newest first.
 Its detail view polls until `COMPLETED` or `FAILED`, then displays
 the transcript or managed WAV link when available. `VoiceConversion` publishes
 lifecycle notifications through the application-level Sonner toaster. These
@@ -237,7 +238,7 @@ flowchart TB
     adapter["Upstream service adapter<br/>[Component: httpx / asyncio / perf_counter]<br/>Bounded reads, errors, timeout, cleanup and timing"]:::internal
     assets["AudioAssetsManager<br/>[Component: Python / YAML / wave]<br/>Local recordings and managed paths"]:::internal
     audiocatalog["AudioPipelineManager<br/>[Component: Python / YAML]<br/>Strict preset definitions"]:::internal
-    audiojobs["AudioPipelineJobManager<br/>[Component: asyncio]<br/>Locked process-local state, private STT staging, retention and atomic TTS artifacts"]:::internal
+    audiojobs["AudioPipelineJobManager<br/>[Component: asyncio]<br/>Locked running-job state, persistence, private STT staging, retention and atomic TTS artifacts"]:::internal
     modelapi["Model routes / ModelManager<br/>[Component: FastAPI / Python]<br/>Catalog, background jobs and installed state"]:::internal
     catalog["Voice model catalog<br/>[Component: DB-backed models / model_variants]<br/>Seeded from vippet/models/*.yaml; requests, variants and install state"]:::internal
     voiceroutes -->|"Start with JSON recording, JSON TTS, or multipart STT"| audiodependency
@@ -283,9 +284,10 @@ imports the other.
 `AudioPipelineJobManager`, `AudioPipelineManager` and `AudioAssetsManager` are
 separate Python components in the same backend process.
 
-The job manager guards its job and task maps with an `asyncio.Lock`. It returns
-list snapshots oldest first by creation time and retains every active job plus
-at most 500 terminal jobs. Evicting an older terminal TTS job removes its
+The job manager guards its job and task maps with an `asyncio.Lock`. It keeps
+running jobs in memory and stores every job in the application database. List
+pages return running jobs first, then finished ones, both newest first. Job
+records are never deleted; only the 500 newest finished TTS jobs keep their
 managed artifact. Uploaded audio is first copied to a UUID-named file in a
 manager-owned temporary directory and deleted on every exit path, then opened
 for the validated conversion path. Predefined-recording STT opens the
@@ -373,7 +375,7 @@ sequenceDiagram
   Jobs-->>API: RUNNING job with UUID
   API-->>Web: 202 Accepted with job_id
   Web-->>Client: Forward start response
-  Jobs->>Jobs: Set RUNNING in process-local state
+  Jobs->>Jobs: Store job as RUNNING
   alt Predefined recording
     Jobs->>Assets: Resolve registered WAV
     Assets-->>Jobs: Validated local path
@@ -391,7 +393,7 @@ sequenceDiagram
   loop Until COMPLETED or FAILED
     Client->>Web: GET /api/v1/jobs/audio/{job_id}/status
     Web->>API: Forward status request
-    API->>Jobs: Read process-local job
+    API->>Jobs: Read job
     Jobs-->>API: State, transcript and service timing
     API-->>Web: Job JSON
     Web-->>Client: Job JSON
@@ -409,8 +411,8 @@ an oversized upload first with its own HTML `413`; the backend applies
 `413`. Upstream errors occur after the `202` response, so the client sees them
 only as a `FAILED` job with the fixed error text
 `Audio pipeline execution failed.`.
-The completed transcript and job metadata are process-local and disappear when
-the backend restarts; no STT artifact is created.
+The completed transcript and job metadata are stored in the application database
+and survive a backend restart; no STT artifact is created.
 
 ## Flow: Managed Text to Speech
 
