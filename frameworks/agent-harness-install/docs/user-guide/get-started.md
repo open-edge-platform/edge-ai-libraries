@@ -189,6 +189,24 @@ auto-detection and returns tool calls as plain text. Passing `--tool_parser`
 through `HARNESS_OVMS_EXTRA_ARGS` is rejected: OVMS does not accept it when
 started from `--config_path`, and the container would crash-loop.
 
+## Deployment Profiles
+
+A profile is a saved set of install choices that you reuse on many hosts.
+Pass it with `--config`:
+
+```bash
+./install.sh --config fleet.profile --non-interactive
+```
+
+For the details, see these pages:
+
+- [Deployment Profiles](./get-started/deployment-profiles.md): the profile
+  format and the observability keys.
+- [Web UI](./get-started/deployment-web-ui.md): build and run a profile in a
+  browser.
+- [Rolling Out to Many Hosts](./get-started/rolling-out-to-many-hosts.md): one
+  base profile and a host override file for each host.
+
 ## Observability
 
 `observability` turns telemetry on or off for the Inference Router and the
@@ -523,6 +541,13 @@ on whatever OVMS already serves, so one model is served at a time.
 Options that an exporter does not use (for example `--model-device` with the
 default exporter) are reported as ignored.
 
+The installer checks the values that the Model Download exporter passes on.
+`--model-type` takes lowercase letters, digits, and `-`. `--model-revision`
+takes letters, digits, `.`, `_`, `-`, and `/`, but not `..`. `--model-device`
+takes `CPU`, `GPU`, `NPU`, or `HETERO:`, `AUTO:`, or `MULTI:` with a device
+list. `--model-config` takes a JSON object without a single quote. The
+installer rejects any other value.
+
 Other commands:
 
 ```bash
@@ -543,6 +568,10 @@ and [Uninstall](./get-started/uninstall.md) for the rest of the usage surface.
 
 ./get-started/run-without-a-checkout.md
 ./get-started/uninstall.md
+./get-started/deployment-profiles.md
+./get-started/deployment-web-ui.md
+./get-started/rolling-out-to-many-hosts.md
+./get-started/deployment-ui-notes.md
 
 :::
 hide_directive-->

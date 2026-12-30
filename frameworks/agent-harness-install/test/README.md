@@ -130,7 +130,7 @@ lifecycle acceptance. Its result is reported separately from the required static
 
 ### Installer runtime regression
 
-The offline job runs `bash test/installer-runtime-test.sh`. Its 38 cases
+The offline job runs `bash test/installer-runtime-test.sh`. Its 92 cases
 execute production functions with disposable HOME/TMPDIR directories, a local
 Git fixture and command doubles. It never invokes real Docker, sudo, OpenShell,
 downloads or agent installation.
@@ -145,6 +145,12 @@ downloads or agent installation.
 | Optional npm query | Missing/failed version queries use the fallback; a valid version enables the required install flag; installation is a command double |
 | Hermes staging | Actual startup script stages config in the child, preserves the parent's environment, removes staged files, and preserves live config on injected staging failure |
 | Registry listing and installer retry | Registry listing verifies its JavaScript argument; a fixture installer exercises child Bash arguments, transient failure status and retry |
+| Deployment profiles | `--config` merge order, environment and flag precedence, CRLF/quoting, every rejection rule (unknown/secret/unverified keys, duplicates, expansion, URL credentials, flag values, file mode (world- or group-writable)/symlink/missing), the key list read from `scripts/lib/config-keys` from any working directory, `--print-config`, source-time library defaults and `*_WAS_SET`, the exporter-ignored warning, the host-agent record, and the real `install.sh`/`uninstall.sh` entry points |
+| Model download options | A model type, device, revision or config that could break out of the downloader's Python request is rejected at option parsing and again at the download call; plain values are accepted; the conversion device is the explicit value, else GPU only when an Intel render node exists, else CPU |
+| Profile observability | `HARNESS_OBS_*` switch values, the generated `observability enable` arguments, refusal of settings without `HARNESS_OBS_ENABLE=1` and of invalid backend/target/endpoint/agent combinations, no hook without settings, hook arguments, and a failing hook failing the install |
+| Example profiles | `examples/profiles` base and host files load through the real loader, merge in order, and yield the expected agent, model and observability arguments |
+| dcode uninstall | `uv tool uninstall` is found in `~/.local/bin` when `uv` is not on PATH; with no `uv` at all the uninstall warns and carries on |
+| Profile UI | `python3 test/ui-test.py` (skipped without `python3`): schema against the installer allowlist, the Quick Setup/Advanced grouping and conditional-field rules, profile round trip, agreement with the real loader, login token and cookie, Host/Origin/CSP checks, fixed static files, export zip, and runs through a fake installer (arguments, private profile files, uninstall confirmation, one run at a time), and the result card a finished run returns (outcome, first error, endpoints, the identity that ties a status check to its install), and the hardware chips (CPU, Intel GPU and NPU nodes read from a fake `/sys`), and that help text is an (i) tooltip button and a changed action clears the old output |
 
 These complement existing startup/lifecycle tests: Hermes staging cases here
 check parent-environment isolation and injected failure, whereas the startup
@@ -176,8 +182,8 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 ```
 
 The command above retains the all-in-one local behavior. In CI, named steps
-run each suite once: the core suite uses `HARNESS_TEST_SKIP_NESTED=1` (77 direct
-cases), followed by managed inference (33), lifecycle/CLI (40), telemetry (63
+run each suite once: the core suite uses `HARNESS_TEST_SKIP_NESTED=1` (82 direct
+cases), followed by managed inference (33), lifecycle/CLI (41), telemetry (63
 unit cases plus 9 CLI entry-point cases in a separate step), and model
 defaults (7 executed offline cases; two explicit Hermes image-required skips). A separate
 TAP-reporting regression step validates the reporting helper itself.

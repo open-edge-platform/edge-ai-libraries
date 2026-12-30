@@ -327,6 +327,325 @@ unregistered_model_listing() {
   [[ "$listing" == $'  fixture-model\t(hub: huggingface, not served by OVMS)' ]]
 }
 
+config_keys_from_file() {
+  local expected_keys expected_flags
+  expected_keys=" $(sed -e 's/\r$//' -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/[[:space:]].*//' \
+    "$SCRIPT_DIR/scripts/lib/config-keys" | paste -sd' ') "
+  expected_flags=" $(sed -e 's/\r$//' -n -e 's/^\([A-Z0-9_]*\)[[:space:]]\{1,\}flag$/\1/p' \
+    "$SCRIPT_DIR/scripts/lib/config-keys" | paste -sd' ') "
+  [[ "$_HARNESS_CONFIG_KEYS" == "$expected_keys" ]]
+  [[ "$_HARNESS_CONFIG_FLAG_KEYS" == "$expected_flags" ]]
+  [[ "$_HARNESS_CONFIG_FLAG_KEYS" == *" HARNESS_OBS_ENABLE "* && "$_HARNESS_CONFIG_KEYS" == *" HARNESS_AGENT "* ]]
+  # A switch is a key, and a plain setting is not a switch.
+  [[ "$_HARNESS_CONFIG_FLAG_KEYS" != *" HARNESS_AGENT "* ]]
+}
+
+config_keys_load_from_another_directory() {
+  fixture
+  cd "$HOME"
+  local keys
+  keys="$(bash -c '. "$1/scripts/lib/colors.sh"; . "$1/scripts/lib/config.sh"; printf "%s" "$_HARNESS_CONFIG_KEYS"' _ "$SCRIPT_DIR")"
+  [[ "$keys" == "$_HARNESS_CONFIG_KEYS" && "$keys" == *" HARNESS_HF_MODEL "* ]]
+}
+
+host_agents_are_recorded_once_each() {
+  fixture
+  record_host_agent hermes
+  record_host_agent openclaw
+  record_host_agent hermes
+  [[ "$(cat "$(harness_state_root)/host-agents")" == $'hermes\nopenclaw' ]]
+}
+
+# The libraries leave non-exported shell variables behind, which harness_config_apply
+# would mistake for environment overrides; real runs load the profile first.
+config_clear_env() {
+  local key
+  for key in $_HARNESS_CONFIG_KEYS HARNESS_MODEL_OPTS_GIVEN; do
+    unset "$key"
+  done
+}
+
+config_write() {
+  local file="$HOME/$1"
+  shift
+  printf '%s\n' "$@" >"$file"
+  chmod 600 "$file"
+}
+
+config_precedence() {
+  fixture
+  config_clear_env
+  config_write base.profile HARNESS_AGENT=hermes HARNESS_MODEL_PRECISION=int4 \
+    HARNESS_OVMS_REST_PORT=9000 HARNESS_ADVERTISED_HOST=10.0.0.1 HARNESS_IR_PORT=8888
+  config_write host.override HARNESS_OVMS_REST_PORT=9100 HARNESS_ADVERTISED_HOST=
+  export HARNESS_IR_PORT=7777
+  harness_config_apply --config "$HOME/base.profile" --config "$HOME/host.override"
+  [[ "$HARNESS_AGENT" == hermes ]]
+  [[ "$HARNESS_OVMS_REST_PORT" == 9100 ]]
+  [[ -z "${HARNESS_ADVERTISED_HOST+x}" ]]
+  [[ "$HARNESS_IR_PORT" == 7777 ]]
+  [[ "$HARNESS_MODEL_OPTS_GIVEN" == ' precision' ]]
+}
+
+config_formats() {
+  fixture
+  config_clear_env
+  printf '%s\r\n' $'\xEF\xBB\xBF# comment' '' '   ' 'HARNESS_AGENT=hermes' \
+    'HARNESS_OVMS_EXTRA_ARGS="--log_level DEBUG"' \
+    'HARNESS_MODEL_CONFIG_JSON='"'"'{"url":"https://example.invalid/{name}.tar"}'"'" \
+    'HARNESS_MODEL_PRECISION=' >"$HOME/crlf.profile"
+  chmod 600 "$HOME/crlf.profile"
+  harness_config_apply --config "$HOME/crlf.profile"
+  [[ "$HARNESS_AGENT" == hermes ]]
+  [[ "$HARNESS_OVMS_EXTRA_ARGS" == '--log_level DEBUG' ]]
+  [[ "$HARNESS_MODEL_CONFIG_JSON" == '{"url":"https://example.invalid/{name}.tar"}' ]]
+  [[ -z "${HARNESS_MODEL_PRECISION+x}" ]]
+  [[ "$HARNESS_MODEL_OPTS_GIVEN" == ' config' ]]
+}
+
+config_rejects() {
+  local pattern="$1"
+  shift
+  fixture
+  config_clear_env
+  config_write bad.profile "$@"
+  expect_failure "$pattern" harness_config_apply --config "$HOME/bad.profile"
+}
+
+config_rejects_file() {
+  local kind="$1" pattern
+  fixture
+  config_clear_env
+  local file="$HOME/p.profile"
+  config_write p.profile HARNESS_AGENT=hermes
+  case "$kind" in
+    missing)
+      rm -f "$file"
+      pattern='Profile not found' ;;
+    symlink)
+      mv "$file" "$HOME/real.profile"
+      ln -s "$HOME/real.profile" "$file" 2>/dev/null || return 0
+      [[ -L "$file" ]] || return 0
+      pattern='it is a symlink' ;;
+    writable)
+      chmod 666 "$file"
+      # Filesystems that ignore chmod (e.g. NTFS under Git Bash) cannot exercise this.
+      [[ "$(stat -c %a "$file")" == 666 ]] || return 0
+      pattern='writable by its group or by others' ;;
+    group-writable)
+      chmod 664 "$file"
+      [[ "$(stat -c %a "$file")" == 664 ]] || return 0
+      pattern='writable by its group or by others' ;;
+  esac
+  expect_failure "$pattern" harness_config_apply --config "$file"
+}
+
+config_print() {
+  fixture
+  config_clear_env
+  config_write base.profile HARNESS_AGENT=hermes HARNESS_IR_PORT=8888
+  export HARNESS_IR_PORT=7777
+  local out
+  out="$(harness_config_apply --config "$HOME/base.profile" --print-config)"
+  grep -Fxq "HARNESS_AGENT=hermes  # $HOME/base.profile" <<<"$out"
+  grep -Fxq "HARNESS_IR_PORT=8888  # $HOME/base.profile (the environment overrides it)" <<<"$out"
+  [[ -z "${HARNESS_AGENT+x}" ]]
+  [[ "$HARNESS_IR_PORT" == 7777 ]]
+}
+
+config_help_skips_load() {
+  fixture
+  config_clear_env
+  harness_config_apply --help --config "$HOME/does-not-exist"
+  harness_config_apply --config "$HOME/does-not-exist" -h
+}
+
+# A fresh process loads the profile first, then sources the libraries the way
+# scripts/install.sh does, so defaults and *_WAS_SET flags see profile values.
+config_fresh_libraries() {
+  local profile="$1" snippet="$2"
+  env -i HOME="$HOME" PATH="$PATH" bash -c '
+    set -euo pipefail
+    cd "$1"
+    . scripts/lib/colors.sh
+    . scripts/lib/config.sh
+    harness_config_apply --config "$2" >/dev/null
+    for f in verify state sudo shim gpu-intel docker-setup nodejs python-setup openvino; do
+      . "scripts/lib/${f}.sh"
+    done
+    eval "$3"
+  ' _ "$SCRIPT_DIR" "$profile" "$snippet" 2>&1
+}
+
+config_libraries_see_profile() {
+  fixture
+  config_write p.profile HARNESS_OVMS_REST_PORT=9000 HARNESS_MODEL_HUB=huggingface HARNESS_ADVERTISED_HOST=10.0.0.1
+  local out
+  out="$(config_fresh_libraries "$HOME/p.profile" 'printf "%s|%s|%s\n" "$HARNESS_OVMS_REST_PORT" "$HARNESS_MODEL_HUB_WAS_SET" "$HARNESS_ADVERTISED_HOST_WAS_SET"')"
+  [[ "$out" == '9000|1|1' ]]
+}
+
+config_model_option_warning() {
+  local option="$1"
+  fixture
+  config_write p.profile HARNESS_HF_MODEL=org/m "$option"
+  local out
+  out="$(config_fresh_libraries "$HOME/p.profile" 'apply_model_source_defaults')"
+  if [[ "$option" == HARNESS_MODEL_DEVICE=* ]]; then
+    grep -Fq -e "--model-device is ignored by the 'docker-pull' exporter" <<<"$out"
+  else
+    ! grep -Fq 'is ignored by' <<<"$out"
+  fi
+}
+
+# Values that reach get_model.sh's Python heredoc must be plain tokens.
+config_model_value_rejected() {
+  local line="$1" out
+  fixture
+  config_write p.profile HARNESS_HF_MODEL=org/m "$line"
+  if out="$(config_fresh_libraries "$HOME/p.profile" 'apply_model_source_defaults')"; then
+    return 1
+  fi
+  grep -Fq 'Invalid model option' <<<"$out"
+}
+
+# A profile value cannot hold a single quote, so this reaches the check through the environment.
+config_model_config_rejected() {
+  local out
+  fixture
+  config_write p.profile HARNESS_HF_MODEL=org/m
+  if out="$(config_fresh_libraries "$HOME/p.profile" 'HARNESS_MODEL_CONFIG_JSON=$(printf "{\"a\":\"x\\x27\"}"); apply_model_source_defaults')"; then
+    return 1
+  fi
+  grep -Fq 'Invalid model option' <<<"$out"
+}
+
+config_model_value_accepted() {
+  fixture
+  config_write p.profile HARNESS_HF_MODEL=org/m "$@"
+  config_fresh_libraries "$HOME/p.profile" 'apply_model_source_defaults' >/dev/null
+}
+
+# The conversion device is the explicit setting, else GPU only when an Intel render node exists.
+config_conversion_device() {
+  local setting="$1" gpu="$2" expected="$3" out snippet
+  fixture
+  config_write p.profile HARNESS_HF_MODEL=org/m "$setting"
+  snippet="intel_gpu_docker_device_args() { printf '%s' '${gpu}'; }; model_conversion_device"
+  out="$(config_fresh_libraries "$HOME/p.profile" "$snippet")"
+  [[ "$out" == "$expected" ]]
+}
+
+config_entrypoint() {
+  local mode="$1" pattern="Unknown model hub 'profile-hub'"
+  local -a flags=()
+  fixture
+  config_write p.profile HARNESS_MODEL_HUB=profile-hub
+  if [[ "$mode" == flag ]]; then
+    flags=(--model-hub flag-hub)
+    pattern="Unknown model hub 'flag-hub'"
+  fi
+  expect_failure "$pattern" env -i HOME="$HOME" PATH="$PATH" bash "$SCRIPT_DIR/scripts/install.sh" --config "$HOME/p.profile" "${flags[@]}"
+}
+
+config_uninstall_print() {
+  fixture
+  config_write p.profile HARNESS_AGENT=hermes
+  local out
+  out="$(env -i HOME="$HOME" PATH="$PATH" bash "$SCRIPT_DIR/uninstall.sh" --config "$HOME/p.profile" --print-config)"
+  grep -Fxq "HARNESS_AGENT=hermes  # $HOME/p.profile" <<<"$out"
+}
+
+obs_args_rejected() {
+  local pattern="$1" assignment
+  shift
+  fixture
+  config_clear_env
+  for assignment in "$@"; do export "${assignment?}"; done
+  expect_failure "$pattern" observability_profile_args
+}
+
+obs_args_from_profile() {
+  fixture
+  config_clear_env
+  config_write p.profile HARNESS_AGENT=hermes HARNESS_OBS_ENABLE=1 HARNESS_OBS_BACKEND=jaeger \
+    HARNESS_OBS_ENDPOINT=http://collector.invalid:4318/v1/traces HARNESS_OBS_CONTENT=full
+  harness_config_apply --config "$HOME/p.profile"
+  observability_profile_args
+  [[ "${OBS_PROFILE_ARGS[*]}" == '--target all --backend jaeger --endpoint http://collector.invalid:4318/v1/traces --content full' ]]
+}
+
+obs_args_without_enable() {
+  fixture
+  config_clear_env
+  observability_profile_args
+  [[ "${#OBS_PROFILE_ARGS[@]}" == 0 ]]
+  apply_profile_observability
+}
+
+obs_hook() {
+  local outcome="$1"
+  fixture
+  config_clear_env
+  export HARNESS_OBS_ENABLE=1 HARNESS_OBS_TARGET=router
+  observability_profile_args
+  if [[ "$outcome" == ok ]]; then
+    run_metrics_command() { printf '%s ' "$@" >"$ACTIONS"; }
+    apply_profile_observability
+    [[ "$(cat "$ACTIONS")" == 'enable --target router ' ]]
+  else
+    run_metrics_command() { return 5; }
+    expect_failure 'install finished, but enabling observability failed' apply_profile_observability
+  fi
+}
+
+example_profiles() {
+  local host="$1" expected_agent="$2" expected_model="$3" expected_args="$4"
+  local -a files=()
+  fixture
+  config_clear_env
+  files+=(--config "$HOME/base.profile")
+  cp "$SCRIPT_DIR/examples/profiles/base.profile" "$HOME/base.profile"
+  if [[ "$host" != none ]]; then
+    cp "$SCRIPT_DIR/examples/profiles/hosts/${host}.profile" "$HOME/host.profile"
+    files+=(--config "$HOME/host.profile")
+  fi
+  chmod 600 "$HOME"/*.profile
+  harness_config_apply "${files[@]}"
+  [[ "$HARNESS_AGENT" == "$expected_agent" ]]
+  [[ "$HARNESS_HF_MODEL" == "$expected_model" ]]
+  observability_profile_args
+  [[ "${OBS_PROFILE_ARGS[*]}" == "$expected_args" ]]
+}
+
+ui_server_tests() {
+  fixture
+  local py
+  py="$(command -v python3 || true)"
+  [[ -n "$py" ]] || { echo "# skipped: python3 not found"; return 0; }
+  "$py" "$SCRIPT_DIR/test/ui-test.py" >"$HOME/ui-test.log" 2>&1 || { cat "$HOME/ui-test.log"; return 1; }
+}
+
+dcode_remove_uv() {
+  local mode="$1" out
+  fixture
+  KEEP_AGENT_DATA=1
+  if [[ "$mode" == found ]]; then
+    mkdir -p "$HOME/.local/bin"
+    printf '#!/bin/sh\nprintf "uv %%s\\n" "$*" >>"%s"\n' "$ACTIONS" >"$HOME/.local/bin/uv"
+    chmod +x "$HOME/.local/bin/uv"
+  fi
+  # A PATH holding only an empty directory keeps a real uv out of reach; the stub is a #! script, so it needs no PATH.
+  out="$(PATH="$HOME/nopath" remove_dcode_package 2>&1)"
+  if [[ "$mode" == found ]]; then
+    [[ "$(cat "$ACTIONS")" == 'uv tool uninstall deepagents-code' ]]
+    [[ "$out" != *'uv not found'* ]]
+  else
+    [[ ! -s "$ACTIONS" ]]
+    [[ "$out" == *'uv not found'* ]]
+  fi
+}
+
 printf 'TAP version 13\n'
 run_case 'proxy env args do not abort under set -e when no_proxy is unset' proxy_env_args_without_no_proxy
 run_case 'OVMS model files are made readable by the container uid and a missing dir is tolerated' ovms_models_readable_by_other_uid
@@ -359,4 +678,57 @@ run_case 'Hermes staging preserves parent environment and cleans staged files' h
 run_case 'Hermes staging failure preserves config and cleans staged files' hermes_stage yes
 run_case 'Hermes child Bash preserves installer arguments and retries a transient failure' hermes_child_retry
 run_case 'unregistered model listing executes its literal JavaScript with the registry argument' unregistered_model_listing
+run_case 'profiles merge in order, let the environment win and let an empty value remove a key' config_precedence
+run_case 'the profile key list is read from scripts/lib/config-keys, switches included' config_keys_from_file
+run_case 'the profile key list loads from any working directory' config_keys_load_from_another_directory
+run_case 'every host agent install is recorded once for the deployment UI' host_agents_are_recorded_once_each
+run_case 'profiles accept CRLF, comments, blank lines and literal quoted values' config_formats
+run_case 'profiles reject a version line, which is not a setting' config_rejects 'not a profile setting' version=1
+run_case 'profiles reject a key that is not a setting' config_rejects 'not a profile setting' HARNESS_NOPE=1
+run_case 'profiles reject a token as a secret' config_rejects 'looks like a secret' HF_TOKEN=abc
+run_case 'profiles reject an API key as a secret' config_rejects 'looks like a secret' HARNESS_LLM_ROUTER_API_KEY=abc
+run_case 'profiles cannot switch off checksum verification' config_rejects 'not a profile setting' HARNESS_ALLOW_UNVERIFIED_DCODE_INSTALL=1
+run_case 'profiles reject a duplicate key in one file' config_rejects 'duplicate key' HARNESS_AGENT=hermes HARNESS_AGENT=openclaw
+run_case 'profiles reject spaces around the equals sign' config_rejects 'no spaces around' 'HARNESS_AGENT = hermes'
+run_case 'profiles reject variable expansion' config_rejects 'are not allowed' 'HARNESS_MODELS_DIR=$HOME/models'
+run_case 'profiles reject command substitution' config_rejects 'are not allowed' 'HARNESS_MODELS_DIR=`id`'
+run_case 'profiles reject credentials embedded in a URL' config_rejects 'embeds credentials' 'HARNESS_LLM_ROUTER_ENDPOINT=http://user:pw@host/v1'
+run_case 'profile switches accept only 1' config_rejects 'must be 1' SKIP_DOCKER=0
+run_case 'profiles reject an unquoted value with spaces' config_rejects 'quote a value' 'HARNESS_OVMS_EXTRA_ARGS=--log_level DEBUG'
+for kind in missing symlink writable group-writable; do
+  run_case "profiles reject a $kind file" config_rejects_file "$kind"
+done
+run_case '--print-config lists settings and sources without exporting them' config_print
+run_case '--help is not blocked by a bad --config' config_help_skips_load
+run_case 'libraries read profile values and WAS_SET flags at source time' config_libraries_see_profile
+run_case 'a profile model option an exporter ignores produces the usual warning' config_model_option_warning HARNESS_MODEL_DEVICE=GPU
+run_case 'a profile model option the exporter honors produces no warning' config_model_option_warning HARNESS_MODEL_PRECISION=int4
+run_case 'a model type with a quote and a statement is rejected' config_model_value_rejected 'HARNESS_MODEL_TYPE='"'"'llm";print(123);#'"'"
+run_case 'a model device with a quote is rejected' config_model_value_rejected 'HARNESS_MODEL_DEVICE='"'"'GPU";import os;#'"'"
+run_case 'a model revision with a quote is rejected' config_model_value_rejected 'HARNESS_MODEL_DOWNLOAD_REVISION='"'"'main";x=1;#'"'"
+run_case 'a model config with a single quote is rejected' config_model_config_rejected
+run_case 'plain model type, device list and revision are accepted' config_model_value_accepted HARNESS_MODEL_TYPE=llm 'HARNESS_MODEL_DEVICE=HETERO:GPU,CPU' HARNESS_MODEL_DOWNLOAD_REVISION=refs/pr/1
+run_case 'the conversion device is CPU when no Intel GPU is present' config_conversion_device HARNESS_MODEL_PRECISION=int8 '' CPU
+run_case 'the conversion device is GPU when an Intel render node exists' config_conversion_device HARNESS_MODEL_PRECISION=int8 ' --device=/dev/dri/renderD128' GPU
+run_case 'an explicit conversion device wins over detection' config_conversion_device HARNESS_MODEL_DEVICE=NPU '' NPU
+run_case 'install.sh applies a profile before validation' config_entrypoint profile
+run_case 'an install.sh flag overrides the profile' config_entrypoint flag
+run_case 'uninstall.sh reads the same profile' config_uninstall_print
+run_case 'the observability switch accepts only 1' config_rejects 'must be 1' HARNESS_OBS_ENABLE=yes
+run_case 'profile observability settings become enable arguments' obs_args_from_profile
+run_case 'observability settings without the enable switch are refused' obs_args_rejected 'need HARNESS_OBS_ENABLE=1' HARNESS_OBS_BACKEND=jaeger
+run_case 'no observability settings means no enable step' obs_args_without_enable
+run_case 'observability refuses a bad backend before anything is installed' obs_args_rejected '--backend must be' HARNESS_OBS_ENABLE=1 HARNESS_OBS_BACKEND=zipkin
+run_case 'observability refuses harness settings for the router target' obs_args_rejected 'apply to the harness' HARNESS_OBS_ENABLE=1 HARNESS_OBS_TARGET=router HARNESS_OBS_CONTENT=full
+run_case 'an observability endpoint needs the jaeger backend' obs_args_rejected 'needs HARNESS_OBS_BACKEND=jaeger' HARNESS_OBS_ENABLE=1 HARNESS_OBS_ENDPOINT=http://collector.invalid:4318/v1/traces
+run_case 'a harness target is refused for an agent without telemetry support' obs_args_rejected 'no telemetry support' HARNESS_OBS_ENABLE=1 HARNESS_OBS_TARGET=harness HARNESS_AGENT=deepagents-code
+run_case 'OpenClaw cannot preview with Jaeger' obs_args_rejected 'needs HARNESS_OBS_BACKEND=sqlite' HARNESS_OBS_ENABLE=1 HARNESS_OBS_BACKEND=jaeger HARNESS_OBS_CONTENT=preview HARNESS_AGENT=openclaw
+run_case 'the install-time hook runs observability enable with the profile arguments' obs_hook ok
+run_case 'a failed observability step fails the install with a retry hint' obs_hook fail
+run_case 'the example base profile loads and enables observability with Jaeger' example_profiles none hermes Qwen/Qwen3-8B '--target all --backend jaeger'
+run_case 'the small-host example overrides the model and keeps the base observability' example_profiles edge-small hermes Qwen/Qwen3-4B '--target all --backend jaeger'
+run_case 'the OpenClaw host example drops Jaeger so a preview is allowed' example_profiles edge-openclaw openclaw Qwen/Qwen3-8B '--target all --content preview'
+run_case 'the profile UI passes its own test suite' ui_server_tests
+run_case 'dcode uninstall finds uv in ~/.local/bin when it is not on PATH' dcode_remove_uv found
+run_case 'dcode uninstall warns and carries on when uv is nowhere' dcode_remove_uv missing
 finish_tests
