@@ -221,6 +221,9 @@ If you are able to discover network cameras but cannot authenticate to them, che
 - Ensure time synchronization between the ViPPET host and the cameras,
   as some ONVIF implementations require closely synchronized clocks for authentication.
 - Check for any specific ONVIF profiles or settings required by the cameras for authentication.
+- If a pipeline fails to start with `Camera '...' is not authorized; authorize it again on the Cameras
+  page`, `sensor-manager` was restarted or lost the camera in ONVIF discovery and no longer has its
+  credentials. Authorize the camera again in the *Cameras* tab.
 
 ---
 

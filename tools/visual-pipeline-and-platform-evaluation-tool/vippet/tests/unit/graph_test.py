@@ -8636,6 +8636,43 @@ class TestCustomRtspSource(unittest.TestCase):
         self.assertEqual(self._advanced_graph().determine_input_codec(), "H265")
         mock_probe.assert_not_called()
 
+    @patch("managers.camera_manager.CameraManager")
+    def test_apply_rtsp_connection_settings_sets_credentials(self, mock_manager_cls):
+        mock_manager_cls.return_value.get_rtsp_credentials.return_value = (
+            "admin",
+            "secret",
+        )
+
+        graph = self._advanced_graph().apply_rtsp_connection_settings()
+
+        data = graph.nodes[0].data
+        self.assertEqual((data["user-id"], data["user-pw"]), ("admin", "secret"))
+        self.assertEqual(data["location"], self.URL)
+        mock_manager_cls.return_value.get_rtsp_credentials.assert_called_once_with(
+            self.URL
+        )
+
+    @patch("managers.camera_manager.CameraManager")
+    def test_apply_rtsp_connection_settings_without_credentials(self, mock_manager_cls):
+        mock_manager_cls.return_value.get_rtsp_credentials.return_value = None
+
+        data = self._advanced_graph().apply_rtsp_connection_settings().nodes[0].data
+
+        self.assertNotIn("user-id", data)
+        self.assertNotIn("user-pw", data)
+
+    @patch("managers.camera_manager.CameraManager")
+    def test_apply_rtsp_connection_settings_service_error(self, mock_manager_cls):
+        from managers.camera_manager import CameraServiceError
+
+        mock_manager_cls.return_value.get_rtsp_credentials.side_effect = (
+            CameraServiceError(409, "Camera 'x' is not authorized")
+        )
+
+        with self.assertRaises(ValueError) as cm:
+            self._advanced_graph().apply_rtsp_connection_settings()
+        self.assertIn("not authorized", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

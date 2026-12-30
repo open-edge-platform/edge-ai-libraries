@@ -37,8 +37,17 @@ build GStreamer pipelines for them without implementing device discovery themsel
   application (for example a `gencamsrc` pipeline) controls the camera; it is retried in the
   next sweep. USB3 Vision devices reported by Aravis are ignored.
 
-Camera credentials are used only for the profile request. They are not stored, logged or
-returned by the service; clients that open RTSP streams must keep them on their side.
+Camera credentials accepted by a successful profile request are kept in memory, together with
+the loaded profiles, for as long as the camera stays discovered. They are lost when the service
+restarts or the camera stops answering WS-Discovery; the profiles must then be loaded again.
+Credentials are never written to disk or logged. Clients that open RTSP streams obtain them with
+`GET /api/v1/sensors/{sensor_id}/rtsp-url`, which returns the profile RTSP URL with
+`user:password@` embedded.
+
+> [!WARNING]
+> The API has no authentication, so anyone who can reach the service port can read the stored
+> camera credentials. Do not expose Sensor Manager to untrusted networks: restrict access with a
+> firewall, or set `SENSOR_MANAGER_HOST` to a specific address.
 
 ## Sensor identifiers
 

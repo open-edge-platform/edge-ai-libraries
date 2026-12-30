@@ -96,6 +96,13 @@ class TestCameraManager(unittest.TestCase):
         self.profiles_response = httpx.Response(
             200, json={"camera": NET_CAMERA_WITH_PROFILES}
         )
+        self.rtsp_url_response = httpx.Response(
+            200,
+            json={
+                "profile": "Main",
+                "rtsp_url": "rtsp://ad%40min:p%3A%2F%40%20w@192.168.1.100:554/main",
+            },
+        )
         self.manager = CameraManager()
         self.manager._transport = httpx.MockTransport(self._handle)
 
@@ -108,6 +115,8 @@ class TestCameraManager(unittest.TestCase):
             return httpx.Response(200, json=self.sensors)
         if request.method == "POST" and request.url.path.endswith("/profiles"):
             return self.profiles_response
+        if request.method == "GET" and request.url.path.endswith("/rtsp-url"):
+            return self.rtsp_url_response
         return httpx.Response(404, json={"detail": "not found"})
 
     def _fail_transport(self, request: httpx.Request) -> httpx.Response:
@@ -206,49 +215,76 @@ class TestCameraManager(unittest.TestCase):
         )
         self.assertIsNone(self.manager.get_usb_camera_details_by_device_path(""))
 
-    def test_load_camera_profiles_posts_credentials_and_caches_them(self):
+    def test_load_camera_profiles_posts_credentials_and_caches_profiles(self):
         self.manager.discover_all_cameras()
 
-        camera = self.manager.load_camera_profiles(NET_ID, "admin", "secret")
+        self.manager.load_camera_profiles(NET_ID, "admin", "secret")
 
         post = self.requests[-1]
         self.assertEqual(post.url.path, f"/api/v1/sensors/{NET_ID}/profiles")
         self.assertEqual(
             json.loads(post.content), {"username": "admin", "password": "secret"}
         )
-        net = cast(InternalNetworkCameraDetails, camera.details)
-        self.assertEqual((net.username, net.password), ("admin", "secret"))
-
         details = self.manager.get_network_camera_details_by_rtsp_url(f" {MAIN_URL} ")
         assert details is not None
-        self.assertEqual((details.username, details.password), ("admin", "secret"))
+        self.assertEqual(details.profiles[0].name, "Main")
         self.assertEqual(self.manager.get_encoding_for_rtsp_url(MAIN_URL), "H265")
         self.assertIsNone(self.manager.get_encoding_for_rtsp_url("rtsp://other/stream"))
 
-    def test_credentials_survive_rediscovery(self):
+    def test_get_rtsp_credentials_fetches_them_from_sensor_manager(self):
+        self.sensors = [USB_CAMERA, NET_CAMERA_WITH_PROFILES]
         self.manager.discover_all_cameras()
-        self.manager.load_camera_profiles(NET_ID, "admin", "secret")
+
+        credentials = self.manager.get_rtsp_credentials(f" {MAIN_URL} ")
+
+        self.assertEqual(credentials, ("ad@min", "p:/@ w"))
+        request = self.requests[-1]
+        self.assertEqual(request.url.path, f"/api/v1/sensors/{NET_ID}/rtsp-url")
+        self.assertEqual(request.url.params["profile"], "Main")
+
+    def test_get_rtsp_credentials_refreshes_empty_cache(self):
         self.sensors = [USB_CAMERA, NET_CAMERA_WITH_PROFILES]
 
-        self.manager.discover_all_cameras()
+        self.assertEqual(
+            self.manager.get_rtsp_credentials(MAIN_URL), ("ad@min", "p:/@ w")
+        )
+        self.assertEqual(
+            [r.url.path for r in self.requests],
+            ["/api/v1/sensors", f"/api/v1/sensors/{NET_ID}/rtsp-url"],
+        )
 
-        details = self.manager.get_network_camera_details_by_rtsp_url(MAIN_URL)
-        assert details is not None
-        self.assertEqual((details.username, details.password), ("admin", "secret"))
-
-    def test_credentials_dropped_when_camera_disappears(self):
-        self.manager.discover_all_cameras()
-        self.manager.load_camera_profiles(NET_ID, "admin", "secret")
-        self.sensors = [USB_CAMERA]
-        self.manager.discover_all_cameras()
+    def test_get_rtsp_credentials_unknown_url(self):
         self.sensors = [USB_CAMERA, NET_CAMERA_WITH_PROFILES]
 
+        self.assertIsNone(self.manager.get_rtsp_credentials("rtsp://other/stream"))
+        self.assertIsNone(self.manager.get_rtsp_credentials(""))
+        self.assertFalse(any(r.url.path.endswith("/rtsp-url") for r in self.requests))
+
+    def test_get_rtsp_credentials_not_authorized(self):
+        self.sensors = [USB_CAMERA, NET_CAMERA_WITH_PROFILES]
+        self.manager.discover_all_cameras()
+        for status in (404, 409):
+            self.rtsp_url_response = httpx.Response(
+                status, json={"detail": "not authorized"}
+            )
+            with self.assertRaises(CameraServiceError) as ctx:
+                self.manager.get_rtsp_credentials(MAIN_URL)
+            self.assertEqual(ctx.exception.status_code, status)
+            self.assertIn("authorize it again", ctx.exception.detail)
+
+    def test_get_rtsp_credentials_service_errors(self):
+        self.sensors = [USB_CAMERA, NET_CAMERA_WITH_PROFILES]
         self.manager.discover_all_cameras()
 
-        details = self.manager.get_network_camera_details_by_rtsp_url(MAIN_URL)
-        assert details is not None
-        self.assertIsNone(details.username)
-        self.assertIsNone(details.password)
+        self.rtsp_url_response = httpx.Response(200, json={"rtsp_url": None})
+        with self.assertRaises(CameraServiceError) as ctx:
+            self.manager.get_rtsp_credentials(MAIN_URL)
+        self.assertEqual(ctx.exception.detail, "Invalid response from camera service")
+
+        self.manager._transport = httpx.MockTransport(self._fail_transport)
+        with self.assertRaises(CameraServiceError) as ctx:
+            self.manager.get_rtsp_credentials(MAIN_URL)
+        self.assertEqual(ctx.exception.detail, "Camera service unavailable")
 
     def test_load_camera_profiles_raises_service_error_with_status(self):
         for status, body, detail in [

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.api.routes import health, sensors
-from src.core.camera_manager import CameraNotFoundError
+from src.core.camera_manager import CameraNotFoundError, CredentialsNotAvailableError
 from src.core.internal_types import (
     InternalCamera,
     InternalCameraProfileInfo,
@@ -207,3 +207,44 @@ def test_load_sensor_profiles_validates_body(client, manager, body):
     response = client.post(f"/api/v1/sensors/{NET_ID}/profiles", json=body)
     assert response.status_code == 422
     manager.load_camera_profiles.assert_not_called()
+
+
+def test_get_sensor_rtsp_url(client, manager):
+    manager.get_authenticated_rtsp_url.return_value = ("Main", "rtsp://admin:secret@h/main")
+
+    response = client.get(f"/api/v1/sensors/{NET_ID}/rtsp-url", params={"profile": "Main"})
+
+    assert response.status_code == 200
+    assert response.json() == {"profile": "Main", "rtsp_url": "rtsp://admin:secret@h/main"}
+    assert response.headers["cache-control"] == "no-store"
+    manager.get_authenticated_rtsp_url.assert_called_once_with(NET_ID, "Main")
+
+
+def test_get_sensor_rtsp_url_defaults_to_best_profile(client, manager):
+    manager.get_authenticated_rtsp_url.return_value = ("Main", "rtsp://admin:secret@h/main")
+
+    assert client.get(f"/api/v1/sensors/{NET_ID}/rtsp-url").status_code == 200
+    manager.get_authenticated_rtsp_url.assert_called_once_with(NET_ID, None)
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (ValueError("Invalid camera type"), 400),
+        (CameraNotFoundError("not found"), 404),
+        (CredentialsNotAvailableError("not authorized"), 409),
+        (RuntimeError("boom"), 500),
+    ],
+)
+def test_get_sensor_rtsp_url_errors(client, manager, error, status):
+    manager.get_authenticated_rtsp_url.side_effect = error
+
+    response = client.get(f"/api/v1/sensors/{NET_ID}/rtsp-url")
+
+    assert response.status_code == status
+
+
+def test_get_sensor_rtsp_url_validates_profile(client, manager):
+    response = client.get(f"/api/v1/sensors/{NET_ID}/rtsp-url", params={"profile": "x" * 257})
+    assert response.status_code == 422
+    manager.get_authenticated_rtsp_url.assert_not_called()

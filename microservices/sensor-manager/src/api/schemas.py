@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, SecretStr
 SENSOR_ID_PATTERN = r"^[A-Za-z0-9._:\-]+$"
 SENSOR_ID_MAX_LENGTH = 256
 CREDENTIAL_MAX_LENGTH = 256
+PROFILE_NAME_MAX_LENGTH = 256
 
 
 class CameraType(str, Enum):
@@ -119,3 +120,10 @@ class CameraAuthResponse(BaseModel):
     """Network camera with populated ONVIF profiles."""
 
     camera: Camera
+
+
+class AuthenticatedRtspUrlResponse(BaseModel):
+    """RTSP URL of an ONVIF profile with the stored credentials embedded as `user:password@`."""
+
+    profile: str
+    rtsp_url: str
