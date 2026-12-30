@@ -5,15 +5,15 @@
       "id": 1,
       "prompt_file": "example-prompts/01-local-app-rebuild.md",
       "prompt": "I just fixed a bug in pipeline-manager. Can you rebuild the VSS app images from source so I can redeploy and test the fix locally? I don't need a registry, just local tags.",
-      "expected_output": "Resolves the VSS app root with the bundled bootstrap helper, changes into it, runs plain `make build` for the application services only, explains that the effective image prefix comes from .env (shipped as intel/) and can be cleared with `REGISTRY_URL= PROJECT_NAME=` for bare local tags, verifies the result, and notes redeploying is handled by vss-deploy/setup.sh using the just-built images.",
+      "expected_output": "Resolves the VSS app root with the bundled bootstrap helper, changes into it, runs plain `make build` for the application services only, explains that the effective image prefix comes from .env (shipped as intel/) and can be cleared with `REGISTRY_URL= PROJECT_NAME=` for bare local tags, verifies the result, and notes redeploying is handled by vss-deploy using the just-built images.",
       "files": [],
       "expectations": [
         "The answer runs scripts/vss-bootstrap.sh to resolve APP_ROOT and cd into the VSS app root before building.",
         "The answer uses plain `make build` for the application services and does not run `make build-deps` for a day-to-day app change.",
         "The answer never invokes a top-level ./build.sh - the Makefile is the only build entry point.",
-        "The answer explains that no remote registry is needed and that the prefix comes from .env (shipped `intel/`), clearing it with `REGISTRY_URL= PROJECT_NAME=` only if genuinely bare local tags are wanted, and that the build prefix/TAG must match what setup.sh deploys with.",
+        "The answer explains that no remote registry is needed and that the prefix comes from .env (shipped `intel/`), clearing it with `REGISTRY_URL= PROJECT_NAME=` only if genuinely bare local tags are wanted, and that the build prefix/TAG must match what scripts/deploy.sh deploys with.",
         "The answer verifies the built images (for example `make list` and/or `docker images | grep -E 'pipeline-manager|vss-ui|video-search|video-ingestion'`).",
-        "The answer points deploy follow-up to vss-deploy/setup.sh rather than driving deployment through the build commands."
+        "The answer points deploy follow-up to vss-deploy rather than driving deployment through the build commands."
       ]
     },
     {
@@ -77,7 +77,7 @@
       "id": 6,
       "prompt_file": "example-prompts/06-copyleft-sources-build.md",
       "prompt": "For our compliance-tagged release, I need the VSS images built with COPYLEFT_SOURCES enabled so the copyleft build-arg is set on every image. Build both the dependency and app images this way, tag them `compliance-2026-07`, and don't push anywhere yet - just confirm locally that they built.",
-      "expected_output": "Sets ADD_COPYLEFT_SOURCES=true and TAG=compliance-2026-07, builds dependency images with `make build-deps` and application images with `make build` so the copyleft build arg is applied to every image, skips `make push` because the prompt asks for local confirmation only, and verifies local images show the requested tag.",
+      "expected_output": "Sets ADD_COPYLEFT_SOURCES=true and TAG=compliance-2026-07, runs `make build-deps` and `make build`, explains that the upstream DataPrep build does not expose a copyleft switch, skips `make push`, and verifies the local image tags.",
       "files": [],
       "expectations": [
         "The answer resolves and cd's into the VSS app root using scripts/vss-bootstrap.sh before building.",

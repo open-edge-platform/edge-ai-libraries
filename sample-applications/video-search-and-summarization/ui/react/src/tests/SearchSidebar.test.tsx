@@ -1,6 +1,7 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import axios from 'axios';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import { I18nextProvider } from 'react-i18next';
@@ -11,22 +12,46 @@ import SearchSidebar from '../components/Search/SearchSidebar.tsx';
 import i18n from '../utils/i18n';
 import { SearchReducers } from '../redux/search/searchSlice.ts';
 import { SearchQueryUI, SearchQueryStatus } from '../redux/search/search.ts';
+import { notify } from '../components/Notification/notify';
 
 
 // Mock i18next// Mock SearchSidebarItem component
 vi.mock('../components/Search/SearchSidebarItem.tsx', () => ({
-  SearchSidebarItem: ({ item, selected, isUnread, onClick }: any) => (
+  SearchSidebarItem: ({ item, selected, isUnread, onClick, checked, onCheckedChange }: any) => (
     <div
       data-testid={`search-sidebar-item-${item.queryId}`}
       onClick={onClick}
       className={selected ? 'selected' : ''}
       style={{ fontWeight: isUnread ? 'bold' : 'normal' }}
     >
+      <input
+        type='checkbox'
+        aria-label={`select ${item.queryId}`}
+        checked={checked}
+        onChange={(e) => onCheckedChange(e.target.checked)}
+      />
       <span>{item.query}</span>
       {selected && <span data-testid="selected-indicator">selected</span>}
       {isUnread && <span data-testid={`unread-${item.queryId}`}>unread</span>}
     </div>
   ),
+}));
+
+vi.mock('../components/Notification/notify', () => ({
+  notify: vi.fn(),
+  NotificationSeverity: { SUCCESS: 'success', ERROR: 'error', WARNING: 'warning', INFO: 'info' },
+}));
+
+vi.mock('../components/PopupModal/PopupModal', () => ({
+  default: ({ open, onSubmit, onClose, headingMsg, children, primaryButtonText, secondaryButtonText }: any) =>
+    open ? (
+      <div data-testid='popup-modal' role='dialog'>
+        <h2>{headingMsg}</h2>
+        <div>{children}</div>
+        <button onClick={onSubmit}>{primaryButtonText}</button>
+        <button onClick={onClose}>{secondaryButtonText}</button>
+      </div>
+    ) : null,
 }));
 
 const createMockStore = (initialState: any = {}) => {
@@ -368,6 +393,62 @@ describe('SearchSidebar Component', () => {
       expect(screen.queryByTestId('unread-query-1')).not.toBeInTheDocument();
       expect(screen.queryByTestId('unread-query-2')).not.toBeInTheDocument();
       expect(screen.queryByTestId('unread-query-3')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Deleting selected queries', () => {
+    const tick = (queryId: string) => fireEvent.click(screen.getByLabelText(`select ${queryId}`));
+
+    it('shows the delete button only once a query is ticked', () => {
+      renderComponent({ searchQueries: mockQueries });
+      expect(screen.queryByTestId('search-delete-selected')).toBeNull();
+
+      tick('query-1');
+      tick('query-3');
+      expect(screen.getByText('2 selected')).toBeInTheDocument();
+      expect(screen.getByTestId('search-delete-selected')).toHaveAccessibleName('Delete 2 selected queries');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+      expect(screen.queryByTestId('search-delete-selected')).toBeNull();
+    });
+
+    it('deletes the ticked queries after confirmation and keeps failures ticked', async () => {
+      const remove = vi
+        .spyOn(axios, 'delete')
+        .mockImplementation(async (url: string) =>
+          url.endsWith('/query-3') ? Promise.reject(new Error('boom')) : { data: {} },
+        );
+      renderComponent({ searchQueries: mockQueries });
+      tick('query-1');
+      tick('query-3');
+
+      fireEvent.click(screen.getByTestId('search-delete-selected'));
+      const modal = screen.getByTestId('popup-modal');
+      expect(within(modal).getByText('Delete 2 search queries?')).toBeInTheDocument();
+      expect(within(modal).getByText('Test Query 1')).toBeInTheDocument();
+      expect(within(modal).getByText('Test Query 3')).toBeInTheDocument();
+      fireEvent.click(within(modal).getByText('Delete'));
+
+      await waitFor(() => expect(notify).toHaveBeenCalledWith('1 query deleted', 'success'));
+      expect(notify).toHaveBeenCalledWith('Could not delete 1 query', 'error');
+      expect(remove).toHaveBeenCalledTimes(2);
+      expect(remove.mock.calls.map(([url]) => url.split('/').pop())).toEqual(['query-1', 'query-3']);
+      expect(screen.getByText('1 selected')).toBeInTheDocument();
+      expect((screen.getByLabelText('select query-3') as HTMLInputElement).checked).toBe(true);
+      remove.mockRestore();
+    });
+
+    it('cancelling the confirmation deletes nothing', () => {
+      const remove = vi.spyOn(axios, 'delete');
+      renderComponent({ searchQueries: mockQueries });
+      tick('query-2');
+      fireEvent.click(screen.getByTestId('search-delete-selected'));
+      fireEvent.click(within(screen.getByTestId('popup-modal')).getByText('Cancel'));
+
+      expect(screen.queryByTestId('popup-modal')).toBeNull();
+      expect(remove).not.toHaveBeenCalled();
+      expect(screen.getByText('1 selected')).toBeInTheDocument();
+      remove.mockRestore();
     });
   });
 });

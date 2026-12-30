@@ -52,21 +52,8 @@ export class VideoSummaryPage extends BasePage {
     return this.page.locator('[data-tour="create-summary-button"]');
   }
 
-  /** File input fallback (direct access if visible) */
-  private get fileInput(): Locator {
-    return this.page.locator('input[type="file"]').first();
-  }
-
-  /**
-   * "Upload New Video" clickable div inside the Create Summary dialog.
-   * Rendered as a <div> (not a <button>), scoped to the open Carbon modal.
-   * Clicking it triggers the OS file picker which Playwright intercepts.
-   */
   private get uploadNewVideoDiv(): Locator {
-    return this.page
-      .locator('.cds--modal.is-visible')
-      .getByText('Upload New Video', { exact: true })
-      .first();
+    return this.page.getByRole('dialog').getByRole('button', { name: 'Upload an MP4 video', exact: true });
   }
 
   /** Chunk duration numeric input inside the open Carbon modal — confirmed id="chunkDuration" */
@@ -96,8 +83,7 @@ export class VideoSummaryPage extends BasePage {
 
   /** "Use Audio in Summary" checkbox inside the open Carbon modal */
   private get audioCheckbox(): Locator {
-    const modal = this.page.locator('.cds--modal.is-visible');
-    return modal.getByLabel(/use audio/i).or(modal.getByLabel(/audio.*summary/i)).first();
+    return this.page.getByRole('dialog').getByRole('switch', { name: 'Transcribe audio', exact: true });
   }
 
   /**
@@ -116,13 +102,7 @@ export class VideoSummaryPage extends BasePage {
    * Appears after Step 1 (upload) → Step 2 (config/tag) → here.
    */
   private get createSummaryButton(): Locator {
-    const modal = this.page.locator('.cds--modal.is-visible');
-    return (
-      modal.getByRole('button', { name: /create new summary/i })
-        .or(modal.getByRole('button', { name: /create summary/i }))
-        .or(modal.getByRole('button', { name: /^create$/i }))
-        .first()
-    );
+    return this.page.getByRole('dialog').getByRole('button', { name: 'Start summary', exact: true });
   }
 
   /** Submit / Start Summary button inside the open Carbon modal */
@@ -151,37 +131,13 @@ export class VideoSummaryPage extends BasePage {
 
   /** Individual chunk progress/status indicators */
   private get chunkItems(): Locator {
-    return (
-      this.page
-        .locator('[data-testid="chunk-item"]')
-        .or(this.page.locator('.chunk-item, .chunk-card, .chunk-status'))
-    );
+    return this.page.locator('.chunks-container .chunk');
   }
 
-  /** Processing / in-progress indicator (spinner, progress bar, "processing" label) */
-  private get processingIndicator(): Locator {
-    return (
-      this.page.getByRole('progressbar')
-        .or(this.page.getByText(/processing|analyzing|generating/i))
-        .or(this.page.locator('[data-testid="processing-status"]'))
-        .first()
-    );
-  }
-
-  /**
-   * Final summary text displayed on the main page after processing completes.
-   *
-   * IMPORTANT: getByLabel(/summary/i) is NOT used here because it matches the
-   * Carbon modal container (aria-label="Create New Summary") which is hidden.
-   * Instead, target the actual summary content element on the main page.
-   */
   private get summaryTextArea(): Locator {
-    return (
-      this.page.locator('[data-testid="video-summary"]')
-        .or(this.page.locator('.summary-text, .summary-output, .summary-content'))
-        .or(this.page.locator('[id*="summary"][id!="produceFinalSummaryCheckbox"]').filter({ hasNotText: '' }))
-        .first()
-    );
+    return this.page.locator('section', { has: this.page.getByRole('heading', { name: 'Summary', exact: true }) })
+      .filter({ has: this.page.locator('button[data-tooltip="Download Summary"]') })
+      .locator('xpath=following-sibling::div[1]');
   }
 
   /** Any visible error alert on the page */
@@ -220,15 +176,8 @@ export class VideoSummaryPage extends BasePage {
    * "Recent Uploads" tab / option inside the Create New Summary modal.
    * Lets the user pick a previously uploaded video instead of uploading again.
    */
-  private get recentUploadsTab(): Locator {
-    const modal = this.page.locator('.cds--modal.is-visible');
-    return (
-      modal.getByRole('tab', { name: /recent.?upload/i })
-        .or(modal.getByRole('button', { name: /recent.?upload/i }))
-        .or(modal.getByText(/recent.?upload/i))
-        .or(modal.locator('[data-testid="recent-uploads-tab"]'))
-        .first()
-    );
+  private get recentUploads(): Locator {
+    return this.page.getByRole('dialog').getByRole('region', { name: 'Or pick a recent upload' });
   }
 
   // ── Audio settings ────────────────────────────
@@ -238,12 +187,7 @@ export class VideoSummaryPage extends BasePage {
    * Must be clicked to expand before the audio checkbox is visible.
    */
   private get audioSettingsSection(): Locator {
-    const modal = this.page.locator('.cds--modal.is-visible');
-    return (
-      modal.getByRole('button', { name: /audio settings/i })
-        .or(modal.getByText(/audio settings/i))
-        .first()
-    );
+    return this.page.getByRole('dialog').getByRole('button', { name: 'Audio', exact: true });
   }
 
   /**
@@ -251,56 +195,15 @@ export class VideoSummaryPage extends BasePage {
    * Confirmed id: "useAudioSummaryCheckbox" (hidden until Audio Settings expanded).
    */
   private get audioTranscriptCheckbox(): Locator {
-    return this.page.locator('#useAudioSummaryCheckbox, #audiocheckBox').first();
+    return this.page.getByRole('dialog').getByRole('switch', { name: 'Use full transcript for audio summary' });
   }
 
-  /**
-   * Headphone icon buttons next to chunk cards.
-   * The Carbon "headphones" icon has a distinctive path starting with "M25,16V15A9,9".
-   * Chunk icons are interactive and carry aria-labelledby (tooltip trigger).
-   */
   private get chunkHeadphoneIcons(): Locator {
-    return this.page
-      .locator('svg[aria-labelledby]')
-      .filter({ has: this.page.locator('path[d^="M25,16V15A9,9"]') });
-      
+    return this.chunkItems.getByRole('button', { name: 'Show Audio Transcript', exact: true });
   }
 
-  /**
-   * Headphone icon next to the final summary section.
-   * Same Carbon headphones path, but rendered with aria-hidden="true".
-   */
   private get finalSummaryHeadphoneIcon(): Locator {
-    return this.page
-      .locator('svg[aria-hidden="true"]')
-      .filter({ has: this.page.locator('path[d^="M25,16V15A9,9"]') })
-      .first();
-  }
-
-  /**
-   * Audio transcript popup / dialog that opens after clicking a headphone icon.
-   * Confirmed from live app: <dialog aria-label="Audio Transcript — Chunk N">.
-   */
-  private get audioTranscriptPopup(): Locator {
-    return (
-      this.page.getByRole('dialog', { name: /audio transcript/i })
-        .or(this.page.locator('[data-testid="audio-transcript-popup"]'))
-        .or(this.page.getByRole('dialog').filter({ hasText: /transcript/i }))
-        .first()
-    );
-  }
-
-  /**
-   * Download button inside the audio transcript popup, scoped to the popup
-   * itself so it never matches an unrelated download control elsewhere on the page.
-   */
-  private get audioTranscriptDownloadButton(): Locator {
-    return (
-      this.audioTranscriptPopup.getByRole('button', { name: /download/i })
-        .or(this.audioTranscriptPopup.locator('[data-testid="download-transcript"]'))
-        .or(this.audioTranscriptPopup.locator('button:has(svg[aria-label*="download" i])'))
-        .first()
-    );
+    return this.page.locator('button[data-tooltip="View Audio Transcript Summary"]');
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -341,29 +244,22 @@ export class VideoSummaryPage extends BasePage {
   // ── Recent uploads ────────────────────────────────────────────
 
   /**
-   * Open the Create New Summary modal and switch to the Recent Uploads tab
-   * instead of uploading a new file .
+   * Open the New summary dialog and wait for its recent uploads section.
    */
-  async openRecentUploadsTab() {
+  async openRecentUploads() {
     await this.openUploadDialog();
-    await this.recentUploadsTab.waitFor({ state: 'visible', timeout: 10000 });
-    await this.recentUploadsTab.click();
-    console.log('[DEBUG] Switched to Recent Uploads tab');
+    await expect(this.recentUploads).toBeVisible();
   }
 
   /**
    * Select the first available video from the recent uploads list.
-   * Recent uploads render as <video src="/datastore/video-summary/.../source.mp4">.
-   * Returns the src of the selected video.
+   * Returns the selected video card text.
    */
   async selectFirstRecentUpload(): Promise<string> {
-    const videoItem = this.page.locator('video[src*="/datastore/video-summary/"]').first();
-    await videoItem.waitFor({ state: 'visible', timeout: 10000 });
-    const src = (await videoItem.getAttribute('src').catch(() => 'unknown')) || 'unknown';
-    // Click the video (or its clickable parent card) to select it
+    const videoItem = this.recentUploads.locator('button[data-video-id]').first();
     await videoItem.click();
-    console.log(`[DEBUG] Selected recent upload: "${src}"`);
-    return src;
+    await expect(videoItem).toHaveAttribute('aria-pressed', 'true');
+    return (await videoItem.innerText()).trim();
   }
 
   // ── Audio settings ─────────────────────────────
@@ -373,14 +269,8 @@ export class VideoSummaryPage extends BasePage {
    * The audio checkboxes are hidden until this section is expanded.
    */
   async expandAudioSettings() {
-    try {
-      await this.audioSettingsSection.waitFor({ state: 'visible', timeout: 5000 });
+    if (await this.audioSettingsSection.getAttribute('aria-expanded') !== 'true') {
       await this.audioSettingsSection.click();
-      console.log('[DEBUG] Audio Settings section expanded');
-      // Small wait for animation
-      await this.page.waitForTimeout(500);
-    } catch (e) {
-      console.log(`[DEBUG] Audio Settings section not found or already expanded: ${e}`);
     }
   }
 
@@ -389,20 +279,8 @@ export class VideoSummaryPage extends BasePage {
    * Expands Audio Settings first if needed.
    */
   async enableAudioTranscript() {
-    await this.expandAudioSettings();
-    try {
-      const checkbox = this.audioTranscriptCheckbox;
-      await checkbox.waitFor({ state: 'attached', timeout: 5000 });
-      const isChecked = await checkbox.isChecked().catch(() => false);
-      if (!isChecked) {
-        await checkbox.click();
-        console.log('[DEBUG] Audio transcript checkbox enabled');
-      } else {
-        console.log('[DEBUG] Audio transcript checkbox already enabled');
-      }
-    } catch (e) {
-      console.log(`[DEBUG] Audio transcript checkbox not found: ${e}`);
-    }
+    await this.setAudioInSummary(true);
+    await this.audioTranscriptCheckbox.check();
   }
 
   /**
@@ -410,7 +288,7 @@ export class VideoSummaryPage extends BasePage {
    */
   async isAudioTranscriptChecked(): Promise<boolean> {
     await this.expandAudioSettings();
-    return this.audioTranscriptCheckbox.isChecked({ timeout: 5000 }).catch(() => false);
+    return this.audioTranscriptCheckbox.isChecked();
   }
 
   /**
@@ -427,52 +305,15 @@ export class VideoSummaryPage extends BasePage {
     return this.finalSummaryHeadphoneIcon.isVisible({ timeout: 5000 }).catch(() => false);
   }
 
-  /**
-   * Click the headphone icon next to a chunk (by index, 0-based).
-   * Opens the audio transcript popup. Clicks the icon's clickable parent
-   * since the SVG itself may have pointer-events disabled.
-   */
   async clickChunkHeadphoneIcon(index: number = 0) {
-    const icon = this.chunkHeadphoneIcons.nth(index);
-    await icon.waitFor({ state: 'visible', timeout: 10000 });
-    try {
-      await icon.click();
-    } catch {
-      // SVG may not be directly clickable – click its parent element
-      await icon.locator('xpath=..').click();
-    }
-    console.log(`[DEBUG] Clicked chunk headphone icon at index ${index}`);
+    await this.chunkHeadphoneIcons.nth(index).click();
   }
 
   /**
    * Click the headphone icon next to the final summary.
    */
   async clickFinalSummaryHeadphoneIcon() {
-    const icon = this.finalSummaryHeadphoneIcon;
-    await icon.waitFor({ state: 'visible', timeout: 10000 });
-    try {
-      await icon.click();
-    } catch {
-      await icon.locator('xpath=..').click();
-    }
-    console.log('[DEBUG] Clicked final summary headphone icon');
-  }
-
-  /**
-   * Returns true if the audio transcript popup is visible after clicking headphone icon.
-   */
-  async isAudioTranscriptPopupVisible(): Promise<boolean> {
-    return this.audioTranscriptPopup.isVisible({ timeout: 5000 }).catch(() => false);
-  }
-
-  /**
-   * Returns true if the download button is visible inside the audio transcript popup.
-   * Note: as of the current UI build, this popup only shows a Close button and the
-   * raw transcript text (SRT format) — no download button is rendered. This check
-   * is kept for forward compatibility / regression detection once the feature ships.
-   */
-  async isDownloadButtonVisible(): Promise<boolean> {
-    return this.audioTranscriptDownloadButton.isVisible({ timeout: 5000 }).catch(() => false);
+    await this.finalSummaryHeadphoneIcon.click();
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -526,9 +367,9 @@ export class VideoSummaryPage extends BasePage {
     await this.uploadButton.click();
     // Wait for Carbon modal to open (adds .is-visible class)
     await this.page.waitForSelector('.cds--modal.is-visible', { timeout: 10000 });
-    // Wait for "Upload New Video" div to appear = modal fully rendered
+    // Wait for the upload picker to become available.
     await this.uploadNewVideoDiv.waitFor({ state: 'visible', timeout: 10000 });
-    console.log('[DEBUG] Create Summary modal opened – Upload New Video div visible');
+    console.log('[DEBUG] New summary dialog opened');
     await this.logModalInputs();
   }
 
@@ -563,8 +404,7 @@ export class VideoSummaryPage extends BasePage {
 
   /**
    * Upload a video file by intercepting the OS file chooser triggered
-   * by the "Upload New Video" div inside the Carbon modal.
-   * Same pattern as the VSS Search UI upload flow.
+   * by the MP4 drop zone in the dialog.
    */
   async setVideoFile(filePath: string) {
     await this.uploadNewVideoDiv.waitFor({ state: 'visible', timeout: 10000 });
@@ -578,6 +418,10 @@ export class VideoSummaryPage extends BasePage {
 
   /** Set the chunk duration field (Step 2 of modal) */
   async setChunkDuration(seconds: number) {
+    const sampling = this.page.getByRole('dialog').getByRole('button', { name: 'Sampling & ingestion', exact: true });
+    if (await sampling.getAttribute('aria-expanded') !== 'true') {
+      await sampling.click();
+    }
     await this.chunkDurationInput.waitFor({ state: 'visible', timeout: 10000 });
     await this.chunkDurationInput.click({ clickCount: 3 });
     await this.chunkDurationInput.fill(String(seconds));
@@ -586,15 +430,7 @@ export class VideoSummaryPage extends BasePage {
 
   /** Set the sample frames per chunk field (Step 2 of modal) */
   async setSampleFramesPerChunk(frames: number) {
-    try {
-      await this.sampleFramesInput.waitFor({ state: 'visible', timeout: 5000 });
-      await this.sampleFramesInput.click({ clickCount: 3 });
-      await this.sampleFramesInput.fill(String(frames));
-      console.log(`[DEBUG] Sample frames per chunk set to ${frames}`);
-    } catch (e) {
-      // Frames input may not be present in this deployment or this step
-      console.log(`[DEBUG] Sample frames input not found, skipping. Check [DEBUG] After Next above for available inputs.`);
-    }
+    await this.sampleFramesInput.fill(String(frames));
   }
 
   /**
@@ -629,14 +465,14 @@ export class VideoSummaryPage extends BasePage {
 
   /** Toggle the "Use Audio in Summary" checkbox to the desired state */
   async setAudioInSummary(enabled: boolean) {
-    try {
-      const isChecked = await this.audioCheckbox.isChecked();
-      if (isChecked !== enabled) {
-        await this.audioCheckbox.click();
-      }
-    } catch {
-      // checkbox may not exist in all deployments
-    }
+    await this.expandAudioSettings();
+    await this.audioCheckbox.setChecked(enabled);
+  }
+
+  async startSummary(timeout: number) {
+    const dialog = this.page.getByRole('dialog', { name: 'New summary', exact: true });
+    await this.createSummaryButton.click();
+    await expect(dialog).toBeHidden({ timeout });
   }
 
   /**
@@ -667,19 +503,7 @@ export class VideoSummaryPage extends BasePage {
     }
     await this.clickNext();               // Step 2 → Step 3
 
-    // ── Step 3: Create ─────────────────────────────────────────
-    console.log('[DEBUG] Looking for Create New Summary button (Step 3)...');
-    await this.logModalInputs();
-    try {
-      await this.createSummaryButton.waitFor({ state: 'visible', timeout: 8000 });
-      await this.createSummaryButton.click();
-      console.log('[DEBUG] Clicked Create New Summary');
-    } catch {
-      // Fallback: click last primary button in modal
-      const lastBtn = this.page.locator('.cds--modal.is-visible').getByRole('button').last();
-      await lastBtn.click();
-      console.log('[DEBUG] Clicked Create New Summary (fallback last button)');
-    }
+    await this.startSummary(30000);
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -700,132 +524,28 @@ export class VideoSummaryPage extends BasePage {
     ]);
   }
 
-  /**
-   * Wait for chunk processing to start — at least one chunk indicator must appear.
-   */
-  async waitForChunksToAppear(timeout: number = 60000) {
-    await this.page.waitForFunction(
-      () => {
-        const keywords = ['chunk', 'progress', 'processing'];
-        const text = document.body.innerText.toLowerCase();
-        return keywords.some((k) => text.includes(k));
-      },
-      undefined,
-      { timeout }
-    );
+  async waitForChunksToAppear(timeout: number) {
+    await expect(this.chunkItems.first()).toBeVisible({ timeout });
   }
 
-  /**
-   * Wait for the final summary to appear on the page.
-   * Specifically looks for FINAL summary content, not chunk-level status text
-   * like "Video Chunks Summary: Completed" which appears earlier.
-   */
-  async waitForSummary(timeout: number = 120000) {
-    await this.page.waitForFunction(
-      () => {
-        const bodyText = document.body.innerText;
-        // Match "Final Summary" heading or summary text section headings used by VSS
-        // Do NOT match "Video Chunks Summary: Completed" which is chunk status
-        if (/\bfinal summary\b/i.test(bodyText)) return true;
-        if (/summary generation.*complet/i.test(bodyText)) return true;
-        // Look for a paragraph/div with substantial text (>100 chars) that is not a button
-        const candidates = Array.from(
-          document.querySelectorAll('p, [class*="summary-text"], [class*="summary-content"], [id*="summaryText"], textarea')
-        );
-        return candidates.some((el) => (el as HTMLElement).innerText?.trim().length > 100);
-      },
-      undefined,
-      { timeout }
-    ).catch(() => {
-      // If none of the above match, fall through to isSummaryGenerated check
-      console.log('[DEBUG] waitForSummary: no definitive summary pattern found within timeout');
-    });
+  async waitForSummary(timeout: number) {
+    await expect(this.summaryTextArea).toHaveText(/\S/, { timeout });
   }
 
-  /**
-   * Wait for all processing (chunks + summary) to finish.
-   * Waits until "processing" / spinner is gone.
-   */
-  async waitForProcessingComplete(timeout: number = 300000) {
-    // First, wait for spinner/progress bar to appear so we know it started
-    try {
-      await this.processingIndicator.waitFor({ timeout: 30000 });
-    } catch {
-      // Processing may have been fast enough to skip this
-    }
-
-    // Then wait for it to disappear
-    try {
-      await this.processingIndicator.waitFor({ state: 'hidden', timeout });
-    } catch {
-      // Already gone; continue
-    }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // Assertions / Status Checks
-  // ─────────────────────────────────────────────────────────────
-
-  /** Returns true if any chunk items or chunk status indicators are visible on the page */
   async areChunksVisible(): Promise<boolean> {
-    // Check dedicated chunk item selectors
-    const count = await this.chunkItems.count();
-    if (count > 0) return true;
-    // Check page text for chunk-related keywords including VSS button labels
-    const text = await this.page.innerText('body').catch(() => '');
-    return /chunk|segment|Video Chunks Summary/i.test(text);
+    return this.chunkItems.first().isVisible();
   }
 
-  /** Returns number of visible chunk items */
   async getChunkCount(): Promise<number> {
     return this.chunkItems.count();
   }
 
-  /** Returns true if the final summary has been generated */
   async isSummaryGenerated(): Promise<boolean> {
-    // Check 1: dedicated summary element locator
-    try {
-      const text = await this.summaryTextArea.innerText();
-      if (text.trim().length > 20) return true;
-    } catch { /* continue to fallback */ }
-
-    // Check 2: page-level text search for final summary patterns
-    const pageText = await this.page.innerText('body').catch(() => '');
-    if (/\bfinal summary\b/i.test(pageText)) return true;
-    if (/summary generation.*complet/i.test(pageText)) return true;
-
-    // Check 3: any paragraph/div with substantial text
-    const hasSummaryText = await this.page.evaluate(() => {
-      const candidates = Array.from(
-        document.querySelectorAll('p, textarea, [class*="summary-text"], [class*="summary-content"]')
-      );
-      return candidates.some((el) => (el as HTMLElement).innerText?.trim().length > 100);
-    }).catch(() => false);
-
-    return hasSummaryText;
+    return (await this.getSummaryText()).length > 0;
   }
 
-  /** Returns the summary text, or empty string if not yet generated */
   async getSummaryText(): Promise<string> {
-    // Try locator first
-    try {
-      const text = (await this.summaryTextArea.innerText()).trim();
-      if (text.length > 20) return text;
-    } catch { /* fall through */ }
-
-    // Fallback: extract longest paragraph/div text from the page
-    // (summary is typically the longest content block)
-    const text = await this.page.evaluate(() => {
-      const candidates = Array.from(
-        document.querySelectorAll('p, textarea, [class*="summary-text"], [class*="summary-content"]')
-      );
-      const texts = candidates
-        .map((el) => (el as HTMLElement).innerText?.trim() || '')
-        .filter((t) => t.length > 100);
-      return texts.sort((a, b) => b.length - a.length)[0] || '';
-    }).catch(() => '');
-
-    return text;
+    return (await this.summaryTextArea.isVisible()) ? (await this.summaryTextArea.innerText()).trim() : '';
   }
 
   /** Returns true if any error alert is shown */

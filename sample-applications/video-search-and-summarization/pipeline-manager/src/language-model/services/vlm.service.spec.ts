@@ -383,6 +383,29 @@ describe('VlmService', () => {
     });
   });
 
+  describe('videoInference', () => {
+    it('should send the frames as one video_url frame array', async () => {
+      const frames = ['https://example.com/f1.jpg', 'https://example.com/f2.jpg'];
+
+      const result = await service.videoInference('Describe the clip', frames);
+
+      expect(service.client.chat.completions.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Describe the clip' },
+                { type: 'video_url', video_url: { url: frames } },
+              ],
+            },
+          ],
+        }),
+      );
+      expect(result).toBe('Mocked response content');
+    });
+  });
+
   describe('runSingleImage', () => {
     it('should encode image to base64 and call OpenAI API', async () => {
       jest

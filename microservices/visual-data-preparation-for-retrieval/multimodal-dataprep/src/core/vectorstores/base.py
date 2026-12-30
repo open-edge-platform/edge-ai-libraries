@@ -15,11 +15,14 @@ actually performs today:
 * ``delete_embeddings`` - remove all vectors belonging to a single stored video
   (``bucket_name`` + ``video_id``), keeping the vector DB in sync when a video is
   deleted from storage.
+* ``count_embeddings`` - report the number of vectors currently retained for
+  live-stream status.
+* ``update_embeddings_metadata`` - overwrite mutable metadata (e.g. ``tags``)
+  on every vector of a single stored video, in place, without re-embedding.
 * ``health``         - report backend connectivity / status.
 
-Vector *querying* is deliberately omitted: no current endpoint queries vectors
-from the store (search is the retriever service's responsibility). Add query
-methods here only when an endpoint requires them.
+Vector retrieval is deliberately omitted: search is the retriever service's
+responsibility. The count operation exists only to report live-stream status.
 """
 
 from __future__ import annotations
@@ -134,6 +137,34 @@ class BaseVectorStore(ABC):
 
         Raises:
             Exception: If the backend delete operation fails.
+        """
+
+    @abstractmethod
+    def count_embeddings(self, bucket_name: str, video_id: str) -> int:
+        """Return the number of vectors currently stored for one video."""
+
+    @abstractmethod
+    def update_embeddings_metadata(
+        self, bucket_name: str, video_id: str, metadata: dict
+    ) -> int:
+        """Overwrite metadata fields on every vector belonging to one stored video.
+
+        Used to keep the vector DB in sync when a caller edits a video's mutable
+        metadata (for example its ``tags``) after ingestion, without re-running
+        the embedding pipeline. Vectors and every field not present in
+        ``metadata`` are left untouched. ``metadata`` uses canonical field names
+        and is adapted via :meth:`clean_metadata` before being written.
+
+        Args:
+            bucket_name: The storage bucket the video was ingested under.
+            video_id: The video directory / identifier whose vectors to update.
+            metadata: Canonical field name -> new value.
+
+        Returns:
+            int: The number of vectors updated (``0`` when the video has none).
+
+        Raises:
+            Exception: If the backend update operation fails.
         """
 
     @abstractmethod

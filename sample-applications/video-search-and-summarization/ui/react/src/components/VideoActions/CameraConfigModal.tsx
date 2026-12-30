@@ -1,6 +1,6 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { Button, Checkbox, Modal, ModalBody, ModalFooter } from '@carbon/react';
+import { Button, Checkbox, InlineNotification, Modal } from '@carbon/react';
 import axios from 'axios';
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -25,7 +25,7 @@ const Description = styled.p`
 const CameraList = styled.div`
   max-height: 18rem;
   overflow-y: auto;
-  border: 1px solid #e0e0e0;
+  border: 1px solid var(--oep-border);
   padding: 0.75rem;
   margin-bottom: 1rem;
 `;
@@ -96,10 +96,7 @@ const CameraConfigModal: FC<CameraConfigModalProps> = ({ open, onClose }) => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [cameraRes, mappingRes] = await Promise.all([
-        axios.get<CameraResponse>(camerasApi),
-        axios.get(mappingApi),
-      ]);
+      const [cameraRes, mappingRes] = await Promise.all([axios.get<CameraResponse>(camerasApi), axios.get(mappingApi)]);
 
       const cameraList = normalizeCameraList(cameraRes.data);
       const mapping = normalizeMapping(mappingRes.data);
@@ -156,46 +153,49 @@ const CameraConfigModal: FC<CameraConfigModalProps> = ({ open, onClose }) => {
     <StyledModal
       open={open}
       onRequestClose={onClose}
-      modalHeading={t('ConfigureCameras')}
-      passiveModal={true}
+      modalHeading={t('libCameraFolders')}
+      className='vlib-dialog'
+      primaryButtonText={t('Submit')}
+      secondaryButtonText={t('cancel')}
+      primaryButtonDisabled={loading || submitting || cameras.length === 0}
+      onRequestSubmit={handleSubmit}
+      onSecondarySubmit={onClose}
     >
-      <ModalBody>
-        <Description>{t('configureCamerasDescription')}</Description>
+      <Description>{t('configureCamerasDescription')}</Description>
 
-        <ButtonRow>
-          <Button kind='ghost' size='sm' disabled={loading || submitting} onClick={loadData}>
-            {t('refreshCameras')}
-          </Button>
-        </ButtonRow>
+      <InlineNotification
+        kind='info'
+        lowContrast
+        hideCloseButton
+        title=''
+        subtitle={t('libCameraFoldersNotice')}
+        data-testid='camera-folders-notice'
+      />
 
-        {loading ? (
-          <Description>{t('loadingCameras')}</Description>
-        ) : cameras.length === 0 ? (
-          <Description>{t('noCamerasAvailable')}</Description>
-        ) : (
-          <CameraList>
-            {cameras.map((camera) => (
-              <CameraRow key={camera}>
-                <Checkbox
-                  id={`camera-${camera}`}
-                  labelText={camera}
-                  checked={selectedCameras.includes(camera)}
-                  onChange={(_, { checked }) => handleToggleCamera(camera, checked)}
-                />
-              </CameraRow>
-            ))}
-          </CameraList>
-        )}
-      </ModalBody>
-
-      <ModalFooter>
-        <Button kind='secondary' disabled={submitting} onClick={onClose}>
-          {t('cancel')}
+      <ButtonRow>
+        <Button kind='ghost' size='sm' disabled={loading || submitting} onClick={loadData}>
+          {t('refreshCameras')}
         </Button>
-        <Button kind='primary' disabled={loading || submitting || cameras.length === 0} onClick={handleSubmit}>
-          {t('Submit')}
-        </Button>
-      </ModalFooter>
+      </ButtonRow>
+
+      {loading ? (
+        <Description>{t('loadingCameras')}</Description>
+      ) : cameras.length === 0 ? (
+        <Description>{t('noCamerasAvailable')}</Description>
+      ) : (
+        <CameraList>
+          {cameras.map((camera) => (
+            <CameraRow key={camera}>
+              <Checkbox
+                id={`camera-${camera}`}
+                labelText={camera}
+                checked={selectedCameras.includes(camera)}
+                onChange={(_, { checked }) => handleToggleCamera(camera, checked)}
+              />
+            </CameraRow>
+          ))}
+        </CameraList>
+      )}
     </StyledModal>
   );
 };

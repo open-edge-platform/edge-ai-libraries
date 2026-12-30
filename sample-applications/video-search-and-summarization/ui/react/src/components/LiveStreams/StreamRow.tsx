@@ -64,7 +64,14 @@ const Right = styled.div`
 `;
 
 const TagRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
   margin-top: 0.25rem;
+
+  & .cds--tag {
+    margin: 0;
+  }
 `;
 
 /** States from which pausing is meaningful. */
@@ -110,10 +117,19 @@ const StreamRow: FC<StreamRowProps> = ({ stream, onEdit, onDelete, onToggleState
         <Stats>
           {stats.frames_processed?.toLocaleString() ?? 0} {t('framesProcessed')}
           {' · '}
+          {stats.embeddings_retained?.toLocaleString() ?? '—'} {t('embeddingsRetained')}
+          {' · '}
           {stats.embeddings_created?.toLocaleString() ?? 0} {t('embeddingsCreated')}
           {' · '}
           {t('uptime')} {formatUptime(stats.uptime_seconds)}
-          {stats.reconnect_count > 0 && ` · ${stats.reconnect_count} ${t('reconnects')}`}
+          {stats.reconnect_count > 0 && (
+            <>
+              {' · '}
+              <span title={t('reconnectsHint')} data-testid='stream-reconnects'>
+                {t('reconnectsTotal', { count: stats.reconnect_count })}
+              </span>
+            </>
+          )}
         </Stats>
         {stream.state === LiveStreamState.ERROR && stream.last_error && (
           <ErrorText title={stream.last_error}>{stream.last_error}</ErrorText>

@@ -47,10 +47,12 @@ const clamp = (value: number, min: number, max: number): number => Math.min(Math
 
 const Wrapper = styled.div`
   position: relative;
+  // Keeps the map's own layers (controls, notices) from stacking over app chrome.
+  isolation: isolate;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #dde3e8;
+  background: var(--oep-accent);
   touch-action: none;
 `;
 
@@ -67,9 +69,9 @@ const ZoomControls = styled.div`
   display: flex;
   flex-direction: column;
   z-index: 3000;
-  background: #ffffff;
-  border-radius: 0.25rem;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  background: var(--oep-background);
+  border-radius: var(--oep-radius-sm);
+  box-shadow: var(--oep-shadow-sm);
 `;
 
 const AttributionBar = styled.div`
@@ -77,8 +79,8 @@ const AttributionBar = styled.div`
   bottom: 0.25rem;
   right: 0.5rem;
   font-size: 0.6875rem;
-  color: #333;
-  background: rgba(255, 255, 255, 0.7);
+  color: var(--oep-foreground);
+  background: color-mix(in srgb, var(--oep-background) 70%, transparent);
   padding: 0 0.25rem;
   z-index: 2500;
 `;
@@ -89,10 +91,10 @@ const UnmappedNotice = styled.div`
   left: 0.75rem;
   max-width: 60%;
   font-size: 0.75rem;
-  color: #0f62fe;
-  background: rgba(238, 244, 255, 0.95);
+  color: var(--oep-primary);
+  background: var(--oep-primary-tint);
   padding: 0.375rem 0.625rem;
-  border-radius: 0.25rem;
+  border-radius: var(--oep-radius-sm);
   z-index: 2500;
 `;
 
@@ -101,7 +103,7 @@ const EmptyNotice = styled.div`
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  color: #525252;
+  color: var(--oep-muted-foreground);
   font-style: italic;
   z-index: 2500;
 `;
@@ -111,11 +113,11 @@ const StaleNotice = styled.div`
   bottom: 1.75rem;
   left: 0.75rem;
   font-size: 0.75rem;
-  color: #8a3800;
-  background: rgba(255, 248, 225, 0.95);
-  border: 1px solid #f1c21b;
+  color: var(--oep-warning-foreground);
+  background: var(--oep-warning-tint);
+  border: 1px solid var(--oep-warning);
   padding: 0.25rem 0.5rem;
-  border-radius: 0.25rem;
+  border-radius: var(--oep-radius-sm);
   z-index: 2500;
 `;
 

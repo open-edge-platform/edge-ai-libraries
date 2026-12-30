@@ -14,7 +14,7 @@ const axiosGetMock = vi.fn();
 let suggestedTagsMock = ['tag1', 'tag2'];
 let videosMock: any[] = [];
 
-let VideoEmbeddingFlow: React.ComponentType<{ onClose?: () => void }>;
+let VideoEmbeddingFlow: React.ComponentType<{ onClose?: () => void; open?: boolean }>;
 
 const notificationSeverity = {
   SUCCESS: 'success',
@@ -22,18 +22,18 @@ const notificationSeverity = {
 } as const;
 
 vi.mock('@carbon/react', () => ({
-  Button: ({ children, disabled, onClick, ...rest }: any) => (
+  Button: ({ children, disabled, onClick, renderIcon: _icon, kind: _kind, ...rest }: any) => (
     <button disabled={disabled} onClick={onClick} {...rest}>
       {children}
     </button>
   ),
   ModalBody: ({ children, ...rest }: any) => (
-    <div data-testid="modal-body" {...rest}>
+    <div data-testid='modal-body' {...rest}>
       {children}
     </div>
   ),
   ModalFooter: ({ children, ...rest }: any) => (
-    <div data-testid="modal-footer" {...rest}>
+    <div data-testid='modal-footer' {...rest}>
       {children}
     </div>
   ),
@@ -42,19 +42,21 @@ vi.mock('@carbon/react', () => ({
     onChange,
     itemToString: _itemToString,
     initialSelectedItems: _initial,
+    selectedItems: _selected,
+    titleText: _title,
     sortItems: _sort,
     labelText: _label,
     ...rest
   }: any) => (
     <select
-      data-testid="multi-select"
+      data-testid='multi-select'
       onChange={(event) => {
         const value = event.target.value;
         onChange?.({ selectedItems: value ? [value] : [] });
       }}
       {...rest}
     >
-      <option value="" />
+      <option value='' />
       {items.map((item: string) => (
         <option key={item} value={item}>
           {item}
@@ -63,22 +65,32 @@ vi.mock('@carbon/react', () => ({
     </select>
   ),
   ProgressBar: ({ label, helperText, value }: any) => (
-    <div data-testid="progress-bar">
+    <div data-testid='progress-bar'>
       <span>{label}</span>
       <span>{helperText}</span>
       <span>{value}</span>
     </div>
   ),
-  TextInput: ({ value, onChange, id, ...rest }: any) => (
-    <input id={id} value={value} onChange={onChange} {...rest} />
-  ),
+  TextInput: ({
+    value,
+    onChange,
+    id,
+    labelText: _label,
+    helperText: _help,
+    hideLabel: _hide,
+    size: _size,
+    ...rest
+  }: any) => <input id={id} value={value} onChange={onChange} {...rest} />,
   Toggletip: ({ children }: any) => <div>{children}</div>,
   ToggletipButton: ({ children, ...rest }: any) => <button {...rest}>{children}</button>,
   ToggletipContent: ({ children }: any) => <div>{children}</div>,
 }));
 
 vi.mock('@carbon/icons-react', () => ({
-  Information: 'span',
+  ArrowRight: 'span',
+  Checkmark: 'span',
+  Search: 'span',
+  Time: 'span',
 }));
 
 vi.mock('react-i18next', () => ({
@@ -162,7 +174,7 @@ describe('VideoEmbeddingFlow', () => {
 
   it('renders step 0 and disables Next without a file', () => {
     renderFlow();
-    expect(screen.getAllByText('SelectVideo').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('summaryStepSelect').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 
@@ -201,15 +213,17 @@ describe('VideoEmbeddingFlow', () => {
     expect(revokeObjectURLSpy).not.toHaveBeenCalled();
   });
 
-  it('uploads video and triggers embedding on success', async () => {
+  it('uploads video with each tag once and triggers embedding on success', async () => {
     const onClose = vi.fn();
     axiosPostMock
-      .mockImplementationOnce((_url: string, formData: FormData, config?: { onUploadProgress?: (evt: any) => void }) => {
-        config?.onUploadProgress?.({ progress: 0.6 });
-        expect(formData.get('video')).toBeInstanceOf(File);
-        expect(formData.get('tags')).toBe('customTag,tag1');
-        return Promise.resolve({ data: { videoId: 'vid-123' } });
-      })
+      .mockImplementationOnce(
+        (_url: string, formData: FormData, config?: { onUploadProgress?: (evt: any) => void }) => {
+          config?.onUploadProgress?.({ progress: 0.6 });
+          expect(formData.get('video')).toBeInstanceOf(File);
+          expect(formData.get('tags')).toBe('customTag,tag1');
+          return Promise.resolve({ data: { videoId: 'vid-123' } });
+        },
+      )
       .mockResolvedValueOnce({ data: { status: 'success', message: 'done' } });
 
     renderFlow({ onClose });
@@ -220,7 +234,7 @@ describe('VideoEmbeddingFlow', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     const tagsInput = document.getElementById('videoTags') as HTMLInputElement;
-    fireEvent.change(tagsInput, { target: { value: 'customTag' } });
+    fireEvent.change(tagsInput, { target: { value: 'customTag, tag1, customTag' } });
     fireEvent.change(screen.getByTestId('multi-select'), { target: { value: 'tag1' } });
 
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
@@ -275,9 +289,7 @@ describe('VideoEmbeddingFlow', () => {
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(fileInput, { target: { files: [fileA, fileB] } });
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Next' })).not.toBeDisabled(),
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).not.toBeDisabled());
 
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
@@ -293,10 +305,7 @@ describe('VideoEmbeddingFlow', () => {
 
     expect(uploadedNames).toEqual(['first.mp4', 'second.mp4']);
     expect(batchSubmitBody).toMatchObject({ videoIds: ['vid-1', 'vid-2'] });
-    expect(notifyMock).toHaveBeenCalledWith(
-      'CreatingEmbeddings success',
-      notificationSeverity.SUCCESS,
-    );
+    expect(notifyMock).toHaveBeenCalledWith('CreatingEmbeddings success', notificationSeverity.SUCCESS);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -336,10 +345,7 @@ describe('VideoEmbeddingFlow', () => {
     await userEvent.click(screen.getByRole('button', { name: 'CreateVideoEmbedding' }));
 
     await waitFor(() => {
-      expect(notifyMock).toHaveBeenCalledWith(
-        'Video upload failed: Upload unreachable',
-        notificationSeverity.ERROR
-      );
+      expect(notifyMock).toHaveBeenCalledWith('Video upload failed: Upload unreachable', notificationSeverity.ERROR);
     });
 
     // Upload failed, so embedding creation must not have been attempted and no
@@ -347,10 +353,7 @@ describe('VideoEmbeddingFlow', () => {
     // mount is expected and intentional.)
     expect(axiosPostMock).toHaveBeenCalledTimes(1);
     expect(loadTagsMock).not.toHaveBeenCalled();
-    expect(notifyMock).not.toHaveBeenCalledWith(
-      'CreatingEmbeddings success',
-      notificationSeverity.SUCCESS,
-    );
+    expect(notifyMock).not.toHaveBeenCalledWith('CreatingEmbeddings success', notificationSeverity.SUCCESS);
   });
 
   it('revokes object URLs on unmount', async () => {
@@ -396,7 +399,7 @@ describe('VideoEmbeddingFlow', () => {
 
       await toggle('v1');
       expect(screen.getByTestId('recent-video-v1')).toHaveAttribute('aria-checked', 'false');
-      expect(screen.getByText(/selectedVideo: two\.mp4/)).toBeInTheDocument();
+      expect(screen.getByText(/selectedVideo: two$/)).toBeInTheDocument();
 
       await toggle('v2');
       expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
@@ -414,6 +417,15 @@ describe('VideoEmbeddingFlow', () => {
           ? Promise.reject(new Error(`copy failed for ${match[1]}`))
           : Promise.resolve({ data: { videoId: `${match[1]}-copy` } });
       };
+
+    it('holds no video players while the dialog is closed', () => {
+      const { rerender } = renderFlow({ open: false });
+      expect(screen.getByTestId('recent-video-v1')).toBeInTheDocument();
+      expect(document.querySelectorAll('video')).toHaveLength(0);
+
+      rerender(<VideoEmbeddingFlow onClose={vi.fn()} open />);
+      expect(document.querySelectorAll('video')).toHaveLength(3);
+    });
 
     it('shows that selected recent uploads are added again as new videos', async () => {
       renderFlow();
@@ -446,8 +458,8 @@ describe('VideoEmbeddingFlow', () => {
       await toggle('v2');
       await userEvent.click(screen.getByRole('button', { name: 'Next' }));
       await userEvent.click(screen.getByRole('button', { name: 'Next' }));
-      expect(screen.getByTitle('one.mp4')).toBeInTheDocument();
-      expect(screen.getByTitle('two.mp4')).toBeInTheDocument();
+      expect(screen.getByTitle('one')).toBeInTheDocument();
+      expect(screen.getByTitle('two')).toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: 'CreateVideoEmbedding' }));
 
       await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -483,7 +495,7 @@ describe('VideoEmbeddingFlow', () => {
 
       await waitFor(() =>
         expect(notifyMock).toHaveBeenCalledWith(
-          '1/2 success. videoUploadError: three.mp4: copy failed for v3',
+          '1/2 success. videoUploadError: three: copy failed for v3',
           notificationSeverity.ERROR,
         ),
       );
@@ -502,7 +514,7 @@ describe('VideoEmbeddingFlow', () => {
 
       await waitFor(() =>
         expect(notifyMock).toHaveBeenCalledWith(
-          'videoUploadError: one.mp4: copy failed for v1; two.mp4: copy failed for v2',
+          'videoUploadError: one: copy failed for v1; two: copy failed for v2',
           notificationSeverity.ERROR,
         ),
       );

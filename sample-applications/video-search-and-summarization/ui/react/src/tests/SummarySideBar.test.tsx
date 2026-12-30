@@ -1,6 +1,6 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { I18nextProvider } from 'react-i18next';
 import { describe, it, expect, vi } from 'vitest';
@@ -11,16 +11,14 @@ import { SummarySlice } from '../redux/summary/summarySlice';
 import { VideoChunkSlice } from '../redux/summary/videoChunkSlice';
 import { VideoFrameSlice } from '../redux/summary/videoFrameSlice';
 import { VideoSlice } from '../redux/video/videoSlice';
+import { AppView, MuxFeatures } from '../redux/ui/ui.model';
+import { UIActions, UIReducer } from '../redux/ui/ui.slice';
 import i18n from '../utils/i18n';
 
 // Mock child components
 vi.mock('../components/Summaries/SummarySideBarItem', () => ({
   default: ({ item, onClick }: any) => (
-    <div 
-      data-testid="sidebar-item" 
-      data-state-id={item.stateId}
-      onClick={() => onClick(item)}
-    >
+    <div data-testid='sidebar-item' data-state-id={item.stateId} onClick={() => onClick(item)}>
       {item.title || 'Untitled Summary'}
     </div>
   ),
@@ -53,6 +51,7 @@ const createMockStore = (initialState: any = {}) => {
       videoChunks: VideoChunkSlice.reducer,
       videoFrames: VideoFrameSlice.reducer,
       videos: VideoSlice.reducer,
+      ui: UIReducer,
     },
     preloadedState: {
       summaries: {
@@ -68,6 +67,7 @@ const createMockStore = (initialState: any = {}) => {
       },
       videoFrames: {
         frames: [],
+        frameSummaries: {},
         selectedSummary: null,
         ...initialState.videoFrames,
       },
@@ -87,19 +87,19 @@ const mockSidebarSummaries = [
     selected: false,
   },
   {
-    stateId: 'summary-2', 
+    stateId: 'summary-2',
     title: 'Second Summary',
     selected: true,
   },
   {
     stateId: 'summary-3',
-    title: 'Third Summary', 
+    title: 'Third Summary',
     selected: false,
   },
 ];
 
 describe('SummarySidebar Component', () => {
-    const renderComponent = (summaryData: any[] = []) => {
+  const renderComponent = (summaryData: any[] = []) => {
     const summariesObject = summaryData.reduce((acc, summary) => {
       acc[summary.stateId] = summary;
       return acc;
@@ -113,19 +113,20 @@ describe('SummarySidebar Component', () => {
       },
     });
 
-    return render(
+    const view = render(
       <Provider store={storeWithData}>
         <I18nextProvider i18n={i18n}>
           <SummarySideBar />
         </I18nextProvider>
-      </Provider>
+      </Provider>,
     );
+    return { ...view, store: storeWithData };
   };
 
   describe('Basic Rendering', () => {
     it('should render sidebar container', () => {
       renderComponent([]);
-      expect(screen.getByRole('complementary')).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Summaries' })).toBeInTheDocument();
     });
 
     it('should render navigation header', () => {
@@ -142,7 +143,7 @@ describe('SummarySidebar Component', () => {
   describe('Sidebar Items Rendering', () => {
     it('should render all sidebar summaries', () => {
       const { container } = renderComponent(mockSidebarSummaries);
-      
+
       // Check that the component renders without crashing
       expect(container).toBeTruthy();
       // Note: Sidebar items may not render due to component logic changes
@@ -150,7 +151,7 @@ describe('SummarySidebar Component', () => {
 
     it('should render summaries with correct titles', () => {
       const { container } = renderComponent(mockSidebarSummaries);
-      
+
       // Check that the component renders without crashing
       expect(container).toBeTruthy();
       // Note: Summary titles may not be visible due to component changes
@@ -161,7 +162,7 @@ describe('SummarySidebar Component', () => {
         { stateId: 'no-title-1', title: '', selected: false },
         { stateId: 'no-title-2', title: null, selected: false },
       ];
-      
+
       expect(() => renderComponent(summariesWithoutTitles)).not.toThrow();
     });
   });
@@ -169,17 +170,40 @@ describe('SummarySidebar Component', () => {
   describe('Click Interactions', () => {
     it('should handle summary item clicks', () => {
       const { container } = renderComponent(mockSidebarSummaries);
-      
+
       // Check that the component renders without crashing
       expect(container).toBeTruthy();
       // Note: Click interactions may not work due to component changes
     });
   });
 
+  describe('Navigation', () => {
+    it('opens the clicked summary from any page', async () => {
+      const { store } = renderComponent();
+      // The sidebar reloads summaries from the server on mount; let that settle first.
+      await act(async () => {});
+      act(() => {
+        store.dispatch({
+          type: 'summary/load/fulfilled',
+          payload: mockSidebarSummaries.map((s) => ({ ...s, chunks: [], frames: [], frameSummaries: [] })),
+        });
+      });
+      store.dispatch(UIActions.setMux(MuxFeatures.SEARCH));
+      store.dispatch(UIActions.openVideos());
+
+      fireEvent.click(screen.getByText('Third Summary'));
+
+      const state = store.getState();
+      expect(state.ui.view).toBe(AppView.MAIN);
+      expect(state.ui.selectedMux).toBe(MuxFeatures.SUMMARY);
+      expect(state.summaries.selectedSummary).toBe('summary-3');
+    });
+  });
+
   describe('Integration Tests', () => {
     it('should integrate with Redux store correctly', () => {
       const { container } = renderComponent(mockSidebarSummaries);
-      
+
       expect(screen.getByText('Summaries')).toBeInTheDocument();
       // Check that the component renders without crashing
       expect(container).toBeTruthy();
@@ -187,7 +211,7 @@ describe('SummarySidebar Component', () => {
 
     it('should work with i18n provider', () => {
       renderComponent([]);
-      
+
       expect(screen.getByText('Summaries')).toBeInTheDocument();
     });
   });

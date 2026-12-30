@@ -35,6 +35,14 @@ _BATCH_SIZE = 200
 # in practice while keeping the number of round-trips small.
 _DELETE_BATCH_SIZE = 64
 
+# In-place metadata updates (``FindDescriptor`` + ``UpdateEntity``) are also
+# bounded by the PMGD journal, so they are applied over contiguous
+# ``langchain_id`` ranges. Updating properties writes far less journal than
+# deleting nodes; 2048 descriptors per transaction was validated against VDMS
+# v2.12 without ``OutOfJournalSpace``.
+_UPDATE_BATCH_SIZE = 2048
+_ID_PROPERTY = "langchain_id"
+
 
 class _DummyEmbedding(Embeddings):
     """Minimal embedding shim; VDMS requires one but ``add_from`` bypasses it."""
@@ -289,6 +297,109 @@ class VDMSVectorStore(BaseVectorStore):
             cutoff,
         )
         return deleted
+
+    @serialize_vdms_calls
+    def count_embeddings(self, bucket_name: str, video_id: str) -> int:
+        """Count VDMS descriptors belonging to one video."""
+        self.connect()
+        query = [
+            {
+                "FindDescriptor": {
+                    "set": self.collection_name,
+                    "constraints": {
+                        "video_id": ["==", video_id],
+                        "bucket_name": ["==", bucket_name],
+                    },
+                    "results": {"count": ""},
+                }
+            }
+        ]
+        response, _ = self.client.query(query)
+        result = response[0] if response else {}
+        if "FailedCommand" in result:
+            raise RuntimeError(
+                f"VDMS count failed for {bucket_name}/{video_id}: "
+                f"{result.get('info', 'unknown error')}"
+            )
+        descriptor = result.get("FindDescriptor", {})
+        # VDMS reports count-only FindDescriptor results in `returned`.
+        count = descriptor.get("returned")
+        if descriptor.get("status") != 0 or type(count) is not int or count < 0:
+            raise RuntimeError(f"VDMS returned no valid count for {bucket_name}/{video_id}.")
+        return count
+
+    @serialize_vdms_calls
+    def update_embeddings_metadata(
+        self, bucket_name: str, video_id: str, metadata: dict
+    ) -> int:
+        """Overwrite metadata on a video's VDMS descriptors in place.
+
+        Every descriptor is written by ``langchain_vdms`` with a unique
+        ``langchain_id`` property. The video's ids are listed, sorted and
+        updated in contiguous ``[first, last]`` id ranges with one
+        ``FindDescriptor`` + ``UpdateEntity`` transaction per range, so a large
+        video never overflows the PMGD journal. Vectors are not touched.
+        """
+        properties = self.clean_metadata(metadata)
+        if not properties:
+            return 0
+        self.connect()
+        what = f"{bucket_name}/{video_id}"
+        constraints = {"video_id": ["==", video_id], "bucket_name": ["==", bucket_name]}
+
+        response, _ = self.client.query(
+            [
+                {
+                    "FindDescriptor": {
+                        "set": self.collection_name,
+                        "constraints": constraints,
+                        "results": {"list": [_ID_PROPERTY]},
+                    }
+                }
+            ]
+        )
+        result = response[0] if response else {}
+        if "FailedCommand" in result:
+            raise RuntimeError(
+                f"VDMS lookup failed for {what}: {result.get('info', 'unknown error')}"
+            )
+        entities = result.get("FindDescriptor", {}).get("entities") or []
+        ids = sorted({e[_ID_PROPERTY] for e in entities if e.get(_ID_PROPERTY)})
+        if len(ids) < len(entities):
+            logger.warning(
+                "%d VDMS descriptors for %s have no %s and were not updated",
+                len(entities) - len(ids),
+                what,
+                _ID_PROPERTY,
+            )
+
+        updated = 0
+        for start in range(0, len(ids), _UPDATE_BATCH_SIZE):
+            chunk = ids[start : start + _UPDATE_BATCH_SIZE]
+            range_constraints = dict(constraints)
+            range_constraints[_ID_PROPERTY] = [">=", chunk[0], "<=", chunk[-1]]
+            response, _ = self.client.query(
+                [
+                    {
+                        "FindDescriptor": {
+                            "set": self.collection_name,
+                            "_ref": 1,
+                            "constraints": range_constraints,
+                        }
+                    },
+                    {"UpdateEntity": {"_ref": 1, "properties": properties}},
+                ]
+            )
+            failed = next((r for r in response or [] if "FailedCommand" in r), None)
+            if failed is not None or len(response or []) < 2:
+                info = (failed or {}).get("info", "unexpected response")
+                raise RuntimeError(f"VDMS metadata update failed for {what}: {info}")
+            updated += int(response[1].get("UpdateEntity", {}).get("count", 0) or 0)
+
+        if updated:
+            self.update_index()
+        logger.info("Updated metadata on %d VDMS vectors for %s", updated, what)
+        return updated
 
     @serialize_vdms_calls
     def health(self) -> dict:

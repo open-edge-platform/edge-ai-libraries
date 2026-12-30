@@ -13,6 +13,8 @@ import { VideoFrameSlice } from '../redux/summary/videoFrameSlice';
 import { VideoSlice } from '../redux/video/videoSlice';
 import i18n from '../utils/i18n';
 import { StateActionStatus } from '../redux/summary/summary';
+import axios from 'axios';
+import { socket } from '../socket';
 
 // Mock socket
 vi.mock('../socket', () => ({
@@ -46,27 +48,27 @@ vi.mock('axios', () => ({
           },
         });
       }
-      
-      // Default response for other endpoints  
+
+      // Default response for other endpoints
       return Promise.resolve({
         data: {
-          multiFrame: 10, 
+          multiFrame: 10,
           framePrompt: 'test',
           chunks: [
-            { id: 1, text: 'chunk 1', status: 'complete' },
-            { id: 2, text: 'chunk 2', status: 'complete' },
-            { id: 3, text: 'chunk 3', status: 'complete' }
+            { chunkId: '1', duration: { from: 0, to: 30 } },
+            { chunkId: '2', duration: { from: 30, to: 60 } },
+            { chunkId: '3', duration: { from: 60, to: -1 } },
           ],
           frames: [
-            { id: 1, frameNumber: 1, summary: 'frame 1 summary' },
-            { id: 2, frameNumber: 2, summary: 'frame 2 summary' },
-            { id: 3, frameNumber: 3, summary: 'frame 3 summary' }
+            { chunkId: '1', frameId: '1', url: 'f1.jpg', videoTimeStamp: 0 },
+            { chunkId: '2', frameId: '2', url: 'f2.jpg', videoTimeStamp: 30 },
+            { chunkId: '3', frameId: '3', url: 'f3.jpg', videoTimeStamp: 60 },
           ],
           frameSummaries: [
             { frameId: 1, summary: 'frame 1 summary', status: 'complete' },
-            { frameId: 2, summary: 'frame 2 summary', status: 'complete' }
-          ]
-        } 
+            { frameId: 2, summary: 'frame 2 summary', status: 'complete' },
+          ],
+        },
       });
     }),
   },
@@ -80,23 +82,29 @@ vi.mock('../config', () => ({
   FEATURE_SUMMARY: 'ON',
   FEATURE_STATE: {
     ON: 'ON',
-    OFF: 'OFF'
-  }
+    OFF: 'OFF',
+  },
 }));
 
 // Mock Carbon components
 vi.mock('@carbon/react', () => ({
-  AILabel: ({ children }: any) => <div data-testid="ai-label">{children}</div>,
-  AILabelContent: ({ children }: any) => <div data-testid="ai-label-content">{children}</div>,
-  IconButton: ({ children, onClick }: any) => (
-    <button data-testid="icon-button" onClick={onClick}>
+  Toggletip: ({ children }: any) => <div data-testid='models-info'>{children}</div>,
+  ToggletipButton: ({ children, label }: any) => (
+    <button type='button' aria-label={label} data-testid='models-info-button'>
       {children}
     </button>
   ),
-  Modal: ({ children, open }: any) => open ? <div data-testid="modal">{children}</div> : null,
-  ModalBody: ({ children }: any) => <div data-testid="modal-body">{children}</div>,
+  ToggletipContent: ({ children }: any) => <div data-testid='models-info-content'>{children}</div>,
+  Button: ({ children, onClick }: any) => <button onClick={onClick}>{children}</button>,
+  IconButton: ({ children, onClick }: any) => (
+    <button data-testid='icon-button' onClick={onClick}>
+      {children}
+    </button>
+  ),
+  Modal: ({ children, open }: any) => (open ? <div data-testid='modal'>{children}</div> : null),
+  ModalBody: ({ children }: any) => <div data-testid='modal-body'>{children}</div>,
   Tag: ({ children, type, size }: any) => (
-    <span data-testid="tag" data-type={type} data-size={size}>
+    <span data-testid='tag' data-type={type} data-size={size}>
       {children}
     </span>
   ),
@@ -104,23 +112,26 @@ vi.mock('@carbon/react', () => ({
 
 // Mock icons
 vi.mock('@carbon/icons-react', () => ({
-  Renew: () => <span data-testid="renew-icon">↻</span>,
-  Download: () => <span data-testid="download-icon">⬇</span>,
-  Headphones: () => <span data-testid="headphones-icon">🎧</span>,
+  Renew: () => <span data-testid='renew-icon'>↻</span>,
+  Download: () => <span data-testid='download-icon'>⬇</span>,
+  Headphones: () => <span data-testid='headphones-icon'>🎧</span>,
+  Add: () => <span data-testid='add-icon'>+</span>,
+  Report: () => <span data-testid='report-icon'>R</span>,
+  Information: () => <span data-testid='information-icon'>i</span>,
+}));
+
+vi.mock('../components/VideoActions/SummarizeModal', () => ({
+  default: ({ open }: any) => (open ? <div data-testid='summarize-modal' /> : null),
 }));
 
 // Mock child components
 vi.mock('../components/Summaries/ChunksContainer', () => ({
-  default: () => <div data-testid="chunks-container">ChunksContainer</div>,
-}));
-
-vi.mock('../components/Summaries/SummariesContainer', () => ({
-  default: () => <div data-testid="summaries-container">SummariesContainer</div>,
+  default: () => <div data-testid='chunks-container'>ChunksContainer</div>,
 }));
 
 vi.mock('../components/Summaries/StatusTag', () => ({
   default: ({ action, label, count }: any) => (
-    <div data-testid="status-tag" data-action={action} data-label={label} data-count={count}>
+    <div data-testid='status-tag' data-action={action} data-label={label} data-count={count}>
       {label} {count && `(${count})`}
     </div>
   ),
@@ -130,23 +141,23 @@ vi.mock('../components/Summaries/StatusTag', () => ({
 
 // Mock Markdown
 vi.mock('react-markdown', () => ({
-  default: ({ children }: any) => <div data-testid="markdown">{children}</div>,
+  default: ({ children }: any) => <div data-testid='markdown'>{children}</div>,
 }));
 
 // Mock systemConfig
 const mockSystemConfig = {
   multiFrame: 10,
   framePrompt: 'Test frame prompt',
-  summaryMapPrompt: 'Test map prompt', 
+  summaryMapPrompt: 'Test map prompt',
   summaryReducePrompt: 'Test reduce prompt',
   summarySinglePrompt: 'Test single prompt',
   evamPipeline: 'test-pipeline',
   meta: {
     evamPipelines: [
       { value: 'test-pipeline', name: 'Test Pipeline' },
-      { value: 'pipeline-2', name: 'Pipeline 2' }
-    ]
-  }
+      { value: 'pipeline-2', name: 'Pipeline 2' },
+    ],
+  },
 };
 
 // Mock getSystemConfig hook
@@ -192,7 +203,7 @@ const createMockStore = (initialState: any = {}) => {
         ...initialState.summaries,
       },
       videoChunks: {
-        chunks: [],
+        chunks: {},
         selectedSummary: null,
         ...initialState.videoChunks,
       },
@@ -244,9 +255,9 @@ const mockSummary = {
     meta: {
       evamPipelines: [
         { value: 'test-pipeline', name: 'Test Pipeline' },
-        { value: 'pipeline-2', name: 'Pipeline 2' }
-      ]
-    }
+        { value: 'pipeline-2', name: 'Pipeline 2' },
+      ],
+    },
   },
   frameSummaryStatus: {
     complete: 5,
@@ -266,49 +277,69 @@ describe('Summary Component', () => {
       },
       videos: {
         selectedVideo: null,
-        videos: summaryData && summaryData.videoId ? [
-          {
-            id: summaryData.videoId,
-            name: 'test-video.mp4',
-            path: summaryData.videoPath || '/videos/test.mp4',
-            url: `http://localhost/video/${summaryData.videoId}`,
-          }
-        ] : [],
+        videos:
+          summaryData && summaryData.videoId
+            ? [
+                {
+                  id: summaryData.videoId,
+                  name: 'test-video.mp4',
+                  path: summaryData.videoPath || '/videos/test.mp4',
+                  url: `http://localhost/video/${summaryData.videoId}`,
+                },
+              ]
+            : [],
       },
       ...extraState,
     });
 
     let result: any;
     act(() => {
-      result = render(
-        <Provider store={storeWithData}>
-          <I18nextProvider i18n={i18n}>
-            <Summary />
-          </I18nextProvider>
-        </Provider>
-      );
+      result = render(renderTree(storeWithData));
     });
-    return result;
+    return { ...result, store: storeWithData };
   };
+
+  const renderTree = (store: any) => (
+    <Provider store={store}>
+      <I18nextProvider i18n={i18n}>
+        <Summary />
+      </I18nextProvider>
+    </Provider>
+  );
 
   describe('Initial Rendering', () => {
     it('should render "select a summary" message when no summary is selected', () => {
       renderComponent(null);
       // When no summaries are available, the component renders empty content
       // so check that summary content is not present
-      expect(screen.queryByTestId('ai-label')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('models-info')).not.toBeInTheDocument();
+      expect(screen.getByTestId('summary-empty')).toHaveTextContent('summaryEmptyTitle');
+    });
+
+    it('prompts to pick a summary when summaries exist but none is selected', () => {
+      renderComponent(null, {
+        summaries: { summaries: { 'test-summary-1': mockSummary }, selectedSummary: null },
+      });
+      expect(screen.getByTestId('summary-empty')).toHaveTextContent('summarySelectTitle');
+    });
+
+    it('opens the summarize modal from the empty state', () => {
+      renderComponent(null);
+      expect(screen.queryByTestId('summarize-modal')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /CreateSummary/ }));
+      expect(screen.getByTestId('summarize-modal')).toBeInTheDocument();
     });
 
     it('should render summary content when summary is selected', () => {
       renderComponent(mockSummary);
-      expect(screen.getByTestId('ai-label')).toBeInTheDocument();
+      expect(screen.getByTestId('models-info')).toBeInTheDocument();
       expect(screen.getByTestId('markdown')).toBeInTheDocument();
     });
 
     it('should render all child components when summary is selected', () => {
       renderComponent(mockSummary);
       expect(screen.getByTestId('chunks-container')).toBeInTheDocument();
-      expect(screen.getByTestId('summaries-container')).toBeInTheDocument();
+      expect(screen.queryByText('FrameSummaries')).not.toBeInTheDocument();
     });
   });
 
@@ -319,13 +350,116 @@ describe('Summary Component', () => {
       expect(videoElement).toBeInTheDocument();
       expect(videoElement).toHaveClass('video');
     });
+
+    it('loads the newly selected summary video instead of keeping the first one', () => {
+      const other = { ...mockSummary, stateId: 'test-summary-2', title: 'Other', videoId: 'test-video-2' };
+      const store = createMockStore({
+        summaries: {
+          selectedSummary: 'test-summary-1',
+          summaries: { 'test-summary-1': mockSummary, 'test-summary-2': other },
+        },
+        videos: {
+          selectedVideo: null,
+          videos: [
+            { videoId: 'test-video-1', url: 'http://localhost/v1.mp4' },
+            { videoId: 'test-video-2', url: 'http://localhost/v2.mp4' },
+          ],
+        },
+      });
+      act(() => {
+        render(renderTree(store));
+      });
+      const first = screen.getByTestId('summary-video');
+      expect(first).toHaveAttribute('src', 'http://localhost/v1.mp4');
+
+      act(() => {
+        store.dispatch(SummarySlice.actions.selectSummary('test-summary-2'));
+      });
+      const second = screen.getByTestId('summary-video');
+      expect(second).toHaveAttribute('src', 'http://localhost/v2.mp4');
+      // A fresh element, so the browser discards the previous media.
+      expect(second).not.toBe(first);
+    });
   });
 
-  describe('AI Label Information', () => {
-    it('should display AI label with system information', () => {
+  describe('Switching summaries', () => {
+    it('fetches chunks the newly selected summary missed and joins its room once', async () => {
+      const other = { ...mockSummary, stateId: 'test-summary-2', title: 'Other', videoId: 'test-video-2' };
+      const store = createMockStore({
+        summaries: {
+          selectedSummary: 'test-summary-1',
+          summaries: { 'test-summary-1': mockSummary, 'test-summary-2': other },
+        },
+      });
+      const get = vi.mocked(axios.get);
+      const original = get.getMockImplementation();
+      get.mockImplementation((url: string) =>
+        url.endsWith('/states/test-summary-2')
+          ? Promise.resolve({
+              data: {
+                stateId: 'test-summary-2',
+                title: 'Stale title',
+                chunks: [
+                  { chunkId: '1', duration: { from: 0, to: 18 } },
+                  { chunkId: '2', duration: { from: 18, to: -1 } },
+                ],
+                frames: [
+                  { chunkId: '1', frameId: '1', url: 'f1.jpg', videoTimeStamp: 0 },
+                  { chunkId: '2', frameId: '7', url: 'f7.jpg', videoTimeStamp: 18 },
+                ],
+                frameSummaries: [],
+              },
+            })
+          : original!(url),
+      );
+      const emit = vi.mocked(socket.emit);
+      emit.mockClear();
+
+      try {
+        act(() => {
+          render(renderTree(store));
+        });
+        await act(async () => {
+          store.dispatch(SummarySlice.actions.selectSummary('test-summary-2'));
+        });
+
+        const { videoChunks, videoFrames, summaries } = store.getState();
+        const chunkKeys = Object.keys(videoChunks.chunks).filter((key) => key.startsWith('test-summary-2#'));
+        expect(chunkKeys).toEqual(['test-summary-2#1', 'test-summary-2#2']);
+        expect(videoFrames.frames['test-summary-2#2#7']).toBeDefined();
+        // Live status and text stay with the socket events, not the snapshot.
+        expect(summaries.summaries['test-summary-2'].title).toBe('Other');
+
+        act(() => {
+          store.dispatch(
+            SummarySlice.actions.updateSummaryStatus({
+              stateId: 'test-summary-2',
+              chunkingStatus: StateActionStatus.COMPLETE,
+            } as never),
+          );
+        });
+        expect(emit.mock.calls.filter(([event, id]) => event === 'join' && id === 'test-summary-2')).toHaveLength(1);
+      } finally {
+        get.mockImplementation(original!);
+      }
+    });
+  });
+
+  describe('Models information', () => {
+    it('offers the models and pipeline settings behind an information button', () => {
       renderComponent(mockSummary);
-      expect(screen.getByTestId('ai-label')).toBeInTheDocument();
-      expect(screen.getByTestId('ai-label-content')).toBeInTheDocument();
+      expect(screen.getByTestId('models-info-button')).toHaveAccessibleName('summaryModelsInfo');
+      expect(screen.getByTestId('information-icon')).toBeInTheDocument();
+      expect(screen.getByTestId('models-info-content')).toHaveTextContent('Frame Captioning');
+    });
+
+    it('keeps the hero mounted across re-renders so an open popover stays open', () => {
+      const { rerender, store } = renderComponent(mockSummary);
+      const button = screen.getByTestId('models-info-button');
+      act(() => {
+        rerender(renderTree(store));
+      });
+      expect(screen.getByTestId('models-info-button')).toBe(button);
     });
   });
 
@@ -359,11 +493,11 @@ describe('Summary Component', () => {
       renderComponent(mockSummary);
       const refreshButtons = screen.getAllByTestId('icon-button');
       const refreshButton = refreshButtons[0]; // Get the first one
-      
+
       await act(async () => {
         fireEvent.click(refreshButton);
       });
-      
+
       // Just verify the component is still rendered and axios was called
       expect(screen.getByText('Test Summary')).toBeInTheDocument();
     });
@@ -388,7 +522,13 @@ describe('Summary Component', () => {
         systemConfig: { ...mockSummary.systemConfig, produceFinalSummary: false },
         videoSummaryStatus: StateActionStatus.COMPLETE,
         frameSummaries: {
-          'frame-1': { frameKey: 'frame-1', startFrame: 0, endFrame: 10, status: 'complete', summary: 'chunk 1 summary' },
+          'frame-1': {
+            frameKey: 'frame-1',
+            startFrame: 0,
+            endFrame: 10,
+            status: 'complete',
+            summary: 'chunk 1 summary',
+          },
         },
       };
       renderComponent(summaryData);
@@ -412,8 +552,24 @@ describe('Summary Component', () => {
           frames: {},
           selectedSummary: 'test-summary-1',
           frameSummaries: {
-            'frame-1': { frameKey: 'frame-1', stateId: 'test-summary-1', startFrame: '0', endFrame: '10', status: StateActionStatus.COMPLETE, summary: 'chunk 1 summary', frames: [] },
-            'frame-2': { frameKey: 'frame-2', stateId: 'test-summary-1', startFrame: '10', endFrame: '20', status: StateActionStatus.COMPLETE, summary: 'chunk 2 summary', frames: [] },
+            'frame-1': {
+              frameKey: 'frame-1',
+              stateId: 'test-summary-1',
+              startFrame: '0',
+              endFrame: '10',
+              status: StateActionStatus.COMPLETE,
+              summary: 'chunk 1 summary',
+              frames: [],
+            },
+            'frame-2': {
+              frameKey: 'frame-2',
+              stateId: 'test-summary-1',
+              startFrame: '10',
+              endFrame: '20',
+              status: StateActionStatus.COMPLETE,
+              summary: 'chunk 2 summary',
+              frames: [],
+            },
           },
         },
       });

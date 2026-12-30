@@ -1,5 +1,5 @@
 [
-  {"query": "VSS isn't working after I ran source setup.sh --summary, the UI at localhost:12345 just shows a blank page", "should_trigger": true},
+  {"query": "VSS isn't working after I ran make deploy-summary, the UI at localhost:12345 just shows a blank page", "should_trigger": true},
   {"query": "ovms-service keeps restarting - docker ps shows it as Restarting (1) 3 seconds ago over and over", "should_trigger": true},
   {"query": "I submitted a video for summarization but the job is stuck in 'In Progress' forever and nothing shows up in the UI", "should_trigger": true},
   {"query": "pipeline-manager logs show 'ECONNREFUSED' when trying to reach ovms-service:8300, how do I fix this?", "should_trigger": true},
@@ -15,7 +15,7 @@
   {"query": "ovms-service logs show a token limit warning. What is PM_SUMMARIZATION_MAX_COMPLETION_TOKENS and what should I set it to for best quality?", "should_trigger": false},
   {"query": "Can I run the VSS pipeline on a Kubernetes cluster instead of Docker Compose?", "should_trigger": false},
   {"query": "How do I build the VSS Docker images from source using build.sh?", "should_trigger": false},
-  {"query": "I want to change the nginx port from 12345 to 8080 in setup.sh - which variable controls that?", "should_trigger": false},
+  {"query": "I want to change the nginx port from 12345 to 8080 in scripts/deploy.sh - which variable controls that?", "should_trigger": false},
   {"query": "What does the multimodal-dataprep service do and how does FRAME_INTERVAL affect indexing performance?", "should_trigger": false},
   {"query": "How do I submit a video for summarization through the pipeline-manager REST API?", "should_trigger": false},
   {"query": "What React components make up the VSS unified UI and how are they structured?", "should_trigger": false}

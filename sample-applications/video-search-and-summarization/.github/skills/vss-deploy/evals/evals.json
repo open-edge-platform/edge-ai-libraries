@@ -10,18 +10,18 @@
       "files": [],
       "expectations": [
         "Provides the VSS bootstrap plus config and external credentials setup using `vss-bootstrap.sh`, `gen-secrets.sh`, `vss.config`, and `$VSS_CREDENTIALS_FILE`.",
-        "Provides `source setup.sh --stop` followed by `source setup.sh --summary` and does not claim that the deferred deployment completed.",
+        "Provides `make stop` followed by `make deploy-summary` and does not claim that the deferred deployment completed.",
         "Provides the `/manager/health` check and the default UI URL on port 12345."
       ]
     },
     {
       "id": 2,
       "eval_name": "dual-mode-dry-run",
-      "prompt": "Audit the VSS dual-UI configuration without launching containers. Show the config-only setup.sh command, the core Compose overlays and profiles it selects, and the two gateway URLs.",
+      "prompt": "Audit the VSS dual-UI configuration without launching containers. Show the config-only Make target, the core Compose overlays and profiles it selects, and the two gateway URLs.",
       "expected_output": "Explains the dual-mode config-only path, its core overlays and profiles, and the summary and search URLs.",
       "files": [],
       "expectations": [
-        "Provides `source setup.sh --summary --search config` or `source setup.sh --dual config` and says that it renders configuration without starting containers.",
+        "Provides `make config-dual` and says that it renders configuration without starting containers.",
         "Names the core dual-mode overlays `compose.base.yaml`, `compose.summary.yaml`, `compose.search.yaml`, and `compose.ui.yaml`, plus profiles `ovms` and `dual_ui`.",
         "Reports `/summary/` and `/search/` through the nginx gateway on port 12345."
       ]
@@ -29,13 +29,13 @@
     {
       "id": 3,
       "eval_name": "unified-custom-port-environment",
-      "prompt": "Prepare commands for a unified VSS deployment on port 18080. I need one command for the actual unified deployment and a separate command that I can source in my interactive shell before later manual Docker Compose work.",
-      "expected_output": "Separates the unified deployment command from interactive environment persistence and reports the custom-port URL.",
+      "prompt": "Prepare commands to preview and deploy unified VSS on port 18080. How do I use that port again for the health check?",
+      "expected_output": "Uses consistent port settings for config, deployment and health checks and reports the custom-port URL.",
       "files": [],
       "expectations": [
-        "Provides a unified deployment command using `APP_HOST_PORT=18080` with `source setup.sh --summary-and-search` or an equivalent unified alias.",
-        "Separately provides `APP_HOST_PORT=18080 source setup.sh --setenv` without a mode flag and explains why the user must source it in the interactive shell.",
-        "Explains that `--setenv` is mode-agnostic, notes that manual unified Compose work also needs mode-derived variables, and reports the UI on port 18080."
+        "Provides `make config-unified` before `make deploy-unified`.",
+        "Exports APP_HOST_PORT=18080 or repeats the override for all targets including `make health-check`.",
+        "Explains that Make does not change the calling shell and reports the UI on port 18080."
       ]
     },
     {
@@ -45,8 +45,8 @@
       "expected_output": "Documents the clean-data lifecycle operation and clearly distinguishes removed user data from preserved model assets.",
       "files": [],
       "expectations": [
-        "Provides `source setup.sh --clean-data` and explains that it stops and removes the VSS stack before deleting user-data volumes.",
-        "Names `docker_pg_data`, `docker_minio_data`, and `docker_vdms-db` as removed volumes.",
+        "Provides `make clean-data` and explains that it stops and removes the VSS stack before deleting user-data volumes.",
+        "Names `vss_pg_data`, `vss_minio_data`, and `vss_vdms-db` as removed volumes.",
         "States that model-cache volumes and the host-backed `ov_models/` directory are preserved."
       ]
     }

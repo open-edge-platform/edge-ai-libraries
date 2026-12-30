@@ -37,6 +37,7 @@ describe('EvamService', () => {
     const mockHttpService = {
       get: jest.fn(),
       post: jest.fn(),
+      delete: jest.fn(() => of({ data: {} })),
     };
 
     const mockConfigService = {
@@ -280,28 +281,100 @@ describe('EvamService', () => {
       );
     });
 
-    it('should handle errors gracefully', async () => {
-      // Setup mock data
+    it('should keep tracking a pipeline after a transient status error', async () => {
       service.inProgress.set('pipeline-123', {
         stateId: 'state-123',
         pipelineId: 'pipeline-123',
       });
-
-      // Mock an error
-      const errorSpy = jest.spyOn(console, 'log').mockImplementation();
       jest
         .spyOn(service, 'getPipelineStatus')
         .mockRejectedValueOnce(new Error('API error'));
 
       await service.checkChunkingStatus();
 
-      // Should have logged the error
-      expect(errorSpy).toHaveBeenCalledWith(expect.any(Error));
-
-      // Should reset the checking status
+      expect(service.inProgress.has('pipeline-123')).toBe(true);
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
       expect(service['checkingStatus']).toBe(false);
+    });
 
-      errorSpy.mockRestore();
+    it('should fail ingestion after repeated status errors', async () => {
+      service.inProgress.set('pipeline-123', {
+        stateId: 'state-123',
+        pipelineId: 'pipeline-123',
+      });
+      jest
+        .spyOn(service, 'getPipelineStatus')
+        .mockRejectedValue(new Error('API error'));
+
+      for (let i = 0; i < 12; i++) {
+        await service.checkChunkingStatus();
+      }
+
+      expect(service.inProgress.has('pipeline-123')).toBe(false);
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        PipelineEvents.CHUNKING_FAILED,
+        expect.objectContaining({ stateId: 'state-123' }),
+      );
+    });
+
+    it.each(['ERROR', 'ABORTED'])(
+      'should fail ingestion when the pipeline ends in %s',
+      async (state) => {
+        service.inProgress.set('pipeline-123', {
+          stateId: 'state-123',
+          pipelineId: 'pipeline-123',
+        });
+        jest
+          .spyOn(service, 'getPipelineStatus')
+          .mockResolvedValueOnce({ data: { state } } as any);
+
+        await service.checkChunkingStatus();
+
+        expect(service.inProgress.size).toBe(0);
+        expect(eventEmitter.emit).toHaveBeenCalledWith(
+          PipelineEvents.CHUNKING_FAILED,
+          expect.objectContaining({ stateId: 'state-123' }),
+        );
+      },
+    );
+
+    it('should fail ingestion when the pipeline no longer exists', async () => {
+      service.inProgress.set('pipeline-123', {
+        stateId: 'state-123',
+        pipelineId: 'pipeline-123',
+      });
+      jest
+        .spyOn(service, 'getPipelineStatus')
+        .mockRejectedValueOnce({ response: { status: 404 } });
+
+      await service.checkChunkingStatus();
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        PipelineEvents.CHUNKING_FAILED,
+        expect.objectContaining({ stateId: 'state-123' }),
+      );
+    });
+
+    it('should report other pipelines when one status read fails', async () => {
+      service.inProgress.set('pipeline-1', {
+        stateId: 'state-1',
+        pipelineId: 'pipeline-1',
+      });
+      service.inProgress.set('pipeline-2', {
+        stateId: 'state-2',
+        pipelineId: 'pipeline-2',
+      });
+      jest
+        .spyOn(service, 'getPipelineStatus')
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce({ data: { state: 'COMPLETED' } } as any);
+
+      await service.checkChunkingStatus();
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        PipelineEvents.CHECK_QUEUE_STATUS,
+        ['state-2'],
+      );
     });
 
     it('should not process if already checking status', async () => {
@@ -314,6 +387,30 @@ describe('EvamService', () => {
 
       // Should not have called getPipelineStatus
       expect(service.getPipelineStatus).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('stopping pipelines', () => {
+    it('aborts and untracks the pipelines of a removed summary', () => {
+      service.inProgress.set('pipeline-1', {
+        stateId: 'state-1',
+        pipelineId: 'pipeline-1',
+      });
+
+      service.summaryRemoved('state-1');
+
+      expect(service.inProgress.size).toBe(0);
+      expect(httpService.delete).toHaveBeenCalledWith(
+        'http://localhost:8080/pipelines/pipeline-1',
+      );
+    });
+
+    it('counts a pipeline start in flight as chunking in progress', () => {
+      service.markStarting('state-1');
+      expect(service.isChunkingInProgress('state-1')).toBe(true);
+
+      service.clearStarting('state-1');
+      expect(service.isChunkingInProgress('state-1')).toBe(false);
     });
   });
 });

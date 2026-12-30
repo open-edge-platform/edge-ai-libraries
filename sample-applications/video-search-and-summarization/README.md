@@ -9,13 +9,24 @@ Use the Video Search and Summarization (VSS) sample application to search throug
 
 This foundational sample application provides four deployment modes:
 
-| Mode | Setup Command | Usage | Capability |
+| Mode | Make command | Usage | Capability |
 |---|---|---|---|
-| 📝 Summary | `source setup.sh --summary` | Create concise summaries of long-form videos or live streams, automatically. | Combine insights from different data types using Generative AI Vision Language Models (VLMs), computer vision, and audio analysis. |
-| 🔍 Search | `source setup.sh --search` | Find specific content within large video datasets, or across live RTSP cameras, through natural language. | Extract and index visual, audio, and textual features from video frames using multimodal embedding models. Continuously index live RTSP camera streams. Query using natural language. |
-| 🔀 Dual UI | `source setup.sh --summary --search` | Run summarization and search side-by-side with separate UIs. | Both summary and search capabilities with independent UI instances. |
-| 🔗 Unified UI | `source setup.sh --summary-and-search` | Create summaries of videos and search for specific content in a single unified UI. | Search over video summary's text embeddings for more relevant results. |
+| 📝 `Summary` | `make deploy-summary` | Summarize uploaded videos. | Combine video frames, object detection, and audio transcripts to generate a summary. |
+| 🔍 `Search` | `make deploy-search` | Find specific content within large video datasets, or across live RTSP cameras, through natural language. | Extract and index visual, audio, and textual features from video frames using multimodal embedding models. Continuously index live RTSP camera streams. Query using natural language. |
+| 🔀 `Dual UI` | `make deploy-dual` | Run summarization and search side-by-side with separate UIs. | Both summary and search capabilities with independent UI instances. |
+| 🔗 `Unified UI` | `make deploy-unified` | Summarize videos and search in one UI. | Search the text of generated summaries rather than video frames. |
 
+## See It in Action
+
+**Summarize a video**: upload a video, pick a preset, and get a summary built from per-chunk captions, object detection, and the audio transcript.
+
+![Summarizing a store aisle video in the VSS UI](./docs/user-guide/_assets/vss-summary.gif)
+
+**Search your videos**: index videos, then describe a moment in natural language to get ranked clips with detections.
+
+![Indexing two street videos and searching them in natural language in the VSS UI](./docs/user-guide/_assets/vss-search.gif)
+
+<sub>Sample videos: `store-aisle-detection.mp4` from [intel-iot-devkit/sample-videos](https://github.com/intel-iot-devkit/sample-videos) (CC-BY-4.0), and `people.mp4` and `Coco Walking in Berkeley.mp4` from the [OpenVINO Notebooks sample data](https://storage.openvinotoolkit.org/repositories/openvino_notebooks/data/data/video/). Waiting time for processing is sped up.</sub>
 
 ## Why Use VSS?
 
@@ -34,7 +45,6 @@ The detailed documentation to help you get started, configure, and deploy the sa
 
 - **Deployment**
   - [How to Build from Source](./docs/user-guide/build-from-source.md): How to build from source code.
-  - [How to Deploy with Helm](./docs/user-guide/deploy-with-helm.md): How to deploy using the Helm chart.
 
 - **Features**
   - [Geo Spatial Map View](./docs/user-guide/geo-spatial-map-view.md): Show search results as pins on a map.

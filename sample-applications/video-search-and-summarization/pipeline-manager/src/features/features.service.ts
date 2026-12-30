@@ -44,4 +44,16 @@ export class FeaturesService {
   isImageSearchEnabled(): boolean {
     return this.features.imageSearchEnabled;
   }
+
+  /**
+   * Unified mode only: the search index holds summary-caption embeddings. In
+   * dual mode the index holds frame embeddings, so captions must stay out of it.
+   */
+  embedsChunkCaptions(): boolean {
+    return (
+      this.hasFeature(FeaturesEnum.SUMMARY) &&
+      this.hasFeature(FeaturesEnum.SEARCH) &&
+      !this.features.imageSearchEnabled
+    );
+  }
 }

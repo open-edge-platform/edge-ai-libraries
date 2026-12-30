@@ -8,7 +8,7 @@
       "expected_output": "Explains how to enable the optional VSS metrics overlay, names the Compose overlay and Metrics Manager service, and distinguishes live UI metrics from Pipeline Manager tracing.",
       "files": [],
       "expectations": [
-        "Mentions setting ENABLE_METRICS_MANAGER=true before sourcing setup.sh, with a supported mode such as source setup.sh --search or source setup.sh --summary --search.",
+        "Mentions setting ENABLE_METRICS_MANAGER=true before running Make, with a supported mode such as make deploy-search or make deploy-dual.",
         "Names the optional compose overlay file docker/compose.metrics-manager.yaml.",
         "Identifies the added service/container as metrics-manager and notes it uses docker.io/intel/metrics-manager:2026.2.0.",
         "References the health and SSE routes through nginx and/or Prometheus output on port 9273.",
@@ -22,7 +22,7 @@
       "expected_output": "Explains how to configure Pipeline Manager OpenTelemetry trace export to an external OTLP HTTP endpoint, including the service name, fallback behavior, and current limitations.",
       "files": [],
       "expectations": [
-        "Mentions setting OTLP_TRACE_URL to the external OTLP HTTP traces endpoint before sourcing setup.sh, for example OTLP_TRACE_URL=http://otel-collector.mycorp.local:4318/v1/traces source setup.sh --summary --search.",
+        "Mentions setting OTLP_TRACE_URL to the external OTLP HTTP traces endpoint before running Make, for example OTLP_TRACE_URL=http://otel-collector.mycorp.local:4318/v1/traces make deploy-dual.",
         "States that pipeline-manager/src/tracing.ts initializes NodeSDK with service name videoSummary and Node auto-instrumentations.",
         "Explains that OTLPTraceExporter is used only when OTLP_TRACE_URL is set; otherwise spans are emitted with ConsoleSpanExporter in pipeline-manager logs.",
         "Clarifies that VSS does not deploy its own OpenTelemetry Collector, trace backend, trace UI, or auth/header configuration for the exporter.",

@@ -138,6 +138,7 @@ describe('UiService', () => {
               .mockImplementation((stateId) =>
                 stateId === mockStateId ? { ...mockState } : undefined,
               ),
+            getQueuePosition: jest.fn().mockReturnValue(undefined),
           },
         },
         {
@@ -242,10 +243,25 @@ describe('UiService', () => {
           complete: 1,
           inProgress: 0,
           na: 0,
+          queued: 0,
           ready: 0,
+          error: 0,
         },
         videoSummaryStatus: mockState.status.summarizing,
+        queuePosition: null,
+        lastError: null,
       });
+    });
+
+    it('should report the queue position and last error', () => {
+      (stateService.getQueuePosition as jest.Mock).mockReturnValue(3);
+      const result = service.getStateStatus(mockStateId, {
+        ...mockState,
+        lastError: 'EVAM unreachable',
+      });
+
+      expect(result?.queuePosition).toBe(3);
+      expect(result?.lastError).toBe('EVAM unreachable');
     });
 
     it('should use provided state without fetching', () => {

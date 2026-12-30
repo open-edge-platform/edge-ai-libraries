@@ -30,7 +30,6 @@ const createMockStore = (initialState?: Partial<VideoFrameState>) => {
       videoFrames: {
         frames: {},
         frameSummaries: {},
-        selectedSummary: null,
         ...initialState,
       },
     },
@@ -74,7 +73,6 @@ describe('VideoFrameSlice', () => {
       
       expect(state.frames).toEqual({});
       expect(state.frameSummaries).toEqual({});
-      expect(state.selectedSummary).toBeNull();
     });
   });
 
@@ -210,33 +208,14 @@ describe('VideoFrameSlice', () => {
         expect(state.frameSummaries['state-1#frame-key-1'].status).toBe(StateActionStatus.COMPLETE);
       });
     });
-
-    describe('selectSummary', () => {
-      it('should set the selected summary', () => {
-        const store = createMockStore();
-        
-        store.dispatch(VideoFramesAction.selectSummary('state-1'));
-        
-        const state = store.getState().videoFrames;
-        expect(state.selectedSummary).toBe('state-1');
-      });
-
-      it('should update selected summary', () => {
-        const store = createMockStore({ selectedSummary: 'old-state' });
-        
-        store.dispatch(VideoFramesAction.selectSummary('new-state'));
-        
-        const state = store.getState().videoFrames;
-        expect(state.selectedSummary).toBe('new-state');
-      });
-    });
   });
 
   describe('VideoFrameSelector', () => {
     describe('with no selected summary', () => {
       it('should return empty arrays and empty functions', () => {
         const mockRootState = {
-          videoFrames: { frames: {}, frameSummaries: {}, selectedSummary: null },
+          videoFrames: { frames: {}, frameSummaries: {} },
+          summaries: { selectedSummary: null },
         } as unknown as RootState;
         
         const result = VideoFrameSelector(mockRootState);
@@ -274,8 +253,8 @@ describe('VideoFrameSlice', () => {
               'state-1#chunk-2#frame-3': frame3,
             },
             frameSummaries: {},
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         const result = VideoFrameSelector(mockRootState);
@@ -318,8 +297,8 @@ describe('VideoFrameSlice', () => {
               'state-1#key-2': summary2,
               'state-2#key-3': summary3,
             },
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         const result = VideoFrameSelector(mockRootState);
@@ -353,8 +332,8 @@ describe('VideoFrameSlice', () => {
               'state-1#key-2': summary2,
               'state-1#key-3': summary3,
             },
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         const result = VideoFrameSelector(mockRootState);
@@ -392,8 +371,8 @@ describe('VideoFrameSlice', () => {
               'state-2#chunk-1#2': frame3,
             },
             frameSummaries: {},
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         const result = VideoFrameSelector(mockRootState);
@@ -417,75 +396,14 @@ describe('VideoFrameSlice', () => {
               'state-1#chunk-1#frame-1': frame1,
             },
             frameSummaries: {},
-            selectedSummary: 'state-1',
           },
+          summaries: { selectedSummary: 'state-1' },
         } as unknown as RootState;
         
         const result = VideoFrameSelector(mockRootState);
         
         expect(result.frameData('state-1#chunk-1#frame-1')).toEqual(frame1);
         expect(result.frameData('non-existent-key')).toBeNull();
-      });
-
-      it('should calculate frame summary status for chunk correctly', () => {
-        // Note: The frameSummaryStatus function has a logic bug - it filters frames by chunkId only,
-        // not by stateId, but summaries are filtered by stateId implicitly in the Object.values call
-        const frame1 = createMockUIFrameForState({
-          stateId: 'state-1',
-          chunkId: 'chunk-1',
-          frameId: '1',
-        });
-        const frame2 = createMockUIFrameForState({
-          stateId: 'state-1',
-          chunkId: 'chunk-1',  
-          frameId: '3',
-        });
-        
-        const summary1 = createMockUIFrameSummary({
-          stateId: 'state-1',
-          startFrame: '1',
-          endFrame: '4', // Should overlap with both frames (1 and 3)
-          summary: 'Summary for frames 1-4',
-          status: StateActionStatus.COMPLETE,
-        });
-        
-        const mockRootState = {
-          videoFrames: {
-            frames: {
-              'state-1#chunk-1#1': frame1,
-              'state-1#chunk-1#3': frame2,
-            },
-            frameSummaries: {
-              'state-1#key-1': summary1,
-            },
-            selectedSummary: 'state-1',
-          },
-        } as unknown as RootState;
-        
-        const result = VideoFrameSelector(mockRootState);
-        const chunkStatus = result.frameSummaryStatus('chunk-1');
-        
-        // The function should find the relevant summary based on frame overlap
-        expect(chunkStatus.summaryUsingFrames).toBe(0); // COMPLETE status doesn't count
-        expect(chunkStatus.summaries).toHaveLength(1);
-        expect(chunkStatus.summaries[0].summary).toBe('Summary for frames 1-4');
-      });
-
-      it('should handle chunk with no frames', () => {
-        const mockRootState = {
-          videoFrames: {
-            frames: {},
-            frameSummaries: {},
-            selectedSummary: 'state-1',
-          },
-        } as unknown as RootState;
-        
-        const result = VideoFrameSelector(mockRootState);
-        const chunkStatus = result.frameSummaryStatus('chunk-1');
-        
-        expect(chunkStatus.summaryUsingFrames).toBe(0);
-        expect(chunkStatus.summaries).toEqual([]);
-        expect(chunkStatus.summaryStatus).toBe(StateActionStatus.NA);
       });
     });
   });

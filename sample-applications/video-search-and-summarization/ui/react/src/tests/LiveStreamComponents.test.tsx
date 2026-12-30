@@ -10,7 +10,7 @@ import StreamFormModal from '../components/LiveStreams/StreamFormModal';
 import StreamRow from '../components/LiveStreams/StreamRow';
 import StreamStateTag from '../components/LiveStreams/StreamStateTag';
 import { LiveStream, LiveStreamState } from '../redux/streams/streams';
-import { StreamsReducers } from '../redux/streams/streamsSlice';
+import { StreamsActions, StreamsReducers } from '../redux/streams/streamsSlice';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -66,6 +66,7 @@ const makeStream = (overrides: Partial<LiveStream> = {}): LiveStream => ({
   stats: {
     frames_processed: 1234,
     embeddings_created: 56,
+    embeddings_retained: 42,
     segments_stored: 2,
     frames_stored: 10,
     reconnect_count: 0,
@@ -76,8 +77,7 @@ const makeStream = (overrides: Partial<LiveStream> = {}): LiveStream => ({
 
 const store = () => configureStore({ reducer: { streams: StreamsReducers } });
 
-const wrap = (node: ReactNode, s = store()) =>
-  render(<Provider store={s}>{node}</Provider>);
+const wrap = (node: ReactNode, s = store()) => render(<Provider store={s}>{node}</Provider>);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -120,6 +120,9 @@ describe('StreamRow', () => {
     expect(screen.getByText('lobby-cam')).toBeTruthy();
     expect(screen.getByText('rtsp://cam-1:554/live')).toBeTruthy();
     expect(screen.getByTestId('stream-row-stream-1')).toBeTruthy();
+    const stats = screen.getByTestId('stream-row-stream-1').textContent ?? '';
+    expect(stats).toMatch(/42\s+embeddingsRetained/);
+    expect(stats).toMatch(/56\s+embeddingsCreated/);
   });
 
   it('formats uptime as hours and minutes', () => {
@@ -130,12 +133,7 @@ describe('StreamRow', () => {
   });
 
   it('surfaces last_error only in the error state', () => {
-    const { rerender } = render(
-      <StreamRow
-        stream={makeStream({ last_error: 'connection refused' })}
-        {...handlers}
-      />,
-    );
+    const { rerender } = render(<StreamRow stream={makeStream({ last_error: 'connection refused' })} {...handlers} />);
     expect(screen.queryByText('connection refused')).toBeNull();
 
     rerender(
@@ -150,15 +148,19 @@ describe('StreamRow', () => {
     expect(screen.getByText('connection refused')).toBeTruthy();
   });
 
+  it('labels reconnects as a lifetime total with an explanatory hint', () => {
+    const stream = makeStream();
+    render(<StreamRow stream={{ ...stream, stats: { ...stream.stats, reconnect_count: 3 } }} {...handlers} />);
+
+    const label = screen.getByTestId('stream-reconnects');
+    expect(label.textContent).toBe('reconnectsTotal');
+    expect(label.getAttribute('title')).toBe('reconnectsHint');
+  });
+
   it('tolerates a stream with no stats block', () => {
     // The poller can emit a freshly registered stream before the worker has
     // reported anything.
-    render(
-      <StreamRow
-        stream={makeStream({ stats: undefined as never })}
-        {...handlers}
-      />,
-    );
+    render(<StreamRow stream={makeStream({ stats: undefined as never })} {...handlers} />);
 
     expect(screen.getByText('lobby-cam')).toBeTruthy();
   });
@@ -177,9 +179,7 @@ describe('StreamFormModal', () => {
     // never apply the change.
     wrap(<StreamFormModal open stream={makeStream()} onClose={vi.fn()} />);
 
-    expect(screen.getByTestId('stream-url-readonly').textContent).toBe(
-      'rtsp://cam-1:554/live',
-    );
+    expect(screen.getByTestId('stream-url-readonly').textContent).toBe('rtsp://cam-1:554/live');
     expect(screen.queryByTestId('stream-url-input')).toBeNull();
   });
 
@@ -206,9 +206,7 @@ describe('StreamFormModal', () => {
     });
 
     // Only the backend's redacted response reaches the store.
-    await waitFor(() =>
-      expect(s.getState().streams.streams).toHaveLength(1),
-    );
+    await waitFor(() => expect(s.getState().streams.streams).toHaveLength(1));
     expect(JSON.stringify(s.getState().streams)).not.toContain('secret');
     expect(onClose).toHaveBeenCalled();
   });
@@ -224,16 +222,32 @@ describe('StreamFormModal', () => {
     // Leaving the field surfaces the validation message.
     fireEvent.blur(urlInput);
 
-    await waitFor(() =>
-      expect(screen.getByText('streamUrlInvalid')).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByText('streamUrlInvalid')).toBeTruthy());
     // The submit button stays disabled for malformed input, so the stream can
     // never be created from an invalid URL.
-    expect(
-      (screen.getByRole('button', { name: 'addStream' }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    expect((screen.getByRole('button', { name: 'addStream' }) as HTMLButtonElement).disabled).toBe(true);
     expect(mockCreateStream).not.toHaveBeenCalled();
+  });
+
+  it('warns about a url that is already registered but still allows adding it', async () => {
+    const s = store();
+    s.dispatch(StreamsActions.streamsSync([makeStream({ stream_url: 'rtsp://***@cam-1:554/live' })]));
+    wrap(<StreamFormModal open onClose={vi.fn()} />, s);
+
+    const urlInput = screen.getByTestId('stream-url-input');
+    fireEvent.change(urlInput, { target: { value: 'rtsp://admin:secret@CAM-1:554/live/' } });
+
+    expect(screen.getByText('streamUrlDuplicate')).toBeTruthy();
+    expect(urlInput.getAttribute('aria-invalid')).not.toBe('true');
+    const submit = screen.getByRole('button', { name: 'addStream' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(mockCreateStream).toHaveBeenCalledWith(
+        expect.objectContaining({ stream_url: 'rtsp://admin:secret@CAM-1:554/live/' }),
+      ),
+    );
   });
 
   it('clears the url error once the field is emptied', async () => {
@@ -243,22 +257,15 @@ describe('StreamFormModal', () => {
     fireEvent.change(urlInput, { target: { value: 'http://cam-9/live' } });
     fireEvent.blur(urlInput);
 
-    await waitFor(() =>
-      expect(screen.getByText('streamUrlInvalid')).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByText('streamUrlInvalid')).toBeTruthy());
 
     // Clearing the input is "incomplete", not "invalid": the error must go away
     // instead of sticking until a valid URL is pasted.
     fireEvent.change(urlInput, { target: { value: '' } });
 
-    await waitFor(() =>
-      expect(screen.queryByText('streamUrlInvalid')).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByText('streamUrlInvalid')).toBeNull());
     // Still not submittable while empty.
-    expect(
-      (screen.getByRole('button', { name: 'addStream' }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    expect((screen.getByRole('button', { name: 'addStream' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   // The URL is the only field the ingestion API requires: the name falls back
@@ -302,9 +309,7 @@ describe('StreamFormModal', () => {
   it('keeps the frame interval field blank when cleared instead of snapping to a default', () => {
     const { container } = wrap(<StreamFormModal open onClose={vi.fn()} />);
 
-    const frameInput = container.querySelector<HTMLInputElement>(
-      '#stream-frame-interval',
-    );
+    const frameInput = container.querySelector<HTMLInputElement>('#stream-frame-interval');
     expect(frameInput).toBeTruthy();
 
     fireEvent.change(frameInput!, { target: { value: '' } });
@@ -321,21 +326,14 @@ describe('StreamFormModal', () => {
       target: { value: 'rtsp://cam-9:554/live' },
     });
 
-    const frameInput = container.querySelector<HTMLInputElement>(
-      '#stream-frame-interval',
-    );
+    const frameInput = container.querySelector<HTMLInputElement>('#stream-frame-interval');
     fireEvent.change(frameInput!, { target: { value: '99' } });
 
     // The invalid state surfaces the message next to the field (not only as a
     // toast after an attempted submit)...
-    await waitFor(() =>
-      expect(screen.getByText('frameIntervalInvalid')).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByText('frameIntervalInvalid')).toBeTruthy());
     // ...and the Add stream button is greyed out while the value is invalid.
-    expect(
-      (screen.getByRole('button', { name: 'addStream' }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    expect((screen.getByRole('button', { name: 'addStream' }) as HTMLButtonElement).disabled).toBe(true);
     expect(mockCreateStream).not.toHaveBeenCalled();
   });
 
@@ -344,9 +342,7 @@ describe('StreamFormModal', () => {
 
     const { container } = wrap(<StreamFormModal open onClose={vi.fn()} />);
 
-    const checkbox = container.querySelector<HTMLInputElement>(
-      '#stream-enable-detection',
-    );
+    const checkbox = container.querySelector<HTMLInputElement>('#stream-enable-detection');
     expect(checkbox?.checked).toBe(true);
 
     fireEvent.change(screen.getByTestId('stream-url-input'), {
@@ -366,7 +362,7 @@ describe('StreamFormModal', () => {
     fireEvent.change(screen.getByTestId('stream-name-input'), {
       target: { value: 'renamed' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'editStream' }));
+    fireEvent.click(screen.getByRole('button', { name: 'libSave' }));
 
     await waitFor(() => expect(mockUpdateStream).toHaveBeenCalled());
 
@@ -399,14 +395,7 @@ describe('StreamFormModal', () => {
   // LiveStreamModal passing a `key` derived from the edited stream id. This
   // test reproduces that contract so a regression in either half is caught.
   it('repopulates the form when the edited stream changes', () => {
-    const { rerender } = wrap(
-      <StreamFormModal
-        key='form-stream-1'
-        open
-        stream={makeStream()}
-        onClose={vi.fn()}
-      />,
-    );
+    const { rerender } = wrap(<StreamFormModal key='form-stream-1' open stream={makeStream()} onClose={vi.fn()} />);
 
     rerender(
       <Provider store={store()}>
@@ -423,9 +412,7 @@ describe('StreamFormModal', () => {
       </Provider>,
     );
 
-    expect(screen.getByTestId('stream-url-readonly').textContent).toBe(
-      'rtsp://cam-2:554/live',
-    );
+    expect(screen.getByTestId('stream-url-readonly').textContent).toBe('rtsp://cam-2:554/live');
   });
 });
 
@@ -433,17 +420,13 @@ describe('DeleteStreamConfirm', () => {
   it('stays closed when no stream is selected', () => {
     // Carbon keeps the modal markup mounted and toggles `is-visible`, so
     // query for the open state rather than for the body text.
-    const { container } = wrap(
-      <DeleteStreamConfirm stream={null} onClose={vi.fn()} />,
-    );
+    const { container } = wrap(<DeleteStreamConfirm stream={null} onClose={vi.fn()} />);
 
     expect(container.querySelector('.cds--modal.is-visible')).toBeNull();
   });
 
   it('opens once a stream is selected', () => {
-    const { container } = wrap(
-      <DeleteStreamConfirm stream={makeStream()} onClose={vi.fn()} />,
-    );
+    const { container } = wrap(<DeleteStreamConfirm stream={makeStream()} onClose={vi.fn()} />);
 
     expect(container.querySelector('.cds--modal.is-visible')).not.toBeNull();
   });
@@ -466,7 +449,11 @@ describe('DeleteStreamConfirm', () => {
     mockDeleteStream.mockResolvedValue(undefined);
 
     wrap(<DeleteStreamConfirm stream={makeStream()} onClose={vi.fn()} />);
+    expect(screen.getByText('confirmDeleteStreamBody')).toBeTruthy();
     fireEvent.click(screen.getByTestId('purge-stream-data'));
+    // The "footage stays searchable" copy must not contradict the purge opt-in.
+    expect(screen.getByText('confirmDeleteStreamBodyPurge')).toBeTruthy();
+    expect(screen.queryByText('confirmDeleteStreamBody')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'deleteStream' }));
 
     await waitFor(() => expect(mockDeleteStream).toHaveBeenCalled());

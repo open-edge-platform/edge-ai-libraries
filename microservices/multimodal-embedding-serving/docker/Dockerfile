@@ -68,9 +68,6 @@ COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/pytho
 COPY --from=builder /usr/local/bin/gunicorn /usr/local/bin/gunicorn
 COPY --from=builder /app /app
 
-# Refresh security patches after bringing in build artifacts
-RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
-
 # Copy rest of the source code
 
 # Install the Intel GPU user-space stack: the compute-runtime Level Zero GPU driver and

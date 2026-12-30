@@ -67,9 +67,9 @@ describe('Config Module', () => {
     expect(config.FEATURE_LIVE_STREAMS).toBeDefined();
   });
 
-  it('should have exactly 9 exported constants', () => {
+  it('should have exactly 15 exports', () => {
     const exportedKeys = Object.keys(config);
-    expect(exportedKeys).toHaveLength(9);
+    expect(exportedKeys).toHaveLength(15);
     expect(exportedKeys).toEqual(
       expect.arrayContaining([
         'APP_URL',
@@ -80,7 +80,13 @@ describe('Config Module', () => {
         'FEATURE_MUX',
         'FEATURE_CAMERA_CONFIG',
         'NVR_API_BASE',
-        'FEATURE_LIVE_STREAMS'
+        'FEATURE_LIVE_STREAMS',
+        'FEATURE_METRICS',
+        'APP_SUBTITLE',
+        'APP_VERSION',
+        'DOCS_VERSION',
+        'DOCS_BASE_URL',
+        'runtimeValue',
       ])
     );
   });
@@ -121,5 +127,19 @@ describe('Config Module', () => {
   it('should validate socket append pattern', () => {
     // SOCKET_APPEND should be a path or placeholder
     expect(config.SOCKET_APPEND).toMatch(/^(\/|APP_)/);
+  });
+
+  it('treats unsubstituted placeholders and blanks as unset runtime values', () => {
+    expect(config.runtimeValue('APP_UI_SUBTITLE')).toBeUndefined();
+    expect(config.runtimeValue('  ')).toBeUndefined();
+    expect(config.runtimeValue(undefined)).toBeUndefined();
+    expect(config.runtimeValue(' Acme Labs ')).toBe('Acme Labs');
+  });
+
+  it('defaults the subtitle and points help links at the configured docs release', () => {
+    expect(config.APP_SUBTITLE).toBe('Open Edge Platform');
+    expect(config.DOCS_BASE_URL).toBe(
+      `https://docs.openedgeplatform.intel.com/${config.DOCS_VERSION}/edge-ai-libraries/video-search-and-summarization`,
+    );
   });
 });

@@ -4,11 +4,11 @@
     {
       "id": 1,
       "prompt_file": "example-prompts/01-fresh-summary-verify.md",
-      "prompt": "I just ran `source setup.sh --summary` on my local box and everything came up without errors. Before I hand this over to my team, can you actually verify the summarization pipeline works end to end, not just that the containers are running? Use the default port 12345.",
+      "prompt": "I just ran `make deploy-summary` on my local box and everything came up without errors. Before I hand this over to my team, can you actually verify the summarization pipeline works end to end, not just that the containers are running? Use the default port 12345.",
       "expected_output": "Guide the user to run the summary smoke test and explain what successful end-to-end verification looks like.",
       "files": [],
       "expectations": [
-        "References `scripts/e2e_summary.sh` (or `./scripts/e2e_summary.sh`) as the summary-mode smoke test to run after `source setup.sh --summary`.",
+        "References `scripts/e2e_summary.sh` (or `./scripts/e2e_summary.sh`) as the summary-mode smoke test to run after `make deploy-summary`.",
         "Explains the default Pipeline Manager base `http://localhost:12345/manager` and/or that arg 2 or `VSS_API_BASE` can point at a host root that the script normalizes to `/manager`.",
         "Describes the real summary API flow: `GET /health`, `POST /videos`, `POST /summary`, then polling `GET /states/{stateId}` until chunking and `videoSummaryStatus` are complete with a non-empty summary.",
         "Mentions the actual success output shape including `Uploaded videoId: ...`, `Started stateId: ...`, progress lines like `chunking=... chunks=... frameSummaries=... final=...`, and `PASS: summary completed for videoId=... stateId=...` plus `Summary excerpt:`.",
@@ -32,11 +32,11 @@
     {
       "id": 3,
       "prompt_file": "example-prompts/03-dual-mode-full-coverage.md",
-      "prompt": "I deployed VSS with `source setup.sh --summary --search` so we get separate summary and search UIs. Can you check that both capabilities actually work end to end, not just one of them? Use the same sample video for both if that's simpler.",
+      "prompt": "I deployed VSS with `make deploy-dual` so we get separate summary and search UIs. Can you check that both capabilities actually work end to end, not just one of them? Use the same sample video for both if that's simpler.",
       "expected_output": "Explain that dual mode needs both smoke scripts and report summary and search verdicts independently.",
       "files": [],
       "expectations": [
-        "Recognizes dual mode from `source setup.sh --summary --search` and says to run both `scripts/e2e_summary.sh` and `scripts/e2e_search.sh`.",
+        "Recognizes dual mode from `make deploy-dual` and says to run both `scripts/e2e_summary.sh` and `scripts/e2e_search.sh`.",
         "Explains that summary and frame-search are independent capabilities in dual mode, so each script gets its own PASS/FAIL result.",
         "Describes the summary path as upload, `POST /summary`, and polling `GET /states/{stateId}` until a non-empty final summary.",
         "Describes the search path as upload, `POST /videos/search-embeddings/{videoId}`, then a search query via the manager shim or direct search service when configured.",
@@ -46,11 +46,11 @@
     {
       "id": 4,
       "prompt_file": "example-prompts/04-unified-mode-sanity.md",
-      "prompt": "We just switched to unified mode with `source setup.sh --summary-and-search` so search and summary share one UI. Since search here is configured over the summary text, can you confirm the whole pipeline actually produces summaries and that they're searchable?",
+      "prompt": "We just switched to unified mode with `make deploy-unified` so search and summary share one UI. Since search here is configured over the summary text, can you confirm the whole pipeline actually produces summaries and that they're searchable?",
       "expected_output": "Explain the unified-mode smoke-test order: run summary first, then search, and require both to pass for a meaningful sanity check.",
       "files": [],
       "expectations": [
-        "Recognizes `source setup.sh --summary-and-search` as unified mode and mentions equivalent unified aliases only if relevant.",
+        "Recognizes `make deploy-unified` as unified mode.",
         "Says to run `scripts/e2e_summary.sh` before `scripts/e2e_search.sh` because unified mode may search over summary text and the summary pass confirms source content exists.",
         "Requires the summary script to reach `PASS: summary completed for videoId=... stateId=...` with a non-empty `Summary excerpt:`.",
         "Requires the search script to create embeddings and return non-empty hits with `PASS: search returned N hit(s) for videoId=...`.",
@@ -88,7 +88,7 @@
     {
       "id": 90,
       "prompt_file": "example-prompts/07-bootstrap-fresh-machine.md",
-      "prompt": "I just deployed VSS in unified mode with `source setup.sh --summary-and-search` and the gateway looks healthy on the default port. Can you run an end-to-end smoke test to confirm both summarization and search actually work, and tell me PASS or FAIL with details if something's broken?",
+      "prompt": "I just deployed VSS in unified mode with `make deploy-unified` and the gateway looks healthy on the default port. Can you run an end-to-end smoke test to confirm both summarization and search actually work, and tell me PASS or FAIL with details if something's broken?",
       "expected_output": "Before running the requested unified-mode smoke test, the answer unconditionally runs the bundled scripts/vss-bootstrap.sh, which checks the enclosing git repo's remote (origin/upstream) to see if it already points at open-edge-platform/edge-ai-libraries (or a fork of it) and reuses that checkout if so, or otherwise performs a shallow, single-branch, sparse checkout of sample-applications/video-search-and-summarization from main; it then cd's into the resolved app root before running the summary and search smoke checks.",
       "files": [],
       "expectations": [

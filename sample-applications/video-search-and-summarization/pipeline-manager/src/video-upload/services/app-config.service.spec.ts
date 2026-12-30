@@ -34,8 +34,16 @@ describe('AppConfigService', () => {
     data: {
       default_model: 'whisper',
       models: [
-        { id: 'whisper', name: 'Whisper' },
-        { id: 'wav2vec', name: 'Wav2Vec' },
+        {
+          model_id: 'whisper-tiny',
+          display_name: 'Whisper Tiny',
+          description: 'Tiny model',
+        },
+        {
+          model_id: 'small.en',
+          display_name: 'Small (English)',
+          description: 'Small English model',
+        },
       ],
     },
   };
@@ -96,6 +104,52 @@ describe('AppConfigService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  describe('saved settings', () => {
+    const buildWithSettings = (overrides: Record<string, unknown>) => {
+      const settings = {
+        registerFactory: jest.fn(),
+        getOverrides: jest.fn().mockReturnValue(overrides),
+      };
+      const withSettings = new AppConfigService(
+        configService,
+        templateService,
+        evamService,
+        audioService,
+        settings as any,
+      );
+      return { withSettings, settings };
+    };
+
+    it('applies overrides on top of the factory defaults', () => {
+      const { withSettings } = buildWithSettings({
+        framePrompt: 'Custom frames',
+        frameOverlap: 0,
+        evamPipeline: EVAMPipelines.BASIC_INGESTION,
+        produceFinalSummary: false,
+      });
+
+      const result = withSettings.systemConfig();
+      expect(result.framePrompt).toBe('Custom frames');
+      expect(result.frameOverlap).toBe(0);
+      expect(result.evamPipeline).toBe(EVAMPipelines.BASIC_INGESTION);
+      expect(result.produceFinalSummary).toBe(false);
+      expect(result.summaryMapPrompt).toBe(mockTemplates.defaultSummary);
+      expect(withSettings.factorySystemConfig().framePrompt).toBe(
+        mockTemplates.defaultFrames,
+      );
+    });
+
+    it('registers the factory defaults with the settings store', () => {
+      const { settings } = buildWithSettings({});
+      const factory = settings.registerFactory.mock.calls[0][0]();
+      expect(factory).toMatchObject({
+        frameOverlap: 3,
+        evamPipeline: EVAMPipelines.OBJECT_DETECTION,
+        framePrompt: mockTemplates.defaultFrames,
+      });
+    });
   });
 
   describe('systemConfig', () => {
@@ -198,7 +252,13 @@ describe('AppConfigService', () => {
 
       expect(result.meta).toHaveProperty('defaultAudioModel', 'whisper');
       expect(result.meta).toHaveProperty('audioModels');
-      expect(result.meta.audioModels).toEqual(mockAudioModels.data.models);
+      expect(result.meta.audioModels).toEqual([
+        mockAudioModels.data.models[0],
+        {
+          ...mockAudioModels.data.models[1],
+          display_name: 'Whisper Small (English)',
+        },
+      ]);
     });
 
     it('should handle errors from audio service gracefully', async () => {

@@ -1,12 +1,7 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect } from 'vitest';
-import { 
-  PromptEditing, 
-  UISliceState, 
-  OpenPromptModal,
-  MuxFeatures
-} from '../redux/ui/ui.model';
+import { PromptEditing, UISliceState, OpenPromptModal, MuxFeatures, AppView, VideosTab } from '../redux/ui/ui.model';
 
 describe('UI Model Interfaces', () => {
   describe('PromptEditing interface', () => {
@@ -54,8 +49,13 @@ describe('UI Model Interfaces', () => {
         selectedMux: MuxFeatures.SUMMARY,
         groupByTag: false,
         showVideoGroups: false,
+        view: AppView.MAIN,
+        videosTab: VideosTab.VIDEOS,
+        sidebarCollapsed: false,
+        railOpen: true,
+        showDetections: true,
       };
-      
+
       expect(uiState.promptEditing).toBe(promptEditing);
       expect(uiState.promptEditing?.open).toBe('state-test');
       expect(uiState.promptEditing?.heading).toBe('State Test');
@@ -67,6 +67,11 @@ describe('UI Model Interfaces', () => {
         selectedMux: MuxFeatures.SEARCH,
         groupByTag: false,
         showVideoGroups: false,
+        view: AppView.MAIN,
+        videosTab: VideosTab.VIDEOS,
+        sidebarCollapsed: false,
+        railOpen: true,
+        showDetections: true,
       };
 
       expect(uiState.promptEditing).toBeNull();

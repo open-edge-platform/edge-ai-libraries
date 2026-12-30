@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+
+/* Intel energy blue reads on both dark and light footage; the dark halo keeps it visible on cyan-ish scenes. */
+.vss-det-box {
+  position: absolute;
+  z-index: 1;
+  border: 2px solid var(--oep-energy-blue);
+  border-radius: 2px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+
+  &.is-visible {
+    opacity: 1;
+  }
+}
+
+.vss-det-chip {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 2;
+  max-width: calc(100% - 5rem);
+  padding: 0.125rem 0.5rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(22, 22, 22, 0.78);
+  color: var(--oep-white);
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &--object {
+    box-shadow: inset 0 0 0 1px var(--oep-energy-blue);
+  }
+
+  &:hover {
+    background: rgba(22, 22, 22, 0.92);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-energy-blue);
+    outline-offset: 2px;
+  }
+}
+
+.vss-det-fullscreen {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(22, 22, 22, 0.78);
+  color: var(--oep-white);
+  cursor: pointer;
+
+  svg {
+    fill: currentColor;
+  }
+
+  &:hover {
+    background: rgba(22, 22, 22, 0.92);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-energy-blue);
+    outline-offset: 2px;
+  }
+}
+
+/* The overlay's own fullscreen button replaces the native one (disabled via controlslist); hide it where the browser allows. */
+video[controlslist~='nofullscreen']::-webkit-media-controls-fullscreen-button {
+  display: none;
+}
+
+/* Keep the wrapper fullscreen even when the result has no detection chip. */
+:fullscreen:has(> .vss-det-fullscreen) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--oep-video-background);
+
+  > video {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+    background: var(--oep-video-background);
+    object-fit: contain;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vss-det-box {
+    transition: none;
+  }
+}

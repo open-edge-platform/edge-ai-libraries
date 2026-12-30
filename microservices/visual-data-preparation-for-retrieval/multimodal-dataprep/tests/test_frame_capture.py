@@ -113,6 +113,60 @@ def test_extract_frame_past_end_returns_last_frame(patched_resolve):
     assert b > r and b > g
 
 
+def _make_mid_gop_mp4_bytes() -> bytes:
+    """Clip that starts mid-GOP, like a live segment joined mid-stream: the
+    first second has only non-keyframes and the first keyframe is at 1s."""
+    encoded = io.BytesIO()
+    with av.open(encoded, mode="w", format="mp4") as container:
+        stream = container.add_stream("libx264", rate=_FPS, options={"g": str(_FPS), "keyint_min": str(_FPS), "bf": "0"})
+        stream.width = _WIDTH
+        stream.height = _HEIGHT
+        stream.pix_fmt = "yuv420p"
+        for i in range(_FPS * _SECONDS):
+            arr = np.empty((_HEIGHT, _WIDTH, 3), dtype=np.uint8)
+            arr[:, :] = _SECOND_COLORS[min(i // _FPS, _SECONDS - 1)]
+            for packet in stream.encode(av.VideoFrame.from_ndarray(arr, format="rgb24")):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+
+    encoded.seek(0)
+    out = io.BytesIO()
+    with av.open(encoded) as src, av.open(out, mode="w", format="mp4") as dst:
+        in_stream = src.streams.video[0]
+        out_stream = dst.add_stream_from_template(in_stream)
+        keyframes = 0
+        for packet in src.demux(in_stream):
+            if packet.dts is None:
+                continue
+            keyframes += int(packet.is_keyframe)
+            # Drop the leading keyframe only, keeping the rest of its GOP.
+            if keyframes == 1 and packet.is_keyframe:
+                continue
+            packet.stream = out_stream
+            dst.mux(packet)
+    return out.getvalue()
+
+
+def test_extract_frame_in_media_starting_mid_gop(monkeypatch):
+    """A timestamp before the first keyframe must still return a frame."""
+    data = _make_mid_gop_mp4_bytes()
+
+    @dataclass
+    class _MidGopSource:
+        filename: str = "segment.mp4"
+
+        def stream(self, bucket_name: str, offset: int = 0, length: Optional[int] = None) -> Iterator[bytes]:
+            yield data
+
+    monkeypatch.setattr(frame_capture, "resolve_media_source", lambda *a, **k: _MidGopSource())
+
+    frame = frame_capture.extract_frame(bucket_name="b", video_id="v", timestamp=0.5)
+    # The first decodable frame is the keyframe at 1s (green).
+    r, g, b = _dominant_color(frame.jpeg_bytes)
+    assert g > r and g > b
+
+
 def test_extract_frame_crop_reduces_dimensions(patched_resolve):
     frame = frame_capture.extract_frame(
         bucket_name="b", video_id="v", timestamp=0.0, crop_bbox=[10, 5, 40, 30]

@@ -14,25 +14,25 @@ vi.mock('../config', () => ({
   FEATURE_SUMMARY: 'ON',
   FEATURE_STATE: {
     ON: 'ON',
-    OFF: 'OFF'
-  }
+    OFF: 'OFF',
+  },
 }));
 
-
-const createTestStore = (initialState: any = {}) => {
+const createTestStore = ({ selectedSummary = null, ...initialState }: any = {}) => {
   return configureStore({
-
-
-
-    
     reducer: {
       videoFrames: VideoFrameReducer,
+      summaries: (
+        state: { summaries: Record<string, never>; selectedSummary: string | null } = {
+          summaries: {},
+          selectedSummary,
+        },
+      ) => state,
     },
     preloadedState: {
       videoFrames: {
         frames: {},
         frameSummaries: {},
-        selectedSummary: null,
         ...initialState,
       },
     },
@@ -43,7 +43,7 @@ const renderFramesContainer = (store: any, chunkId: string) => {
   return render(
     <Provider store={store}>
       <FramesContainer chunkId={chunkId} />
-    </Provider>
+    </Provider>,
   );
 };
 
@@ -51,7 +51,7 @@ const renderFrameContainer = (store: any, frameKey: string) => {
   return render(
     <Provider store={store}>
       <FrameContainer frameKey={frameKey} />
-    </Provider>
+    </Provider>,
   );
 };
 

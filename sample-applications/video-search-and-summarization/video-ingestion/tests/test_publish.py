@@ -93,6 +93,40 @@ class TestPublisher:
             "k2": "v2",
         }
 
+    def test_get_detected_objects(self, publisher_fixture):
+        """
+        Converts gvadetect regions into gvametaconvert-style object entries.
+        """
+        _create_publisher, _ = publisher_fixture
+        pub = _create_publisher()
+        region = MagicMock()
+        region.label.return_value = "person"
+        region.label_id.return_value = 0
+        region.confidence.return_value = 0.9
+        region.rect.return_value = MagicMock(x=10, y=20, w=30, h=40)
+        region.normalized_rect.return_value = MagicMock(x=0.1, y=0.2, w=0.3, h=0.4)
+        frame = MagicMock()
+        frame.regions.return_value = [region]
+
+        (obj,) = pub.get_detected_objects(frame)
+
+        assert obj["detection"]["label"] == "person"
+        assert obj["detection"]["confidence"] == 0.9
+        assert obj["detection"]["bounding_box"] == pytest.approx(
+            {"x_min": 0.1, "y_min": 0.2, "x_max": 0.4, "y_max": 0.6}
+        )
+        assert (obj["x"], obj["y"], obj["w"], obj["h"]) == (10, 20, 30, 40)
+
+    def test_get_detected_objects_no_regions(self, publisher_fixture):
+        """
+        Returns an empty list when the frame carries no detections.
+        """
+        _create_publisher, _ = publisher_fixture
+        pub = _create_publisher()
+        frame = MagicMock()
+        frame.regions.return_value = []
+        assert pub.get_detected_objects(frame) == []
+
     def test_update_metadata(self, publisher_fixture):
         """
         Validates the addition of frame format and timestamp to the metadata.

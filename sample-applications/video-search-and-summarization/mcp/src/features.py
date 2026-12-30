@@ -29,7 +29,7 @@ class Features:
         ``search``, not a third VSS feature.
 
         Live ingestion embeds frames, so it needs the frame-embedding index:
-        ``setup.sh`` enables it in search and dual mode, and disables it in
+        ``scripts/deploy.sh`` enables it in search and dual mode, and disables it in
         unified mode, whose text-only index can never embed a live frame.
         """
 

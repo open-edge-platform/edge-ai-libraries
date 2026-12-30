@@ -81,6 +81,8 @@ export interface SearchResult {
     year: number;
     relevance_score: number;
     score_breakdown?: ScoreBreakdown;
+    /** Peak-frame details; `stream_name` is the camera name recorded at ingest. */
+    best_frame_info?: BestFrameInfo;
   };
   page_content: string;
   type: string;
@@ -94,6 +96,21 @@ export interface SearchResult {
   timeSource?: 'live' | 'upload';
   /** Live stream (camera) id; absent for uploaded videos. */
   streamId?: string;
+}
+
+/** The exact frame that scored a hit, as reported by the search service. */
+export interface BestFrameInfo {
+  is_live?: boolean;
+  stream_name?: string | null;
+  /** Seconds from the start of the played media (file or live segment) to the peak frame. */
+  timestamp?: number;
+  /** True when the peak frame is a detected object rather than the whole frame. */
+  is_detected_crop?: boolean;
+  /** Detector box `[x1, y1, x2, y2]` in the frame's native pixels. */
+  /** Native-pixel `x1,y1,x2,y2`; search-ms returns it as a comma-separated string. */
+  crop_bbox?: string | number[] | null;
+  detected_label?: string | null;
+  detection_confidence?: number | null;
 }
 
 /** Result ordering: by relevance (server order) or by `observedAt`. */
@@ -127,6 +144,12 @@ export interface SearchQuery {
   lastRefreshedAt?: string | null;
 }
 
+/** `search:refreshed` socket payload: a watched query re-ran with unchanged results. */
+export interface SearchRefreshedPayload {
+  queryId: string;
+  lastRefreshedAt: string;
+}
+
 export interface SearchQueryUI extends SearchQuery {
   topK: number;
   /**
@@ -136,6 +159,14 @@ export interface SearchQueryUI extends SearchQuery {
   groupBy?: ResultGroupBy;
   /** Per-query result ordering; reads treat a missing value as `'relevance'`. */
   sortBy?: ResultSortBy;
+  /** Client time (ms) the last re-run or watch refresh delivered results. */
+  refreshedAt?: number;
+  /** How the visible clips changed in that refresh. */
+  refreshDelta?: { added: number; removed: number };
+  /** Clips that refresh added; badged "New" until the user leaves the query. */
+  newResultKeys?: string[];
+  /** Visible clip keys when a re-run started, so the outcome is diffed against them. */
+  refreshBaseKeys?: string[];
 }
 
 /**
@@ -164,6 +195,12 @@ export interface SearchState {
   unreads: string[];
   selectedQuery: string | null;
   triggerLoad: boolean;
+  /** The query list is being fetched (initial load or the sidebar's refresh). */
+  listLoading?: boolean;
   refreshConfig?: SearchRefreshConfig | null;
   searchConfig?: SearchConfig | null;
+  /** Results shown for queries the user has not set a count for (from Settings). */
+  defaultTopK?: number;
+  /** The user went back to the empty search page; don't auto-select a query that updates. */
+  selectionCleared?: boolean;
 }

@@ -1,8 +1,11 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
+name: vss
+
 services:
   nginx:
     image: nginx:1.27.5
+    restart: unless-stopped
     ports:
       - "${APP_HOST_PORT:-12345}:80"
     environment:
@@ -97,6 +100,7 @@ services:
 
   postgres-service:
     image: postgres:17.4
+    restart: unless-stopped
     ports:
       - "${POSTGRES_HOST_PORT:-5432}:5432"
     environment:

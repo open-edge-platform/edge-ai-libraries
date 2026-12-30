@@ -17,6 +17,7 @@ import { SearchRefreshSchedulerService } from './services/search-refresh-schedul
 import { DatastoreModule } from 'src/datastore/datastore.module';
 import { SearchImageService } from './services/search-image.service';
 import { SearchImageController } from './controllers/search-image.controller';
+import { SettingsModule } from 'src/settings/settings.module';
 
 @Module({
   providers: [
@@ -38,6 +39,7 @@ import { SearchImageController } from './controllers/search-image.controller';
     VideoUploadModule,
     FeaturesModule,
     DatastoreModule,
+    SettingsModule,
   ],
   exports: [],
 })

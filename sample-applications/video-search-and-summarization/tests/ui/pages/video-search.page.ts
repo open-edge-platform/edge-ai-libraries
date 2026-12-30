@@ -8,7 +8,7 @@ import { BasePage } from './base.page';
  * VideoSearchPage – Page Object for the VSS Search UI
  *
  * Application URL  : http://<HOST_IP>:12345/  (search mode)
- * Deployment cmd   : source setup.sh --search
+ * Deployment cmd   : make deploy-search
  * GitHub           : https://github.com/open-edge-platform/edge-ai-libraries/
  *                    tree/main/sample-applications/video-search-and-summarization
  *
@@ -52,22 +52,8 @@ export class VideoSearchPage extends BasePage {
     return this.page.locator('[data-tour="create-summary-button"]');
   }
 
-  /** File input inside the upload/embedding dialog (direct access fallback) */
-  private get fileInput(): Locator {
-    return this.page.locator('input[type="file"]').first();
-  }
-
-  /**
-   * "Upload New Video" clickable div inside the Create Embedding dialog.
-   * Scoped to .cds--modal.is-visible so we only match it when the Carbon
-   * modal is actually open (Carbon keeps all modal content in the DOM but
-   * uses visibility:hidden on the container when closed).
-   */
   private get uploadNewVideoButton(): Locator {
-    return this.page
-      .locator('.cds--modal.is-visible')
-      .getByText('Upload New Video', { exact: true })
-      .first();
+    return this.page.getByRole('dialog').getByRole('button', { name: 'Upload MP4 videos', exact: true });
   }
 
   /**
@@ -108,6 +94,7 @@ export class VideoSearchPage extends BasePage {
     const modal = this.page.locator('.cds--modal.is-visible');
     return (
       modal.getByRole('button', { name: /create new video embedding/i })
+        .or(modal.getByRole('button', { name: 'Index Video for Search', exact: true }))
         .or(modal.getByRole('button', { name: /create embedding/i }))
         .or(modal.getByRole('button', { name: /^create$/i }))
         .or(modal.locator('[data-testid="create-embedding-submit"]'))
@@ -135,14 +122,7 @@ export class VideoSearchPage extends BasePage {
 
   /** Natural language search query input – may be a textarea inside the search modal */
   private get searchQueryInput(): Locator {
-    return (
-      // Carbon search modal most likely uses <textarea> for multi-line queries
-      this.page.locator('textarea')
-        .or(this.page.locator('input[type="text"]:not(#modal-time-filter-value)'))
-        .or(this.page.locator('[contenteditable="true"]'))
-        .or(this.page.locator('[role="textbox"]'))
-        .first()
-    );
+    return this.page.getByRole('textbox', { name: 'Search query', exact: true });
   }
 
   /**
@@ -152,10 +132,7 @@ export class VideoSearchPage extends BasePage {
    * HTML: <button class="cds--list-box__field" role="combobox">Filter Tags</button>
    */
   private get filterTagsDropdownButton(): Locator {
-    return this.page
-      .locator('button.cds--list-box__field[role="combobox"]')
-      .filter({ hasText: /filter tags/i })
-      .first();
+    return this.page.getByRole('button', { name: /^Tags/ });
   }
 
   /**
@@ -163,16 +140,12 @@ export class VideoSearchPage extends BasePage {
    * HTML: <input id="modal-time-filter-value" type="number" min="0" step="1">
    */
   private get searchTimeInput(): Locator {
-    return this.page.locator('#modal-time-filter-value');
+    return this.page.getByRole('textbox', { name: 'Time value', exact: true });
   }
 
   /** Submit search button – debug confirmed text is exactly "Search" */
   private get searchSubmitButton(): Locator {
-    return (
-      this.page.getByRole('button', { name: /^search$/i })
-        .or(this.page.locator('[data-testid="search-submit"]'))
-        .first()
-    );
+    return this.page.getByRole('search', { name: 'Search videos' }).getByRole('button', { name: 'Search', exact: true });
   }
 
   /** Rendered results container (excludes the loading skeleton, which has its own test id) */
@@ -467,14 +440,7 @@ export class VideoSearchPage extends BasePage {
    * the button click, leaving the search panel closed.
    */
   async openSearchPanel() {
-    console.log('[DEBUG] Clicking Search Videos button on main page');
-    await this.searchVideosButton.waitFor({ state: 'visible', timeout: 15000 });
-    await this.searchVideosButton.click();
-    // Wait for the search query input to appear after the panel opens
     await this.searchQueryInput.waitFor({ state: 'visible', timeout: 10000 });
-    console.log('[DEBUG] Search panel opened – query input is visible');
-    // Log all inputs and buttons in the search panel for selector debugging
-    await this.logSearchPanelElements();
   }
 
   /**
@@ -536,73 +502,34 @@ export class VideoSearchPage extends BasePage {
   /** Enter the search query into the input field */
   async enterSearchQuery(query: string) {
     await this.searchQueryInput.waitFor({ state: 'visible', timeout: 10000 });
-    // Use fill() directly – works on input, textarea, and contenteditable.
-    // Do NOT call clear() first as it fails on non-input elements.
     await this.searchQueryInput.fill(query);
+    await this.searchQueryInput.press('Escape');
     console.log(`[DEBUG] Search query entered: "${query}"`);
   }
 
-  /**
-   * Select a tag from the "Filter Tags" Carbon multiselect dropdown.
-   *
-   * Flow:
-   *   1. Click the combobox button to open the listbox
-   *   2. Wait for the option list to appear
-   *   3. Click the option whose text matches the tag
-   *   4. Close the dropdown (click outside or press Escape)
-   */
+  /** Select a tag from the Tags filter. */
   async enterSearchTag(tag: string) {
-    try {
-      await this.filterTagsDropdownButton.waitFor({ state: 'visible', timeout: 5000 });
-      await this.filterTagsDropdownButton.click();
-      console.log(`[DEBUG] Filter Tags dropdown opened`);
-
-      // Wait for the listbox / option list to be visible
-      const listbox = this.page.locator('[role="listbox"], [role="option"]').first();
-      await listbox.waitFor({ state: 'visible', timeout: 5000 });
-
-      // Click the option matching the tag (e.g. "car")
-      const option = this.page
-        .locator('[role="option"]')
-        .filter({ hasText: new RegExp(`^${tag}$`, 'i') })
-        .first();
-      await option.waitFor({ state: 'visible', timeout: 5000 });
-      await option.click();
-      console.log(`[DEBUG] Tag "${tag}" selected from dropdown`);
-
-      // Close dropdown by pressing Escape
-      await this.page.keyboard.press('Escape').catch(() => {});
-    } catch (e) {
-      console.log(`[DEBUG] Tag filter dropdown failed. Error: ${e}`);
-      console.log('[DEBUG] Check [DEBUG] Search panel inputs/buttons above for correct selector');
-    }
+    await this.filterTagsDropdownButton.click();
+    await this.page.getByRole('checkbox', { name: tag, exact: true }).check();
+    await this.page.keyboard.press('Escape');
+    await expect(this.filterTagsDropdownButton).toContainText(tag);
   }
 
-  /**
-   * Enter the time window filter in minutes.
-   * Uses id="modal-time-filter-value" (type=number input).
-   */
+  /** Set the Date added filter to a relative window in minutes. */
   async enterSearchTime(minutes: number) {
-    try {
-      await this.searchTimeInput.waitFor({ state: 'visible', timeout: 5000 });
-      await this.searchTimeInput.click({ clickCount: 3 }); // select all existing value
-      await this.searchTimeInput.fill(String(minutes));
-      console.log(`[DEBUG] Time filter set to ${minutes} minutes`);
-    } catch (e) {
-      console.log(`[DEBUG] Time filter input not found. Error: ${e}`);
-    }
+    const filter = this.page.getByRole('button', { name: /^Date added/ });
+    await filter.click();
+    await this.page.getByRole('radio', { name: 'In the last', exact: true }).check();
+    await this.page.getByRole('combobox', { name: 'Unit', exact: true }).selectOption('minutes');
+    await this.searchTimeInput.fill(String(minutes));
+    await this.searchTimeInput.press('Tab');
+    await this.page.keyboard.press('Escape');
+    await expect(filter).toContainText(`${minutes} min`);
   }
 
   /** Submit the search (click Search button or press Enter) */
   async submitSearch() {
-    try {
-      await this.searchSubmitButton.waitFor({ state: 'visible', timeout: 5000 });
-      await this.searchSubmitButton.click();
-      console.log('[DEBUG] Search submitted via Search button');
-    } catch {
-      console.log('[DEBUG] Search button not found, pressing Enter in query input');
-      await this.searchQueryInput.press('Enter');
-    }
+    await this.searchSubmitButton.click();
   }
 
   /**
@@ -629,18 +556,6 @@ export class VideoSearchPage extends BasePage {
   // Wait Helpers
   // ─────────────────────────────────────────────────────────────
 
-  /** Wait until the modal closes after clicking Create New Video Embedding */
-  async waitForEmbeddingAcknowledged(timeout: number = 30000) {
-    // Modal closes when embedding creation is accepted by the backend
-    await this.page
-      .locator('.cds--modal.is-visible')
-      .waitFor({ state: 'hidden', timeout })
-      .catch(() => {
-        // Modal may have closed already or doesn't use is-visible class on close
-      });
-    console.log('[DEBUG] Embedding modal closed – creation acknowledged');
-  }
-
   /** Wait for the embedding modal to close; it closes only after the embedding request succeeds */
   async waitForEmbeddingComplete(timeout: number = 180000) {
     await this.page
@@ -649,8 +564,9 @@ export class VideoSearchPage extends BasePage {
   }
 
   /** Wait for at least one rendered result tile; the loading skeleton and loose page text do not count */
-  async waitForSearchResults(timeout: number = 30000) {
-    await this.searchResultItems.first().waitFor({ state: 'visible', timeout });
+  async waitForSearchResults(sourceName: string, timeout: number) {
+    await expect(this.searchResultItems.getByTitle(sourceName, { exact: true }).first())
+      .toBeVisible({ timeout });
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -678,9 +594,8 @@ export class VideoSearchPage extends BasePage {
   }
 
   /** Returns true if the search query textbox is flagged invalid (empty-query validation) */
-  async isSearchQueryInvalid(): Promise<boolean> {
-    const ariaInvalid = await this.searchQueryInput.getAttribute('aria-invalid').catch(() => null);
-    return ariaInvalid === 'true';
+  async expectSearchQueryInvalid(): Promise<void> {
+    await expect(this.searchQueryInput).toHaveAttribute('aria-invalid', 'true');
   }
 
   /** Collect full search status for assertion reporting */

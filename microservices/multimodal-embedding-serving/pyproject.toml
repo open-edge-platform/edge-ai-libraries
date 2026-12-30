@@ -34,8 +34,10 @@ protobuf = ">=5.29.6,<8.0.0"
 transformers = ">=5.0.0,<6.0.0"
 numpy = ">=2.0.0,<3.0.0"
 pillow = ">=13.0.0,<14.0.0"
-torch = { version = "^2.8.0", source = "pytorch-cpu" }
-torchvision = { version = ">=0.23.0,<1.0.0", source = "pytorch-cpu" }
+# torch 2.16 drops the public torch.jit.trace that OpenVINO/Optimum model
+# export and siglip_handler.py rely on; keep torchvision on the matching series.
+torch = { version = ">=2.8.0,<2.16.0", source = "pytorch-cpu" }
+torchvision = { version = ">=0.23.0,<0.30.0", source = "pytorch-cpu" }
 
 [[tool.poetry.source]]
 name = "pytorch-cpu"

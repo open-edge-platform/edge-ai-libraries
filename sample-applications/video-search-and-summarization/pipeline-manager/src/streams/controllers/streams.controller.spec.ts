@@ -11,7 +11,7 @@ import {
 import { Test, TestingModule } from '@nestjs/testing';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AxiosError, AxiosResponse } from 'axios';
-import { SearchEvents } from 'src/events/Pipeline.events';
+import { SearchEvents, StreamEvents } from 'src/events/Pipeline.events';
 import {
   LiveStreamBatchCreateDto,
   LiveStreamBatchDeleteDto,
@@ -160,6 +160,68 @@ describe('StreamsController', () => {
       const query = { tags: ['lobby'] } as LiveStreamListQueryDto;
       await controller.list(query);
       expect(shim.list).toHaveBeenCalledWith(query);
+    });
+  });
+
+  describe('tag release', () => {
+    it('releases the tags an edit removed', async () => {
+      (shim.get as jest.Mock).mockResolvedValue({
+        stream: { tags: ['lobby', 'night'] },
+      });
+      (shim.update as jest.Mock).mockResolvedValue({
+        stream: { tags: ['lobby', 'day'] },
+      });
+
+      await controller.update('a', { tags: ['lobby', 'day'] } as never);
+
+      expect(emit).toHaveBeenCalledWith(StreamEvents.TAGS_RELEASED, ['night']);
+    });
+
+    it('does not look up tags for an edit that leaves them alone', async () => {
+      (shim.update as jest.Mock).mockResolvedValue({ stream: { tags: [] } });
+
+      await controller.update('a', { state: 'paused' } as never);
+
+      expect(shim.get).not.toHaveBeenCalled();
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('releases all tags of a removed stream', async () => {
+      (shim.get as jest.Mock).mockResolvedValue({ stream: { tags: ['lobby'] } });
+      (shim.remove as jest.Mock).mockResolvedValue({ stream_id: 'a' });
+
+      await controller.remove('a', {});
+
+      expect(emit).toHaveBeenCalledWith(StreamEvents.TAGS_RELEASED, ['lobby']);
+    });
+
+    it('releases nothing when the remove fails', async () => {
+      (shim.get as jest.Mock).mockResolvedValue({ stream: { tags: ['lobby'] } });
+      (shim.remove as jest.Mock).mockRejectedValue(new Error('boom'));
+
+      await expect(controller.remove('a', {})).rejects.toThrow();
+
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('releases the tags of the streams in a batch delete', async () => {
+      (shim.list as jest.Mock).mockResolvedValue({
+        count: 3,
+        streams: [
+          { stream_id: 'a', tags: ['x'] },
+          { stream_id: 'b', tags: ['y'] },
+          { stream_id: 'c', tags: ['z'] },
+        ],
+      });
+      (shim.removeBatch as jest.Mock).mockResolvedValue({
+        accepted: 2,
+        rejected: 0,
+        items: [],
+      });
+
+      await controller.removeBatch({ stream_ids: ['a', 'b'] } as never, {});
+
+      expect(emit).toHaveBeenCalledWith(StreamEvents.TAGS_RELEASED, ['x', 'y']);
     });
   });
 

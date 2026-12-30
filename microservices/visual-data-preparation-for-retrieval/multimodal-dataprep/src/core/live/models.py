@@ -38,6 +38,7 @@ class LiveStreamStatsRecord:
 
     frames_processed: int = 0
     embeddings_created: int = 0
+    embeddings_retained: Optional[int] = 0
     # Cumulative detect+embed+store compute time (seconds) spent producing the
     # embeddings above. Decode is excluded: for a live source the decode stage
     # blocks on real-time packet arrival, so its wall time is the inter-frame
@@ -58,6 +59,8 @@ class LiveStreamStatsRecord:
     def from_dict(cls, data: Optional[Dict[str, Any]]) -> "LiveStreamStatsRecord":
         """Rebuild counters from a persisted dict, ignoring unknown keys."""
         data = data or {}
+        if "embeddings_retained" not in data:
+            data = {**data, "embeddings_retained": None}
         known = {f for f in cls.__dataclass_fields__}  # noqa: SLF001 - dataclass API
         return cls(**{k: v for k, v in data.items() if k in known})
 

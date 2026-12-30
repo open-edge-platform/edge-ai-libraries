@@ -13,16 +13,16 @@ Source: `pipeline-manager/src/summary/models/*` (`SummaryPipelineDTO`).
   "videoId": "string",               // optional; if given it must exist (else 404)
 
   "sampling": {                      // REQUIRED block
-    "chunkDuration": 20,             // REQUIRED: seconds per chunk
-    "samplingFrame": 5,              // REQUIRED: frames sampled per chunk
-    "frameOverlap": 0,               // REQUIRED: overlap frame count
-    "multiFrame": 5,                 // REQUIRED: batch size; MUST equal frameOverlap + samplingFrame
+    "chunkDuration": 18,             // REQUIRED: seconds per chunk
+    "samplingFrame": 6,              // REQUIRED: frames sampled per chunk
+    "frameOverlap": 0,               // optional: overlap frame count; omitted → saved /app/settings value, then env default
+    "multiFrame": 6,                 // optional: batch size; if sent MUST equal frameOverlap + samplingFrame, else derived
     "videoStart": 0,                 // optional: clip start (s)
     "videoEnd": 120                  // optional: clip end (s)
   },
 
-  "evam": {                         // REQUIRED block
-    "evamPipeline": "object_detection"  // "object_detection" | "video_ingestion"
+  "evam": {                         // optional; omitted → saved /app/settings value, then object_detection
+    "evamPipeline": "object_detection"  // "object_detection" | "video_ingestion"; unknown value → 400
   },
 
   "prompts": {                      // optional: all fields optional overrides
@@ -48,6 +48,27 @@ Source: `pipeline-manager/src/summary/models/*` (`SummaryPipelineDTO`).
 Response: `{ "summaryPipelineId": "<stateId>" }` - use it as `stateId` for
 `GET /manager/summary/{stateId}` and `.../raw`.
 
+The example sampling is the **Balanced** preset (18 s / 6 frames / overlap 0 /
+`object_detection`), the UI's default. Saved defaults live at
+`GET /manager/app/settings` and presets (built-in Faster, Balanced, Detailed plus
+saved ones) at `GET /manager/app/settings/presets`. When the request omits
+them, the server applies the saved `frameOverlap`, `evamPipeline`, prompts,
+`produceFinalSummary`, and `audioUseFullTranscriptSummary`; `chunkDuration`
+and `samplingFrame` must still be sent.
+
+## Polling the state
+
+`GET /manager/summary/{stateId}` status fields (`chunkingStatus`,
+`videoChunkingStatus`, `videoSummaryStatus`, `audioTranscriptSummaryStatus`)
+take `na`, `queued`, `ready`, `inProgress`, `complete`, or `error`;
+`frameSummaryStatus` counts frame summaries per status. Also returned:
+`queuePosition` (1-based ingestion queue place while `queued`, else `null`),
+`lastError` (why a step failed, else `null`), and `createdAt`.
+
+Done when `videoSummaryStatus == "complete"` (`summary` streams in before
+that, so non-empty text alone may be partial). Stop and report `lastError` when
+`videoSummaryStatus` or `chunkingStatus` is `error`.
+
 ## Validation gotchas (return 400)
 
 - Missing `title` → "Title is required".
@@ -55,7 +76,8 @@ Response: `{ "summaryPipelineId": "<stateId>" }` - use it as `stateId` for
   "Multi frame mismatch". (If `multiFrame` is omitted the server computes it.)
 - `multiFrame` greater than the configured max batch size → "Current Maximum
   Supported Batch Size is N".
-- Missing `evam.evamPipeline` → "Evam pipeline not found".
+- `evam.evamPipeline` other than `object_detection` / `video_ingestion` →
+  "Unknown EVAM pipeline". (If it is omitted the saved setting is used.)
 
 ## Picking audio models
 

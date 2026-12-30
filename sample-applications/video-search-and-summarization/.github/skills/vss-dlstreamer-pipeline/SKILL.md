@@ -77,7 +77,7 @@ Before editing, read these repo paths; do not infer pipeline names or payloads f
   },
   "parameters": {
     "detection-properties": {
-      "model": "/home/pipeline-server/models/object-detection/ultralytics/public/yolov8l/FP32/yolov8l.xml",
+      "model": "/home/pipeline-server/models/object-detection/huggingface/OpenVINO_yolox_s-int8-ov/yolox_s.xml",
       "device": "CPU"
     },
     "publish": {

@@ -38,6 +38,9 @@ import { lastValueFrom } from 'rxjs';
 
 import { v4 as uuidV4 } from 'uuid';
 
+const MAX_REFETCH_TAGS = 50;
+const MAX_TAG_LENGTH = 100;
+
 @ApiTags('Search')
 @Controller('search')
 export class SearchController {
@@ -146,7 +149,9 @@ export class SearchController {
   @ApiBody({ type: SearchQueryDTO })
   @ApiCreatedResponse({ description: 'Search query created' })
   @ApiBadRequestResponse({ description: 'Search query is empty or invalid' })
-  @ApiNotFoundResponse({ description: 'imageUrl does not refer to a stored image' })
+  @ApiNotFoundResponse({
+    description: 'imageUrl does not refer to a stored image',
+  })
   async addQuery(@Body() reqBody: SearchQueryDTO) {
     const image = await this.resolveSearchImage(reqBody);
     const minPeakScore = this.$searchConfig.parseMinPeakScore(
@@ -196,12 +201,33 @@ export class SearchController {
     const minPeakScore = this.$searchConfig.parseMinPeakScore(
       body?.minPeakScore,
     );
+    const tags = this.parseRefetchTags(body?.tags);
     const res = await this.$search.reRunQuery(
       params.queryId,
       body?.timeFilter,
       minPeakScore,
+      tags,
     );
     return res;
+  }
+
+  private parseRefetchTags(tags: unknown): string[] | undefined {
+    if (tags === undefined || tags === null) {
+      return undefined;
+    }
+    if (
+      !Array.isArray(tags) ||
+      tags.length > MAX_REFETCH_TAGS ||
+      tags.some((tag) => typeof tag !== 'string' || tag.length > MAX_TAG_LENGTH)
+    ) {
+      throw new BadRequestException(
+        `tags must be an array of at most ${MAX_REFETCH_TAGS} strings of up to ${MAX_TAG_LENGTH} characters.`,
+      );
+    }
+    const cleaned = (tags as string[])
+      .map((tag) => tag.trim())
+      .filter((tag) => tag.length > 0);
+    return [...new Set(cleaned)];
   }
 
   @Post('query')
@@ -209,7 +235,9 @@ export class SearchController {
   @ApiBody({ type: SearchQueryDTO })
   @ApiCreatedResponse({ description: 'Search results' })
   @ApiBadRequestResponse({ description: 'Search query is empty or invalid' })
-  @ApiNotFoundResponse({ description: 'imageUrl does not refer to a stored image' })
+  @ApiNotFoundResponse({
+    description: 'imageUrl does not refer to a stored image',
+  })
   async searchQuery(@Body() reqBody: SearchQueryDTO) {
     const image = await this.resolveSearchImage(reqBody);
     const minPeakScore = this.$searchConfig.resolveMinPeakScore(

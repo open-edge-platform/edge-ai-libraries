@@ -1,6 +1,6 @@
 // Copyright (C) 2025 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { TemplateService } from 'src/language-model/services/template.service';
 import { SystemConfig, SystemConfigWithMeta } from '../models/upload.model';
@@ -9,6 +9,18 @@ import { EvamService } from 'src/evam/services/evam.service';
 import { AudioService } from 'src/audio/services/audio.service';
 import { lastValueFrom } from 'rxjs';
 import { AudioModelRO } from 'src/audio/models/audio.model';
+import { SettingsService } from 'src/settings/services/settings.service';
+import { SettingsOverrides } from 'src/settings/models/settings.model';
+
+const PROMPT_FIELDS = [
+  'framePrompt',
+  'summaryMapPrompt',
+  'summaryReducePrompt',
+  'summarySinglePrompt',
+  'audioSummaryMapPrompt',
+  'audioSummaryReducePrompt',
+  'audioSummarySinglePrompt',
+] as const;
 
 @Injectable()
 export class AppConfigService {
@@ -17,7 +29,24 @@ export class AppConfigService {
     private $template: TemplateService,
     private $evam: EvamService,
     private $audio: AudioService,
-  ) {}
+    @Optional() private $settings?: SettingsService,
+  ) {
+    this.$settings?.registerFactory(() => {
+      const factory = this.factorySystemConfig();
+      const prompts: SettingsOverrides = {};
+      for (const key of PROMPT_FIELDS) {
+        if (factory[key]) prompts[key] = factory[key];
+      }
+      return {
+        ...prompts,
+        frameOverlap: Number(factory.frameOverlap) || 0,
+        evamPipeline: factory.evamPipeline,
+        produceFinalSummary: factory.produceFinalSummary ?? true,
+        audioUseFullTranscriptSummary:
+          factory.audioUseFullTranscriptSummary ?? false,
+      };
+    });
+  }
 
   private parseBoolean(value: unknown): boolean {
     if (typeof value === 'boolean') {
@@ -29,7 +58,8 @@ export class AppConfigService {
     return false;
   }
 
-  systemConfig(): SystemConfig {
+  /** Defaults from the environment and templates, before any saved overrides. */
+  factorySystemConfig(): SystemConfig {
     const useCase = this.$config.get<string>('openai.usecase')!;
     const audioUseFullTranscriptSummary = this.parseBoolean(
       this.$config.get<string>('audio.useFullTranscriptSummary'),
@@ -62,6 +92,30 @@ export class AppConfigService {
     };
 
     return systemConfig;
+  }
+
+  /** Defaults for a new summary, with the operator's saved overrides applied. */
+  systemConfig(): SystemConfig {
+    const config = this.factorySystemConfig();
+    const overrides = this.$settings?.getOverrides() ?? {};
+
+    for (const key of PROMPT_FIELDS) {
+      if (overrides[key] !== undefined) config[key] = overrides[key];
+    }
+    if (overrides.frameOverlap !== undefined) {
+      config.frameOverlap = overrides.frameOverlap;
+    }
+    if (overrides.evamPipeline !== undefined) {
+      config.evamPipeline = overrides.evamPipeline;
+    }
+    if (overrides.produceFinalSummary !== undefined) {
+      config.produceFinalSummary = overrides.produceFinalSummary;
+    }
+    if (overrides.audioUseFullTranscriptSummary !== undefined) {
+      config.audioUseFullTranscriptSummary =
+        overrides.audioUseFullTranscriptSummary;
+    }
+    return config;
   }
 
   async systemConfigWithMeta(): Promise<SystemConfigWithMeta> {

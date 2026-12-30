@@ -91,7 +91,7 @@ const DeleteStreamConfirm: FC<DeleteStreamConfirmProps> = ({
       size='sm'
     >
       <StreamName>{stream?.stream_name}</StreamName>
-      <p>{t('confirmDeleteStreamBody')}</p>
+      <p>{t(purge ? 'confirmDeleteStreamBodyPurge' : 'confirmDeleteStreamBody')}</p>
       <div style={{ marginTop: '1rem' }}>
         <Checkbox
           id='purge-stream-data'

@@ -70,13 +70,11 @@ describe('SearchController', () => {
         {
           provide: SearchShimService,
           useValue: {
-            search: jest
-              .fn()
-              .mockReturnValue(
-                of({
-                  data: { results: [{ id: '1', content: 'test result' }] },
-                }),
-              ),
+            search: jest.fn().mockReturnValue(
+              of({
+                data: { results: [{ id: '1', content: 'test result' }] },
+              }),
+            ),
           },
         },
         {
@@ -232,7 +230,13 @@ describe('SearchController', () => {
       const result = await controller.addQuery(reqBody);
 
       expect(result).toEqual(mockQuery);
-      expect(searchStateService.newQuery).toHaveBeenCalledWith('new test query', [], undefined, null, undefined);
+      expect(searchStateService.newQuery).toHaveBeenCalledWith(
+        'new test query',
+        [],
+        undefined,
+        null,
+        undefined,
+      );
     });
 
     it('should add a new query with tags', async () => {
@@ -244,7 +248,13 @@ describe('SearchController', () => {
       const result = await controller.addQuery(reqBody);
 
       expect(result).toEqual(mockQuery);
-      expect(searchStateService.newQuery).toHaveBeenCalledWith('new test query', ['tag1', 'tag2', 'tag3'], undefined, null, undefined);
+      expect(searchStateService.newQuery).toHaveBeenCalledWith(
+        'new test query',
+        ['tag1', 'tag2', 'tag3'],
+        undefined,
+        null,
+        undefined,
+      );
     });
 
     it('should handle empty tags string', async () => {
@@ -256,7 +266,13 @@ describe('SearchController', () => {
       const result = await controller.addQuery(reqBody);
 
       expect(result).toEqual(mockQuery);
-      expect(searchStateService.newQuery).toHaveBeenCalledWith('new test query', [], undefined, null, undefined);
+      expect(searchStateService.newQuery).toHaveBeenCalledWith(
+        'new test query',
+        [],
+        undefined,
+        null,
+        undefined,
+      );
     });
 
     it('should handle error when adding query', async () => {
@@ -282,8 +298,37 @@ describe('SearchController', () => {
         queryId,
         undefined,
         undefined,
+        undefined,
       );
     });
+
+    it('should pass cleaned, de-duplicated tags to reRunQuery', async () => {
+      const queryId = 'test-query-123';
+      await controller.refetchQuery(
+        { queryId },
+        { tags: [' lobby ', 'lobby', '', 'dock'] },
+      );
+
+      expect(searchStateService.reRunQuery).toHaveBeenCalledWith(
+        queryId,
+        undefined,
+        undefined,
+        ['lobby', 'dock'],
+      );
+    });
+
+    it.each([['lobby'], [[1]], [Array(51).fill('t')], [['x'.repeat(101)]]])(
+      'should reject invalid tags %p on refetch',
+      async (tags) => {
+        await expect(
+          controller.refetchQuery(
+            { queryId: 'test-query-123' },
+            { tags: tags as any },
+          ),
+        ).rejects.toThrow(BadRequestException);
+        expect(searchStateService.reRunQuery).not.toHaveBeenCalled();
+      },
+    );
 
     it('should pass a minPeakScore override to reRunQuery', async () => {
       const queryId = 'test-query-123';
@@ -293,6 +338,7 @@ describe('SearchController', () => {
         queryId,
         undefined,
         0.35,
+        undefined,
       );
     });
 
@@ -417,24 +463,29 @@ describe('SearchController', () => {
 
     it('should send an imageUrl search as the resolved base64 image', async () => {
       await controller.searchQuery({
-        imageUrl: 'http://192.168.1.10:12345/datastore/video-summary/search-images/x.png',
+        imageUrl:
+          'http://192.168.1.10:12345/datastore/video-summary/search-images/x.png',
       });
 
       expect(searchImageService.resolveToDataUrl).toHaveBeenCalledWith(
         'http://192.168.1.10:12345/datastore/video-summary/search-images/x.png',
       );
-      expect(searchShimService.search).toHaveBeenCalledWith([{
-        query_id: expect.any(String),
-        min_peak_score: 0,
-        image_base64: 'data:image/png;base64,UE5H',
-      }]);
+      expect(searchShimService.search).toHaveBeenCalledWith([
+        {
+          query_id: expect.any(String),
+          min_peak_score: 0,
+          image_base64: 'data:image/png;base64,UE5H',
+        },
+      ]);
     });
 
     it('should reject imageUrl search when image search is disabled', async () => {
       featuresService.isImageSearchEnabled.mockReturnValueOnce(false);
 
       await expect(
-        controller.searchQuery({ imageUrl: '/video-summary/search-images/x.png' }),
+        controller.searchQuery({
+          imageUrl: '/video-summary/search-images/x.png',
+        }),
       ).rejects.toThrow(BadRequestException);
       expect(searchImageService.resolveToDataUrl).not.toHaveBeenCalled();
       expect(searchShimService.search).not.toHaveBeenCalled();
@@ -454,13 +505,14 @@ describe('SearchController', () => {
       searchShimService.search.mockReturnValueOnce(
         of({
           data: {
-            results: [
-              { query_id: 'q1', results: [hit] },
-            ],
+            results: [{ query_id: 'q1', results: [hit] }],
           },
         }) as any,
       );
-      const enrichedHit = { ...hit, videoPlaybackUrl: '/bucket/video-1/source.mp4' };
+      const enrichedHit = {
+        ...hit,
+        videoPlaybackUrl: '/bucket/video-1/source.mp4',
+      };
       searchStateService.enrichResultsWithVideos.mockResolvedValueOnce([
         enrichedHit,
       ] as any);

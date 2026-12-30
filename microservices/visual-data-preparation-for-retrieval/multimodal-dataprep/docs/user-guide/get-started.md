@@ -55,7 +55,7 @@ The table below lists the core configuration knobs. `setup.sh` seeds defaults, b
 | `MM_DATAPREP_LIVE_RECONNECT_INTERVAL_SECONDS` | Optional | `5` | Delay between reconnect attempts after a live source drops. |
 | `MM_DATAPREP_LIVE_RECONNECT_MAX_ATTEMPTS` | Optional | `10` | Reconnect budget before a stream is marked `error`. `0` retries forever. |
 | `MM_DATAPREP_LIVE_RECONNECT_WINDOW_SECONDS` | Optional | `60` | Healthy-session duration after which the reconnect budget resets. |
-| `MM_DATAPREP_LIVE_RETENTION_HOURS` | Optional | `0` | Retention window for live embeddings and media. `0` keeps everything forever — the index then grows without bound. |
+| `MM_DATAPREP_LIVE_RETENTION_HOURS` | Optional | `0` | Retention window for live embeddings and media. Recorded video is kept a little longer than its embeddings (under a minute with default settings), so a search result never links to deleted video. `0` keeps everything forever — the index then grows without bound. |
 | `MM_DATAPREP_LIVE_RETENTION_SWEEP_MINUTES` | Optional | `15` | How often the retention sweeper runs when retention is enabled. |
 | `MM_DATAPREP_LIVE_CLOCK_CHECK_ENABLED` | Optional | `true` | On starting a live stream, probe the camera's HTTP `Date` header and log a warning when its clock is adrift from the host. Purely diagnostic — ingestion timestamps always come from the host clock. |
 | `MM_DATAPREP_LIVE_CLOCK_SKEW_WARN_SECONDS` | Optional | `2` | Camera-to-host drift, in seconds, above which the clock check warns. |

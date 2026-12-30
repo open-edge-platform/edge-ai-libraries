@@ -78,7 +78,7 @@
       "expected_output": "Scaffold a complete recommendations feature with DTOs/controllers, TypeORM persistence, queue processing on AppEvents.FAST_TICK, DI imports for VideoUploadModule and StateManagerModule, centralized configuration, and AppModule/root entity wiring.",
       "files": [],
       "expectations": [
-        "Re-reads summary, search, and state-manager/queues as concrete references before scaffolding src/recommendations from the module-template layout.",
+        "Re-reads summary, search, and state-manager/queues as concrete references before scaffolding src/recommendations from the assets/ scaffold templates.",
         "Defines RecommendationEntity and RecommendationsDbService following the SearchEntity/SearchDbService pattern, with TypeOrmModule.forFeature([RecommendationEntity]) in RecommendationsModule.",
         "Imports VideoUploadModule and StateManagerModule so RecommendationsService can constructor-inject VideoService and StateService through Nest DI.",
         "Implements RecommendationsQueueService with waiting/processing arrays, an @OnEvent trigger, @OnEvent(AppEvents.FAST_TICK) processing, and completion event emission via EventEmitter2.",

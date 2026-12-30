@@ -157,9 +157,17 @@ def main() -> int:
                 return 1
             if isinstance(summary, dict):
                 video_status = summary.get("videoSummaryStatus")
+                chunking_status = summary.get("chunkingStatus")
                 text = summary.get("summary") or ""
-                print(f"[OK] poll {attempt}: videoSummaryStatus={video_status!r}, summary_chars={len(text)}")
-                if video_status == "complete" or text:
+                print(
+                    f"[OK] poll {attempt}: chunkingStatus={chunking_status!r}, "
+                    f"videoSummaryStatus={video_status!r}, summary_chars={len(text)}"
+                )
+                if video_status == "error" or chunking_status == "error":
+                    print(f"[FAIL] summary pipeline error: {summary.get('lastError')!r}")
+                    return 1
+                # summary text streams in while generating; only "complete" means final.
+                if video_status == "complete":
                     print("[OK] summary available")
                     break
             else:

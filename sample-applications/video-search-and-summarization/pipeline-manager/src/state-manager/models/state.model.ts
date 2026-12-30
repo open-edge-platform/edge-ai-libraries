@@ -13,9 +13,13 @@ export enum StateStatus {
 
 export enum StateActionStatus {
   NA = 'na',
+  /** Waiting for an ingestion slot. */
+  QUEUED = 'queued',
   READY = 'ready',
   IN_PROGRESS = 'inProgress',
   COMPLETE = 'complete',
+  /** Failed after retries; the pipeline will not continue this step. */
+  ERROR = 'error',
 }
 
 export interface StateChunkFrame {
@@ -89,6 +93,8 @@ export interface State {
   inferenceConfig?: InferenceConfig;
   audio?: StateAudio;
   video: Video;
+  /** Why the pipeline stopped, when a step ended in error. */
+  lastError?: string | null;
   status: {
     dataStoreUpload: StateActionStatus;
     summarizing: StateActionStatus;

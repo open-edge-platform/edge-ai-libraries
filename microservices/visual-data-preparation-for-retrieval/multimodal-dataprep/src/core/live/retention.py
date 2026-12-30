@@ -12,9 +12,14 @@ The default is ``0``, meaning *keep everything forever* — the sweeper does not
 even start. Operators who enable it get one background thread that wakes every
 ``MM_DATAPREP_LIVE_RETENTION_SWEEP_MINUTES`` minutes and, for each registered
 stream, deletes embeddings whose ``ingest_epoch`` precedes the cutoff along with
-the media objects covering the same window. Streams a caller deregistered
+the media objects covering the same window. Segments are named by their start
+time but hold frames captured after it, so media is pruned against a slightly
+earlier cutoff (see :func:`media_cutoff`): a segment must never be deleted
+while an embedding that plays back from it is still retained. Streams a caller deregistered
 without purging leave a tombstone behind so their retained data is swept too,
-and the tombstone is dropped once all of that data is past the window.
+and the tombstone is dropped once all of that data is past the window. Dropping
+it purges every remaining embedding and segment, including segments still in
+the media grace period, so nothing is orphaned.
 """
 
 from __future__ import annotations
@@ -25,6 +30,24 @@ from typing import Optional
 
 from src.common import logger, sanitize_for_log, settings
 from src.core.live.manager import LiveStreamManager, get_live_stream_manager
+
+
+# Extra time a segment is kept past its nominal span. Covers the keyframe wait
+# before the recorder rolls to the next segment and the lag between the recorder
+# and the decoder, whose frames are stamped with their own sampling time.
+MEDIA_EXPIRY_SLACK_SECONDS = 30.0
+
+
+def media_cutoff(embedding_cutoff: float) -> float:
+    """Return the segment-start cutoff that keeps every still-indexed frame playable.
+
+    A segment object is named by its start epoch, yet its frames are stamped up
+    to one segment duration (plus keyframe and decode lag) later. Deleting it at
+    the embedding cutoff would leave surviving embeddings pointing at missing
+    media, so segments age out one full extra segment plus slack later.
+    """
+    margin = 2.0 * float(settings.LIVE_SEGMENT_DURATION_SECONDS) + MEDIA_EXPIRY_SLACK_SECONDS
+    return embedding_cutoff - margin
 
 
 class LiveRetentionSweeper:
@@ -48,13 +71,13 @@ class LiveRetentionSweeper:
         return float(settings.LIVE_RETENTION_HOURS) > 0
 
     def start(self) -> bool:
-        """Start the sweeper thread; returns False when retention is disabled."""
+        """Start startup count reconciliation and scheduled retention sweeps."""
         if not self.enabled:
             logger.info(
                 "Live-stream retention is disabled (MM_DATAPREP_LIVE_RETENTION_HOURS=0); "
-                "live embeddings and media are kept indefinitely."
+                "live embeddings and media are kept indefinitely. Stream counts will still "
+                "be reconciled once at startup."
             )
-            return False
         if self._thread is not None and self._thread.is_alive():
             return True
         self._stop.clear()
@@ -76,11 +99,18 @@ class LiveRetentionSweeper:
             self._thread.join(timeout=timeout)
 
     def _run(self) -> None:
-        """Sweep on an interval until stopped."""
+        """Sweep immediately, then repeat on the configured interval."""
         interval = max(1.0, float(settings.LIVE_RETENTION_SWEEP_MINUTES) * 60.0)
-        while not self._stop.wait(timeout=interval):
-            if not self.enabled:
-                continue
+        if not self.enabled:
+            try:
+                self.sweep()
+            except Exception as exc:  # noqa: BLE001 - the sweeper must never die
+                logger.error(
+                    "Live-stream count reconciliation failed: %s",
+                    sanitize_for_log(str(exc), max_length=256),
+                )
+            return
+        while not self._stop.is_set():
             try:
                 self.sweep()
             except Exception as exc:  # noqa: BLE001 - the sweeper must never die
@@ -88,31 +118,35 @@ class LiveRetentionSweeper:
                     "Live-stream retention sweep failed: %s",
                     sanitize_for_log(str(exc), max_length=256),
                 )
+            if self._stop.wait(timeout=interval):
+                break
 
     def sweep(self, now: Optional[float] = None) -> int:
-        """Prune every registered stream once; returns the number swept."""
-        if not self.enabled:
-            return 0
+        """Reconcile stream counts and prune retained data when enabled."""
+        enabled = self.enabled
         now = now or time.time()
         window = float(settings.LIVE_RETENTION_HOURS) * 3600.0
         cutoff = now - window
         streams = self.manager.list()
         for stream in streams:
-            self._prune(stream, cutoff)
+            if enabled:
+                self._prune(stream, cutoff)
+            self._refresh_count(stream)
 
         # Tombstones are streams a caller deregistered without purging. Their
         # data is orphaned from the registry, so sweep it here too and drop the
         # tombstone once all of it is guaranteed older than the window.
         tombstones = self.manager.list_tombstones()
-        for stream in tombstones:
-            tombstoned_ts = stream.tombstoned_ts or 0.0
-            if now - tombstoned_ts >= window:
-                self.manager.drop_tombstone(stream)
-            else:
-                self._prune(stream, cutoff)
+        if enabled:
+            for stream in tombstones:
+                tombstoned_ts = stream.tombstoned_ts or 0.0
+                if now - tombstoned_ts >= window:
+                    self.manager.drop_tombstone(stream)
+                else:
+                    self._prune(stream, cutoff)
 
         total = len(streams) + len(tombstones)
-        if total:
+        if enabled and total:
             logger.info(
                 "Live-stream retention sweep pruned data older than %s across %d stream(s) "
                 "(%d tombstoned).",
@@ -120,7 +154,7 @@ class LiveRetentionSweeper:
                 total,
                 len(tombstones),
             )
-        return total
+        return total if enabled else 0
 
     def _prune(self, stream, cutoff: float) -> None:
         """Purge one stream's aged data, logging (not raising) on backend failure."""
@@ -128,10 +162,21 @@ class LiveRetentionSweeper:
 
         try:
             self.manager.purge_embeddings(stream, before_epoch=cutoff)
-            self.manager.purge_media(stream, before_epoch=cutoff)
+            self.manager.purge_media(stream, before_epoch=media_cutoff(cutoff))
         except LivePurgeBackendError as exc:
             logger.error(
                 "Retention could not prune live stream %s this pass: %s",
+                sanitize_for_log(stream.stream_id, max_length=64),
+                sanitize_for_log(str(exc), max_length=256),
+            )
+
+    def _refresh_count(self, stream) -> None:
+        """Refresh one registered stream's indexed count without blocking others."""
+        try:
+            self.manager.refresh_embeddings_retained(stream)
+        except Exception as exc:  # noqa: BLE001 - keep sweeping other streams
+            logger.error(
+                "Retention could not recount embeddings for live stream %s: %s",
                 sanitize_for_log(stream.stream_id, max_length=64),
                 sanitize_for_log(str(exc), max_length=256),
             )

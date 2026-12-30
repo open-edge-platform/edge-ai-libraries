@@ -6,7 +6,8 @@ import { UploadedFile } from '@nestjs/common';
 
 export class VideoDTOSwagger implements VideoDTO {
   @ApiProperty({
-    description: 'Video file to upload',
+    description:
+      'MP4 video file (.mp4) to upload. The file must be streamable (moov atom before mdat).',
     type: 'string',
     format: 'binary',
   })

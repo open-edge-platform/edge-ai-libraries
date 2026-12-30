@@ -33,6 +33,7 @@ from dataclasses import asdict, dataclass, field
 from multiprocessing import shared_memory
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -1056,8 +1057,10 @@ def process_frame_detection(
     base_metadata = dict(frame_metadata)  # shallow copy, no shared ref
 
     try:
+        # Decoded frames are RGB; the detector expects BGR. Crops below stay RGB.
+        frame_bgr = cv2.cvtColor(frame_numpy, cv2.COLOR_RGB2BGR)
         with _get_detection_inference_semaphore():
-            detections = detector.detect(frame_numpy, return_metadata=True)
+            detections = detector.detect(frame_bgr, return_metadata=True)
     except Exception:
         logger.warning(
             "Object detection failed for frame %s",

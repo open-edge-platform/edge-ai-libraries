@@ -1,13 +1,14 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Summarization tools, and the ``POST /summary`` request they build."""
+"""Summarization tools, and the ``POST /summary`` and ``POST /summary/video``
+requests they build."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastmcp import Context, FastMCP
 
@@ -20,17 +21,18 @@ from ..projections import (
     parse_iso_epoch,
     slim_summary,
     slim_video,
+    summary_error,
 )
-from ..schemas import Timeline, VideoSummary
+from ..schemas import SummaryVerification, Timeline, VideoSummary
 from ._deps import READ_ONLY, STARTS_WORK, Deps, require_video
 
 logger = logging.getLogger(__name__)
 
 #: Frames sampled per chunk when the deployment allows it; the UI default.
-PREFERRED_SAMPLING_FRAMES = 8
+PREFERRED_SAMPLING_FRAMES = 6
 
 #: Chunk length in seconds; the UI default.
-DEFAULT_CHUNK_DURATION = 8
+DEFAULT_CHUNK_DURATION = 18
 
 
 def _positive_int(name: str, value: Any, *, minimum: int) -> int:
@@ -169,6 +171,79 @@ async def build_summary_body(
     return body
 
 
+async def build_video_summary_body(
+    client: VssClient,
+    video: dict[str, Any],
+    *,
+    focus: str | None = None,
+    chunk_duration: int | None = None,
+    sampling_frames: int | None = None,
+    frame_overlap: int | None = None,
+    frame_width: int | None = None,
+    evam_pipeline: str | None = None,
+    audio: bool = True,
+    audio_model: str | None = None,
+    audio_full_transcript_summary: bool = False,
+) -> dict[str, Any]:
+    """Construct a ``POST /summary/video`` body. Omitted sampling options are
+    left to Pipeline Manager, which validates the ranges and caps
+    ``samplingFrame`` at the VLM server's frame limit.
+
+    Audio follows :func:`build_summary_body`: on with the default model when
+    the deployment offers one, otherwise off, rather than the endpoint's 503.
+
+    Raises:
+        VssError: If an option is invalid for this deployment.
+    """
+
+    if frame_overlap:
+        raise VssError(
+            "frame_overlap is not supported with video_input; each chunk is "
+            "sent as its own video."
+        )
+
+    config = await client.get_app_config()
+    meta = config["meta"]
+
+    available = [option["value"] for option in meta["evamPipelines"]]
+    if evam_pipeline and evam_pipeline not in available:
+        raise VssError(
+            f"Unknown evam_pipeline {evam_pipeline!r}; this deployment offers "
+            f"{available}."
+        )
+
+    body: dict[str, Any] = {
+        "videoId": video["videoId"],
+        "title": slim_video(video)["name"] or video["videoId"],
+    }
+    for key, name, value, minimum in (
+        ("chunkDuration", "chunk_duration", chunk_duration, 1),
+        ("samplingFrame", "sampling_frames", sampling_frames, 1),
+        ("frameWidth", "frame_width", frame_width, 1),
+    ):
+        if value is not None:
+            body[key] = _positive_int(name, value, minimum=minimum)
+    if evam_pipeline:
+        body["evamPipeline"] = evam_pipeline
+
+    audio_block = _choose_audio(
+        meta,
+        audio=audio,
+        audio_model=audio_model,
+        full_transcript_summary=audio_full_transcript_summary,
+        final_summary=True,
+    )
+    body["includeAudio"] = audio_block is not None
+    if audio_block:
+        body["audioModel"] = audio_block["audioModel"]
+        body["useFullTranscriptSummary"] = audio_block["useFullTranscriptSummary"]
+
+    if focus:
+        body.update(focus_prompts(config, focus, final_summary=True))
+
+    return body
+
+
 #: Prompts that roll the chunk captions up into the final summary.
 SUMMARY_PROMPTS = ("summaryMapPrompt", "summaryReducePrompt", "summarySinglePrompt")
 
@@ -212,20 +287,36 @@ async def run_summary(
     final_summary: bool = True,
     wait_seconds: float | None = None,
     ctx: Context | None = None,
+    video_input: bool = False,
     **options: Any,
 ) -> tuple[str, dict[str, Any] | None, bool]:
-    """Start a summary (``options`` go to :func:`build_summary_body`) and wait
-    within the budget. Returns ``(state_id, last_state, completed)``.
+    """Start a summary (``options`` go to :func:`build_summary_body`, or
+    :func:`build_video_summary_body` with ``video_input``) and wait within
+    the budget. Returns ``(state_id, last_state, completed)``.
 
     Without a final summary ``videoSummaryStatus`` never reaches
     ``complete``, so the timeline is the terminal signal. Progress goes to
     ``ctx`` as MCP notifications, which also keep long calls from timing out.
     """
 
-    body = await build_summary_body(
-        deps.client, video, focus=focus, final_summary=final_summary, **options
-    )
-    state_id = await deps.client.create_summary(body)
+    if video_input:
+        if not final_summary:
+            raise VssError(
+                "video_input always produces a final summary; leave "
+                "final_summary on."
+            )
+        body = await build_video_summary_body(
+            deps.client, video, focus=focus, **options
+        )
+        state_id = await deps.client.create_video_summary(body)
+    else:
+        if options.get("frame_width") is not None:
+            raise VssError("frame_width applies only with video_input.")
+        options.pop("frame_width", None)
+        body = await build_summary_body(
+            deps.client, video, focus=focus, final_summary=final_summary, **options
+        )
+        state_id = await deps.client.create_summary(body)
 
     async def report(state: dict[str, Any]) -> None:
         progress = caption_progress(state)
@@ -235,9 +326,10 @@ async def run_summary(
             f"Captioned {progress['complete']} of {progress['total']} chunks",
         )
 
+    is_done = is_final_summary_done if final_summary else is_timeline_done
     state, completed = await deps.client.poll_state(
         state_id,
-        is_final_summary_done if final_summary else is_timeline_done,
+        lambda state: is_done(state) or summary_error(state) is not None,
         wait_seconds=(
             deps.settings.default_wait_seconds
             if wait_seconds is None
@@ -246,7 +338,8 @@ async def run_summary(
         poll_interval_seconds=deps.settings.poll_interval_seconds,
         on_state=report if ctx else None,
     )
-    return state_id, state, completed
+    failed = state is not None and summary_error(state) is not None
+    return state_id, state, completed and not failed
 
 
 def produced_final_summary(state: dict[str, Any]) -> bool:
@@ -263,15 +356,18 @@ async def summarize_video(
     final_summary: bool = True,
     wait_seconds: float | None = None,
     ctx: Context | None = None,
+    video_input: bool = False,
     **options: Any,
 ) -> VideoSummary:
     """Caption a video chunk by chunk and, by default, roll the captions up
     into a final summary, as VSS does. Returns only the final summary then,
     or the full timeline with ``final_summary=False``. ``completed`` is false
-    when the wait budget expires first.
+    when the wait budget expires first or the run fails; a failed run also
+    carries ``failed`` and ``error``.
 
     ``options`` are the sampling, EVAM and audio options of
-    :func:`build_summary_body`.
+    :func:`build_summary_body`. With ``video_input`` the run goes through
+    ``POST /summary/video`` instead (see :func:`build_video_summary_body`).
 
     Raises:
         VssError: If the video does not exist or the pipeline cannot start.
@@ -285,6 +381,7 @@ async def summarize_video(
         final_summary=final_summary,
         wait_seconds=wait_seconds,
         ctx=ctx,
+        video_input=video_input,
         **options,
     )
 
@@ -306,11 +403,21 @@ async def get_video_timeline(
         VssError: If neither argument is given, or no run exists.
     """
 
+    state = await _resolve_run(deps, video_id=video_id, state_id=state_id)
+    return slim_summary(state, final_summary=produced_final_summary(state))
+
+
+async def _resolve_run(
+    deps: Deps, *, video_id: str | None, state_id: str | None
+) -> dict[str, Any]:
+    """Return the UI state of run ``state_id``, or else of the most recently
+    created run for ``video_id``, preferring a completed one."""
+
     if state_id:
         state = await deps.client.get_ui_state(state_id)
         if not state:
             raise VssError(f"No pipeline run with id {state_id}.")
-        return slim_summary(state, final_summary=produced_final_summary(state))
+        return state
 
     if not video_id:
         raise VssError("Provide either video_id or state_id.")
@@ -326,8 +433,60 @@ async def get_video_timeline(
             "vss_summarize_video first."
         )
     done = [state for state in states if is_timeline_done(state)]
-    state = await _newest_run(deps, done or states)
-    return slim_summary(state, final_summary=produced_final_summary(state))
+    return await _newest_run(deps, done or states)
+
+
+async def verify_summary_segments(
+    deps: Deps,
+    *,
+    video_id: str | None = None,
+    state_id: str | None = None,
+    start_s: float | None = None,
+    end_s: float | None = None,
+    mode: str = "video",
+    prompt: str | None = None,
+    include_transcript: bool = True,
+) -> SummaryVerification:
+    """Re-caption the segments of a run between ``start_s`` and ``end_s``
+    from the frames the run stored, and pair each new caption with the
+    stored one."""
+
+    if state_id:
+        run_id = state_id
+    else:
+        run_id = (await _resolve_run(deps, video_id=video_id, state_id=None))[
+            "stateId"
+        ]
+
+    body: dict[str, Any] = {"mode": mode, "includeTranscript": include_transcript}
+    if start_s is not None:
+        body["startSeconds"] = start_s
+    if end_s is not None:
+        body["endSeconds"] = end_s
+    if prompt and prompt.strip():
+        body["framePrompt"] = prompt.strip()
+
+    result = await deps.client.verify_summary(run_id, body)
+    return {
+        "state_id": result.get("summaryPipelineId", run_id),
+        "video_id": result.get("videoId"),
+        "mode": result.get("mode", mode),
+        "original_mode": result.get("originalMode"),
+        "model": result.get("model"),
+        "segments": [
+            {
+                "start_s": segment.get("startSeconds"),
+                "end_s": segment.get("endSeconds"),
+                "frame_count": segment.get("frameCount"),
+                "original_caption": (segment.get("originalSummary") or "").strip(),
+                "verification_caption": (
+                    segment.get("verificationSummary") or ""
+                ).strip(),
+                "inference_s": segment.get("inferenceSeconds"),
+            }
+            for segment in result.get("segments") or []
+        ],
+    }
 
 
 async def _newest_run(deps: Deps, states: list[dict[str, Any]]) -> dict[str, Any]:
@@ -382,13 +541,16 @@ def register(mcp: FastMCP, deps: Deps) -> None:
         audio: bool = True,
         audio_model: str | None = None,
         audio_full_transcript_summary: bool = False,
+        video_input: bool = False,
+        frame_width: int | None = None,
         wait_seconds: float | None = None,
     ) -> VideoSummary:
         """Summarize a video and return its final summary, in full.
 
         Defaults match the VSS UI and API. Set final_summary=false to get
         the chunk-level timeline (what happens when) instead, which is
-        faster. completed=false means the wait budget ran out: call
+        faster. failed=true means the run stopped with an error (see error);
+        otherwise completed=false means the wait budget ran out: call
         vss_get_video_summary_timeline with state_id later for the result. Leave
         the sampling, pipeline and audio options unset unless the user asks
         for them; an invalid value is rejected with the allowed ones.
@@ -401,9 +563,11 @@ def register(mcp: FastMCP, deps: Deps) -> None:
             final_summary: Roll the captions up into one prose summary and
                 return only that (default true, as in VSS). False returns
                 the timeline instead.
-            chunk_duration: Seconds of video per chunk (default 8).
-            sampling_frames: Frames sampled per chunk (default 8, capped by
-                the deployment's batch size).
+            chunk_duration: Seconds of video per chunk (default 18; 30 with
+                video_input).
+            sampling_frames: Frames sampled per chunk (default 6, capped by
+                the deployment's batch size; 16 with video_input, capped by
+                the VLM server's video frame limit).
             frame_overlap: Frames shared with the previous chunk (default:
                 the deployment's setting, normally 0). sampling_frames +
                 frame_overlap must not exceed the deployment's batch size.
@@ -414,6 +578,14 @@ def register(mcp: FastMCP, deps: Deps) -> None:
             audio_model: Audio model id (default: the deployment's).
             audio_full_transcript_summary: Summarize the full transcript,
                 for speech-heavy videos. Only applies with final_summary.
+            video_input: Summarize in one pass using the VLM's video
+                modality: each chunk's frames go to the VLM as one short
+                video instead of separate images, which is much faster on
+                OpenVINO Model Server 2026.5 or later. Needs final_summary
+                and no frame_overlap. If the VLM server cannot take video
+                input, the run fails with its error.
+            frame_width: Frame width in pixels with video_input (160-800,
+                default 480). Smaller is faster; larger keeps more detail.
             wait_seconds: How long to wait before returning a progress handle.
         """
 
@@ -431,6 +603,8 @@ def register(mcp: FastMCP, deps: Deps) -> None:
             audio=audio,
             audio_model=audio_model,
             audio_full_transcript_summary=audio_full_transcript_summary,
+            video_input=video_input,
+            frame_width=frame_width,
         )
 
     @mcp.tool(annotations=READ_ONLY)
@@ -440,7 +614,8 @@ def register(mcp: FastMCP, deps: Deps) -> None:
         """Return the full caption timeline of an already-summarized video,
         with its final summary when the run produced one.
 
-        completed=false means the run is still going.
+        failed=true means the run stopped with an error (see error);
+        otherwise completed=false means the run is still going.
 
         Args:
             video_id: Video whose most recently created run should be used,
@@ -449,3 +624,48 @@ def register(mcp: FastMCP, deps: Deps) -> None:
         """
 
         return await get_video_timeline(deps, video_id=video_id, state_id=state_id)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def vss_verify_summary_segments(
+        video_id: str | None = None,
+        state_id: str | None = None,
+        start_s: float | None = None,
+        end_s: float | None = None,
+        mode: Literal["video", "image"] = "video",
+        prompt: str | None = None,
+        include_transcript: bool = True,
+    ) -> SummaryVerification:
+        """Cross-check captions of an already-summarized video: re-caption
+        the chosen segments from the exact frames the run stored and return
+        each new caption next to the stored one. Nothing is changed.
+
+        Use it to double-check a claim from vss_get_video_summary_timeline:
+        pass that entry's start_s and end_s. Agreement supports the stored
+        caption; a disagreement means the segment is worth reviewing. It
+        waits for the VLM, one request per segment, at most 10 segments.
+
+        Args:
+            video_id: Video whose most recently created run should be used,
+                preferring a completed one.
+            state_id: A specific run, taking precedence over video_id.
+            start_s: Start of the time range, in seconds; defaults to 0.
+            end_s: End of the time range, in seconds; defaults to the end.
+            mode: "video" sends each segment's frames as one clip (the VLM's
+                video modality); "image" sends them as separate images.
+                Use the mode the run did not use for an independent check.
+            prompt: Question for the VLM instead of the run's own prompt,
+                e.g. to ask about one detail of the caption.
+            include_transcript: Add the segment's audio transcript, as the
+                run did.
+        """
+
+        return await verify_summary_segments(
+            deps,
+            video_id=video_id,
+            state_id=state_id,
+            start_s=start_s,
+            end_s=end_s,
+            mode=mode,
+            prompt=prompt,
+            include_transcript=include_transcript,
+        )

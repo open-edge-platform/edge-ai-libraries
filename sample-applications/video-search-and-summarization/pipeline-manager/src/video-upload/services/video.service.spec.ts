@@ -54,11 +54,13 @@ import { TagsService } from './tags.service';
 import { DataPrepShimService } from '../../data-prep/services/data-prep-shim.service';
 import { Video, VideoDTO } from '../models/video.model';
 import { NotFoundException, UnprocessableEntityException, Logger } from '@nestjs/common';
-import { of, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 import { AxiosError } from 'axios';
 import { DataPrepMinioDTO } from '../../data-prep/models/data-prep.models';
 import * as fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { SocketEvent } from '../../events/socket.events';
 
 // Mock the uuid module
 jest.mock('uuid', () => ({
@@ -77,6 +79,7 @@ describe('VideoService', () => {
   let videoValidatorService: jest.Mocked<VideoValidatorService>;
   let tagsService: jest.Mocked<TagsService>;
   let dataPrepShimService: jest.Mocked<DataPrepShimService>;
+  let emitterMock: { emit: jest.Mock };
 
   const mockVideo: Video = {
     videoId: 'test-video-id',
@@ -119,6 +122,7 @@ describe('VideoService', () => {
 
     const tagsServiceMock = {
       addTags: jest.fn(),
+      pruneUnused: jest.fn().mockResolvedValue([]),
     };
 
     const dataPrepShimServiceMock = {
@@ -126,6 +130,8 @@ describe('VideoService', () => {
       createEmbeddingsBatch: jest.fn(),
       getBatchJobStatus: jest.fn(),
     };
+
+    emitterMock = { emit: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -135,6 +141,7 @@ describe('VideoService', () => {
         { provide: VideoValidatorService, useValue: videoValidatorServiceMock },
         { provide: TagsService, useValue: tagsServiceMock },
         { provide: DataPrepShimService, useValue: dataPrepShimServiceMock },
+        { provide: EventEmitter2, useValue: emitterMock },
       ],
     }).compile();
 
@@ -349,6 +356,28 @@ describe('VideoService', () => {
       expect(result.job_id).toBe('job-1');
     });
 
+    it('keeps a duplicate video the cleanup guard protects', async () => {
+      dataPrepShimService.getBatchJobStatus.mockReturnValue(
+        of(
+          jobStatus([
+            {
+              identifier: 'dup.mp4',
+              video_id: 'test-video-id',
+              status: 'error',
+              message: 'A video with identical content already exists',
+            },
+          ]),
+        ),
+      );
+      videoDbService.read.mockResolvedValue(mockVideo);
+      service.setDuplicateCleanupGuard((id) => id === 'test-video-id');
+
+      await service.getSearchEmbeddingsJobStatus('job-1');
+
+      expect(datastoreService.deleteObject).not.toHaveBeenCalled();
+      expect(videoDbService.remove).not.toHaveBeenCalled();
+    });
+
     it('leaves successful and non-duplicate failed items untouched', async () => {
       dataPrepShimService.getBatchJobStatus.mockReturnValue(
         of(
@@ -532,6 +561,11 @@ describe('VideoService', () => {
           mockVideo.videoId,
           { textEmbeddings: true },
         );
+        expect(emitterMock.emit).toHaveBeenCalledTimes(1);
+        expect(emitterMock.emit).toHaveBeenCalledWith(SocketEvent.VIDEOS_SYNC, {
+          videoId: mockVideo.videoId,
+          action: 'updated',
+        });
       });
 
       it('ignores videos that no longer exist', async () => {
@@ -694,6 +728,95 @@ describe('VideoService', () => {
         expect(dataPrepShimService.getBatchJobStatus).not.toHaveBeenCalled();
       });
     });
+
+    describe('isSearchEmbeddingInProgress', () => {
+      it('is true only while a single embedding request is in flight', async () => {
+        videoDbService.read.mockResolvedValue(mockVideo);
+        let release!: () => void;
+        dataPrepShimService.createEmbeddings.mockReturnValue(
+          new Observable((subscriber) => {
+            release = () => {
+              subscriber.next(axiosResponse({ status: 'success' }));
+              subscriber.complete();
+            };
+          }) as any,
+        );
+
+        const pending = service.createSearchEmbeddings(mockVideo.videoId);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(service.isSearchEmbeddingInProgress(mockVideo.videoId)).toBe(
+          true,
+        );
+        expect(service.isSearchEmbeddingInProgress('other-video')).toBe(false);
+
+        release();
+        await pending;
+        expect(service.isSearchEmbeddingInProgress(mockVideo.videoId)).toBe(
+          false,
+        );
+      });
+
+      it('is cleared when the single request fails', async () => {
+        videoDbService.read.mockResolvedValue(mockVideo);
+        dataPrepShimService.createEmbeddings.mockReturnValue(
+          throwError(() => httpError(500)),
+        );
+
+        await expect(
+          service.createSearchEmbeddings(mockVideo.videoId),
+        ).rejects.toBeDefined();
+        expect(service.isSearchEmbeddingInProgress(mockVideo.videoId)).toBe(
+          false,
+        );
+      });
+
+      it('covers a batch job until its item finishes', async () => {
+        jest.useFakeTimers();
+        videoDbService.read.mockResolvedValue(mockVideo);
+        dataPrepShimService.createEmbeddingsBatch.mockReturnValue(
+          of(axiosResponse({ job_id: 'job-1', accepted: 1 })),
+        );
+        dataPrepShimService.getBatchJobStatus
+          .mockReturnValueOnce(
+            of(
+              jobStatus('running', [
+                {
+                  identifier: 'a',
+                  video_id: mockVideo.videoId,
+                  status: 'running',
+                },
+              ]),
+            ),
+          )
+          .mockReturnValue(
+            of(
+              jobStatus('running', [
+                {
+                  identifier: 'a',
+                  video_id: mockVideo.videoId,
+                  status: 'success',
+                },
+              ]),
+            ),
+          );
+
+        await service.createSearchEmbeddingsBatch([mockVideo.videoId]);
+        expect(service.isSearchEmbeddingInProgress(mockVideo.videoId)).toBe(
+          true,
+        );
+
+        await service.getSearchEmbeddingsJobStatus('job-1');
+        expect(service.isSearchEmbeddingInProgress(mockVideo.videoId)).toBe(
+          true,
+        );
+
+        await service.getSearchEmbeddingsJobStatus('job-1');
+        expect(service.isSearchEmbeddingInProgress(mockVideo.videoId)).toBe(
+          false,
+        );
+        service.onModuleDestroy();
+      });
+    });
   });
 
   describe('uploadVideo', () => {
@@ -742,6 +865,20 @@ describe('VideoService', () => {
       expect(result).toBe('test-video-id');
 
       logSpy.mockRestore();
+    });
+
+    it('stores each uploaded tag once, without blanks', async () => {
+      jest.spyOn(Logger, 'log').mockImplementation();
+
+      await service.uploadVideo(videoFilePath, videoFileName, {
+        name: 'Dupes',
+        tagsArray: ['ketchup', ' ketchup ', '', 'sauce'],
+      });
+
+      expect(videoDbService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: ['ketchup', 'sauce'] }),
+      );
+      expect(tagsService.addTags).toHaveBeenCalledWith(['ketchup', 'sauce']);
     });
 
     it('should upload video without tags', async () => {
@@ -1073,6 +1210,103 @@ describe('VideoService', () => {
       const result = await service.getVideo('test-id');
 
       expect(result).toBeNull();
+    });
+  });
+
+  describe('updateVideoRecord', () => {
+    it('saves normalised tags, refreshes the cache and registers the tags', async () => {
+      const updated = { ...mockVideo, name: 'New', tags: ['a', 'b'] };
+      videoDbService.read.mockResolvedValue(mockVideo as any);
+      videoDbService.update.mockResolvedValue(updated as any);
+
+      await expect(
+        service.updateVideoRecord(mockVideo.videoId, {
+          name: 'New',
+          tags: [' a ', 'a', '', 'b'],
+        }),
+      ).resolves.toBe(updated);
+
+      expect(videoDbService.update).toHaveBeenCalledWith(mockVideo.videoId, {
+        name: 'New',
+        tags: ['a', 'b'],
+      });
+      expect(tagsService.addTags).toHaveBeenCalledWith(['a', 'b']);
+      videoDbService.read.mockClear();
+      await expect(service.getVideo(mockVideo.videoId)).resolves.toBe(updated);
+      expect(videoDbService.read).not.toHaveBeenCalled();
+    });
+
+    it('offers the tags the video lost for pruning', async () => {
+      videoDbService.read.mockResolvedValue(mockVideo as any);
+      videoDbService.update.mockResolvedValue({
+        ...mockVideo,
+        tags: ['tag2', 'tag3'],
+      } as any);
+
+      await service.updateVideoRecord(mockVideo.videoId, {
+        tags: ['tag2', 'tag3'],
+      });
+
+      expect(tagsService.pruneUnused).toHaveBeenCalledWith(['tag1']);
+    });
+
+    it('offers every old tag for pruning when all tags are cleared', async () => {
+      videoDbService.read.mockResolvedValue(mockVideo as any);
+      videoDbService.update.mockResolvedValue({
+        ...mockVideo,
+        tags: [],
+      } as any);
+
+      await service.updateVideoRecord(mockVideo.videoId, { tags: [] });
+
+      expect(tagsService.addTags).not.toHaveBeenCalled();
+      expect(tagsService.pruneUnused).toHaveBeenCalledWith(['tag1', 'tag2']);
+    });
+
+    it('does not register tags on a rename', async () => {
+      videoDbService.update.mockResolvedValue(mockVideo as any);
+
+      await service.updateVideoRecord(mockVideo.videoId, { name: 'New' });
+
+      expect(videoDbService.update).toHaveBeenCalledWith(mockVideo.videoId, {
+        name: 'New',
+      });
+      expect(tagsService.addTags).not.toHaveBeenCalled();
+      expect(tagsService.pruneUnused).not.toHaveBeenCalled();
+    });
+
+    it('returns null for an unknown video', async () => {
+      videoDbService.update.mockResolvedValue(null);
+
+      await expect(
+        service.updateVideoRecord('missing', { tags: ['a'] }),
+      ).resolves.toBeNull();
+      expect(tagsService.addTags).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('removeVideoRecord', () => {
+    it('deletes the row and evicts the cache', async () => {
+      videoDbService.read.mockResolvedValue(mockVideo as any);
+      await service.getVideo(mockVideo.videoId);
+      videoDbService.remove.mockResolvedValue(true);
+      videoDbService.read.mockResolvedValue(null);
+
+      await expect(service.removeVideoRecord(mockVideo.videoId)).resolves.toBe(
+        true,
+      );
+      await expect(service.getVideo(mockVideo.videoId)).resolves.toBeNull();
+      expect(tagsService.pruneUnused).toHaveBeenCalledWith(['tag1', 'tag2']);
+    });
+
+    it('prunes nothing when the row was not deleted', async () => {
+      videoDbService.read.mockResolvedValue(mockVideo as any);
+      videoDbService.remove.mockResolvedValue(false);
+
+      await expect(service.removeVideoRecord(mockVideo.videoId)).resolves.toBe(
+        false,
+      );
+      expect(tagsService.pruneUnused).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,0 +1,491 @@
+// SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+// SPDX-License-Identifier: Apache-2.0
+
+// New summary dialog (Concept 1): stepper, dropzone, recent uploads, presets, review.
+
+.vsum-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding-inline: 1rem;
+
+  // Contain Carbon's z-indexes (accordion titles, number dividers) so step
+  // content scrolls under the sticky stepper instead of painting over it.
+  > :not(.vsum-steps) {
+    isolation: isolate;
+  }
+}
+
+.vsum-subtitle {
+  margin: -0.5rem 0 0;
+  color: var(--oep-muted-foreground);
+  font-size: 0.875rem;
+}
+
+.vsum-steps {
+  // Stays visible while a long step scrolls inside the fixed-height dialog;
+  // -1rem cancels the dialog body's top padding so nothing shows above it.
+  position: sticky;
+  top: -1rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: -0.5rem 0;
+  padding: 0.5rem 0;
+  background: var(--cds-layer);
+  list-style: none;
+
+  &__item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--oep-muted-foreground);
+    font-size: 0.875rem;
+    white-space: nowrap;
+
+    &.is-active {
+      color: var(--oep-foreground);
+      font-weight: 600;
+    }
+  }
+
+  &__dot {
+    display: inline-grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border: 1px solid var(--oep-border);
+    border-radius: 999px;
+    background: var(--oep-background);
+    font-size: 0.75rem;
+    font-weight: 600;
+
+    .is-active &,
+    .is-done & {
+      border-color: var(--oep-primary);
+      background: var(--oep-primary);
+      color: var(--oep-primary-foreground);
+    }
+  }
+
+  &__bar {
+    flex: 1 1 2rem;
+    min-width: 1rem;
+    height: 1px;
+    background: var(--oep-border);
+  }
+}
+
+.vsum-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--oep-primary);
+  font: inherit;
+  font-size: 0.875rem;
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: 2px;
+  }
+}
+
+// The drop zone takes whatever height the fixed-size dialog has left over.
+.vsum-select {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.vsum-drop {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 1.75rem 1rem;
+  border: 1.5px dashed var(--oep-input);
+  border-radius: var(--oep-radius-md);
+  background: var(--oep-card);
+  text-align: center;
+  cursor: pointer;
+
+  &:hover,
+  &.is-dragging {
+    border-color: var(--oep-primary);
+    background: var(--oep-primary-tint);
+  }
+
+  &.has-file {
+    border-style: solid;
+    border-color: var(--oep-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: 2px;
+  }
+
+  &__title {
+    font-size: 0.9375rem;
+    overflow-wrap: anywhere;
+  }
+}
+
+.vsum-error {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--oep-error);
+  background: var(--oep-error-tint);
+  font-size: 0.875rem;
+}
+
+.vsum-code {
+  display: block;
+  padding: 0.5rem;
+  border-radius: var(--oep-radius-sm);
+  background: var(--oep-background);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.vsum-recent {
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.5rem;
+
+    h4 {
+      font-size: 0.875rem;
+      font-weight: 600;
+    }
+
+    .cds--form-item {
+      flex: 0 1 14rem;
+    }
+  }
+
+  &__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+    gap: 0.75rem;
+  }
+}
+
+.vsum-video {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0;
+  border: 1px solid var(--oep-border);
+  border-radius: var(--oep-radius-md);
+  background: var(--oep-background);
+  color: inherit;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+
+  .vlib-thumb {
+    width: 100%;
+    border-radius: 0;
+  }
+
+  &:hover {
+    border-color: var(--oep-primary);
+  }
+
+  &.is-on {
+    border-color: var(--oep-primary);
+    box-shadow: 0 0 0 1px var(--oep-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: 2px;
+  }
+
+  &__name {
+    padding: 0.375rem 0.5rem 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &__date {
+    padding: 0 0.5rem 0.5rem;
+    color: var(--oep-muted-foreground);
+    font-size: 0.75rem;
+  }
+
+  &__check {
+    position: absolute;
+    top: 0.375rem;
+    right: 0.375rem;
+    display: grid;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 999px;
+    background: var(--oep-primary);
+    color: var(--oep-primary-foreground);
+  }
+}
+
+.vsum-config {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.vsum-grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+
+.vsum-preset {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, var(--oep-primary) 30%, var(--oep-background));
+  border-radius: var(--oep-radius-md);
+  background: var(--oep-primary-tint);
+
+  &__icon {
+    flex: none;
+    color: var(--oep-primary);
+  }
+
+  &__body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+
+    p {
+      margin: 0;
+      font-size: 0.875rem;
+    }
+  }
+}
+
+.vsum-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vsum-chip {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--oep-border);
+  border-radius: 999px;
+  background: var(--oep-background);
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--oep-primary);
+  }
+
+  &[aria-pressed='true'],
+  &.is-static {
+    border-color: var(--oep-primary);
+    background: var(--oep-primary);
+    color: var(--oep-primary-foreground);
+  }
+
+  &.is-static {
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--oep-focus);
+    outline-offset: 2px;
+  }
+}
+
+.vsum-saveas {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+
+  .cds--form-item {
+    flex: 1 1 12rem;
+  }
+}
+
+.vsum-accordion {
+  .cds--accordion__content {
+    padding-inline-end: 1rem;
+  }
+}
+
+.vsum-acc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding-block: 0.25rem 0.5rem;
+}
+
+.vsum-acc-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vsum-final {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.vsum-review {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+
+  &__video {
+    display: grid;
+    grid-template-columns: minmax(8rem, 12rem) 1fr;
+    gap: 1rem;
+    align-items: start;
+
+    .vlib-thumb {
+      border-radius: var(--oep-radius-md);
+    }
+  }
+
+  &__meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+
+    h4 {
+      font-size: 1rem;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
+.vsum-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+.vsum-table {
+  margin: 0;
+  border: 1px solid var(--oep-border);
+  border-radius: var(--oep-radius-md);
+  overflow: hidden;
+
+  > div {
+    display: grid;
+    grid-template-columns: 10rem 1fr;
+    gap: 1rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+
+    & + div {
+      border-top: 1px solid var(--oep-border);
+    }
+  }
+
+  dt {
+    color: var(--oep-muted-foreground);
+  }
+
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  &__line {
+    display: block;
+  }
+}
+
+.vsum-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--oep-radius-md);
+  background: var(--oep-muted);
+  color: var(--oep-muted-foreground);
+  font-size: 0.8125rem;
+
+  svg {
+    flex: none;
+    margin-top: 0.125rem;
+  }
+}
+
+.vsum-footer .cds--btn {
+  max-inline-size: none;
+}
+
+// Index Video for Search dialog: multi-file list and recent-upload selection bar.
+.vidx-files {
+  align-self: stretch;
+  max-height: 6.5rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 0.8125rem;
+  text-align: left;
+
+  li {
+    padding: 0.125rem 0.5rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.vidx-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--oep-primary);
+  border-radius: var(--oep-radius-md);
+  background: var(--oep-primary-tint);
+
+  &__text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+    font-size: 0.875rem;
+
+    strong {
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .vsum-link {
+    flex: none;
+  }
+}

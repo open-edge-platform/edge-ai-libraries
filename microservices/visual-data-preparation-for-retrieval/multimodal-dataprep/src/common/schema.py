@@ -411,6 +411,32 @@ class BucketVideoListResponse(DataPrepResponse):
     ]
 
 
+class MediaMetadataUpdateRequest(BaseModel):
+    """Request model for updating the mutable metadata of an ingested media item."""
+
+    model_config = {"extra": "forbid"}
+
+    tags: Annotated[
+        List[Annotated[str, Field(max_length=256)]],
+        Field(
+            max_length=100,
+            description=(
+                "Replacement list of tags for every embedding of the media item. "
+                "An empty list clears the tags."
+            ),
+            json_schema_extra={"example": ["entrance", "night-shift"]},
+        ),
+    ]
+
+
+class MediaMetadataUpdateResponse(DataPrepResponse):
+    """Response model for a media metadata update."""
+
+    updated_embeddings: Annotated[
+        int, Field(description="Number of embeddings whose metadata was updated.")
+    ]
+
+
 class VideoSummaryRequest(BaseModel):
     """Request model for text summary processing with video timestamp references"""
 
@@ -659,6 +685,10 @@ class LiveStreamStats(BaseModel):
 
     frames_processed: int = 0
     embeddings_created: int = 0
+    embeddings_retained: Optional[int] = Field(
+        default=None,
+        description="Current indexed vector count; null until reconciled with the vector store.",
+    )
     segments_stored: int = 0
     reconnect_count: int = 0
     last_frame_ts: Optional[float] = None

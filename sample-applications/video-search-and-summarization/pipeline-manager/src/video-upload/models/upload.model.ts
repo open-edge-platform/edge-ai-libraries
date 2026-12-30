@@ -42,6 +42,14 @@ export interface InferenceConfig {
   frequencyPenalty: number;
 }
 
+/** How sampled frames are passed to the VLM for captioning. */
+export enum VlmInputMode {
+  /** Each frame is a separate image_url part. */
+  IMAGES = 'images',
+  /** A chunk's frames are one video_url frame array. */
+  VIDEO = 'video',
+}
+
 export interface SystemConfig {
   multiFrame: number;
   frameOverlap: number;
@@ -50,6 +58,9 @@ export interface SystemConfig {
   vlm?: InferenceConfig;
 
   evamPipeline: EVAMPipelines;
+
+  /** Missing means IMAGES, as for summaries created before this setting. */
+  vlmInput?: VlmInputMode;
 
   audioModel?: string;
   audioUseFullTranscriptSummary?: boolean;

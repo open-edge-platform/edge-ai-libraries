@@ -13,7 +13,7 @@
   {"query": "What environment variables does VSS support for configuring the vLLM service?", "should_trigger": false},
   {"query": "Show me the VSS architecture diagram and explain how nginx routes traffic to pipeline-manager", "should_trigger": false},
   {"query": "Help me debug why the search-ms container keeps crashing on startup - check the Docker logs", "should_trigger": false},
-  {"query": "Start VSS in summary mode using setup.sh", "should_trigger": false},
+  {"query": "Start VSS in summary mode using Make", "should_trigger": false},
   {"query": "Run the Python unit tests for the video-ingestion service", "should_trigger": false},
   {"query": "Check whether the Pipeline Manager health endpoint returns 200 right now", "should_trigger": false},
   {"query": "I want to benchmark how long VSS takes to summarize a 10-minute video - set that up for me", "should_trigger": false},

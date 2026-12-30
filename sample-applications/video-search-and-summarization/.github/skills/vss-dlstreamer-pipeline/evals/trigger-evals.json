@@ -17,6 +17,5 @@
   {"query": "Build a GStreamer pipeline that reads from an RTSP camera and streams to HLS - not for VSS, just standalone.", "should_trigger": false},
   {"query": "How do I configure Prometheus metrics for the DLStreamer Pipeline Server container in VSS?", "should_trigger": false},
   {"query": "The VSS pipeline-manager NestJS service isn't sending jobs to the queue - how do I debug BullMQ?", "should_trigger": false},
-  {"query": "How do I add a new REST endpoint to the VSS pipeline-manager to return pipeline status?", "should_trigger": false},
-  {"query": "My VSS Helm deployment is failing because the video-ingestion Pod can't pull the DLStreamer image - how do I fix imagePullSecrets?", "should_trigger": false}
+  {"query": "How do I add a new REST endpoint to the VSS pipeline-manager to return pipeline status?", "should_trigger": false}
 ]

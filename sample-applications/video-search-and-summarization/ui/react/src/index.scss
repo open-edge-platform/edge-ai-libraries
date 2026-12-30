@@ -1,5 +1,32 @@
+@use 'sass:string';
+
+// 1.5 OEP typography for every Carbon component. Carbon's font map is
+// configured before Carbon loads, and its IBM Plex @font-face rules are not
+// emitted.
+$oep-sans: string.unquote("'Open Sans', 'Montserrat', ui-sans-serif, system-ui, sans-serif");
+@use '@carbon/styles/scss/config' with (
+  $css--font-face: false
+);
+@use '@carbon/styles/scss/type' with (
+  $font-families: (
+    'mono': string.unquote('ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'),
+    'sans': $oep-sans,
+    'sans-condensed': $oep-sans,
+    'sans-arabic': $oep-sans,
+    'sans-devanagari': $oep-sans,
+    'sans-hebrew': $oep-sans,
+    'sans-jp': $oep-sans,
+    'sans-kr': $oep-sans,
+    'sans-thai-looped': $oep-sans,
+    'sans-thai': $oep-sans,
+    'serif': string.unquote('ui-serif, Georgia, serif'),
+  )
+);
 @use '@carbon/react';
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,100..700;1,100..700&display=swap');
+@use './styles/tokens';
+@use './styles/theme';
+// OEP typography, loaded the same way as oep-ux (src/styles.css).
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,100..900;1,100..900&family=Open+Sans:ital,wght@0,300..800;1,300..800&display=swap');
 
 * {
   margin: 0;
@@ -10,51 +37,59 @@
 }
 
 :root {
-  font-family: 'IBM Plex Sans', serif;
+  font-family: var(--oep-font-body);
   line-height: 1.5;
   font-weight: 400;
-  --font-family: 'Arial, sans-serif';
-  --spacing-xl: 24px;
-  --spacing-md: 16px;
-  --radius-md: 4px;
+  // Legacy variables kept for existing components; all point at OEP tokens.
+  --font-family: var(--oep-font-body);
+  --spacing-xl: var(--oep-space-6);
+  --spacing-md: var(--oep-space-4);
+  --radius-md: var(--oep-radius-sm);
   --icon-size: 20px;
-  --color-success: #42be65;
-  --color-error: #da1e28;
-  --color-button-hover: #0054ae;
-  --color-primary-blue: #0071c5;
-  --color-info: #0f62fe;
-  --color-warning: #f1c21b;
-  --color-sidebar: #f0f0f0;
-  --color-white: #fff;
-  --color-active: #ddd;
-  --color-default: #e6e6e6;
-  --color-black: #000;
-  --color-message: #393424;
-  --color-border: #aaa;
-  --color-data-source-bs: rgba(0, 0, 0, 0.3);
-  --color-data-source-bg: rgba(0, 0, 0, 0.5);
-  --color-gray-0: #f8f9fa;
-  --color-gray-1: #f1f3f5;
-  --color-gray-2: #ccc;
-  --color-gray-3: #dee2e6;
-  --color-gray-4: #ddd;
-  --color-gray-7: #495057;
-  --color-dark-0: #212529;
-  --color-dark-4: #343a40;
-  --color-dark-5: #495057;
-  --color-dark-6: #343a40;
-  --color-dark-7: #212529;
-  --color-blue-filled: #1c7ed6;
-  --color-message-container: #ccc;
-  --color-date: #808080;
-  --color-border-bottom: #e0e0e0;
-  --color-table-head: #f4f4f4;
-  --color-table-row: #f9f9f9;
-  --color-button: #da1e28;
-  --color-disabled: #8d8d8d;
+  --color-success: var(--oep-success);
+  --color-error: var(--oep-error);
+  --color-button-hover: var(--oep-primary-hover);
+  --color-primary-blue: var(--oep-primary);
+  --color-info: var(--oep-primary);
+  --color-warning: var(--oep-warning);
+  --color-sidebar: var(--oep-sidebar);
+  --color-white: var(--oep-primary-foreground);
+  --color-active: var(--oep-accent);
+  --color-default: var(--oep-muted);
+  --color-black: var(--oep-foreground);
+  --color-message: var(--oep-foreground);
+  --color-border: var(--oep-border);
+  --color-data-source-bs: color-mix(in srgb, var(--oep-foreground) 30%, transparent);
+  --color-data-source-bg: color-mix(in srgb, var(--oep-foreground) 50%, transparent);
+  --color-gray-0: var(--oep-page);
+  --color-gray-1: var(--oep-muted);
+  --color-gray-2: var(--oep-input);
+  --color-gray-3: var(--oep-border);
+  --color-gray-4: var(--oep-border);
+  --color-gray-6: var(--oep-muted-foreground);
+  --color-gray-7: var(--oep-muted-foreground);
+  --color-dark-0: var(--oep-foreground);
+  --color-dark-4: var(--oep-foreground);
+  --color-dark-5: var(--oep-muted-foreground);
+  --color-dark-6: var(--oep-foreground);
+  --color-dark-7: var(--oep-inverse);
+  --color-blue-filled: var(--oep-primary);
+  --color-message-container: var(--oep-border);
+  --color-date: var(--oep-muted-foreground);
+  --color-border-bottom: var(--oep-border);
+  --color-table-head: var(--oep-muted);
+  --color-table-row: var(--oep-page);
+  --color-button: var(--oep-error);
+  --color-disabled: var(--oep-disabled-foreground);
+  --color-text-primary: var(--oep-foreground);
+  --color-background: var(--oep-background);
 }
 
 html {
+  // Default density: the app is sized in rem, so 80% of the browser's font size
+  // renders it the way it looks at 80% browser zoom, while still following the
+  // user's own browser font-size setting.
+  font-size: 80%;
   margin: 0;
   padding: 0;
   box-sizing: border-box;
@@ -67,30 +102,6 @@ html {
 
 .mb-1 {
   margin-bottom: 1rem;
-}
-
-// Dark Mode
-.dark-mode {
-  --color-sidebar: #1e1e1e;
-  --color-white: #1e1e1e;
-  --color-active: #333;
-  --color-default: #444;
-  --color-black: #fff;
-  --color-message: #e0e0e0;
-  --color-data-source-bs: rgba(255, 255, 255, 0.3);
-  --color-data-source-bg: rgba(255, 255, 255, 0.5);
-  --color-gray-0: #121212;
-  --color-gray-1: #1c1c1c;
-  --color-gray-2: #2c2c2c;
-  --color-gray-3: #3c3c3c;
-  --color-gray-4: #4c4c4c;
-  --color-gray-7: #b0b0b0;
-  --color-dark-0: #e0e0e0;
-  --color-dark-4: #d0d0d0;
-  --color-dark-5: #c0c0c0;
-  --color-dark-6: #b0b0b0;
-  --color-dark-7: #a0a0a0;
-  --color-blue-filled: #0a74da;
 }
 
 .spacer {

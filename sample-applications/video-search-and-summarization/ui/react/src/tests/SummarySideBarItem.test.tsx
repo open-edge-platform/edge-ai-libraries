@@ -7,6 +7,8 @@ import { configureStore } from '@reduxjs/toolkit';
 import SummarySideBarItem from '../components/Summaries/SummarySideBarItem';
 import { SummarySlice } from '../redux/summary/summarySlice';
 import { StateActionStatus, EVAMPipelines, StateStatus } from '../redux/summary/summary';
+import axios from 'axios';
+import * as notifyModule from '../components/Notification/notify';
 
 
 // Mock Carbon components
@@ -16,6 +18,7 @@ vi.mock('@carbon/react', () => ({
       {children}
     </button>
   )),
+  InlineLoading: ({ 'aria-label': label }: { 'aria-label'?: string }) => <span role='status' aria-label={label} />,
   Modal: vi.fn().mockImplementation(({ children, ...props }) => (
     <div data-testid="carbon-modal" {...props}>
       {children}
@@ -26,6 +29,7 @@ vi.mock('@carbon/react', () => ({
 // Mock Carbon icons
 vi.mock('@carbon/icons-react', () => ({
   TrashCan: vi.fn().mockImplementation(() => <span data-testid="trash-can-icon">TrashCan</span>),
+  WarningFilled: vi.fn().mockImplementation(() => <span data-testid="warning-icon">WarningFilled</span>),
 }));
 
 // Mock PopupModal to match the actual component structure
@@ -210,6 +214,40 @@ describe('SummarySideBarItem', () => {
     expect(container).toBeInTheDocument();
   });
 
+  it('opens from the keyboard through the title button and marks the open item', () => {
+    const mockOnClick = vi.fn();
+    renderComponent({ item: { ...mockSummaryItem, selected: true }, onClick: mockOnClick });
+
+    const title = screen.getByRole('button', { name: 'Test Summary' });
+    expect(title).toHaveAttribute('aria-current', 'page');
+    title.focus();
+    fireEvent.click(title);
+    expect(mockOnClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a spinner only while the summary is running', () => {
+    const { rerender } = renderComponent({ item: { ...mockSummaryItem, running: true } });
+    expect(screen.getByTestId(`summary-running-${mockSummaryItem.stateId}`)).toBeInTheDocument();
+
+    rerender(
+      <Provider store={store}>
+        <SummarySideBarItem item={{ ...mockSummaryItem, running: false }} onClick={() => {}} />
+      </Provider>,
+    );
+    expect(screen.queryByTestId(`summary-running-${mockSummaryItem.stateId}`)).not.toBeInTheDocument();
+  });
+
+  it('shows a failed icon with the error, and no spinner, for a failed summary', () => {
+    renderComponent({
+      item: { ...mockSummaryItem, failed: true, running: false, lastError: 'VLM video inference failed (HTTP 400)' },
+    });
+    expect(screen.getByTestId(`summary-failed-${mockSummaryItem.stateId}`)).toHaveAttribute(
+      'title',
+      'VLM video inference failed (HTTP 400)',
+    );
+    expect(screen.queryByTestId(`summary-running-${mockSummaryItem.stateId}`)).not.toBeInTheDocument();
+  });
+
   it('should call onClick when summary item is clicked', () => {
     const mockOnClick = vi.fn();
     renderComponent({ onClick: mockOnClick });
@@ -267,6 +305,21 @@ describe('SummarySideBarItem', () => {
 
     // Modal should be closed after deletion
     expect(screen.queryByTestId('popup-modal')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['success', () => Promise.resolve({ status: 200 }), 'summaryDeleteSuccess'],
+    ['error', () => Promise.reject(new Error('boom')), 'summaryDeleteFailed'],
+  ])('shows the %s toast only after the delete settles', async (_label, response, key) => {
+    vi.spyOn(axios, 'delete').mockImplementation(response as any);
+    const notifySpy = vi.spyOn(notifyModule, 'notify').mockImplementation(() => {});
+    renderComponent();
+
+    fireEvent.click(screen.getByTestId('icon-button'));
+    fireEvent.click(screen.getByTestId('modal-confirm'));
+
+    await waitFor(() => expect(notifySpy).toHaveBeenCalledTimes(1));
+    expect(notifySpy.mock.calls[0][0]).toBe(key);
   });
 
   it('should prevent event propagation when delete button is clicked', () => {

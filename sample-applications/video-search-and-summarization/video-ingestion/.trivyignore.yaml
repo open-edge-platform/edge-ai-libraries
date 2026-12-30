@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# Trivy ignore rules for the video-ingestion image, passed with --ignorefile by
+# the VSS Makefile trivy targets. Paths are relative to this directory.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - "docker/Dockerfile"
+    statement: >-
+      False positive. The image inherits USER intelmicroserviceuser from the
+      intel/dlstreamer-pipeline-server base image and never switches to root,
+      so the container does not run as root. Trivy only inspects this
+      Dockerfile and cannot see the base image's USER.

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Runs the full VSS dual-mode (summary + search) lifecycle via the app Makefile:
-#   deploy-clean -> init-env -> build -> build-deps -> deploy-dual -> health-check
+#   clean-data -> init-env -> build -> build-deps -> deploy-dual -> health-check
 # then runs the API tests (tests/test_*.py; RUN_API_TESTS=no skips)
 # and the Playwright UI tests (tests/ui; RUN_UI_TESTS=no skips).
 #
@@ -14,7 +14,7 @@
 #
 # SKIP_VENV_SETUP=yes skips creating tests/.venv and installing requirements.
 # Optional overrides (environment): TAG, REGISTRY, REGISTRY_URL, PROJECT_NAME,
-# HEALTH_TIMEOUT (default 300), CONFIRM (default yes, skips clean-data prompt),
+# HEALTH_TIMEOUT (default 300),
 # REPORTS_ROOT (default tests/reports; each run writes report-<date>-<time>/vss_deploy.log
 # and report-<date>-<time>/container-logs/).
 # On a failed deployment step, `make logs` output is saved as
@@ -38,7 +38,6 @@ echo "Logging to ${LOG_FILE}"
 export MINIO_ROOT_USER="${MINIO_ROOT_USER:-minioadmin}"
 export POSTGRES_USER="${POSTGRES_USER:-postgres}"
 export RABBITMQ_USER="${RABBITMQ_USER:-rabbitmq}"
-export CONFIRM="${CONFIRM:-yes}"
 export HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-300}"
 # Containers and the RTSP server need a routable host address, not localhost.
 export HOST_IP="${HOST_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
@@ -47,7 +46,7 @@ export HOST_IP="${HOST_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
 export no_proxy="${no_proxy:+${no_proxy},}localhost,127.0.0.1,${HOST_IP}"
 export NO_PROXY="${NO_PROXY:+${NO_PROXY},}localhost,127.0.0.1,${HOST_IP}"
 
-# Persist downloaded/converted models across checkouts so setup.sh skips
+# Persist downloaded/converted models across checkouts so deploy-dual skips
 # re-downloading them. Override the location with MODEL_CACHE_DIR; RESTORE/SAVE
 # are no-ops for directories that do not exist. Set MODEL_CACHE=no to disable.
 MODEL_CACHE_DIR="${MODEL_CACHE_DIR:-$(dirname "${APP_DIR}")/.vss_model_cache}"
@@ -79,7 +78,7 @@ save_model_cache() {
 
 # Order matters: clean first, create .env, build images, then deploy and verify.
 STEPS=(
-  deploy-clean
+  clean-data
   init-env
   build
   build-deps
@@ -93,13 +92,14 @@ collect_failure_logs() {
   failure_log="${CONTAINER_LOG_DIR}/container_failure.log"
   tar_file="${CONTAINER_LOG_DIR}/container_failure_${ts}.tar"
   echo ">>> Deployment step '$1' failed; collecting container logs (make logs)" >&2
-  make logs > "${failure_log}" 2>&1 || true
+  # Snapshot only: following logs would block until the job timeout.
+  FOLLOW=false timeout 300 make logs > "${failure_log}" 2>&1 || true
   tar -cf "${tar_file}" -C "${CONTAINER_LOG_DIR}" container_failure.log && rm -f "${failure_log}"
   echo "Container failure logs saved to ${tar_file}" >&2
 }
 
 # Device/accelerator settings from .env must win over stale shell exports
-# (scripts/vss.sh otherwise keeps an already-exported value), so a leftover
+# (scripts/env.sh otherwise keeps an already-exported value), so a leftover
 # GPU/NPU export cannot silently change a CPU-configured deployment.
 ENV_FILE_PATH="${ENV_FILE:-${APP_DIR}/.env}"
 DEVICE_VARS=(
@@ -126,7 +126,7 @@ for step in "${STEPS[@]}"; do
   echo "=============================================================="
   echo ">>> make ${step}"
   echo "=============================================================="
-  # Models must be in place before deploy-dual runs setup.sh.
+  # Models must be in place before deploy-dual starts the stack.
   if [ "${step}" = "deploy-dual" ]; then
     restore_model_cache
   fi

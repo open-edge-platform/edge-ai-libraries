@@ -8,6 +8,8 @@ import { App } from 'supertest/types';
 import { AppController } from '../src/app.controller';
 import { AppConfigService } from '../src/video-upload/services/app-config.service';
 import { FeaturesService } from '../src/features/features.service';
+import { SettingsService } from '../src/settings/services/settings.service';
+import { ConfigService } from '@nestjs/config';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
@@ -39,6 +41,14 @@ describe('AppController (e2e)', () => {
               summary: true
             })
           }
+        },
+        {
+          provide: SettingsService,
+          useValue: { view: jest.fn() }
+        },
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn() }
         }
       ]
     }).compile();

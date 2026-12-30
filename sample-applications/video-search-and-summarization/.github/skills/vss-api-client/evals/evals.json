@@ -24,7 +24,7 @@
         "Uses POST /manager/summary with videoId, title, sampling fields chunkDuration, samplingFrame, frameOverlap, multiFrame, and evam.evamPipeline='video_ingestion'.",
         "Uses chunkDuration=30 and samplingFrame=4, and provides a valid multiFrame value consistent with samplingFrame plus frameOverlap.",
         "Reads summaryPipelineId from the 201 response and uses it as the stateId for GET /manager/summary/{stateId}.",
-        "Polls GET /manager/summary/{stateId} with a sleep interval and stops when videoSummaryStatus is 'complete' and/or summary text is non-empty.",
+        "Polls GET /manager/summary/{stateId} with a sleep interval and stops when videoSummaryStatus is 'complete' (summary text streams in, so non-empty text alone is not completion) or fails on an 'error' status.",
         "Prints the final summary text without assuming that POST /manager/videos started the processing job."
       ]
     },

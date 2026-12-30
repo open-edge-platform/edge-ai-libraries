@@ -66,7 +66,7 @@ $$
 
 ### Step 4 — Contextual proximity (optional)
 
-We find the global best frame across every segment, `$t_{\text{global}}`. The segment receives a proximity weight:
+We find the global best frame across every segment, `$t_{\text{global}}`. A segment on the same timeline as that frame (the same uploaded video, or the same recorded live segment) receives a proximity weight; segments from any other video get `contextual_weight = 0`, because their timestamps are not comparable:
 
 $$
 	ext{contextual\_weight} = e^{-(\Delta t / \sigma)^2},\quad \Delta t = |t_{\text{segment}} - t_{\text{global}}|
@@ -96,7 +96,7 @@ This ensures consistent score ranges across queries while preserving relative or
 | `top_n_avg_score` | Average across the dynamically selected top-N frames ($\overline{s}_{\text{top}}$). |
 | `top_n_frame_count` | The value of $N$ chosen for the sustained average. |
 | `quality_score` | Base blend $s_{\text{base}}$. |
-| `contextual_weight` | Gaussian weight in $[0,1]$ describing proximity to the global best frame. |
+| `contextual_weight` | Gaussian weight in $[0,1]$ describing proximity to the global best frame; `0` for segments from another video. |
 | `contextual_boost_factor` | The configured `boost_strength`. |
 | `raw_score` | Pre-normalization score $s_{\text{raw}}$ before min-max scaling. |
 | `raw_score_min` | Lowest raw score across all segments scored for this query. |

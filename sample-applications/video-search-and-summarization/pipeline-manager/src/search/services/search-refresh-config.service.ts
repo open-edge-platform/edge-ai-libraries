@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SettingsService } from 'src/settings/services/settings.service';
 
 export interface SearchWatchRefreshConfig {
   enabled: boolean;
@@ -30,15 +31,31 @@ export class SearchRefreshConfigService {
   private readonly logger = new Logger(SearchRefreshConfigService.name);
   private readonly config: SearchWatchRefreshConfig;
 
-  constructor(private $config: ConfigService) {
+  constructor(
+    private $config: ConfigService,
+    @Optional() private $settings?: SettingsService,
+  ) {
     this.config = this.resolve();
     this.logger.log(
       `Watched-query auto refresh resolved config: ${JSON.stringify(this.config)}`,
     );
+    this.$settings?.registerFactory(() => ({
+      searchAutoRefresh: this.config.enabled,
+    }));
   }
 
+  /** `enabled` follows the saved setting when an operator changed it. */
   getConfig(): SearchWatchRefreshConfig {
-    return { ...this.config };
+    return {
+      ...this.config,
+      enabled:
+        this.$settings?.getOverride('searchAutoRefresh') ?? this.config.enabled,
+    };
+  }
+
+  /** Whether the scheduler should run at all; the setting can enable it later. */
+  canEnable(): boolean {
+    return this.config.enabled || this.$settings !== undefined;
   }
 
   private resolve(): SearchWatchRefreshConfig {

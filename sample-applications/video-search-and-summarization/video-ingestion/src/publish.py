@@ -130,6 +130,10 @@ class Publisher:
         with frame.data() as image:
             video_info = frame.video_info()
             metadata = self.get_gva_metadata(frame.messages())
+            if "objects" not in metadata:
+                objects = self.get_detected_objects(frame)
+                if objects:
+                    metadata["objects"] = objects
 
             chunk_frame_id = self.frame_id % self.frames_per_chunk + 1
             chunk_id = self.frame_id // self.frames_per_chunk + 1
@@ -193,6 +197,37 @@ class Publisher:
             metadata.update(message_json)
 
         return metadata
+
+    def get_detected_objects(self, frame) -> list:
+        """Build gvametaconvert-style ``objects`` entries from the frame's ROIs.
+
+        Reads gvadetect regions directly so the pipeline does not need a
+        gvametaconvert element (removed for latency) to carry detections.
+        """
+        objects = []
+        for region in frame.regions():
+            rect = region.rect()
+            nrect = region.normalized_rect()
+            label = region.label()
+            objects.append({
+                "detection": {
+                    "label": label,
+                    "label_id": region.label_id(),
+                    "confidence": float(region.confidence()),
+                    "bounding_box": {
+                        "x_min": float(nrect.x),
+                        "y_min": float(nrect.y),
+                        "x_max": float(nrect.x + nrect.w),
+                        "y_max": float(nrect.y + nrect.h),
+                    },
+                },
+                "roi_type": label,
+                "x": int(rect.x),
+                "y": int(rect.y),
+                "w": int(rect.w),
+                "h": int(rect.h),
+            })
+        return objects
 
     def update_metadata(self, metadata, video_info):
         """Update the metadata with color space format and frame timestamp."""

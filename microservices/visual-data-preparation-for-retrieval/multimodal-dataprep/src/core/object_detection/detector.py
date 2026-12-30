@@ -324,7 +324,11 @@ class ObjectDetector:
         """Detect objects and return metadata dictionaries (or the raw tuple).
 
         Args:
-            image: Input image to run detection against.
+            image: Input image to run detection against. A numpy array must be
+                in BGR channel order (OpenCV convention) and is passed to the
+                model unchanged; a PIL Image is assumed RGB and converted.
+                Callers holding RGB arrays (e.g. PyAV ``rgb24`` frames) must
+                convert them first.
             return_metadata: When ``True`` (default) return a list of detection
                 metadata dictionaries. When ``False`` return the raw
                 ``(boxes, scores, class_ids)`` tuple.

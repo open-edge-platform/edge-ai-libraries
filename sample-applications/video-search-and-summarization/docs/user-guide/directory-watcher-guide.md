@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Directory Watcher service is an automated video ingestion system that monitors a specified directory for new video files and automatically processes them for search indexing. This service is designed to work exclusively with the **Video Search** mode of the application.
+The Directory Watcher service monitors a specified directory for new video files and automatically indexes them for search in `Search` and `Dual UI` modes.
 
 ## How It Works
 
@@ -109,10 +109,10 @@ export VS_BATCH_JOB_TIMEOUT_SECONDS=3600
    export VS_WATCH_BATCH_SIZE=10            # Files per asynchronous DataPrep job
    ```
 
-4. **Start the application** with directory watching enabled:
+4. **Start the application** with directory watching enabled. Use `make deploy-search` for `Search` mode or `make deploy-dual` for `Dual UI` mode:
 
    ```bash
-   source setup.sh --search
+   make deploy-search
    ```
 
 ### Adding Videos for Processing
@@ -176,7 +176,7 @@ The Directory Watcher provides upload status information that can be monitored t
 ## Limitations
 
 - **MP4 files only**: Currently supports only MP4 video format
-- **Search mode only**: Directory watching is not available in summary or combined modes
+- **Supported modes**: Directory watching requires `Search` or `Dual UI` mode. It is not available in `Summary` or `Unified UI` mode.
 - **File size minimum**: Files must be larger than 512KB to be processed
 - **Local directory only**: Watches local filesystem directories, not remote or cloud storage
 - **Subdirectory monitoring**: By default, only monitors the specified directory. Enable recursive monitoring with `VS_WATCH_DIRECTORY_RECURSIVE=true` to include subdirectories

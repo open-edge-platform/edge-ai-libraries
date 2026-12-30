@@ -303,6 +303,8 @@ class FakeVss:
         #: State appended on the next POST /summary, letting a test simulate a
         #: pipeline that finishes (or does not) after being started.
         self.state_on_create: dict | None = None
+        self.verify_requests: list[tuple[str, dict]] = []
+        self.verify_response: dict | None = None
         #: Persisted search queries by id, as ``POST /search`` stores them.
         self.searches: dict[str, dict] = {}
         #: Status a new or re-run search query ends in; ``running`` simulates
@@ -390,7 +392,7 @@ class FakeVss:
                 return httpx.Response(404, json={"message": "Video not found"})
             return httpx.Response(200, json={"video": match})
 
-        if path == "/summary" and request.method == "POST":
+        if path in ("/summary", "/summary/video") and request.method == "POST":
             if self.state_on_create is not None:
                 self.states.append(self.state_on_create)
                 return httpx.Response(
@@ -398,6 +400,25 @@ class FakeVss:
                     json={"summaryPipelineId": self.state_on_create["stateId"]},
                 )
             return httpx.Response(201, json={"summaryPipelineId": "state-pending"})
+
+        if path.startswith("/summary/") and path.endswith("/verify"):
+            state_id = path.split("/")[-2]
+            if not any(s["stateId"] == state_id for s in self.states):
+                return httpx.Response(404, json={"message": "Summary not found"})
+            self.verify_requests.append((state_id, json.loads(request.content)))
+            return httpx.Response(201, json=self.verify_response or {
+                "summaryPipelineId": state_id,
+                "videoId": "v1",
+                "mode": "video",
+                "originalMode": "image",
+                "model": "vlm",
+                "segments": [{
+                    "startSeconds": 0, "endSeconds": 10, "frameCount": 8,
+                    "originalSummary": "A forklift moves. ",
+                    "verificationSummary": " A forklift moves a pallet.",
+                    "inferenceSeconds": 2.5,
+                }],
+            })
 
         if path == "/summary/ui":
             return httpx.Response(200, json=self.states)

@@ -19,12 +19,27 @@ export enum SocketEvent {
 
   SEARCH_NOTIFICATION = 'socket.search.notification',
   SEARCH_UPDATE = 'socket.search.update',
+  SEARCH_REFRESHED = 'socket.search.refreshed',
 
   STREAMS_SYNC = 'socket.streams.sync',
+
+  VIDEOS_SYNC = 'socket.videos.sync',
+
+  TAGS_SYNC = 'socket.tags.sync',
+}
+
+export interface SocketVideosSyncPayload {
+  videoId: string;
+  action: 'updated' | 'deleted';
 }
 
 export interface SocketStateSyncPayload {
   stateId: string;
+}
+
+/** `chunkId` limits the frames sent to that chunk; omit it to resend chunk metadata only. */
+export interface SocketChunkingDataPayload extends SocketStateSyncPayload {
+  chunkId?: string;
 }
 
 export interface SocketFrameSummarySyncDTO extends SocketStateSyncPayload {

@@ -3,7 +3,7 @@
 ## Metrics Manager
 
 Compose uses `docker/compose.metrics-manager.yaml`, gated by
-`ENABLE_METRICS_MANAGER=false` by default. It adds `metrics-manager`, exposes
+`ENABLE_METRICS_MANAGER=true` by default. It adds `metrics-manager`, exposes
 its API on `${METRICS_MANAGER_HOST_PORT:-9090}` and Prometheus output on
 `${METRICS_MANAGER_PROMETHEUS_HOST_PORT:-9273}`, and is enabled only for modes
 that include search/DataPrep.
@@ -50,11 +50,6 @@ curl -N http://localhost:12345/metrics-manager/metrics/stream
 curl http://localhost:9273/metrics | head
 docker compose logs metrics-manager multimodal-dataprep nginx
 ```
-
-For Helm, `global.metricsManager.enabled=false` is the gate. The
-`metrics-manager` subchart is disabled by default and uses the stable service
-name `metrics-manager`; the DataPrep URL is the same in-cluster URL shown
-above.
 
 ## Pipeline Manager traces
 

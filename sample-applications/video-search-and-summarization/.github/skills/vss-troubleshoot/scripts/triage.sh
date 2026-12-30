@@ -12,19 +12,26 @@ GRAY='\033[0;90m'
 NC='\033[0m'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "${PWD}/setup.sh" ] && [ -d "${PWD}/docker" ]; then
+if [ -f "${PWD}/Makefile" ] && [ -d "${PWD}/docker" ]; then
     APP_ROOT="${PWD}"
-elif [ -n "${VSS_APP_ROOT:-}" ] && [ -f "${VSS_APP_ROOT}/setup.sh" ] && [ -d "${VSS_APP_ROOT}/docker" ]; then
+elif [ -n "${VSS_APP_ROOT:-}" ] && [ -f "${VSS_APP_ROOT}/Makefile" ] && [ -d "${VSS_APP_ROOT}/docker" ]; then
     APP_ROOT="$(cd "${VSS_APP_ROOT}" && pwd)"
 else
     APP_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 fi
 
-if [ ! -f "${APP_ROOT}/setup.sh" ] || [ ! -d "${APP_ROOT}/docker" ]; then
+if [ ! -f "${APP_ROOT}/Makefile" ] || [ ! -d "${APP_ROOT}/docker" ]; then
     echo "ERROR: Could not resolve the VSS application root. Run this script from APP_ROOT or set VSS_APP_ROOT." >&2
     exit 1
 fi
 cd "${APP_ROOT}" || exit 1
+
+# shellcheck source=scripts/env.sh
+source scripts/env.sh
+if [ "${ENV_FILE:-.env}" != .env ] || [ -e .env ]; then
+    load_env || exit 1
+fi
+project="${COMPOSE_PROJECT_NAME:-vss}"
 
 section() {
     echo -e "\n${BLUE}================================================================${NC}"
@@ -38,6 +45,7 @@ run_cmd() {
 }
 
 compose_args=(
+    --env-file /dev/null -p "$project"
     -f docker/compose.base.yaml
     -f docker/compose.summary.yaml
     -f docker/compose.vllm.yaml
@@ -70,6 +78,8 @@ services=(
     audio-analyzer
     rabbitmq-service
     video-search
+    milvus-standalone
+    milvus-etcd
     vdms-vector-db
     multimodal-dataprep
     vector-retriever
@@ -87,7 +97,8 @@ find_container_ids() {
         return 0
     fi
 
-    docker ps -a --filter "name=${service}" --format '{{.ID}}' 2>/dev/null || true
+    docker ps -a --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.service=$service" --format '{{.ID}}' 2>/dev/null || true
 }
 
 section "VSS app root"
@@ -95,10 +106,9 @@ echo "${APP_ROOT}"
 
 section "Docker Compose service status"
 if ! docker compose "${compose_args[@]}" ps -a 2>&1; then
-    echo -e "${YELLOW}Compose status failed, falling back to docker ps name filters.${NC}"
-    for svc in "${services[@]}"; do
-        docker ps -a --filter "name=${svc}" --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
-    done
+    echo -e "${YELLOW}Compose status failed, listing containers for project ${project}.${NC}"
+    docker ps -a --filter "label=com.docker.compose.project=$project" \
+        --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
 fi
 
 section "Recent logs for key services"
@@ -152,6 +162,8 @@ declare -a ports=(
     "4001|MinIO API"
     "4002|MinIO console"
     "5432|Postgres"
+    "19530|Milvus MILVUS_HOST_PORT"
+    "9091|Milvus metrics MILVUS_METRICS_HOST_PORT"
     "55555|VDMS vector DB"
     "6016|multimodal-dataprep"
     "6008|vector-retriever"

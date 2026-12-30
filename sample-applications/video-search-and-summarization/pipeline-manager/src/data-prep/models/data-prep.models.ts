@@ -52,3 +52,12 @@ export interface DataPrepMinioRO {
   status: string;
   message: string;
 }
+
+export interface DataPrepResponseRO {
+  status: string;
+  message: string;
+}
+
+export interface DataPrepMediaUpdateRO extends DataPrepResponseRO {
+  updated_embeddings: number;
+}

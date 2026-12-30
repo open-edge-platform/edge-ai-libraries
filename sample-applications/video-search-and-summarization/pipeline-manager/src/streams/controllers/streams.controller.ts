@@ -23,7 +23,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { isAxiosError } from 'axios';
-import { SearchEvents } from 'src/events/Pipeline.events';
+import { SearchEvents, StreamEvents } from 'src/events/Pipeline.events';
 import {
   LiveStreamBatchCreateDto,
   LiveStreamBatchDeleteDto,
@@ -85,6 +85,32 @@ export class StreamsController {
    */
   private notifyEmbeddingsPurged(): void {
     this.$emitter.emit(SearchEvents.EMBEDDINGS_UPDATE);
+  }
+
+  /** Current tags of the given streams; empty when they cannot be read. */
+  private async tagsOf(streamIds: string[]): Promise<string[]> {
+    try {
+      if (streamIds.length === 1) {
+        const { stream } = await this.$shim.get(streamIds[0]);
+        return stream?.tags ?? [];
+      }
+      const ids = new Set(streamIds);
+      const { streams } = await this.$shim.list();
+      return (streams ?? [])
+        .filter((stream) => ids.has(stream.stream_id))
+        .flatMap((stream) => stream.tags ?? []);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Let the tag list drop tags the streams no longer carry. */
+  private releaseTags(previous: string[], kept: string[] = []): void {
+    const keep = new Set(kept);
+    const released = previous.filter((tag) => !keep.has(tag));
+    if (released.length) {
+      this.$emitter.emit(StreamEvents.TAGS_RELEASED, released);
+    }
   }
 
   /**
@@ -296,6 +322,7 @@ export class StreamsController {
     @Param('streamId') streamId: string,
     @Body() body: LiveStreamUpdateDto,
   ): Promise<LiveStreamRO> {
+    const previousTags = body.tags ? await this.tagsOf([streamId]) : [];
     try {
       const result = await this.$shim.update(streamId, body);
       // Resuming a paused stream must restart the poll loop if it had idled.
@@ -305,6 +332,7 @@ export class StreamsController {
       // Register new tags now; an idle poller would not see them otherwise.
       if (body.tags) {
         void this.$poller.poll();
+        this.releaseTags(previousTags, result?.stream?.tags ?? body.tags);
       }
       return result;
     } catch (error) {
@@ -337,8 +365,10 @@ export class StreamsController {
     @Param('streamId') streamId: string,
     @Query() purge: LiveStreamPurgeQueryDto,
   ): Promise<LiveStreamDeleteRO> {
+    const previousTags = await this.tagsOf([streamId]);
     try {
       const result = await this.$shim.remove(streamId, purge);
+      this.releaseTags(previousTags);
       // A purge removes vectors behind existing search hits; re-run watched
       // queries so they stop referencing the deleted segments.
       if ((result.embeddings_purged ?? 0) > 0) {
@@ -374,8 +404,12 @@ export class StreamsController {
     @Body() body: LiveStreamBatchDeleteDto,
     @Query() purge: LiveStreamPurgeQueryDto,
   ): Promise<LiveStreamBatchRO> {
+    const previousTags = await this.tagsOf(body.stream_ids);
     try {
       const result = await this.$shim.removeBatch(body, purge);
+      if (result.accepted > 0) {
+        this.releaseTags(previousTags);
+      }
       // The batch response carries no purge counts, so fall back to intent: if
       // embeddings were requested to be purged and at least one stream was
       // deleted, some vectors are gone and watched queries must be re-run.

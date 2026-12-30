@@ -7,13 +7,14 @@ import {
   OnModuleDestroy,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { AxiosResponse, isAxiosError } from 'axios';
 import {
   VideoEmbeddingKind,
   VideoEmbeddingsStatusEvent,
   VideoEvents,
 } from 'src/events/Pipeline.events';
+import { SocketEvent, SocketVideosSyncPayload } from 'src/events/socket.events';
 import { Video, VideoDTO } from '../models/video.model';
 import { VideoValidatorService } from './video-validator.service';
 import { DatastoreService } from 'src/datastore/services/datastore.service';
@@ -55,12 +56,22 @@ export class VideoService implements OnModuleDestroy {
 
   private batchTrackers: Map<string, NodeJS.Timeout> = new Map();
 
+  // Videos with a search-embedding request in flight: a count per video for
+  // single requests, and the video IDs of each batch job not yet finished.
+  private embeddingRequests: Map<string, number> = new Map();
+  private batchJobVideos: Map<string, Set<string>> = new Map();
+
+  // Decides whether a video rejected as duplicate content must be kept instead
+  // of cleaned up. Set by VideoManagementService, which knows the summaries.
+  private keepOnDuplicate: (videoId: string) => boolean = () => false;
+
   constructor(
     private $validator: VideoValidatorService,
     private $datastore: DatastoreService,
     private $videoDb: VideoDbService,
     private $dataprep: DataPrepShimService,
     private $tags: TagsService,
+    private $emitter: EventEmitter2,
   ) {}
 
   private normalizeTags(tags: string[] = []): string[] {
@@ -127,6 +138,76 @@ export class VideoService implements OnModuleDestroy {
       clearTimeout(timer);
     }
     this.batchTrackers.clear();
+    this.batchJobVideos.clear();
+  }
+
+  isSearchEmbeddingInProgress(videoId: string): boolean {
+    if ((this.embeddingRequests.get(videoId) ?? 0) > 0) {
+      return true;
+    }
+    for (const videoIds of this.batchJobVideos.values()) {
+      if (videoIds.has(videoId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private trackEmbeddingRequest(videoId: string, delta: 1 | -1): void {
+    const count = (this.embeddingRequests.get(videoId) ?? 0) + delta;
+    if (count > 0) {
+      this.embeddingRequests.set(videoId, count);
+    } else {
+      this.embeddingRequests.delete(videoId);
+    }
+  }
+
+  /**
+   * Write a new name and/or tag list for a video and refresh the cache.
+   * Tags are normalised (trimmed, blanks and duplicates dropped) and the new
+   * ones are added to the tag list. `null` when the video does not exist.
+   */
+  async updateVideoRecord(
+    videoId: string,
+    changes: { name?: string; tags?: string[] },
+  ): Promise<Video | null> {
+    const patch: Partial<Video> = {};
+    if (changes.name !== undefined) {
+      patch.name = changes.name;
+    }
+    if (changes.tags !== undefined) {
+      patch.tags = this.normalizeTags(changes.tags);
+    }
+
+    const previousTags = patch.tags ? (await this.getVideo(videoId))?.tags ?? [] : [];
+    const updated = await this.$videoDb.update(videoId, patch);
+    if (!updated) {
+      return null;
+    }
+    this.videoMap.set(videoId, updated);
+
+    if (patch.tags && patch.tags.length > 0) {
+      await this.$tags.addTags(patch.tags);
+    }
+    if (patch.tags) {
+      const kept = new Set(patch.tags);
+      await this.$tags.pruneUnused(previousTags.filter((tag) => !kept.has(tag)));
+    }
+    return updated;
+  }
+
+  /**
+   * Delete a video's database row and drop it from the cache. Tags no other
+   * video or live stream uses are removed from the tag list.
+   */
+  async removeVideoRecord(videoId: string): Promise<boolean> {
+    const tags = (await this.getVideo(videoId))?.tags ?? [];
+    const removed = await this.$videoDb.remove(videoId);
+    this.videoMap.delete(videoId);
+    if (removed) {
+      await this.$tags.pruneUnused(tags);
+    }
+    return removed;
   }
 
   /**
@@ -152,6 +233,11 @@ export class VideoService implements OnModuleDestroy {
       });
       if (updated) {
         this.videoMap.set(videoId, updated);
+        // Open clients refresh the row so "Searchable" shows without a reload.
+        this.$emitter.emit(SocketEvent.VIDEOS_SYNC, {
+          videoId,
+          action: 'updated',
+        } satisfies SocketVideosSyncPayload);
       }
     } catch (error) {
       Logger.warn(
@@ -170,6 +256,7 @@ export class VideoService implements OnModuleDestroy {
     const videoData = await this.prepareVideoForEmbedding(videoId, tagsToMerge);
 
     let response: AxiosResponse<DataPrepMinioRO>;
+    this.trackEmbeddingRequest(videoId, 1);
     try {
       response = await lastValueFrom(
         this.$dataprep.createEmbeddings(videoData),
@@ -182,6 +269,8 @@ export class VideoService implements OnModuleDestroy {
         await this.setEmbeddingStatus(videoId, 'searchEmbeddings', false);
       }
       throw error;
+    } finally {
+      this.trackEmbeddingRequest(videoId, -1);
     }
 
     await this.setEmbeddingStatus(
@@ -192,11 +281,27 @@ export class VideoService implements OnModuleDestroy {
     return response;
   }
 
+  /**
+   * Registers a check that protects a video from duplicate-content cleanup.
+   * An existing library video added to search can hit the duplicate check
+   * too, and must not lose its file or summaries because of it.
+   */
+  setDuplicateCleanupGuard(keep: (videoId: string) => boolean): void {
+    this.keepOnDuplicate = keep;
+  }
+
   // Remove a video row/object that was just uploaded but failed embedding due to
   // duplicate-content rejection in data-prep. Best-effort cleanup.
   async cleanupFailedDuplicateVideo(videoId: string): Promise<void> {
     const video = await this.getVideo(videoId);
     if (!video) {
+      return;
+    }
+
+    if (this.keepOnDuplicate(videoId)) {
+      Logger.log(
+        `Keeping video ${videoId} rejected as duplicate content: it has summaries`,
+      );
       return;
     }
 
@@ -217,7 +322,9 @@ export class VideoService implements OnModuleDestroy {
       Logger.warn(
         `Best-effort DB cleanup failed for duplicate video ${videoId}: ${String(error)}`,
       );
+      return;
     }
+    await this.$tags.pruneUnused(video.tags ?? []);
   }
 
   // Submit an async batch job to create search embeddings for several videos in
@@ -238,6 +345,7 @@ export class VideoService implements OnModuleDestroy {
       this.$dataprep.createEmbeddingsBatch(payload),
     );
     if (response.data?.job_id) {
+      this.batchJobVideos.set(response.data.job_id, new Set(videoIds));
       this.trackBatchJob(response.data.job_id);
     }
     return response.data;
@@ -258,8 +366,32 @@ export class VideoService implements OnModuleDestroy {
     // cleanupFailedDuplicateVideo is idempotent, so repeated polling is safe.
     await this.cleanupDuplicateBatchFailures(status);
     await this.recordBatchEmbeddingStatus(status);
+    this.releaseFinishedBatchVideos(jobId, status);
 
     return status;
+  }
+
+  // Stop counting a batch job's videos as in progress once they are done.
+  private releaseFinishedBatchVideos(
+    jobId: string,
+    status: DataPrepBatchJobStatusRO,
+  ): void {
+    const videoIds = this.batchJobVideos.get(jobId);
+    if (!videoIds) {
+      return;
+    }
+    if (VideoService.TERMINAL_BATCH_STATES.has(status?.state)) {
+      this.batchJobVideos.delete(jobId);
+      return;
+    }
+    for (const item of status?.items ?? []) {
+      if (
+        item.video_id &&
+        (item.status === 'success' || item.status === 'error')
+      ) {
+        videoIds.delete(item.video_id);
+      }
+    }
   }
 
   // Persist searchEmbeddings for every finished item. Idempotent, so it is
@@ -317,6 +449,7 @@ export class VideoService implements OnModuleDestroy {
       }
       if (done || !this.batchTrackers.has(jobId)) {
         this.batchTrackers.delete(jobId);
+        this.batchJobVideos.delete(jobId);
         return;
       }
       schedule();
@@ -391,12 +524,8 @@ export class VideoService implements OnModuleDestroy {
       url: objectPath,
     };
 
-    let tagsToAdd: string[] = [];
-
-    if (videoData.tagsArray && videoData.tagsArray.length > 0) {
-      video.tags = videoData.tagsArray;
-      tagsToAdd = videoData.tagsArray;
-    }
+    const tagsToAdd = this.normalizeTags(videoData.tagsArray);
+    video.tags = tagsToAdd;
 
     if (videoData.name) {
       video.name = videoData.name;

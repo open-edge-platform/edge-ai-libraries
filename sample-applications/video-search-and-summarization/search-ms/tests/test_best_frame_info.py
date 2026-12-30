@@ -58,6 +58,7 @@ def test_best_frame_info_has_agent_addressing_fields_for_live():
             detection_confidence=0.88,
             video_url="/live-streams/stream-abc/segments/1790655530.mp4",
             video_rel_url="/live-streams/stream-abc/segments/1790655530.mp4",
+            live_stream_name="Lobby camera",
         ),
     ]
 
@@ -71,6 +72,7 @@ def test_best_frame_info_has_agent_addressing_fields_for_live():
     assert info["timestamp"] == 3.0
     assert info["is_live"] is True
     assert info["media_path"] == "segments/1790655530.mp4"
+    assert info["stream_name"] == "Lobby camera"
     # Crop variant addressing
     assert info["is_detected_crop"] is True
     assert info["crop_index"] == 1
@@ -97,4 +99,42 @@ def test_best_frame_info_for_upload_has_no_media_path():
     assert info["bucket_name"] == "video-summary"
     assert info["is_live"] is False
     assert info["media_path"] is None
+    assert info["stream_name"] is None
     assert info["is_detected_crop"] is False
+
+
+# --- contextual boost ------------------------------------------------------
+
+
+def _weights(videos):
+    return {
+        (v["video_id"], v["segment_start"]): v["score_breakdown"]["contextual_weight"]
+        for v in videos
+    }
+
+
+def test_context_boost_stays_within_the_peak_video():
+    frames = [
+        _frame(video_id="peak", timestamp=0.0, relevance_score=0.35),
+        _frame(video_id="peak", timestamp=75.0, relevance_score=0.27),
+        _frame(video_id="other", timestamp=5.0, relevance_score=0.22),
+    ]
+
+    weights = _weights(aggregate_frame_results_to_videos(frames)[0])
+
+    assert weights[("peak", 0)] == 1.0
+    assert 0 < weights[("peak", 70)] < 1
+    assert weights[("other", 0)] == 0.0
+
+
+def test_context_boost_stays_within_the_peak_live_segment():
+    live = dict(video_id="cam", bucket_name="live-streams", is_live=True)
+    frames = [
+        _frame(**live, segment_id="s1", timestamp=3.0, relevance_score=0.4),
+        _frame(**live, segment_id="s2", timestamp=3.0, relevance_score=0.3),
+    ]
+
+    videos, _ = aggregate_frame_results_to_videos(frames)
+    weights = sorted(v["score_breakdown"]["contextual_weight"] for v in videos)
+
+    assert weights == [0.0, 1.0]

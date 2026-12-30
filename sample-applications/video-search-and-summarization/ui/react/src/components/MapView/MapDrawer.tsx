@@ -20,7 +20,7 @@ const DrawerWrapper = styled.aside<{ $open: boolean }>`
   min-width: ${({ $open }) => ($open ? 'min(28rem, 100vw)' : '0')};
   max-width: 100vw;
   height: 100%;
-  background: #ffffff;
+  background: var(--oep-background);
   box-shadow: -6px 0 16px rgba(0, 0, 0, 0.18);
   overflow: hidden;
   /* Delay hiding until the slide-out finishes so a closed drawer is not reachable with Tab. */

@@ -6,9 +6,19 @@ import { SummaryActions, SummarySelector } from '../../redux/summary/summarySlic
 import styled from 'styled-components';
 import { useTranslation } from 'react-i18next';
 import { EVAMPipelines, StateActionStatus, SystemConfigWithMeta, UIState } from '../../redux/summary/summary';
-import { AILabel, AILabelContent, IconButton, Modal, ModalBody, Tag } from '@carbon/react';
+import {
+  Button,
+  IconButton,
+  InlineNotification,
+  Modal,
+  ModalBody,
+  Tag,
+  Toggletip,
+  ToggletipButton,
+  ToggletipContent,
+} from '@carbon/react';
 
-import { Renew, Download, Headphones } from '@carbon/icons-react';
+import { Add, Renew, Download, Headphones, Information, Report } from '@carbon/icons-react';
 import axios from 'axios';
 import ChunksContainer from './ChunksContainer';
 import { socket } from '../../socket';
@@ -17,10 +27,10 @@ import StatusTag, { statusClassLabel, statusClassName } from './StatusTag';
 import Markdown from 'react-markdown';
 import { VideoChunkActions } from '../../redux/summary/videoChunkSlice';
 import { VideoFramesAction, VideoFrameSelector } from '../../redux/summary/videoFrameSlice';
-import SummariesContainer from './SummariesContainer';
 import { processMD, downloadTextFile, formatDateForFilename, sanitizeFilename } from '../../utils/util';
 import { videosSelector } from '../../redux/video/videoSlice';
 import { notify, NotificationSeverity } from '../Notification/notify.ts';
+import SummarizeModal from '../VideoActions/SummarizeModal';
 
 export interface SummaryProps {}
 
@@ -29,20 +39,24 @@ const SummaryWrapper = styled.div`
   width: 100%;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 0 2rem;
+  padding: 0 1.5rem 1.5rem;
   display: flex;
   flex-flow: column nowrap;
+  background-color: var(--oep-page);
   & > * {
     width: 100%;
   }
 `;
 
 const SummaryContainer = styled.div`
-  margin-top: 2rem;
+  margin-top: 1rem;
   width: 100%;
-  border: 1px solid var(--color-gray-4);
-  padding: 1rem 1rem;
-  
+  border: 1px solid var(--oep-border);
+  border-radius: var(--oep-radius);
+  background-color: var(--oep-background);
+  box-shadow: var(--oep-shadow-sm);
+  padding: 1.5rem;
+
   section {
     display: flex;
     flex-flow: row nowrap;
@@ -50,12 +64,14 @@ const SummaryContainer = styled.div`
     justify-content: space-between;
     gap: 0.5rem;
     margin-bottom: 1rem;
-    
+
     h3 {
       margin: 0;
       line-height: 1.5rem;
+      font-size: 1.125rem;
+      font-weight: 600;
     }
-    
+
     .left-section {
       display: flex;
       align-items: center;
@@ -63,7 +79,7 @@ const SummaryContainer = styled.div`
       flex: 1;
     }
   }
-  
+
   .summary-title {
     display: flex;
     flex-flow: row nowrap;
@@ -80,16 +96,20 @@ const SummaryTitle = styled.div`
   align-items: center;
   z-index: 20;
   justify-content: flex-start;
-  border: 1px solid var(--color-gray-4);
-  padding: 2rem;
+  border: 1px solid var(--oep-border);
+  border-radius: var(--oep-radius);
+  box-shadow: var(--oep-shadow-sm);
+  padding: 1.5rem;
   height: 16rem;
-  margin-top: 1rem;
-  background-color: #fff;
+  margin-top: 1.5rem;
+  background-color: var(--oep-background);
   .video-container {
     flex: 0 0 auto;
     max-width: 40%;
     overflow: hidden;
     height: 100%;
+    border-radius: var(--oep-radius-sm);
+    background-color: var(--oep-video-background);
     .video {
       height: 100%;
       width: 100%;
@@ -104,27 +124,62 @@ const SummaryTitle = styled.div`
     overflow-x: hidden;
     padding: 0 1rem;
     .title-container {
+      /* Actions wrap under a long title in a narrow card; the gaps keep them off the status pills. */
       display: flex;
       flex-flow: row wrap;
-      align-items: center;
-      justify-content: flex-start;
-      & > * {
-        margin-right: 1rem;
+      align-items: flex-start;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+      h2.label {
+        flex: 0 1 auto;
+        min-width: 0;
+        margin-right: 0.5rem;
+        font-size: 1.375rem;
+        line-height: 2rem;
+        overflow-wrap: break-word;
       }
-      .cds--btn--ghost {
-        width: 25px;
-        height: 25px;
-        min-height: 10px;
+      & > :not(h2) {
+        flex: none;
+      }
+      .cds--btn--ghost,
+      .cds--toggletip-button {
+        display: inline-grid;
+        place-items: center;
+        width: 2rem;
+        height: 2rem;
+        min-height: 2rem;
         padding: 0;
-        border: 1px solid var(--cds-border-inverse, #161616);
-        border-radius: 0;
+        border: 1px solid var(--oep-input);
+        border-radius: var(--oep-radius-sm);
+        background: var(--oep-background);
       }
-      .cds--btn--ghost:hover {
-        background-color: var(--cds-border-inverse, #161616);
-        color: #fff;
+      .cds--toggletip-button svg {
+        fill: var(--oep-foreground);
       }
-      .cds--btn--ghost:hover svg {
-        fill: #fff;
+      .cds--btn--ghost:hover,
+      .cds--toggletip-button:hover {
+        background-color: var(--oep-inverse);
+        color: var(--oep-inverse-foreground);
+      }
+      .cds--btn--ghost:hover svg,
+      .cds--toggletip-button:hover svg {
+        fill: var(--oep-inverse-foreground);
+      }
+      .models-info .cds--toggletip-content {
+        max-height: min(28rem, 70vh);
+        overflow-y: auto;
+        h5 {
+          margin-bottom: 0.25rem;
+        }
+        ul {
+          margin-bottom: 0.75rem;
+        }
+        hr {
+          width: 100%;
+          border: 0;
+          border-top: 1px solid currentColor;
+          opacity: 0.3;
+        }
       }
     }
     .status-container {
@@ -137,10 +192,39 @@ const SummaryTitle = styled.div`
 `;
 
 const NothingSelected = styled.div`
-  opacity: 0.6;
-  padding: 0 2rem;
-`;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 4rem 1rem;
+  text-align: center;
 
+  h2 {
+    font-family: var(--oep-font-sans);
+    font-size: 1.125rem;
+    font-weight: 600;
+  }
+
+  p {
+    max-width: 28rem;
+    color: var(--oep-muted-foreground);
+  }
+
+  .summary-empty__icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    background: var(--oep-primary-tint);
+    color: var(--oep-primary);
+  }
+
+  .cds--btn {
+    margin-top: 0.5rem;
+  }
+`;
 
 const StyledMessage = styled.div`
   font-size: 1rem;
@@ -155,10 +239,10 @@ const StyledMessage = styled.div`
 `;
 
 const DownloadButton = styled.button`
-  background-color: #0066cc;
-  color: #ffffff;
-  border: 1px solid #0066cc;
-  border-radius: 0.25rem;
+  background-color: var(--oep-primary);
+  color: var(--oep-primary-foreground);
+  border: 1px solid var(--oep-primary);
+  border-radius: var(--oep-radius-sm);
   padding: 0.5rem;
   margin: 0;
   font-size: 0;
@@ -170,41 +254,41 @@ const DownloadButton = styled.button`
   height: 2rem;
   position: relative;
   transition: all 0.2s ease-in-out;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  
+  box-shadow: var(--oep-shadow-sm);
+
   &:hover {
-    background-color: #0052a3;
-    border-color: #0052a3;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
+    background-color: var(--oep-primary-hover);
+    border-color: var(--oep-primary-hover);
+    box-shadow: var(--oep-shadow-md);
     transform: translateY(-1px);
   }
-  
+
   &:hover::after {
     content: attr(data-tooltip);
     position: absolute;
     top: 50%;
     right: calc(100% + 0.5rem);
     transform: translateY(-50%);
-    background-color: #333;
-    color: #fff;
+    background-color: var(--oep-inverse);
+    color: var(--oep-inverse-foreground);
     padding: 0.375rem 0.75rem;
-    border-radius: 0.25rem;
+    border-radius: var(--oep-radius-sm);
     font-size: 0.75rem;
     white-space: nowrap;
     z-index: 1000;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    box-shadow: var(--oep-shadow-sm);
   }
 
   &:active {
-    background-color: #003d7a;
+    background-color: var(--oep-primary-active);
     transform: translateY(0);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+    box-shadow: var(--oep-shadow-sm);
   }
 
   svg {
     width: 1.125rem;
     height: 1.125rem;
-    fill: #ffffff;
+    fill: var(--oep-primary-foreground);
   }
 `;
 export const Summary: FC = () => {
@@ -217,27 +301,33 @@ export const Summary: FC = () => {
 
   const [systemConfig, setSystemConfig] = useState<SystemConfigWithMeta>();
   const [showAudioSummaryModal, setShowAudioSummaryModal] = useState(false);
+  const [showSummarizeModal, setShowSummarizeModal] = useState(false);
 
+  const selectedStateId = selectedSummary?.stateId;
+
+  // Keyed on the id: the summary object changes on every status update, and
+  // re-running this would re-join the room and refetch config each time.
   useEffect(() => {
-    console.log(selectedSummary);
-    if (selectedSummary) {
+    if (selectedStateId) {
       getConfig();
-      socket.emit('join', selectedSummary.stateId);
+      socket.emit('join', selectedStateId);
 
-      const eventName = `summary:sync/${selectedSummary.stateId}`;
+      const eventName = `summary:sync/${selectedStateId}`;
 
       const onSummarySync = (data: UIState) => {
-        const uiState: UIState = data;
-        handleSummaryData(uiState);
+        applyStateSync(data);
       };
 
       socket.on(eventName, onSummarySync);
+
+      // Chunks that arrived while another summary was open are not in the store yet.
+      void loadChunksAndFrames(selectedStateId);
 
       return () => {
         socket.off(eventName, onSummarySync);
       };
     }
-  }, [selectedSummary]);
+  }, [selectedStateId]);
 
   const getConfig = async () => {
     const res = await axios.get<SystemConfigWithMeta>(`${APP_URL}/app/config`);
@@ -246,59 +336,84 @@ export const Summary: FC = () => {
     }
   };
 
-  const NoItemsSelected = () => {
+  const renderNoItemsSelected = () => {
+    const hasSummaries = sidebarSummaries.length > 0;
     return (
-      <NothingSelected>
-        {sidebarSummaries.length > 0 && <h3>{t('selectASummaryFromSidebar')}</h3>}
+      <NothingSelected data-testid='summary-empty'>
+        <span className='summary-empty__icon'>
+          <Report size={24} aria-hidden='true' />
+        </span>
+        <h2>{t(hasSummaries ? 'summarySelectTitle' : 'summaryEmptyTitle')}</h2>
+        <p>{t(hasSummaries ? 'summarySelectBody' : 'summaryEmptyBody')}</p>
+        <Button kind='primary' size='md' renderIcon={Add} onClick={() => setShowSummarizeModal(true)}>
+          {t('CreateSummary')}
+        </Button>
       </NothingSelected>
     );
   };
 
-  const handleSummaryData = (data: UIState) => {
-    if (selectedSummary) {
-      if (data.chunks.length > 0) {
-        dispatch(
-          VideoChunkActions.addChunks(
-            data.chunks.map((curr) => ({
-              ...curr,
-              stateId: selectedSummary.stateId,
-            })),
-          ),
-        );
-      }
+  /** Merge-only, so a late snapshot cannot remove chunks or frames a socket event already added. */
+  const mergeChunksAndFrames = (data: UIState) => {
+    if (data.chunks.length > 0) {
+      dispatch(
+        VideoChunkActions.addChunks(
+          data.chunks.map((curr) => ({
+            ...curr,
+            stateId: data.stateId,
+          })),
+        ),
+      );
+    }
 
-      if (data.frameSummaries.length > 0) {
-        for (const frameSummary of data.frameSummaries) {
-          dispatch(VideoFramesAction.updateFrameSummary(frameSummary));
-        }
-      }
+    if (data.frames.length > 0) {
+      dispatch(
+        VideoFramesAction.addFrames(
+          data.frames.map((curr) => ({
+            ...curr,
+            stateId: data.stateId,
+          })),
+        ),
+      );
+    }
+  };
 
-      if (selectedSummary.chunksCount !== data.frames.length) {
-        dispatch(
-          VideoFramesAction.addFrames(
-            data.frames.map((curr) => ({
-              ...curr,
-              stateId: selectedSummary.stateId,
-            })),
-          ),
-        );
+  // Chunks and frames for every summary arrive on the per-chunk event in App.
+  const applyStateSync = (data: UIState) => {
+    if (data.frameSummaries.length > 0) {
+      for (const frameSummary of data.frameSummaries) {
+        dispatch(VideoFramesAction.updateFrameSummary(frameSummary));
       }
     }
 
     dispatch(SummaryActions.updateSummaryData(data));
   };
 
-  const refetchSummary = async (stateId: string) => {
+  const handleSummaryData = (data: UIState) => {
+    mergeChunksAndFrames(data);
+    applyStateSync(data);
+  };
+
+  const fetchState = async (stateId: string): Promise<UIState | null> => {
     try {
-      const api = `${APP_URL}/states/${stateId}`;
-
-      const response = await axios.get<UIState>(api);
-
-      if (response.data) {
-        handleSummaryData(response.data);
-      }
+      const response = await axios.get<UIState>(`${APP_URL}/states/${stateId}`);
+      return response.data ?? null;
     } catch (error) {
       console.log(error);
+      return null;
+    }
+  };
+
+  const loadChunksAndFrames = async (stateId: string) => {
+    const data = await fetchState(stateId);
+    if (data) {
+      mergeChunksAndFrames(data);
+    }
+  };
+
+  const refetchSummary = async (stateId: string) => {
+    const data = await fetchState(stateId);
+    if (data) {
+      handleSummaryData(data);
     }
   };
 
@@ -312,19 +427,19 @@ export const Summary: FC = () => {
 
   const handleDownloadFinalSummary = () => {
     if (!selectedSummary || !selectedSummary.summary?.trim()) return;
-    
+
     try {
       const now = new Date();
       const timestamp = now.toLocaleString();
       const dateStr = formatDateForFilename(now);
-      
+
       // Get upload timestamp from videos list
       const video = videos.find((v: { videoId: string }) => v.videoId === selectedSummary.videoId);
       const uploadTimestamp = video?.createdAt ? new Date(video.createdAt).toLocaleString() : 'N/A';
-      
+
       // Markdown format with proper headers
       let content = `# VIDEO SUMMARY EXPORT\n\n`;
-      
+
       content += `## METADATA\n\n`;
       content += `| Property | Value |\n`;
       content += `|----------|-------|\n`;
@@ -336,7 +451,7 @@ export const Summary: FC = () => {
       content += `| Total Chunks | ${selectedSummary.chunksCount} |\n`;
       content += `| Total Frames | ${selectedSummary.framesCount} |\n`;
       content += `\n`;
-      
+
       content += `## PIPELINE CONFIGURATION\n\n`;
       content += `| Setting | Value |\n`;
       content += `|---------|-------|\n`;
@@ -351,7 +466,7 @@ export const Summary: FC = () => {
         content += `| Audio Model | ${selectedSummary.systemConfig.audioModel} |\n`;
       }
       content += `\n`;
-      
+
       content += `## INFERENCE MODELS\n\n`;
       content += `| Model Type | Model | Device |\n`;
       content += `|------------|-------|--------|\n`;
@@ -367,7 +482,7 @@ export const Summary: FC = () => {
         content += `| LLM | ${selectedSummary.inferenceConfig.textInference.model} | ${selectedSummary.inferenceConfig.textInference.device} |\n`;
       }
       content += `\n`;
-      
+
       content += `## PROCESSING STATUS\n\n`;
       content += `| Status Type | Value |\n`;
       content += `|-------------|-------|\n`;
@@ -376,32 +491,31 @@ export const Summary: FC = () => {
       content += `| Frame Summaries In Progress | ${selectedSummary.frameSummaryStatus.inProgress + selectedSummary.frameSummaryStatus.ready} |\n`;
       content += `| Video Summary Status | ${selectedSummary.videoSummaryStatus.toUpperCase()} |\n`;
       content += `\n`;
-      
+
       content += `---\n\n`;
       content += `## FINAL SUMMARY\n\n`;
       content += processMD(selectedSummary.summary);
       content += `\n\n---\n\n`;
       content += `*Generated by Video Search and Summarization*\n`;
-      
+
       // VSS_<videoName>_<runId>_<yyyyMMdd_HHmm>.md
       const videoName = sanitizeFilename(selectedSummary.title);
       const runId = sanitizeFilename(selectedSummary.stateId);
       const filename = `VSS_${videoName}_${runId}_${dateStr}.md`;
-      
+
       downloadTextFile(content, filename);
       notify('Summary downloaded successfully', NotificationSeverity.SUCCESS, 3000);
     } catch (error) {
       console.error('Download error:', error);
-      notify(
-        'Download failed. Click the download button to retry.',
-        NotificationSeverity.ERROR,
-        5000
-      );
+      notify('Download failed. Click the download button to retry.', NotificationSeverity.ERROR, 5000);
     }
   };
 
-  const SummaryHero = () => {
+  // A plain render function, not a nested component: a component defined here would be
+  // a new type on every render, remounting the hero and closing the models popover.
+  const renderSummaryHero = () => {
     const summaryData = selectedSummary!;
+    const videoUrl = getVideoUrl(summaryData.videoId);
     // Simple ingestion runs no detection model, so the configured object
     // detection model must not be advertised for those pipelines. Fall back to
     // the reported inference config so summaries persisted before this
@@ -412,17 +526,25 @@ export const Summary: FC = () => {
     return (
       <SummaryTitle>
         <div className='video-container'>
-          <video className='video' controls>
-            {getVideoUrl(summaryData.videoId) && <source src={getVideoUrl(summaryData.videoId)!}></source>}
-          </video>
+          {/* Keyed by URL: swapping a child <source> src does not reload the media. */}
+          <video
+            key={videoUrl ?? 'none'}
+            className='video'
+            controls
+            src={videoUrl ?? undefined}
+            data-testid='summary-video'
+          />
         </div>
 
         <div className='info-container'>
           <div className='title-container'>
             <h2 className='label'>{summaryData.title}</h2>
 
-            <AILabel autoAlign>
-              <AILabelContent>
+            <Toggletip align='bottom' autoAlign className='models-info'>
+              <ToggletipButton label={t('summaryModelsInfo')}>
+                <Information />
+              </ToggletipButton>
+              <ToggletipContent>
                 <h5 className='secondary bold'>Object Detection</h5>
                 <ul>
                   <li>
@@ -509,8 +631,8 @@ export const Summary: FC = () => {
                     </ul>
                   </>
                 )}
-              </AILabelContent>
-            </AILabel>
+              </ToggletipContent>
+            </Toggletip>
 
             <IconButton
               label={t('SyncState')}
@@ -526,29 +648,66 @@ export const Summary: FC = () => {
           </div>
 
           <div className='status-container'>
-            <StatusTag action={summaryData.videoChunkingStatus ?? summaryData.chunkingStatus} label={t('chunkingLabel')} />
+            <StatusTag
+              action={summaryData.videoChunkingStatus ?? summaryData.chunkingStatus}
+              label={t('chunkingLabel')}
+            />
+            {summaryData.queuePosition ? (
+              <Tag size='md' type='cool-gray'>
+                {t('ingestQueuePosition', { position: summaryData.queuePosition })}
+              </Tag>
+            ) : null}
             {summaryData.audioStatus && summaryData.audioStatus !== StateActionStatus.NA && (
               <StatusTag action={summaryData.audioStatus} label={t('audioTranscriptionLabel')} />
             )}
             {(() => {
               const pendingCount = frameSummaryStatusCount.inProgress + frameSummaryStatusCount.ready;
               if (pendingCount > 0) {
-                return <StatusTag action={StateActionStatus.IN_PROGRESS} label={t('chunkingSummaryLabel')} count={pendingCount} />;
+                return (
+                  <StatusTag
+                    action={StateActionStatus.IN_PROGRESS}
+                    label={t('chunkingSummaryLabel')}
+                    count={pendingCount}
+                  />
+                );
               }
               if (frameSummaryStatusCount.complete > 0) {
-                return <StatusTag action={StateActionStatus.COMPLETE} label={t('chunkingSummaryLabel')} count={frameSummaryStatusCount.complete} />;
+                return (
+                  <StatusTag
+                    action={StateActionStatus.COMPLETE}
+                    label={t('chunkingSummaryLabel')}
+                    count={frameSummaryStatusCount.complete}
+                  />
+                );
               }
               return null;
             })()}
-
-            {summaryData.audioTranscriptSummaryStatus && summaryData.audioTranscriptSummaryStatus !== StateActionStatus.NA && (
-              <StatusTag action={summaryData.audioTranscriptSummaryStatus} label={t('audioSummaryLabel')} />
+            {(frameSummaryStatusCount.error ?? 0) > 0 && (
+              <StatusTag
+                action={StateActionStatus.ERROR}
+                label={t('chunkingSummaryLabel')}
+                count={frameSummaryStatusCount.error}
+              />
             )}
+
+            {summaryData.audioTranscriptSummaryStatus &&
+              summaryData.audioTranscriptSummaryStatus !== StateActionStatus.NA && (
+                <StatusTag action={summaryData.audioTranscriptSummaryStatus} label={t('audioSummaryLabel')} />
+              )}
 
             {summaryData.systemConfig?.produceFinalSummary !== false && (
               <StatusTag action={summaryData.videoSummaryStatus} label={t('summaryLabel')} />
             )}
           </div>
+          {summaryData.lastError && (
+            <InlineNotification
+              kind='error'
+              lowContrast
+              hideCloseButton
+              title={t('pipelineErrorTitle')}
+              subtitle={summaryData.lastError}
+            />
+          )}
         </div>
       </SummaryTitle>
     );
@@ -566,7 +725,10 @@ export const Summary: FC = () => {
         >
           <ModalBody>
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
-              <DownloadButton onClick={handleDownloadAudioSummary} data-tooltip={t('downloadAudioSummary', { defaultValue: 'Download Audio Summary' })}>
+              <DownloadButton
+                onClick={handleDownloadAudioSummary}
+                data-tooltip={t('downloadAudioSummary', { defaultValue: 'Download Audio Summary' })}
+              >
                 <Download />
               </DownloadButton>
             </div>
@@ -577,10 +739,17 @@ export const Summary: FC = () => {
         </Modal>
         <SummaryContainer>
           <section>
-            <div className="left-section">
-              <h3>{summaryData.systemConfig?.produceFinalSummary === false ? t('chunkSummariesHeading', { defaultValue: 'Chunk Summaries' }) : 'Summary'}</h3>
+            <div className='left-section'>
+              <h3>
+                {summaryData.systemConfig?.produceFinalSummary === false
+                  ? t('chunkSummariesHeading', { defaultValue: 'Chunk Summaries' })
+                  : 'Summary'}
+              </h3>
               {summaryData.systemConfig?.produceFinalSummary !== false && (
-                <Tag size='md' type={statusClassName[selectedSummary?.videoSummaryStatus ?? StateActionStatus.NA] as any}>
+                <Tag
+                  size='md'
+                  type={statusClassName[selectedSummary?.videoSummaryStatus ?? StateActionStatus.NA] as any}
+                >
                   {t(statusClassLabel[selectedSummary?.videoSummaryStatus ?? StateActionStatus.NA])}
                 </Tag>
               )}
@@ -595,10 +764,7 @@ export const Summary: FC = () => {
                 </DownloadButton>
               )}
               {summaryData.summary && summaryData.summary.trim() !== '' && (
-                <DownloadButton
-                  onClick={handleDownloadFinalSummary}
-                  data-tooltip={t('downloadFinalSummary')}
-                >
+                <DownloadButton onClick={handleDownloadFinalSummary} data-tooltip={t('downloadFinalSummary')}>
                   <Download />
                 </DownloadButton>
               )}
@@ -608,22 +774,33 @@ export const Summary: FC = () => {
           <StyledMessage>
             {summaryData.systemConfig?.produceFinalSummary === false ? (
               (() => {
-                const completedChunkSummaries = frameSummaries.filter(fs => fs.status === StateActionStatus.COMPLETE && fs.summary);
+                const completedChunkSummaries = frameSummaries.filter(
+                  (fs) => fs.status === StateActionStatus.COMPLETE && fs.summary,
+                );
                 return completedChunkSummaries.length > 0 ? (
                   <>
-                    {completedChunkSummaries
-                      .map((fs, idx) => (
-                      <div key={fs.frameKey} style={{ marginBottom: '1.5rem', paddingBottom: '1rem', borderBottom: '1px solid var(--cds-border-subtle)' }}>
+                    {completedChunkSummaries.map((fs, idx) => (
+                      <div
+                        key={fs.frameKey}
+                        style={{
+                          marginBottom: '1.5rem',
+                          paddingBottom: '1rem',
+                          borderBottom: '1px solid var(--cds-border-subtle)',
+                        }}
+                      >
                         <h4 style={{ margin: '0 0 0.5rem 0', color: 'var(--cds-text-secondary)' }}>
-                          {t('chunkLabel', { defaultValue: 'Chunk' })} {idx + 1} - {t('Frames')} [{fs.startFrame}:{fs.endFrame}]
+                          {t('chunkLabel', { defaultValue: 'Chunk' })} {idx + 1} - {t('Frames')} [{fs.startFrame}:
+                          {fs.endFrame}]
                         </h4>
                         <Markdown>{processMD(fs.summary)}</Markdown>
                       </div>
                     ))}
-                </>
-              ) : (
-                <p style={{ opacity: 0.6, fontStyle: 'italic' }}>{t('chunkSummariesPending', { defaultValue: 'Chunk summaries are being generated...' })}</p>
-              );
+                  </>
+                ) : (
+                  <p style={{ opacity: 0.6, fontStyle: 'italic' }}>
+                    {t('chunkSummariesPending', { defaultValue: 'Chunk summaries are being generated...' })}
+                  </p>
+                );
               })()
             ) : (
               <Markdown>{processMD(summaryData.summary)}</Markdown>
@@ -638,19 +815,19 @@ export const Summary: FC = () => {
   return (
     <>
       <SummaryWrapper>
-        {!selectedSummary && <NoItemsSelected />}
+        {!selectedSummary && renderNoItemsSelected()}
 
         {selectedSummary && (
           <>
-            <SummaryHero />
+            {renderSummaryHero()}
             <VideoSummaryContainer />
             <ChunksContainer />
-            <SummariesContainer />
           </>
         )}
 
         {/* {selectedSummary && JSON.stringify(selectedSummary.data)} */}
       </SummaryWrapper>
+      {showSummarizeModal && <SummarizeModal open onClose={() => setShowSummarizeModal(false)} />}
     </>
   );
 };

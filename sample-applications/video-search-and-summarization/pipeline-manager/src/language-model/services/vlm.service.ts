@@ -299,49 +299,68 @@ export class VlmService {
     userQuery: string,
     imageUri: string[],
   ): Promise<string | null> {
-    try {
-      this.$inferenceCount.incrementVlmProcessCount();
-      console.log('Running VLM image inference', {
-        queryLength: userQuery.length,
-        imageCount: imageUri.length,
-      });
+    // Both vLLM and OVMS use image_url with direct URLs.
+    // OVMS requires --allowed_media_domains to be configured with the MinIO host
+    // (already set via OVMS_ALLOWED_MEDIA_DOMAINS in compose).
+    return this.visionInference(
+      'image',
+      userQuery,
+      imageUri.length,
+      imageUri.map((url) => ({ type: 'image_url', image_url: { url } })),
+    );
+  }
 
-      // Both vLLM and OVMS use image_url with direct URLs.
-      // OVMS requires --allowed_media_domains to be configured with the MinIO host
-      // (already set via OVMS_ALLOWED_MEDIA_DOMAINS in compose).
-      const content: any[] = imageUri.map((url) => ({
-        type: 'image_url',
-        image_url: { url },
-      }));
+  /**
+   * Sends frames as one video_url frame array (OVMS 2026.5+), so the model
+   * treats them as a clip. Errors from a backend without video input support
+   * are passed through unchanged.
+   */
+  public async videoInference(
+    userQuery: string,
+    frameUri: string[],
+  ): Promise<string | null> {
+    return this.visionInference('video', userQuery, frameUri.length, [
+      { type: 'video_url', video_url: { url: frameUri } },
+    ]);
+  }
+
+  private async visionInference(
+    kind: 'image' | 'video',
+    userQuery: string,
+    frameCount: number,
+    // OpenAI SDK types do not include the video_url part.
+    parts: any[],
+  ): Promise<string | null> {
+    // Counted before the first await so the dispatch loop sees the slot taken.
+    this.$inferenceCount.incrementVlmProcessCount();
+    try {
+      console.log(`Running VLM ${kind} inference`, {
+        queryLength: userQuery.length,
+        frameCount,
+      });
 
       const messages: any[] = [
         {
           role: 'user',
           // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-          content: [{ type: 'text', text: userQuery }, ...content],
+          content: [{ type: 'text', text: userQuery }, ...parts],
         },
       ];
 
-      const requestPayload = {
+      const completions = await this.client.chat.completions.create({
         messages,
         model: this.model,
         ...this.defaultParams(),
-      };
+      });
 
-      const completions = await this.client.chat.completions.create(requestPayload);
-
-      let result: string | null = null;
-
-      if (completions.choices.length > 0) {
-        result = completions.choices[0].message.content;
-      }
-
-      this.$inferenceCount.decrementVlmProcessCount();
-      return result;
+      return completions.choices.length > 0
+        ? completions.choices[0].message.content
+        : null;
     } catch (error) {
-      this.$inferenceCount.decrementVlmProcessCount();
-      console.log('ERROR Image Inference', error);
+      console.log(`ERROR ${kind} inference`, error);
       throw error;
+    } finally {
+      this.$inferenceCount.decrementVlmProcessCount();
     }
   }
 

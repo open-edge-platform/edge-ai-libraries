@@ -332,9 +332,12 @@ class SegmentMuxSink:
 
                 bucket_start = segment_start(time.time(), self.segment_duration)
                 if current_start is None or bucket_start != current_start:
-                    # Only cut on a keyframe: a segment that starts mid-GOP is
-                    # not independently decodable and will not play back.
-                    if current_start is None or packet.is_keyframe:
+                    # Only open a segment on a keyframe, including the first one:
+                    # recording usually joins the stream mid-GOP, and a segment
+                    # that starts mid-GOP is not independently decodable, so
+                    # frames addressed in it could not be extracted or played.
+                    # Packets before the first keyframe are dropped.
+                    if packet.is_keyframe:
                         flush()
                         buffer = io.BytesIO()
                         try:

@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Agent skills for the **Video Search and Summarization (VSS)** sample application.
 Each skill teaches the agent how to drive VSS through its real interfaces -
-`setup.sh` deploy modes and the Pipeline Manager REST API - so common tasks run
+Make deployment targets and the Pipeline Manager REST API - so common tasks run
 the same way every time.
 
 These skills live under `.github/skills` as the canonical cross-harness
@@ -29,7 +29,7 @@ the services, and more - so that an AI coding agent (GitHub Copilot CLI, Claude 
 or any agent that supports the [Agent Skills format](https://anthropic.com/news/skills)
 gets it right the first time.
 
-Skills are grounded in the **actual** VSS source: real `setup.sh` flags, Docker Compose
+Skills are grounded in the **actual** VSS source: real Make targets, Docker Compose
 overlays, the OpenAPI spec, OVMS model layout, NestJS module conventions, the MCP tool server,
 and the search/embedding internals. They reference real file paths so guidance stays accurate.
 
@@ -45,11 +45,11 @@ A comprehensive reference of all VSS skills and their use cases:
 
 | Skill | Persona | Use it when you want to… |
 |---|---|---|
+| [`vss-create-vision-app`](./vss-create-vision-app/SKILL.md) | Ops | Go from "what should my vision app do" to a verified deployment: pick capabilities (guided or plain-language), probe the host and place models on CPU/iGPU/Arc/NPU, write an env-only build profile, render + validate the exact Compose model, deploy, check readiness, and optionally install or connect an agent to the VSS MCP server. Ships `probe_host.sh`, `resolve_build.py`, `render_config.sh`, `validate_resolved.py`. |
 | [`vss-deploy`](./vss-deploy/SKILL.md) | Ops | Deploy, dry-run, switch modes, inspect config, stop, or clean VSS in any mode (Summary, Search, Dual, Unified); choose OVMS vs vLLM and CPU vs GPU; manage Compose overlays/ports/credentials. Generates credentials outside the checkout, waits for health, and prints URLs. Ships `scripts/gen-secrets.sh` and `vss.config`. |
 | [`vss-build`](./vss-build/SKILL.md) | Ops | Build or push the VSS Docker images from source; manage registry/tag and proxy controls. |
 | [`vss-troubleshoot`](./vss-troubleshoot/SKILL.md) | Ops | Check health and which mode is live, then diagnose a broken deployment - containers, OVMS/vLLM load, DLStreamer, RabbitMQ/MinIO/Postgres/VDMS, "no summary", "search returns nothing". Probes Pipeline Manager health/feature endpoints; ships `scripts/triage.sh`. |
 | [`vss-model-onboarding`](./vss-model-onboarding/SKILL.md) | Ops | Bring a new VLM/embedding model into OVMS (OpenVINO IR conversion + model-dir layout). Ships `scripts/prepare_ovms_model.py`. |
-| [`vss-deploy-helm`](./vss-deploy-helm/SKILL.md) | Ops | Deploy VSS to Kubernetes via the Helm chart; map Compose/modes to `values.yaml`; choose OVMS vs vLLM and CPU vs Intel Arc GPU (XPU). |
 | [`vss-summarize-video`](./vss-summarize-video/SKILL.md) | Integrator | Summarize a video through the Pipeline Manager; run/inspect the summary pipeline. Start, poll, and retrieve results. |
 | [`vss-search-index`](./vss-search-index/SKILL.md) | Integrator | Upload, index, and natural-language search videos; generate embeddings and run queries with optional filtering. Also registers and manages live RTSP cameras for continuous indexing (`/streams` CRUD). |
 | [`vss-api-client`](./vss-api-client/SKILL.md) | Integrator | Call the REST/WebSocket APIs correctly (upload → process → progress → summary, and search queries). Ships `scripts/api_smoke.py`. |
@@ -57,7 +57,7 @@ A comprehensive reference of all VSS skills and their use cases:
 | [`vss-mcp-integration`](./vss-mcp-integration/SKILL.md) | Integrator | Run, debug (MCP Inspector) and extend the MCP tool server that exposes VSS search and summary to AI agents. |
 | [`vss-pipeline-config`](./vss-pipeline-config/SKILL.md) | Contributor | Tune chunk duration, frames per chunk, multi-frame factor, sampling, audio transcript - with latency/quality trade-offs. |
 | [`vss-dlstreamer-pipeline`](./vss-dlstreamer-pipeline/SKILL.md) | Contributor | Understand/modify the EVAM (DLStreamer Pipeline Server) ingestion pipelines and frame/chunk extraction. |
-| [`vss-add-nest-module`](./vss-add-nest-module/SKILL.md) | Contributor | Scaffold a new pipeline-manager NestJS module the idiomatic way. Ships `assets/module-template/`. |
+| [`vss-add-nest-module`](./vss-add-nest-module/SKILL.md) | Contributor | Scaffold a new pipeline-manager NestJS module the idiomatic way. Ships scaffold templates in `assets/`. |
 | [`vss-search-internals`](./vss-search-internals/SKILL.md) | Contributor | Work on embeddings & VDMS retrieval; understand frame-embedding (Search) vs summary-text-embedding (Unified). |
 | [`vss-observability`](./vss-observability/SKILL.md) | Contributor | Enable OpenTelemetry, trace a video end-to-end, find latency bottlenecks. |
 
@@ -167,6 +167,8 @@ applies based on its `description`. You generally don't name skills explicitly.
 
 | You say… | Skill that fires |
 |---|---|
+| "Build me a vision app with summaries, search and my RTSP cameras on this Arc box" | `vss-create-vision-app` |
+| "What VSS setup fits this machine?" | `vss-create-vision-app` |
 | "Deploy VSS in summary mode with GPU" | `vss-deploy` |
 | "Spin up VSS in search mode" | `vss-deploy` |
 | "Switch my VSS deployment from summary to search mode" | `vss-deploy` |
@@ -176,7 +178,6 @@ applies based on its `description`. You generally don't name skills explicitly.
 | "Is VSS up? What mode is running?" | `vss-troubleshoot` |
 | "VSS is broken - debug it for me" | `vss-troubleshoot` |
 | "I want to use a different VLM for summarization" | `vss-model-onboarding` |
-| "Deploy VSS to our k8s cluster with vLLM" | `vss-deploy-helm` |
 | "Summaries are too slow - what can I tune?" | `vss-pipeline-config` |
 | "Add a new module to pipeline-manager for X" | `vss-add-nest-module` |
 | "Change how frames are extracted in the ingestion pipeline" | `vss-dlstreamer-pipeline` |

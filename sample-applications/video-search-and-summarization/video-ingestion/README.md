@@ -36,18 +36,18 @@ This project demonstrates video ingestion and processing using Deep Learning Str
     # Fetch the one-shot helper script (downloads the model-download image on first use)
     curl -sSLO https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/main/microservices/model-download/scripts/get_model.sh
 
-    # Download + convert the default object detection model (yolov8l) into ./ov_models
+    # Download the object detection model (OpenVINO IR, no conversion) into ./ov_models
     source ./get_model.sh \
-      --model-name yolov8l \
-      --hub ultralytics \
-      --plugins ultralytics \
+      --model-name OpenVINO/yolox_s-int8-ov \
+      --hub huggingface \
+      --plugins huggingface \
       --download-path object-detection \
       --model-path ./ov_models
     ```
 
-    This produces the IR on the host at `./ov_models/object-detection/ultralytics/public/yolov8l/FP32/yolov8l.xml` (seen inside the container as `/home/pipeline-server/models/object-detection/ultralytics/public/yolov8l/FP32/yolov8l.xml`).
+    This places the IR on the host at `./ov_models/object-detection/huggingface/OpenVINO_yolox_s-int8-ov/yolox_s.xml` (seen inside the container as `/home/pipeline-server/models/object-detection/huggingface/OpenVINO_yolox_s-int8-ov/yolox_s.xml`). `gvadetect` reads the labels and pre/post-processing from the IR, so no model-proc file is needed.
 
-    > **_NOTE:_** To use a different detection model, replace `yolov8l` with any [Ultralytics hub id](https://docs.ultralytics.com/models/) (e.g. `yolov8s`, `yolov5su`) and update the `model` path in the pipeline request (see [Run the Sample Pipeline](#run-the-sample-pipeline)) accordingly.
+    > **_NOTE:_** To use a different detection model, replace `OpenVINO/yolox_s-int8-ov` with another Hugging Face `OpenVINO/<repo>` detection model and update the `model` path in the pipeline request (see [Run the Sample Pipeline](#run-the-sample-pipeline)) accordingly.
 
 3. Set the credentials for **RabbitMQ** and **Minio** Service by running following commands. You can use any desired value instead of example values being set here:
 
@@ -141,7 +141,7 @@ curl http://${host_ip}:${EVAM_HOST_PORT}/pipelines/user_defined_pipelines/object
       "chunk_duration": 10,
       "frame_width": 480,
       "detection-properties": {
-        "model": "/home/pipeline-server/models/object-detection/ultralytics/public/yolov8l/FP32/yolov8l.xml",
+        "model": "/home/pipeline-server/models/object-detection/huggingface/OpenVINO_yolox_s-int8-ov/yolox_s.xml",
         "device": "CPU"
       },
       "publish": {

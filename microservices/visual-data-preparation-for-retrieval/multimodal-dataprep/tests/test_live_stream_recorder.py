@@ -187,6 +187,46 @@ def test_segments_are_rebased_to_start_at_zero(monkeypatch):
     assert sink._segments == [(100.0, 40.0)]
 
 
+def test_first_segment_waits_for_a_keyframe(monkeypatch):
+    """Recording joins the stream mid-GOP; packets before the first keyframe
+    must not open a segment, or that segment cannot be decoded."""
+    sink = _sink()
+    sink.store_segments = True
+    monkeypatch.setattr(sink, "_put_object", lambda name, payload: True)
+    monkeypatch.setattr(recorder_module, "segment_start", lambda *a, **k: 100.0)
+    muxed_dts: List[int] = []
+
+    class FakeOutContainer:
+        def __init__(self, buffer) -> None:
+            self._buffer = buffer
+
+        def add_stream_from_template(self, template):
+            return "out-stream"
+
+        def mux(self, pkt):
+            muxed_dts.append(pkt.dts)
+
+        def close(self):
+            self._buffer.write(b"\x00mp4-bytes")
+
+    class FakeAv:
+        @staticmethod
+        def open(buffer, *args, **kwargs):
+            return FakeOutContainer(buffer)
+
+    packets = [
+        (FakePacket(keyframe=False, dts=3980), 39.8),
+        (FakePacket(keyframe=False, dts=3990), 39.9),
+        (FakePacket(keyframe=True, dts=4000), 40.0),
+        (FakePacket(keyframe=False, dts=4010), 40.1),
+    ]
+    _drive_drain(sink, FakeAv, packets)
+
+    assert muxed_dts == [0, 10]
+    assert sink._segments == [(100.0, 40.0)]
+    assert sink.stats.segments_stored == 1
+
+
 def test_segment_recording_is_disabled_when_the_source_cannot_be_remuxed(monkeypatch):
     sink = _sink()
     sink.store_segments = True

@@ -32,7 +32,7 @@ When you finish, these parts run on the host:
 
 | Part | Runs as | Address |
 | --- | --- | --- |
-| VSS (search mode) and its MCP server | Docker containers that `setup.sh` starts | `http://<HOST_IP>:12345/` and `http://<HOST_IP>:12345/mcp` |
+| VSS (`Search` mode) and its MCP server | Docker containers that `make deploy-search` starts | `http://<HOST_IP>:12345/` and `http://<HOST_IP>:12345/mcp` |
 | OVMS with the agent model | Docker container that the installer starts | `127.0.0.1:8450` |
 | Inference Router | Docker container that the installer starts | `http://127.0.0.1:8010/v1` |
 | Hermes | Command-line tool on the host | Uses the router for the model and VSS for tools |
@@ -80,24 +80,20 @@ git -C edge-ai-libraries sparse-checkout set \
 Run the commands in the next steps from the directory where you ran
 `git clone`.
 
-## Step 2: Start VSS in Search Mode
+## Step 2: Start VSS in `Search` Mode
 
-Set the service credentials and the search models. Then start VSS:
+Generate local credentials if `.env` is missing, set the search models, and start VSS:
 
 ```bash
 cd edge-ai-libraries/sample-applications/video-search-and-summarization
-export REGISTRY_URL=intel TAG=latest
-export MINIO_ROOT_USER=<user> MINIO_ROOT_PASSWORD=<password>
-export POSTGRES_USER=<user> POSTGRES_PASSWORD=<password>
-export RABBITMQ_USER=<user> RABBITMQ_PASSWORD=<password>
+make init-env
 export MULTIMODAL_EMBEDDING_MODEL="CLIP/clip-vit-b-32"
 export DATAPREP_DETECTION_MODEL="OpenVINO/yolox_s-int8-ov"
-source setup.sh --search
+make deploy-search
+make health-check
 ```
 
-You must `source` `setup.sh`. Do not run it as `./setup.sh`.
-
-Search mode supports these tasks:
+`Search` mode supports these tasks:
 
 - Review incidents with search.
 - Find a person from a description or an image.
@@ -107,7 +103,7 @@ Search mode supports these tasks:
 For other models, GPU embedding, and more options, see
 [Get Started](./get-started.md).
 
-> **Why search mode:** Summary mode and Dual UI mode also run a vision language
+> **Why `Search` mode:** `Summary` mode and `Dual UI` mode also run a vision language
 > model (VLM) for captions and summaries. The VLM uses the same GPU as the
 > agent model. Use these modes only if the GPU has memory for both models, or
 > choose a smaller agent model. For the features of each mode, see
@@ -275,9 +271,9 @@ guide.
 | Symptom | What to do |
 | --- | --- |
 | Hermes answers with a model error or a `404` error | The `model.default` value does not match the served model name. Compare it with the output of `curl -s http://127.0.0.1:8010/v1/models`. Then set the correct name with `hermes config set model.default <name>`. |
-| `hermes mcp test vss` fails | Run `curl -s http://<HOST_IP>:12345/manager/health`. Behind a proxy, add `<HOST_IP>` to `NO_PROXY` and `no_proxy`. Read the server log with `docker logs vss-mcp-server`. |
+| `hermes mcp test vss` fails | Run `curl -s http://<HOST_IP>:12345/manager/health`. Behind a proxy, add `<HOST_IP>` to `NO_PROXY` and `no_proxy`. Read the server log with `make logs SERVICE=mcp-server`. |
 | The agent does not use the VSS tools | The bundled skills are back in `~/.hermes/skills/`, for example after `hermes update`. Do [Step 4](#step-4-move-the-bundled-hermes-skills-aside) again. |
-| OVMS cannot load the model, or VSS services restart | The GPU does not have enough memory. Use a smaller agent model, or keep VSS in search mode. |
+| OVMS cannot load the model, or VSS services restart | The GPU does not have enough memory. Use a smaller agent model, or keep VSS in `Search` mode. |
 | The installer reports that a port is in use | Set `HARNESS_OVMS_REST_PORT` to a different free port and run the installer again. |
 | `./install.sh status` shows a stopped service | Run `./install.sh --harness hermes --model "$MODEL"` again with the same `HARNESS_OVMS_REST_PORT`. |
 
@@ -290,8 +286,8 @@ reference page and the [Troubleshooting](./troubleshooting.md) guide.
 From the VSS directory:
 
 ```bash
-source setup.sh --stop          # stops VSS
-source setup.sh --clean-data    # also deletes the VSS data volumes (indexed videos, database) and keeps the model caches
+make stop          # stops VSS
+make clean-data    # also deletes the VSS data volumes (indexed videos, database) and keeps the model caches
 ```
 
 From the installer directory:

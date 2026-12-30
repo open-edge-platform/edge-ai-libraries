@@ -72,6 +72,8 @@ describe('StatesController', () => {
       [StateActionStatus.READY]: 0,
       [StateActionStatus.IN_PROGRESS]: 1,
       [StateActionStatus.COMPLETE]: 0,
+      [StateActionStatus.QUEUED]: 0,
+      [StateActionStatus.ERROR]: 0,
     },
     chunkingStatus: StateActionStatus.COMPLETE,
   };

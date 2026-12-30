@@ -7,7 +7,6 @@ services:
       context: ../mcp
       dockerfile: Dockerfile
     image: ${REGISTRY:-}vss-mcp-server:${TAG:-latest}
-    container_name: vss-mcp-server
     profiles:
       - mcp
     expose:

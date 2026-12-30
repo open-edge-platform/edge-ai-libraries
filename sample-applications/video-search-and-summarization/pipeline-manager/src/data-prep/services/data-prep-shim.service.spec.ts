@@ -7,14 +7,19 @@ import { HttpService } from '@nestjs/axios';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AxiosError } from 'axios';
 import { lastValueFrom, of, throwError } from 'rxjs';
+import { SearchEvents } from 'src/events/Pipeline.events';
 
 describe('DataPrepShimService', () => {
   let service: DataPrepShimService;
   let httpGet: jest.Mock;
+  let httpDelete: jest.Mock;
+  let httpPatch: jest.Mock;
   let eventEmit: jest.Mock;
 
   beforeEach(async () => {
     httpGet = jest.fn();
+    httpDelete = jest.fn();
+    httpPatch = jest.fn();
     eventEmit = jest.fn();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -39,6 +44,8 @@ describe('DataPrepShimService', () => {
           useValue: {
             post: jest.fn(),
             get: httpGet,
+            delete: httpDelete,
+            patch: httpPatch,
           },
         },
         {
@@ -137,5 +144,35 @@ describe('DataPrepShimService', () => {
       lastValueFrom(service.getBatchJobStatus('job-1')),
     ).rejects.toBe(badRequest);
     expect(httpGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes media by encoded bucket and video id and refreshes searches', async () => {
+    httpDelete.mockReturnValue(of({ data: { status: 'success' } }));
+
+    await lastValueFrom(service.deleteMedia('videos', 'a/b'));
+
+    expect(httpDelete).toHaveBeenCalledWith(
+      'http://localhost:8080/dataprep/media/videos/a%2Fb',
+      { timeout: 600000 },
+    );
+    expect(eventEmit).toHaveBeenCalledWith(SearchEvents.EMBEDDINGS_UPDATE);
+  });
+
+  it('patches the tags of a video and refreshes searches', async () => {
+    httpPatch.mockReturnValue(
+      of({ data: { status: 'success', updated_embeddings: 3 } }),
+    );
+
+    const response = await lastValueFrom(
+      service.updateMediaTags('videos', 'v1', ['a', 'b']),
+    );
+
+    expect(httpPatch).toHaveBeenCalledWith(
+      'http://localhost:8080/dataprep/media/videos/v1',
+      { tags: ['a', 'b'] },
+      { timeout: 600000 },
+    );
+    expect(response.data.updated_embeddings).toBe(3);
+    expect(eventEmit).toHaveBeenCalledWith(SearchEvents.EMBEDDINGS_UPDATE);
   });
 });

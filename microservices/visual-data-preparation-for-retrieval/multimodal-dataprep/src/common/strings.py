@@ -35,4 +35,5 @@ class Strings:
         "Metadata key is reserved by the canonical metadata contract; choose another name."
     )
     vectordb_delete_error: str = "Error occurred while deleting embeddings from the vector DB."
+    vectordb_update_error: str = "Error occurred while updating embeddings metadata in the vector DB."
     duplicate_upload: str = "A video with identical content already exists"

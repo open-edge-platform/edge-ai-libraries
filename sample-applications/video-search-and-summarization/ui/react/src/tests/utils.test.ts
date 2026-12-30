@@ -92,7 +92,7 @@ describe('Utility Functions test suite', () => {
 
   describe('formatDate test suite', () => {
     it('should format timestamp correctly', () => {
-      const timestamp = new Date('2021-01-01T00:00:00Z').getTime();
+      const timestamp = new Date(2021, 0, 1, 5, 30).getTime();
       expect(formatDate(timestamp)).toBe('Jan 01, 05:30 AM');
     });
 

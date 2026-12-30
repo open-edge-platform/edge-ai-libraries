@@ -13,8 +13,19 @@ import {
   FrameSummary,
   InferenceConfig,
   State,
+  StateActionStatus,
   StateAudio,
 } from '../models/state.model';
+
+function countFrameSummaryStatus(state: State): CountStatus {
+  const counts = Object.fromEntries(
+    Object.values(StateActionStatus).map((status) => [status, 0]),
+  ) as CountStatus;
+  for (const frameSummary of Object.values(state.frameSummaries)) {
+    counts[frameSummary.status] = (counts[frameSummary.status] ?? 0) + 1;
+  }
+  return counts;
+}
 
 @Injectable()
 export class UiService {
@@ -48,16 +59,12 @@ export class UiService {
       const statusData: UIStateStatus = {
         chunkingStatus: state.status.chunking,
         videoChunkingStatus: state.status.videoChunking,
-        frameSummaryStatus: Object.values(state.frameSummaries).reduce(
-          (acc: CountStatus, frameSummary) => {
-            acc[frameSummary.status] += 1;
-            return acc;
-          },
-          { complete: 0, inProgress: 0, na: 0, ready: 0 },
-        ),
+        frameSummaryStatus: countFrameSummaryStatus(state),
         videoSummaryStatus: state.status.summarizing,
         audioStatus: state.audio?.status,
         audioTranscriptSummaryStatus: state.audio?.transcriptSummaryStatus,
+        queuePosition: this.$state.getQueuePosition(stateId) ?? null,
+        lastError: state.lastError ?? null,
       };
 
       return statusData;
@@ -195,6 +202,7 @@ export class UiService {
         chunks: [],
         frames: [],
         stateId: state.stateId,
+        createdAt: state.createdAt,
         title: state.title,
         userInputs: state.userInputs,
         frameSummaries: Object.values(state.frameSummaries).map((curr) => ({
@@ -207,17 +215,13 @@ export class UiService {
         chunkingStatus: state.status.chunking,
         videoChunkingStatus: state.status.videoChunking,
         inferenceConfig: this.getInferenceConfig(stateId, state),
-        frameSummaryStatus: Object.values(state.frameSummaries).reduce(
-          (acc: CountStatus, frameSummary) => {
-            acc[frameSummary.status] += 1;
-            return acc;
-          },
-          { complete: 0, inProgress: 0, na: 0, ready: 0 },
-        ),
+        frameSummaryStatus: countFrameSummaryStatus(state),
         videoSummaryStatus: state.status.summarizing,
         audioStatus: state.audio?.status,
         audioTranscriptSummaryStatus: state.audio?.transcriptSummaryStatus,
         audioTranscriptSummary: state.audio?.transcriptSummary,
+        queuePosition: this.$state.getQueuePosition(stateId) ?? null,
+        lastError: state.lastError ?? null,
       };
 
       if (state.userInputs) {

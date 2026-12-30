@@ -3,7 +3,13 @@
 import { configureStore } from '@reduxjs/toolkit';
 import axios from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LiveStream, LiveStreamState } from '../redux/streams/streams';
+import {
+  LiveStream,
+  LiveStreamState,
+  liveStreamDisplayName,
+  rememberStreamNames,
+  resetKnownStreamNames,
+} from '../redux/streams/streams';
 import {
   StreamsActions,
   StreamsReducers,
@@ -121,7 +127,7 @@ describe('streamsSlice reducers', () => {
     });
   });
 
-  it('keeps the active state filter when a sync arrives', () => {
+  it('keeps the full registry on sync while a state filter is active', () => {
     const store = makeStore();
     store.dispatch(StreamsActions.setFilters({ state: LiveStreamState.PAUSED }));
     store.dispatch(
@@ -132,8 +138,7 @@ describe('streamsSlice reducers', () => {
     );
 
     const { streams } = store.getState().streams;
-    expect(streams).toHaveLength(1);
-    expect(streams[0].stream_id).toBe('paused-1');
+    expect(streams.map((stream) => stream.stream_id)).toEqual(['paused-1', 'running-1']);
   });
 
   it('clears the error on clearError', () => {
@@ -312,5 +317,38 @@ describe('streamsSelector', () => {
 
     expect(selected.streams).toHaveLength(6);
     expect(selected.runningCount).toBe(3);
+  });
+});
+
+describe('liveStreamDisplayName', () => {
+  const fallback = (id: string) => `Camera ${id}`;
+
+  beforeEach(() => {
+    localStorage.clear();
+    resetKnownStreamNames();
+  });
+
+  it('prefers the registry, then the recorded name, then the short id', () => {
+    const streams = [makeStream({ stream_id: 'abcdef123456', stream_name: 'Lobby' })];
+    expect(liveStreamDisplayName('abcdef123456', streams, fallback, 'Old')).toBe('Lobby');
+    expect(liveStreamDisplayName('abcdef123456', [], fallback, 'Old')).toBe('Old');
+    expect(liveStreamDisplayName('abcdef123456', [], fallback)).toBe('Camera abcdef12');
+  });
+
+  it('remembers names across sessions for cameras that were later removed', () => {
+    rememberStreamNames([makeStream({ stream_id: 'gone-1234567', stream_name: 'Dock door' })]);
+    resetKnownStreamNames();
+
+    expect(liveStreamDisplayName('gone-1234567', [], fallback)).toBe('Dock door');
+  });
+
+  it('records names from a stream load', async () => {
+    mockedAxios.get.mockResolvedValueOnce({
+      data: { count: 1, streams: [makeStream({ stream_id: 'loaded-12345', stream_name: 'Yard' })] },
+    });
+    await makeStore().dispatch(streamsLoad(undefined));
+    resetKnownStreamNames();
+
+    expect(liveStreamDisplayName('loaded-12345', [], fallback)).toBe('Yard');
   });
 });

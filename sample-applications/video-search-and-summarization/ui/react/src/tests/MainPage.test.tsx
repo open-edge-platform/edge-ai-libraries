@@ -17,6 +17,7 @@ vi.mock('../config.ts', () => ({
   SOCKET_APPEND: '/socket',
   FEATURE_SUMMARY: 'FEATURE_ON',
   FEATURE_SEARCH: 'FEATURE_ON',
+  FEATURE_LIVE_STREAMS: 'FEATURE_OFF',
   FEATURE_MUX: 'ATOMIC',
 }));
 
@@ -27,20 +28,32 @@ vi.mock('../components/Navbar/Navbar.tsx', () => ({
 
 vi.mock('../components/Notice/Notice.tsx', () => ({
   default: ({ message, isNoticeVisible, setIsNoticeVisible }: any) => (
-    <div data-testid="notice" style={{ display: isNoticeVisible ? 'block' : 'none' }}>
-      <div data-testid="notice-message">{message}</div>
+    <div data-testid='notice' style={{ display: isNoticeVisible ? 'block' : 'none' }}>
+      <div data-testid='notice-message'>{message}</div>
       <button onClick={() => setIsNoticeVisible(false)}>Close Notice</button>
     </div>
   ),
 }));
 
-vi.mock('../components/MainPage/SplashMux.tsx', () => ({
-  SplashSummarySearch: () => <div data-testid="splash-mux">Splash Summary Search</div>,
+vi.mock('../components/AppSidebar/AppSidebar.tsx', () => ({
+  default: () => <div data-testid='app-sidebar'>App Sidebar</div>,
+}));
+vi.mock('../components/Summaries/Summary.tsx', () => ({
+  default: () => <div data-testid='summary-page'>Summary</div>,
+}));
+vi.mock('../components/Search/SearchContainer.tsx', () => ({
+  default: () => <div data-testid='search-page'>Search</div>,
+}));
+vi.mock('../components/Videos/VideosPage.tsx', () => ({
+  default: () => <div data-testid='videos-page'>Videos</div>,
+}));
+vi.mock('../components/RightRail/RightRail.tsx', () => ({
+  default: () => <aside data-testid='right-rail'>Right Rail</aside>,
 }));
 
 // Mock i18next
 vi.mock('react-i18next', async () => ({
-  ...await vi.importActual('react-i18next'),
+  ...(await vi.importActual('react-i18next')),
   useTranslation: () => ({
     t: (key: string) => {
       const translations: Record<string, string> = {
@@ -59,7 +72,7 @@ describe('MainPage Component', () => {
         <I18nextProvider i18n={i18n}>
           <MainPage />
         </I18nextProvider>
-      </Provider>
+      </Provider>,
     );
   };
 
@@ -162,21 +175,14 @@ describe('MainPage Component', () => {
     });
   });
 
-  describe('Splash Component Rendering', () => {
-    it('should render a splash component', () => {
+  describe('App shell', () => {
+    it('renders the sidebar, top bar, current page and right rail', () => {
       renderComponent();
 
-      // Should render the splash mux component when both features are enabled
-      expect(screen.getByTestId('splash-mux')).toBeInTheDocument();
-    });
-
-    it('should render splash component within grid layout', () => {
-      renderComponent();
-
-      // Check that splash mux component is rendered
-      const splashComponent = screen.getByTestId('splash-mux');
-      
-      expect(splashComponent).toBeInTheDocument();
+      expect(screen.getByTestId('app-sidebar')).toBeInTheDocument();
+      expect(screen.getByTestId('navbar')).toBeInTheDocument();
+      expect(screen.getByTestId('summary-page')).toBeInTheDocument();
+      expect(screen.getByTestId('right-rail')).toBeInTheDocument();
     });
   });
 
@@ -200,7 +206,7 @@ describe('MainPage Component', () => {
       renderComponent();
 
       expect(screen.getByTestId('navbar')).toBeInTheDocument();
-      expect(screen.getByTestId('splash-mux')).toBeInTheDocument();
+      expect(screen.getByTestId('app-sidebar')).toBeInTheDocument();
       expect(screen.getByTestId('notice')).toBeInTheDocument();
     });
   });
@@ -218,7 +224,7 @@ describe('MainPage Component', () => {
 
       const toggleButton = screen.getByTestId('toggle-notice');
       expect(toggleButton).toBeInTheDocument();
-      
+
       // Button should have translation text
       expect(toggleButton.textContent).toBeTruthy();
     });
@@ -231,7 +237,7 @@ describe('MainPage Component', () => {
 
       // Test state changes
       expect(notice).toHaveStyle('display: none');
-      
+
       fireEvent.click(toggleButton);
       expect(notice).toHaveStyle('display: block');
     });
@@ -263,14 +269,14 @@ describe('MainPage Component', () => {
       renderComponent();
 
       const toggleButton = screen.getByTestId('toggle-notice');
-      
+
       // Should be focusable
       toggleButton.focus();
       expect(document.activeElement).toBe(toggleButton);
-      
+
       // Should respond to click events (keyboard activation)
       fireEvent.click(toggleButton);
-      
+
       const notice = screen.getByTestId('notice');
       expect(notice).toHaveStyle('display: block');
     });
@@ -279,7 +285,7 @@ describe('MainPage Component', () => {
   describe('Error Handling', () => {
     it('should handle missing translation keys gracefully', () => {
       renderComponent();
-      
+
       // Component should render even with potential missing translations
       expect(screen.getByTestId('navbar')).toBeInTheDocument();
     });
@@ -294,13 +300,11 @@ describe('MainPage Component', () => {
       for (let i = 0; i < 5; i++) {
         fireEvent.click(toggleButton);
         expect(notice).toHaveStyle('display: block');
-        
+
         const closeButton = screen.getByText('Close Notice');
         fireEvent.click(closeButton);
         expect(notice).toHaveStyle('display: none');
       }
     });
-
-
   });
 });

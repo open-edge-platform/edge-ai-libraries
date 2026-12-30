@@ -470,6 +470,23 @@ def is_final_summary_done(ui_state: dict[str, Any]) -> bool:
     return ui_state.get("videoSummaryStatus") == "complete"
 
 
+#: UI-state steps Pipeline Manager marks ``"error"`` once retries run out.
+_FAILURE_STEPS = ("chunkingStatus", "videoChunkingStatus", "videoSummaryStatus")
+
+
+def summary_error(ui_state: dict[str, Any]) -> str | None:
+    """Return why a run failed, or ``None`` while it can still finish.
+
+    A failed step is terminal: Pipeline Manager stops the run after its
+    retries, so waiting longer cannot complete it.
+    """
+
+    if not any(ui_state.get(step) == "error" for step in _FAILURE_STEPS):
+        return None
+    reason = (ui_state.get("lastError") or "").strip()
+    return redact_url(reason) or "The summary pipeline failed."
+
+
 def slim_summary(
     ui_state: dict[str, Any],
     *,
@@ -493,6 +510,11 @@ def slim_summary(
         "captioned": progress["complete"],
         "total_chunks": progress["total"],
     }
+    error = summary_error(ui_state)
+    if error:
+        result["completed"] = False
+        result["failed"] = True
+        result["error"] = error
     if include_timeline:
         result["timeline"] = build_timeline(ui_state)
 

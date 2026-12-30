@@ -887,6 +887,60 @@ first, so a failure never leaves orphaned vectors behind.
 curl -X DELETE "http://localhost:8000/v1/dataprep/media/my-bucket/video-dir-001"
 ```
 
+## `PATCH /media/{bucket_name}/{video_id}`
+
+Replace the `tags` stored on **every** embedding of an ingested media item,
+without re-running the embedding pipeline. Vectors and all other metadata are
+left untouched, so the item stays searchable while the update is applied and
+later retrieval results report the new tags. Only `tags` can be changed; any
+other body field is rejected.
+
+On VDMS the descriptors are updated in place in journal-sized batches. On Milvus
+the rows are partially upserted (only the primary key and the new fields are
+sent); because the collection uses `auto_id`, Milvus assigns the updated rows new
+primary keys.
+
+**Path Parameters:**
+
+| Parameter     | Type   | Required | Description                                   |
+| ------------- | ------ | -------- | --------------------------------------------- |
+| `bucket_name` | string | Yes      | Bucket the media item was ingested under.     |
+| `video_id`    | string | Yes      | Video directory (ID) of the media item.       |
+
+**Request Body:**
+
+| Field  | Type          | Required | Description                                                                       |
+| ------ | ------------- | -------- | --------------------------------------------------------------------------------- |
+| `tags` | array[string] | Yes      | Replacement tags (max 100, each ≤ 256 chars). Trimmed and de-duplicated; `[]` clears them. |
+
+**Responses:**
+
+- 200 OK — tags updated:
+
+  ```json
+  {
+      "status": "success",
+      "message": "Metadata of video-dir-001 updated successfully",
+      "updated_embeddings": 1240
+  }
+  ```
+
+- 400 Bad Request / 422 Unprocessable Entity — invalid parameters or body.
+
+- 404 Not Found — the vector DB holds no embeddings for the media item.
+
+- 502 Bad Gateway — the vector DB failed to apply the update.
+
+- 500 Internal Server Error.
+
+**Example:**
+
+```bash
+curl -X PATCH "http://localhost:8000/v1/dataprep/media/my-bucket/video-dir-001" \
+  -H "Content-Type: application/json" \
+  -d '{"tags": ["entrance", "night-shift"]}'
+```
+
 ## Live stream ingestion (`/media/streams`)
 
 A live stream is a **long-lived resource**, not a request: registering one
@@ -916,7 +970,10 @@ response carries the redacted form (`rtsp://***@camera-1.local:554/stream1`).
 
 **Retention.** Live ingestion grows the index forever by default. Set
 `MM_DATAPREP_LIVE_RETENTION_HOURS` to a positive value to prune live embeddings
-and media older than that window.
+and media older than that window. In stream stats, `embeddings_created` is the
+lifetime total, while `embeddings_retained` is the current indexed count. The
+retained count is reconciled with the vector store on startup and each retention
+sweep; it may be omitted briefly for streams persisted by older versions.
 
 ### `POST /media/streams`
 
@@ -955,6 +1012,7 @@ Register an RTSP stream and start ingesting it.
           "stats": {
               "frames_processed": 0,
               "embeddings_created": 0,
+              "embeddings_retained": 0,
               "segments_stored": 0,
               "reconnect_count": 0
           }
@@ -1018,8 +1076,11 @@ List registered streams with their state and ingestion counters.
 ### `GET /media/streams/{stream_id}`
 
 Return one stream, including `stats` (frames processed, embeddings created,
-segments stored, reconnect count, uptime, last frame time) and
-`last_error`.
+embeddings retained, segments stored, reconnect count, uptime, last frame time)
+and `last_error`. `embeddings_created` is a lifetime counter, while
+`embeddings_retained` is the number of the stream's vectors currently indexed
+after retention pruning (`null` until it has been reconciled with the vector
+store).
 
 - 200 OK / 404 Not Found.
 
@@ -1033,7 +1094,7 @@ Update a stream, or pause/resume it. Only supplied fields change.
 | ------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------ |
 | `stream_name`, `description`                                        | string        | Descriptive fields.                                                |
 | `frame_interval`, `enable_object_detection`                         | –             | Processing parameters; a running stream restarts its session so the new value applies immediately. |
-| `tags`                                                              | array(string) | Replaces the existing tag list.                                    |
+| `tags`                                                              | array(string) | Replaces the existing tag list. New frames carry the new tags, and embeddings the stream already indexed are retagged in the background (after an in-flight session drains), so tag filters cover past footage too. |
 | `state`                                                             | string        | `paused` to stop ingesting while staying registered, `running` to resume. |
 
 - 200 OK / 400 Bad Request (unsupported transition) / 404 Not Found /

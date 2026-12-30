@@ -1,5 +1,31 @@
 # Release Notes: Video Search and Summarization Sample Application
 
+## Version 2027.0.0
+
+**Release Date**: TBD
+
+**Improved**:
+
+- **Deployment workflow:** Make targets replace the setup script for all four deployment modes. Update existing automation using the [Get Started guide](./get-started.md).
+- **Service recovery:** Long-running services restart when Docker starts after a reboot unless they were explicitly stopped.
+- **Service discovery:** Compose assigns project-specific container names. Use service names instead of fixed container names in scripts and log commands.
+- **Milvus is the default vector database:** Search, Dual UI, and Unified UI deployments now use Milvus unless `VECTORDB_BACKEND=vdms` is set. VDMS remains supported.
+- **Supported operating systems:** Ubuntu 24.04 LTS and Ubuntu 26.04 LTS. See [System Requirements](./get-started/system-requirements.md).
+- **Container base images:** Pipeline Manager and the UI build on Node.js 26 LTS, replacing end-of-life Node.js 25. The UI now serves from the official `nginx:1.30` image, still as the unprivileged `nginx` user on port 8080. Dockerfiles no longer run OS package upgrades during builds.
+
+**Removed**:
+
+- **Helm chart:** The VSS Helm chart and its Kubernetes deployment guides are removed, as announced in the 2026.3.0 release. Deploy with the Docker Compose-based Make targets.
+- **Edge Microvisor Toolkit guidance:** The EMT-D and EMT-S deployment instructions are removed. Use a supported Ubuntu release from the [System Requirements](./get-started/system-requirements.md).
+
+**Fixed**:
+
+- **Project cleanup:** Stopping a VSS project no longer removes another project's model downloader or the standalone MCP Inspector. Data cleanup checks project ownership before removing volumes.
+
+**Upgrade Notes**:
+
+- **Default vector database changed to Milvus:** An existing `.env` keeps its `VECTORDB_BACKEND` value. If your deployment relies on the old default, set `VECTORDB_BACKEND=vdms` to keep using your VDMS index, or run `make clean-data` and re-ingest your videos into Milvus. See [Vector Database Backend](./get-started.md#vector-database-backend-vdms-or-milvus).
+
 ## Version 2026.3.0
 
 **Release Date**: December 10, 2026
@@ -53,7 +79,7 @@
 
 - **Backend-agnostic vector search:** Select the vector database with `VECTORDB_BACKEND` (`vdms` default, `milvus`). All vector similarity search is delegated to the standalone `vector-retriever` microservice; `video-search` keeps query orchestration and frame-to-video aggregation, so results are identical in shape across backends.
 - **Multimodal DataPrep:** Replaced the legacy VDMS DataPrep with the `multimodal-dataprep` microservice across Docker Compose, Helm, and documentation.
-- **Metrics Manager integration:** Replaced the legacy telemetry collector; the search UI now shows live multi-GPU telemetry (`ENABLE_METRICS_MANAGER=true`).
+- **Metrics Manager integration:** Replaced the legacy telemetry collector; the search UI now shows live multi-GPU telemetry. Metrics Manager is enabled by default in search-enabled Compose modes; set `ENABLE_METRICS_MANAGER=false` to disable it.
 - **Batch video upload and embedding:** Multi-select upload in the UI uploads all files and submits a single asynchronous batch embeddings job, with new `search-embeddings-batch` and `search-embeddings-jobs` Pipeline Manager endpoints and job-status polling. Single-file upload keeps the synchronous path.
 - **Directory watcher batch processing:** The directory watcher service now batches video uploads and embedding creation.
 - **Duplicate-content upload policy:** New `MM_DATAPREP_ALLOW_DUPLICATE_UPLOADS` setting (Docker Compose and Helm `global.env`) rejects content-identical re-uploads with HTTP `409`. Enforced per item for batch-processed media, so a duplicate fails only its own item.

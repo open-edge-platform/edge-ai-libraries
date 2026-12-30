@@ -136,6 +136,26 @@ def _download_to_temp(bucket_name: str, video_id: str, media_path: Optional[str]
 
 def _decode_frame_at(path: pathlib.Path, timestamp: float):
     """Decode the single frame at/after ``timestamp`` seconds; return (PIL, pts_s)."""
+    result = _decode_first_frame_from(path, timestamp, seek=True)
+    if timestamp and timestamp > 0 and (
+        result is None or (result[2] is not None and result[2] > timestamp)
+    ):
+        # A correct backward seek lands on a keyframe at or before the target.
+        # Decoding nothing, or starting past the target, means the seek missed:
+        # e.g. media that starts mid-GOP, where the target precedes the first
+        # keyframe. Decoding from the start finds the first frame at/after it.
+        result = _decode_first_frame_from(path, timestamp, seek=False)
+    if result is None:
+        raise DataPrepException(
+            msg="Could not decode any frame from the addressed media.",
+            status_code=HTTPStatus.BAD_REQUEST,
+        )
+    return result[0], result[1]
+
+
+def _decode_first_frame_from(path: pathlib.Path, timestamp: float, *, seek: bool):
+    """Return ``(PIL, pts_s, first_decoded_pts_s)`` for the first frame at/after
+    ``timestamp`` (or the last decodable frame), or None if nothing decodes."""
     with av.open(str(path)) as container:
         if not container.streams.video:
             raise DataPrepException(
@@ -145,29 +165,29 @@ def _decode_frame_at(path: pathlib.Path, timestamp: float):
         stream = container.streams.video[0]
         time_base = stream.time_base
 
-        if timestamp and timestamp > 0 and time_base:
+        if seek and timestamp and timestamp > 0 and time_base:
             seek_target = int(timestamp / time_base)
             try:
                 container.seek(seek_target, backward=True, stream=stream)
             except (av.FFmpegError, ValueError):
-                # Seek can fail on some containers; fall back to decoding from the
-                # start, which still lands on the right frame (just slower).
-                logger.debug("Seek failed for %s; decoding from start.", path.name)
+                # The caller re-decodes from the start if this leaves the
+                # decoder past the target.
+                logger.debug("Seek failed for %s.", path.name)
 
         chosen = None
         chosen_pts_s: Optional[float] = None
+        first_pts_s: Optional[float] = None
         for frame in container.decode(stream):
             chosen = frame
             chosen_pts_s = float(frame.pts * time_base) if (frame.pts is not None and time_base) else None
+            if first_pts_s is None:
+                first_pts_s = chosen_pts_s
             if chosen_pts_s is not None and chosen_pts_s >= timestamp:
                 break
 
         if chosen is None:
-            raise DataPrepException(
-                msg="Could not decode any frame from the addressed media.",
-                status_code=HTTPStatus.BAD_REQUEST,
-            )
-        return chosen.to_image(), chosen_pts_s
+            return None
+        return chosen.to_image(), chosen_pts_s, first_pts_s
 
 
 def extract_frame(
