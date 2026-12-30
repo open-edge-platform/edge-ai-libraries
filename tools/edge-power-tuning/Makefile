@@ -10,7 +10,8 @@ SHELL := bash
 STAGE := build/stage
 
 # Intel LPMD configuration
-INTEL_LPMD_COMMIT ?= 9bf8b8de3ed11c301817814fef79b3161e6294b6
+INTEL_LPMD_VERSION ?= 0.1.1
+INTEL_LPMD_COMMIT  ?= b35a559868932a05523137623a90f9b855bb6d86
 LPMD_SRC          := intel-lpmd
 LPMD_BUILD_DEPS   := autoconf autoconf-archive automake libtool pkg-config gcc make git dpkg-dev \
 	gtk-doc-tools libglib2.0-dev libdbus-1-dev libxml2-dev libnl-3-dev libnl-genl-3-dev \
@@ -18,9 +19,10 @@ LPMD_BUILD_DEPS   := autoconf autoconf-archive automake libtool pkg-config gcc m
 
 # Package version: derived from the first changelog entry
 VERSION      := $(shell yq -r '.[0].semver' packaging/changelog.yaml)
-BUILD_NUMBER ?= 0
+DEB_REVISION ?= 1
 GIT_SHA      := $(shell git rev-parse --short=8 HEAD)
-PKG_VERSION  ?= $(VERSION)~dev+$(BUILD_NUMBER).g$(GIT_SHA)
+GIT_DATE     := $(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d)
+PKG_VERSION  ?= $(VERSION)~git$(GIT_DATE).$(GIT_SHA)
 
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date +%s)
 export SOURCE_DATE_EPOCH
@@ -40,9 +42,9 @@ help:
 	@echo "Targets:"
 	@echo "  build-deps     Install packages needed to build intel-lpmd (run as root)"
 	@echo "  lint           shellcheck the scripts, checkbashisms the maintainer scripts"
-	@echo "  build-lpmd     Build intel-lpmd $(INTEL_LPMD_COMMIT) in $(LPMD_SRC)/"
+	@echo "  build-lpmd     Build intel-lpmd $(INTEL_LPMD_VERSION) ($(INTEL_LPMD_COMMIT)) in $(LPMD_SRC)/"
 	@echo "  download-nfpm  Download nfpm $(NFPM_VERSION) into $(NFPM_BIN)"
-	@echo "  build-deb      Build the .deb ($(PKG_VERSION)) into dist/ with nfpm"
+	@echo "  build-deb      Build the .deb ($(PKG_VERSION)-$(DEB_REVISION)) into dist/ with nfpm"
 	@echo "                 Release build: make build-deb PKG_VERSION=$(VERSION)"
 	@echo "  check-deb      lintian-check the .deb in dist/"
 	@echo "  test-package   Test of the .deb (run as root)"
@@ -63,8 +65,7 @@ lint:
 
 build-lpmd:
 	rm -rf $(LPMD_SRC)
-	git clone https://github.com/intel/intel-lpmd.git $(LPMD_SRC)
-	git -C $(LPMD_SRC) checkout "$(INTEL_LPMD_COMMIT)" || { echo "ERROR: Failed to checkout intel-lpmd commit $(INTEL_LPMD_COMMIT)" >&2; exit 1; }
+	git clone --depth 1 --branch "v$(INTEL_LPMD_VERSION)" https://github.com/intel/intel-lpmd.git $(LPMD_SRC)
 	ACTUAL_COMMIT=$$(git -C $(LPMD_SRC) rev-parse HEAD)
 	if [[ "$$ACTUAL_COMMIT" != "$(INTEL_LPMD_COMMIT)" ]]; then
 		echo "ERROR: intel-lpmd commit verification failed: expected $(INTEL_LPMD_COMMIT), got $$ACTUAL_COMMIT" >&2
@@ -111,13 +112,11 @@ build-deb: build-lpmd download-nfpm
 	SHLIBS=$$(cd build && dpkg-shlibdeps -O "$${LPMD_BINS[@]/#/-e}")
 	SHLIBS=$${SHLIBS#shlibs:Depends=}
 
-	# Determine LPMD version
-	LPMD_VERSION=$$(git -C $(LPMD_SRC) describe --tags --long --abbrev=8 | sed 's/^v//; s/-\([0-9]*\)-g/+git\1.g/')
 	sed "s/@LPMD_COMMIT@/$(INTEL_LPMD_COMMIT)/" packaging/copyright.in > build/copyright
 	sed '0,/^- semver: .*/s//- semver: $(PKG_VERSION)/' packaging/changelog.yaml > build/changelog.yaml
 
 	# Build the Debian package using nfpm
-	PKG_VERSION="$(PKG_VERSION)" LPMD_VERSION="$$LPMD_VERSION" SHLIBS="$$SHLIBS" \
+	PKG_VERSION="$(PKG_VERSION)" DEB_REVISION="$(DEB_REVISION)" LPMD_VERSION="$(INTEL_LPMD_VERSION)" SHLIBS="$$SHLIBS" \
 		$(NFPM_BIN) package --packager deb --config packaging/nfpm.yaml --target dist/
 
 check-deb:

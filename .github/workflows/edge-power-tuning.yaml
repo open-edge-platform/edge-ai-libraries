@@ -63,7 +63,7 @@ jobs:
         run: sudo make build-deps
 
       - name: Build package
-        run: make build-deb BUILD_NUMBER="$GITHUB_RUN_NUMBER"
+        run: make build-deb
 
       - name: Check package
         run: make check-deb
