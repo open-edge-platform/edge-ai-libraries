@@ -807,6 +807,14 @@ class HttpSecurityTests(ServerTestCase):
                    for d, _, files in os.walk(server.STATIC_DIR) for f in files}
         self.assertEqual(on_disk, {name for name, _ in server.STATIC_FILES.values()})
 
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_every_script_the_page_loads_is_valid_javascript(self):
+        for name, _ in server.STATIC_FILES.values():
+            if name.endswith(".js"):
+                result = subprocess.run(["node", "--check", os.path.join(server.STATIC_DIR, name)],
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, f"{name}: {result.stderr}")
+
     def test_help_text_lives_in_tooltips_and_action_change_clears_output(self):
         self.login()
         page = self.client.request("GET", "/")[2].decode()

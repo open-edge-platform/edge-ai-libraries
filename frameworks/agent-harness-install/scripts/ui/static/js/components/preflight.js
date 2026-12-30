@@ -104,7 +104,8 @@ const Preflight = (function () {
     render();
     await refreshDeployment();
   }
-etupCommand() {
+
+  async function copySetupCommand() {
     try {
       await navigator.clipboard.writeText(SETUP_COMMAND);
       $('sudo-copy').textContent = 'Copied';
@@ -116,8 +117,7 @@ etupCommand() {
 
   function init() {
     $('sudo-grant').textContent = SETUP_COMMAND;
-    $('sudo-copy').addEventListener('click', copySetupCommand
-    $('sudo-copy').addEventListener('click', copySudoGrant);
+    $('sudo-copy').addEventListener('click', copySetupCommand);
   }
 
   return { init, load, refreshDeployment, render };
