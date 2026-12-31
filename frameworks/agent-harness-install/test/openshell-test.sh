@@ -398,6 +398,40 @@ dcode_onboard_failure_output() {
      "$result" != *secret* && "$result" == *'[output truncated after 8192 characters]'* &&
      "${#result}" -lt 8500 ]]
 }
+# Stubs the sandbox for OpenClaw onboarding; the first $1 inference attempts fail like a gateway still holding its state lock.
+openclaw_onboard_with_failures() {
+  HARNESS_AGENT=openclaw
+  OPENSHELL_MODEL=test-model
+  openshell_load_profile() { :; }
+  openshell_assert_owned() { :; }
+  openshell_wait_phase() { :; }
+  openshell_wait_agent_config() { :; }
+  sleep() { :; }
+  : >"$TEST_ROOT/openclaw-infer-attempts"
+  OPENCLAW_FAILURES="$1"
+  openshell_agent_exec() {
+    [[ "$1" != /usr/bin/curl ]] || return 0
+    printf 'x\n' >>"$TEST_ROOT/openclaw-infer-attempts"
+    if (( $(wc -l <"$TEST_ROOT/openclaw-infer-attempts") <= OPENCLAW_FAILURES )); then
+      printf 'OpenClaw state is undergoing offline maintenance\n' >&2
+      return 1
+    fi
+    printf '{"ok":true,"outputs":[{"text":"hello"}]}\n'
+  }
+}
+openclaw_onboard_retries_startup_lock() {
+  openclaw_onboard_with_failures 2
+  local result
+  result="$(onboard_openshell_agent 2>&1)"
+  [[ "$result" == *'Sandboxed OpenClaw inference passed'* && "$(wc -l <"$TEST_ROOT/openclaw-infer-attempts")" == 3 ]]
+}
+openclaw_onboard_gives_up_after_retries() {
+  openclaw_onboard_with_failures 99
+  local result rc=0
+  result="$(onboard_openshell_agent 2>&1)" || rc=$?
+  [[ "$rc" != 0 && "$result" == *'offline maintenance'* && "$result" == *'Sandboxed OpenClaw inference failed'* &&
+     "$(wc -l <"$TEST_ROOT/openclaw-infer-attempts")" == 12 ]]
+}
 dcode_output_safety() {
   local result
   result="$(openshell_print_dcode_output 'proxy http://user:secret@proxy.example.test:8080')"
@@ -437,6 +471,7 @@ profile_creation_persists_workspace() {
   openshell_validate_shared_inference() { :; }
   uname() { printf 'Linux\n'; }
   docker() { :; }
+  openshell_preflight_agent_image() { :; }
   openshell_resource_exists() { return 1; }
   openshell_assert_owned() { :; }
   openshell() {
@@ -699,6 +734,72 @@ dcode_constraint_rejects_incomplete() {
   refute dcode_constraint_pinned "$dockerfile"
 }
 
+# Runs agent-preflight.mjs against a fake `docker` that replays a canned probe result.
+preflight_case() {
+  local agent="$1" probe="$2" allow="$3" expectation="$4" pattern="$5" bin out rc=0
+  bin="$TEST_ROOT/preflight-bin"
+  mkdir -p "$bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'cat >/dev/null' \
+    '[[ -z "${FAKE_DOCKER_FAIL:-}" ]] || { echo "docker: no such image" >&2; exit 125; }' \
+    'printf "%s" "$FAKE_PROBE"' >"$bin/docker"
+  chmod +x "$bin/docker"
+  rm -f "$TEST_ROOT/preflight.json"
+  out="$(PATH="$bin:$PATH" FAKE_PROBE="$probe" HARNESS_ALLOW_UNTESTED_AGENT="$allow" \
+    node "$SCRIPT_DIR/openshell/agent-preflight.mjs" --agent "$agent" --image fake --model m \
+    --endpoint http://e/v1 --record "$TEST_ROOT/preflight.json" 2>&1)" || rc=$?
+  [[ "$out" =~ $pattern ]] || { printf '%s\n' "$out" >&2; return 1; }
+  if [[ "$expectation" == pass ]]; then
+    [[ "$rc" == 0 && -f "$TEST_ROOT/preflight.json" ]]
+  else
+    [[ "$rc" != 0 && ! -e "$TEST_ROOT/preflight.json" ]]
+  fi
+}
+preflight_fake_docker_failure() {
+  FAKE_DOCKER_FAIL=1 preflight_case hermes '' '' fail 'could not run the probe'
+}
+hermes_runtime=/home/node/.hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3.14
+hermes_probe=$'user=node\nversion=Hermes Agent v0.23.0 (2026.9.24) stable\nglob_ok=/home/node/.hermes/tools/python-*/bin/python*\nconfig_dry_run=ok\nconfig_schema=52\n'"runtime=${hermes_runtime}"$'\n'
+dcode_runtime=/home/node/.local/share/uv/python/cpython-3.14.11-linux-x86_64-gnu/bin/python3.14
+dcode_probe=$'user=node\nversion=dcode 0.1.86\nglob_ok=/home/node/.local/bin/dcode\nglob_ok=/home/node/.local/share/uv/python/cpython-*/bin/python*\nlanggraph_api=0.19.0\n'"runtime=${dcode_runtime}"$'\n'
+nl=$'\n'
+preflight_compat_matches_installer() {
+  local v
+  v="$(node -p 'require(process.argv[1]).openclaw.versions[0]' "$SCRIPT_DIR/openshell/agent-compat.json")"
+  grep -Fq "OPENCLAW_VERSION:-$v}" "$SCRIPT_DIR/scripts/lib/agents.sh"
+  v="$(node -p 'require(process.argv[1])["deepagents-code"].versions[0]' "$SCRIPT_DIR/openshell/agent-compat.json")"
+  grep -Fxq "DCODE_PINNED_VERSION=\"$v\"" "$SCRIPT_DIR/scripts/lib/agents.sh"
+  v="$(node -p 'require(process.argv[1]).hermes.versions[0]' "$SCRIPT_DIR/openshell/agent-compat.json")"
+  grep -Fq "tagged v$v" "$SCRIPT_DIR/scripts/lib/agents.sh"
+  # Every runtime path the preflight requires must also be allowed by the provider policy.
+  node -e '
+    const t = require(process.argv[1]);
+    for (const e of Object.values(t)) for (const g of [...e.runtime_globs, ...e.interpreter_globs]) console.log(g);
+  ' "$SCRIPT_DIR/openshell/agent-compat.json" | while IFS= read -r glob; do
+    grep -Fq "\"$glob\"" "$SCRIPT_DIR/scripts/lib/openshell.sh"
+  done
+}
+byo_build_uses_user_image() {
+  local log="$TEST_ROOT/byo-docker-args"
+  docker() { printf '%s\n' "$@" >"$log"; }
+  HARNESS_OPENSHELL_AGENT_IMAGE=registry.example.test/team/hermes:1.1.2 openshell_build_agent_image hermes agent-harness-hermes-openshell:local
+  grep -Fxq 'AGENT_IMAGE=registry.example.test/team/hermes:1.1.2' "$log"
+  grep -Fxq "$SCRIPT_DIR/openshell/Dockerfile.byo" "$log"
+  refute grep -Fq HARNESS_AGENT= "$log"
+  HARNESS_OPENSHELL_AGENT_IMAGE='bad image;rm'
+  expect_failure 'Invalid HARNESS_OPENSHELL_AGENT_IMAGE' openshell_build_agent_image hermes x
+}
+agent_version_build_args() {
+  local log="$TEST_ROOT/version-docker-args"
+  docker() { printf '%s\n' "$@" >"$log"; }
+  unset OPENCLAW_VERSION DEEPAGENTS_CODE_VERSION HARNESS_OPENSHELL_AGENT_IMAGE
+  OPENCLAW_VERSION=2026.10.1 openshell_build_agent_image openclaw x
+  grep -Fxq 'OPENCLAW_VERSION=2026.10.1' "$log"
+  DEEPAGENTS_CODE_VERSION=0.2.0 openshell_build_agent_image deepagents-code x
+  grep -Fxq 'DEEPAGENTS_CODE_VERSION=0.2.0' "$log"
+  openshell_build_agent_image openclaw x
+  refute grep -Fq OPENCLAW_VERSION= "$log"
+}
+
 printf 'TAP version 13\n'
 run_case 'OpenClaw startup exports private SQLite temp before Node and initializes FTS5' startup_fresh
 run_case 'OpenClaw startup replaces an inherited SQLite temp path' startup_inherited_temp
@@ -715,6 +816,8 @@ run_case 'OpenClaw supports OpenShell' runtime_supported openshell openclaw
 run_case 'Deep Agents Code supports OpenShell' runtime_supported openshell deepagents-code
 run_case 'Deep Agents Code connect supplies placeholder key without storing it' dcode_connect_args
 run_case 'Deep Agents Code inference failure retains diagnostic output and exit status' dcode_onboard_failure_output
+run_case 'OpenClaw onboarding retries inference while the gateway holds its startup lock' openclaw_onboard_retries_startup_lock
+run_case 'OpenClaw onboarding fails with the last diagnostic after the retries are exhausted' openclaw_onboard_gives_up_after_retries
 run_case 'Deep Agents Code diagnostics redact proxy credentials and cap output' dcode_output_safety
 run_case 'Hermes supports OpenShell' runtime_supported openshell hermes
 run_case 'unsupported agent rejected' expect_failure 'supports openclaw, deepagents-code and hermes only' runtime_supported openshell invalid-agent
@@ -784,6 +887,37 @@ run_case 'Dcode provider policy allows its pinned Python and avoids nested inter
   grep -Fq "HARNESS_DCODE_API_KEY=not-needed DEEPAGENTS_CODE_NO_UPDATE_CHECK=1" "$1/scripts/lib/openshell.sh"
   grep -Fq "/home/node/.local/bin/dcode --no-interpreter" "$1/scripts/lib/openshell.sh"
   ! grep -Fq "agent_env+=(--env \"HARNESS_DCODE_API_KEY=not-needed\")" "$1/scripts/lib/openshell.sh"
+' _ "$SCRIPT_DIR"
+run_case 'preflight accepts a tested Hermes and records the verdict' preflight_case hermes "$hermes_probe" '' pass 'ok .*version 0.23.0 is tested'
+run_case 'preflight rejects an untested Hermes version' preflight_case hermes "${hermes_probe/0.23.0/1.1.2}" '' fail 'not in the tested set.*HARNESS_ALLOW_UNTESTED_AGENT'
+run_case 'preflight accepts an untested Hermes version when explicitly allowed' preflight_case hermes "${hermes_probe/0.23.0/1.1.2}" 1 pass 'warn .*version 1.1.2'
+run_case 'preflight rejects an untested Hermes config schema' preflight_case hermes "${hermes_probe/schema=52/schema=99}" '' fail 'config schema 99 is not in the tested set'
+run_case 'preflight rejects a failed Hermes model configuration step even when untested agents are allowed' \
+  preflight_case hermes "${hermes_probe/dry_run=ok/dry_run=failed${nl}detail=no hermes_yaml}" 1 fail 'model configuration step failed.*no hermes_yaml'
+run_case 'preflight rejects an image without the agent CLI' preflight_case hermes $'user=node\nmissing=/home/node/.local/bin/hermes\n' '' fail 'missing in the image: /home/node/.local/bin/hermes'
+run_case 'preflight rejects an image that is not the node user' preflight_case openclaw $'user=root\nversion=OpenClaw 2026.9.5 (abc)\nglob_ok=/usr/local/bin/node\n' '' fail "not 'node'"
+run_case 'preflight rejects a missing sandbox-policy runtime path' preflight_case hermes "${hermes_probe/glob_ok/glob_missing}" 1 fail 'no file matches'
+run_case 'preflight reads the Deep Agents Code version from the last token' \
+  preflight_case deepagents-code "$dcode_probe" '' pass 'version 0.1.86 is tested'
+run_case 'preflight rejects a Hermes interpreter outside the sandbox policy' \
+  preflight_case hermes "${hermes_probe/$hermes_runtime//usr/bin/python3.11}" 1 fail 'runs on /usr/bin/python3.11, which the sandbox policy does not cover'
+run_case 'preflight warns but passes when the interpreter cannot be resolved' \
+  preflight_case hermes "${hermes_probe/$hermes_runtime//usr/bin/dash}" '' pass 'warn .*which interpreter'
+run_case 'preflight rejects a Deep Agents Code LangGraph API the sandbox cannot run even when untested agents are allowed' \
+  preflight_case deepagents-code "${dcode_probe/langgraph_api=0.19.0/langgraph_api=0.20.7}" 1 fail 'langgraph-api 0.20.7 does not work.*UV_CONSTRAINT'
+run_case 'preflight treats an unreadable LangGraph API version as untested' \
+  preflight_case deepagents-code "${dcode_probe/langgraph_api=0.19.0${nl}/}" '' fail 'could not read the langgraph-api version'
+run_case 'preflight treats an older LangGraph API as untested, not as a sandbox failure' \
+  preflight_case deepagents-code "${dcode_probe/langgraph_api=0.19.0/langgraph_api=0.18.5}" '' fail 'langgraph-api 0.18.5 is older.*HARNESS_ALLOW_UNTESTED_AGENT'
+run_case 'preflight names the fix when Deep Agents Code runs on a system Python' \
+  preflight_case deepagents-code "${dcode_probe/$dcode_runtime//usr/bin/python3.12}" 1 fail 'UV_PYTHON_PREFERENCE=only-managed'
+run_case 'preflight reports an image the probe cannot run in' preflight_fake_docker_failure
+run_case 'preflight table matches the installer pins and the provider policy' preflight_compat_matches_installer
+run_case 'bring-your-own agent image builds on the user image and rejects unsafe references' byo_build_uses_user_image
+run_case 'OpenClaw and Deep Agents Code version overrides reach the sandbox build' agent_version_build_args
+run_case 'Docker build context ships the bring-your-own Dockerfile' bash -c '
+  grep -Fxq "!openshell/Dockerfile.byo" "$1/.dockerignore"
+  grep -Fq "FROM \${AGENT_IMAGE}" "$1/openshell/Dockerfile.byo"
 ' _ "$SCRIPT_DIR"
 run_case 'installer documents runtime' bash -c 'bash "$1/install.sh" --help | grep -q -- --runtime' _ "$SCRIPT_DIR"
 run_case 'uninstaller documents runtime' bash -c 'bash "$1/uninstall.sh" --help | grep -q -- --runtime' _ "$SCRIPT_DIR"

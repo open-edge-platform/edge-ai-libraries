@@ -543,6 +543,53 @@ JS
   fi
 }
 
+openshell_build_agent_image() {
+  local agent="$1" image="$2" byo="${HARNESS_OPENSHELL_AGENT_IMAGE:-}"
+  if [[ -n "$byo" ]]; then
+    # Bring-your-own agent: keep the user's agent and add only the sandbox startup files.
+    [[ "$byo" =~ ^[A-Za-z0-9][A-Za-z0-9._:/@-]*$ ]] || error "Invalid HARNESS_OPENSHELL_AGENT_IMAGE."
+    info "Using ${byo} as the ${agent} sandbox agent instead of installing one."
+    docker build --build-arg "AGENT_IMAGE=$byo" \
+      --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg http_proxy --build-arg https_proxy \
+      -f "${SCRIPT_DIR}/openshell/Dockerfile.byo" -t "$image" "$SCRIPT_DIR"
+    return
+  fi
+  # The image reuses agents.sh's installers, so a Hermes pin override must
+  # reach the build; validated here so a bad pair fails before the build.
+  local -a pin_args=()
+  if [[ "$agent" == hermes && -n "${HERMES_PIN_OVERRIDE:-}" ]]; then
+    validate_hermes_pin
+    pin_args=(--build-arg "HERMES_PINNED_COMMIT=$HERMES_PINNED_COMMIT" --build-arg "HERMES_PINNED_SHA256=$HERMES_PINNED_SHA256")
+  fi
+  [[ "$agent" != openclaw || -z "${OPENCLAW_VERSION:-}" ]] || pin_args+=(--build-arg "OPENCLAW_VERSION=$OPENCLAW_VERSION")
+  [[ "$agent" != deepagents-code || -z "${DEEPAGENTS_CODE_VERSION:-}" ]] \
+    || pin_args+=(--build-arg "DEEPAGENTS_CODE_VERSION=$DEEPAGENTS_CODE_VERSION")
+  if [[ "$agent" == hermes ]]; then
+    # The default sandbox policy denies registry egress, so its telemetry plugin is installed into the image.
+    local otel_ref="${HARNESS_HERMES_OTEL_REF:-}"
+    if declare -F metrics_check_plugin_source >/dev/null; then
+      HARNESS_HERMES_OTEL_PLUGIN="${HARNESS_HERMES_OTEL_PLUGIN:-hermes_otel}" metrics_check_plugin_source
+      otel_ref="$(metrics_hermes_otel_ref)"
+    fi
+    pin_args+=(--build-arg "HERMES_OTEL_PLUGIN=${HARNESS_HERMES_OTEL_PLUGIN:-hermes_otel}"
+      --build-arg "HERMES_OTEL_REF=${otel_ref}")
+  fi
+  docker build --build-arg "HARNESS_AGENT=$agent" "${pin_args[@]}" \
+    --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg http_proxy --build-arg https_proxy \
+    -f "${SCRIPT_DIR}/openshell/Dockerfile" -t "$image" "$SCRIPT_DIR"
+}
+
+# Runs the agent in a throwaway no-network container and checks its version, config
+# step and runtime paths against openshell/agent-compat.json.
+openshell_preflight_agent_image() {
+  local agent="$1" image="$2" model="$3" dir="$4" source=built
+  [[ -z "${HARNESS_OPENSHELL_AGENT_IMAGE:-}" ]] || source=byo
+  info "Checking that ${agent} can run in the OpenShell sandbox..."
+  node "${SCRIPT_DIR}/openshell/agent-preflight.mjs" --agent "$agent" --image "$image" --model "$model" \
+    --endpoint "http://host.openshell.internal:${HARNESS_IR_PORT}/v1" --source "$source" \
+    --record "$dir/preflight.json"
+}
+
 install_openshell_agent() {
   # Serialize one agent's provisioning without blocking installation of the other agent.
   with_state_lock "openshell-$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" _install_openshell_agent
@@ -589,27 +636,11 @@ _install_openshell_agent() {
   fi
   openshell status -g "$gateway" || error "OpenShell gateway is not available."
   image="agent-harness-${agent}-openshell:local"
-  # The image reuses agents.sh's installers, so a Hermes pin override must
-  # reach the build; validated here so a bad pair fails before the build.
-  local -a pin_args=()
-  if [[ "$agent" == hermes && -n "${HERMES_PIN_OVERRIDE:-}" ]]; then
-    validate_hermes_pin
-    pin_args=(--build-arg "HERMES_PINNED_COMMIT=$HERMES_PINNED_COMMIT" --build-arg "HERMES_PINNED_SHA256=$HERMES_PINNED_SHA256")
-  fi
-  if [[ "$agent" == hermes ]]; then
-    # The default sandbox policy denies registry egress, so its telemetry plugin is installed into the image.
-    local otel_ref="${HARNESS_HERMES_OTEL_REF:-}"
-    if declare -F metrics_check_plugin_source >/dev/null; then
-      HARNESS_HERMES_OTEL_PLUGIN="${HARNESS_HERMES_OTEL_PLUGIN:-hermes_otel}" metrics_check_plugin_source
-      otel_ref="$(metrics_hermes_otel_ref)"
-    fi
-    pin_args+=(--build-arg "HERMES_OTEL_PLUGIN=${HARNESS_HERMES_OTEL_PLUGIN:-hermes_otel}"
-      --build-arg "HERMES_OTEL_REF=${otel_ref}")
-  fi
-  docker build --build-arg "HARNESS_AGENT=$agent" "${pin_args[@]}" \
-    --build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg http_proxy --build-arg https_proxy \
-    -f "${SCRIPT_DIR}/openshell/Dockerfile" -t "$image" "$SCRIPT_DIR" \
+  openshell_build_agent_image "$agent" "$image" \
     || error "Could not build the ${agent} sandbox image. Ownership record retained at ${dir}."
+  # Prove the agent can run here before the gateway gets a provider or sandbox.
+  openshell_preflight_agent_image "$agent" "$image" "$model" "$dir" \
+    || error "The ${agent} image failed the sandbox compatibility check; no provider or sandbox was created. Ownership record retained at ${dir}."
   local provider policy
   local -a agent_env
   agent_env=(--env "HARNESS_AGENT=$agent" --env "HARNESS_SANDBOX_MODEL=$model"
@@ -799,10 +830,23 @@ onboard_openshell_agent() {
     || error "Sandbox cannot reach the shared Inference Router."
   ok "Sandbox inference connectivity verified (not a tool-use acceptance test)."
   if [[ "$(canonical_agent_name "${HARNESS_AGENT:-openclaw}")" == openclaw ]]; then
-    local response
-    response="$(openshell_agent_exec /home/node/.local/bin/openclaw infer model run \
-      --prompt "Say hello." --model "ovms/${OPENSHELL_MODEL}" --thinking off --json)" \
-      || error "Sandboxed OpenClaw inference failed."
+    local response="" err attempt max_attempts=12
+    err="$(mktemp)"
+    # A freshly started gateway holds OpenClaw's state lock during startup maintenance, so retry before failing.
+    for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+      if response="$(openshell_agent_exec /home/node/.local/bin/openclaw infer model run \
+        --prompt "Say hello." --model "ovms/${OPENSHELL_MODEL}" --thinking off --json 2>"$err")"; then
+        break
+      fi
+      response=""
+      ((attempt == max_attempts)) || { info "OpenClaw is not ready yet (attempt ${attempt}/${max_attempts}); retrying."; sleep "${HARNESS_OPENSHELL_EXEC_RETRY_DELAY:-5}"; }
+    done
+    if [[ -z "$response" ]]; then
+      cat "$err" >&2
+      rm -f "$err"
+      error "Sandboxed OpenClaw inference failed."
+    fi
+    rm -f "$err"
     node -e '
       const fs = require("node:fs");
       const d = JSON.parse(fs.readFileSync(0, "utf8"));

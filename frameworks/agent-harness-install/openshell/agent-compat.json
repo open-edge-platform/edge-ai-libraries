@@ -1,0 +1,28 @@
+{
+  "hermes": {
+    "versions": ["0.23.0"],
+    "version_token": "first",
+    "config_schemas": [52],
+    "runtime_globs": ["/home/node/.hermes/tools/python-*/bin/python*"],
+    "interpreter_globs": ["/home/node/.hermes/tools/python-*/bin/python*"],
+    "interpreter_hint": "install Hermes as /home/node/.hermes with its own tools Python"
+  },
+  "openclaw": {
+    "versions": ["2026.9.5"],
+    "version_token": "first",
+    "runtime_globs": ["/usr/local/bin/node"],
+    "interpreter_globs": ["/usr/local/bin/node"],
+    "interpreter_hint": "install Node.js at /usr/local/bin/node in the image"
+  },
+  "deepagents-code": {
+    "versions": ["0.1.86"],
+    "version_token": "last",
+    "langgraph_api_series": ["0.19"],
+    "runtime_globs": [
+      "/home/node/.local/bin/dcode",
+      "/home/node/.local/share/uv/python/cpython-*/bin/python*"
+    ],
+    "interpreter_globs": ["/home/node/.local/share/uv/python/cpython-*/bin/python*"],
+    "interpreter_hint": "install Deep Agents Code with UV_PYTHON_PREFERENCE=only-managed so uv uses its own Python"
+  }
+}
