@@ -1,0 +1,17 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+# Adds the installer's sandbox startup files to a user-supplied agent image
+# (HARNESS_OPENSHELL_AGENT_IMAGE) instead of installing the agent. The image must run as or
+# provide the 'node' user, have node and bash, and install the agent CLI under /home/node/.local/bin.
+ARG AGENT_IMAGE=scratch
+FROM ${AGENT_IMAGE}
+USER root
+RUN getent passwd node >/dev/null || { echo "The agent image must provide the 'node' user." >&2; exit 1; }
+RUN install -d -o node -g "$(id -g node)" /sandbox /opt/harness /opt/harness/lib
+COPY scripts/lib/colors.sh scripts/lib/verify.sh scripts/lib/state.sh scripts/lib/sudo.sh scripts/lib/shim.sh scripts/lib/nodejs.sh scripts/lib/agents.sh /opt/harness/lib/
+COPY openshell/agent-start.sh /usr/local/bin/harness-agent-start
+COPY openshell/model-config.mjs /opt/harness/model-config.mjs
+COPY openshell/observability-config.mjs /opt/harness/observability-config.mjs
+RUN chmod 755 /usr/local/bin/harness-agent-start
+USER node
+WORKDIR /sandbox

@@ -307,6 +307,78 @@ To prepare or explicitly reconfigure shared inference separately:
 Separate inference provisioning is optional, not a prerequisite for a fresh
 managed sandbox install.
 
+### Choose the Agent Version or Bring Your Own Agent Image
+
+The sandbox runs the agent that is in its image. It does not use the copy that
+is installed on the host. By default, the image has the version that this
+installer pins. Two settings change this. The installer checks both settings
+before it creates the sandbox.
+
+```bash
+# Use another version of OpenClaw or Deep Agents Code in the built image.
+OPENCLAW_VERSION=<version> ./install.sh --runtime openshell --harness openclaw --non-interactive
+DEEPAGENTS_CODE_VERSION=<version> ./install.sh --runtime openshell --harness deepagents-code --non-interactive
+
+# Run your own agent image (Hermes, OpenClaw or Deep Agents Code) in the sandbox.
+HARNESS_OPENSHELL_AGENT_IMAGE=<registry/image:tag> \
+  ./install.sh --runtime openshell --harness hermes --non-interactive
+```
+
+The installer adds only its sandbox startup files to a bring-your-own image. It
+does not install an agent in the image. The image must have these items:
+
+- A `node` user, `bash`, and Node.js at `/usr/local/bin/node`.
+- The agent command in `/home/node/.local/bin`: `hermes`, `openclaw`, or `dcode`.
+- For Hermes, the Hermes installation in `/home/node/.hermes`.
+
+The sandbox has no internet access when it runs. Put everything that the agent
+needs in the image.
+
+Before it creates a provider or a sandbox, the installer runs the agent one time
+in a temporary container. The container has no network. The installer checks
+these items:
+
+- The agent command, `/usr/local/bin/node`, and the startup files exist. The
+  image runs as `node`.
+- The agent command prints its version and exits without an error.
+- The paths that the sandbox policy allows for the agent runtime exist.
+- The interpreter that the agent command runs on is one of these paths. If the
+  installer cannot find the interpreter behind a shell wrapper, it shows a
+  warning only.
+- For Hermes, the model configuration step of the installer succeeds with that
+  Hermes build, and the configuration schema is known.
+- For Deep Agents Code, the `langgraph-api` that the `dcode` command uses is in
+  the tested `0.19` series. A release older than `0.19` counts as untested.
+- The agent version and the configuration schema are in
+  [agent-compat.json](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/openshell/agent-compat.json).
+  This file lists the versions that are tested with this installer.
+
+OpenShell 0.1.5 blocks the internal connection of `langgraph-api` releases later
+than `0.19`. Deep Agents Code then fails at its first chat. To prevent this,
+install Deep Agents Code with these settings:
+
+- `UV_CONSTRAINT`: a file that contains `langgraph-api==0.19.*`.
+- `UV_PYTHON_PREFERENCE=only-managed`: uv installs its own Python in the image.
+
+The installer stops in these cases:
+
+- A file is missing, or the image does not run as `node`.
+- The model configuration step fails.
+- The interpreter is outside the sandbox policy.
+- The `langgraph-api` release is later than `0.19`.
+
+The installer also stops when the agent version or the configuration schema is
+untested. To continue, set `HARNESS_ALLOW_UNTESTED_AGENT=1`. The installer then
+shows a warning. This setting does not change the other cases.
+
+The installer writes the result to `preflight.json` in the profile directory of
+the sandbox. When a check fails, the installer removes the earlier record.
+
+After the sandbox starts, the installer sends one test request to the agent. The
+OpenClaw gateway can hold its state lock for a few seconds when it starts for the
+first time. For OpenClaw, the installer repeats the request up to 12 times, 5
+seconds apart, before it stops.
+
 ### Inspect and Connect
 
 ```bash

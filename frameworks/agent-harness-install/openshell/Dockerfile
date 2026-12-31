@@ -5,6 +5,9 @@ ARG HARNESS_AGENT
 # Hermes pin override (both or neither); empty keeps the pin built into agents.sh.
 ARG HERMES_PINNED_COMMIT=
 ARG HERMES_PINNED_SHA256=
+# OpenClaw / Deep Agents Code version overrides (OPENCLAW_VERSION, DEEPAGENTS_CODE_VERSION); empty keeps the agents.sh pin.
+ARG OPENCLAW_VERSION=
+ARG DEEPAGENTS_CODE_VERSION=
 # Hermes telemetry plugin source (HARNESS_HERMES_OTEL_PLUGIN / HARNESS_HERMES_OTEL_REF in scripts/lib/metrics.sh).
 ARG HERMES_OTEL_PLUGIN=hermes_otel
 ARG HERMES_OTEL_REF=

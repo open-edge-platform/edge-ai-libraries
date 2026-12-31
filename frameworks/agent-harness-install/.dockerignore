@@ -6,6 +6,7 @@
 !scripts/lib/*.sh
 !openshell/
 !openshell/Dockerfile
+!openshell/Dockerfile.byo
 !openshell/agent-start.sh
 !openshell/model-config.mjs
 !openshell/observability-config.mjs

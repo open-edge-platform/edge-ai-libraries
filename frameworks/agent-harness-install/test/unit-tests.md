@@ -31,7 +31,7 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 bash test/installer-runtime-test.sh | tee installer-runtime.tap
 ```
 
-The outer suite currently reports 80 cases. Three are wrapper cases that run
+The outer suite currently reports 109 cases. Three are wrapper cases that run
 the managed-inference, lifecycle and model-default suites below. Their case
 counts must not be added to the outer count as independent top-level results.
 
@@ -40,7 +40,7 @@ counts must not be added to the outer count as independent top-level results.
 | Scope | Command | Current cases |
 |---|---|---|
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 80, including three nested-suite wrappers |
+| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 109, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
@@ -65,8 +65,8 @@ Both relevant PRs and relevant pushes to `main` run the same offline coverage in
 the [quality-gates workflow](../../../.github/workflows/agent-harness-openshell.yml).
 CI separates the suites into named steps and TAP artifacts rather than invoking
 the nested wrappers: `HARNESS_TEST_SKIP_NESTED=1 bash test/openshell-test.sh`
-runs the 77 direct cases; the other five suites run once in their own steps.
-The all-in-one local command still runs 80 outer registrations as documented
+runs the 106 direct cases; the other five suites run once in their own steps.
+The all-in-one local command still runs 109 outer registrations as documented
 above. CI additionally runs the reporting-helper tests described below.
 CI triggers, syntax checks and prepared-runner instructions are described in
 the [test README](README.md).
@@ -192,6 +192,26 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | Deep Agents sandbox pins the validated LangGraph API dependency | Build-input wiring | Check that the sandbox-only installer constraint is present; this is not an image build. |
 | Deep Agents sandbox pin check rejects incomplete configuration | Negative build-input checks | Reject missing agent guard or dependency version even when the constraint export is present. |
 | Dcode provider policy allows its pinned Python and avoids nested interpreter | Dcode runtime wiring | Check provider-policy and connection-command text for pinned Python, transient key/update flags and `--no-interpreter`; this is not a live network check. |
+| `preflight_case hermes` (tested) | Agent compatibility check | A tested Hermes version and configuration schema pass, and the installer records the result. The cases below replay a canned probe through a fake `docker`. They do not run an image. |
+| `preflight_case hermes` (untested version / schema) | Untested agent | Reject a version or config schema outside `agent-compat.json`, naming `HARNESS_ALLOW_UNTESTED_AGENT`. |
+| `preflight_case hermes` (allowed) | Explicit opt-in | Accept an untested version with a warning when `HARNESS_ALLOW_UNTESTED_AGENT=1`. |
+| `preflight_case hermes` (model configuration failure) | Hard failure | Reject a failed Hermes model-configuration step even when untested agents are allowed. |
+| `preflight_case` (missing CLI / wrong user / missing runtime path) | Image contract | Reject an image without the agent CLI, not running as `node`, or lacking a runtime path the sandbox policy must cover. |
+| `preflight_case hermes` (empty config schema) | Unreadable schema | Reject an empty `config_schema` value, even with `HARNESS_ALLOW_UNTESTED_AGENT=1`. |
+| `preflight_case hermes` (missing `/usr/local/bin/node`) | Node.js path | Reject an image without Node.js at the path that onboarding and the sandbox policy use. |
+| Agent probe checks Node.js path, version exit status and the dcode interpreter | Probe wiring | Check the probe text for the Node.js path, the version exit status and the dcode interpreter. This case does not run the probe. |
+| Bring-your-own Dockerfile uses the node account primary group | Build-input wiring | Check that `Dockerfile.byo` uses the primary group of `node` and not a group named `node`. |
+| `preflight_case deepagents-code` | Version parsing | Read the Deep Agents Code version from the last token of the version line. |
+| `preflight_case hermes` (interpreter outside policy / unresolved) | Interpreter coverage | Reject an agent whose interpreter is outside the sandbox policy. Warn, but do not fail, when the interpreter behind a shell wrapper cannot be found. |
+| `preflight_case deepagents-code` (LangGraph API) | Unsupported dependency | Reject a `langgraph-api` outside the tested series, even with `HARNESS_ALLOW_UNTESTED_AGENT=1`, and name `UV_CONSTRAINT`. Treat an unreadable version as untested. |
+| `preflight_case deepagents-code` (older LangGraph API / system Python) | Untested series and fix hint | Treat a `langgraph-api` older than the tested series as untested. The opt-in setting overrides this. Name `UV_PYTHON_PREFERENCE=only-managed` when dcode runs on a system Python. |
+| `openclaw_onboard_retries_startup_lock` | OpenClaw startup lock | Retry the sandbox inference check while the gateway holds its state lock and pass once it is released. |
+| `openclaw_onboard_gives_up_after_retries` | OpenClaw persistent failure | Stop after 12 attempts and report the last diagnostic with the inference failure. |
+| `preflight_fake_docker_failure` | Unrunnable image | Report an image the probe cannot start in. |
+| `preflight_compat_matches_installer` | Table drift | Keep `agent-compat.json` versions equal to the `agents.sh` pins and its runtime paths inside the provider policy. |
+| `byo_build_uses_user_image` | Bring-your-own image | Build `Dockerfile.byo` on `HARNESS_OPENSHELL_AGENT_IMAGE` without an agent install. Reject unsafe image references. |
+| `agent_version_build_args` | Version overrides | Forward `OPENCLAW_VERSION` and `DEEPAGENTS_CODE_VERSION` to the build only when set. |
+| Docker build context ships the bring-your-own Dockerfile | Build-input wiring | Check the `.dockerignore` entry and the `FROM ${AGENT_IMAGE}` line. This case does not build an image. |
 | installer documents runtime | Installer help | Keep the runtime option in CLI help. |
 | uninstaller documents runtime | Uninstaller help | Keep the runtime option in CLI help. |
 | invalid runtime CLI fails before setup | Real CLI entrypoint | Reject an invalid runtime without starting setup. |
