@@ -150,6 +150,40 @@ Options: `--non-interactive`, `--skip-gpu-check`, `--harness <name>`,
 `--model-precision <int4|int8|fp16|fp32>`, `--model-device <device>`; run
 `./install.sh --help` for the full list of options and environment variables.
 
+### Provision Inference Without an Agent
+
+Use the `inference` command to start OVMS and the Inference Router without an
+agent. Other tools can then call the Router. Add an agent later if you need one.
+
+1. Run the command with a model name.
+
+   ```bash
+   ./install.sh inference --model <org/name>
+   ```
+
+   The installer starts OVMS and the Router. It prints the LLM endpoint and the
+   served model name. The last line is:
+
+   ```text
+   Shared inference provisioned; no agent was installed.
+   ```
+
+2. List the served models.
+
+   ```bash
+   curl http://127.0.0.1:8010/v1/models
+   ```
+
+   The response lists the served model name.
+
+The `--harness` option is not needed for this command. Without the `inference`
+command, `./install.sh --model <org/name>` installs OpenClaw by default.
+
+To add an agent later, run `./install.sh --harness <agent> --model <org/name>`
+with the same model. The installer keeps the running containers when their
+configuration does not change. For the OpenShell runtime, see
+[Agent Sandboxing](agentic-ai-security/agent-sandboxing.md).
+
 ### Reinstalling
 
 Running `./install.sh` again skips work that is already done:
