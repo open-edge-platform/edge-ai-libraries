@@ -327,7 +327,7 @@ HARNESS_OPENSHELL_AGENT_IMAGE=<registry/image:tag> \
 The installer adds only its sandbox startup files to a bring-your-own image. It
 does not install an agent in the image. The image must have these items:
 
-- A `node` user, `bash`, and Node.js.
+- A `node` user, `bash`, and Node.js at `/usr/local/bin/node`.
 - The agent command in `/home/node/.local/bin`: `hermes`, `openclaw`, or `dcode`.
 - For Hermes, the Hermes installation in `/home/node/.hermes`.
 
@@ -338,15 +338,17 @@ Before it creates a provider or a sandbox, the installer runs the agent one time
 in a temporary container. The container has no network. The installer checks
 these items:
 
-- The agent command, `node`, and the startup files exist. The image runs as `node`.
+- The agent command, `/usr/local/bin/node`, and the startup files exist. The
+  image runs as `node`.
+- The agent command prints its version and exits without an error.
 - The paths that the sandbox policy allows for the agent runtime exist.
 - The interpreter that the agent command runs on is one of these paths. If the
   installer cannot find the interpreter behind a shell wrapper, it shows a
   warning only.
 - For Hermes, the model configuration step of the installer succeeds with that
   Hermes build, and the configuration schema is known.
-- For Deep Agents Code, the installed `langgraph-api` is in the tested `0.19`
-  series. A `langgraph-api` that is older than `0.19` counts as untested.
+- For Deep Agents Code, the `langgraph-api` that the `dcode` command uses is in
+  the tested `0.19` series. A release older than `0.19` counts as untested.
 - The agent version and the configuration schema are in
   [agent-compat.json](https://github.com/open-edge-platform/edge-ai-libraries/blob/main/frameworks/agent-harness-install/openshell/agent-compat.json).
   This file lists the versions that are tested with this installer.

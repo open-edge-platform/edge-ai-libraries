@@ -31,7 +31,7 @@ bash test/openshell-test.sh | tee openshell-offline.tap
 bash test/installer-runtime-test.sh | tee installer-runtime.tap
 ```
 
-The outer suite currently reports 105 cases. Three are wrapper cases that run
+The outer suite currently reports 109 cases. Three are wrapper cases that run
 the managed-inference, lifecycle and model-default suites below. Their case
 counts must not be added to the outer count as independent top-level results.
 
@@ -40,7 +40,7 @@ counts must not be added to the outer count as independent top-level results.
 | Scope | Command | Current cases |
 |---|---|---|
 | Installer bootstrap, profiles, failure guards, configuration publication and environment isolation | `bash test/installer-runtime-test.sh` | 38; see [runtime behavior coverage](README.md#installer-runtime-regression) |
-| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 105, including three nested-suite wrappers |
+| Startup, runtime, profiles, boundaries, removal and nested suites | `bash test/openshell-test.sh` | 109, including three nested-suite wrappers |
 | Model selection and managed inference | `bash test/managed-inference-test.sh` | 33 |
 | Model lifecycle, cleanup and CLI locking | `bash test/model-lifecycle-test.sh` | 40 |
 | Telemetry (`observability enable\|disable\|show`) | `bash test/metrics-test.sh` | 63 |
@@ -65,8 +65,8 @@ Both relevant PRs and relevant pushes to `main` run the same offline coverage in
 the [quality-gates workflow](../../../.github/workflows/agent-harness-openshell.yml).
 CI separates the suites into named steps and TAP artifacts rather than invoking
 the nested wrappers: `HARNESS_TEST_SKIP_NESTED=1 bash test/openshell-test.sh`
-runs the 102 direct cases; the other five suites run once in their own steps.
-The all-in-one local command still runs 105 outer registrations as documented
+runs the 106 direct cases; the other five suites run once in their own steps.
+The all-in-one local command still runs 109 outer registrations as documented
 above. CI additionally runs the reporting-helper tests described below.
 CI triggers, syntax checks and prepared-runner instructions are described in
 the [test README](README.md).
@@ -197,6 +197,10 @@ expected outcomes are visible. These references are not CLI filter arguments.
 | `preflight_case hermes` (allowed) | Explicit opt-in | Accept an untested version with a warning when `HARNESS_ALLOW_UNTESTED_AGENT=1`. |
 | `preflight_case hermes` (model configuration failure) | Hard failure | Reject a failed Hermes model-configuration step even when untested agents are allowed. |
 | `preflight_case` (missing CLI / wrong user / missing runtime path) | Image contract | Reject an image without the agent CLI, not running as `node`, or lacking a runtime path the sandbox policy must cover. |
+| `preflight_case hermes` (empty config schema) | Unreadable schema | Reject an empty `config_schema` value, even with `HARNESS_ALLOW_UNTESTED_AGENT=1`. |
+| `preflight_case hermes` (missing `/usr/local/bin/node`) | Node.js path | Reject an image without Node.js at the path that onboarding and the sandbox policy use. |
+| Agent probe checks Node.js path, version exit status and the dcode interpreter | Probe wiring | Check the probe text for the Node.js path, the version exit status and the dcode interpreter. This case does not run the probe. |
+| Bring-your-own Dockerfile uses the node account primary group | Build-input wiring | Check that `Dockerfile.byo` uses the primary group of `node` and not a group named `node`. |
 | `preflight_case deepagents-code` | Version parsing | Read the Deep Agents Code version from the last token of the version line. |
 | `preflight_case hermes` (interpreter outside policy / unresolved) | Interpreter coverage | Reject an agent whose interpreter is outside the sandbox policy. Warn, but do not fail, when the interpreter behind a shell wrapper cannot be found. |
 | `preflight_case deepagents-code` (LangGraph API) | Unsupported dependency | Reject a `langgraph-api` outside the tested series, even with `HARNESS_ALLOW_UNTESTED_AGENT=1`, and name `UV_CONSTRAINT`. Treat an unreadable version as untested. |

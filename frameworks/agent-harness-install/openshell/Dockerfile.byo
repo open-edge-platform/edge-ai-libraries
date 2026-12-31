@@ -7,7 +7,7 @@ ARG AGENT_IMAGE=scratch
 FROM ${AGENT_IMAGE}
 USER root
 RUN getent passwd node >/dev/null || { echo "The agent image must provide the 'node' user." >&2; exit 1; }
-RUN install -d -o node -g node /sandbox /opt/harness /opt/harness/lib
+RUN install -d -o node -g "$(id -g node)" /sandbox /opt/harness /opt/harness/lib
 COPY scripts/lib/colors.sh scripts/lib/verify.sh scripts/lib/state.sh scripts/lib/sudo.sh scripts/lib/shim.sh scripts/lib/nodejs.sh scripts/lib/agents.sh /opt/harness/lib/
 COPY openshell/agent-start.sh /usr/local/bin/harness-agent-start
 COPY openshell/model-config.mjs /opt/harness/model-config.mjs

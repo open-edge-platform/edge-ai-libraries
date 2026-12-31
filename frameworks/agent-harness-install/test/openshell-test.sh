@@ -897,6 +897,21 @@ run_case 'preflight rejects a failed Hermes model configuration step even when u
 run_case 'preflight rejects an image without the agent CLI' preflight_case hermes $'user=node\nmissing=/home/node/.local/bin/hermes\n' '' fail 'missing in the image: /home/node/.local/bin/hermes'
 run_case 'preflight rejects an image that is not the node user' preflight_case openclaw $'user=root\nversion=OpenClaw 2026.9.5 (abc)\nglob_ok=/usr/local/bin/node\n' '' fail "not 'node'"
 run_case 'preflight rejects a missing sandbox-policy runtime path' preflight_case hermes "${hermes_probe/glob_ok/glob_missing}" 1 fail 'no file matches'
+run_case 'preflight rejects an empty Hermes config schema even when untested agents are allowed' \
+  preflight_case hermes "${hermes_probe/schema=52/schema=}" 1 fail 'could not read the Hermes config schema'
+run_case 'preflight rejects an image without Node.js at the path onboarding uses' \
+  preflight_case hermes "${hermes_probe/user=node/user=node${nl}missing=/usr/local/bin/node}" 1 fail 'missing in the image: /usr/local/bin/node'
+run_case 'agent probe checks Node.js path, version exit status and the dcode interpreter' bash -c '
+  probe="$1/openshell/agent-probe.sh"
+  grep -Fq "[[ -x /usr/local/bin/node ]]" "$probe"
+  grep -Fq "if out=\"\$(timeout 120 \"\$bin\" --version" "$probe"
+  grep -Fq "runtime_of \"\$bin\" raw" "$probe"
+  ! grep -Fq "find /home/node" "$probe"
+' _ "$SCRIPT_DIR"
+run_case 'bring-your-own Dockerfile uses the node account primary group' bash -c '
+  grep -Fq "-g \"\$(id -g node)\"" "$1/openshell/Dockerfile.byo"
+  ! grep -Fq -- "-g node " "$1/openshell/Dockerfile.byo"
+' _ "$SCRIPT_DIR"
 run_case 'preflight reads the Deep Agents Code version from the last token' \
   preflight_case deepagents-code "$dcode_probe" '' pass 'version 0.1.86 is tested'
 run_case 'preflight rejects a Hermes interpreter outside the sandbox policy' \

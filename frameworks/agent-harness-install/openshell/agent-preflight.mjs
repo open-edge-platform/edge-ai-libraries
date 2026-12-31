@@ -90,8 +90,9 @@ if (!missing.length) {
     if (facts.get("config_dry_run") !== "ok")
       problems.push(`the model configuration step failed against this Hermes${facts.has("detail") ? `: ${facts.get("detail")}` : ""}`);
     else {
-      const schema = Number(facts.get("config_schema"));
-      if (!Number.isInteger(schema)) problems.push("could not read the Hermes config schema after staging");
+      const schemaText = facts.get("config_schema") ?? "";
+      const schema = /^\d+$/.test(schemaText) ? Number(schemaText) : null;
+      if (schema === null) problems.push("could not read the Hermes config schema after staging");
       else if (entry.config_schemas.includes(schema)) notes.push(`config schema ${schema} is tested`);
       else untested.push(`config schema ${schema} is not in the tested set (${entry.config_schemas.join(", ")})`);
     }
@@ -108,6 +109,6 @@ if (problems.length || (untested.length && !allowUntested)) process.exit(1);
 if (opt.record)
   fs.writeFileSync(opt.record, JSON.stringify({
     agent: opt.agent, image: opt.image, source: opt.source, version,
-    config_schema: facts.has("config_schema") ? Number(facts.get("config_schema")) : null,
+    config_schema: /^\d+$/.test(facts.get("config_schema") ?? "") ? Number(facts.get("config_schema")) : null,
     verdict: untested.length ? "untested-accepted" : "tested", checked_at: new Date().toISOString()
   }, null, 2), {mode: 0o600});

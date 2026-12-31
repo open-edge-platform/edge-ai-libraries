@@ -11,7 +11,8 @@ printf 'user=%s\n' "$(id -un)"
 for f in /usr/local/bin/harness-agent-start /opt/harness/model-config.mjs /opt/harness/observability-config.mjs; do
   [[ -f "$f" ]] || printf 'missing=%s\n' "$f"
 done
-command -v node >/dev/null 2>&1 || printf 'missing=node\n'
+# Onboarding and the sandbox policy both use this exact path.
+[[ -x /usr/local/bin/node ]] || printf 'missing=/usr/local/bin/node\n'
 case "$agent" in
   hermes) cli=hermes ;;
   openclaw) cli=openclaw ;;
@@ -24,32 +25,41 @@ if [[ ! -x "$bin" ]]; then
   exit 0
 fi
 # stdout only: an offline Hermes prints an update-check warning on stderr first.
-version="$(timeout 120 "$bin" --version 2>/dev/null | head -n 1)" || true
+version=""
+if out="$(timeout 120 "$bin" --version 2>/dev/null)"; then version="${out%%$'\n'*}"; fi
 printf 'version=%s\n' "$version"
 for glob in "$@"; do
   if compgen -G "$glob" >/dev/null; then printf 'glob_ok=%s\n' "$glob"; else printf 'glob_missing=%s\n' "$glob"; fi
 done
+# Prints the interpreter named by a script's shebang, without resolving symlinks.
+shebang_interp() {
+  local word
+  local -a shebang
+  [[ "$(head -c 2 "$1" 2>/dev/null)" == '#!' ]] || return 0
+  read -r -a shebang <<<"$(head -n 1 "$1" | tr -d '\r\0' | cut -c3-)"
+  if [[ "${shebang[0]:-}" == */env ]]; then
+    for word in "${shebang[@]:1}"; do
+      [[ "$word" == -* ]] || { command -v "$word" 2>/dev/null || true; return 0; }
+    done
+  else
+    printf '%s' "${shebang[0]:-}"
+  fi
+}
 # The sandbox policy is keyed by the binary that opens the connection, so report the interpreter
 # the CLI really runs on: its shebang target (following 'exec /abs/path' shell wrappers), resolved through symlinks.
+# With a second argument of 'raw', prints the unresolved interpreter, which keeps a venv's own site-packages.
 runtime_of() {
-  local target="$1" launcher interp word next
-  local -a shebang
+  local target="$1" launcher interp raw_interp="" next
   for _ in 1 2 3 4; do
     launcher="$(readlink -f "$target" 2>/dev/null)" || return 0
     [[ -n "$launcher" ]] || return 0
     interp=""
     if [[ "$(head -c 2 "$launcher" 2>/dev/null)" == '#!' ]]; then
-      read -r -a shebang <<<"$(head -n 1 "$launcher" | tr -d '\r\0' | cut -c3-)"
-      if [[ "${shebang[0]:-}" == */env ]]; then
-        for word in "${shebang[@]:1}"; do
-          [[ "$word" == -* ]] || { interp="$(command -v "$word" 2>/dev/null || true)"; break; }
-        done
-      else
-        interp="${shebang[0]:-}"
-      fi
+      interp="$(shebang_interp "$launcher")"
     elif [[ -x "$launcher" ]]; then
       interp="$launcher"
     fi
+    raw_interp="$interp"
     interp="$(readlink -f "$interp" 2>/dev/null || true)"
     if [[ "$interp" == */sh || "$interp" == */bash || "$interp" == */dash ]]; then
       next="$(sed -nE 's#^[[:space:]]*exec[[:space:]]+(env[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*"?(/[^[:space:]"]*).*#\3#p' "$launcher" | head -n 1)"
@@ -59,20 +69,16 @@ runtime_of() {
     fi
     break
   done
-  printf '%s' "$interp"
+  if [[ "${2:-}" == raw ]]; then printf '%s' "$raw_interp"; else printf '%s' "$interp"; fi
 }
 printf 'runtime=%s\n' "$(runtime_of "$bin")"
 # OpenShell 0.1.5 breaks LangGraph API releases after 0.19 (IPv4-mapped loopback gRPC), so report it.
 if [[ "$agent" == deepagents-code ]]; then
-  dist=""
-  for d in /home/node/.local/share/uv/tools/deepagents-code/lib/python*/site-packages/langgraph_api-*.dist-info; do
-    [[ -d "$d" ]] && { dist="$d"; break; }
-  done
-  # Other install methods (pipx, pip --user) put the package elsewhere.
-  [[ -n "$dist" ]] || dist="$(find /home/node /usr/local/lib /usr/lib -maxdepth 10 -type d -name 'langgraph_api-*.dist-info' -print -quit 2>/dev/null)"
-  if [[ -n "$dist" ]]; then
-    dist="${dist##*/langgraph_api-}"
-    printf 'langgraph_api=%s\n' "${dist%.dist-info}"
+  # Ask the interpreter dcode runs on, so a leftover or unrelated install is not read.
+  py="$(runtime_of "$bin" raw)"
+  if [[ -n "$py" && -x "$py" ]]; then
+    lg="$(timeout 60 "$py" -c 'import importlib.metadata as m; print(m.version("langgraph-api"))' 2>/dev/null)" || lg=""
+    [[ -z "$lg" ]] || printf 'langgraph_api=%s\n' "${lg%%$'\n'*}"
   fi
 fi
 # Run the same staging step agent-start.sh runs, against a scratch copy of the config.
