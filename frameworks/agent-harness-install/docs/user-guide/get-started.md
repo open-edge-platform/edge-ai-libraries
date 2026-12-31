@@ -176,8 +176,9 @@ agent. Other tools can then call the Router. Add an agent later if you need one.
 
    The response lists the served model name.
 
-The `--harness` option is not needed for this command. Without the `inference`
-command, `./install.sh --model <org/name>` installs OpenClaw by default.
+The `inference` command never installs an agent, so it does not need `--harness`.
+If you leave out `inference`, `./install.sh --model <org/name>` installs
+OpenClaw by default.
 
 To add an agent later, run `./install.sh --harness <agent> --model <org/name>`
 with the same model. The installer keeps the running containers when their
