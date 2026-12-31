@@ -22,6 +22,8 @@ VALID_MODEL_CATEGORIES: set[str] = {
     "large_language_models",
     "automatic_speech_recognition",
     "text_to_speech",
+    "text_embedding",
+    "text_reranking",
 }
 VALID_MODEL_PRECISIONS: set[str] = {"FP32", "FP16", "INT8", "INT4"}
 

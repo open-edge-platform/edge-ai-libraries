@@ -35,7 +35,7 @@ import { Benchmarks } from "@/pages/Benchmarks";
 import { BenchmarkDetail } from "@/pages/BenchmarkDetail";
 import { BenchmarkRunDetail } from "@/pages/BenchmarkRunDetail";
 import { BenchmarkRunTestDetail } from "@/pages/BenchmarkRunTestDetail";
-import { VoiceConversion } from "@/features/voice/VoiceConversion";
+import { ConversationalPipeline } from "@/features/voice/ConversationalPipeline";
 
 export type NavigationItem = {
   url: string;
@@ -72,7 +72,7 @@ export const routeConfig: Array<RouteObject> = [
   { path: "pipelines", Component: PipelineList },
   {
     path: "pipelines/audio/:pipelineId/:variantId",
-    Component: VoiceConversion,
+    Component: ConversationalPipeline,
   },
   { path: "pipelines/vision/:id/:variant", Component: Pipelines },
   { path: "models", Component: Models },

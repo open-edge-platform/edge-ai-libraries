@@ -38,6 +38,8 @@ PIPELINE_ID_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SUPPORTED_DEVICES = {
     InternalAudioPipelineOperation.SPEECH_TO_TEXT: {"CPU", "GPU", "NPU"},
     InternalAudioPipelineOperation.TEXT_TO_SPEECH: {"CPU", "GPU"},
+    InternalAudioPipelineOperation.CHATBOT: {"CPU", "GPU", "NPU"},
+    InternalAudioPipelineOperation.RAG: {"CPU", "GPU", "NPU"},
 }
 
 
@@ -170,6 +172,12 @@ class AudioPipelineManager:
                 language=language,
             )
 
+        if operation in (
+            InternalAudioPipelineOperation.CHATBOT,
+            InternalAudioPipelineOperation.RAG,
+        ):
+            return self._load_chatbot_defaults(pipeline_id, operation, defaults)
+
         allowed = {"text", "voice"}
         self._reject_unknown_defaults(pipeline_id, defaults, allowed)
         text = defaults.get("text")
@@ -187,6 +195,71 @@ class AudioPipelineManager:
                 f"Audio pipeline '{pipeline_id}' has unsupported voice"
             ) from exc
         return InternalAudioPipelineDefaults(text=text.strip(), voice=speech_voice)
+
+    def _load_chatbot_defaults(
+        self,
+        pipeline_id: str,
+        operation: InternalAudioPipelineOperation,
+        defaults: dict[str, Any],
+    ) -> InternalAudioPipelineDefaults:
+        allowed = {"model", "system_prompt", "temperature", "top_p", "max_tokens"}
+        retrieval_fields = ("embedding_model", "reranker_model")
+        if operation is InternalAudioPipelineOperation.RAG:
+            allowed.update(retrieval_fields)
+        self._reject_unknown_defaults(pipeline_id, defaults, allowed)
+        retrieval_models: dict[str, str] = {}
+        if operation is InternalAudioPipelineOperation.RAG:
+            for field in retrieval_fields:
+                value = defaults.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(
+                        f"Audio pipeline '{pipeline_id}' default {field} must be text"
+                    )
+                retrieval_models[field] = value.strip()
+        model = defaults.get("model")
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError(
+                f"Audio pipeline '{pipeline_id}' default model must be text"
+            )
+        system_prompt = defaults.get("system_prompt", "")
+        if not isinstance(system_prompt, str) or len(system_prompt) > 4000:
+            raise ValueError(
+                f"Audio pipeline '{pipeline_id}' system prompt must be text up to 4000 characters"
+            )
+        temperature = defaults.get("temperature", 0.7)
+        top_p = defaults.get("top_p", 0.9)
+        max_tokens = defaults.get("max_tokens", 512)
+        if (
+            not isinstance(temperature, (int, float))
+            or isinstance(temperature, bool)
+            or not 0 <= temperature <= 2
+        ):
+            raise ValueError(
+                f"Audio pipeline '{pipeline_id}' temperature must be between 0 and 2"
+            )
+        if (
+            not isinstance(top_p, (int, float))
+            or isinstance(top_p, bool)
+            or not 0 < top_p <= 1
+        ):
+            raise ValueError(f"Audio pipeline '{pipeline_id}' top_p must be in (0, 1]")
+        if (
+            not isinstance(max_tokens, int)
+            or isinstance(max_tokens, bool)
+            or not 1 <= max_tokens <= 8192
+        ):
+            raise ValueError(
+                f"Audio pipeline '{pipeline_id}' max_tokens must be between 1 and 8192"
+            )
+        return InternalAudioPipelineDefaults(
+            model=model.strip(),
+            system_prompt=system_prompt.strip(),
+            temperature=float(temperature),
+            top_p=float(top_p),
+            max_tokens=max_tokens,
+            embedding_model=retrieval_models.get("embedding_model"),
+            reranker_model=retrieval_models.get("reranker_model"),
+        )
 
     def _load_required_models(
         self,

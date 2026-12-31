@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+name: BAAI/bge-reranker-base
+display_name: bge-reranker-base
+description: "BGE base cross-encoder reranker, converted for OpenVINO Model Server. Default reranking model of the RAG pipeline."
+source: huggingface
+hub: huggingface
+link: https://huggingface.co/BAAI/bge-reranker-base
+gated: false
+type: text_reranking
+precisions:
+  - precision: FP16
+    model_path: openvino_models/cpu/fp16/BAAI/bge-reranker-base/openvino_model.xml
+    model_proc: ""
+extra_model_procs: []
+unsupported_devices: ""
+download_request:
+  hub: openvino
+  name: BAAI/bge-reranker-base
+  type: rerank
+  is_ovms: true
+  config:
+    precision: fp16
+    device: CPU
