@@ -26,7 +26,7 @@ if [[ ! -x "$bin" ]]; then
 fi
 # stdout only: an offline Hermes prints an update-check warning on stderr first.
 version=""
-if out="$(timeout 120 "$bin" --version 2>/dev/null)"; then version="${out%%$'\n'*}"; fi
+if out="$(timeout 120 "$bin" --version 2>/dev/null </dev/null)"; then version="${out%%$'\n'*}"; fi
 printf 'version=%s\n' "$version"
 for glob in "$@"; do
   if compgen -G "$glob" >/dev/null; then printf 'glob_ok=%s\n' "$glob"; else printf 'glob_missing=%s\n' "$glob"; fi
@@ -77,7 +77,7 @@ if [[ "$agent" == deepagents-code ]]; then
   # Ask the interpreter dcode runs on, so a leftover or unrelated install is not read.
   py="$(runtime_of "$bin" raw)"
   if [[ -n "$py" && -x "$py" ]]; then
-    lg="$(timeout 60 "$py" -c 'import importlib.metadata as m; print(m.version("langgraph-api"))' 2>/dev/null)" || lg=""
+    lg="$(timeout 60 "$py" -c 'import importlib.metadata as m; print(m.version("langgraph-api"))' 2>/dev/null </dev/null)" || lg=""
     [[ -z "$lg" ]] || printf 'langgraph_api=%s\n' "${lg%%$'\n'*}"
   fi
 fi

@@ -901,17 +901,25 @@ run_case 'preflight rejects an empty Hermes config schema even when untested age
   preflight_case hermes "${hermes_probe/schema=52/schema=}" 1 fail 'could not read the Hermes config schema'
 run_case 'preflight rejects an image without Node.js at the path onboarding uses' \
   preflight_case hermes "${hermes_probe/user=node/user=node${nl}missing=/usr/local/bin/node}" 1 fail 'missing in the image: /usr/local/bin/node'
-run_case 'agent probe checks Node.js path, version exit status and the dcode interpreter' bash -c '
-  probe="$1/openshell/agent-probe.sh"
-  grep -Fq "[[ -x /usr/local/bin/node ]]" "$probe"
-  grep -Fq "if out=\"\$(timeout 120 \"\$bin\" --version" "$probe"
-  grep -Fq "runtime_of \"\$bin\" raw" "$probe"
-  ! grep -Fq "find /home/node" "$probe"
-' _ "$SCRIPT_DIR"
-run_case 'bring-your-own Dockerfile uses the node account primary group' bash -c '
-  grep -Fq "-g \"\$(id -g node)\"" "$1/openshell/Dockerfile.byo"
-  ! grep -Fq -- "-g node " "$1/openshell/Dockerfile.byo"
-' _ "$SCRIPT_DIR"
+# Plain functions, not `bash -c`: run_case's errexit applies, so every line is an assertion.
+agent_probe_wiring() {
+  local probe="$SCRIPT_DIR/openshell/agent-probe.sh"
+  grep -Fq '[[ -x /usr/local/bin/node ]]' "$probe"
+  grep -Fq 'if out="$(timeout 120 "$bin" --version' "$probe"
+  grep -Fq 'runtime_of "$bin" raw' "$probe"
+  refute grep -Fq 'find /home/node' "$probe"
+}
+byo_dockerfile_group() {
+  local file="$SCRIPT_DIR/openshell/Dockerfile.byo"
+  grep -Fq -- '-g "$(id -g node)"' "$file"
+  refute grep -Fq -- '-g node ' "$file"
+}
+byo_context_wiring() {
+  grep -Fxq '!openshell/Dockerfile.byo' "$SCRIPT_DIR/.dockerignore"
+  grep -Fq 'FROM ${AGENT_IMAGE}' "$SCRIPT_DIR/openshell/Dockerfile.byo"
+}
+run_case 'agent probe checks Node.js path, version exit status and the dcode interpreter' agent_probe_wiring
+run_case 'bring-your-own Dockerfile uses the node account primary group' byo_dockerfile_group
 run_case 'preflight reads the Deep Agents Code version from the last token' \
   preflight_case deepagents-code "$dcode_probe" '' pass 'version 0.1.86 is tested'
 run_case 'preflight rejects a Hermes interpreter outside the sandbox policy' \
@@ -930,10 +938,7 @@ run_case 'preflight reports an image the probe cannot run in' preflight_fake_doc
 run_case 'preflight table matches the installer pins and the provider policy' preflight_compat_matches_installer
 run_case 'bring-your-own agent image builds on the user image and rejects unsafe references' byo_build_uses_user_image
 run_case 'OpenClaw and Deep Agents Code version overrides reach the sandbox build' agent_version_build_args
-run_case 'Docker build context ships the bring-your-own Dockerfile' bash -c '
-  grep -Fxq "!openshell/Dockerfile.byo" "$1/.dockerignore"
-  grep -Fq "FROM \${AGENT_IMAGE}" "$1/openshell/Dockerfile.byo"
-' _ "$SCRIPT_DIR"
+run_case 'Docker build context ships the bring-your-own Dockerfile' byo_context_wiring
 run_case 'installer documents runtime' bash -c 'bash "$1/install.sh" --help | grep -q -- --runtime' _ "$SCRIPT_DIR"
 run_case 'uninstaller documents runtime' bash -c 'bash "$1/uninstall.sh" --help | grep -q -- --runtime' _ "$SCRIPT_DIR"
 run_case 'invalid runtime CLI fails before setup' expect_failure 'Unknown runtime' bash "$SCRIPT_DIR/install.sh" --runtime invalid --non-interactive
