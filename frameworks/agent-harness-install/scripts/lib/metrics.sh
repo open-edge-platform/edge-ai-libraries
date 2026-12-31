@@ -362,7 +362,8 @@ metrics_remove_jaeger() {
   metrics_jaeger_ownership
   case "$M_JAEGER_OWNER" in
     owned)
-      docker rm -f "$HARNESS_JAEGER_CONTAINER" >/dev/null \
+      # -v: the Jaeger image declares an anonymous volume that would otherwise be orphaned.
+      docker rm -f -v "$HARNESS_JAEGER_CONTAINER" >/dev/null \
         || error "Could not remove the Jaeger container ${HARNESS_JAEGER_CONTAINER}."
       ok "Jaeger container removed" ;;
     foreign)

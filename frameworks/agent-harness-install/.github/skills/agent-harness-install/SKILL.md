@@ -92,7 +92,7 @@ See the [model sources table](https://github.com/open-edge-platform/edge-ai-libr
 ./install.sh models remove <name>
 ./install.sh mcp register <name> <url> <agent>     # Hermes and OpenClaw built in; others need HARNESS_MCP_REGISTER_CMD
 ./install.sh skill <install|list|remove> [path|name]   # Hermes skills only
-./uninstall.sh --yes --harness <agent> [--keep-models] [--keep-agent-data]
+./uninstall.sh --yes --harness <agent> [--keep-models] [--keep-agent-data] [--keep-webui-data]
 ```
 
 Always pass the agent to `mcp register`. Without it the command uses `HARNESS_AGENT` and falls back to Hermes, not the agent that was installed, so it can edit the wrong agent's configuration.

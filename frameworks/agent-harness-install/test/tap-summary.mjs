@@ -39,6 +39,7 @@ const suites = [
   ["lifecycle", "Model lifecycle and CLI"],
   ["metrics", "Observability"],
   ["metrics-cli", "Observability CLI entry point"],
+  ["webui", "Open WebUI"],
   ["defaults", "Agent model defaults"],
   ["reporting", "TAP reporting regression"]
 ];

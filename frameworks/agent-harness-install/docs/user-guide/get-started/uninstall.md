@@ -84,6 +84,11 @@ instead of deleting them. An agent data directory is only deleted if it is an ab
 non-symlink path that is not `$HOME` or one of its parents (guarding a
 mistyped `HERMES_HOME`/`DEEPAGENTS_HOME`); otherwise it is left in place with a warning.
 
+If [Open WebUI](../open-webui.md) was enabled, its container and chat data volume are
+removed too; pass `--keep-webui-data` to keep the volume. If the Hermes agent connection
+was enabled, the Hermes API server the installer started is stopped and its `API_SERVER_*`
+block is removed from Hermes's `.env`.
+
 Left in place: Docker, Node.js/nvm, the Intel compute runtime, the Docker
 daemon proxy drop-in (if one was written), the downloaded OVMS and Inference
 Router images, the PATH block added to your shell profile, and a host-installed

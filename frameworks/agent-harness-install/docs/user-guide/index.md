@@ -123,6 +123,7 @@ for details.
 - [Run Without a Checkout](./get-started/run-without-a-checkout.md):
   the standalone `curl | bash` bootstrap path.
 - [Uninstall](./get-started/uninstall.md) Agent Harness Installer.
+- [Open WebUI](./open-webui.md): the optional chat front end.
 - [Known Limitations](./known-limitations.md) in current version.
 - [Release Notes](./release-notes.md).
 
@@ -134,6 +135,7 @@ Overview (non-technical) <./overview.md>
 ./get-started.md
 ./how-it-works.md
 ./agentic-ai-security.md
+./open-webui.md
 ./known-limitations.md
 Release Notes <./release-notes.md>
 

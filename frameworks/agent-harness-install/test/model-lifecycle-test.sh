@@ -257,6 +257,10 @@ uninstall_fixture() {
   remove_deployment_container() { printf 'container %s\n' "$1" >>"$ACTIONS"; }
   metrics_remove_jaeger() { printf 'container %s\n' "$HARNESS_JAEGER_CONTAINER" >>"$ACTIONS"; }
   remove_deployment_network() { printf 'network\n' >>"$ACTIONS"; }
+  # Open WebUI's default container/volume names are a real deployment's: never reach Docker from here.
+  webui_remove() { :; }
+  webui_remove_data() { :; }
+  webui_remove_network_if_unused() { :; }
   ensure_nvm_loaded() { :; }
   remove_agent_package() { error "Unexpected host package removal"; }
 }
