@@ -27,7 +27,7 @@ export HF_HOME="$PWD/.hf_cache"
 mkdir -p "$HF_HOME"
 
 # Install requirements for model export
-python -m pip install "jinja2==3.1.6" -r https://raw.githubusercontent.com/openvinotoolkit/model_server/refs/heads/releases/2026/5/demos/common/export_models/requirements.txt || {
+python -m pip install "jinja2==3.1.6" "torch>=2.15,<2.16" -r https://raw.githubusercontent.com/openvinotoolkit/model_server/refs/heads/releases/2026/5/demos/common/export_models/requirements.txt || {
     echo "Failed to install model-export requirements; check Python 3.12 and network access." >&2
     return 1 2>/dev/null || exit 1
 }
