@@ -49,6 +49,11 @@ vippet/
 ├── pipelines/            # Built-in GStreamer pipeline YAMLs + loader
 ├── models/               # Model catalog, one YAML file per model
 ├── benchmarks/           # Benchmark suite YAMLs + loader
+├── predefined_pipelines.py # Parses pipelines/*.yaml for seeding
+├── pipeline_repository.py # Pipeline and variant queries
+├── pipeline_codec.py     # Pipeline to/from database row conversion
+├── job_store.py          # Persistence of all job types, restart reconciliation
+├── job_codec.py          # Job dataclass to/from JSON payload
 ├── graph.py              # In-memory pipeline graph (parse / serialize / simple view)
 ├── dlsps2_runner.py      # Runs pipelines on DL Streamer Pipeline Server 2.0 (REST)
 ├── dlsps2_optimizer.py   # Runs the DL Streamer pipeline optimizer on the server (REST)
@@ -65,7 +70,7 @@ vippet/
 ├── videos.py             # Input/output video management
 ├── images.py             # Image set management
 ├── models.py             # In-memory read cache of the models/model_variants DB tables
-├── orm_models.py         # SQLAlchemy ORM models (pipelines, benchmarks, models)
+├── orm_models.py         # SQLAlchemy ORM models (pipelines, jobs, benchmarks, models)
 ├── database.py           # Async SQLAlchemy engine/session setup, schema creation
 ├── db_seed.py            # Startup DB seeding from pipelines/*.yaml, benchmarks/*.yaml, models/*.yaml
 ├── resources.py          # Shared resource managers (labels, scripts, model-procs)

@@ -24,8 +24,7 @@ state is visible immediately without waiting for a restart.
 
 Threading model mirrors :class:`OptimizationManager`:
 * one background ``threading.Thread`` per job,
-* jobs stored in-memory in a singleton (lost on restart; install state
-  itself is durable in the DB),
+* jobs stored in the database; only unfinished ones are kept in memory,
 * no cancellation.
 """
 
@@ -59,6 +58,14 @@ from internal_types import (
     InternalModelUploadSpec,
     InternalModelVariant,
     InternalSupportedModel,
+)
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    decode_stored_page,
+    merge_page,
 )
 from managers.pipeline_manager import PipelineManager
 from models import GENAI_SENTINEL_FILE, MODELS_PATH, SupportedModelsManager
@@ -308,12 +315,22 @@ class ModelManager:
             return
         self._initialized = True
 
-        # Job bookkeeping
+        # Jobs not yet stored as finished, keyed by job id
         self._jobs: dict[str, InternalModelDownloadJobStatus] = {}
+        # Last job started by this process for each model, kept after it
+        # finishes so that a failure stays visible in the model's install status
+        self._latest_job_by_model: dict[str, InternalModelDownloadJobStatus] = {}
         self._jobs_lock = threading.Lock()
+        self._job_store = JobStore()
+        self._persistence = JobPersistence(
+            JobType.MODEL_DOWNLOAD,
+            self._job_store,
+            lock=self._jobs_lock,
+            log=logger,
+        )
 
         # Re-sync the model cache (already warmed once in the FastAPI
-        # lifespan before PipelineManager loaded predefined pipelines).
+        # lifespan before the predefined pipelines were seeded).
         # Idempotent and cheap; mainly guards against ModelManager ever
         # being constructed standalone (e.g. in isolated tests).
         SupportedModelsManager().reload()
@@ -371,7 +388,9 @@ class ModelManager:
         from database import async_session_maker
         from orm_models import Model, ModelVariant
 
-        used_by_display = PipelineManager().get_model_display_names_used_by_pipelines()
+        used_by_display = (
+            await PipelineManager().get_model_display_names_used_by_pipelines_async()
+        )
         active_jobs = self._active_jobs_by_model()
 
         result: list[InternalSupportedModel] = []
@@ -511,33 +530,83 @@ class ModelManager:
     ) -> dict[str, InternalModelDownloadJobStatus]:
         """Latest job per model name, used to compute install_status."""
         with self._jobs_lock:
-            latest: dict[str, InternalModelDownloadJobStatus] = {}
-            for job in self._jobs.values():
-                current = latest.get(job.model_name)
-                if current is None or job.start_time > current.start_time:
-                    latest[job.model_name] = job
-            return latest
+            return dict(self._latest_job_by_model)
 
     # ------------------------------------------------------------------
     # Public: jobs
     # ------------------------------------------------------------------
 
     def get_all_jobs(self) -> list[InternalModelDownloadJobStatus]:
+        """
+        Return all jobs: unfinished ones first, then stored ones, newest first.
+
+        Uses ``asyncio.run``, so it must not be called from a running event
+        loop. The same applies to the other methods reading jobs.
+        """
+        jobs, _ = self.get_jobs_page()
+        return jobs
+
+    def get_jobs_page(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        state: InternalModelDownloadJobState | None = None,
+    ) -> tuple[list[InternalModelDownloadJobStatus], int]:
+        """
+        Return one page of jobs and the number of matching jobs.
+
+        Args:
+            limit: Maximum number of jobs, or None for all.
+            offset: Number of matching jobs to skip.
+            state: Only jobs in this state, or None for any state.
+
+        Returns:
+            tuple[list, int]: Jobs held in memory followed by stored ones, each
+            newest first, and the total number of matching jobs.
+        """
         with self._jobs_lock:
-            return list(self._jobs.values())
+            in_memory = list(self._jobs.values())
+        matching = sorted(
+            (job for job in in_memory if state is None or job.state == state),
+            key=lambda job: (job.start_time, job.id),
+            reverse=True,
+        )
+        # Every job in memory is excluded, not only the matching ones: its stored
+        # row may be older than the job and still have a different state.
+        in_memory_ids = {job.id for job in in_memory}
+
+        def stored_page(
+            db_limit: int | None, db_offset: int, _: set[str]
+        ) -> tuple[list[InternalModelDownloadJobStatus], int]:
+            payloads, total = self._job_store.page(
+                JobType.MODEL_DOWNLOAD,
+                limit=db_limit,
+                offset=db_offset,
+                state=None if state is None else state.value,
+                exclude_ids=in_memory_ids,
+            )
+            return decode_stored_page(InternalModelDownloadJobStatus, payloads), total
+
+        return merge_page(matching, stored_page, limit=limit, offset=offset)
 
     def get_job(self, job_id: str) -> InternalModelDownloadJobStatus | None:
         with self._jobs_lock:
-            return self._jobs.get(job_id)
+            job = self._jobs.get(job_id)
+        if job is not None:
+            return job
+        payload = self._job_store.get(JobType.MODEL_DOWNLOAD, job_id)
+        if payload is None:
+            return None
+        return decode_stored(InternalModelDownloadJobStatus, payload)
 
     def get_job_summary(self, job_id: str) -> InternalModelDownloadJobSummary | None:
-        with self._jobs_lock:
-            job = self._jobs.get(job_id)
-            if job is None:
-                return None
-            return InternalModelDownloadJobSummary(
-                id=job.id, model_name=job.model_name, source=job.source
-            )
+        job = self.get_job(job_id)
+        if job is None:
+            return None
+        return InternalModelDownloadJobSummary(
+            id=job.id, model_name=job.model_name, source=job.source
+        )
 
     # ------------------------------------------------------------------
     # Public: download
@@ -579,7 +648,7 @@ class ModelManager:
             )
         if db_model is None:
             if hub is not None:
-                return self._start_hub_download(
+                return await self._start_hub_download(
                     hub, model_name, category, gated, license
                 )
             return None, 404, f"Model '{model_name}' is not supported"
@@ -625,9 +694,6 @@ class ModelManager:
             start_time=int(time.time() * 1000),
             details=[f"Starting download of '{model_name}'"],
         )
-        with self._jobs_lock:
-            self._jobs[job_id] = job
-
         # Note: we intentionally do not insert a registry record here.
         # The registry only tracks successfully installed models; the
         # INSTALLING/FAILED states are derived from the in-memory job
@@ -635,16 +701,43 @@ class ModelManager:
 
         assert download_request is not None
 
-        threading.Thread(
-            target=self._execute_remote_download,
-            args=(job_id, model_name, download_request),
-            name=f"model-download-{job_id}",
-            daemon=True,
-        ).start()
+        await self._start_job(job, (job_id, model_name, download_request))
 
         return job_id, 202, f"Download started (job {job_id})"
 
-    def _start_hub_download(
+    async def _start_job(
+        self, job: InternalModelDownloadJobStatus, worker_args: tuple[Any, ...]
+    ) -> None:
+        """Store a new job and start its download worker."""
+        # Registered before the first await, so a concurrent request for the
+        # same model is rejected.
+        with self._jobs_lock:
+            self._jobs[job.id] = job
+        try:
+            await self._persistence.save_async(job)
+        except Exception:
+            with self._jobs_lock:
+                self._jobs.pop(job.id, None)
+            raise
+
+        with self._jobs_lock:
+            self._latest_job_by_model[job.model_name] = job
+        try:
+            threading.Thread(
+                target=self._execute_remote_download,
+                args=worker_args,
+                name=f"model-download-{job.id}",
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            # No helper thread here: starting threads may be what just failed.
+            self._mark_failed(job.id, str(exc))
+            await self._persistence.persist_finished_async(
+                job, forget=lambda: self._jobs.pop(job.id, None)
+            )
+            raise
+
+    async def _start_hub_download(
         self,
         hub: str,
         name: str,
@@ -727,8 +820,6 @@ class ModelManager:
             start_time=int(time.time() * 1000),
             details=[f"Starting download of '{name}'"],
         )
-        with self._jobs_lock:
-            self._jobs[job_id] = job
 
         def on_success(job_id: str, model_name: str) -> None:
             finalize(
@@ -740,12 +831,7 @@ class ModelManager:
                 license,
             )
 
-        threading.Thread(
-            target=self._execute_remote_download,
-            args=(job_id, name, download_request, on_success),
-            name=f"model-download-{job_id}",
-            daemon=True,
-        ).start()
+        await self._start_job(job, (job_id, name, download_request, on_success))
 
         return job_id, 202, f"Download started (job {job_id})"
 
@@ -875,18 +961,12 @@ class ModelManager:
             self._fail_job(job_id, f"Failed to register model: {exc}")
             return
 
-        with self._jobs_lock:
-            job = self._jobs.get(job_id)
-            if job is None:
-                return
-            job.state = InternalModelDownloadJobState.COMPLETED
-            job.end_time = int(time.time() * 1000)
-            job.details = [
-                f"Model '{model_name}' installed successfully "
-                f"({', '.join(p for p, _ in variants if p)})"
-            ]
-            job.model_path = os.path.join(MODELS_PATH, variants[0][1])
-
+        self._complete_job(
+            job_id,
+            f"Model '{model_name}' installed successfully "
+            f"({', '.join(p for p, _ in variants if p)})",
+            os.path.join(MODELS_PATH, variants[0][1]),
+        )
         logger.info("Model hub install job %s completed", job_id)
 
     @staticmethod
@@ -1053,6 +1133,7 @@ class ModelManager:
                 if job is not None:
                     job.external_job_id = ",".join(external_ids)
                     job.progress_message = payload.get("status")
+            self._save_progress(job_id)
 
             # Job id -> precision label, used to attribute a failure.
             pending = {
@@ -1104,6 +1185,7 @@ class ModelManager:
                                 if total == 1
                                 else f"downloading ({total - len(pending)}/{total} done)"
                             )
+                    self._save_progress(job_id)
 
                     time.sleep(DOWNLOAD_POLL_INTERVAL_S)
 
@@ -1140,18 +1222,45 @@ class ModelManager:
                 job.details.append(message)
         logger.info("[job %s] %s", job_id, message)
 
+    def _save_progress(self, job_id: str) -> None:
+        """Store the progress of a running job; a failure does not stop it."""
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+            if job is None or job.state != InternalModelDownloadJobState.RUNNING:
+                return
+            record = self._persistence.build_record(job)
+        try:
+            self._job_store.save_throttled(*record)
+        except Exception:
+            logger.warning("Failed to store progress of job %s", job_id, exc_info=True)
+
+    def _complete_job(self, job_id: str, detail: str, model_path: str | None) -> None:
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+            job.state = InternalModelDownloadJobState.COMPLETED
+            job.end_time = int(time.time() * 1000)
+            job.details = [detail]
+            job.model_path = model_path
+        self._persist_finished_job(job)
+
+    def _persist_finished_job(self, job: InternalModelDownloadJobStatus) -> None:
+        self._persistence.persist_finished(
+            job, forget=lambda: self._jobs.pop(job.id, None)
+        )
+
     def _fail_job(
         self,
         job_id: str,
         message: str,
         details: list[str] | None = None,
     ) -> None:
-        """Mark a job as FAILED.
+        """Mark a job as FAILED and store it.
 
-        No DB write is needed: the DB's resting `install_status` (never
-        touched by a failed attempt) stays authoritative, and `GET
-        /models` overlays this in-memory FAILED state on top of it (see
-        `_compute_install_status`).
+        The model's resting `install_status` is never touched by a failed
+        attempt; `GET /models` overlays this FAILED job on top of it until
+        restart (see `_compute_install_status`).
 
         Args:
             job_id: id of the job to update.
@@ -1161,14 +1270,25 @@ class ModelManager:
                 stderr) attached to ``job.details`` so it surfaces in
                 the API/UI without polluting the application log.
         """
+        job = self._mark_failed(job_id, message, details)
+        if job is not None:
+            self._persist_finished_job(job)
+
+    def _mark_failed(
+        self,
+        job_id: str,
+        message: str,
+        details: list[str] | None = None,
+    ) -> InternalModelDownloadJobStatus | None:
         with self._jobs_lock:
             job = self._jobs.get(job_id)
             if job is None:
-                return
+                return None
             job.state = InternalModelDownloadJobState.FAILED
             job.end_time = int(time.time() * 1000)
             job.details = details if details else [message]
         logger.error("Model download job %s failed: %s", job_id, message)
+        return job
 
     def _finalize_success(self, job_id: str, model_name: str) -> None:
         """Mark the job as COMPLETED and persist the new install state to the DB.
@@ -1203,15 +1323,9 @@ class ModelManager:
             )
             return
 
-        with self._jobs_lock:
-            job = self._jobs.get(job_id)
-            if job is None:
-                return
-            job.state = InternalModelDownloadJobState.COMPLETED
-            job.end_time = int(time.time() * 1000)
-            job.details = [f"Model '{model_name}' installed successfully"]
-            job.model_path = model_path
-
+        self._complete_job(
+            job_id, f"Model '{model_name}' installed successfully", model_path
+        )
         logger.info("Model download job %s completed", job_id)
 
     @staticmethod

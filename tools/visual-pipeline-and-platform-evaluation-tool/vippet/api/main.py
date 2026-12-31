@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 
+import database
 from audio_assets import AudioAssetsManager
 from audio_service_client import execute_synthesis, execute_transcription
 from api.dependencies.audio_jobs import (
@@ -23,10 +24,12 @@ from api.routes import health
 from app_version import VIPPET_VERSION
 from cpu_topology import get_cpu_topology
 from database import close_db, init_db
+from db_seed import seed_predefined_pipelines
 from dlsps2_optimizer import cancel_leftover_optimizations
 from dlsps2_runner import stop_leftover_instances
 from images import ImagesManager
 from internal_types import InternalAppStatus
+from job_store import reconcile_interrupted_jobs
 from managers.app_state_manager import AppStateManager
 from managers.audio_pipeline_job_manager import AudioPipelineJobManager
 from managers.audio_pipeline_manager import AudioPipelineManager
@@ -132,15 +135,18 @@ def _initialize_in_background(app: FastAPI) -> None:
         # request hits POST /images/upload.
         ImagesManager()
 
-        # Initialize PipelineManager - loads predefined pipelines
+        # After VideosManager(): parsing filesrc nodes would otherwise
+        # initialize it, converting videos on the server's startup path.
+        asyncio.run(seed_predefined_pipelines(database.async_session_maker))
+
         PipelineManager()
 
         # Initialize PipelineTemplateManager - loads pipeline templates
         PipelineTemplateManager()
 
         # Initialize ModelManager - the model-catalog cache itself was
-        # already warmed in the lifespan (before PipelineManager loaded
-        # predefined pipelines); this just sets up job bookkeeping.
+        # already warmed in the lifespan (before the predefined pipelines
+        # were seeded); this just sets up job bookkeeping.
         ModelManager()
 
         # Register remaining routers after VideosManager, PipelineManager, and PipelineTemplateManager are initialized
@@ -214,9 +220,10 @@ async def lifespan(app: FastAPI):
 
     # Initialize database before serving requests that depend on sessions.
     await init_db()
+    await reconcile_interrupted_jobs(database.async_session_maker)
 
-    # Warm the model-catalog cache before PipelineManager loads predefined
-    # pipelines in the background thread below: pipeline ingestion resolves
+    # Warm the model-catalog cache before the background thread below seeds
+    # predefined pipelines: pipeline ingestion resolves
     # each node's model file path to a display name via
     # SupportedModelsManager, so the cache must already reflect the DB.
     await SupportedModelsManager().reload_async()

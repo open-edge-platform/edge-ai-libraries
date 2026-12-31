@@ -13,6 +13,7 @@ from internal_types import (
 from managers.execution_coordinator import ExecutionCoordinator
 from managers.validation_manager import ValidationManager
 from pipeline_runner import PipelineResult
+from tests.unit.db_test_utils import use_temp_database
 
 
 # Helper to create an internal Graph from the standard test graph
@@ -36,6 +37,13 @@ def _create_test_graph() -> Graph:
     return Graph.from_dict(graph_dict)
 
 
+def _create_mock_graph() -> MagicMock:
+    """Create a mock Graph that can be stored in the database."""
+    mock = MagicMock(spec=Graph)
+    mock.to_dict.return_value = _create_test_graph().to_dict()
+    return mock
+
+
 class TestValidationManager(unittest.TestCase):
     """
     Unit tests for ValidationManager.
@@ -54,6 +62,7 @@ class TestValidationManager(unittest.TestCase):
 
     def setUp(self):
         """Reset singleton state before each test."""
+        use_temp_database(self)
         ValidationManager._instance = None
         # Workers are mocked out here, so they never release their execution
         # lease; drop the coordinator to keep tests independent.
@@ -98,7 +107,7 @@ class TestValidationManager(unittest.TestCase):
         """
         manager = ValidationManager()
 
-        mock_graph = MagicMock()
+        mock_graph = _create_mock_graph()
         mock_graph.to_pipeline_description.return_value = (
             "filesrc ! decodebin3 ! autovideosink"
         )
@@ -142,7 +151,7 @@ class TestValidationManager(unittest.TestCase):
         """When max-runtime not provided, should default to 10 seconds."""
         manager = ValidationManager()
 
-        mock_graph = MagicMock()
+        mock_graph = _create_mock_graph()
         mock_graph.to_pipeline_description.return_value = "pipeline"
 
         internal_request = InternalPipelineValidation(
@@ -161,7 +170,7 @@ class TestValidationManager(unittest.TestCase):
         """Non-integer max-runtime should raise ValueError."""
         manager = ValidationManager()
 
-        mock_graph = MagicMock()
+        mock_graph = _create_mock_graph()
         mock_graph.to_pipeline_description.return_value = "pipeline"
 
         internal_request = InternalPipelineValidation(
@@ -179,7 +188,7 @@ class TestValidationManager(unittest.TestCase):
         """max-runtime < 1 should raise ValueError."""
         manager = ValidationManager()
 
-        mock_graph = MagicMock()
+        mock_graph = _create_mock_graph()
         mock_graph.to_pipeline_description.return_value = "pipeline"
 
         internal_request = InternalPipelineValidation(
@@ -259,11 +268,12 @@ class TestValidationManager(unittest.TestCase):
             hard_timeout=70,
         )
 
-        updated = manager.jobs[job_id]
+        updated = manager.get_job_status(job_id)
+        assert updated is not None
         self.assertEqual(updated.state, InternalValidationJobState.COMPLETED)
         self.assertEqual(updated.details, ["Pipeline is valid"])
         self.assertTrue(updated.is_valid)
-        self.assertIsNotNone(updated.end_time)
+        self.assertEqual(manager.jobs, {})
 
     @patch("managers.validation_manager.Dlsps2PipelineRunner")
     def test_execute_validation_marks_job_failed_on_invalid_pipeline(
@@ -306,7 +316,8 @@ class TestValidationManager(unittest.TestCase):
             hard_timeout=70,
         )
 
-        updated = manager.jobs[job_id]
+        updated = manager.get_job_status(job_id)
+        assert updated is not None
         self.assertEqual(updated.state, InternalValidationJobState.FAILED)
         self.assertIsInstance(updated.details, list)
         self.assertTrue(len(updated.details) > 0)
@@ -342,7 +353,8 @@ class TestValidationManager(unittest.TestCase):
             hard_timeout=70,
         )
 
-        updated = manager.jobs[job_id]
+        updated = manager.get_job_status(job_id)
+        assert updated is not None
         self.assertEqual(updated.state, InternalValidationJobState.FAILED)
         self.assertIsInstance(updated.details, list)
         self.assertTrue(len(updated.details) > 0)
@@ -390,7 +402,8 @@ class TestValidationManager(unittest.TestCase):
             hard_timeout=70,
         )
 
-        updated = manager.jobs[job_id]
+        updated = manager.get_job_status(job_id)
+        assert updated is not None
         self.assertEqual(updated.state, InternalValidationJobState.FAILED)
         self.assertFalse(updated.is_valid)
         assert updated.details is not None
@@ -520,6 +533,125 @@ class TestValidationManager(unittest.TestCase):
         self.assertIsInstance(summary.request, InternalPipelineValidation)
         self.assertIsInstance(summary.request.pipeline_graph, Graph)
         self.assertEqual(summary.request.parameters, {"max-runtime": 5})
+
+    # ------------------------------------------------------------------
+    # Persistence
+    # ------------------------------------------------------------------
+
+    def _restart(self) -> ValidationManager:
+        ValidationManager._instance = None
+        ExecutionCoordinator._instance = None
+        return ValidationManager()
+
+    def _add_job(
+        self, manager: ValidationManager, job_id: str, start_time: int
+    ) -> None:
+        manager.jobs[job_id] = InternalValidationJob(
+            id=job_id,
+            request=self._build_internal_validation(parameters={"max-runtime": 5}),
+            pipeline_description="pipeline",
+            state=InternalValidationJobState.RUNNING,
+            start_time=start_time,
+        )
+
+    def _finish_job(
+        self, manager: ValidationManager, job_id: str, exit_code: int = 0
+    ) -> None:
+        with patch("managers.validation_manager.Dlsps2PipelineRunner") as runner_cls:
+            runner_cls.return_value.run.return_value = PipelineResult(
+                exit_code=exit_code, stderr=[], stdout=[]
+            )
+            manager._execute_validation(job_id, "pipeline", 10, 70)
+
+    def test_started_job_is_stored_as_running(self):
+        manager = ValidationManager()
+        with patch.object(manager, "_execute_validation"):
+            job_id = manager.run_validation(self._build_internal_validation())
+
+        stored = self._restart().get_job_status(job_id)
+
+        assert stored is not None
+        self.assertEqual(stored.state, InternalValidationJobState.RUNNING)
+
+    def test_finished_job_read_from_db_after_restart(self):
+        manager = ValidationManager()
+        self._add_job(manager, "job-stored", 1000)
+
+        self._finish_job(manager, "job-stored")
+
+        self.assertEqual(manager.jobs, {})
+        manager = self._restart()
+        status = manager.get_job_status("job-stored")
+        assert status is not None
+        self.assertEqual(status.state, InternalValidationJobState.COMPLETED)
+        self.assertEqual(status.details, ["Pipeline is valid"])
+        self.assertTrue(status.is_valid)
+        summary = manager.get_job_summary("job-stored")
+        assert summary is not None
+        self.assertEqual(summary.request.parameters, {"max-runtime": 5})
+        self.assertEqual(summary.request.pipeline_graph, _create_test_graph())
+        self.assertEqual(
+            [job.id for job in manager.get_all_job_statuses()], ["job-stored"]
+        )
+
+    def test_job_that_fails_to_start_is_stored_as_failed(self):
+        manager = ValidationManager()
+
+        with patch("managers.validation_manager.threading.Thread") as thread_cls:
+            thread_cls.return_value.start.side_effect = RuntimeError("no thread")
+            with self.assertLogs("ValidationManager", level="ERROR"):
+                with self.assertRaises(RuntimeError):
+                    manager.run_validation(self._build_internal_validation())
+
+        self.assertEqual(manager.jobs, {})
+        [status] = manager.get_all_job_statuses()
+        self.assertEqual(status.state, InternalValidationJobState.FAILED)
+        self.assertEqual(status.details, ["no thread"])
+
+    def test_finished_job_that_cannot_be_stored_stays_readable(self):
+        manager = ValidationManager()
+        self._add_job(manager, "job-unsaved", 1000)
+
+        with patch.object(manager._job_store, "save", side_effect=OSError("disk")):
+            with self.assertLogs("ValidationManager", level="ERROR"):
+                self._finish_job(manager, "job-unsaved")
+
+        status = manager.get_job_status("job-unsaved")
+        assert status is not None
+        self.assertEqual(status.state, InternalValidationJobState.COMPLETED)
+
+    def test_page_running_first(self):
+        manager = ValidationManager()
+        self._add_job(manager, "job-old-running", 1)
+        for job_id, start_time in (("job-a", 10), ("job-b", 20)):
+            self._add_job(manager, job_id, start_time)
+            self._finish_job(manager, job_id)
+
+        page, total = manager.get_job_statuses_page(limit=2, offset=0, state=None)
+        rest, _ = manager.get_job_statuses_page(limit=2, offset=2, state=None)
+
+        self.assertEqual(total, 3)
+        self.assertEqual([job.id for job in page], ["job-old-running", "job-b"])
+        self.assertEqual([job.id for job in rest], ["job-a"])
+
+    def test_page_state_filter(self):
+        manager = ValidationManager()
+        self._add_job(manager, "job-running", 1)
+        self._add_job(manager, "job-failed", 2)
+        with self.assertLogs("ValidationManager", level="ERROR"):
+            self._finish_job(manager, "job-failed", exit_code=1)
+
+        for state, expected in (
+            (InternalValidationJobState.RUNNING, ["job-running"]),
+            (InternalValidationJobState.FAILED, ["job-failed"]),
+            (InternalValidationJobState.COMPLETED, []),
+        ):
+            with self.subTest(state=state):
+                page, total = manager.get_job_statuses_page(
+                    limit=10, offset=0, state=state
+                )
+                self.assertEqual([job.id for job in page], expected)
+                self.assertEqual(total, len(expected))
 
 
 if __name__ == "__main__":

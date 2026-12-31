@@ -36,6 +36,8 @@ from internal_types import (
     InternalValidationJobSummary,
 )
 from api.routes.jobs import router as jobs_router
+from managers.model_manager import ModelManager
+from tests.unit.db_test_utils import use_temp_database
 
 
 class TestAudioJobsAPI(unittest.TestCase):
@@ -45,7 +47,7 @@ class TestAudioJobsAPI(unittest.TestCase):
         self.app.include_router(jobs_router, prefix="/jobs")
         self.app.include_router(voice.router, prefix="/voice")
         self.manager = MagicMock()
-        self.manager.list_jobs = AsyncMock(return_value=[])
+        self.manager.list_jobs_page = AsyncMock(return_value=([], 0))
         self.manager.get_job = AsyncMock(return_value=None)
         self.manager.start_job = AsyncMock()
         self.app.dependency_overrides[get_audio_pipeline_job_manager] = lambda: (
@@ -99,7 +101,7 @@ class TestAudioJobsAPI(unittest.TestCase):
             transcript=None,
             artifact_path="/private/output/audio-2.wav",
         )
-        self.manager.list_jobs.return_value = [tts_job, stt_job]
+        self.manager.list_jobs_page.return_value = ([tts_job, stt_job], 2)
 
         response = self.client.get("/jobs/audio/status")
 
@@ -116,13 +118,16 @@ class TestAudioJobsAPI(unittest.TestCase):
         self.assertNotIn("/private/output", response.text)
 
     def test_list_audio_jobs_includes_sanitized_error(self) -> None:
-        self.manager.list_jobs.return_value = [
-            self._make_audio_job(
-                status=InternalAudioJobState.FAILED,
-                transcript=None,
-                error="Audio pipeline execution failed.",
-            )
-        ]
+        self.manager.list_jobs_page.return_value = (
+            [
+                self._make_audio_job(
+                    status=InternalAudioJobState.FAILED,
+                    transcript=None,
+                    error="Audio pipeline execution failed.",
+                )
+            ],
+            1,
+        )
 
         response = self.client.get("/jobs/audio/status")
 
@@ -166,7 +171,7 @@ class TestAudioJobsAPI(unittest.TestCase):
     def test_voice_run_is_visible_through_audio_jobs(self) -> None:
         job = self._make_audio_job(status=InternalAudioJobState.RUNNING)
         self.manager.start_job.return_value = job
-        self.manager.list_jobs.return_value = [job]
+        self.manager.list_jobs_page.return_value = ([job], 1)
 
         started = self.client.post(
             "/voice/pipelines/speech-to-text/variants/cpu/runs",
@@ -294,38 +299,41 @@ class TestJobsAPI(unittest.TestCase):
         now = int(time.time() * 1000)
 
         mock_manager = MagicMock()
-        mock_manager.get_all_job_statuses.return_value = [
-            InternalOptimizationJobStatus(
-                id="job-1",
-                original_pipeline_graph=mock_graph,
-                original_pipeline_graph_simple=mock_graph,
-                original_pipeline_description="filesrc ! decodebin ! sink",
-                request=InternalPipelineRequestOptimize(
-                    type=InternalOptimizationType.PREPROCESS, parameters=None
+        mock_manager.get_job_statuses_page.return_value = (
+            [
+                InternalOptimizationJobStatus(
+                    id="job-1",
+                    original_pipeline_graph=mock_graph,
+                    original_pipeline_graph_simple=mock_graph,
+                    original_pipeline_description="filesrc ! decodebin ! sink",
+                    request=InternalPipelineRequestOptimize(
+                        type=InternalOptimizationType.PREPROCESS, parameters=None
+                    ),
+                    state=InternalOptimizationJobState.RUNNING,
+                    start_time=now,
+                    type=InternalOptimizationType.PREPROCESS,
                 ),
-                state=InternalOptimizationJobState.RUNNING,
-                start_time=now,
-                type=InternalOptimizationType.PREPROCESS,
-            ),
-            InternalOptimizationJobStatus(
-                id="job-2",
-                original_pipeline_graph=mock_graph,
-                original_pipeline_graph_simple=mock_graph,
-                original_pipeline_description="filesrc ! decodebin ! sink",
-                request=InternalPipelineRequestOptimize(
-                    type=InternalOptimizationType.OPTIMIZE, parameters=None
+                InternalOptimizationJobStatus(
+                    id="job-2",
+                    original_pipeline_graph=mock_graph,
+                    original_pipeline_graph_simple=mock_graph,
+                    original_pipeline_description="filesrc ! decodebin ! sink",
+                    request=InternalPipelineRequestOptimize(
+                        type=InternalOptimizationType.OPTIMIZE, parameters=None
+                    ),
+                    state=InternalOptimizationJobState.COMPLETED,
+                    start_time=now - 500,
+                    type=InternalOptimizationType.OPTIMIZE,
+                    end_time=now,
+                    details=["Optimization completed successfully"],
+                    total_fps=123.4,
+                    optimized_pipeline_graph=mock_graph,
+                    optimized_pipeline_graph_simple=mock_graph,
+                    optimized_pipeline_description="optimized-pipeline",
                 ),
-                state=InternalOptimizationJobState.COMPLETED,
-                start_time=now - 500,
-                type=InternalOptimizationType.OPTIMIZE,
-                end_time=now,
-                details=["Optimization completed successfully"],
-                total_fps=123.4,
-                optimized_pipeline_graph=mock_graph,
-                optimized_pipeline_graph_simple=mock_graph,
-                optimized_pipeline_description="optimized-pipeline",
-            ),
-        ]
+            ],
+            2,
+        )
         mock_optimization_manager_cls.return_value = mock_manager
 
         response = self.client.get("/jobs/optimization/status")
@@ -514,24 +522,27 @@ class TestJobsAPI(unittest.TestCase):
         * selected field values are correctly serialized.
         """
         mock_manager = MagicMock()
-        mock_manager.get_all_job_statuses.return_value = [
-            InternalValidationJobStatus(
-                id="val-job-1",
-                start_time=1000,
-                elapsed_time=200,
-                state=InternalValidationJobState.RUNNING,
-                details=[],
-                is_valid=None,
-            ),
-            InternalValidationJobStatus(
-                id="val-job-2",
-                start_time=2000,
-                elapsed_time=500,
-                state=InternalValidationJobState.FAILED,
-                details=["Pipeline validation failed: no element foo"],
-                is_valid=False,
-            ),
-        ]
+        mock_manager.get_job_statuses_page.return_value = (
+            [
+                InternalValidationJobStatus(
+                    id="val-job-1",
+                    start_time=1000,
+                    elapsed_time=200,
+                    state=InternalValidationJobState.RUNNING,
+                    details=[],
+                    is_valid=None,
+                ),
+                InternalValidationJobStatus(
+                    id="val-job-2",
+                    start_time=2000,
+                    elapsed_time=500,
+                    state=InternalValidationJobState.FAILED,
+                    details=["Pipeline validation failed: no element foo"],
+                    is_valid=False,
+                ),
+            ],
+            2,
+        )
         mock_validation_manager_cls.return_value = mock_manager
 
         response = self.client.get("/jobs/validation/status")
@@ -1274,6 +1285,23 @@ class TestModelDownloadJobsAPI(unittest.TestCase):
             model_path=model_path,
         )
 
+    def test_routes_read_stored_jobs(self):
+        """The real manager reaches the database from outside the event loop."""
+        use_temp_database(self)
+        self.addCleanup(setattr, ModelManager, "_instance", None)
+        ModelManager._instance = None
+        job = self._make_job(job_id="mdl-stored", end_time=1_000_500)
+        with patch("managers.model_manager.SupportedModelsManager"):
+            manager = ModelManager()
+        manager._persistence.save(job)
+
+        for url in (
+            "/jobs/models/status",
+            "/jobs/models/mdl-stored",
+            "/jobs/models/mdl-stored/status",
+        ):
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+
     # ------------------------------------------------------------------
     # GET /jobs/models/status — list all
     # ------------------------------------------------------------------
@@ -1282,7 +1310,7 @@ class TestModelDownloadJobsAPI(unittest.TestCase):
     def test_list_model_jobs_empty(self, mock_manager_cls):
         """No jobs -> empty list with 200 OK."""
         mock_manager = MagicMock()
-        mock_manager.get_all_jobs.return_value = []
+        mock_manager.get_jobs_page.return_value = ([], 0)
         mock_manager_cls.return_value = mock_manager
 
         response = self.client.get("/jobs/models/status")
@@ -1308,7 +1336,7 @@ class TestModelDownloadJobsAPI(unittest.TestCase):
             model_path="/models/output/ultralytics/yolov8n",
         )
         mock_manager = MagicMock()
-        mock_manager.get_all_jobs.return_value = [running, completed]
+        mock_manager.get_jobs_page.return_value = ([running, completed], 2)
         mock_manager_cls.return_value = mock_manager
 
         response = self.client.get("/jobs/models/status")

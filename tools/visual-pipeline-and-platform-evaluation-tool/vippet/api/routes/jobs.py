@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import logging
 import time
 from typing import Annotated
@@ -10,22 +11,28 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 import api.api_schemas as schemas
 from api.dependencies.audio_jobs import get_audio_pipeline_job_manager
+from api.pagination import PageParams, page_params, set_total_count
 from audio_errors import AudioJobNotFoundError, AudioJobNotRunningError
 from graph import Graph
 from internal_types import (
+    InternalAudioJobState,
     InternalAudioPipelineJob,
     InternalBenchmarkJobStatus,
     InternalBenchmarkJobSummary,
     InternalDensityJobStatus,
     InternalDensityJobSummary,
     InternalLatencyMetrics,
+    InternalModelDownloadJobState,
     InternalModelDownloadJobStatus,
     InternalModelDownloadJobSummary,
+    InternalOptimizationJobState,
     InternalOptimizationJobStatus,
     InternalOptimizationJobSummary,
     InternalPerformanceJobStatus,
     InternalPerformanceJobSummary,
     InternalPipelineStreamSpec,
+    InternalTestJobState,
+    InternalValidationJobState,
     InternalValidationJobStatus,
     InternalValidationJobSummary,
 )
@@ -191,12 +198,24 @@ def stop_benchmark_job_handler(job_id: str):
 )
 async def get_audio_statuses(
     manager: AudioJobManagerDependency,
+    response: Response,
+    page: PageParams = Depends(page_params),
+    status: schemas.AudioJobState | None = Query(None),
 ) -> list[schemas.AudioJobSummary]:
     """
     # List Audio Job Statuses
 
     ## Operation
     Return job summaries without transcripts or internal artifact paths.
+    Running jobs come first, then finished ones, both newest first.
+
+    ## Parameters
+    - `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted
+    - `offset` *(optional, default 0)* - Number of matching jobs to skip
+    - `status` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`
+
+    ## Response Headers
+    - `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`
 
     ## Example
     `GET /api/v1/jobs/audio/status` returns `[]` when no audio jobs have been started.
@@ -205,9 +224,16 @@ async def get_audio_statuses(
     | Code | Description |
     |------|-------------|
     | 200 | Audio job summaries, possibly empty |
+    | 422 | Invalid `limit`, `offset` or `status` |
     | 503 | Voice initialization failed |
     """
-    return [_audio_job_to_api_summary(job) for job in await manager.list_jobs()]
+    jobs, total = await manager.list_jobs_page(
+        limit=page.limit,
+        offset=page.offset,
+        status=None if status is None else InternalAudioJobState(status.value),
+    )
+    set_total_count(response, total)
+    return [_audio_job_to_api_summary(job) for job in jobs]
 
 
 @router.get(
@@ -334,7 +360,11 @@ async def stop_audio_job(
     summary="List all performance test jobs",
     response_model=list[schemas.PerformanceJobStatus],
 )
-def get_performance_statuses():
+def get_performance_statuses(
+    response: Response,
+    page: PageParams = Depends(page_params),
+    state: schemas.TestJobState | None = Query(None),
+):
     """
     **List statuses of all performance test jobs.**
 
@@ -343,14 +373,19 @@ def get_performance_statuses():
     Reads current state and metrics for every performance test job created via the performance test API.
 
     ## Parameters
+    - `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted
+    - `offset` *(optional, default 0)* - Number of matching jobs to skip
+    - `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`
 
-    None
+    ## Response Headers
+    - `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`
 
     ## Response Format
 
     | Code | Description |
     |------|-------------|
     | 200  | JSON array of PerformanceJobStatus objects |
+    | 422  | Invalid `limit`, `offset` or `state` |
     | 500  | Unexpected internal error |
 
     ## Conditions
@@ -387,14 +422,14 @@ def get_performance_statuses():
     ]
     ```
     """
-    internal_statuses = TestsManager().get_job_statuses_by_type(
-        InternalPerformanceJobStatus
+    jobs, total = TestsManager().get_job_statuses_page(
+        InternalPerformanceJobStatus,
+        limit=page.limit,
+        offset=page.offset,
+        state=None if state is None else InternalTestJobState(state.value),
     )
-    return [
-        _performance_job_to_api_status(job)
-        for job in internal_statuses
-        if isinstance(job, InternalPerformanceJobStatus)
-    ]
+    set_total_count(response, total)
+    return [_performance_job_to_api_status(job) for job in jobs]
 
 
 @router.get(
@@ -754,7 +789,7 @@ async def stream_performance_job_metadata(
     | 404  | Job id is unknown or no metadata is available for this job |
     """
     if not MetadataManager().job_exists(job_id):
-        internal_status = TestsManager().get_job_status(job_id)
+        internal_status = await asyncio.to_thread(TestsManager().get_job_status, job_id)
         if internal_status is None:
             return JSONResponse(
                 content=schemas.MessageResponse(
@@ -807,7 +842,11 @@ async def stream_performance_job_metadata(
     summary="List all density test jobs",
     response_model=list[schemas.DensityJobStatus],
 )
-def get_density_statuses():
+def get_density_statuses(
+    response: Response,
+    page: PageParams = Depends(page_params),
+    state: schemas.TestJobState | None = Query(None),
+):
     """
     **List statuses of all density test jobs.**
 
@@ -816,14 +855,19 @@ def get_density_statuses():
     Reads current state and metrics for every density test job.
 
     ## Parameters
+    - `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted
+    - `offset` *(optional, default 0)* - Number of matching jobs to skip
+    - `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`
 
-    None
+    ## Response Headers
+    - `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`
 
     ## Response Format
 
     | Code | Description |
     |------|-------------|
     | 200  | JSON array of DensityJobStatus objects |
+    | 422  | Invalid `limit`, `offset` or `state` |
 
     ## Conditions
 
@@ -855,14 +899,14 @@ def get_density_statuses():
     ]
     ```
     """
-    internal_statuses = TestsManager().get_job_statuses_by_type(
-        InternalDensityJobStatus
+    jobs, total = TestsManager().get_job_statuses_page(
+        InternalDensityJobStatus,
+        limit=page.limit,
+        offset=page.offset,
+        state=None if state is None else InternalTestJobState(state.value),
     )
-    return [
-        _density_job_to_api_status(job)
-        for job in internal_statuses
-        if isinstance(job, InternalDensityJobStatus)
-    ]
+    set_total_count(response, total)
+    return [_density_job_to_api_status(job) for job in jobs]
 
 
 @router.get(
@@ -1053,12 +1097,42 @@ def stop_density_test_job(job_id: str):
     summary="List all benchmark suite jobs",
     response_model=list[schemas.BenchmarkJobStatus],
 )
-def get_benchmark_statuses():
-    """List statuses of all benchmark-suite orchestration jobs."""
-    return [
-        _benchmark_job_to_api_status(job)
-        for job in BenchmarkManager().get_job_statuses()
-    ]
+def get_benchmark_statuses(
+    response: Response,
+    page: PageParams = Depends(page_params),
+    state: schemas.TestJobState | None = Query(None),
+):
+    """
+    # List Benchmark Suite Jobs
+
+    ## Operation
+    Return the status of benchmark-suite orchestration jobs: unfinished jobs
+    first, then finished ones, each newest first.
+
+    ## Parameters
+    - `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted
+    - `offset` *(optional, default 0)* - Number of matching jobs to skip
+    - `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`
+
+    ## Response Headers
+    - `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`
+
+    ## Response Codes
+    | Code | Description |
+    |------|-------------|
+    | 200 | BenchmarkJobStatus objects, possibly empty |
+    | 422 | Invalid `limit`, `offset` or `state` |
+
+    ## Example
+    `GET /api/v1/jobs/tests/benchmark/status?limit=10&state=COMPLETED`
+    """
+    jobs, total = BenchmarkManager().get_job_statuses_page(
+        limit=page.limit,
+        offset=page.offset,
+        state=None if state is None else InternalTestJobState(state.value),
+    )
+    set_total_count(response, total)
+    return [_benchmark_job_to_api_status(job) for job in jobs]
 
 
 @router.get(
@@ -1135,7 +1209,11 @@ def stop_benchmark_job(job_id: str):
     summary="List all optimization jobs",
     response_model=list[schemas.OptimizationJobStatus],
 )
-def get_optimization_statuses():
+def get_optimization_statuses(
+    response: Response,
+    page: PageParams = Depends(page_params),
+    state: schemas.OptimizationJobState | None = Query(None),
+):
     """
     **List statuses of all optimization jobs.**
 
@@ -1144,14 +1222,19 @@ def get_optimization_statuses():
     Reads current state and results for every optimization job.
 
     ## Parameters
+    - `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted
+    - `offset` *(optional, default 0)* - Number of matching jobs to skip
+    - `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`
 
-    None
+    ## Response Headers
+    - `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`
 
     ## Response Format
 
     | Code | Description |
     |------|-------------|
     | 200  | JSON array of OptimizationJobStatus objects |
+    | 422  | Invalid `limit`, `offset` or `state` |
 
     ## Conditions
 
@@ -1178,8 +1261,13 @@ def get_optimization_statuses():
     ]
     ```
     """
-    internal_statuses = OptimizationManager().get_all_job_statuses()
-    return [_optimization_job_to_api_status(job) for job in internal_statuses]
+    jobs, total = OptimizationManager().get_job_statuses_page(
+        limit=page.limit,
+        offset=page.offset,
+        state=None if state is None else InternalOptimizationJobState(state.value),
+    )
+    set_total_count(response, total)
+    return [_optimization_job_to_api_status(job) for job in jobs]
 
 
 @router.get(
@@ -1353,7 +1441,11 @@ def stop_optimization_job(job_id: str):
     summary="List all validation jobs",
     response_model=list[schemas.ValidationJobStatus],
 )
-def get_validation_statuses():
+def get_validation_statuses(
+    response: Response,
+    page: PageParams = Depends(page_params),
+    state: schemas.ValidationJobState | None = Query(None),
+):
     """
     **List statuses of all validation jobs.**
 
@@ -1362,14 +1454,19 @@ def get_validation_statuses():
     Reads current state and validation result for all validation jobs.
 
     ## Parameters
+    - `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted
+    - `offset` *(optional, default 0)* - Number of matching jobs to skip
+    - `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`
 
-    None
+    ## Response Headers
+    - `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`
 
     ## Response Format
 
     | Code | Description |
     |------|-------------|
     | 200  | JSON array of ValidationJobStatus objects |
+    | 422  | Invalid `limit`, `offset` or `state` |
 
     ## Conditions
 
@@ -1391,8 +1488,13 @@ def get_validation_statuses():
     ]
     ```
     """
-    internal_statuses = ValidationManager().get_all_job_statuses()
-    return [_validation_job_to_api_status(s) for s in internal_statuses]
+    jobs, total = ValidationManager().get_job_statuses_page(
+        limit=page.limit,
+        offset=page.offset,
+        state=None if state is None else InternalValidationJobState(state.value),
+    )
+    set_total_count(response, total)
+    return [_validation_job_to_api_status(job) for job in jobs]
 
 
 @router.get(
@@ -1904,17 +2006,44 @@ def _model_job_summary_to_api(
     summary="List all model download jobs",
     response_model=list[schemas.ModelDownloadJobStatus],
 )
-async def get_model_download_statuses():
+def get_model_download_statuses(
+    response: Response,
+    page: PageParams = Depends(page_params),
+    state: schemas.ModelDownloadJobState | None = Query(None),
+):
     """
     # List Model Download Jobs
 
-    Return the current status of every model download job created via
-    `POST /models/download`. Jobs live in memory only (mirrors the
-    optimization/validation pattern) and are lost on restart, but
-    completed downloads are still reflected by `GET /models` via the
-    installed-models registry.
+    ## Operation
+    Return the current status of model download jobs created via
+    `POST /models/download`: unfinished jobs first, then finished ones,
+    each newest first. Jobs are stored in the database and survive a
+    restart.
+
+    ## Parameters
+    - `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted
+    - `offset` *(optional, default 0)* - Number of matching jobs to skip
+    - `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`
+
+    ## Response Headers
+    - `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`
+
+    ## Response Codes
+    | Code | Description |
+    |------|-------------|
+    | 200 | ModelDownloadJobStatus objects, possibly empty |
+    | 422 | Invalid `limit`, `offset` or `state` |
+
+    ## Example
+    `GET /api/v1/jobs/models/status?limit=10&offset=20`
     """
-    return [_model_job_to_api_status(j) for j in ModelManager().get_all_jobs()]
+    jobs, total = ModelManager().get_jobs_page(
+        limit=page.limit,
+        offset=page.offset,
+        state=None if state is None else InternalModelDownloadJobState(state.value),
+    )
+    set_total_count(response, total)
+    return [_model_job_to_api_status(job) for job in jobs]
 
 
 @router.get(
@@ -1932,7 +2061,7 @@ async def get_model_download_statuses():
         },
     },
 )
-async def get_model_download_job_summary(job_id: str):
+def get_model_download_job_summary(job_id: str):
     """
     # Get Model Download Job Summary
 
@@ -1965,7 +2094,7 @@ async def get_model_download_job_summary(job_id: str):
         },
     },
 )
-async def get_model_download_job_status(job_id: str):
+def get_model_download_job_status(job_id: str):
     """
     # Get Model Download Job Status
 

@@ -69,7 +69,7 @@ functional suites) for tests. All targets are wired into the top-level `Makefile
 The Python package under `vippet/` is organized in clear layers:
 
 - `vippet/api/` - FastAPI app, routers, request / response schemas, and middleware.
-- `vippet/managers/` - business logic and in-memory state (singletons, thread-safe where needed).
+- `vippet/managers/` - business logic and runtime state (singletons, thread-safe where needed).
 - `vippet/pipelines/` - built-in pipeline definitions (YAML) and the loader that turns them into runtime objects.
 - `vippet/graph.py`, `vippet/dlsps2_runner.py`, `vippet/pipeline_events.py`, `vippet/pipeline_runner.py` -
   pipeline graph model, pipeline execution on DL Streamer Pipeline Server 2.0, live pipeline events, and the
@@ -104,7 +104,8 @@ runs on DL Streamer Pipeline Server 2.0 through `Dlsps2PipelineRunner`.
 
 A pipeline is a logical workload (for example "License plate recognition") with one or more device-specific
 variants (`CPU`, `GPU`, `NPU`, `GPU_NPU`). Built-in pipelines are YAML files under `vippet/pipelines/`,
-auto-discovered by `PipelineLoader.list()` and registered as `read_only` (source `PREDEFINED`). User-defined
+auto-discovered by `PipelineLoader.list()` and seeded insert-only into the database as `read_only` (source
+`PREDEFINED`). Read-only variants that the current hardware cannot run are hidden when pipelines are read. User-defined
 pipelines are created at runtime through `POST /pipelines` (source `USER_CREATED`). The same `PipelineManager`
 owns both kinds. See the [New pipeline guide](../contributing/new-pipeline.md) for the YAML schema and REST
 payload.
@@ -150,6 +151,15 @@ Telegraf and qmassa, and streamed to the UI as Server-Sent Events through the ng
 `/metrics/stream`. Per-frame inference metadata produced by DL Streamer is captured by `MetadataManager`, which
 tails the metadata files and streams records to the UI through SSE.
 
+### Persistence
+
+Pipelines and jobs of every type are stored in the SQLite database. `pipeline_repository.py` and
+`pipeline_codec.py` map pipelines to rows. Managers write running jobs to the `jobs` table through
+`job_store.py` on every state change; performance-test and model-download jobs also save progress periodically
+(at most every 5 s). Running jobs are kept in memory and finished jobs are read back from the database. At startup,
+jobs left `RUNNING` become `FAILED`. Job history is never deleted automatically. Job list endpoints are paged with
+`limit`, `offset` and a state filter, and return the total in `X-Total-Count`.
+
 ## Managers
 
 The `managers/` package holds the business-logic layer. Each manager is responsible for one domain and is the
@@ -163,11 +173,11 @@ traffic. Key methods: `set_status()`, `status()`, `is_ready()`, `is_healthy()`.
 
 ### PipelineManager
 
-The central registry of pipelines and variants. Loads predefined pipelines from YAML on startup, accepts
+The central registry of pipelines and variants. Reads and writes pipelines in the database, accepts
 user-created pipelines through the API, and builds the runtime command lines used by the pipeline runner. Key
 methods: `add_pipeline()`, `get_pipelines()`, `get_pipeline_by_id()`, `update_pipeline()`,
 `delete_pipeline_by_id()`, `add_variant()`, `update_variant()`, `delete_variant()`,
-`load_predefined_pipelines()`, `build_pipeline_command()`, and the `validate_and_convert_advanced_to_simple()`
+`build_pipeline_command()`, and the `validate_and_convert_advanced_to_simple()`
 / `validate_and_convert_simple_to_advanced()` graph converters.
 
 ### PipelineTemplateManager

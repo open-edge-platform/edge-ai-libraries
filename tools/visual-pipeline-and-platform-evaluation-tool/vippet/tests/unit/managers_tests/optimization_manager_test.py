@@ -28,6 +28,7 @@ from managers.optimization_manager import (
     OptimizationRunner,
     PipelineOptimizationResult,
 )
+from tests.unit.db_test_utils import use_temp_database
 from utils import get_current_timestamp
 
 
@@ -92,6 +93,21 @@ def _create_internal_variant(
     )
 
 
+def _create_real_graph_variant() -> InternalVariant:
+    """Create a variant whose graphs can be stored in the database."""
+    graph = _create_test_graph()
+    timestamp = get_current_timestamp()
+    return InternalVariant(
+        id="variant-real",
+        name="CPU",
+        read_only=False,
+        pipeline_graph=graph,
+        pipeline_graph_simple=graph,
+        created_at=timestamp,
+        modified_at=timestamp,
+    )
+
+
 class TestOptimizationManager(unittest.TestCase):
     """
     Unit tests for OptimizationManager.
@@ -108,6 +124,7 @@ class TestOptimizationManager(unittest.TestCase):
 
     def setUp(self):
         """Reset singleton state before each test."""
+        use_temp_database(self)
         OptimizationManager._instance = None
         # Workers are mocked out here, so they never release their execution
         # lease; drop the coordinator to keep tests independent.
@@ -477,19 +494,21 @@ class TestOptimizationManager(unittest.TestCase):
             manager, "job-ok", parameters={"search_duration": 42, "sample_duration": 7}
         )
         mock_optimized_graph = MagicMock(spec=Graph)
-        mock_simple_graph = MagicMock(spec=Graph)
+        mock_optimized_graph.to_dict.return_value = _create_test_graph().to_dict()
+        mock_simple_graph = _create_test_graph()
         mock_optimized_graph.to_simple_view.return_value = mock_simple_graph
         mock_graph_cls.from_pipeline_description.return_value = mock_optimized_graph
 
         self._execute(manager, "job-ok", runner)
 
-        updated = manager.jobs["job-ok"]
+        updated = manager.get_job_status("job-ok")
+        assert updated is not None
         self.assertEqual(updated.state, InternalOptimizationJobState.COMPLETED)
         self.assertEqual(updated.details, ["Optimization completed successfully"])
         self.assertIsNotNone(updated.end_time)
         self.assertEqual(updated.total_fps, 55.5)
         self.assertEqual(updated.optimized_pipeline_description, "optimized ! sink")
-        self.assertEqual(updated.optimized_pipeline_graph, mock_optimized_graph)
+        self.assertEqual(updated.optimized_pipeline_graph, _create_test_graph())
         self.assertEqual(updated.optimized_pipeline_graph_simple, mock_simple_graph)
         mock_graph_cls.from_pipeline_description.assert_called_once_with(
             "optimized ! sink"
@@ -505,6 +524,7 @@ class TestOptimizationManager(unittest.TestCase):
     @patch("managers.optimization_manager.Graph")
     def test_execute_optimization_uses_default_durations(self, mock_graph_cls):
         """Missing parameters fall back to the default search and sample durations."""
+        mock_graph_cls.from_pipeline_description.return_value = _create_test_graph()
         manager = OptimizationManager()
         runner = self._add_running_job(manager, "job-defaults")
 
@@ -519,6 +539,7 @@ class TestOptimizationManager(unittest.TestCase):
         self, mock_graph_cls
     ):
         """Numeric strings are accepted, like max-runtime of validation jobs."""
+        mock_graph_cls.from_pipeline_description.return_value = _create_test_graph()
         manager = OptimizationManager()
         runner = self._add_running_job(
             manager,
@@ -538,13 +559,15 @@ class TestOptimizationManager(unittest.TestCase):
         self, mock_graph_cls
     ):
         """A cancel that lands after the server job ended still wins over the result."""
+        mock_graph_cls.from_pipeline_description.return_value = _create_test_graph()
         manager = OptimizationManager()
         runner = self._add_running_job(manager, "job-late-cancel")
         runner.is_cancelled.return_value = True
 
         self._execute(manager, "job-late-cancel", runner)
 
-        updated = manager.jobs["job-late-cancel"]
+        updated = manager.get_job_status("job-late-cancel")
+        assert updated is not None
         self.assertEqual(updated.state, InternalOptimizationJobState.FAILED)
         self.assertEqual(updated.details, ["Cancelled by user"])
         self.assertIsNone(updated.optimized_pipeline_description)
@@ -555,6 +578,7 @@ class TestOptimizationManager(unittest.TestCase):
         self, mock_graph_cls
     ):
         """CPU/GPU/NPU variant names restrict the search; other names do not."""
+        mock_graph_cls.from_pipeline_description.return_value = _create_test_graph()
         cases = {
             "CPU": ["CPU"],
             "gpu": ["GPU"],
@@ -579,6 +603,7 @@ class TestOptimizationManager(unittest.TestCase):
         self, mock_graph_cls
     ):
         """PREPROCESS uses the runner's preprocessing, never the optimizer search."""
+        mock_graph_cls.from_pipeline_description.return_value = _create_test_graph()
         manager = OptimizationManager()
         runner = self._add_running_job(manager, "job-preprocess")
         manager.jobs["job-preprocess"].request = self._make_internal_request(
@@ -590,7 +615,8 @@ class TestOptimizationManager(unittest.TestCase):
 
         self._execute(manager, "job-preprocess", runner, variant_name="CPU")
 
-        updated = manager.jobs["job-preprocess"]
+        updated = manager.get_job_status("job-preprocess")
+        assert updated is not None
         self.assertEqual(updated.state, InternalOptimizationJobState.COMPLETED)
         self.assertEqual(updated.optimized_pipeline_description, "preprocessed ! sink")
         self.assertIsNone(updated.total_fps)
@@ -608,7 +634,8 @@ class TestOptimizationManager(unittest.TestCase):
             )
             self._execute(manager, "job-graph-error", runner)
 
-        updated = manager.jobs["job-graph-error"]
+        updated = manager.get_job_status("job-graph-error")
+        assert updated is not None
         self.assertEqual(updated.state, InternalOptimizationJobState.FAILED)
         self.assertEqual(updated.details, ["Graph conversion failed"])
         self.assertIsNone(updated.optimized_pipeline_description)
@@ -628,7 +655,8 @@ class TestOptimizationManager(unittest.TestCase):
 
         self._execute(manager, "job-dlsps-error", runner, lease=lease)
 
-        updated = manager.jobs["job-dlsps-error"]
+        updated = manager.get_job_status("job-dlsps-error")
+        assert updated is not None
         self.assertEqual(updated.state, InternalOptimizationJobState.FAILED)
         self.assertEqual(
             updated.details,
@@ -648,7 +676,8 @@ class TestOptimizationManager(unittest.TestCase):
 
         self._execute(manager, "job-cancelled", runner)
 
-        updated = manager.jobs["job-cancelled"]
+        updated = manager.get_job_status("job-cancelled")
+        assert updated is not None
         self.assertEqual(updated.state, InternalOptimizationJobState.FAILED)
         self.assertEqual(updated.details, ["Cancelled by user"])
         self.assertIsNone(updated.optimized_pipeline_graph)
@@ -687,6 +716,126 @@ class TestOptimizationManager(unittest.TestCase):
         self.assertFalse(success)
         self.assertIn("not running", message)
         runner.cancel.assert_not_called()
+
+    # ------------------------------------------------------------------
+    # Persistence
+    # ------------------------------------------------------------------
+
+    def _restart(self) -> OptimizationManager:
+        OptimizationManager._instance = None
+        ExecutionCoordinator._instance = None
+        return OptimizationManager()
+
+    def _start_job(self, manager: OptimizationManager) -> str:
+        with patch.object(manager, "_execute_optimization"):
+            job_id = manager.run_optimization(
+                _create_real_graph_variant(), self._make_internal_request()
+            )
+        # The worker is mocked out, so it never releases its lease.
+        ExecutionCoordinator._instance = None
+        return job_id
+
+    def test_started_job_is_stored_as_running(self):
+        job_id = self._start_job(OptimizationManager())
+
+        stored = self._restart().get_job_status(job_id)
+
+        assert stored is not None
+        self.assertEqual(stored.state, InternalOptimizationJobState.RUNNING)
+
+    @patch("managers.optimization_manager.Graph")
+    def test_finished_job_read_from_db_after_restart(self, mock_graph_cls):
+        mock_graph_cls.from_pipeline_description.return_value = _create_test_graph()
+        manager = OptimizationManager()
+        runner = self._add_running_job(manager, "job-stored")
+
+        self._execute(manager, "job-stored", runner)
+
+        self.assertEqual(manager.jobs, {})
+        manager = self._restart()
+        status = manager.get_job_status("job-stored")
+        assert status is not None
+        self.assertEqual(status.state, InternalOptimizationJobState.COMPLETED)
+        self.assertEqual(status.total_fps, 55.5)
+        self.assertEqual(status.optimized_pipeline_graph, _create_test_graph())
+        self.assertEqual(status.original_pipeline_graph, _create_test_graph())
+        summary = manager.get_job_summary("job-stored")
+        assert summary is not None
+        self.assertEqual(summary.request, self._make_internal_request())
+        self.assertEqual(
+            [job.id for job in manager.get_all_job_statuses()], ["job-stored"]
+        )
+        success, message = manager.cancel_job("job-stored")
+        self.assertFalse(success)
+        self.assertIn("not running (state: COMPLETED)", message)
+
+    def test_job_that_fails_to_start_is_stored_as_failed(self):
+        manager = OptimizationManager()
+
+        with patch("managers.optimization_manager.threading.Thread") as thread_cls:
+            thread_cls.return_value.start.side_effect = RuntimeError("no thread")
+            with self.assertLogs("OptimizationManager", level="ERROR"):
+                with self.assertRaises(RuntimeError):
+                    manager.run_optimization(
+                        _create_real_graph_variant(), self._make_internal_request()
+                    )
+
+        self.assertEqual(manager.jobs, {})
+        self.assertEqual(manager.runners, {})
+        [status] = manager.get_all_job_statuses()
+        self.assertEqual(status.state, InternalOptimizationJobState.FAILED)
+        self.assertEqual(status.details, ["no thread"])
+
+    def test_finished_job_that_cannot_be_stored_stays_readable(self):
+        manager = OptimizationManager()
+        runner = self._add_running_job(manager, "job-unsaved")
+        runner.run_optimization.side_effect = Dlsps2OptimizerError("boom")
+
+        with patch.object(manager._job_store, "save", side_effect=OSError("disk")):
+            with self.assertLogs("OptimizationManager", level="ERROR"):
+                self._execute(manager, "job-unsaved", runner)
+
+        status = manager.get_job_status("job-unsaved")
+        assert status is not None
+        self.assertEqual(status.state, InternalOptimizationJobState.FAILED)
+
+    @patch("managers.optimization_manager.Graph")
+    def test_page_running_first(self, mock_graph_cls):
+        mock_graph_cls.from_pipeline_description.return_value = _create_test_graph()
+        manager = OptimizationManager()
+        self._add_running_job(manager, "job-old-running")
+        manager.jobs["job-old-running"].start_time = 1
+        for job_id, start_time in (("job-a", 10), ("job-b", 20)):
+            runner = self._add_running_job(manager, job_id)
+            manager.jobs[job_id].start_time = start_time
+            self._execute(manager, job_id, runner)
+
+        page, total = manager.get_job_statuses_page(limit=2, offset=0, state=None)
+        rest, _ = manager.get_job_statuses_page(limit=2, offset=2, state=None)
+
+        self.assertEqual(total, 3)
+        self.assertEqual([job.id for job in page], ["job-old-running", "job-b"])
+        self.assertEqual([job.id for job in rest], ["job-a"])
+
+    def test_page_state_filter(self):
+        manager = OptimizationManager()
+        self._add_running_job(manager, "job-running")
+        runner = self._add_running_job(manager, "job-failed")
+        runner.run_optimization.side_effect = Dlsps2OptimizerError("boom")
+        with self.assertLogs("OptimizationManager", level="ERROR"):
+            self._execute(manager, "job-failed", runner)
+
+        for state, expected in (
+            (InternalOptimizationJobState.RUNNING, ["job-running"]),
+            (InternalOptimizationJobState.FAILED, ["job-failed"]),
+            (InternalOptimizationJobState.COMPLETED, []),
+        ):
+            with self.subTest(state=state):
+                page, total = manager.get_job_statuses_page(
+                    limit=10, offset=0, state=state
+                )
+                self.assertEqual([job.id for job in page], expected)
+                self.assertEqual(total, len(expected))
 
     def test_resolve_allowed_devices_mapping(self):
         """_resolve_allowed_devices maps only exact CPU/GPU/NPU names."""
@@ -752,6 +901,7 @@ class TestOptimizationManagerWithVariant(unittest.TestCase):
 
     def setUp(self):
         """Reset singleton state before each test."""
+        use_temp_database(self)
         OptimizationManager._instance = None
         # Workers are mocked out here, so they never release their execution
         # lease; drop the coordinator to keep tests independent.

@@ -11,6 +11,14 @@ from internal_types import (
     InternalValidationJobSummary,
 )
 from dlsps2_runner import Dlsps2PipelineRunner
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    decode_stored_page,
+    merge_page,
+)
 from managers.execution_coordinator import (
     ExecutionCoordinator,
     ExecutionLease,
@@ -32,7 +40,8 @@ class ValidationManager:
     * create and track :class:`InternalValidationJob` instances,
     * run validations asynchronously in background threads,
     * use :class:`Dlsps2PipelineRunner` in validation mode to execute pipelines,
-    * expose job status and summaries in a thread-safe manner.
+    * expose job status and summaries in a thread-safe manner,
+    * store jobs in the database; only unfinished ones are kept in memory.
 
     All internal state uses Graph objects and internal types from internal_types.
     Conversion to API types happens in the route layer.
@@ -55,11 +64,18 @@ class ValidationManager:
             return
         self._initialized = True
 
-        # All known jobs keyed by job id
+        # Jobs not yet stored as finished, keyed by job id
         self.jobs: dict[str, InternalValidationJob] = {}
         # Shared lock protecting access to ``jobs``
         self._jobs_lock = threading.Lock()
         self.logger = logging.getLogger("ValidationManager")
+        self._job_store = JobStore()
+        self._persistence = JobPersistence(
+            JobType.VALIDATION,
+            self._job_store,
+            lock=self._jobs_lock,
+            log=self.logger,
+        )
 
     @staticmethod
     def _generate_job_id() -> str:
@@ -95,6 +111,9 @@ class ValidationManager:
         ValueError
             If user-provided parameters are invalid (e.g. ``max-runtime``
             is less than 1) or an rtspsrc node has an invalid location.
+
+        Uses ``asyncio.run`` to store the job, so it must not be called from a
+        running event loop. The same applies to the other public methods.
         """
         validation_request.pipeline_graph.validate_rtsp_sources()
 
@@ -127,6 +146,7 @@ class ValidationManager:
             groups=[PIPELINE_EXECUTION_GROUP],
         )
 
+        stored = False
         try:
             job = InternalValidationJob(
                 id=job_id,
@@ -138,6 +158,8 @@ class ValidationManager:
 
             with self._jobs_lock:
                 self.jobs[job_id] = job
+            self._persistence.save(job)
+            stored = True
 
             self.logger.info(
                 "Validation started for job %s with max-runtime=%s, hard-timeout=%s",
@@ -158,9 +180,13 @@ class ValidationManager:
                 daemon=True,
             )
             thread.start()
-        except Exception:
-            with self._jobs_lock:
-                self.jobs.pop(job_id, None)
+        except Exception as e:
+            if stored:
+                self._update_job_error(job_id, str(e))
+                self._persist_finished_job(job_id)
+            else:
+                with self._jobs_lock:
+                    self.jobs.pop(job_id, None)
             ExecutionCoordinator().release(execution_lease)
             raise
 
@@ -241,8 +267,17 @@ class ValidationManager:
             # Any unexpected exception is treated as a FAILED state
             self._update_job_error(job_id, str(e))
         finally:
+            self._persist_finished_job(job_id)
             if execution_lease is not None:
                 ExecutionCoordinator().release(execution_lease)
+
+    def _persist_finished_job(self, job_id: str) -> None:
+        with self._jobs_lock:
+            job = self.jobs.get(job_id)
+        if job is not None:
+            self._persistence.persist_finished(
+                job, forget=lambda: self.jobs.pop(job_id, None)
+            )
 
     def _update_job_error(self, job_id: str, error_message: str) -> None:
         """
@@ -289,15 +324,65 @@ class ValidationManager:
         """
         Return statuses for all known validation jobs.
 
-        Access is protected by a _jobs_lock to avoid reading partial updates.
+        Unfinished jobs come first, then stored ones, each newest first.
+        """
+        statuses, _ = self.get_job_statuses_page()
+        self.logger.debug("Current validation job statuses: %s", statuses)
+        return statuses
+
+    def get_job_statuses_page(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        state: InternalValidationJobState | None = None,
+    ) -> tuple[list[InternalValidationJobStatus], int]:
+        """
+        Return one page of job statuses and the number of matching jobs.
+
+        Args:
+            limit: Maximum number of jobs, or None for all.
+            offset: Number of matching jobs to skip.
+            state: Only jobs in this state, or None for any state.
+
+        Returns:
+            tuple[list, int]: Jobs held in memory followed by stored ones, each
+            newest first, and the total number of matching jobs.
         """
         with self._jobs_lock:
-            statuses = [self._build_job_status(job) for job in self.jobs.values()]
-            self.logger.debug(
-                "Current validation job statuses: %s",
-                statuses,
+            # Every job in memory is excluded from the stored page, not only the
+            # matching ones: its stored row may be older and in another state.
+            in_memory_ids = set(self.jobs)
+            matching = [
+                self._build_job_status(job)
+                for job in sorted(
+                    self.jobs.values(),
+                    key=lambda job: (job.start_time, job.id),
+                    reverse=True,
+                )
+                if state is None or job.state == state
+            ]
+
+        def stored_page(
+            db_limit: int | None, db_offset: int, _: set[str]
+        ) -> tuple[list[InternalValidationJobStatus], int]:
+            payloads, total = self._job_store.page(
+                JobType.VALIDATION,
+                limit=db_limit,
+                offset=db_offset,
+                state=None if state is None else state.value,
+                exclude_ids=in_memory_ids,
             )
-            return statuses
+            jobs = decode_stored_page(InternalValidationJob, payloads)
+            return [self._build_job_status(job) for job in jobs], total
+
+        return merge_page(matching, stored_page, limit=limit, offset=offset)
+
+    def _load_job(self, job_id: str) -> InternalValidationJob | None:
+        payload = self._job_store.get(JobType.VALIDATION, job_id)
+        if payload is None:
+            return None
+        return decode_stored(InternalValidationJob, payload)
 
     def get_job_status(self, job_id: str) -> InternalValidationJobStatus | None:
         """
@@ -307,11 +392,14 @@ class ValidationManager:
         """
         with self._jobs_lock:
             job = self.jobs.get(job_id)
+            status = None if job is None else self._build_job_status(job)
+        if status is None:
+            job = self._load_job(job_id)
             if job is None:
                 return None
             status = self._build_job_status(job)
-            self.logger.debug("Validation job status for %s: %s", job_id, status)
-            return status
+        self.logger.debug("Validation job status for %s: %s", job_id, status)
+        return status
 
     def get_job_summary(self, job_id: str) -> InternalValidationJobSummary | None:
         """
@@ -322,12 +410,14 @@ class ValidationManager:
         """
         with self._jobs_lock:
             job = self.jobs.get(job_id)
-            if job is None:
-                return None
+        if job is None:
+            job = self._load_job(job_id)
+        if job is None:
+            return None
 
-            summary = InternalValidationJobSummary(
-                id=job.id,
-                request=job.request,
-            )
-            self.logger.debug("Validation job summary for %s: %s", job_id, summary)
-            return summary
+        summary = InternalValidationJobSummary(
+            id=job.id,
+            request=job.request,
+        )
+        self.logger.debug("Validation job summary for %s: %s", job_id, summary)
+        return summary

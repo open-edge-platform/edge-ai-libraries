@@ -719,21 +719,78 @@
           "jobs"
         ],
         "summary": "Get Audio Statuses",
-        "description": "# List Audio Job Statuses\n\n## Operation\nReturn job summaries without transcripts or internal artifact paths.\n\n## Example\n`GET /api/v1/jobs/audio/status` returns `[]` when no audio jobs have been started.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Audio job summaries, possibly empty |\n| 503 | Voice initialization failed |",
+        "description": "# List Audio Job Statuses\n\n## Operation\nReturn job summaries without transcripts or internal artifact paths.\nRunning jobs come first, then finished ones, both newest first.\n\n## Parameters\n- `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted\n- `offset` *(optional, default 0)* - Number of matching jobs to skip\n- `status` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`\n\n## Response Headers\n- `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`\n\n## Example\n`GET /api/v1/jobs/audio/status` returns `[]` when no audio jobs have been started.\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | Audio job summaries, possibly empty |\n| 422 | Invalid `limit`, `offset` or `status` |\n| 503 | Voice initialization failed |",
         "operationId": "get_audio_statuses",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AudioJobState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/AudioJobSummary"
                   },
-                  "type": "array",
                   "title": "Response Get Audio Statuses"
                 },
                 "example": []
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -870,19 +927,76 @@
           "jobs"
         ],
         "summary": "List all performance test jobs",
-        "description": "**List statuses of all performance test jobs.**\n\n## Operation\n\nReads current state and metrics for every performance test job created via the performance test API.\n\n## Parameters\n\nNone\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of PerformanceJobStatus objects |\n| 500  | Unexpected internal error |\n\n## Conditions\n\n### \u2705 Success\n- TestsManager is initialized\n- Zero or more jobs may be present\n\n### \u274c Failure\n- Internal errors \u2192 500\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"job123\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 120000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"total_fps\": 480.0,\n    \"per_stream_fps\": 30.0,\n    \"min_stream_fps\": 27.5,\n    \"total_streams\": 16,\n    \"streams_per_pipeline\": [\n      {\"id\": \"pipeline-1\", \"streams\": 8},\n      {\"id\": \"pipeline-2\", \"streams\": 8}\n    ],\n    \"video_output_paths\": {\n      \"pipeline-1\": [\"/outputs/job123-p1-0.mp4\"]\n    }\n  }\n]\n```",
+        "description": "**List statuses of all performance test jobs.**\n\n## Operation\n\nReads current state and metrics for every performance test job created via the performance test API.\n\n## Parameters\n- `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted\n- `offset` *(optional, default 0)* - Number of matching jobs to skip\n- `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`\n\n## Response Headers\n- `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of PerformanceJobStatus objects |\n| 422  | Invalid `limit`, `offset` or `state` |\n| 500  | Unexpected internal error |\n\n## Conditions\n\n### \u2705 Success\n- TestsManager is initialized\n- Zero or more jobs may be present\n\n### \u274c Failure\n- Internal errors \u2192 500\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"job123\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 120000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"total_fps\": 480.0,\n    \"per_stream_fps\": 30.0,\n    \"min_stream_fps\": 27.5,\n    \"total_streams\": 16,\n    \"streams_per_pipeline\": [\n      {\"id\": \"pipeline-1\", \"streams\": 8},\n      {\"id\": \"pipeline-2\", \"streams\": 8}\n    ],\n    \"video_output_paths\": {\n      \"pipeline-1\": [\"/outputs/job123-p1-0.mp4\"]\n    }\n  }\n]\n```",
         "operationId": "get_performance_statuses",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TestJobState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/PerformanceJobStatus"
                   },
-                  "type": "array",
                   "title": "Response Get Performance Statuses"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1242,19 +1356,76 @@
           "jobs"
         ],
         "summary": "List all density test jobs",
-        "description": "**List statuses of all density test jobs.**\n\n## Operation\n\nReads current state and metrics for every density test job.\n\n## Parameters\n\nNone\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of DensityJobStatus objects |\n\n## Conditions\n\n### \u2705 Success\n- TestsManager is initialized\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"job456\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 45000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"total_fps\": null,\n    \"per_stream_fps\": 28.5,\n    \"min_stream_fps\": 25.1,\n    \"total_streams\": 32,\n    \"streams_per_pipeline\": [\n      {\"id\": \"pipeline-1\", \"streams\": 16},\n      {\"id\": \"pipeline-2\", \"streams\": 16}\n    ],\n    \"video_output_paths\": {\n      \"pipeline-1\": [\"/outputs/job456-p1-0.mp4\"]\n    }\n  }\n]\n```",
+        "description": "**List statuses of all density test jobs.**\n\n## Operation\n\nReads current state and metrics for every density test job.\n\n## Parameters\n- `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted\n- `offset` *(optional, default 0)* - Number of matching jobs to skip\n- `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`\n\n## Response Headers\n- `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of DensityJobStatus objects |\n| 422  | Invalid `limit`, `offset` or `state` |\n\n## Conditions\n\n### \u2705 Success\n- TestsManager is initialized\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"job456\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 45000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"total_fps\": null,\n    \"per_stream_fps\": 28.5,\n    \"min_stream_fps\": 25.1,\n    \"total_streams\": 32,\n    \"streams_per_pipeline\": [\n      {\"id\": \"pipeline-1\", \"streams\": 16},\n      {\"id\": \"pipeline-2\", \"streams\": 16}\n    ],\n    \"video_output_paths\": {\n      \"pipeline-1\": [\"/outputs/job456-p1-0.mp4\"]\n    }\n  }\n]\n```",
         "operationId": "get_density_statuses",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TestJobState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/DensityJobStatus"
                   },
-                  "type": "array",
                   "title": "Response Get Density Statuses"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1455,19 +1626,76 @@
           "jobs"
         ],
         "summary": "List all benchmark suite jobs",
-        "description": "List statuses of all benchmark-suite orchestration jobs.",
+        "description": "# List Benchmark Suite Jobs\n\n## Operation\nReturn the status of benchmark-suite orchestration jobs: unfinished jobs\nfirst, then finished ones, each newest first.\n\n## Parameters\n- `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted\n- `offset` *(optional, default 0)* - Number of matching jobs to skip\n- `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`\n\n## Response Headers\n- `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | BenchmarkJobStatus objects, possibly empty |\n| 422 | Invalid `limit`, `offset` or `state` |\n\n## Example\n`GET /api/v1/jobs/tests/benchmark/status?limit=10&state=COMPLETED`",
         "operationId": "get_benchmark_statuses",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TestJobState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/BenchmarkJobStatus"
                   },
-                  "type": "array",
                   "title": "Response Get Benchmark Statuses"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1658,19 +1886,76 @@
           "jobs"
         ],
         "summary": "List all optimization jobs",
-        "description": "**List statuses of all optimization jobs.**\n\n## Operation\n\nReads current state and results for every optimization job.\n\n## Parameters\n\nNone\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of OptimizationJobStatus objects |\n\n## Conditions\n\n### \u2705 Success\n- OptimizationManager is initialized\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"opt789\",\n    \"type\": \"OPTIMIZE\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 20000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"total_fps\": null,\n    \"original_pipeline_graph\": {\"nodes\": [], \"edges\": []},\n    \"optimized_pipeline_graph\": null,\n    \"original_pipeline_description\": \"videotestsrc ! fakesink\",\n    \"optimized_pipeline_description\": null\n  }\n]\n```",
+        "description": "**List statuses of all optimization jobs.**\n\n## Operation\n\nReads current state and results for every optimization job.\n\n## Parameters\n- `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted\n- `offset` *(optional, default 0)* - Number of matching jobs to skip\n- `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`\n\n## Response Headers\n- `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of OptimizationJobStatus objects |\n| 422  | Invalid `limit`, `offset` or `state` |\n\n## Conditions\n\n### \u2705 Success\n- OptimizationManager is initialized\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"opt789\",\n    \"type\": \"OPTIMIZE\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 20000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"total_fps\": null,\n    \"original_pipeline_graph\": {\"nodes\": [], \"edges\": []},\n    \"optimized_pipeline_graph\": null,\n    \"original_pipeline_description\": \"videotestsrc ! fakesink\",\n    \"optimized_pipeline_description\": null\n  }\n]\n```",
         "operationId": "get_optimization_statuses",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OptimizationJobState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/OptimizationJobStatus"
                   },
-                  "type": "array",
                   "title": "Response Get Optimization Statuses"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1851,19 +2136,76 @@
           "jobs"
         ],
         "summary": "List all validation jobs",
-        "description": "**List statuses of all validation jobs.**\n\n## Operation\n\nReads current state and validation result for all validation jobs.\n\n## Parameters\n\nNone\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of ValidationJobStatus objects |\n\n## Conditions\n\n### \u2705 Success\n- ValidationManager is initialized\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"val001\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 10000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"is_valid\": null\n  }\n]\n```",
+        "description": "**List statuses of all validation jobs.**\n\n## Operation\n\nReads current state and validation result for all validation jobs.\n\n## Parameters\n- `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted\n- `offset` *(optional, default 0)* - Number of matching jobs to skip\n- `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`\n\n## Response Headers\n- `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`\n\n## Response Format\n\n| Code | Description |\n|------|-------------|\n| 200  | JSON array of ValidationJobStatus objects |\n| 422  | Invalid `limit`, `offset` or `state` |\n\n## Conditions\n\n### \u2705 Success\n- ValidationManager is initialized\n\n## Example Response\n\n```json\n[\n  {\n    \"id\": \"val001\",\n    \"start_time\": 1715000000000,\n    \"elapsed_time\": 10000,\n    \"state\": \"RUNNING\",\n    \"details\": [],\n    \"is_valid\": null\n  }\n]\n```",
         "operationId": "get_validation_statuses",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ValidationJobState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/ValidationJobStatus"
                   },
-                  "type": "array",
                   "title": "Response Get Validation Statuses"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1983,19 +2325,76 @@
           "jobs"
         ],
         "summary": "List all model download jobs",
-        "description": "# List Model Download Jobs\n\nReturn the current status of every model download job created via\n`POST /models/download`. Jobs live in memory only (mirrors the\noptimization/validation pattern) and are lost on restart, but\ncompleted downloads are still reflected by `GET /models` via the\ninstalled-models registry.",
+        "description": "# List Model Download Jobs\n\n## Operation\nReturn the current status of model download jobs created via\n`POST /models/download`: unfinished jobs first, then finished ones,\neach newest first. Jobs are stored in the database and survive a\nrestart.\n\n## Parameters\n- `limit` *(optional, 1-500)* - Maximum number of jobs; all jobs when omitted\n- `offset` *(optional, default 0)* - Number of matching jobs to skip\n- `state` *(optional)* - Only jobs in this state: `RUNNING`, `COMPLETED`, `FAILED`\n\n## Response Headers\n- `X-Total-Count` - Number of jobs matching the filter, ignoring `limit` and `offset`\n\n## Response Codes\n| Code | Description |\n|------|-------------|\n| 200 | ModelDownloadJobStatus objects, possibly empty |\n| 422 | Invalid `limit`, `offset` or `state` |\n\n## Example\n`GET /api/v1/jobs/models/status?limit=10&offset=20`",
         "operationId": "get_model_download_statuses",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ModelDownloadJobState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/ModelDownloadJobStatus"
                   },
-                  "type": "array",
                   "title": "Response Get Model Download Statuses"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -2563,7 +2962,7 @@
           "pipelines"
         ],
         "summary": "Create Pipeline",
-        "description": "**Create a new user-defined pipeline.**\n\n## Operation\n1. Enforce `USER_CREATED` source\n2. Delegate to `PipelineManager.add_pipeline()`\n3. Return generated pipeline ID\n\n## Auto-Generated Fields\nThe backend automatically sets:\n- Pipeline ID (generated from name)\n- Timestamps (`created_at` and `modified_at`)\n- Variant IDs (generated from variant names)\n- Variant `read_only=False` for all variants\n- Pipeline `thumbnail=None` (user-created pipelines)\n\n## Request Body\n**`PipelineDefinition`** with:\n- `name` *(required)* - Non-empty pipeline name\n- `description` *(required)* - Human-readable description\n- `source` *(ignored)* - Forced to `USER_CREATED`\n- `tags` *(optional)* - List of categorization tags\n- `variants` *(required)* - List of `VariantCreate` objects:\n  - `name` - Variant name\n  - `pipeline_graph` - Advanced graph representation\n  - `pipeline_graph_simple` - Simplified graph representation\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 201 | `PipelineCreationResponse` with generated pipeline `id` |\n| 400 | `MessageResponse` - Invalid pipeline definition |\n| 500 | `MessageResponse` - Unexpected error |\n\n## Conditions\n\n### \u2705 Success\n- Valid PipelineDefinition\n- PipelineManager successfully creates pipeline\n\n### \u274c Failure\n- Invalid pipeline definition \u2192 400\n- Unhandled error \u2192 500\n\n## Examples\n\n### Request\n```json\n{\n  \"name\": \"vehicle-detection\",\n  \"description\": \"Simple vehicle detection pipeline\",\n  \"tags\": [\"detection\", \"vehicle\"],\n  \"variants\": [\n    {\n      \"name\": \"CPU\",\n      \"pipeline_graph\": {...},\n      \"pipeline_graph_simple\": {...}\n    }\n  ]\n}\n```\n\n### Success Response (201)\n```json\n{\n  \"id\": \"pipeline-a3f5d9e1\"\n}\n```\n\n### Error Response (400)\n```json\n{\n  \"message\": \"Pipeline name cannot be empty\"\n}\n```",
+        "description": "**Create a new user-defined pipeline.**\n\n## Operation\n1. Enforce `USER_CREATED` source\n2. Delegate to `PipelineManager.add_pipeline()`\n3. Return generated pipeline ID\n\n## Auto-Generated Fields\nThe backend automatically sets:\n- Pipeline ID (generated from name)\n- Timestamps (`created_at` and `modified_at`)\n- Variant IDs (generated from variant names)\n- Variant `read_only=False` for all variants\n- Pipeline `thumbnail=None` (user-created pipelines)\n\n## Request Body\n**`PipelineDefinition`** with:\n- `name` *(required)* - Non-empty pipeline name\n- `description` *(required)* - Human-readable description\n- `source` *(ignored)* - Forced to `USER_CREATED`\n- `tags` *(optional)* - List of categorization tags\n- `variants` *(required)* - List of `VariantCreate` objects:\n  - `name` - Variant name\n  - `pipeline_graph` - Advanced graph representation\n  - `pipeline_graph_simple` - Simplified graph representation\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 201 | `PipelineCreationResponse` with generated pipeline `id` |\n| 400 | `MessageResponse` - Invalid pipeline definition |\n| 500 | `MessageResponse` - Unexpected error |\n\n## Conditions\n\n### \u2705 Success\n- Valid PipelineDefinition\n- PipelineManager successfully creates pipeline\n\n### \u274c Failure\n- Invalid pipeline definition \u2192 400\n- Unhandled error \u2192 500\n\n## Examples\n\n### Request\n```json\n{\n  \"name\": \"vehicle-detection\",\n  \"description\": \"Simple vehicle detection pipeline\",\n  \"tags\": [\"detection\", \"vehicle\"],\n  \"variants\": [\n    {\n      \"name\": \"CPU\",\n      \"pipeline_graph\": {...},\n      \"pipeline_graph_simple\": {...}\n    }\n  ]\n}\n```\n\n### Success Response (201)\n```json\n{\n  \"id\": \"user-vehicle-detection\"\n}\n```\n\n### Error Response (400)\n```json\n{\n  \"message\": \"Pipeline name cannot be empty\"\n}\n```",
         "operationId": "create_pipeline",
         "requestBody": {
           "content": {
@@ -8903,7 +9302,7 @@
           "id"
         ],
         "title": "PipelineCreationResponse",
-        "description": "**Response body returned after a new pipeline is created.**\n\n## Attributes\n- `id` - Identifier of the created pipeline\n\n### Example\n```json\n{\n  \"id\": \"pipeline-a3f5d9e1\"\n}\n```"
+        "description": "**Response body returned after a new pipeline is created.**\n\n## Attributes\n- `id` - Identifier of the created pipeline\n\n### Example\n```json\n{\n  \"id\": \"user-vehicle-detection\"\n}\n```"
       },
       "PipelineDefinition": {
         "properties": {

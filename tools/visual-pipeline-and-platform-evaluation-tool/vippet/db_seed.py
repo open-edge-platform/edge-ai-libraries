@@ -1,5 +1,6 @@
 """Database seed data loaded during application startup."""
 
+import asyncio
 from datetime import datetime, timezone
 import logging
 import os
@@ -10,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import yaml
 
+from internal_types import InternalPipelineSource
 from models import GENAI_SENTINEL_FILE, MODELS_PATH
 from orm_models import (
     BenchmarkSuite,
@@ -17,7 +19,10 @@ from orm_models import (
     BenchmarkWorkload,
     Model,
     ModelVariant,
+    PipelineRow,
 )
+from pipeline_codec import pipeline_to_row
+from predefined_pipelines import parse_predefined_pipelines
 from utils import slugify_text
 
 logger = logging.getLogger(__name__)
@@ -58,13 +63,6 @@ class SuiteSpec(TypedDict):
     name: str
     description: str
     workloads: list[WorkloadSpec]
-
-
-class PipelineSeedSpec(TypedDict):
-    """Placeholder pipeline seed configuration for future DB persistence."""
-
-    name: str
-    variants: list[dict[str, Any]]
 
 
 class ModelPrecisionSpec(TypedDict):
@@ -490,23 +488,6 @@ def _load_model_catalog_specs() -> list[ModelCatalogSpec]:
     return model_specs
 
 
-def _load_pipeline_seed_specs_placeholder() -> list[PipelineSeedSpec]:
-    """Placeholder for future pipeline definitions loaded into DB from YAML."""
-    logger.info(
-        "Pipeline DB seed loader is not implemented yet. "
-        "Future work: load pipeline definitions from YAML files."
-    )
-    return []
-
-
-async def _seed_pipeline_definitions_placeholder(
-    _session: AsyncSession,
-    _pipeline_specs: list[PipelineSeedSpec],
-) -> None:
-    """Placeholder applier for future pipeline-definition DB seed entries."""
-    return None
-
-
 async def _seed_benchmark_suites(
     session: AsyncSession,
     suite_specs: list[SuiteSpec],
@@ -724,11 +705,6 @@ def _get_seed_object_specs() -> list[SeedObjectSpec]:
             loader=_load_model_catalog_specs,
             applier=_seed_models,
         ),
-        SeedObjectSpec(
-            name="pipeline definitions (placeholder)",
-            loader=_load_pipeline_seed_specs_placeholder,
-            applier=_seed_pipeline_definitions_placeholder,
-        ),
     ]
 
 
@@ -751,3 +727,42 @@ async def seed_initial_data(
             )
 
         await session.commit()
+
+
+async def seed_predefined_pipelines(
+    session_maker: async_sessionmaker[AsyncSession],
+) -> int:
+    """
+    Insert the built-in pipelines that are not in the database yet.
+
+    A row that already has a pipeline's id is never updated, so YAML changes
+    reach only pipelines that are new to the database. Separate from
+    ``seed_initial_data`` because graph parsing needs the model catalog cache
+    loaded from the database and ``VideosManager`` initialized first.
+
+    Returns:
+        int: Number of pipelines inserted.
+    """
+    if os.environ.get("DB_SEED_ON_STARTUP", "true").lower() != "true":
+        return 0
+
+    pipelines = await asyncio.to_thread(parse_predefined_pipelines)
+    inserted = 0
+    async with session_maker() as session:
+        for pipeline in pipelines:
+            existing_source = await session.scalar(
+                select(PipelineRow.source).where(PipelineRow.id == pipeline.id)
+            )
+            if existing_source is None:
+                session.add(pipeline_to_row(pipeline))
+                inserted += 1
+            elif existing_source != InternalPipelineSource.PREDEFINED.value:
+                logger.warning(
+                    "Predefined pipeline '%s' not seeded: a %s pipeline has the same id",
+                    pipeline.id,
+                    existing_source,
+                )
+        await session.commit()
+
+    logger.info("Database seed inserted %d predefined pipelines", inserted)
+    return inserted

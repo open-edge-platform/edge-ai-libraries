@@ -146,7 +146,7 @@ def create_pipeline(body: schemas.PipelineDefinition):
     ### Success Response (201)
     ```json
     {
-      "id": "pipeline-a3f5d9e1"
+      "id": "user-vehicle-detection"
     }
     ```
 

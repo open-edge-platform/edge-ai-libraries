@@ -11,7 +11,7 @@ from typing import TypeVar
 
 from sqlalchemy import select
 
-from database import async_session_maker
+import database
 from device import DeviceDiscovery, DeviceFamily
 from internal_types import (
     InternalBenchmarkJobStatus,
@@ -23,6 +23,14 @@ from internal_types import (
     InternalPerformanceTestSpec,
     InternalPipelinePerformanceSpec,
     InternalTestJobState,
+)
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    decode_stored_page,
+    merge_page,
 )
 from managers import benchmark_metrics as metrics
 from managers import benchmark_scoring as scoring
@@ -74,7 +82,13 @@ class _BenchmarkPlan:
 
 
 class BenchmarkManager:
-    """Thread-safe singleton orchestrating sequential benchmark suite runs."""
+    """
+    Thread-safe singleton orchestrating sequential benchmark suite runs.
+
+    Jobs are persisted, and only unfinished ones are kept in memory. The methods
+    that read or write jobs access the database with ``asyncio.run``, so they
+    must not be called from a running event loop.
+    """
 
     _instance: "BenchmarkManager | None" = None
     _lock = threading.Lock()
@@ -91,9 +105,14 @@ class BenchmarkManager:
             return
         self._initialized = True
 
+        # Unfinished jobs (and finished ones that could not be stored) by job id
         self.jobs: dict[str, InternalBenchmarkJobStatus] = {}
         self._cancel_requested: set[str] = set()
         self._jobs_lock = threading.Lock()
+        self._job_store = JobStore()
+        self._persistence = JobPersistence(
+            JobType.BENCHMARK, self._job_store, lock=self._jobs_lock, log=logger
+        )
 
     @staticmethod
     def _generate_job_id() -> str:
@@ -155,22 +174,61 @@ class BenchmarkManager:
         with self._jobs_lock:
             self.jobs[job_id] = job
 
-        thread = threading.Thread(
-            target=self._execute_benchmark_plan,
-            args=(job_id, plan),
-            daemon=True,
-        )
-        thread.start()
+        try:
+            self._persistence.save(job)
+            thread = threading.Thread(
+                target=self._execute_benchmark_plan,
+                args=(job_id, plan),
+                daemon=True,
+            )
+            thread.start()
+        except Exception as exc:
+            self._discard_unstarted_job(job, plan.suite_run_id, str(exc))
+            raise
 
         return job_id
+
+    def _discard_unstarted_job(
+        self, job: InternalBenchmarkJobStatus, suite_run_id: int, reason: str
+    ) -> None:
+        with self._jobs_lock:
+            job.state = InternalTestJobState.FAILED
+            job.end_time = int(time.time() * 1000)
+            job.details = [reason]
+        self._persist_finished_job(job.id)
+        try:
+            self._run_db(self._update_suite_run_status(suite_run_id, "failed"))
+        except Exception:
+            logger.exception(
+                "Failed to mark suite run of benchmark job %s failed", job.id
+            )
+
+    def _save_progress(self, job_id: str) -> None:
+        with self._jobs_lock:
+            job = self.jobs.get(job_id)
+        if job is None:
+            return
+        try:
+            self._persistence.save(job)
+        except Exception:
+            logger.exception("Failed to store progress of benchmark job %s", job_id)
+
+    def _persist_finished_job(self, job_id: str) -> None:
+        with self._jobs_lock:
+            job = self.jobs.get(job_id)
+            self._cancel_requested.discard(job_id)
+        if job is not None:
+            self._persistence.persist_finished(
+                job, forget=lambda: self.jobs.pop(job_id, None)
+            )
 
     async def _create_benchmark_plan(
         self, suite_slug: str, job_id: str
     ) -> _BenchmarkPlan:
-        if async_session_maker is None:
+        if database.async_session_maker is None:
             raise RuntimeError("Database not initialized. Call init_db() first.")
 
-        async with async_session_maker() as session:
+        async with database.async_session_maker() as session:
             suite = await session.scalar(
                 select(BenchmarkSuite).where(BenchmarkSuite.slug == suite_slug)
             )
@@ -269,10 +327,10 @@ class BenchmarkManager:
             )
 
     async def _update_suite_run_status(self, suite_run_id: int, status: str) -> None:
-        if async_session_maker is None:
+        if database.async_session_maker is None:
             raise RuntimeError("Database not initialized. Call init_db() first.")
 
-        async with async_session_maker() as session:
+        async with database.async_session_maker() as session:
             suite_run = await session.scalar(
                 select(BenchmarkSuiteRun).where(BenchmarkSuiteRun.id == suite_run_id)
             )
@@ -368,10 +426,10 @@ class BenchmarkManager:
         status: str,
         start_time_ms: int | None = None,
     ) -> None:
-        if async_session_maker is None:
+        if database.async_session_maker is None:
             raise RuntimeError("Database not initialized. Call init_db() first.")
 
-        async with async_session_maker() as session:
+        async with database.async_session_maker() as session:
             test_case_run = await session.scalar(
                 select(BenchmarkTestCaseRun).where(
                     BenchmarkTestCaseRun.id == test_case_run_id
@@ -389,10 +447,10 @@ class BenchmarkManager:
 
     async def _update_workload_run_status(self, workload_run_id: int) -> None:
         """Update workload_run status based on aggregate of its test_case_run statuses."""
-        if async_session_maker is None:
+        if database.async_session_maker is None:
             raise RuntimeError("Database not initialized. Call init_db() first.")
 
-        async with async_session_maker() as session:
+        async with database.async_session_maker() as session:
             workload_run = await session.scalar(
                 select(BenchmarkWorkloadRun).where(
                     BenchmarkWorkloadRun.id == workload_run_id
@@ -454,10 +512,10 @@ class BenchmarkManager:
     async def _mark_workload_run_started(
         self, workload_run_id: int, start_time_ms: int
     ) -> None:
-        if async_session_maker is None:
+        if database.async_session_maker is None:
             raise RuntimeError("Database not initialized. Call init_db() first.")
 
-        async with async_session_maker() as session:
+        async with database.async_session_maker() as session:
             workload_run = await session.scalar(
                 select(BenchmarkWorkloadRun).where(
                     BenchmarkWorkloadRun.id == workload_run_id
@@ -469,10 +527,10 @@ class BenchmarkManager:
 
     async def _mark_created_runs_cancelled(self, suite_run_id: int) -> None:
         """Mark remaining created workload/test-case runs as cancelled for a suite run."""
-        if async_session_maker is None:
+        if database.async_session_maker is None:
             raise RuntimeError("Database not initialized. Call init_db() first.")
 
-        async with async_session_maker() as session:
+        async with database.async_session_maker() as session:
             workload_runs_result = await session.execute(
                 select(BenchmarkWorkloadRun).where(
                     BenchmarkWorkloadRun.suite_run_id == suite_run_id
@@ -520,10 +578,10 @@ class BenchmarkManager:
         metrics_text: str | None,
         cancelled: bool,
     ) -> None:
-        if async_session_maker is None:
+        if database.async_session_maker is None:
             raise RuntimeError("Database not initialized. Call init_db() first.")
 
-        async with async_session_maker() as session:
+        async with database.async_session_maker() as session:
             suite_run = await session.scalar(
                 select(BenchmarkSuiteRun).where(BenchmarkSuiteRun.id == suite_run_id)
             )
@@ -648,6 +706,8 @@ class BenchmarkManager:
                     job.current_performance_job_id = planned.performance_job_id
                     job.details = [f"Running test case {index}/{plan.total_test_cases}"]
 
+                self._save_progress(benchmark_job_id)
+
                 case_start_ms = int(time.time() * 1000)
 
                 self._run_db(
@@ -697,6 +757,7 @@ class BenchmarkManager:
                         job = self.jobs.get(benchmark_job_id)
                         if job is not None:
                             job.completed_test_cases = index
+                    self._save_progress(benchmark_job_id)
                     continue
 
                 if not self._is_device_available(variant.name):
@@ -718,6 +779,7 @@ class BenchmarkManager:
                         job = self.jobs.get(benchmark_job_id)
                         if job is not None:
                             job.completed_test_cases = index
+                    self._save_progress(benchmark_job_id)
                     continue
 
                 internal_spec = self._build_internal_performance_spec(
@@ -794,6 +856,8 @@ class BenchmarkManager:
                         job.details = ["Cancelled by user"]
                         return
 
+                self._save_progress(benchmark_job_id)
+
             with self._jobs_lock:
                 job = self.jobs.get(benchmark_job_id)
                 if job is None:
@@ -840,44 +904,100 @@ class BenchmarkManager:
             with self._jobs_lock:
                 job = self.jobs.get(benchmark_job_id)
                 if job is not None:
+                    job.state = InternalTestJobState.FAILED
+                    job.end_time = int(time.time() * 1000)
+                    job.details = [str(exc)]
+                    job.current_test_case_run_id = None
+                    job.current_performance_job_id = None
                     self._run_db(
                         self._update_suite_run_status(
                             suite_run_id=plan.suite_run_id,
                             status="failed",
                         )
                     )
-                    job.state = InternalTestJobState.FAILED
-                    job.end_time = int(time.time() * 1000)
-                    job.details = [str(exc)]
-                    job.current_test_case_run_id = None
-                    job.current_performance_job_id = None
+        finally:
+            self._persist_finished_job(benchmark_job_id)
 
     def get_job_statuses(self) -> list[InternalBenchmarkJobStatus]:
+        statuses, _ = self.get_job_statuses_page()
+        return statuses
+
+    def get_job_statuses_page(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        state: InternalTestJobState | None = None,
+    ) -> tuple[list[InternalBenchmarkJobStatus], int]:
+        """
+        Return one page of benchmark jobs and the number of matching jobs.
+
+        Args:
+            limit: Maximum number of jobs, or None for all.
+            offset: Number of matching jobs to skip.
+            state: Only jobs in this state, or None for any state.
+
+        Returns:
+            tuple[list, int]: Jobs held in memory followed by stored ones, each
+            newest first, and the total number of matching jobs.
+        """
         with self._jobs_lock:
-            return list(self.jobs.values())
+            in_memory = list(self.jobs.values())
+        matching = sorted(
+            (job for job in in_memory if state is None or job.state == state),
+            key=lambda job: (job.start_time, job.id),
+            reverse=True,
+        )
+        # Every job in memory is excluded, not only the matching ones: its stored
+        # row may be older than the job and still have a different state.
+        in_memory_ids = {job.id for job in in_memory}
+
+        def stored_page(
+            db_limit: int | None, db_offset: int, _: set[str]
+        ) -> tuple[list[InternalBenchmarkJobStatus], int]:
+            payloads, total = self._job_store.page(
+                JobType.BENCHMARK,
+                limit=db_limit,
+                offset=db_offset,
+                state=None if state is None else state.value,
+                exclude_ids=in_memory_ids,
+            )
+            return decode_stored_page(InternalBenchmarkJobStatus, payloads), total
+
+        return merge_page(matching, stored_page, limit=limit, offset=offset)
 
     def get_job_status(self, job_id: str) -> InternalBenchmarkJobStatus | None:
         with self._jobs_lock:
-            return self.jobs.get(job_id)
+            job = self.jobs.get(job_id)
+        if job is not None:
+            return job
+        payload = self._job_store.get(JobType.BENCHMARK, job_id)
+        if payload is None:
+            return None
+        return decode_stored(InternalBenchmarkJobStatus, payload)
 
     def get_job_summary(self, job_id: str) -> InternalBenchmarkJobSummary | None:
-        with self._jobs_lock:
-            job = self.jobs.get(job_id)
-            if job is None:
-                return None
-            return InternalBenchmarkJobSummary(
-                id=job.id,
-                suite_slug=job.suite_slug,
-                suite_run_id=job.suite_run_id,
-            )
+        job = self.get_job_status(job_id)
+        if job is None:
+            return None
+        return InternalBenchmarkJobSummary(
+            id=job.id,
+            suite_slug=job.suite_slug,
+            suite_run_id=job.suite_run_id,
+        )
 
     def stop_job(self, job_id: str) -> tuple[bool, str]:
+        job = self.get_job_status(job_id)
+        if job is None:
+            return False, f"Job {job_id} not found"
+
         with self._jobs_lock:
-            job = self.jobs.get(job_id)
-            if job is None:
-                return False, f"Job {job_id} not found"
             if job.state != InternalTestJobState.RUNNING:
                 return False, f"Job {job_id} is not running (state: {job.state})"
+            # A stored job can read as running if its final save failed earlier;
+            # nothing would ever consume a cancel request for it.
+            if job_id not in self.jobs:
+                return False, f"Job {job_id} is not running"
 
             self._cancel_requested.add(job_id)
             active_performance_job_id = job.current_performance_job_id

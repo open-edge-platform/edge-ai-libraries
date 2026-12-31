@@ -24,3 +24,6 @@ shared/.ui-*.stamp
 /report.html
 /report.xml
 docs/superpowers/*
+
+graphify-out/
+.graphifyignore

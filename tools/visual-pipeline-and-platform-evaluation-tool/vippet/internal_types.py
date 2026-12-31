@@ -1418,7 +1418,7 @@ class InternalModelDownloadJobStatus:
     Internal state of a single model download job.
 
     Mirrors the optimization/validation job pattern: no cancellation, jobs
-    live in memory only. ``external_job_id`` is kept internal and is not
+    are stored in the database. ``external_job_id`` is kept internal and is not
     exposed by the API.
 
     Attributes:

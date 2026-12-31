@@ -15,6 +15,14 @@ from internal_types import (
     InternalPipelineRequestOptimize,
     InternalVariant,
 )
+from job_store import (
+    JobPersistence,
+    JobStore,
+    JobType,
+    decode_stored,
+    decode_stored_page,
+    merge_page,
+)
 from managers.execution_coordinator import (
     ExecutionCoordinator,
     ExecutionLease,
@@ -175,6 +183,7 @@ class OptimizationManager:
     * create and track :class:`InternalOptimizationJobStatus` instances,
     * run optimizations asynchronously in background threads on specific variants,
     * expose job status and summaries in a thread-safe manner,
+    * store jobs in the database; only unfinished ones are kept in memory,
     * maintain both advanced and simple views of variant graphs throughout optimization,
     * convert between GStreamer pipeline strings and graph representations.
     """
@@ -196,13 +205,20 @@ class OptimizationManager:
             return
         self._initialized = True
 
-        # All known jobs keyed by job id
+        # Jobs not yet stored as finished, keyed by job id
         self.jobs: dict[str, InternalOptimizationJobStatus] = {}
         # Currently running OptimizationRunner instances keyed by job id
         self.runners: dict[str, OptimizationRunner] = {}
         # Shared lock protecting access to ``jobs`` and ``runners``
         self._jobs_lock = threading.Lock()
         self.logger = logging.getLogger("OptimizationManager")
+        self._job_store = JobStore()
+        self._persistence = JobPersistence(
+            JobType.OPTIMIZATION,
+            self._job_store,
+            lock=self._jobs_lock,
+            log=self.logger,
+        )
 
     @staticmethod
     def _generate_job_id() -> str:
@@ -283,6 +299,9 @@ class OptimizationManager:
             ValueError: The optimization type is unknown, or, for OPTIMIZE,
                 ``search_duration`` or ``sample_duration`` is invalid.
             JobExecutionConflictError: Another pipeline execution job is running.
+
+        Uses ``asyncio.run`` to store the job, so it must not be called from a
+        running event loop. The same applies to the other public methods.
         """
         variant.pipeline_graph.validate_rtsp_sources()
 
@@ -298,6 +317,7 @@ class OptimizationManager:
             groups=[PIPELINE_EXECUTION_GROUP],
         )
 
+        stored = False
         try:
             # Get pipeline description from the variant's advanced graph
             pipeline_description = variant.pipeline_graph.to_pipeline_description()
@@ -320,6 +340,8 @@ class OptimizationManager:
             with self._jobs_lock:
                 self.jobs[job_id] = job
                 self.runners[job_id] = runner
+            self._persistence.save(job)
+            stored = True
 
             # Start execution in background thread. The variant name is passed
             # down so _execute_optimization can map it to an allowed device list
@@ -337,26 +359,81 @@ class OptimizationManager:
                 daemon=True,
             )
             thread.start()
-        except Exception:
+        except Exception as e:
+            if stored:
+                self._update_job_error(job_id, str(e))
+                self._persist_finished_job(job_id)
             with self._jobs_lock:
-                self.jobs.pop(job_id, None)
+                if not stored:
+                    self.jobs.pop(job_id, None)
                 self.runners.pop(job_id, None)
             ExecutionCoordinator().release(execution_lease)
             raise
 
         return job_id
 
+    def _persist_finished_job(self, job_id: str) -> None:
+        with self._jobs_lock:
+            job = self.jobs.get(job_id)
+        if job is not None:
+            self._persistence.persist_finished(
+                job, forget=lambda: self.jobs.pop(job_id, None)
+            )
+
     def get_all_job_statuses(self) -> list[InternalOptimizationJobStatus]:
         """
         Return internal status objects for all known optimization jobs.
 
-        Access is protected by a lock to avoid reading partial updates.
+        Unfinished jobs come first, then stored ones, each newest first.
         The route layer is responsible for converting these to API DTOs.
         """
+        statuses, _ = self.get_job_statuses_page()
+        self.logger.debug(f"Current pipeline optimization job statuses: {statuses}")
+        return statuses
+
+    def get_job_statuses_page(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        state: InternalOptimizationJobState | None = None,
+    ) -> tuple[list[InternalOptimizationJobStatus], int]:
+        """
+        Return one page of jobs and the number of matching jobs.
+
+        Args:
+            limit: Maximum number of jobs, or None for all.
+            offset: Number of matching jobs to skip.
+            state: Only jobs in this state, or None for any state.
+
+        Returns:
+            tuple[list, int]: Jobs held in memory followed by stored ones, each
+            newest first, and the total number of matching jobs.
+        """
         with self._jobs_lock:
-            statuses = list(self.jobs.values())
-            self.logger.debug(f"Current pipeline optimization job statuses: {statuses}")
-            return statuses
+            in_memory = list(self.jobs.values())
+        matching = sorted(
+            (job for job in in_memory if state is None or job.state == state),
+            key=lambda job: (job.start_time, job.id),
+            reverse=True,
+        )
+        # Every job in memory is excluded, not only the matching ones: its stored
+        # row may be older than the job and still have a different state.
+        in_memory_ids = {job.id for job in in_memory}
+
+        def stored_page(
+            db_limit: int | None, db_offset: int, _: set[str]
+        ) -> tuple[list[InternalOptimizationJobStatus], int]:
+            payloads, total = self._job_store.page(
+                JobType.OPTIMIZATION,
+                limit=db_limit,
+                offset=db_offset,
+                state=None if state is None else state.value,
+                exclude_ids=in_memory_ids,
+            )
+            return decode_stored_page(InternalOptimizationJobStatus, payloads), total
+
+        return merge_page(matching, stored_page, limit=limit, offset=offset)
 
     def get_job_status(self, job_id: str) -> InternalOptimizationJobStatus | None:
         """
@@ -367,10 +444,15 @@ class OptimizationManager:
         """
         with self._jobs_lock:
             job = self.jobs.get(job_id)
+        if job is None:
+            payload = self._job_store.get(JobType.OPTIMIZATION, job_id)
+            if payload is None:
+                return None
+            job = decode_stored(InternalOptimizationJobStatus, payload)
             if job is None:
                 return None
-            self.logger.debug(f"Pipeline optimization job status for {job_id}: {job}")
-            return job
+        self.logger.debug(f"Pipeline optimization job status for {job_id}: {job}")
+        return job
 
     def get_job_summary(self, job_id: str) -> InternalOptimizationJobSummary | None:
         """
@@ -379,21 +461,18 @@ class OptimizationManager:
         The summary contains only the job id and the original optimization
         request as internal types. The route layer converts to API DTO.
         """
-        with self._jobs_lock:
-            job = self.jobs.get(job_id)
-            if job is None:
-                return None
+        job = self.get_job_status(job_id)
+        if job is None:
+            return None
 
-            summary = InternalOptimizationJobSummary(
-                id=job.id,
-                request=job.request,
-            )
+        summary = InternalOptimizationJobSummary(
+            id=job.id,
+            request=job.request,
+        )
 
-            self.logger.debug(
-                f"Pipeline optimization job summary for {job_id}: {summary}"
-            )
+        self.logger.debug(f"Pipeline optimization job summary for {job_id}: {summary}")
 
-            return summary
+        return summary
 
     def cancel_job(self, job_id: str) -> tuple[bool, str]:
         """
@@ -407,13 +486,13 @@ class OptimizationManager:
                 human-readable message. The message says "not found" for an
                 unknown job and "not running" for a job that already ended.
         """
-        with self._jobs_lock:
-            job = self.jobs.get(job_id)
-            if job is None:
-                msg = f"Optimization job {job_id} not found"
-                self.logger.warning(msg)
-                return False, msg
+        job = self.get_job_status(job_id)
+        if job is None:
+            msg = f"Optimization job {job_id} not found"
+            self.logger.warning(msg)
+            return False, msg
 
+        with self._jobs_lock:
             runner = self.runners.get(job_id)
             if job.state != InternalOptimizationJobState.RUNNING or runner is None:
                 msg = f"Optimization job {job_id} is not running (state: {job.state.value})"
@@ -524,7 +603,7 @@ class OptimizationManager:
             execution_lease: Lease released when the job ends.
 
         Returns:
-            None (updates job status in place via self.jobs[job_id])
+            None (updates the job, stores it and drops it from memory)
 
         Side effects:
             - Updates job state to COMPLETED or FAILED
@@ -596,5 +675,6 @@ class OptimizationManager:
         finally:
             with self._jobs_lock:
                 self.runners.pop(job_id, None)
+            self._persist_finished_job(job_id)
             if execution_lease is not None:
                 ExecutionCoordinator().release(execution_lease)

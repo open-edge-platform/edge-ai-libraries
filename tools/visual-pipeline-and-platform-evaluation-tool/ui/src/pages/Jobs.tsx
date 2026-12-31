@@ -4,14 +4,18 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
 import {
-  useGetAudioStatusesQuery,
-  useGetDensityStatusesQuery,
-  useGetOptimizationStatusesQuery,
-  useGetPerformanceStatusesQuery,
   useStopAudioJobMutation,
   useStopDensityTestJobMutation,
   useStopPerformanceTestJobMutation,
 } from "@/api/api.generated";
+import {
+  useGetAudioJobsPageQuery,
+  useGetDensityJobsPageQuery,
+  useGetOptimizationJobsPageQuery,
+  useGetPerformanceJobsPageQuery,
+} from "@/api/jobsPagination";
+import { NumberedPagination } from "@/components/shared/NumberedPagination";
+import { usePagedJobs } from "@/hooks/usePagedJobs";
 import {
   Table,
   TableBody,
@@ -25,6 +29,21 @@ import { PipelineName } from "@/features/pipelines/PipelineName.tsx";
 import { formatElapsedTimeMillis, formatTimestamp } from "@/lib/timeUtils.ts";
 import { handleApiError } from "@/lib/apiUtils.ts";
 import { cn } from "@/lib/utils";
+
+// Jobs absent from the given page are kept: they may only have moved to another one.
+const withoutFinishedJobs = (
+  stoppingIds: Set<string>,
+  jobs: { id: string; state: string }[],
+) => {
+  const finished = jobs.filter(
+    (job) => job.state !== "RUNNING" && stoppingIds.has(job.id),
+  );
+  if (finished.length === 0) return stoppingIds;
+
+  const next = new Set(stoppingIds);
+  finished.forEach((job) => next.delete(job.id));
+  return next;
+};
 
 export const Jobs = () => {
   const location = useLocation();
@@ -43,93 +62,68 @@ export const Jobs = () => {
   const [stopDensityTestJob] = useStopDensityTestJobMutation();
   const [stopAudioJob] = useStopAudioJobMutation();
 
-  const { data: performanceJobs, isLoading: isLoadingPerformance } =
-    useGetPerformanceStatusesQuery(undefined, {
-      pollingInterval: 2000,
-      skip: currentTab !== "performance",
-    });
+  const {
+    jobs: performanceJobs,
+    total: performanceTotal,
+    page: performancePage,
+    totalPages: performanceTotalPages,
+    setPage: setPerformancePage,
+    isLoading: isLoadingPerformance,
+  } = usePagedJobs(useGetPerformanceJobsPageQuery, {
+    skip: currentTab !== "performance",
+  });
 
-  const { data: densityJobs, isLoading: isLoadingDensity } =
-    useGetDensityStatusesQuery(undefined, {
-      pollingInterval: 2000,
-      skip: currentTab !== "density",
-    });
+  const {
+    jobs: densityJobs,
+    total: densityTotal,
+    page: densityPage,
+    totalPages: densityTotalPages,
+    setPage: setDensityPage,
+    isLoading: isLoadingDensity,
+  } = usePagedJobs(useGetDensityJobsPageQuery, {
+    skip: currentTab !== "density",
+  });
 
-  const { data: optimizationJobs, isLoading: isLoadingOptimization } =
-    useGetOptimizationStatusesQuery(undefined, {
-      pollingInterval: 2000,
-      skip: currentTab !== "optimize",
-    });
+  const {
+    jobs: optimizationJobs,
+    total: optimizationTotal,
+    page: optimizationPage,
+    totalPages: optimizationTotalPages,
+    setPage: setOptimizationPage,
+    isLoading: isLoadingOptimization,
+  } = usePagedJobs(useGetOptimizationJobsPageQuery, {
+    skip: currentTab !== "optimize",
+  });
 
-  const { data: audioJobs, isLoading: isLoadingAudio } =
-    useGetAudioStatusesQuery(undefined, {
-      pollingInterval: 2000,
-      skip: currentTab !== "audio",
-    });
+  const {
+    jobs: audioJobs,
+    total: audioTotal,
+    page: audioPage,
+    totalPages: audioTotalPages,
+    setPage: setAudioPage,
+    isLoading: isLoadingAudio,
+  } = usePagedJobs(useGetAudioJobsPageQuery, {
+    skip: currentTab !== "audio",
+  });
 
   useEffect(() => {
     if (!performanceJobs) return;
 
-    const runningIds = new Set(
-      performanceJobs
-        .filter((job) => job.state === "RUNNING")
-        .map((job) => job.id),
+    setStoppingPerformanceJobIds((prev) =>
+      withoutFinishedJobs(prev, performanceJobs),
     );
-
-    setStoppingPerformanceJobIds((prev) => {
-      if (prev.size === 0) return prev;
-
-      const next = new Set<string>();
-      prev.forEach((id) => {
-        if (runningIds.has(id)) {
-          next.add(id);
-        }
-      });
-
-      return next;
-    });
   }, [performanceJobs]);
 
   useEffect(() => {
     if (!densityJobs) return;
 
-    const runningIds = new Set(
-      densityJobs.filter((job) => job.state === "RUNNING").map((job) => job.id),
-    );
-
-    setStoppingDensityJobIds((prev) => {
-      if (prev.size === 0) return prev;
-
-      const next = new Set<string>();
-      prev.forEach((id) => {
-        if (runningIds.has(id)) {
-          next.add(id);
-        }
-      });
-
-      return next;
-    });
+    setStoppingDensityJobIds((prev) => withoutFinishedJobs(prev, densityJobs));
   }, [densityJobs]);
 
   useEffect(() => {
     if (!audioJobs) return;
 
-    const activeIds = new Set(
-      audioJobs.filter((job) => job.state === "RUNNING").map((job) => job.id),
-    );
-
-    setStoppingAudioJobIds((prev) => {
-      if (prev.size === 0) return prev;
-
-      const next = new Set<string>();
-      prev.forEach((id) => {
-        if (activeIds.has(id)) {
-          next.add(id);
-        }
-      });
-
-      return next;
-    });
+    setStoppingAudioJobIds((prev) => withoutFinishedJobs(prev, audioJobs));
   }, [audioJobs]);
 
   const tabs = [
@@ -227,7 +221,7 @@ export const Jobs = () => {
               <h2 className="text-xl font-semibold mb-4">Performance Jobs</h2>
               {isLoadingPerformance ? (
                 <p className="text-muted-foreground">Loading jobs...</p>
-              ) : !performanceJobs || performanceJobs.length === 0 ? (
+              ) : performanceTotal === 0 ? (
                 <p className="text-muted-foreground">
                   No performance jobs found
                 </p>
@@ -253,7 +247,7 @@ export const Jobs = () => {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {performanceJobs.map((job) => (
+                    {performanceJobs?.map((job) => (
                       <TableRow key={job.id}>
                         <TableCell className="font-mono text-xs max-w-[8.75rem]">
                           <Link
@@ -335,6 +329,11 @@ export const Jobs = () => {
                   </TableBody>
                 </Table>
               )}
+              <NumberedPagination
+                currentPage={performancePage}
+                totalPages={performanceTotalPages}
+                onPageChange={setPerformancePage}
+              />
             </div>
           )}
 
@@ -343,7 +342,7 @@ export const Jobs = () => {
               <h2 className="text-xl font-semibold mb-4">Density Jobs</h2>
               {isLoadingDensity ? (
                 <p className="text-muted-foreground">Loading jobs...</p>
-              ) : !densityJobs || densityJobs.length === 0 ? (
+              ) : densityTotal === 0 ? (
                 <p className="text-muted-foreground">No density jobs found</p>
               ) : (
                 <Table className="mb-10 border-spacing-4">
@@ -366,7 +365,7 @@ export const Jobs = () => {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {densityJobs.map((job) => (
+                    {densityJobs?.map((job) => (
                       <TableRow key={job.id}>
                         <TableCell className="font-mono text-xs max-w-[8.75rem]">
                           <Link
@@ -442,6 +441,11 @@ export const Jobs = () => {
                   </TableBody>
                 </Table>
               )}
+              <NumberedPagination
+                currentPage={densityPage}
+                totalPages={densityTotalPages}
+                onPageChange={setDensityPage}
+              />
             </div>
           )}
 
@@ -450,7 +454,7 @@ export const Jobs = () => {
               <h2 className="text-xl font-semibold mb-4">Optimization Jobs</h2>
               {isLoadingOptimization ? (
                 <p className="text-muted-foreground">Loading jobs...</p>
-              ) : !optimizationJobs || optimizationJobs.length === 0 ? (
+              ) : optimizationTotal === 0 ? (
                 <p className="text-muted-foreground">
                   No optimization jobs found
                 </p>
@@ -470,7 +474,7 @@ export const Jobs = () => {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {optimizationJobs.map((job) => (
+                    {optimizationJobs?.map((job) => (
                       <TableRow key={job.id}>
                         <TableCell className="font-mono text-xs max-w-[8.75rem]">
                           <Link
@@ -520,6 +524,11 @@ export const Jobs = () => {
                   </TableBody>
                 </Table>
               )}
+              <NumberedPagination
+                currentPage={optimizationPage}
+                totalPages={optimizationTotalPages}
+                onPageChange={setOptimizationPage}
+              />
             </div>
           )}
 
@@ -528,7 +537,7 @@ export const Jobs = () => {
               <h2 className="text-xl font-semibold mb-4">Audio Jobs</h2>
               {isLoadingAudio ? (
                 <p className="text-muted-foreground">Loading jobs...</p>
-              ) : !audioJobs || audioJobs.length === 0 ? (
+              ) : audioTotal === 0 ? (
                 <p className="text-muted-foreground">No audio jobs found</p>
               ) : (
                 <div className="w-full overflow-x-auto">
@@ -549,7 +558,7 @@ export const Jobs = () => {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {audioJobs.map((job) => {
+                      {audioJobs?.map((job) => {
                         const active = job.state === "RUNNING";
                         const startedAt = Date.parse(job.created_at);
                         const endedAt = active
@@ -637,6 +646,11 @@ export const Jobs = () => {
                   </Table>
                 </div>
               )}
+              <NumberedPagination
+                currentPage={audioPage}
+                totalPages={audioTotalPages}
+                onPageChange={setAudioPage}
+              />
             </div>
           )}
         </div>

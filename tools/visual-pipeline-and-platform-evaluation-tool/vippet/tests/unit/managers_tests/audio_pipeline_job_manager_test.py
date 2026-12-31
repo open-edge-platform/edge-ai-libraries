@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Barrier, Event
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import database
 from api.dependencies.audio_jobs import _reset_audio_pipeline_job_manager_for_tests
 from audio_errors import (
     AudioJobNotFoundError,
@@ -34,7 +35,10 @@ from internal_types import (
     InternalAudioPipelineVariant,
     InternalSpeechVoice,
 )
+from job_store import JobType
 from managers.audio_pipeline_job_manager import AudioPipelineJobManager
+from orm_models import JobRow
+from tests.unit.db_test_utils import use_temp_database
 
 
 def wav_bytes() -> bytes:
@@ -123,6 +127,10 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "not configured"):
             await manager.start_job("speech-to-text", "cpu", recording_input=RECORDING)
         self.pipeline_manager.get_pipeline.assert_not_called()
+
+    def setUp(self) -> None:
+        # Registered before asyncSetUp so the database outlives manager shutdown.
+        use_temp_database(self)
 
     async def asyncSetUp(self) -> None:
         _reset_audio_pipeline_job_manager_for_tests()
@@ -820,43 +828,232 @@ class AudioPipelineJobManagerTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.manager.wait(job.id)
 
+        finished = await self.manager.get_job(job.id)
+        assert finished is not None
         with self.assertRaisesRegex(RuntimeError, "Invalid Audio job transition"):
             self.manager._transition_locked(
-                self.manager._jobs[job.id],
+                finished,
                 InternalAudioJobState.RUNNING,
             )
 
-    async def test_prunes_oldest_terminal_job_and_its_artifact(self) -> None:
+    async def _reconfigure(self, *, max_terminal_jobs: int) -> None:
         await self.manager.shutdown()
         _reset_audio_pipeline_job_manager_for_tests()
         self.manager = AudioPipelineJobManager()
         self.manager.configure(
             self.transcribe,
             self.synthesize,
-            max_terminal_jobs=2,
+            max_terminal_jobs=max_terminal_jobs,
         )
         self.addAsyncCleanup(self.manager.shutdown)
+
+    async def _run_tts_job(self) -> str:
         self.pipeline_manager.get_pipeline.return_value = pipeline(
             InternalAudioPipelineOperation.TEXT_TO_SPEECH
         )
+        job = await self.manager.start_job(
+            "text-to-speech", "cpu", input_text="Hello world", voice="Ryan"
+        )
+        await self.manager.wait(job.id)
+        return job.id
 
-        jobs = []
-        artifact_paths = []
-        for _ in range(3):
+    async def test_finished_audio_job_read_from_db_after_restart(self) -> None:
+        job_id = await self._run_tts_job()
+        finished = await self.manager.get_job(job_id)
+        self.assertEqual(self.manager._jobs, {})
+
+        await self._reconfigure(max_terminal_jobs=500)
+
+        self.assertEqual(await self.manager.get_job(job_id), finished)
+        self.assertEqual(await self.manager.list_jobs(), [finished])
+        with self.assertRaisesRegex(AudioJobNotRunningError, "not running"):
+            await self.manager.cancel_job(job_id)
+
+    async def test_running_job_is_stored_without_end_time(self) -> None:
+        release = asyncio.Event()
+
+        async def blocked_transcription(*_args):
+            await release.wait()
+            return "Managed transcript", 12.5
+
+        self.manager.transcribe = blocked_transcription
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        job = await self.manager.start_job(
+            "speech-to-text", "cpu", recording_input=RECORDING
+        )
+
+        running = await self._stored_row(job.id)
+        release.set()
+        await self.manager.wait(job.id)
+        finished = await self._stored_row(job.id)
+
+        created_ms = int(job.created_at.timestamp() * 1000)
+        self.assertEqual(
+            (running.type, running.state, running.start_time, running.end_time),
+            (JobType.AUDIO, "RUNNING", created_ms, None),
+        )
+        completed = await self.manager.get_job(job.id)
+        assert completed is not None
+        self.assertEqual(
+            (finished.state, finished.start_time, finished.end_time),
+            ("COMPLETED", created_ms, int(completed.modified_at.timestamp() * 1000)),
+        )
+
+    async def test_job_that_cannot_be_stored_at_start_is_not_run(self) -> None:
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+
+        with patch.object(
+            self.manager._job_store, "save_async", side_effect=OSError("disk")
+        ):
+            with self.assertRaises(OSError):
+                await self.manager.start_job(
+                    "speech-to-text",
+                    "cpu",
+                    stt_input=InternalAudioPipelineSTTInput(
+                        file=io.BytesIO(b"uploaded audio"),
+                        filename="sample.wav",
+                        content_type="audio/wav",
+                        language="en",
+                    ),
+                )
+
+        self.assertEqual(self.manager._jobs, {})
+        self.assertEqual(self.manager._tasks, {})
+        self.assertEqual(list(self.manager._input_directory.iterdir()), [])
+        self.transcribe.assert_not_called()
+
+    async def test_finished_job_that_cannot_be_stored_stays_readable(self) -> None:
+        release = asyncio.Event()
+
+        async def blocked_transcription(*_args):
+            await release.wait()
+            return "Managed transcript", 12.5
+
+        self.manager.transcribe = blocked_transcription
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        job = await self.manager.start_job(
+            "speech-to-text", "cpu", recording_input=RECORDING
+        )
+
+        with (
+            patch.object(
+                self.manager._job_store, "save_async", side_effect=OSError("disk")
+            ),
+            self.assertLogs("audio_pipeline_jobs", level="ERROR"),
+        ):
+            release.set()
+            await self.manager.wait(job.id)
+
+        kept = await self.manager.get_job(job.id)
+        assert kept is not None
+        self.assertEqual(kept.status, InternalAudioJobState.COMPLETED)
+        self.assertEqual([item.id for item in await self.manager.list_jobs()], [job.id])
+
+    async def test_shutdown_stores_active_jobs(self) -> None:
+        self.manager.transcribe = AsyncMock(side_effect=asyncio.Event().wait)
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        job = await self.manager.start_job(
+            "speech-to-text", "cpu", recording_input=RECORDING
+        )
+
+        await self.manager.shutdown()
+
+        self.assertEqual((await self._stored_row(job.id)).state, "COMPLETED")
+
+    async def test_prune_deletes_file_keeps_row(self) -> None:
+        await self._reconfigure(max_terminal_jobs=1)
+
+        older_id = await self._run_tts_job()
+        older_artifact = Path(self.temp_dir.name) / f"{older_id}.wav"
+        self.assertTrue(older_artifact.exists())
+        newer_id = await self._run_tts_job()
+
+        older = await self.manager.get_job(older_id)
+        newer = await self.manager.get_job(newer_id)
+        assert older is not None and newer is not None
+        self.assertIsNone(older.artifact_path)
+        self.assertIsNone(older.artifact_filename)
+        self.assertEqual(older.status, InternalAudioJobState.COMPLETED)
+        self.assertFalse(older_artifact.exists())
+        assert newer.artifact_path is not None
+        self.assertTrue(Path(newer.artifact_path).exists())
+
+    async def test_jobs_without_artifact_do_not_count_toward_retention(self) -> None:
+        await self._reconfigure(max_terminal_jobs=1)
+        tts_id = await self._run_tts_job()
+        self.pipeline_manager.get_pipeline.return_value = pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+        )
+        stt = await self.manager.start_job(
+            "speech-to-text", "cpu", recording_input=RECORDING
+        )
+        await self.manager.wait(stt.id)
+
+        tts = await self.manager.get_job(tts_id)
+        assert tts is not None
+        self.assertIsNotNone(tts.artifact_path)
+
+    async def test_list_jobs_page_running_first(self) -> None:
+        release = asyncio.Event()
+
+        async def blocked_transcription(*_args):
+            await release.wait()
+            return "Managed transcript", 12.5
+
+        self.manager.transcribe = blocked_transcription
+        self.pipeline_manager.get_pipeline.side_effect = lambda pipeline_id: pipeline(
+            InternalAudioPipelineOperation.SPEECH_TO_TEXT
+            if pipeline_id == "speech-to-text"
+            else InternalAudioPipelineOperation.TEXT_TO_SPEECH
+        )
+        running = await self.manager.start_job(
+            "speech-to-text", "cpu", recording_input=RECORDING
+        )
+        finished_ids = []
+        for _ in range(2):
             job = await self.manager.start_job(
                 "text-to-speech", "cpu", input_text="Hello world", voice="Ryan"
             )
             await self.manager.wait(job.id)
-            completed = await self.manager.get_job(job.id)
-            jobs.append(job)
-            if completed is not None and completed.artifact_path is not None:
-                artifact_paths.append(Path(completed.artifact_path))
+            finished_ids.append(job.id)
+            await asyncio.sleep(0.002)
 
-        self.assertIsNone(await self.manager.get_job(jobs[0].id))
-        self.assertIsNotNone(await self.manager.get_job(jobs[1].id))
-        self.assertIsNotNone(await self.manager.get_job(jobs[2].id))
-        self.assertFalse(artifact_paths[0].exists())
-        self.assertTrue(artifact_paths[1].exists())
+        async def page(**kwargs) -> tuple[list[str], int]:
+            jobs, total = await self.manager.list_jobs_page(**kwargs)
+            return [job.id for job in jobs], total
+
+        newest_first = [running.id, finished_ids[1], finished_ids[0]]
+        self.assertEqual(await page(), (newest_first, 3))
+        self.assertEqual(await page(limit=2), (newest_first[:2], 3))
+        self.assertEqual(await page(limit=2, offset=2), (newest_first[2:], 3))
+        self.assertEqual(
+            await page(status=InternalAudioJobState.RUNNING), ([running.id], 1)
+        )
+        self.assertEqual(
+            await page(status=InternalAudioJobState.COMPLETED, limit=1),
+            ([finished_ids[1]], 2),
+        )
+        self.assertEqual(
+            [job.id for job in await self.manager.list_jobs()],
+            [running.id, *finished_ids],
+        )
+        release.set()
+        await self.manager.wait(running.id)
+
+    async def _stored_row(self, job_id: str) -> JobRow:
+        assert database.async_session_maker is not None
+        async with database.async_session_maker() as session:
+            row = await session.get(JobRow, job_id)
+        assert row is not None
+        return row
 
     async def test_retention_never_removes_active_job(self) -> None:
         started = asyncio.Event()

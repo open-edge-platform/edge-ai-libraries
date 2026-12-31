@@ -10,6 +10,12 @@ from fastapi import FastAPI
 
 import database
 from api.routes.benchmarks import router as benchmarks_router
+from internal_types import (
+    InternalPipeline,
+    InternalPipelineSource,
+    InternalPipelineType,
+)
+from managers.pipeline_manager import PipelineManager
 from orm_models import (
     BenchmarkSuite,
     BenchmarkSuiteRun,
@@ -18,6 +24,7 @@ from orm_models import (
     BenchmarkWorkload,
     BenchmarkWorkloadRun,
 )
+from pipeline_codec import pipeline_to_row
 
 METRICS_JSON = '[{"timestamp": 1, "metrics": [{"name": "cpu", "value": 1}]}]'
 
@@ -130,6 +137,32 @@ class TestBenchmarkRunDetailsAPI(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["metrics"], METRICS_JSON)
+
+    async def test_csv_export_resolves_pipeline_names(self) -> None:
+        now = datetime.now(timezone.utc)
+        pipeline = InternalPipeline(
+            id="pipeline-1",
+            name="Goods Detection",
+            description="desc",
+            source=InternalPipelineSource.USER_CREATED,
+            type=InternalPipelineType.VISION,
+            tags=[],
+            variants=[],
+            thumbnail=None,
+            created_at=now,
+            modified_at=now,
+        )
+        assert database.async_session_maker is not None
+        async with database.async_session_maker() as session:
+            session.add(pipeline_to_row(pipeline))
+            await session.commit()
+        PipelineManager._instance = None
+        self.addCleanup(setattr, PipelineManager, "_instance", None)
+
+        response = await self.client.get("/benchmarks/test-suite/run/1/csv")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("Goods Detection", response.text)
 
 
 if __name__ == "__main__":

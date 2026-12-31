@@ -5,11 +5,12 @@ ViPPET supports two kinds of pipelines:
 - **Built-in (predefined) pipelines**: shipped with the backend image and
   loaded at startup from YAML files in
   [`vippet/pipelines/`](https://github.com/open-edge-platform/edge-ai-libraries/tree/main/tools/visual-pipeline-and-platform-evaluation-tool/vippet/pipelines).
-  All their variants are marked `read_only=true`.
+  They are stored in the database at startup, and all their variants are
+  marked `read_only=true`.
 - **User-created pipelines**: created at runtime through the REST API
   (`POST /api/v1/pipelines`) or from the **Pipelines** page in the UI.
-  They are kept in-memory by the singleton `PipelineManager`, are editable,
-  and disappear when the backend restarts.
+  They are stored in the database by `PipelineManager`, are editable, and
+  survive backend restarts.
 
 This page explains how to add both. In day-to-day contribution work,
 "adding a new pipeline" almost always means adding a YAML file under
@@ -28,6 +29,10 @@ becomes part of the on-disk identifier; use kebab-case, for example
 `vehicle-detection.yaml`. `PipelineLoader.list()` auto-discovers every
 `*.yaml` file in this directory at startup, **no registration code is
 needed**.
+
+Seeding is insert-only: a new pipeline is added at the next start, but editing
+the YAML of an already stored pipeline has no effect until you
+[reset the database](../../troubleshooting.md#4-stored-pipelines-and-jobs-and-resetting-the-database).
 
 ### 2. Required structure
 
@@ -63,7 +68,7 @@ variants:                         # required, at least one
       ...
 ```
 
-Field reference (enforced by `PipelineManager.load_predefined_pipelines()`):
+Field reference (enforced by `parse_predefined_pipelines()` in `vippet/predefined_pipelines.py`):
 
 | Field                             | Required | Notes                                                                            |
 |-----------------------------------|----------|----------------------------------------------------------------------------------|
@@ -95,7 +100,8 @@ the same conventions used by the other built-in pipelines:
 - Provide one variant per supported device target. The other built-in
   pipelines use the following naming convention: `CPU`, `GPU`, `NPU`,
   `GPU_NPU`. Use whichever subset makes sense for the pipeline, only the
-  variants you actually ship are exposed.
+  variants you actually ship are exposed, and only on hardware that supports
+  them.
 - Insert `queue` elements where you would do so in a normal DL Streamer
   pipeline (after inference, before sinks, around tee branches).
 - For metadata-only pipelines (no rendering) `gvametaconvert` then
@@ -125,11 +131,10 @@ so the UI can display it on the Pipelines page.
 ### 6. Test it
 
 Add or extend a unit test in
-`vippet/tests/unit/managers_tests/pipeline_manager_test.py`, at minimum
-make sure the new YAML is loaded successfully by
-`PipelineManager.load_predefined_pipelines()` (covered by the
-`test_load_predefined_pipelines` test, which iterates every YAML in the
-directory). Then run:
+`vippet/tests/unit/predefined_pipelines_test.py`, at minimum make sure the new
+YAML is parsed successfully by `parse_predefined_pipelines()`. The same file
+pins the ids of the built-in pipelines and their variants, so adding a YAML
+requires adding its id to `_EXPECTED_IDS` there. Then run:
 
 ```bash
 make test
@@ -174,7 +179,8 @@ Behavior (see `vippet/api/routes/pipelines.py::create_pipeline`):
 - The `source` field is **forced to `USER_CREATED`** by the route; any
   client value is ignored.
 - The pipeline ID, variant IDs, and `created_at` / `modified_at`
-  timestamps are generated server-side.
+  timestamps are generated server-side. The pipeline ID has the form
+  `user-<slug of the name>`.
 - All variants are stored with `read_only=false`.
 - User-created pipelines have `thumbnail=null` by default.
 - Successful creation returns `201` with the generated `id`.

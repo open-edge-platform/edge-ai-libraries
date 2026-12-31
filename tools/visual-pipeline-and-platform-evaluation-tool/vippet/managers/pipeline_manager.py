@@ -1,14 +1,18 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import logging
 import threading
+from collections.abc import Coroutine
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional, List
 
-import yaml
+from sqlalchemy.ext.asyncio import AsyncSession
+
+import database
+import pipeline_repository
 
 from graph import Graph, OUTPUT_PLACEHOLDER, graph_is_metadata_only
 from device import (
@@ -25,15 +29,12 @@ from internal_types import (
     InternalPipelineDefinition,
     InternalPipelinePerformanceSpec,
     InternalPipelineSource,
-    InternalPipelineType,
     InternalStreamInfo,
     InternalVariant,
 )
-from pipelines.loader import PipelineLoader
 from utils import (
     generate_unique_id,
     get_current_timestamp,
-    load_thumbnail_as_base64,
     make_output_dir,
 )
 from video_decoder import split_device_target
@@ -42,6 +43,32 @@ from videos import OUTPUT_VIDEO_DIR
 from managers.metadata_manager import METADATA_DIR
 
 logger = logging.getLogger("pipeline_manager")
+
+
+def _session() -> AsyncSession:
+    if database.async_session_maker is None:
+        raise RuntimeError("Database not initialized. Call init_db() first.")
+    return database.async_session_maker()
+
+
+async def _load_pipeline(session: AsyncSession, pipeline_id: str) -> InternalPipeline:
+    pipeline = await pipeline_repository.get_pipeline(session, pipeline_id)
+    if pipeline is None:
+        raise ValueError(f"Pipeline with id '{pipeline_id}' not found.")
+    return pipeline
+
+
+async def _touch_pipeline(
+    session: AsyncSession, pipeline_id: str, modified_at: datetime
+) -> None:
+    await pipeline_repository.update_pipeline_fields(
+        session,
+        pipeline_id,
+        name=None,
+        description=None,
+        tags=None,
+        modified_at=modified_at,
+    )
 
 
 def _has_gpu() -> bool:
@@ -142,8 +169,10 @@ class PipelineManager:
     Implements singleton pattern using __new__ with double-checked locking.
     Create instances with PipelineManager() to get the shared singleton instance.
 
+    Pipelines live in the database (seeded with the predefined ones at
+    startup); every read hides the read-only variants this platform cannot run.
+
     Responsibilities:
-    * Load predefined pipelines from configuration
     * Create, read, update, delete user-created pipelines
     * Maintain variants with both advanced and simple views
     * Convert between advanced and simple graph views
@@ -151,7 +180,7 @@ class PipelineManager:
     * Track creation and modification timestamps for pipelines and variants
     """
 
-    _instance: Optional["PipelineManager"] = None
+    _instance: "PipelineManager | None" = None
     _lock = threading.Lock()
 
     def __new__(cls) -> "PipelineManager":
@@ -169,10 +198,22 @@ class PipelineManager:
         self._initialized = True
 
         self.logger = logging.getLogger("PipelineManager")
-        # Shared lock protecting access to pipelines
+        # Serializes writes: each one reads stored ids before it writes.
         self._pipelines_lock = threading.Lock()
-        # List of pipelines managed by this instance
-        self.pipelines = self.load_predefined_pipelines()
+
+    @staticmethod
+    def _run_db[T](coro: Coroutine[object, object, T]) -> T:
+        return asyncio.run(coro)
+
+    @staticmethod
+    def _visible(pipeline: InternalPipeline) -> InternalPipeline:
+        """Drop the read-only variants this platform cannot run; user variants always stay."""
+        pipeline.variants = [
+            variant
+            for variant in pipeline.variants
+            if not variant.read_only or is_variant_supported(variant.name)
+        ]
+        return pipeline
 
     def add_pipeline(
         self, new_pipeline: InternalPipelineDefinition
@@ -181,13 +222,13 @@ class PipelineManager:
         Create a new pipeline from a pipeline definition.
 
         The method:
-        * Generates a unique pipeline ID
+        * Generates a unique pipeline ID with the ``user`` prefix
         * Sets created_at and modified_at timestamps
         * Trims and validates variant names (raises ValueError if empty after trimming)
         * Generates unique variant IDs from variant names
         * Sets read_only=False for all variants
         * Sets timestamps for all variants
-        * Stores pipeline with variants containing both graph views
+        * Stores pipeline with variants containing both graph views in the database
 
         Args:
             new_pipeline: InternalPipelineDefinition with name, description, tags, and variants.
@@ -199,72 +240,96 @@ class PipelineManager:
             ValueError: If pipeline definition is invalid.
             ValueError: If any variant name is empty after trimming.
         """
-        with self._pipelines_lock:
-            # Get existing pipeline IDs for collision check
-            existing_ids = [p.id for p in self.pipelines]
-
-            # Generate ID from pipeline name
-            pipeline_id = generate_unique_id(new_pipeline.name, existing_ids)
-
-            # Set timestamps
-            current_time = get_current_timestamp()
-
-            # Collect existing variant IDs for collision check
-            existing_variant_ids: List[str] = []
-
-            # Generate variant IDs and set timestamps for all variants
-            variants_with_timestamps = []
-            for variant_create in new_pipeline.variants:
-                # Validate and trim variant name
-                trimmed_name = self._validate_and_trim_variant_name(variant_create.name)
-
-                # Generate variant ID from variant name (same logic as add_variant)
-                variant_id = generate_unique_id(trimmed_name, existing_variant_ids)
-                existing_variant_ids.append(variant_id)
-
-                variant_with_ts = InternalVariant(
+        current_time = get_current_timestamp()
+        existing_variant_ids: list[str] = []
+        variants: list[InternalVariant] = []
+        for variant_create in new_pipeline.variants:
+            trimmed_name = self._validate_and_trim_variant_name(variant_create.name)
+            variant_id = generate_unique_id(trimmed_name, existing_variant_ids)
+            existing_variant_ids.append(variant_id)
+            variants.append(
+                InternalVariant(
                     id=variant_id,
                     name=trimmed_name,
-                    read_only=False,  # User-created variants are never read-only
+                    read_only=False,
                     pipeline_graph=variant_create.pipeline_graph,
                     pipeline_graph_simple=variant_create.pipeline_graph_simple,
                     created_at=current_time,
                     modified_at=current_time,
                 )
-                variants_with_timestamps.append(variant_with_ts)
+            )
 
+        with self._pipelines_lock:
+            pipeline = self._run_db(
+                self._insert_user_pipeline(new_pipeline, variants, current_time)
+            )
+        self.logger.debug(f"Pipeline added: {pipeline}")
+        return pipeline
+
+    async def _insert_user_pipeline(
+        self,
+        definition: InternalPipelineDefinition,
+        variants: list[InternalVariant],
+        current_time: datetime,
+    ) -> InternalPipeline:
+        async with _session() as session:
+            existing_ids = await pipeline_repository.list_pipeline_ids(session)
             pipeline = InternalPipeline(
-                id=pipeline_id,
-                name=new_pipeline.name,
-                description=new_pipeline.description,
-                source=new_pipeline.source,
-                type=new_pipeline.type,
-                tags=new_pipeline.tags,
-                variants=variants_with_timestamps,
+                id=generate_unique_id(definition.name, existing_ids, prefix="user"),
+                name=definition.name,
+                description=definition.description,
+                source=definition.source,
+                type=definition.type,
+                tags=definition.tags,
+                variants=variants,
                 thumbnail=None,  # User-created pipelines do not have thumbnails
                 created_at=current_time,
                 modified_at=current_time,
             )
-
-            self.pipelines.append(pipeline)
-        self.logger.debug(f"Pipeline added: {pipeline}")
+            await pipeline_repository.insert_pipeline(session, pipeline)
+            await session.commit()
         return pipeline
 
     def get_pipelines(self) -> list[InternalPipeline]:
-        with self._pipelines_lock:
-            return [deepcopy(p) for p in self.pipelines]
+        return self._run_db(self.get_pipelines_async())
+
+    async def get_pipelines_async(self) -> list[InternalPipeline]:
+        """Return all pipelines with only the variants this platform shows."""
+        async with _session() as session:
+            pipelines = await pipeline_repository.list_pipelines(session)
+        # The first device check may request the device list over HTTP and
+        # retry, which must not stall the caller's event loop.
+        return await asyncio.to_thread(
+            lambda: [self._visible(pipeline) for pipeline in pipelines]
+        )
 
     def get_pipeline_names_by_id(self) -> dict[str, str]:
-        """Return a lightweight mapping of pipeline id to pipeline name."""
-        with self._pipelines_lock:
-            return {pipeline.id: pipeline.name for pipeline in self.pipelines}
+        """Return a mapping of pipeline id to pipeline name."""
+        return self._run_db(self.get_pipeline_names_by_id_async())
+
+    async def get_pipeline_names_by_id_async(self) -> dict[str, str]:
+        """Return a mapping of pipeline id to pipeline name."""
+        async with _session() as session:
+            pipelines = await pipeline_repository.list_pipelines(session)
+        return {pipeline.id: pipeline.name for pipeline in pipelines}
 
     def get_model_display_names_used_by_pipelines(self) -> dict[str, list[str]]:
         """
         Return a mapping from model display name to the list of pipeline
         ids that reference it.
 
-        Iterates every variant of every loaded pipeline and collects the
+        See :meth:`get_model_display_names_used_by_pipelines_async`.
+        """
+        return self._run_db(self.get_model_display_names_used_by_pipelines_async())
+
+    async def get_model_display_names_used_by_pipelines_async(
+        self,
+    ) -> dict[str, list[str]]:
+        """
+        Return a mapping from model display name to the list of pipeline
+        ids that reference it.
+
+        Iterates every visible variant of every stored pipeline and collects the
         values of the ``model`` data property on inference nodes
         (``gvadetect``, ``gvaclassify``, ``gvainference``, ``gvagenai``,
         ...). The graphs hold model **display names** rather than
@@ -290,22 +355,20 @@ class PipelineManager:
         }
 
         result: dict[str, list[str]] = {}
-        with self._pipelines_lock:
-            for pipeline in self.pipelines:
-                seen_in_pipeline: set[str] = set()
-                for variant in pipeline.variants:
-                    graph = variant.pipeline_graph
-                    # Iterate every node looking for inference elements
-                    for node in getattr(graph, "nodes", []) or []:
-                        if node.type not in inference_types:
-                            continue
-                        model_value = (node.data or {}).get("model", "").strip()
-                        if not model_value:
-                            continue
-                        if model_value in seen_in_pipeline:
-                            continue
-                        seen_in_pipeline.add(model_value)
-                        result.setdefault(model_value, []).append(pipeline.id)
+        for pipeline in await self.get_pipelines_async():
+            seen_in_pipeline: set[str] = set()
+            for variant in pipeline.variants:
+                graph = variant.pipeline_graph
+                for node in getattr(graph, "nodes", []) or []:
+                    if node.type not in inference_types:
+                        continue
+                    model_value = (node.data or {}).get("model", "").strip()
+                    if not model_value:
+                        continue
+                    if model_value in seen_in_pipeline:
+                        continue
+                    seen_in_pipeline.add(model_value)
+                    result.setdefault(model_value, []).append(pipeline.id)
         return result
 
     def get_pipeline_by_id(self, pipeline_id: str) -> InternalPipeline:
@@ -321,11 +384,7 @@ class PipelineManager:
         Raises:
             ValueError: If pipeline with given ID is not found.
         """
-        with self._pipelines_lock:
-            pipeline = self._find_pipeline_by_id(pipeline_id)
-            if pipeline is not None:
-                return deepcopy(pipeline)
-        raise ValueError(f"Pipeline with id '{pipeline_id}' not found.")
+        return self._run_db(self._get_visible_pipeline(pipeline_id))
 
     def get_variant_by_ids(self, pipeline_id: str, variant_id: str) -> InternalVariant:
         """
@@ -340,27 +399,25 @@ class PipelineManager:
 
         Raises:
             ValueError: If pipeline with given ID is not found.
-            ValueError: If variant with given ID is not found in the pipeline.
+            ValueError: If variant with given ID is not found in the pipeline,
+                or is hidden on this platform.
         """
-        with self._pipelines_lock:
-            pipeline = self._find_pipeline_by_id(pipeline_id)
-            if pipeline is None:
-                raise ValueError(f"Pipeline with id '{pipeline_id}' not found.")
+        pipeline = self.get_pipeline_by_id(pipeline_id)
+        return self._require_variant(pipeline, variant_id)
 
-            variant = self._find_variant_by_id(pipeline, variant_id)
-            if variant is None:
-                raise ValueError(
-                    f"Variant '{variant_id}' not found in pipeline '{pipeline_id}'."
-                )
+    async def _get_visible_pipeline(self, pipeline_id: str) -> InternalPipeline:
+        async with _session() as session:
+            return self._visible(await _load_pipeline(session, pipeline_id))
 
-            return deepcopy(variant)
-
-    def _find_pipeline_by_id(self, pipeline_id: str) -> InternalPipeline | None:
-        """Find a pipeline by its ID."""
-        for pipeline in self.pipelines:
-            if pipeline.id == pipeline_id:
-                return pipeline
-        return None
+    def _require_variant(
+        self, pipeline: InternalPipeline, variant_id: str
+    ) -> InternalVariant:
+        variant = self._find_variant_by_id(pipeline, variant_id)
+        if variant is None:
+            raise ValueError(
+                f"Variant '{variant_id}' not found in pipeline '{pipeline.id}'."
+            )
+        return variant
 
     def _find_variant_by_id(
         self, pipeline: InternalPipeline, variant_id: str
@@ -383,9 +440,9 @@ class PipelineManager:
     def update_pipeline(
         self,
         pipeline_id: str,
-        name: Optional[str] = None,
-        description: Optional[str] = None,
-        tags: Optional[List[str]] = None,
+        name: str | None = None,
+        description: str | None = None,
+        tags: list[str] | None = None,
     ) -> InternalPipeline:
         """Update selected fields of an existing pipeline.
 
@@ -401,27 +458,33 @@ class PipelineManager:
         Raises:
             ValueError: If the pipeline with the given ID does not exist.
         """
-
         with self._pipelines_lock:
-            pipeline = self._find_pipeline_by_id(pipeline_id)
-            if pipeline is None:
+            pipeline = self._run_db(
+                self._update_pipeline_fields(pipeline_id, name, description, tags)
+            )
+        self.logger.debug("Pipeline updated: %s", pipeline)
+        return pipeline
+
+    async def _update_pipeline_fields(
+        self,
+        pipeline_id: str,
+        name: str | None,
+        description: str | None,
+        tags: list[str] | None,
+    ) -> InternalPipeline:
+        async with _session() as session:
+            updated = await pipeline_repository.update_pipeline_fields(
+                session,
+                pipeline_id,
+                name=name,
+                description=description,
+                tags=tags,
+                modified_at=get_current_timestamp(),
+            )
+            if updated is None:
                 raise ValueError(f"Pipeline with id '{pipeline_id}' not found.")
-
-            # Update fields if provided
-            if name is not None:
-                pipeline.name = name
-
-            if description is not None:
-                pipeline.description = description
-
-            if tags is not None:
-                pipeline.tags = tags
-
-            # Update modified_at timestamp
-            pipeline.modified_at = get_current_timestamp()
-
-            self.logger.debug("Pipeline updated: %s", pipeline)
-            return pipeline
+            await session.commit()
+        return self._visible(updated)
 
     def delete_pipeline_by_id(self, pipeline_id: str):
         """
@@ -435,164 +498,16 @@ class PipelineManager:
             ValueError: If pipeline is PREDEFINED (cannot be deleted).
         """
         with self._pipelines_lock:
-            pipeline = self._find_pipeline_by_id(pipeline_id)
-            if pipeline is None:
-                raise ValueError(f"Pipeline with id '{pipeline_id}' not found.")
+            self._run_db(self._delete_user_pipeline(pipeline_id))
+        self.logger.debug(f"Pipeline deleted: {pipeline_id}")
 
+    async def _delete_user_pipeline(self, pipeline_id: str) -> None:
+        async with _session() as session:
+            pipeline = await _load_pipeline(session, pipeline_id)
             if pipeline.source == InternalPipelineSource.PREDEFINED:
                 raise ValueError(f"Cannot delete PREDEFINED pipeline '{pipeline_id}'.")
-
-            self.pipelines.remove(pipeline)
-            self.logger.debug(f"Pipeline deleted: {pipeline}")
-
-    def load_predefined_pipelines(self):
-        """
-        Load predefined pipelines from configuration files.
-
-        For each pipeline:
-        * Parse each variant's pipeline_description from variants field
-        * Generate advanced and simple graphs for each variant
-        * Set read_only=true for all variants of predefined pipelines
-        * Set created_at and modified_at timestamps
-        * Load thumbnail from file if specified and valid
-        * Validate that name is non-empty
-        * Validate that variant names and pipeline descriptions are non-empty
-
-        Returns:
-            list[InternalPipeline]: List of predefined pipelines with both graph views.
-
-        Raises:
-            ValueError: If name, variant name, or variant pipeline_description is empty.
-        """
-        predefined_pipelines = []
-
-        # Get the pipelines directory for resolving relative thumbnail paths
-        pipelines_base_path = PipelineLoader.get_pipelines_directory()
-
-        for config_path in PipelineLoader.list():
-            try:
-                config = PipelineLoader.config(config_path)
-            except (OSError, UnicodeError, yaml.YAMLError):
-                self.logger.warning(
-                    "Skipping unreadable pipeline config: %s", config_path
-                )
-                continue
-            if not isinstance(config, dict):
-                self.logger.warning(
-                    "Skipping non-mapping pipeline config: %s", config_path
-                )
-                continue
-            pipeline_type_str = config.get("type", InternalPipelineType.VISION.value)
-            if pipeline_type_str == InternalPipelineType.AUDIO.value:
-                continue
-            if pipeline_type_str not in (
-                InternalPipelineType.VISION.value,
-                InternalPipelineType.TIME_SERIES.value,
-            ):
-                self.logger.warning(
-                    "Skipping unknown pipeline type in: %s", config_path
-                )
-                continue
-            pipeline_type = InternalPipelineType(pipeline_type_str)
-
-            pipeline_name = config.get("name", "").strip()
-            if not pipeline_name:
-                raise ValueError(
-                    f"Pipeline name cannot be empty in config: {config_path}"
-                )
-
-            pipeline_description = config.get("definition", "")
-            # Description can be empty, no validation needed
-
-            # Set timestamps for predefined pipelines
-            current_time = get_current_timestamp()
-
-            variants_config = config.get("variants", [])
-            variants_list = []
-
-            # Collect existing variant IDs for collision check
-            existing_variant_ids: List[str] = []
-
-            # Parse each variant
-            for variant_config in variants_config:
-                variant_name = variant_config.get("name", "").strip()
-                if not variant_name:
-                    raise ValueError(
-                        f"Variant name cannot be empty in pipeline '{pipeline_name}'"
-                    )
-
-                if not is_variant_supported(variant_name):
-                    self.logger.info(
-                        "Skipping variant '%s' of pipeline '%s': not supported on this platform",
-                        variant_name,
-                        pipeline_name,
-                    )
-                    continue
-
-                variant_pipeline_desc = variant_config.get(
-                    "pipeline_description", ""
-                ).strip()
-                if not variant_pipeline_desc:
-                    raise ValueError(
-                        f"Variant pipeline_description cannot be empty for variant '{variant_name}' in pipeline '{pipeline_name}'"
-                    )
-
-                # Parse variant pipeline description into advanced graph
-                variant_graph = Graph.from_pipeline_description(variant_pipeline_desc)
-                variant_graph.set_cpu_pinning(variant_config.get("cpu_pinning", []))
-
-                # Generate simple view for variant
-                variant_simple_graph = variant_graph.to_simple_view()
-
-                # Generate variant ID from variant name
-                variant_id = generate_unique_id(variant_name, existing_variant_ids)
-                existing_variant_ids.append(variant_id)
-
-                variants_list.append(
-                    InternalVariant(
-                        id=variant_id,
-                        name=variant_name,
-                        read_only=True,  # All predefined variants are read-only
-                        pipeline_graph=variant_graph,
-                        pipeline_graph_simple=variant_simple_graph,
-                        created_at=current_time,
-                        modified_at=current_time,
-                    )
-                )
-
-            # Read tags from config, default to empty list
-            tags = config.get("tags", [])
-            if not isinstance(tags, list):
-                tags = []
-
-            # Load thumbnail if specified, using pipelines directory as base path
-            thumbnail_path = config.get("thumbnail", "")
-            thumbnail_base64 = load_thumbnail_as_base64(
-                thumbnail_path, pipeline_name, base_path=pipelines_base_path
-            )
-
-            # Get existing pipeline IDs for collision check
-            existing_pipeline_ids = [p.id for p in predefined_pipelines]
-
-            # Generate pipeline ID from pipeline name
-            pipeline_id = generate_unique_id(pipeline_name, existing_pipeline_ids)
-
-            predefined_pipelines.append(
-                InternalPipeline(
-                    id=pipeline_id,
-                    name=pipeline_name,
-                    description=pipeline_description,
-                    source=InternalPipelineSource.PREDEFINED,
-                    type=pipeline_type,
-                    tags=tags,
-                    variants=variants_list,
-                    thumbnail=thumbnail_base64,
-                    created_at=current_time,
-                    modified_at=current_time,
-                )
-            )
-        self.logger.debug("Loaded predefined pipelines: %s", predefined_pipelines)
-        return predefined_pipelines
+            await pipeline_repository.delete_pipeline(session, pipeline_id)
+            await session.commit()
 
     def build_pipeline_command(
         self,
@@ -928,25 +843,28 @@ class PipelineManager:
             ValueError: If variant name is empty after trimming.
         """
         with self._pipelines_lock:
-            pipeline = self._find_pipeline_by_id(pipeline_id)
-            if pipeline is None:
-                raise ValueError(f"Pipeline with id '{pipeline_id}' not found.")
+            new_variant = self._run_db(
+                self._insert_user_variant(
+                    pipeline_id, name, pipeline_graph, pipeline_graph_simple
+                )
+            )
+        self.logger.debug(f"Variant {new_variant.id} added to pipeline {pipeline_id}")
+        return new_variant
 
-            # Validate and trim variant name
+    async def _insert_user_variant(
+        self,
+        pipeline_id: str,
+        name: str,
+        pipeline_graph: Graph,
+        pipeline_graph_simple: Graph,
+    ) -> InternalVariant:
+        async with _session() as session:
+            # Hidden variants keep their ids, so collisions are checked against all of them.
+            pipeline = await _load_pipeline(session, pipeline_id)
             trimmed_name = self._validate_and_trim_variant_name(name)
-
-            # Get existing variant IDs for collision check
-            existing_variant_ids = [v.id for v in pipeline.variants]
-
-            # Generate new variant ID from trimmed variant name
-            variant_id = generate_unique_id(trimmed_name, existing_variant_ids)
-
-            # Set timestamps
             current_time = get_current_timestamp()
-
-            # Create new variant with read_only=false for user-created variants
             new_variant = InternalVariant(
-                id=variant_id,
+                id=generate_unique_id(trimmed_name, [v.id for v in pipeline.variants]),
                 name=trimmed_name,
                 read_only=False,
                 pipeline_graph=pipeline_graph,
@@ -954,15 +872,10 @@ class PipelineManager:
                 created_at=current_time,
                 modified_at=current_time,
             )
-
-            # Add variant to pipeline
-            pipeline.variants.append(new_variant)
-
-            # Update pipeline's modified_at timestamp
-            pipeline.modified_at = current_time
-
-            self.logger.debug(f"Variant {variant_id} added to pipeline {pipeline_id}")
-            return new_variant
+            await pipeline_repository.insert_variant(session, pipeline_id, new_variant)
+            await _touch_pipeline(session, pipeline_id, current_time)
+            await session.commit()
+        return new_variant
 
     def delete_variant(self, pipeline_id: str, variant_id: str) -> None:
         """
@@ -970,9 +883,9 @@ class PipelineManager:
 
         The method:
         * Validates that pipeline exists
-        * Validates that variant exists
+        * Validates that variant exists and is visible on this platform
         * Checks that variant is not read-only
-        * Checks that it's not the last variant
+        * Checks that it's not the last visible variant
         * Removes variant from pipeline
         * Updates pipeline's modified_at timestamp
 
@@ -987,45 +900,30 @@ class PipelineManager:
             ValueError: If variant is the last one in pipeline (cannot delete).
         """
         with self._pipelines_lock:
-            pipeline = self._find_pipeline_by_id(pipeline_id)
-            if pipeline is None:
-                raise ValueError(f"Pipeline with id '{pipeline_id}' not found.")
+            self._run_db(self._delete_user_variant(pipeline_id, variant_id))
+        self.logger.debug(f"Variant {variant_id} deleted from pipeline {pipeline_id}")
 
-            # Find the variant using helper method
-            variant_to_delete = self._find_variant_by_id(pipeline, variant_id)
-
-            if variant_to_delete is None:
-                raise ValueError(
-                    f"Variant '{variant_id}' not found in pipeline '{pipeline_id}'."
-                )
-
-            # Check if variant is read-only
-            if variant_to_delete.read_only:
+    async def _delete_user_variant(self, pipeline_id: str, variant_id: str) -> None:
+        async with _session() as session:
+            pipeline = self._visible(await _load_pipeline(session, pipeline_id))
+            variant = self._require_variant(pipeline, variant_id)
+            if variant.read_only:
                 raise ValueError(f"Cannot delete read-only variant '{variant_id}'.")
-
-            # Check if this is the last variant
             if len(pipeline.variants) == 1:
                 raise ValueError(
                     f"Cannot delete variant '{variant_id}' as it is the last variant in pipeline '{pipeline_id}'."
                 )
-
-            # Delete the variant
-            pipeline.variants.remove(variant_to_delete)
-
-            # Update pipeline's modified_at timestamp
-            pipeline.modified_at = get_current_timestamp()
-
-            self.logger.debug(
-                f"Variant {variant_id} deleted from pipeline {pipeline_id}"
-            )
+            await pipeline_repository.delete_variant(session, pipeline_id, variant_id)
+            await _touch_pipeline(session, pipeline_id, get_current_timestamp())
+            await session.commit()
 
     def update_variant(
         self,
         pipeline_id: str,
         variant_id: str,
-        name: Optional[str] = None,
-        pipeline_graph: Optional[Graph] = None,
-        pipeline_graph_simple: Optional[Graph] = None,
+        name: str | None = None,
+        pipeline_graph: Graph | None = None,
+        pipeline_graph_simple: Graph | None = None,
     ) -> InternalVariant:
         """
         Update an existing variant.
@@ -1066,76 +964,57 @@ class PipelineManager:
             ValueError: If pipeline_graph cannot be converted to valid GStreamer string.
             ValueError: If pipeline_graph_simple contains structural changes.
         """
+        # Graph conversion runs outside the database coroutine: it may reach
+        # managers that start their own event loop.
         with self._pipelines_lock:
-            pipeline = self._find_pipeline_by_id(pipeline_id)
-            if pipeline is None:
-                raise ValueError(f"Pipeline with id '{pipeline_id}' not found.")
+            variant_to_update = self.get_variant_by_ids(pipeline_id, variant_id)
 
-            # Find the variant using helper method
-            variant_to_update = self._find_variant_by_id(pipeline, variant_id)
-
-            if variant_to_update is None:
-                raise ValueError(
-                    f"Variant '{variant_id}' not found in pipeline '{pipeline_id}'."
-                )
-
-            # Check if variant is read-only
             if variant_to_update.read_only:
                 raise ValueError(f"Cannot update read-only variant '{variant_id}'.")
 
-            # Validate mutual exclusivity of graph updates
             if pipeline_graph is not None and pipeline_graph_simple is not None:
                 raise ValueError(
                     "Cannot update both 'pipeline_graph' and 'pipeline_graph_simple' at the same time. Please provide only one."
                 )
 
-            # Update name if provided (validate and trim)
             if name is not None:
-                trimmed_name = self._validate_and_trim_variant_name(name)
-                variant_to_update.name = trimmed_name
+                variant_to_update.name = self._validate_and_trim_variant_name(name)
 
-            # Update pipeline_graph (advanced view)
             if pipeline_graph is not None:
-                # Validate and generate simple view
                 simple_graph = self.validate_and_convert_advanced_to_simple(
                     pipeline_graph
                 )
-
-                # Update advanced view
                 variant_to_update.pipeline_graph = pipeline_graph
-
-                # Update simple view
                 variant_to_update.pipeline_graph_simple = simple_graph
 
                 self.logger.debug(
                     f"Updated variant {variant_id} with new pipeline_graph and auto-generated simple view"
                 )
 
-            # Update pipeline_graph_simple (simple view with property changes)
             elif pipeline_graph_simple is not None:
-                # Validate and generate advanced view
                 updated_advanced_graph = self.validate_and_convert_simple_to_advanced(
                     variant_to_update, pipeline_graph_simple
                 )
-
-                # Update both views
                 variant_to_update.pipeline_graph = updated_advanced_graph
-
-                # Regenerate simple view from updated advanced view
-                new_simple_graph = updated_advanced_graph.to_simple_view()
-                variant_to_update.pipeline_graph_simple = new_simple_graph
+                variant_to_update.pipeline_graph_simple = (
+                    updated_advanced_graph.to_simple_view()
+                )
 
                 self.logger.debug(
                     f"Updated variant {variant_id} with changes from pipeline_graph_simple and regenerated both views"
                 )
 
-            # Update timestamps
-            current_time = get_current_timestamp()
-            variant_to_update.modified_at = current_time
-            pipeline.modified_at = current_time
+            variant_to_update.modified_at = get_current_timestamp()
+            self._run_db(self._store_variant(pipeline_id, variant_to_update))
 
-            self.logger.debug(f"Variant {variant_id} updated in pipeline {pipeline_id}")
-            return variant_to_update
+        self.logger.debug(f"Variant {variant_id} updated in pipeline {pipeline_id}")
+        return variant_to_update
+
+    async def _store_variant(self, pipeline_id: str, variant: InternalVariant) -> None:
+        async with _session() as session:
+            await pipeline_repository.update_variant(session, pipeline_id, variant)
+            await _touch_pipeline(session, pipeline_id, variant.modified_at)
+            await session.commit()
 
     def validate_and_convert_advanced_to_simple(self, pipeline_graph: Graph) -> Graph:
         """

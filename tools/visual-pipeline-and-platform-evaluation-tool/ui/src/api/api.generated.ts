@@ -122,7 +122,14 @@ const injectedRtkApi = api
         GetAudioStatusesApiResponse,
         GetAudioStatusesApiArg
       >({
-        query: () => ({ url: `/jobs/audio/status` }),
+        query: (queryArg) => ({
+          url: `/jobs/audio/status`,
+          params: {
+            status: queryArg.status,
+            limit: queryArg.limit,
+            offset: queryArg.offset,
+          },
+        }),
         providesTags: ["jobs"],
       }),
       getAudioJobStatus: build.query<
@@ -145,7 +152,14 @@ const injectedRtkApi = api
         GetPerformanceStatusesApiResponse,
         GetPerformanceStatusesApiArg
       >({
-        query: () => ({ url: `/jobs/tests/performance/status` }),
+        query: (queryArg) => ({
+          url: `/jobs/tests/performance/status`,
+          params: {
+            state: queryArg.state,
+            limit: queryArg.limit,
+            offset: queryArg.offset,
+          },
+        }),
         providesTags: ["jobs"],
       }),
       getPerformanceJobStatus: build.query<
@@ -201,7 +215,14 @@ const injectedRtkApi = api
         GetDensityStatusesApiResponse,
         GetDensityStatusesApiArg
       >({
-        query: () => ({ url: `/jobs/tests/density/status` }),
+        query: (queryArg) => ({
+          url: `/jobs/tests/density/status`,
+          params: {
+            state: queryArg.state,
+            limit: queryArg.limit,
+            offset: queryArg.offset,
+          },
+        }),
         providesTags: ["jobs"],
       }),
       getDensityJobStatus: build.query<
@@ -234,7 +255,14 @@ const injectedRtkApi = api
         GetBenchmarkStatusesApiResponse,
         GetBenchmarkStatusesApiArg
       >({
-        query: () => ({ url: `/jobs/tests/benchmark/status` }),
+        query: (queryArg) => ({
+          url: `/jobs/tests/benchmark/status`,
+          params: {
+            state: queryArg.state,
+            limit: queryArg.limit,
+            offset: queryArg.offset,
+          },
+        }),
         providesTags: ["jobs"],
       }),
       getBenchmarkJobStatus: build.query<
@@ -269,7 +297,14 @@ const injectedRtkApi = api
         GetOptimizationStatusesApiResponse,
         GetOptimizationStatusesApiArg
       >({
-        query: () => ({ url: `/jobs/optimization/status` }),
+        query: (queryArg) => ({
+          url: `/jobs/optimization/status`,
+          params: {
+            state: queryArg.state,
+            limit: queryArg.limit,
+            offset: queryArg.offset,
+          },
+        }),
         providesTags: ["jobs"],
       }),
       getOptimizationJobSummary: build.query<
@@ -302,7 +337,14 @@ const injectedRtkApi = api
         GetValidationStatusesApiResponse,
         GetValidationStatusesApiArg
       >({
-        query: () => ({ url: `/jobs/validation/status` }),
+        query: (queryArg) => ({
+          url: `/jobs/validation/status`,
+          params: {
+            state: queryArg.state,
+            limit: queryArg.limit,
+            offset: queryArg.offset,
+          },
+        }),
         providesTags: ["jobs"],
       }),
       getValidationJobSummary: build.query<
@@ -325,7 +367,14 @@ const injectedRtkApi = api
         GetModelDownloadStatusesApiResponse,
         GetModelDownloadStatusesApiArg
       >({
-        query: () => ({ url: `/jobs/models/status` }),
+        query: (queryArg) => ({
+          url: `/jobs/models/status`,
+          params: {
+            state: queryArg.state,
+            limit: queryArg.limit,
+            offset: queryArg.offset,
+          },
+        }),
         providesTags: ["jobs"],
       }),
       getModelDownloadJobSummary: build.query<
@@ -803,7 +852,11 @@ export type GetDevicesApiResponse =
 export type GetDevicesApiArg = void;
 export type GetAudioStatusesApiResponse =
   /** status 200 Successful Response */ AudioJobSummary[];
-export type GetAudioStatusesApiArg = void;
+export type GetAudioStatusesApiArg = {
+  status?: AudioJobState | null;
+  limit?: number | null;
+  offset?: number;
+};
 export type GetAudioJobStatusApiResponse =
   /** status 200 Successful Response */ AudioJobStatus;
 export type GetAudioJobStatusApiArg = {
@@ -816,7 +869,11 @@ export type StopAudioJobApiArg = {
 };
 export type GetPerformanceStatusesApiResponse =
   /** status 200 Successful Response */ PerformanceJobStatus[];
-export type GetPerformanceStatusesApiArg = void;
+export type GetPerformanceStatusesApiArg = {
+  state?: TestJobState | null;
+  limit?: number | null;
+  offset?: number;
+};
 export type GetPerformanceJobStatusApiResponse =
   /** status 200 Successful Response */ PerformanceJobStatus;
 export type GetPerformanceJobStatusApiArg = {
@@ -849,7 +906,11 @@ export type StreamPerformanceJobMetadataApiArg = {
 };
 export type GetDensityStatusesApiResponse =
   /** status 200 Successful Response */ DensityJobStatus[];
-export type GetDensityStatusesApiArg = void;
+export type GetDensityStatusesApiArg = {
+  state?: TestJobState | null;
+  limit?: number | null;
+  offset?: number;
+};
 export type GetDensityJobStatusApiResponse =
   /** status 200 Successful Response */ DensityJobStatus;
 export type GetDensityJobStatusApiArg = {
@@ -867,7 +928,11 @@ export type StopDensityTestJobApiArg = {
 };
 export type GetBenchmarkStatusesApiResponse =
   /** status 200 Successful Response */ BenchmarkJobStatus[];
-export type GetBenchmarkStatusesApiArg = void;
+export type GetBenchmarkStatusesApiArg = {
+  state?: TestJobState | null;
+  limit?: number | null;
+  offset?: number;
+};
 export type GetBenchmarkJobStatusApiResponse =
   /** status 200 Successful Response */ BenchmarkJobStatus;
 export type GetBenchmarkJobStatusApiArg = {
@@ -885,7 +950,11 @@ export type StopBenchmarkJobApiArg = {
 };
 export type GetOptimizationStatusesApiResponse =
   /** status 200 Successful Response */ OptimizationJobStatus[];
-export type GetOptimizationStatusesApiArg = void;
+export type GetOptimizationStatusesApiArg = {
+  state?: OptimizationJobState | null;
+  limit?: number | null;
+  offset?: number;
+};
 export type GetOptimizationJobSummaryApiResponse =
   /** status 200 Successful Response */ OptimizationJobSummary;
 export type GetOptimizationJobSummaryApiArg = {
@@ -903,7 +972,11 @@ export type GetOptimizationJobStatusApiArg = {
 };
 export type GetValidationStatusesApiResponse =
   /** status 200 Successful Response */ ValidationJobStatus[];
-export type GetValidationStatusesApiArg = void;
+export type GetValidationStatusesApiArg = {
+  state?: ValidationJobState | null;
+  limit?: number | null;
+  offset?: number;
+};
 export type GetValidationJobSummaryApiResponse =
   /** status 200 Successful Response */ ValidationJobSummary;
 export type GetValidationJobSummaryApiArg = {
@@ -916,7 +989,11 @@ export type GetValidationJobStatusApiArg = {
 };
 export type GetModelDownloadStatusesApiResponse =
   /** status 200 Successful Response */ ModelDownloadJobStatus[];
-export type GetModelDownloadStatusesApiArg = void;
+export type GetModelDownloadStatusesApiArg = {
+  state?: ModelDownloadJobState | null;
+  limit?: number | null;
+  offset?: number;
+};
 export type GetModelDownloadJobSummaryApiResponse =
   /** status 200 Successful Response */ ModelDownloadJobSummary;
 export type GetModelDownloadJobSummaryApiArg = {
@@ -935,17 +1012,16 @@ export type ListHubModelsApiResponse =
 export type ListHubModelsApiArg = {
   modelHubListRequest: ModelHubListRequest;
 };
-export type UploadModelApiResponse = /** status 200 Successful Response */
-  | any
+export type UploadModelApiResponse =
+  | /** status 200 Successful Response */ any
   | /** status 201 Model uploaded successfully */ ModelUploadResponse;
 export type UploadModelApiArg = {
   bodyUploadModel: BodyUploadModel;
 };
 export type StartModelDownloadApiResponse =
-  /** status 200 Successful Response */
-    | any
-    | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
-    | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
+  | /** status 200 Successful Response */ any
+  | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
+  | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
 export type StartModelDownloadApiArg = {
   modelDownloadRequest: ModelDownloadRequest;
 };
@@ -1059,16 +1135,14 @@ export type GetDefaultVideoRecordingsApiResponse =
   /** status 200 Successful Response */ DefaultVideoRecording[];
 export type GetDefaultVideoRecordingsApiArg = void;
 export type StartDefaultVideoDownloadApiResponse =
-  /** status 200 The video is already downloaded or a download is in progress. */
-    | DefaultVideoDownloadResponse
-    | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
+  | /** status 200 The video is already downloaded or a download is in progress. */ DefaultVideoDownloadResponse
+  | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
 export type StartDefaultVideoDownloadApiArg = {
   defaultVideoDownloadRequest: DefaultVideoDownloadRequest;
 };
 export type StartDefaultVideoHevcConversionApiResponse =
-  /** status 200 The video is already converted, a conversion is running, or no HEVC encoder is available. */
-    | DefaultVideoConversionResponse
-    | /** status 202 Successful Response */ DefaultVideoConversionResponse;
+  | /** status 200 The video is already converted, a conversion is running, or no HEVC encoder is available. */ DefaultVideoConversionResponse
+  | /** status 202 Successful Response */ DefaultVideoConversionResponse;
 export type StartDefaultVideoHevcConversionApiArg = {
   defaultVideoConversionRequest: DefaultVideoConversionRequest;
 };
@@ -1152,13 +1226,7 @@ export type RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRuns
           input: string;
           /** Supported voice selected for speech synthesis. */
           voice:
-            | "Ryan"
-            | "Miles"
-            | "Aaron"
-            | "Nora"
-            | "Elena"
-            | "Kabir"
-            | "Angus";
+            "Ryan" | "Miles" | "Aaron" | "Nora" | "Elena" | "Kabir" | "Angus";
         }
       | {
           /** Registered recording filename. */
@@ -1208,12 +1276,7 @@ export type MessageResponse = {
   message: string;
 };
 export type BenchmarkTestCaseRunStatus =
-  | "created"
-  | "running"
-  | "completed"
-  | "failed"
-  | "cancelled"
-  | "skipped";
+  "created" | "running" | "completed" | "failed" | "cancelled" | "skipped";
 export type BenchmarkSuiteRun = {
   id: number;
   suite_id: number;
@@ -1647,10 +1710,7 @@ export type ModelCategory =
   | "automatic_speech_recognition"
   | "text_to_speech";
 export type ModelInstallStatus =
-  | "installed"
-  | "not_installed"
-  | "installing"
-  | "failed";
+  "installed" | "not_installed" | "installing" | "failed";
 export type ModelVariant = {
   /** Stable variant identifier. */
   name: string;
@@ -1944,12 +2004,7 @@ export type DensityTestSpec = {
   execution_config?: ExecutionConfig;
 };
 export type DefaultVideoDownloadState =
-  | "available"
-  | "queued"
-  | "downloading"
-  | "downloaded"
-  | "failed"
-  | "conflict";
+  "available" | "queued" | "downloading" | "downloaded" | "failed" | "conflict";
 export type DefaultVideoConversionState =
   | "not_converted"
   | "queued"
