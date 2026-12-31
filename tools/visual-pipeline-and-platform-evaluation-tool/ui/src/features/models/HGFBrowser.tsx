@@ -58,6 +58,9 @@ const TASK_TO_CATEGORY: Record<string, ModelCategory> = {
   "text2text-generation": "large_language_models",
   "automatic-speech-recognition": "automatic_speech_recognition",
   "text-to-speech": "text_to_speech",
+  "feature-extraction": "text_embedding",
+  "sentence-similarity": "text_embedding",
+  "text-ranking": "text_reranking",
 };
 
 const matchCategory = (task: string | null): ModelCategory | null =>
